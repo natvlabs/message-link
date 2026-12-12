@@ -584,13 +584,11 @@ figure.hero .phone {
 .home section:not(.intro) { margin-top: 58px; padding-top: 58px; border-top: 1px solid var(--line); }
 .home h2 { margin: 0; font-size: clamp(29px, 3vw, 43px); letter-spacing: -.048em; line-height: 1.12; }
 .home section h2 + p { margin-top: 20px; max-width: 76ch; font-size: 17px; line-height: 1.68; }
-.home .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 36px 4%; margin: 38px 0 0; }
+.home .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px 5%; margin: 38px 0 0; }
 .home .tile { background: none; border: 0; border-radius: 0; padding: 0; }
 .home .tile svg { width: 26px; height: 26px; margin-bottom: 14px; color: var(--tone); }
 .home .tile h3 { margin-bottom: 10px; font-size: 19px; line-height: 1.2; color: var(--tone); }
 .home .tile p { color: var(--soft); font-size: 15px; line-height: 1.65; }
-.home .tiles + p { margin: 34px 0 0; }
-.home .picks { margin: 34px 0 0; }
 .home .picks.get { margin: 0 0 22px; }
 .split { display: grid; grid-template-columns: 1fr 1.9fr; gap: 6%; align-items: start; }
 .split .fields { margin: -14px 0; }
