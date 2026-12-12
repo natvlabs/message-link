@@ -134,7 +134,7 @@ footer p { margin: 20px 0 0; max-width: 86ch; color: var(--muted); font-size: 13
 .bar .menu a:hover, .bar .menu a[aria-current] { color: var(--fg); background: var(--field); }
 .bar .small-only { display: none; }
 .brand { display: flex; white-space: nowrap; align-items: center; gap: 10px; margin-right: auto; font-size: 17px; font-weight: 610; letter-spacing: -.035em; }
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .bar > a.wide, .bar span.wide { display: none; }
   .bar .small-only { display: flex; }
   .bar .menu { left: auto; right: -2px; }
@@ -576,6 +576,19 @@ figure.hero .phone {
 .home .tile h3 { margin-bottom: 10px; font-size: 19px; line-height: 1.2; color: var(--tone); }
 .home .tile p { color: var(--soft); font-size: 15px; line-height: 1.65; }
 .home .picks.get { margin: 0 0 22px; }
+.home .tile h3 a { color: inherit; text-decoration: none; }
+.home .tile h3 a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.home .tiles + .button { margin-top: 40px; }
+.home .tiles + .quiet { margin: 40px 0 0; }
+/* The Features page: words beside a picture, the picture changing sides from one to the next. */
+.feature { display: grid; grid-template-columns: 1fr 1.8fr; gap: 6%; align-items: center; }
+.feature:nth-of-type(even) { grid-template-columns: 1.8fr 1fr; }
+.feature:nth-of-type(even) figure { order: -1; }
+.feature figure:not(.hero) { margin: 0; }
+.feature .box { margin: 22px 0 0; }
+.features { padding-bottom: 58px; }
+.features h1 { margin-top: 52px; }
+.features .actions { margin-top: 26px; }
 .split { display: grid; grid-template-columns: 1fr 1.9fr; gap: 6%; align-items: start; }
 .split .fields { margin: -14px 0; }
 .split h2 + p { margin-top: 14px; }
@@ -583,7 +596,9 @@ figure.hero .phone {
 .explore a { display: inline-flex; align-items: center; gap: 12px; color: var(--fg); text-decoration: none; }
 .explore a:hover { color: var(--link); }
 @media (max-width: 1000px) {
-  .intro, .split { grid-template-columns: minmax(0, 1fr); gap: 34px; }
+  .intro, .split, .feature, .feature:nth-of-type(even) { grid-template-columns: minmax(0, 1fr); gap: 34px; }
+  .feature:nth-of-type(even) figure { order: 0; }
+  .features h1 { margin-top: 38px; }
   .split { gap: 24px; }
   figure.hero { width: min(100%, 640px); }
   .home .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }

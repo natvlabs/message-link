@@ -5,7 +5,8 @@ place Message Link Server runs (Windows, Unraid, Proxmox, Docker, Linux). It als
 guides the server's page links to, the page a server's "Add a phone" code opens, and the privacy policy.
 
 The site is plain HTML with one stylesheet (`assets/site.css`). Its header, footer, colors, buttons and cards copy
-natvlabs.com, so a change to those there is made here too. The overview follows that site's app pages. It uses
+natvlabs.com, so a change to those there is made here too. The overview follows that site's app pages, and each of its
+features leads to its part of `features/`, so a feature added to one is added to the other. It uses
 Inter (`assets/inter.woff2`, under the SIL Open Font License in `assets/inter-OFL.txt`). There is no build
 step, no framework, nothing loaded from another site, no analytics and no cookies.
 
@@ -14,9 +15,9 @@ a phone the whole bar is one menu. Adding a page means adding it to the bar on e
 
 There are four scripts. `assets/menu.js` closes the menus on Escape or a click elsewhere; they open and close without
 it. `assets/ribbons.js` moves light along the overview's ribbons, and nothing moves when the system asks for reduced
-motion. `assets/viewer.js` opens the pictures on the Overview, Windows, Android and Notifications pages full size in a
-viewer; without it, a gallery picture's link opens the file. The join page's inline script reads the code from the
-address's `#` fragment on the visitor's own device and sends it nowhere.
+motion. `assets/viewer.js` opens the pictures on the Overview, Features, Windows, Android and Notifications pages full
+size in a viewer; without it, a gallery picture's link opens the file. The join page's inline script reads the code
+from the address's `#` fragment on the visitor's own device and sends it nowhere.
 
 `assets/ribbons.webp`, and `natv.svg`, `notes.svg` and `forecast-center.svg` in `assets/logos`, are natv labs' own
 artwork from natvlabs.com.
@@ -25,6 +26,10 @@ The Unraid, Proxmox, Docker, Linux and Tailscale logos in `assets/logos` are Sim
 simple-icons 16.38.0), colored with each brand's color, or white where that color is near black. The marks belong to
 their owners and only name the platform a guide is for. The Microsoft Store and Google Play badges in `assets/badges`
 are the official store badges, hosted locally so the site loads nothing from other domains.
+
+The pictures in `features/` show sample conversations (`tools/Run-DevBuild.ps1 -Preview -StoreShots`), at 1200 x 900.
+For the gallery in `merged.png`, `shared-media.png` and `search.png`, the sample was given more of the repository's
+sample photos.
 
 ## Published
 
