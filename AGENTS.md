@@ -131,10 +131,13 @@ When two goals conflict, the earlier one wins:
 
 ## Working in this repo
 
-- A commit message is a subject of at most 72 characters saying what changed for a person, a blank line, then a body
-  of a few sentences: why, and the suites that passed. Leave out how the test went red and the internal names a reader
-  doesn't need. `.githooks/commit-msg` refuses a longer subject, a body of 1000 characters or more, or an em or en dash, which
-  `.githooks/pre-commit` also refuses in added Markdown lines.
+- One finished change reaches `main` as one commit. Commit as often as you like on a branch, then combine the review
+  rounds and fixes into the change they belong to before pushing. Unrelated changes stay separate commits.
+- A commit subject is a short command of at most 72 characters, naming what changes for a person where it can: "Add
+  pictures to the home page cards". After a blank line, the body says in a few sentences why, and the suites that
+  passed. Leave out how the test went red and the internal names a reader doesn't need. `.githooks/commit-msg` refuses a
+  longer subject, a body of 1000 characters or more, or an em or en dash, which `.githooks/pre-commit` also refuses in
+  added Markdown lines.
 - Before deleting a worktree or folder, unlink its reparse points with `[IO.Directory]::Delete(link, $false)`: removing
   a junction's folder can empty its target.
 - Keep each file's line endings. Use UTF-8 for PowerShell text writes.
