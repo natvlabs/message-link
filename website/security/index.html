@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="../assets/site.css">
 <style>
 @media (min-width:1000px){.tiles{grid-template-columns:repeat(3,1fr)}.tile:last-child:nth-child(3n+2){grid-column:span 2}}
-.flow{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;align-items:center;gap:8px;margin:20px 0 24px;padding:16px;background:var(--box);border:1px solid var(--line);border-radius:12px}
+.flow{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;align-items:center;gap:8px;margin:20px 0 24px;padding:16px;background:var(--box);border:1px solid var(--line);border-radius:var(--radius)}
 .flow .node{display:flex;flex-direction:column;align-items:center;text-align:center;gap:3px;padding:12px 8px;border:1px solid var(--fieldline);border-radius:10px;background:var(--field)}
 .flow .node.here{border-color:var(--acc)}
 .flow .node svg{color:var(--soft);margin-bottom:4px}
@@ -23,7 +23,7 @@ p.more{text-align:right;margin:-6px 0 0;font-size:14px}
 p.more a::after{content:" \2192"}
 @media (max-width:640px){.flow{grid-template-columns:1fr}.flow .link{min-width:0;flex-direction:row;gap:8px;justify-content:center}.flow .link::after{width:1.5px;height:16px;border-top:0;border-left:1.5px solid var(--muted);margin:0}}
 .kept{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:8px 0 14px}
-.kept .card,.steps .step{display:flex;flex-direction:column;gap:3px;padding:14px;background:var(--box);border:1px solid var(--line);border-radius:12px}
+.kept .card,.steps .step{display:flex;flex-direction:column;gap:3px;padding:14px;background:var(--box);border:1px solid var(--line);border-radius:var(--radius)}
 .kept svg,.steps svg{color:var(--link)}
 .kept .card>svg,.steps .step>svg{margin-bottom:4px}
 .kept strong,.steps strong{font-size:14px}
@@ -35,7 +35,7 @@ p.more a::after{content:" \2192"}
 .steps .step b{position:absolute;top:12px;right:14px;width:22px;height:22px;border-radius:50%;background:var(--field);border:1px solid var(--fieldline);color:var(--soft);font-size:12px;display:flex;align-items:center;justify-content:center}
 .steps .step+.step::before{content:"";position:absolute;left:-10px;top:50%;width:10px;border-top:1.5px solid var(--muted)}
 .rooms{margin:8px 0 14px}
-.rooms .house{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:34px 12px 12px;border:1px solid var(--acc);border-radius:12px;background:var(--box);position:relative}
+.rooms .house{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:34px 12px 12px;border:1px solid var(--acc);border-radius:var(--radius);background:var(--box);position:relative}
 .rooms .label{position:absolute;top:10px;left:14px;display:flex;align-items:center;gap:6px;color:var(--link);font-size:12.5px}
 .rooms .room{padding:12px 8px;text-align:center;font-size:13px;background:var(--field);border:1px solid var(--fieldline);border-radius:8px}
 .rooms .room.sandbox{grid-column:1/-1;border-style:dashed;color:var(--soft)}
@@ -46,12 +46,19 @@ p.more a::after{content:" \2192"}
 </head>
 <body>
 <header class="masthead">
-  <a class="wordmark" href="https://natvlabs.com/"><img src="../assets/logos/natv.svg" width="36" height="36" alt="">natv <span>labs</span></a>
+  <a class="wordmark" href="https://natvlabs.com/" aria-label="natv labs home"><img src="../assets/logos/natv.svg" width="36" height="36" alt="">natv <span>labs</span></a>
   <nav aria-label="Main">
-    <a href="https://natvlabs.com/#apps">Apps</a>
-    <a href="../setup/">Setup guides</a>
-    <a href="../security/">Security</a>
-    <a class="download" href="../downloads/">Downloads</a>
+    <details>
+      <summary>Apps <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+      <div class="menu">
+        <a href="../"><img src="../assets/icon-64.png" alt="" width="28" height="28">Message Link</a>
+        <a href="https://natvlabs.com/apps/notes/"><img src="../assets/logos/notes.svg" alt="" width="28" height="28">Notes</a>
+        <a href="https://natvlabs.com/apps/forecast-center/"><img src="../assets/logos/forecast-center.svg" alt="" width="28" height="28">Forecast Center</a>
+        <a class="small-only" href="https://natvlabs.com/#about">About natv labs</a>
+      </div>
+    </details>
+    <a class="about" href="https://natvlabs.com/#about">About</a>
+    <a class="github" href="https://github.com/natvlabs" aria-label="natv labs on GitHub"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 .8a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.55v-2.14c-3.21.69-3.89-1.36-3.89-1.36-.52-1.34-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.04 1.77 2.71 1.26 3.37.97.11-.75.41-1.26.74-1.55-2.57-.29-5.27-1.28-5.27-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.06 0 0 .97-.31 3.17 1.18a11.06 11.06 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.6.23 2.77.11 3.06.74.81 1.19 1.84 1.19 3.1 0 4.42-2.71 5.39-5.29 5.68.42.36.79 1.06.79 2.14v3.15c0 .3.21.66.8.55A11.5 11.5 0 0 0 12 .8Z"/></svg><span>GitHub</span><svg class="arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
   </nav>
 </header>
 <aside class="side">
@@ -198,10 +205,20 @@ p.more a::after{content:" \2192"}
   <p>If you find a security problem, email <a href="mailto:info@natvlabs.com">info@natvlabs.com</a> with the details. Please don't post it publicly until it is fixed.</p>
   <p>For the threat model, the cryptography and the numbers, see <a href="details/">Security details</a>.</p>
 </main>
+</div>
 
 <footer>
-  <p>Message Link is made by natv labs and is not affiliated with or endorsed by Google or Meta. No ads, no analytics, and this site sets no cookies. Message Link is free; you can <a href="https://ko-fi.com/natvlabs">support it on Ko-fi</a>.</p>
+  <div class="foot">
+    <div>&copy; 2026 natv labs</div>
+    <nav aria-label="More">
+      <a href="../setup/">Setup guides</a>
+      <a href="../security/">Security</a>
+      <a href="../privacy/">Privacy policy</a>
+      <a href="https://ko-fi.com/natvlabs">Support natv labs</a>
+    </nav>
+  </div>
+  <p>Message Link is made by natv labs and is not affiliated with or endorsed by Google or Meta. No ads, no analytics, and this site sets no cookies. Message Link is free.</p>
 </footer>
-</div>
+<script src="../assets/menu.js" defer></script>
 </body>
 </html>

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 128" fill="none" preserveAspectRatio="none">
+  <path d="M0 40C135 155 210 -28 370 65" stroke="#000" stroke-width=".7" opacity="0.42"/>
+  <path d="M0 43C135 150 210 -21 370 62" stroke="#000" stroke-width=".7" opacity="0.406"/>
+  <path d="M0 46C135 145 210 -14 370 59" stroke="#000" stroke-width=".7" opacity="0.392"/>
+  <path d="M0 49C135 140 210 -7 370 56" stroke="#000" stroke-width=".7" opacity="0.378"/>
+  <path d="M0 52C135 135 210 0 370 53" stroke="#000" stroke-width=".7" opacity="0.364"/>
+  <path d="M0 55C135 130 210 7 370 50" stroke="#000" stroke-width=".7" opacity="0.35"/>
+  <path d="M0 58C135 125 210 14 370 47" stroke="#000" stroke-width=".7" opacity="0.336"/>
+  <path d="M0 61C135 120 210 21 370 44" stroke="#000" stroke-width=".7" opacity="0.322"/>
+  <path d="M0 64C135 115 210 28 370 41" stroke="#000" stroke-width=".7" opacity="0.308"/>
+  <path d="M0 67C135 110 210 35 370 38" stroke="#000" stroke-width=".7" opacity="0.294"/>
+  <path d="M0 70C135 105 210 42 370 35" stroke="#000" stroke-width=".7" opacity="0.28"/>
+  <path d="M0 73C135 100 210 49 370 32" stroke="#000" stroke-width=".7" opacity="0.266"/>
+  <path d="M0 76C135 95 210 56 370 29" stroke="#000" stroke-width=".7" opacity="0.252"/>
+  <path d="M0 79C135 90 210 63 370 26" stroke="#000" stroke-width=".7" opacity="0.238"/>
+  <path d="M0 82C135 85 210 70 370 23" stroke="#000" stroke-width=".7" opacity="0.224"/>
+  <path d="M0 85C135 80 210 77 370 20" stroke="#000" stroke-width=".7" opacity="0.21"/>
+  <path d="M0 88C135 75 210 84 370 17" stroke="#000" stroke-width=".7" opacity="0.196"/>
+  <path d="M0 91C135 70 210 91 370 14" stroke="#000" stroke-width=".7" opacity="0.182"/>
+  <path d="M0 94C135 65 210 98 370 11" stroke="#000" stroke-width=".7" opacity="0.168"/>
+  <path d="M0 97C135 60 210 105 370 8" stroke="#000" stroke-width=".7" opacity="0.154"/>
+  <path d="M0 100C135 55 210 112 370 5" stroke="#000" stroke-width=".7" opacity="0.14"/>
+  <path d="M0 103C135 50 210 119 370 2" stroke="#000" stroke-width=".7" opacity="0.126"/>
+  <path d="M202.5 33a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M245 94a1 1 0 1 0 2 0a1 1 0 1 0-2 0M285 27a1 1 0 1 0 2 0a1 1 0 1 0-2 0M314.2 79a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0M156 82a1 1 0 1 0 2 0a1 1 0 1 0-2 0M347.8 31a1.2 1.2 0 1 0 2.4 0a1.2 1.2 0 1 0-2.4 0" fill="#000"/>
+</svg>

@@ -11,26 +11,37 @@
 </head>
 <body class="overview">
 <header class="masthead">
-  <a class="wordmark" href="https://natvlabs.com/"><img src="./assets/logos/natv.svg" width="36" height="36" alt="">natv <span>labs</span></a>
+  <a class="wordmark" href="https://natvlabs.com/" aria-label="natv labs home"><img src="assets/logos/natv.svg" width="36" height="36" alt="">natv <span>labs</span></a>
   <nav aria-label="Main">
-    <a href="https://natvlabs.com/#apps">Apps</a>
-    <a href="./setup/">Setup guides</a>
-    <a href="./security/">Security</a>
-    <a class="download" href="./downloads/">Downloads</a>
+    <details>
+      <summary>Apps <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+      <div class="menu">
+        <a href="./"><img src="assets/icon-64.png" alt="" width="28" height="28">Message Link</a>
+        <a href="https://natvlabs.com/apps/notes/"><img src="assets/logos/notes.svg" alt="" width="28" height="28">Notes</a>
+        <a href="https://natvlabs.com/apps/forecast-center/"><img src="assets/logos/forecast-center.svg" alt="" width="28" height="28">Forecast Center</a>
+        <a class="small-only" href="https://natvlabs.com/#about">About natv labs</a>
+      </div>
+    </details>
+    <a class="about" href="https://natvlabs.com/#about">About</a>
+    <a class="github" href="https://github.com/natvlabs" aria-label="natv labs on GitHub"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 .8a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.55v-2.14c-3.21.69-3.89-1.36-3.89-1.36-.52-1.34-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.04 1.77 2.71 1.26 3.37.97.11-.75.41-1.26.74-1.55-2.57-.29-5.27-1.28-5.27-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.06 0 0 .97-.31 3.17 1.18a11.06 11.06 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.6.23 2.77.11 3.06.74.81 1.19 1.84 1.19 3.1 0 4.42-2.71 5.39-5.29 5.68.42.36.79 1.06.79 2.14v3.15c0 .3.21.66.8.55A11.5 11.5 0 0 0 12 .8Z"/></svg><span>GitHub</span><svg class="arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
   </nav>
 </header>
 <main class="home">
+  <div class="scene" aria-hidden="true">
+    <div class="art"><img src="assets/ribbons.webp" width="1983" height="793" alt=""><canvas width="1983" height="793"></canvas></div>
+  </div>
+  <a class="back" href="https://natvlabs.com/#apps"><svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg> All apps</a>
   <section class="intro">
     <div>
       <div class="platforms">
         <img src="assets/icon-192.png" alt="" width="72" height="72">
-        <span class="tag">Preview</span> Windows &middot; Android
+        Preview <span>Windows &middot; Android</span>
       </div>
       <h1>Message Link</h1>
       <p class="lead">Google Messages, Messenger, Google Voice and Instagram, together on your PC and your phone, with your Hermes Agent beside them.</p>
       <div class="actions">
-        <a class="button" href="setup/">Get started <span aria-hidden="true">&rarr;</span></a>
-        <a href="downloads/">Downloads</a>
+        <a class="button" href="setup/">Get started <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+        <a class="button plain" href="downloads/">Downloads</a>
       </div>
     </div>
     <figure class="shot hero">
@@ -40,95 +51,118 @@
   </section>
 
   <nav class="platform-links" aria-label="Setup guides">
-    <a href="windows/"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1"/><rect x="13" y="13" width="7.5" height="7.5" rx="1"/></svg>Windows</a>
-    <a href="android/"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="3" width="11" height="18" rx="2"/><path d="M11 17.5h2"/></svg>Android</a>
-    <a href="setup/#home-server"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="7" rx="1.5"/><rect x="3.5" y="13" width="17" height="7" rx="1.5"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/></svg>Self-hosted server</a>
+    <a href="windows/"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1"/><rect x="13" y="13" width="7.5" height="7.5" rx="1"/></svg>Windows<svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    <a href="android/"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="3" width="11" height="18" rx="2"/><path d="M11 17.5h2"/></svg>Android<svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    <a href="setup/#home-server"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="7" rx="1.5"/><rect x="3.5" y="13" width="17" height="7" rx="1.5"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/></svg>Self-hosted server<svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
   </nav>
   <p class="status slim">Message Link isn't public yet. The guides below show what setup involves; <a href="downloads/">downloads</a> come with the first release.</p>
   <p class="quiet">From the built-in demo. See more on the <a href="windows/">Windows</a> and <a href="android/">Android</a> pages.</p>
 
-  <h2>What it does</h2>
-  <div class="tiles">
-    <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c1.9.8 3 2.9 3 6"/></svg><h3>One conversation per person</h3><p>Merge someone's conversations from several services into one timeline, each message tagged with its service.</p></div>
-    <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="13" height="10" rx="1.5"/><path d="M6 18.5h6M9 14.5v4"/><rect x="16.5" y="9" width="5" height="10" rx="1.2"/></svg><h3>The same inbox everywhere</h3><p>Every PC and phone that joins your server shows the same conversations.</p></div>
-    <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg><h3>Hermes Agent beside your chats</h3><p>Chat with your assistants and approve the commands they ask to run.</p></div>
-    <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h10"/></svg><h3>Made for each platform</h3><p>A native Windows app and an Android app, with voicemail transcripts, send later and labels.</p></div>
-  </div>
-
-  <h2>What's a Message Link Server?</h2>
-  <p>Message Link talks to each service directly, the same way the service's own app or website does. Your accounts are signed in on a Message Link Server you run yourself, on your PC or at home. natv labs runs no servers, so your conversations and sign-ins never pass through us. Every PC and phone with Message Link joins one server, and Message Link for Windows has one built in.</p>
-  <div class="tiles">
-    <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 8.5h17M6.5 6.5h.01M9 6.5h.01"/><rect x="7.5" y="12" width="9" height="4" rx="1"/></svg><p>It signs in to each service in its own browser. You type into the service's real sign-in page, the same as anywhere else.</p></div>
-    <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.5 5.3 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.3-3.5-8.5S9.7 5.9 12 3.5z"/></svg><p>Your phone reaches it through <a href="tailscale/">Tailscale</a>, at home or away, without opening anything to the internet.</p></div>
-    <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg><p>Phone notifications go through <a href="firebase/">a Firebase project of your own</a>. Each notification is locked so only your phone can read it.</p></div>
-    <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg><p>It backs itself up to a folder you choose, once a day.</p></div>
-  </div>
-  <p class="quiet">Tailscale and Firebase are free, and you set up your own account for each. If you use Message Link only on a PC, you need neither.</p>
-
-  <h2>Where your server runs</h2>
-  <p>Pick the computer that keeps your accounts connected. Any number of PCs and phones can join it either way.</p>
-  <div class="picks">
-    <a class="pick" href="windows/">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1"/><rect x="13" y="13" width="7.5" height="7.5" rx="1"/></svg>
-      <h3>On your Windows PC</h3>
-      <p>Built into Message Link for Windows. Your accounts stay connected while the PC is on.</p>
-      <span class="more">Windows guide</span>
-    </a>
-    <a class="pick" href="setup/#home-server">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="7" rx="1.5"/><rect x="3.5" y="13" width="17" height="7" rx="1.5"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/></svg>
-      <h3>On a computer that's always on</h3>
-      <p>Unraid, Proxmox, Docker or Linux. Your phone gets messages while your PC is asleep.</p>
-      <span class="more">Choose where it runs</span>
-    </a>
-  </div>
-  <p><a href="setup/">Get started</a> shows how it fits together.</p>
-
-  <h2>What each service needs</h2>
-  <dl class="fields">
-    <div><dt>Google Messages</dt><dd>An Android phone with Google Messages. Message Link pairs with it the way Messages for Web does. An iPhone can't pair.</dd></div>
-    <div><dt>Messenger</dt><dd>Your Facebook sign-in. Encrypted chats work too.</dd></div>
-    <div><dt>Google Voice</dt><dd>Your Google sign-in at voice.google.com. Add as many Voice numbers as you have.</dd></div>
-    <div><dt>Instagram</dt><dd>Your Instagram username and password. Log in with Facebook isn't supported.</dd></div>
-    <div><dt>Hermes</dt><dd>A Hermes Agent your server can reach on your network. Each Hermes profile is an assistant with a conversation of its own; there's no sign-in.</dd></div>
-  </dl>
-
-  <h2 id="downloads">Downloads</h2>
-  <div class="badges">
-    <span class="badge soon">
-      <img src="assets/badges/microsoft-store.svg" width="161" height="44" alt="Microsoft Store">
-      <span class="tag">Coming soon</span>
-    </span>
-    <span class="badge soon">
-      <img class="play" src="assets/badges/google-play.png" width="165" height="64" alt="Google Play">
-      <span class="tag">Invite-only testing</span>
-    </span>
-  </div>
-  <dl class="fields">
-    <div>
-      <dt>Message Link for Windows</dt>
-      <dd>Coming soon to the Microsoft Store. For Windows 11 on x64 PCs; nothing else needs installing first.</dd>
+  <section>
+    <h2>What it does</h2>
+    <div class="tiles">
+      <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14c1.9.8 3 2.9 3 6"/></svg><h3>One conversation per person</h3><p>Merge someone's conversations from several services into one timeline, each message tagged with its service.</p></div>
+      <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="13" height="10" rx="1.5"/><path d="M6 18.5h6M9 14.5v4"/><rect x="16.5" y="9" width="5" height="10" rx="1.2"/></svg><h3>The same inbox everywhere</h3><p>Every PC and phone that joins your server shows the same conversations.</p></div>
+      <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg><h3>Hermes Agent beside your chats</h3><p>Chat with your assistants and approve the commands they ask to run.</p></div>
+      <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h10"/></svg><h3>Made for each platform</h3><p>A native Windows app and an Android app, with voicemail transcripts, send later and labels.</p></div>
     </div>
-    <div>
-      <dt>Message Link for Android</dt>
-      <dd>Not public yet. It's in invite-only testing on Google Play. <a href="android/">Learn more</a>.</dd>
+  </section>
+
+  <section>
+    <h2>What's a Message Link Server?</h2>
+    <p>Message Link talks to each service directly, the same way the service's own app or website does. Your accounts are signed in on a Message Link Server you run yourself, on your PC or at home. natv labs runs no servers, so your conversations and sign-ins never pass through us. Every PC and phone with Message Link joins one server, and Message Link for Windows has one built in.</p>
+    <div class="tiles">
+      <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 8.5h17M6.5 6.5h.01M9 6.5h.01"/><rect x="7.5" y="12" width="9" height="4" rx="1"/></svg><p>It signs in to each service in its own browser. You type into the service's real sign-in page, the same as anywhere else.</p></div>
+      <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.5 5.3 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.3-3.5-8.5S9.7 5.9 12 3.5z"/></svg><p>Your phone reaches it through <a href="tailscale/">Tailscale</a>, at home or away, without opening anything to the internet.</p></div>
+      <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg><p>Phone notifications go through <a href="firebase/">a Firebase project of your own</a>. Each notification is locked so only your phone can read it.</p></div>
+      <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg><p>It backs itself up to a folder you choose, once a day.</p></div>
     </div>
-    <div>
-      <dt>Message Link Server</dt>
-      <dd>The Docker image, the Linux package and the Proxmox script are available now. The Unraid listing isn't in Community Applications yet. See <a href="downloads/">Downloads</a> or <a href="setup/">Get started</a>.</dd>
+    <p class="quiet">Tailscale and Firebase are free, and you set up your own account for each. If you use Message Link only on a PC, you need neither.</p>
+  </section>
+
+  <section>
+    <h2>Where your server runs</h2>
+    <p>Pick the computer that keeps your accounts connected. Any number of PCs and phones can join it either way.</p>
+    <div class="picks">
+      <a class="pick" href="windows/">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1"/><rect x="13" y="13" width="7.5" height="7.5" rx="1"/></svg>
+        <h3>On your Windows PC</h3>
+        <p>Built into Message Link for Windows. Your accounts stay connected while the PC is on.</p>
+        <span class="more">Windows guide <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></span>
+      </a>
+      <a class="pick" href="setup/#home-server">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="7" rx="1.5"/><rect x="3.5" y="13" width="17" height="7" rx="1.5"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/></svg>
+        <h3>On a computer that's always on</h3>
+        <p>Unraid, Proxmox, Docker or Linux. Your phone gets messages while your PC is asleep.</p>
+        <span class="more">Choose where it runs <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></span>
+      </a>
     </div>
-  </dl>
+    <p><a href="setup/">Get started</a> shows how it fits together.</p>
+  </section>
+
+  <section class="split">
+    <h2>What each service needs</h2>
+    <div>
+      <dl class="fields">
+        <div><dt>Google Messages</dt><dd>An Android phone with Google Messages. Message Link pairs with it the way Messages for Web does. An iPhone can't pair.</dd></div>
+        <div><dt>Messenger</dt><dd>Your Facebook sign-in. Encrypted chats work too.</dd></div>
+        <div><dt>Google Voice</dt><dd>Your Google sign-in at voice.google.com. Add as many Voice numbers as you have.</dd></div>
+        <div><dt>Instagram</dt><dd>Your Instagram username and password. Log in with Facebook isn't supported.</dd></div>
+        <div><dt>Hermes</dt><dd>A Hermes Agent your server can reach on your network. Each Hermes profile is an assistant with a conversation of its own; there's no sign-in.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split">
+    <h2 id="downloads">Downloads</h2>
+    <div>
+      <div class="badges">
+        <span class="badge soon">
+          <img src="assets/badges/microsoft-store.svg" width="161" height="44" alt="Microsoft Store">
+          <span class="tag">Coming soon</span>
+        </span>
+        <span class="badge soon">
+          <img class="play" src="assets/badges/google-play.png" width="165" height="64" alt="Google Play">
+          <span class="tag">Invite-only testing</span>
+        </span>
+      </div>
+      <dl class="fields">
+        <div>
+          <dt>Message Link for Windows</dt>
+          <dd>Coming soon to the Microsoft Store. For Windows 11 on x64 PCs; nothing else needs installing first.</dd>
+        </div>
+        <div>
+          <dt>Message Link for Android</dt>
+          <dd>Not public yet. It's in invite-only testing on Google Play. <a href="android/">Learn more</a>.</dd>
+        </div>
+        <div>
+          <dt>Message Link Server</dt>
+          <dd>The Docker image, the Linux package and the Proxmox script are available now. The Unraid listing isn't in Community Applications yet. See <a href="downloads/">Downloads</a> or <a href="setup/">Get started</a>.</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <nav class="explore" aria-label="Explore more apps">
+    <a href="https://natvlabs.com/apps/notes/"><img src="assets/logos/notes.svg" width="44" height="44" alt="">Notes<svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    <a href="https://natvlabs.com/apps/forecast-center/"><img src="assets/logos/forecast-center.svg" width="44" height="44" alt="">Forecast Center<svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+  </nav>
 </main>
 
 <footer>
-  <nav aria-label="More guides">
-    <a href="unraid/">Unraid</a>
-    <a href="proxmox/">Proxmox</a>
-    <a href="docker/">Docker</a>
-    <a href="linux/">Linux</a>
-    <a href="privacy/">Privacy policy</a>
-  </nav>
-  <p>Message Link is made by natv labs and is not affiliated with or endorsed by Google or Meta. No ads, no analytics, and this site sets no cookies. Message Link is free; you can <a href="https://ko-fi.com/natvlabs">support it on Ko-fi</a>.</p>
+  <div class="foot">
+    <div>&copy; 2026 natv labs</div>
+    <nav aria-label="More">
+      <a href="setup/">Setup guides</a>
+      <a href="security/">Security</a>
+      <a href="privacy/">Privacy policy</a>
+      <a href="https://ko-fi.com/natvlabs">Support natv labs</a>
+    </nav>
+  </div>
+  <p>Message Link is made by natv labs and is not affiliated with or endorsed by Google or Meta. No ads, no analytics, and this site sets no cookies. Message Link is free.</p>
 </footer>
 <script src="assets/viewer.js" defer></script>
+<script src="assets/menu.js" defer></script>
+<script src="assets/ribbons.js" defer></script>
 </body>
 </html>

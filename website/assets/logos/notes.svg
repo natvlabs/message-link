@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192">
+  <defs>
+    <linearGradient id="paper" x1=".15" x2=".68" y2=".94">
+      <stop stop-color="#cc9fff"/>
+      <stop offset=".38" stop-color="#a362ff"/>
+      <stop offset="1" stop-color="#6829ed"/>
+    </linearGradient>
+    <linearGradient id="glass" x1=".16" x2=".46" y2="1">
+      <stop stop-color="#f6ecff"/>
+      <stop offset=".5" stop-color="#dbc8ff"/>
+      <stop offset="1" stop-color="#c0a1ff"/>
+    </linearGradient>
+    <linearGradient id="overlap" x1=".1" x2=".52" y2="1">
+      <stop stop-color="#eadcff"/>
+      <stop offset="1" stop-color="#ab83ff"/>
+    </linearGradient>
+    <path id="sheet" d="M79 54h72a28 28 0 0 1 28 28v43q0 8-6 14l-28 28q-6 6-14 6H79a28 28 0 0 1-28-28V82a28 28 0 0 1 28-28Z"/>
+    <clipPath id="back"><rect x="14" y="19" width="134" height="129" rx="33"/></clipPath>
+    <linearGradient id="rim" x2=".28" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".55" stop-color="#f6eeff" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".75"/>
+    </linearGradient>
+    <linearGradient id="fold" x2=".8" y2=".7">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#f5efff" stop-opacity=".72"/>
+    </linearGradient>
+  </defs>
+  <rect x="14" y="19" width="134" height="129" rx="33" fill="url(#paper)"/>
+  <rect x="15" y="20" width="132" height="127" rx="32" fill="none" stroke="url(#rim)" stroke-opacity=".3" stroke-width="2"/>
+  <use href="#sheet" fill="url(#glass)"/>
+  <use href="#sheet" fill="url(#overlap)" clip-path="url(#back)"/>
+  <use href="#sheet" fill="none" stroke="url(#rim)" stroke-width="1.8"/>
+  <path d="M133 173q6-1 6-10v-11q0-19 19-19h11q9 0 10-7-1 8-6 13l-28 28q-6 6-12 6Z" fill="url(#fold)"/>
+  <path d="M79 87h69M79 110h43" fill="none" stroke="#7542d1" stroke-width="10" stroke-linecap="round"/>
+</svg>

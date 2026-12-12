@@ -4,13 +4,19 @@ The website for Message Link. It explains what Message Link is and how to choose
 place Message Link Server runs (Windows, Unraid, Proxmox, Docker, Linux). It also holds the Tailscale and Firebase
 guides the server's page links to, the page a server's "Add a phone" code opens, and the privacy policy.
 
-The site is plain HTML with one stylesheet (`assets/site.css`) and the natv labs design. It uses
+The site is plain HTML with one stylesheet (`assets/site.css`). Its header, footer, colors, buttons and cards copy
+natvlabs.com, so a change to those there is made here too. The overview follows that site's app pages. It uses
 Inter (`assets/inter.woff2`, under the SIL Open Font License in `assets/inter-OFL.txt`). There is no build
 step, no framework, nothing loaded from another site, no analytics and no cookies.
 
-There are two scripts. `assets/viewer.js` opens the pictures on the Overview, Windows, Android and Notifications pages
+There are four scripts. `assets/menu.js` closes the header's Apps menu on Escape or a click elsewhere; the menu opens
+and closes without it. `assets/ribbons.js` moves light along the overview's ribbons, and nothing moves when the system
+asks for reduced motion. `assets/viewer.js` opens the pictures on the Overview, Windows, Android and Notifications pages
 full size in a viewer; without it, a gallery picture's link opens the file. The join page's inline script reads the
 code from the address's `#` fragment on the visitor's own device and sends it nowhere.
+
+`assets/ribbons.webp`, and `natv.svg`, `notes.svg` and `forecast-center.svg` in `assets/logos`, are natv labs' own
+artwork from natvlabs.com.
 
 The Unraid, Proxmox, Docker, Linux and Tailscale logos in `assets/logos` are Simple Icons' drawings (CC0,
 simple-icons 16.38.0), colored with each brand's color, or white where that color is near black. The marks belong to
