@@ -29,46 +29,54 @@
 <nav class="bar" aria-label="Message Link">
   <a class="brand" href="/"><img src="/assets/icon-64.png" alt="" width="28" height="28">Message Link</a>
   <a class="wide" href="/features/">Features</a>
-  <a class="wide" href="/setup/">Get started</a>
   <a class="wide" href="/windows/">Windows</a>
   <a class="wide" href="/android/">Android</a>
-  <details>
-    <summary><span class="wide">Server</span><span class="small-only">Menu</span> <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
-    <div class="menu">
-      <a class="small-only" href="/features/">Features</a>
-      <a class="small-only" href="/setup/">Get started</a>
-      <a class="small-only" href="/windows/">Windows</a>
-      <a class="small-only" href="/android/">Android</a>
-      <a href="/unraid/">Unraid</a>
-      <a href="/proxmox/">Proxmox</a>
-      <a href="/docker/">Docker</a>
-      <a href="/linux/">Linux</a>
-      <a href="/tailscale/">Tailscale</a>
-      <a href="/firebase/">Notifications</a>
-      <a class="small-only" href="/security/">Security</a>
-      <a class="small-only" href="/downloads/">Downloads</a>
-    </div>
-  </details>
   <a class="wide" href="/security/">Security</a>
   <a class="wide" href="/downloads/">Downloads</a>
+  <span class="wide sep" aria-hidden="true"></span>
+  <a class="wide" href="/setup/">Guides</a>
+  <details class="small-only">
+    <summary>Menu <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+    <div class="menu">
+      <a href="/features/">Features</a>
+      <a href="/windows/">Windows</a>
+      <a href="/android/">Android</a>
+      <a href="/security/">Security</a>
+      <a href="/downloads/">Downloads</a>
+      <a href="/setup/">Guides</a>
+    </div>
+  </details>
 </nav>
 
 <main>
   <h1>Page not found</h1>
-  <p>There's no page at this address. It may have moved, or the link may have a typo.</p>
-  <ul>
-    <li><a href="/">What Message Link is</a></li>
-    <li><a href="/setup/">Get started</a></li>
-    <li>Guides: <a href="/windows/">Windows</a>, <a href="/unraid/">Unraid</a>, <a href="/proxmox/">Proxmox</a>, <a href="/docker/">Docker</a>, <a href="/linux/">Linux</a></li>
-    <li><a href="/tailscale/">Tailscale</a> and <a href="/firebase/">notifications</a></li>
-  </ul>
+  <p class="lead"><strong>There's no page at this address.</strong> The link may be old or mistyped.</p>
+  <div class="actions">
+    <a class="button" href="/setup/">Get started <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    <a class="button plain" href="/downloads/">Downloads</a>
+  </div>
+
+  <section class="part">
+    <h2>Other pages</h2>
+    <div>
+      <div class="cards">
+        <a class="card" href="/"><h3>Message Link</h3><p>All your messages in one app.</p><span class="more">Overview</span></a>
+        <a class="card" href="/features/"><h3>Features</h3><p>Merged conversations, shared media, universal search and the rest.</p><span class="more">Features</span></a>
+        <a class="card" href="/windows/"><h3>Windows</h3><p>The full app for your PC, with your own server built in.</p><span class="more">Learn more</span></a>
+        <a class="card" href="/android/"><h3>Android</h3><p>Your conversations on your phone, wherever you are.</p><span class="more">Learn more</span></a>
+        <a class="card" href="/setup/#home-server"><h3>Linux server</h3><p>Runs headless, around the clock, on Unraid, Proxmox, Docker or your own Linux machine.</p><span class="more">Server guides</span></a>
+        <a class="card" href="/tailscale/"><h3>Remote access</h3><p>Reach your server from your phone or another PC, wherever you are.</p><span class="more">Tailscale guide</span></a>
+        <a class="card" href="/firebase/"><h3>Notifications</h3><p>Set them up once. A phone needs them before it can join.</p><span class="more">Notifications guide</span></a>
+      </div>
+    </div>
+  </section>
 </main>
 
 <footer>
   <div class="foot">
     <div>&copy; 2026 natv labs</div>
     <nav aria-label="More">
-      <a href="/setup/">Setup guides</a>
+      <a href="/setup/">Guides</a>
       <a href="/security/">Security</a>
       <a href="/privacy/">Privacy policy</a>
       <a href="https://ko-fi.com/natvlabs">Support natv labs</a>

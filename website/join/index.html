@@ -31,67 +31,69 @@
 <nav class="bar" aria-label="Message Link">
   <a class="brand" href="../"><img src="../assets/icon-64.png" alt="" width="28" height="28">Message Link</a>
   <a class="wide" href="../features/">Features</a>
-  <a class="wide" href="../setup/">Get started</a>
   <a class="wide" href="../windows/">Windows</a>
   <a class="wide" href="../android/">Android</a>
-  <details>
-    <summary><span class="wide">Server</span><span class="small-only">Menu</span> <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
-    <div class="menu">
-      <a class="small-only" href="../features/">Features</a>
-      <a class="small-only" href="../setup/">Get started</a>
-      <a class="small-only" href="../windows/">Windows</a>
-      <a class="small-only" href="../android/">Android</a>
-      <a href="../unraid/">Unraid</a>
-      <a href="../proxmox/">Proxmox</a>
-      <a href="../docker/">Docker</a>
-      <a href="../linux/">Linux</a>
-      <a href="../tailscale/">Tailscale</a>
-      <a href="../firebase/">Notifications</a>
-      <a class="small-only" href="../security/">Security</a>
-      <a class="small-only" href="../downloads/">Downloads</a>
-    </div>
-  </details>
   <a class="wide" href="../security/">Security</a>
   <a class="wide" href="../downloads/">Downloads</a>
+  <span class="wide sep" aria-hidden="true"></span>
+  <a class="wide" href="../setup/">Guides</a>
+  <details class="small-only">
+    <summary>Menu <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+    <div class="menu">
+      <a href="../features/">Features</a>
+      <a href="../windows/">Windows</a>
+      <a href="../android/">Android</a>
+      <a href="../security/">Security</a>
+      <a href="../downloads/">Downloads</a>
+      <a href="../setup/">Guides</a>
+    </div>
+  </details>
 </nav>
 
 <main>
   <h1>Add a phone to your server</h1>
-  <p id="for" hidden>This code adds a phone to the Message Link Server <strong id="server"></strong>.</p>
+  <p class="lead" id="for" hidden>This code adds a phone to the Message Link Server <strong id="server"></strong>.</p>
 
   <section id="android" hidden>
     <p><a class="button" id="open" href="#">Open in Message Link</a></p>
-    <p>If nothing happens, open Message Link, choose <strong>I have a server</strong>, then <strong>Scan your server's code</strong>, and scan the code on your server's screen again.</p>
+    <p>In the app, sign in to Tailscale if it asks, check the server shown, then choose <strong>Join</strong>.</p>
+    <p class="quiet">If nothing happens, open Message Link, choose <strong>I have a server</strong>, then <strong>Scan your server's code</strong>, and scan the code on your server's page.</p>
   </section>
 
   <section id="no-app" hidden>
     <div class="note warn">
-      <p><strong>Message Link isn't on this phone yet.</strong> Message Link for Android is in invite-only testing on Google Play and isn't public yet. Once it's installed, scan the code from inside the app: <strong>I have a server</strong>, then <strong>Scan your server's code</strong>.</p>
+      <p><strong>Message Link isn't on this phone yet.</strong> The Android app is in invite-only testing on Google Play and isn't public yet. Once it's installed, show the code on your server's page again and scan it from the app: <strong>I have a server</strong>, then <strong>Scan your server's code</strong>. <a href="../android/">Learn more</a>.</p>
     </div>
   </section>
 
   <section id="elsewhere" hidden>
-    <p>This is a code for Message Link on an Android phone, so there's nothing to do with it in this browser. Scan it with the phone instead: in Message Link, choose <strong>I have a server</strong>, then <strong>Scan your server's code</strong>.</p>
-    <p>Adding a PC? Use <strong>Add a PC</strong> on the server's page. It shows the server's address to enter in Message Link for Windows, which then asks to join. See the <a href="../windows/#server">Windows guide</a>.</p>
+    <p>The code works in Message Link on an Android phone, not in this browser. Scan it with the phone: in the app, choose <strong>I have a server</strong>, then <strong>Scan your server's code</strong>.</p>
+    <p>Adding a PC? Use <strong>Add a PC</strong> on your server's page. It shows the address to enter in Message Link for Windows. <a href="../pc/#server">Learn more</a>.</p>
   </section>
 
   <div class="note warn" id="damaged" hidden>
-    <p>This link is missing part of the code. Show the code on your server's page again, and scan it from Message Link on your phone.</p>
+    <p><strong>Part of this code is missing.</strong> Show the code on your server's page again, then scan it from Message Link on your phone.</p>
   </div>
 
   <div class="note warn" id="newer" hidden>
-    <p>This code comes from a newer Message Link Server than your phone's Message Link knows. If Message Link asks for an update, update it and scan a new code from your own server's page.</p>
+    <p><strong>This code is from a newer Message Link Server.</strong> Scan it from Message Link on your phone. If the app asks for an update, update it, then scan a new code from your own server's page.</p>
   </div>
 
   <section id="general">
-    <h2>What this is</h2>
-    <p>When you add a phone on your Message Link Server's page, it shows a code. Scan it with Message Link on the phone, check the server shown, then choose <strong>Join</strong>. Opening a link alone does not join. There is nothing to type: the code holds the server's name, the proof that it's really your server, and a one-time pairing code that works for 10 minutes.</p>
-    <p>If your phone's camera app brought you here, that's fine. Open Message Link and scan the code from there: <strong>I have a server</strong>, then <strong>Scan your server's code</strong>.</p>
-    <p>Don't have Message Link for Android? It's in invite-only testing on Google Play and isn't public yet. <a href="../setup/">Get started</a> shows what else you can do.</p>
+    <p class="lead"><strong>Scan your server's code to join.</strong> There's nothing to type.</p>
+    <ol class="steps">
+      <li><p><strong>Show the code.</strong> On your server's page, choose <strong>Add a phone</strong>.</p></li>
+      <li><p><strong>Scan it.</strong> In Message Link on the phone, choose <strong>I have a server</strong>, then <strong>Scan your server's code</strong>.</p></li>
+      <li><p><strong>Sign in to Tailscale</strong> if your phone asks. Use the same account as your server.</p></li>
+      <li><p><strong>Join.</strong> Check that the server shown is yours, then choose <strong>Join</strong>.</p></li>
+    </ol>
+    <p>The code holds the server's name, the proof that it's really your server, and a one-time pairing code that works for 10 minutes. Opening a link alone does not join.</p>
+    <p>If your phone's camera app brought you here, open Message Link and scan the code from there.</p>
+    <p class="status slim"><strong>In invite-only testing on Google Play.</strong> Message Link for Android isn't public yet. <a href="../android/">Learn more</a>.</p>
   </section>
 
   <div class="note">
-    <p><strong>Your code stays on this device.</strong> It's in the part of the address after the <code>#</code>, which browsers never send to a website. This page reads it only to show what it's for, and sends it nowhere.</p>
+    <p><strong>Your code stays on this device.</strong> It's in the part of the address after the <code>#</code>, which browsers never send to a website. This page reads it in your browser to show which server it's for. On an Android phone it also puts the code in the <strong>Open in Message Link</strong> button, which hands it to the app on the same phone when you tap it. The page never sends it over the internet.</p>
   </div>
 </main>
 
@@ -99,7 +101,7 @@
   <div class="foot">
     <div>&copy; 2026 natv labs</div>
     <nav aria-label="More">
-      <a href="../setup/">Setup guides</a>
+      <a href="../setup/">Guides</a>
       <a href="../security/">Security</a>
       <a href="../privacy/">Privacy policy</a>
       <a href="https://ko-fi.com/natvlabs">Support natv labs</a>

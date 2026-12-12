@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy policy · Message Link</title>
-<meta name="description" content="Privacy policy for Message Link for Windows, Message Link for Android and Message Link Server. natv labs collects none of your data.">
+<meta name="description" content="Privacy policy for Message Link for Windows, Message Link for Android and Message Link Server. natv labs receives nothing from the app.">
 <link rel="icon" href="../assets/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="../assets/icon-192.png">
 <link rel="stylesheet" href="../assets/site.css">
@@ -29,76 +29,90 @@
 <nav class="bar" aria-label="Message Link">
   <a class="brand" href="../"><img src="../assets/icon-64.png" alt="" width="28" height="28">Message Link</a>
   <a class="wide" href="../features/">Features</a>
-  <a class="wide" href="../setup/">Get started</a>
   <a class="wide" href="../windows/">Windows</a>
   <a class="wide" href="../android/">Android</a>
-  <details>
-    <summary><span class="wide">Server</span><span class="small-only">Menu</span> <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
-    <div class="menu">
-      <a class="small-only" href="../features/">Features</a>
-      <a class="small-only" href="../setup/">Get started</a>
-      <a class="small-only" href="../windows/">Windows</a>
-      <a class="small-only" href="../android/">Android</a>
-      <a href="../unraid/">Unraid</a>
-      <a href="../proxmox/">Proxmox</a>
-      <a href="../docker/">Docker</a>
-      <a href="../linux/">Linux</a>
-      <a href="../tailscale/">Tailscale</a>
-      <a href="../firebase/">Notifications</a>
-      <a class="small-only" href="../security/">Security</a>
-      <a class="small-only" href="../downloads/">Downloads</a>
-    </div>
-  </details>
   <a class="wide" href="../security/">Security</a>
   <a class="wide" href="../downloads/">Downloads</a>
+  <span class="wide sep" aria-hidden="true"></span>
+  <a class="wide" href="../setup/">Guides</a>
+  <details class="small-only">
+    <summary>Menu <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+    <div class="menu">
+      <a href="../features/">Features</a>
+      <a href="../windows/">Windows</a>
+      <a href="../android/">Android</a>
+      <a href="../security/">Security</a>
+      <a href="../downloads/">Downloads</a>
+      <a href="../setup/">Guides</a>
+    </div>
+  </details>
 </nav>
 
 <main>
   <h1>Privacy policy</h1>
-  <p class="quiet">Updated 2026-12-11. Applies to Message Link for Windows, Message Link for Android and Message Link Server.</p>
+  <p class="quiet">Updated 2026-12-12. Applies to Message Link for Windows, Message Link for Android and Message Link Server.</p>
 
-  <p>Message Link shows your Google Messages, Messenger, Google Voice and Instagram conversations, and your Hermes Agent assistants, in one app. It is made by natv labs. This policy covers what the app stores, where it sends information, and what natv labs receives.</p>
+  <p class="lead"><strong>natv labs receives nothing from the app.</strong> What Message Link keeps is on your devices, on your Message Link Server and in that server's backups.</p>
+
+  <p>Message Link shows your Google Messages, Messenger, Google Voice and Instagram conversations, and your Hermes Agent assistants, in one app. It is made by natv labs. It always works through your Message Link Server: the one built into Message Link for Windows, or one you run on another computer. This policy covers what the app and the server store, where they send information, and what natv labs receives.</p>
 
   <section class="part">
     <h2>What natv labs receives</h2>
     <div>
-      <p>None of your data. natv labs runs no servers that receive your messages, contacts, sign-ins or usage, and the app has no ads, analytics or tracking. The app connects from your device, or from a Message Link Server you run, directly to Google and Meta, as their own apps and websites do.</p>
+      <p>Nothing from the app. natv labs runs no servers that receive your messages, contacts, sign-ins or usage, and the app has no ads, analytics or tracking. Your Message Link Server connects directly to each service you set up, as that service's own apps and websites do, and your phone and PC connect to your server. Everyone else the app or the server contacts is listed under Who the app sends information to. Two things reach natv labs outside the app: the statistics the stores show it, and email you choose to send.</p>
     </div>
   </section>
 
   <section class="part">
     <h2>What the app stores, and where</h2>
     <div>
-      <p>The app keeps the following on your device, or on a Message Link Server you run yourself:</p>
+      <p>Message Link keeps the following on your Message Link Server and on each phone and PC that uses it:</p>
       <ul class="box">
-        <li>your sign-ins to the services you connect, protected by your operating system so only your user account can read them;</li>
-        <li>copies of your conversations, contacts and photos, so they load quickly and work offline;</li>
-        <li>settings and diagnostic logs. The logs hold counts, timings and outcomes, and leave out message text, names and phone numbers.</li>
+        <li>Your sign-ins to the services you connect, on your server only. A server on a Windows PC seals them to your Windows account. A server on another computer encrypts them with a key it keeps apart from its data. Each phone and PC keeps its own key to your server.</li>
+        <li>Copies of your conversations, contacts and photos, so they load quickly and work offline.</li>
+        <li>Settings and diagnostic logs. The logs hold counts, timings and outcomes, and leave out message text, names and phone numbers.</li>
+        <li>Your server's backups, once you give it a folder and a password. It writes one encrypted file a day to the folder or network share you choose. A backup holds your conversations, saved photos, scheduled messages and the server's settings and devices, and never a sign-in to a service.</li>
       </ul>
-      <p>On Android, if you turn on Save contacts from your PC, the app looks up and adds contacts in the Google account you choose. It tells your server what it found.</p>
-      <p>None of this is sent to natv labs. Uninstalling the Microsoft Store or Google Play version removes it; the Windows installer version asks whether to.</p>
+      <p>On Android, if you turn on Save contacts from your PC, a contact you add on your PC goes through your server to your phone, which saves it in the Google account you choose. Android syncs it to Google like any other contact. Your phone tells your server the name of that account, whether each contact was saved and under what name, and, when you search for a contact from your PC, the names that match.</p>
+      <p>None of this is sent to natv labs. Uninstalling Message Link from a phone or PC removes what it keeps there. Backups stay in the folder you chose.</p>
     </div>
   </section>
 
   <section class="part">
     <h2>Who the app sends information to</h2>
     <div>
-      <ul class="box">
-        <li><strong>The messaging services you connect</strong> (Google Messages, Messenger, Google Voice, Instagram). Your messages, sign-ins and contacts go to them, because that is how sending and receiving works. Their own privacy policies apply to what they do with it.</li>
-        <li><strong>Hermes Agent</strong>, if you add an assistant. Your server sends it only what you write in that assistant's conversation, at the address you gave it.</li>
-        <li><strong>Websites in links you receive</strong>, only to show a preview of the link. Links from people who aren't in your contacts are previewed only when you ask.</li>
-        <li><strong>GIPHY</strong>, only if you add your own GIPHY key and search for a GIF. Your search words go to GIPHY.</li>
-        <li><strong>Your own Message Link Server</strong>, if you set one up. Your phone and PC talk to it directly or over your own Tailscale network. Phone notifications from it go through Google's Firebase service, in a Firebase project you create. Each notification is encrypted so only your phone can read it. Firebase gives the app an installation ID and a token, and your server uses the token to reach your phone.</li>
-        <li><strong>Tailscale</strong>, if your devices reach your server through it. Message Link signs in to your own Tailscale account and sends Tailscale's servers each device's name, its network addresses and its public keys, so your devices can find each other. Your messages travel encrypted between your own devices, and Tailscale can't read them.</li>
-        <li><strong>Microsoft Store or Google Play</strong>, for installing and updating the app, under their own policies.</li>
-      </ul>
+      <dl class="fields">
+        <div><dt>The messaging services you connect</dt><dd>Google Messages, Messenger, Google Voice, Instagram. Your server signs in to each one and exchanges your messages, photos and files with it, because that is how sending and receiving works. It also sends what the service's own app would: who you write to, the names you search for, and your reactions, typing and read receipts. Each service sees your server's internet address. Their own privacy policies apply to what they do with it.</dd></div>
+        <div><dt>Hermes Agent</dt><dd>If you add an assistant. Your server sends an assistant only what you write or attach in that assistant's own conversation, to the address set for it on your server's page.</dd></div>
+        <div><dt>Websites in links you receive</dt><dd>Only to show a preview of the link. Your server asks the site for the page's title, description and picture, with none of your sign-ins or cookies. The site sees the link's address and your server's internet address, so the site, and whoever sent the link, can tell that the message arrived or was opened, and from where. A link from someone who isn't a saved contact, in a conversation you haven't written in, gets no preview and nothing is fetched. The exception is a Facebook or Instagram post shared in Messenger, whose preview is fetched from Meta when the message arrives. You can turn link previews off in Message Link for Windows.</dd></div>
+        <div><dt>GIPHY</dt><dd>Only if you save your own GIPHY key in Message Link for Windows. When you open the GIF tab or search in it, your PC sends GIPHY your key and your search words, and downloads the GIFs it shows from GIPHY.</dd></div>
+        <div><dt>Your Message Link Server</dt><dd>Your phone and PC send it what you write and get your conversations from it, on your home network or over your own Tailscale network. The server built into Message Link for Windows runs on that PC.</dd></div>
+        <div><dt>Google's Firebase service</dt><dd>If you set up phone notifications. Your server sends each notification to Google's Firebase service, in a Firebase project you create, and Google delivers it to your phone. Each notification is encrypted so only your phone can read it. Google sees which phone it is for, when it was sent and how urgent it is. Firebase gives the app an installation ID and a token, and your server uses the token to reach your phone.</dd></div>
+        <div><dt>Tailscale</dt><dd>If your devices reach your server through it. You sign each device in to your own Tailscale account, and it gives Tailscale's servers its name, operating system, network addresses and public keys, so your devices can find each other. Tailscale's relays may carry the connection. Your messages travel encrypted between your own devices, and Tailscale can't read them. Tailscale's own diagnostic logging is turned off, so no log is uploaded. If HTTPS Certificates are turned on in your Tailscale network, your server's Tailscale name is listed in public certificate logs. If you give your server a Tailscale OAuth client, it uses Tailscale's API to turn off key expiry, approve your devices and add an access rule.</dd></div>
+        <div><dt>Microsoft Store or Google Play</dt><dd>For installing and updating the app, under their own policies. Message Link for Windows asks the Store for updates about once a day. They show natv labs totals such as installs and crashes, with a crash's technical details, never who you are.</dd></div>
+        <div><dt>GitHub and Google, for server updates</dt><dd>Only for a server on another computer. On Linux or Proxmox it checks GitHub each night for a new release, and Google for a new Chrome if it was installed with Chrome for Google sign-ins. On Docker or Unraid, the server's image comes from GitHub's container registry. Each request shows your server's internet address, as any download does.</dd></div>
+      </dl>
     </div>
   </section>
 
   <section class="part">
     <h2>Deleting your data</h2>
     <div>
-      <p>Everything the app keeps is on your devices and your own server, so natv labs has no copy to delete. Uninstalling the app removes what it keeps on that device. To disconnect a phone or PC, remove it on your server's page. Uninstalling the server and deleting its data folder removes the rest.</p>
+      <p>What Message Link keeps is on your devices, on your Message Link Server and in that server's backups, so natv labs has no copy to delete.</p>
+      <ul class="box">
+        <li>Uninstalling Message Link from a phone or PC removes what it keeps there. On a PC that includes the PC's own server, with its sign-ins and saved conversations.</li>
+        <li>A server on another computer keeps its data and its keys when you remove the program. Delete both to remove the rest.</li>
+        <li>Backups stay in the folder you chose until you delete them. So do photos and files you saved from a conversation, and contacts saved to your Google account.</li>
+        <li>To disconnect a phone or PC, remove it on your server's page. To sign your server out of a service, remove that account there before you uninstall.</li>
+        <li>What the messaging services, Tailscale and Google hold is in your accounts with them, and is deleted there.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="part">
+    <h2>This website</h2>
+    <div>
+      <p>This website is a set of plain pages hosted by GitHub Pages. It sets no cookies and runs no analytics. GitHub, which serves it, may keep its own server logs under <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener">its privacy statement</a>. The page an Add a phone code opens reads the code in your browser only. The code is never sent to the website.</p>
     </div>
   </section>
 
@@ -119,14 +133,7 @@
   <section class="part">
     <h2>Contact</h2>
     <div>
-      <p>Questions: <a href="mailto:info@natvlabs.com">info@natvlabs.com</a>.</p>
-    </div>
-  </section>
-
-  <section class="part">
-    <h2>This website</h2>
-    <div>
-      <p>This website is a set of plain pages hosted by GitHub Pages. It sets no cookies and runs no analytics. GitHub, which serves it, may keep its own server logs under <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener">its privacy statement</a>.</p>
+      <p>Questions: <a href="mailto:info@natvlabs.com">info@natvlabs.com</a>. If you email natv labs, it receives your address and what you write, and uses them only to answer you or to invite you to the Android test.</p>
     </div>
   </section>
 </main>
@@ -135,7 +142,7 @@
   <div class="foot">
     <div>&copy; 2026 natv labs</div>
     <nav aria-label="More">
-      <a href="../setup/">Setup guides</a>
+      <a href="../setup/">Guides</a>
       <a href="../security/">Security</a>
       <a href="../privacy/">Privacy policy</a>
       <a href="https://ko-fi.com/natvlabs">Support natv labs</a>

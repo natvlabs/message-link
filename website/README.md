@@ -1,8 +1,9 @@
 # Message Link website
 
-The website for Message Link. It explains what Message Link is and how to choose a setup, and has a guide for each
-place Message Link Server runs (Windows, Unraid, Proxmox, Docker, Linux). It also holds the Tailscale and Firebase
-guides the server's page links to, the page a server's "Add a phone" code opens, and the privacy policy.
+The website for Message Link. Its pages are of two kinds. Pages about the app say what Message Link is: the overview,
+Features, Windows, Android, Security and Downloads. Guides say how to set it up: Get started, one for each place
+Message Link Server runs on Linux (Unraid, Proxmox, Docker, Linux), Tailscale, Notifications, Add a phone (`phone/`)
+and Add a PC (`pc/`). The site also holds the page a server's "Add a phone" code opens, and the privacy policy.
 
 The site is plain HTML with one stylesheet (`assets/site.css`). Its header, footer, colors, buttons and cards copy
 natvlabs.com, so a change to those there is made here too. The overview follows that site's app pages, and each of its
@@ -10,8 +11,11 @@ features leads to its part of `features/`, so a feature added to one is added to
 Inter (`assets/inter.woff2`, under the SIL Open Font License in `assets/inter-OFL.txt`). There is no build
 step, no framework, nothing loaded from another site, no analytics and no cookies.
 
-Every page carries the same bar of Message Link's pages under the header, with the server guides in its Server menu. On
-a phone the whole bar is one menu. Adding a page means adding it to the bar on every page.
+Every page carries the same bar under the header: the pages about the app, then Guides, which opens Get started. On a
+phone the bar is one menu. Every guide carries the same side list of the guides, and its sections run in one column. On
+a phone the side list is a menu that names the guide being read. A link that says "guide" leads to a guide, and a link
+to a page about the app says "Learn more". A new page about the app is added to the bar on every page. A new guide is
+added to the side list on every guide.
 
 There are four scripts. `assets/menu.js` closes the menus on Escape or a click elsewhere; they open and close without
 it. `assets/ribbons.js` moves light along the overview's ribbons, and nothing moves when the system asks for reduced
@@ -64,5 +68,3 @@ node tools/check-security.mjs  # each Security section's Learn more leads to its
   `index.html`, `downloads/index.html` and `windows/index.html` say "coming soon".
 - The Android download, once the app leaves invite-only testing, in `index.html`, `downloads/index.html`,
   `android/index.html` and `join/index.html`.
-- The server image, the Linux package and the Proxmox script's address, once they're public, in the notes at the top
-  of `unraid/`, `proxmox/`, `docker/` and `linux/`.

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Android · Message Link</title>
-<meta name="description" content="Message Link for Android: Google Messages, Messenger, Google Voice and Instagram on your phone, through your own Message Link Server.">
+<meta name="description" content="Message Link for Android: Google Messages, Messenger, Google Voice, Instagram and Hermes Agent on your phone, from a server you host yourself.">
 <link rel="icon" href="../assets/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="../assets/icon-192.png">
 <link rel="stylesheet" href="../assets/site.css">
@@ -29,35 +29,30 @@
 <nav class="bar" aria-label="Message Link">
   <a class="brand" href="../"><img src="../assets/icon-64.png" alt="" width="28" height="28">Message Link</a>
   <a class="wide" href="../features/">Features</a>
-  <a class="wide" href="../setup/">Get started</a>
   <a class="wide" href="../windows/">Windows</a>
   <a class="wide" href="../android/" aria-current="page">Android</a>
-  <details>
-    <summary><span class="wide">Server</span><span class="small-only">Menu</span> <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
-    <div class="menu">
-      <a class="small-only" href="../features/">Features</a>
-      <a class="small-only" href="../setup/">Get started</a>
-      <a class="small-only" href="../windows/">Windows</a>
-      <a class="small-only" href="../android/" aria-current="page">Android</a>
-      <a href="../unraid/">Unraid</a>
-      <a href="../proxmox/">Proxmox</a>
-      <a href="../docker/">Docker</a>
-      <a href="../linux/">Linux</a>
-      <a href="../tailscale/">Tailscale</a>
-      <a href="../firebase/">Notifications</a>
-      <a class="small-only" href="../security/">Security</a>
-      <a class="small-only" href="../downloads/">Downloads</a>
-    </div>
-  </details>
   <a class="wide" href="../security/">Security</a>
   <a class="wide" href="../downloads/">Downloads</a>
+  <span class="wide sep" aria-hidden="true"></span>
+  <a class="wide" href="../setup/">Guides</a>
+  <details class="small-only">
+    <summary>Menu <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+    <div class="menu">
+      <a href="../features/">Features</a>
+      <a href="../windows/">Windows</a>
+      <a href="../android/" aria-current="page">Android</a>
+      <a href="../security/">Security</a>
+      <a href="../downloads/">Downloads</a>
+      <a href="../setup/">Guides</a>
+    </div>
+  </details>
 </nav>
 
 <main>
   <h1>Message Link for Android</h1>
-  <p class="lead">All four services in one inbox on your phone, and your Hermes Agent assistants beside them, through your own Message Link Server.</p>
+  <p class="lead"><strong>Your conversations on your phone, wherever you are.</strong> Google Messages, Messenger, Google Voice, Instagram and Hermes Agent in one inbox, from a server you host yourself.</p>
 
-  <p class="status slim"><strong>In invite-only testing on Google Play.</strong> It isn't public yet. This page will link to the Play listing once it's up.</p>
+  <p class="status slim"><strong>Invite-only testing on Google Play.</strong> The app isn't public yet. For an invite, email <a href="mailto:info@natvlabs.com">info@natvlabs.com</a>.</p>
   <div class="badges">
     <span class="badge soon">
       <img class="play" src="../assets/badges/google-play.png" width="165" height="64" alt="Google Play">
@@ -68,11 +63,25 @@
     <h2>A look around</h2>
     <div>
       <div class="gallery tall">
-        <figure><a href="inbox.png"><img src="inbox.png" width="540" height="1170" loading="lazy" alt="The conversation list, with conversations from all four services and two Hermes assistants."></a><figcaption>Every service in one list.</figcaption></figure>
-        <figure><a href="merged-light.png"><img src="merged-light.png" width="540" height="1170" loading="lazy" alt="Becca's Instagram and Google Messages conversations shown together, in light mode."></a><figcaption>One person's conversations from several services, shown as one. Light or dark.</figcaption></figure>
+        <figure><a href="inbox.png"><img src="inbox.png" width="540" height="1170" loading="lazy" alt="The conversation list: conversations from Google Messages, Messenger, Google Voice and Instagram, and two Hermes assistants."></a><figcaption>Every service in one list.</figcaption></figure>
+        <figure><a href="merged-light.png"><img src="merged-light.png" width="540" height="1170" loading="lazy" alt="Becca's Instagram and Google Messages conversations shown together, in light mode."></a><figcaption>One person, one conversation, whichever service they wrote on. Light or dark.</figcaption></figure>
         <figure><a href="actions.png"><img src="actions.png" width="540" height="1170" loading="lazy" alt="A message held down: reactions above it, and Reply, Copy, Forward, Star, Select more, Info and Delete for me below."></a><figcaption>Press and hold a message to react, reply, forward or star it.</figcaption></figure>
+        <figure><a href="../features/search-phone.png"><img src="../features/search-phone.png" width="540" height="1170" loading="lazy" alt="Search results for Grandma: her conversation, then two messages that mention her."></a><figcaption>Search all your services at once.</figcaption></figure>
+        <figure><a href="../features/voicemail-phone.png"><img src="../features/voicemail-phone.png" width="540" height="1170" loading="lazy" alt="Grandma's voicemail playing, its transcript lit up to the words heard so far."></a><figcaption>Google Voice voicemail, with its transcript.</figcaption></figure>
+        <figure><a href="../features/hermes-phone.png"><img src="../features/hermes-phone.png" width="540" height="1170" loading="lazy" alt="A Hermes conversation: a question about a hike, and a reply with a plan, a table of times and a list of what to bring."></a><figcaption>Your Hermes Agent assistants, right beside your friends and family.</figcaption></figure>
       </div>
-      <p class="quiet">Screenshots are from the built-in demo. <a href="../features/">See all features</a>.</p>
+      <p class="quiet">Pictures show sample conversations.</p>
+    </div>
+  </section>
+
+  <section class="part">
+    <h2>More on Android</h2>
+    <div>
+      <div class="tiles">
+        <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6 4 11.5 9.5 17"/><path d="M4 11.5h10a6 6 0 0 1 6 6V19"/></svg><h3>Reply from a notification</h3><p>Each notification shows who wrote it. Answer right there, without opening the app.</p></div>
+        <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.2"/><path d="M3.7 10.5l6.2.9M20.3 10.5l-6.2.9M12 14.2v6.3"/></svg><h3>Android Auto</h3><p>In the car, it lists your newest conversations, reads them aloud and takes your reply.</p></div>
+        <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6.5" cy="12" r="3.5"/><circle cx="17.5" cy="12" r="3.5"/><path d="M6.5 15.5h11"/></svg><h3>Visual voicemail</h3><p>Read Google Voice voicemail like a text, or play the recording. The transcript follows along as it plays.</p></div>
+      </div>
     </div>
   </section>
 
@@ -80,43 +89,23 @@
     <h2>What you need</h2>
     <div>
       <ul class="box checks">
-        <li>An Android phone with Android 12 or later.</li>
+        <li>A phone with Android 12 or later.</li>
         <li>A Message Link Server, on your Windows PC or a computer that's always on. <a href="../setup/">Get started</a> shows how to choose.</li>
-        <li>A free <a href="../tailscale/">Tailscale</a> account, so the phone reaches the server away from home. Message Link runs Tailscale itself, so you don't need the Tailscale app.</li>
-        <li>Notifications set up on the server with a free <a href="../firebase/">Firebase project</a> of your own. A phone needs them before it can join.</li>
       </ul>
     </div>
   </section>
 
-  <section class="part" id="join">
-    <h2>Join your server</h2>
-    <div>
-      <ol class="steps">
-        <li><p><strong>Show the code.</strong> On the server's page, choose <strong>Add a phone</strong>.</p></li>
-        <li><p><strong>Scan it.</strong> In Message Link on the phone, choose <strong>I have a server</strong>, then <strong>Scan your server's code</strong>. There's nothing to type.</p></li>
-        <li><p><strong>Sign in to Tailscale</strong> with the same account as the server, if the phone asks.</p></li>
-        <li><p><strong>Check the server shown</strong>, then choose <strong>Join</strong>.</p></li>
-      </ol>
-      <p>To see the app before joining a server, choose <strong>Look around with sample conversations</strong> on the welcome screen. It opens a demo with example conversations. Nothing leaves the phone.</p>
-    </div>
-  </section>
-
-  <section class="part">
-    <h2>Away from the app</h2>
-    <div>
-      <ul class="box">
-        <li>Notifications show who wrote each message, and you can reply from them, or from a watch.</li>
-        <li>In the car, Android Auto lists your newest conversations, reads them aloud and takes your reply.</li>
-      </ul>
-    </div>
-  </section>
+    <div class="actions">
+    <a class="button" href="../setup/">Get started <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    <a class="button plain" href="../phone/">Phone guide</a>
+  </div>
 </main>
 
 <footer>
   <div class="foot">
     <div>&copy; 2026 natv labs</div>
     <nav aria-label="More">
-      <a href="../setup/">Setup guides</a>
+      <a href="../setup/">Guides</a>
       <a href="../security/">Security</a>
       <a href="../privacy/">Privacy policy</a>
       <a href="https://ko-fi.com/natvlabs">Support natv labs</a>

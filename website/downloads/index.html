@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Downloads · Message Link</title>
-<meta name="description" content="Download Message Link for Windows, Android, and Message Link Server for Unraid, Proxmox, Docker and Linux.">
+<meta name="description" content="Where to get Message Link for Windows and Android, and the Linux server for Unraid, Proxmox, Docker or your own Linux machine.">
 <link rel="icon" href="../assets/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="../assets/icon-192.png">
 <link rel="stylesheet" href="../assets/site.css">
@@ -29,65 +29,61 @@
 <nav class="bar" aria-label="Message Link">
   <a class="brand" href="../"><img src="../assets/icon-64.png" alt="" width="28" height="28">Message Link</a>
   <a class="wide" href="../features/">Features</a>
-  <a class="wide" href="../setup/">Get started</a>
   <a class="wide" href="../windows/">Windows</a>
   <a class="wide" href="../android/">Android</a>
-  <details>
-    <summary><span class="wide">Server</span><span class="small-only">Menu</span> <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
-    <div class="menu">
-      <a class="small-only" href="../features/">Features</a>
-      <a class="small-only" href="../setup/">Get started</a>
-      <a class="small-only" href="../windows/">Windows</a>
-      <a class="small-only" href="../android/">Android</a>
-      <a href="../unraid/">Unraid</a>
-      <a href="../proxmox/">Proxmox</a>
-      <a href="../docker/">Docker</a>
-      <a href="../linux/">Linux</a>
-      <a href="../tailscale/">Tailscale</a>
-      <a href="../firebase/">Notifications</a>
-      <a class="small-only" href="../security/">Security</a>
-      <a class="small-only" href="../downloads/" aria-current="page">Downloads</a>
-    </div>
-  </details>
   <a class="wide" href="../security/">Security</a>
   <a class="wide" href="../downloads/" aria-current="page">Downloads</a>
+  <span class="wide sep" aria-hidden="true"></span>
+  <a class="wide" href="../setup/">Guides</a>
+  <details class="small-only">
+    <summary>Menu <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+    <div class="menu">
+      <a href="../features/">Features</a>
+      <a href="../windows/">Windows</a>
+      <a href="../android/">Android</a>
+      <a href="../security/">Security</a>
+      <a href="../downloads/" aria-current="page">Downloads</a>
+      <a href="../setup/">Guides</a>
+    </div>
+  </details>
 </nav>
 
 <main>
   <h1>Downloads</h1>
-  <p class="lead">The Windows and Android apps aren't public yet. Message Link Server is available now.</p>
+  <p class="lead"><strong>The Linux server is available now.</strong> Message Link for Windows is coming soon to the Microsoft Store, and the Android app is in invite-only testing on Google Play.</p>
 
-  <section class="part">
-    <h2>Apps</h2>
-    <div>
-      <div class="picks">
-        <div class="pick">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1"/><rect x="13" y="13" width="7.5" height="7.5" rx="1"/></svg>
-          <h3>Windows</h3>
-          <p>For Windows 11 on x64 PCs. It includes the server and the <code>mlink</code> terminal client.</p>
-          <span class="badge soon"><img src="../assets/badges/microsoft-store.svg" width="161" height="44" alt="Microsoft Store"></span>
-          <span class="more"><a href="../windows/">Windows guide <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><span class="state">Coming soon</span></span>
-        </div>
-        <div class="pick">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="3" width="11" height="18" rx="2"/><path d="M11 17.5h2"/></svg>
-          <h3>Android</h3>
-          <p>For Android 12 or later. It connects to your own Message Link Server.</p>
-          <span class="badge soon"><img class="play" src="../assets/badges/google-play.png" width="165" height="64" alt="Google Play"></span>
-          <span class="more"><a href="../android/">Android guide <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><span class="state">Invite-only testing</span></span>
-        </div>
-      </div>
+  <div class="picks get">
+    <div class="pick">
+      <div class="peek"><img class="window" src="../assets/card-windows.jpg" width="800" height="340" alt="Message Link on Windows: the photos shared with Becca, newest first."></div>
+      <h2>Windows</h2>
+      <p>The full app for your PC, with your own server built in. Includes <code>mlink</code>, for reading and answering from Windows Terminal. For Windows 11 (x64).</p>
+      <span class="badge soon"><img src="../assets/badges/microsoft-store.svg" width="161" height="44" alt="Microsoft Store"></span>
+      <span class="more"><a href="../windows/">Learn more <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><span class="state">Coming soon</span></span>
     </div>
-  </section>
+    <div class="pick">
+      <div class="peek"><img class="phone" src="../assets/card-android.jpg" width="420" height="350" alt="Message Link on Android: a conversation with Becca."></div>
+      <h2>Android</h2>
+      <p>Your conversations on your phone, wherever you are. It joins your own server, on your PC or a Linux machine. For Android 12 or later.</p>
+      <span class="badge soon"><img class="play" src="../assets/badges/google-play.png" width="165" height="64" alt="Google Play"></span>
+      <span class="more"><a href="../android/">Learn more <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><span class="state">Invite-only testing</span></span>
+    </div>
+    <div class="pick">
+      <div class="peek logos"><span><img src="../assets/logos/unraid.svg" width="30" height="30" alt=""></span><span><img src="../assets/logos/proxmox.svg" width="30" height="30" alt=""></span><span><img src="../assets/logos/docker.svg" width="30" height="30" alt=""></span><span><img src="../assets/logos/linux.svg" width="30" height="30" alt=""></span></div>
+      <h2>Linux server</h2>
+      <p>Runs headless, around the clock, on Unraid, Proxmox, Docker or your own Linux machine. For a 64-bit x86 computer that stays on.</p>
+      <span class="more"><a href="../setup/#home-server">Server guides <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><span class="state">Available now</span></span>
+    </div>
+  </div>
 
   <section class="part">
-    <h2>Message Link Server</h2>
+    <h2>Install the Linux server</h2>
     <div>
-      <p>For a 64-bit x86 computer that stays on. The server is the same however you install it.</p>
+      <p>Pick the guide for where it will run. It's the same server whichever one you choose. ARM boards like the Raspberry Pi aren't supported.</p>
       <div class="cards">
-        <a class="card has-logo" href="../docker/"><img class="card-logo" src="../assets/logos/docker.svg" alt="" width="22" height="22"><h3>Docker</h3><p>The image is <code>ghcr.io/natvlabs/messages-server:latest</code>.</p><span class="more">Docker guide</span></a>
-        <a class="card has-logo" href="../linux/"><img class="card-logo" src="../assets/logos/linux.svg" alt="" width="22" height="22"><h3>Linux</h3><p>A signed package from GitHub Releases that runs as a systemd service.</p><span class="more">Linux guide</span></a>
-        <a class="card has-logo" href="../proxmox/"><img class="card-logo" src="../assets/logos/proxmox.svg" alt="" width="22" height="22"><h3>Proxmox</h3><p>A signed script from GitHub Releases that makes an LXC container.</p><span class="more">Proxmox guide</span></a>
-        <a class="card has-logo" href="../unraid/"><img class="card-logo" src="../assets/logos/unraid.svg" alt="" width="22" height="22"><h3>Unraid</h3><p>A Community Applications template for the Docker image.</p><span class="more">Unraid guide</span></a>
+        <a class="card has-logo" href="../unraid/"><img class="card-logo" src="../assets/logos/unraid.svg" alt="" width="22" height="22"><h3>Unraid</h3><p>Install it from Community Applications.</p><span class="more">Unraid guide</span></a>
+        <a class="card has-logo" href="../proxmox/"><img class="card-logo" src="../assets/logos/proxmox.svg" alt="" width="22" height="22"><h3>Proxmox</h3><p>A signed script makes an LXC container with the server in it.</p><span class="more">Proxmox guide</span></a>
+        <a class="card has-logo" href="../docker/"><img class="card-logo" src="../assets/logos/docker.svg" alt="" width="22" height="22"><h3>Docker</h3><p>Run it with Docker Compose. The image is <code>ghcr.io/natvlabs/messages-server:latest</code>.</p><span class="more">Docker guide</span></a>
+        <a class="card has-logo" href="../linux/"><img class="card-logo" src="../assets/logos/linux.svg" alt="" width="22" height="22"><h3>Linux</h3><p>A signed package that runs as a systemd service. No Docker needed.</p><span class="more">Linux guide</span></a>
       </div>
     </div>
   </section>
@@ -95,16 +91,21 @@
   <section class="part">
     <h2>Source code</h2>
     <div>
-      <p>The apps, server and helpers are open source under AGPL-3.0 on <a href="https://github.com/natvlabs/message-link" rel="noopener">GitHub</a>. Signed server releases are published on <a href="https://github.com/natvlabs/message-link/releases" rel="noopener">GitHub Releases</a>.</p>
+      <p>Message Link is open source under AGPL-3.0. The code for the apps and the server is on <a href="https://github.com/natvlabs/message-link" rel="noopener">GitHub</a>, and signed server releases are on <a href="https://github.com/natvlabs/message-link/releases" rel="noopener">GitHub Releases</a>.</p>
     </div>
   </section>
+
+  <div class="actions">
+    <a class="button" href="../setup/">Get started <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    <a class="button plain" href="../features/">See all features</a>
+  </div>
 </main>
 
 <footer>
   <div class="foot">
     <div>&copy; 2026 natv labs</div>
     <nav aria-label="More">
-      <a href="../setup/">Setup guides</a>
+      <a href="../setup/">Guides</a>
       <a href="../security/">Security</a>
       <a href="../privacy/">Privacy policy</a>
       <a href="https://ko-fi.com/natvlabs">Support natv labs</a>

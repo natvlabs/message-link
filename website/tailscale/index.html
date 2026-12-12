@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tailscale · Message Link</title>
-<meta name="description" content="How Message Link uses Tailscale so your phone reaches your Message Link Server away from home, and the steps the server's page walks you through.">
+<meta name="description" content="How Message Link uses Tailscale so your phone or another PC reaches your Message Link Server away from home, and the steps the server's page walks you through.">
 <link rel="icon" href="../assets/icon-32.png" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="../assets/icon-192.png">
 <link rel="stylesheet" href="../assets/site.css">
@@ -29,57 +29,84 @@
 <nav class="bar" aria-label="Message Link">
   <a class="brand" href="../"><img src="../assets/icon-64.png" alt="" width="28" height="28">Message Link</a>
   <a class="wide" href="../features/">Features</a>
-  <a class="wide" href="../setup/">Get started</a>
   <a class="wide" href="../windows/">Windows</a>
   <a class="wide" href="../android/">Android</a>
-  <details>
-    <summary class="here"><span class="wide">Server</span><span class="small-only">Menu</span> <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
-    <div class="menu">
-      <a class="small-only" href="../features/">Features</a>
-      <a class="small-only" href="../setup/">Get started</a>
-      <a class="small-only" href="../windows/">Windows</a>
-      <a class="small-only" href="../android/">Android</a>
-      <a href="../unraid/">Unraid</a>
-      <a href="../proxmox/">Proxmox</a>
-      <a href="../docker/">Docker</a>
-      <a href="../linux/">Linux</a>
-      <a href="../tailscale/" aria-current="page">Tailscale</a>
-      <a href="../firebase/">Notifications</a>
-      <a class="small-only" href="../security/">Security</a>
-      <a class="small-only" href="../downloads/">Downloads</a>
-    </div>
-  </details>
   <a class="wide" href="../security/">Security</a>
   <a class="wide" href="../downloads/">Downloads</a>
+  <span class="wide sep" aria-hidden="true"></span>
+  <a class="wide" href="../setup/" aria-current="page">Guides</a>
+  <details class="small-only">
+    <summary>Menu <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+    <div class="menu">
+      <a href="../features/">Features</a>
+      <a href="../windows/">Windows</a>
+      <a href="../android/">Android</a>
+      <a href="../security/">Security</a>
+      <a href="../downloads/">Downloads</a>
+      <a href="../setup/" aria-current="page">Guides</a>
+    </div>
+  </details>
 </nav>
 
+<div class="guide">
+  <aside class="guides" aria-label="Guides">
+    <details class="guides-pick">
+      <summary><span>Guides</span>Tailscale <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+      <div class="menu">
+        <a href="../setup/">Get started</a>
+        <a href="../unraid/">Unraid</a>
+        <a href="../proxmox/">Proxmox</a>
+        <a href="../docker/">Docker</a>
+        <a href="../linux/">Linux</a>
+        <a href="../tailscale/" aria-current="page">Tailscale</a>
+        <a href="../firebase/">Notifications</a>
+        <a href="../phone/">Add a phone</a>
+        <a href="../pc/">Add a PC</a>
+      </div>
+    </details>
+    <p class="guides-title">Guides</p>
+    <a href="../setup/">Get started</a>
+    <p class="guides-group">Server</p>
+    <a href="../unraid/">Unraid</a>
+    <a href="../proxmox/">Proxmox</a>
+    <a href="../docker/">Docker</a>
+    <a href="../linux/">Linux</a>
+    <p class="guides-group">Remote access and notifications</p>
+    <a href="../tailscale/" aria-current="page">Tailscale</a>
+    <a href="../firebase/">Notifications</a>
+    <p class="guides-group">Devices</p>
+    <a href="../phone/">Add a phone</a>
+    <a href="../pc/">Add a PC</a>
+  </aside>
 <main>
-  <h1 class="with-logo"><span class="logo"><img src="../assets/logos/tailscale.svg" alt="" width="26" height="26"></span>Reaching your server from anywhere</h1>
-  <p class="lead">Your phone reaches your Message Link Server through Tailscale, at home or away, without opening anything on your router to the internet.</p>
+  <h1 class="with-logo"><span class="logo"><img src="../assets/logos/tailscale.svg" alt="" width="26" height="26"></span>Remote access with Tailscale</h1>
+  <p class="lead"><strong>Reach your server from anywhere.</strong> Tailscale joins your own devices into a private network. Your phone reaches your Message Link Server through it, at home or away, and another PC uses it away from home. Nothing on your router is opened to the internet.</p>
 
   <section class="part">
-    <h2>What Tailscale is for</h2>
+    <h2>How it works</h2>
     <div>
-      <p>Tailscale makes a private network of your own devices, wherever they are. Message Link Server joins it as a machine of its own, called <code>messages-server</code>, and Message Link on your phone joins it too. Only devices signed in to your Tailscale account get through, and the server still asks each one to prove it was added.</p>
-      <ul class="box">
-        <li>A free personal Tailscale account is enough.</li>
-        <li>Message Link runs Tailscale itself on the phone. You don't need the Tailscale app there.</li>
-        <li>Nothing on the computer the server runs on changes. If it already has Tailscale, that stays as it is.</li>
-        <li>Tailscale's own logging is turned off in the server and the phone: nothing about your network is uploaded.</li>
-      </ul>
+      <p>Message Link Server joins your Tailscale network as a machine of its own, called <code>messagelink-server</code> unless you chose another name. A PC's own server is <code>messagelink-</code> and the PC's name, and a server that already had a Tailscale name keeps it. The server's <strong>Remote access</strong> page shows the name as <strong>Tailscale name</strong>. Message Link on your phone and PC joins your network too. Only devices signed in to your Tailscale account get through, and each one still has to be added to the server before it sees your conversations.</p>
+      <dl class="fields">
+        <div><dt>Cost</dt><dd>A free Tailscale account is enough.</dd></div>
+        <div><dt>Your phone and PC</dt><dd>Tailscale is built into Message Link, so there's no Tailscale app to install.</dd></div>
+        <div><dt>At home</dt><dd>A phone that joined through Tailscale keeps using it at home, where the connection can go straight across your home network instead of through a relay. A PC uses the server's home address at home and Tailscale away. A server on a Windows PC takes other devices through Tailscale only, at home too.</dd></div>
+        <div><dt>The server's computer</dt><dd>Nothing changes on the computer the server runs on. If it already has Tailscale, that stays as it is.</dd></div>
+        <div><dt>Logging</dt><dd>Tailscale's own diagnostic log names your network's devices and addresses. It is turned off in the server, the phone and the PC, so none of them uploads it.</dd></div>
+        <div><dt>What Tailscale sees</dt><dd>Each device still registers with Tailscale's servers, as any Tailscale device does. They get its name, operating system, network addresses and public keys, and Tailscale's relays may carry a connection. Your messages stay encrypted between your device and your server, and Tailscale can't read them. <a href="../privacy/">Learn more</a>.</dd></div>
+      </dl>
     </div>
   </section>
 
   <section class="part">
     <h2>On the server's page</h2>
     <div>
-      <p>Step 3 of the server's setup, and its <strong>Remote access</strong> page afterwards, walk you through this. Each line has a link straight to the right page of Tailscale's admin console, and a tick appears by itself once the server sees it done.</p>
+      <p>Your server's page takes you through these steps, on the <strong>Away from home</strong> screen in setup and on <strong>Remote access</strong> afterwards. Each one links to the right page of Tailscale's admin console and checks itself off once the server sees it done.</p>
       <ol class="steps">
-        <li><p><strong>Sign in to Tailscale.</strong> Choose <strong>Sign in to Tailscale</strong> and sign in with the same Tailscale account you'll use on your phone. If you don't have one, signing in makes a free one. The same link is shown as a code too, if signing in on your phone is handier. The page moves on by itself once you're signed in.</p></li>
-        <li><p><strong>Approve it</strong>, if your Tailscale network asks for new devices to be approved. The page links to the machine.</p></li>
-        <li><p><strong>Keep the server signed in.</strong> Otherwise Tailscale signs it out after 180 days. <strong>Open in Tailscale</strong> opens the server's machine in Tailscale's admin console: choose <strong>Machine settings</strong>, then <strong>Disable key expiry</strong>. Until it's done, the Overview keeps it on its list, and names the day from 30 days before. <strong>Remote access</strong> lists each Message Link phone too, so you can do the same for them.</p></li>
-        <li><p><strong>Only your devices can reach the server.</strong> If you're the only person on your Tailscale network, this is already done, and the page says why. If others share it, the page shows the rule that keeps them out.</p></li>
-        <li><p><strong>Tailnet Lock</strong>, only if your network uses it: the server has to be signed from one of your signing devices. <strong>Show the command</strong> gives you the line to run there.</p></li>
+        <li><p><strong>Sign the server in.</strong> Choose <strong>Sign in to Tailscale</strong> and use the same Tailscale account you'll use on your phone and PC. If you don't have one, signing in makes a free one. Or scan the QR code to sign in on your phone. The server's page moves on by itself once you're signed in.</p></li>
+        <li><p><strong>Approve the server.</strong> <span class="quiet">Only if your Tailscale network asks for new machines to be approved.</span> Choose <strong>Open in Tailscale</strong>, then <strong>Approve</strong>.</p></li>
+        <li><p><strong>Keep the server signed in.</strong> Choose <strong>Open in Tailscale</strong>, then <strong>Machine settings</strong> and <strong>Disable key expiry</strong>. Otherwise Tailscale signs the server out when its key expires. Tailscale's default is 180 days, and the step names the day. Until it's done, the step stays under <strong>Needs attention</strong> on the Overview, which names the day from 30 days before. <strong>Remote access</strong> lists each Message Link phone and PC too, so you can do the same for them.</p></li>
+        <li><p><strong>Only your devices reach it.</strong> If you're the only person on your Tailscale network, this is already done, and the server's page says why. If others share it, <strong>Show the rule</strong> gives the rule that keeps them out.</p></li>
+        <li><p><strong>Sign it for Tailnet Lock.</strong> <span class="quiet">Only if your network uses Tailnet Lock.</span> The server has to be signed from one of your signing devices. <strong>Show the command</strong> gives you the line to run there.</p></li>
       </ol>
     </div>
   </section>
@@ -87,68 +114,79 @@
   <section class="part" id="fix-it">
     <h2>Fix it for me</h2>
     <div>
-      <p>Rather not click through Tailscale's console? <strong>Fix it for me</strong> lets the server do the steps above itself. It's on the <strong>Remote access</strong> page, and under a phone's code as <strong>Let the server keep your devices signed in</strong>.</p>
+      <p><strong>Fix it for me</strong> has the server do the steps above for you, so you don't click through Tailscale's console for each device. It's on <strong>Remote access</strong>, and on the <strong>Add a phone</strong> screen as <strong>Let the server keep your devices signed in</strong>.</p>
       <ol class="steps">
-        <li>In Tailscale's admin console, make an OAuth client under Settings. The page links to it and says which scopes to give it.</li>
-        <li>Paste the client's ID and secret into the page, once.</li>
-        <li>The server turns off key expiry for itself and each Message Link phone, approves them if your network needs approval, and adds the access rule. It tells you what it changed.</li>
+        <li><p><strong>Make an OAuth client.</strong> Choose <strong>Add an OAuth client…</strong>, then <strong>Open OAuth clients in Tailscale</strong>. There, choose <strong>Generate OAuth client</strong> and give it two scopes, both with Write: <strong>Devices: Core</strong> and <strong>Policy File</strong>.</p></li>
+        <li><p><strong>Give it to the server.</strong> Paste the client ID and the secret into the server's page and choose <strong>Save</strong>. Tailscale shows the secret only once.</p></li>
+        <li><p><strong>Choose Fix it for me.</strong> The server turns off key expiry for itself and each Message Link phone and PC, approves them if your network asks, and adds the access rule. It then lists what it changed.</p></li>
       </ol>
-      <p>It never touches Tailnet Lock: signing stays on your own trusted device. You can remove the OAuth client on the page at any time, and it's never put in a backup.</p>
+      <p>It never touches Tailnet Lock: signing stays on your own trusted device. You can remove the OAuth client on the server's page at any time, and it's never put in a backup.</p>
     </div>
   </section>
 
   <section class="part">
     <h2>On your phone</h2>
     <div>
-      <ul class="box">
-        <li>Joining a server signs the phone in to Tailscale first. The sign-in opens in a browser tab and comes back to Message Link by itself.</li>
-        <li>Sign in with the same Tailscale account as the server. If the phone is signed in as someone else, Message Link says so by name before it asks to join.</li>
-        <li>In Message Link's Settings, the Tailscale section shows the account, the phone's name on your network, whether it reaches the server directly or through Tailscale's relays, and its key expiry. Tap <strong>Stay signed in</strong> to open the phone in Tailscale's admin console, then choose <strong>Machine settings</strong> and <strong>Disable key expiry</strong>. <strong>Sign out</strong> and <strong>Use another account</strong> are there too.</li>
-      </ul>
+      <ol class="steps">
+        <li><p><strong>Sign the phone in.</strong> Joining a server signs the phone in to Tailscale first. The sign-in opens in a browser tab and comes back to Message Link by itself. Use the same Tailscale account as the server. If the phone is signed in as someone else, Message Link says so by name before it asks to join.</p></li>
+        <li><p><strong>Keep the phone signed in.</strong> In Message Link's Settings, under Tailscale, tap <strong>Stay signed in</strong> to open the phone in Tailscale's admin console. There, choose <strong>Machine settings</strong>, then <strong>Disable key expiry</strong>.</p></li>
+      </ol>
+      <p class="quiet">The Tailscale section of Settings also shows the account, the phone's name on your network, whether it reaches the server directly or through Tailscale's relays, and its key expiry. <strong>Sign out</strong> and <strong>Use another account</strong> are there too.</p>
     </div>
   </section>
 
   <section class="part" id="pc">
     <h2>On a PC</h2>
     <div>
-      <ul class="box">
-        <li>Message Link for Windows runs Tailscale itself, so you don't need the Tailscale app.</li>
-        <li>After a PC joins a server, the setup pages ask you to <strong>Sign in to Tailscale</strong> with the same account as the server, then to keep the PC signed in: <strong>Open this PC in Tailscale</strong>, then choose <strong>Machine settings</strong> and <strong>Disable key expiry</strong>. The step notices by itself once it's done.</li>
-        <li>Later, the same is in Settings, <strong>Connections</strong>, <strong>Message Link Server</strong>, under Tailscale.</li>
-      </ul>
-    </div>
-  </section>
-
-  <section class="part">
-    <h2>When something changes</h2>
-    <div>
-      <dl class="fields">
-        <div><dt>"Session expired" when signing in</dt><dd>Your browser is signed in to another Tailscale account. Open <strong>Sign in to Tailscale</strong> in a private window instead.</dd></div>
-        <div><dt>Tailscale signed the server out</dt><dd>The page says so with a <strong>Sign in again</strong> button. No restart needed.</dd></div>
-        <div><dt>Using the server only at home</dt><dd><strong>Turn off Tailscale</strong> on <strong>Remote access</strong> stops the server's machine at once, and <strong>Turn on Tailscale</strong> starts it again. The server keeps the choice through restarts and updates, whatever its install settings say.</dd></div>
-        <div><dt>A different Tailscale account</dt><dd><strong>Change…</strong> beside the Tailscale account, then <strong>Sign out of Tailscale</strong>, signs the server out and forgets its Tailscale identity, so it can join another network.</dd></div>
-        <div><dt>A PC that already has the Tailscale app</dt><dd>It can use the server's Tailscale name, <code>messages-server</code>, as its address instead, and Message Link then leaves Tailscale to the app.</dd></div>
-        <div><dt>New hardware</dt><dd>Remove the old machine in Tailscale's console before the new server signs in, or the new one is named <code>messages-server-1</code> and your phone won't find it by name.</dd></div>
-      </dl>
+      <ol class="steps">
+        <li><p><strong>Sign the PC in.</strong> After a PC joins a server, the setup pages ask you to <strong>Sign in to Tailscale</strong>. Use the same account as the server.</p></li>
+        <li><p><strong>Keep the PC signed in.</strong> Choose <strong>Open this PC in Tailscale</strong>, then <strong>Machine settings</strong> and <strong>Disable key expiry</strong>. The step notices by itself once it's done.</p></li>
+      </ol>
+      <p class="quiet">Later, both are in Settings, <strong>Connections</strong>, <strong>Message Link Server</strong>, under Tailscale.</p>
     </div>
   </section>
 
   <section class="part" id="auth-key">
-    <h2>Without a browser at hand</h2>
+    <h2>Sign in with an auth key</h2>
     <div>
-      <p>For a server you set up from a script and won't open a page for, give it a Tailscale auth key instead of the sign-in link. Make one in Tailscale's admin console under Settings, Keys, <strong>Generate auth key</strong>, and put it in the server's settings (<code>MESSAGES_TAILNET_AUTHKEY</code>, or the auth key field or question in your host's guide). The server uses it only to sign in the first time; clear it afterwards.</p>
+      <p>A server you set up from a script, and won't open a browser for, can sign in with a Tailscale auth key instead of the sign-in link. Make one in Tailscale's admin console under Settings, Keys, <strong>Generate auth key</strong>, and put it in the server's settings (<code>MESSAGES_TAILNET_AUTHKEY</code>, or the auth key field or question in your host's guide). The server uses it only to sign in the first time. Clear it afterwards.</p>
       <div class="note warn">
-        <p>Use a key without tags. A tagged key makes a tagged machine, and the server then can't tell which person owns it. Instead of letting in only your devices, it lets in every device your access rules allow.</p>
+        <p><strong>Use a key without tags.</strong> A tagged key makes a tagged machine, and the server then can't tell which person owns it. Instead of letting in only your devices, it lets in every device your access rules allow.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="part">
+    <h2>Problems and changes</h2>
+    <div>
+      <dl class="fields">
+        <div><dt>"Session expired" when signing in</dt><dd>Your browser is signed in to another Tailscale account. Open <strong>Sign in to Tailscale</strong> in a private window instead.</dd></div>
+        <div><dt>Tailscale signed the server out</dt><dd>The server's page says so and shows <strong>Sign in again</strong>. No restart needed.</dd></div>
+        <div><dt>Use the server only at home</dt><dd><strong>Turn off Tailscale</strong> on <strong>Remote access</strong> stops the server's machine at once, and <strong>Turn on Tailscale</strong> starts it again. The server keeps the choice through restarts and updates, whatever its install settings say.</dd></div>
+        <div><dt>Use another Tailscale account</dt><dd>On <strong>Remote access</strong>, choose <strong>Change…</strong> beside <strong>Tailscale account</strong>, then <strong>Sign out of Tailscale</strong>. The server signs out and forgets its Tailscale identity, so it can join another network.</dd></div>
+        <div><dt>A PC that already has the Tailscale app</dt><dd>It can use the server's Tailscale name as its address instead, and Message Link then leaves Tailscale to the app. <strong>Remote access</strong> shows the name.</dd></div>
+        <div><dt>Move to new hardware</dt><dd>Remove the old machine in Tailscale's console before the new server signs in, or Tailscale adds <code>-1</code> to the new one's name and your phone won't find it by name.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="part">
+    <h2>Next</h2>
+    <div>
+      <div class="cards">
+        <a class="card" href="../firebase/"><h3>Notifications</h3><p>Set them up once. A phone needs them before it can join.</p><span class="more">Notifications guide</span></a>
+        <a class="card" href="../setup/#devices"><h3>Add your devices</h3><p>Join your phone and your PCs to the server.</p><span class="more">Get started</span></a>
       </div>
     </div>
   </section>
 </main>
+</div>
 
 <footer>
   <div class="foot">
     <div>&copy; 2026 natv labs</div>
     <nav aria-label="More">
-      <a href="../setup/">Setup guides</a>
+      <a href="../setup/">Guides</a>
       <a href="../security/">Security</a>
       <a href="../privacy/">Privacy policy</a>
       <a href="https://ko-fi.com/natvlabs">Support natv labs</a>

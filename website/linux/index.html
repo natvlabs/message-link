@@ -29,40 +29,66 @@
 <nav class="bar" aria-label="Message Link">
   <a class="brand" href="../"><img src="../assets/icon-64.png" alt="" width="28" height="28">Message Link</a>
   <a class="wide" href="../features/">Features</a>
-  <a class="wide" href="../setup/">Get started</a>
   <a class="wide" href="../windows/">Windows</a>
   <a class="wide" href="../android/">Android</a>
-  <details>
-    <summary class="here"><span class="wide">Server</span><span class="small-only">Menu</span> <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
-    <div class="menu">
-      <a class="small-only" href="../features/">Features</a>
-      <a class="small-only" href="../setup/">Get started</a>
-      <a class="small-only" href="../windows/">Windows</a>
-      <a class="small-only" href="../android/">Android</a>
-      <a href="../unraid/">Unraid</a>
-      <a href="../proxmox/">Proxmox</a>
-      <a href="../docker/">Docker</a>
-      <a href="../linux/" aria-current="page">Linux</a>
-      <a href="../tailscale/">Tailscale</a>
-      <a href="../firebase/">Notifications</a>
-      <a class="small-only" href="../security/">Security</a>
-      <a class="small-only" href="../downloads/">Downloads</a>
-    </div>
-  </details>
   <a class="wide" href="../security/">Security</a>
   <a class="wide" href="../downloads/">Downloads</a>
+  <span class="wide sep" aria-hidden="true"></span>
+  <a class="wide" href="../setup/" aria-current="page">Guides</a>
+  <details class="small-only">
+    <summary>Menu <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+    <div class="menu">
+      <a href="../features/">Features</a>
+      <a href="../windows/">Windows</a>
+      <a href="../android/">Android</a>
+      <a href="../security/">Security</a>
+      <a href="../downloads/">Downloads</a>
+      <a href="../setup/" aria-current="page">Guides</a>
+    </div>
+  </details>
 </nav>
 
+<div class="guide">
+  <aside class="guides" aria-label="Guides">
+    <details class="guides-pick">
+      <summary><span>Guides</span>Linux <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+      <div class="menu">
+        <a href="../setup/">Get started</a>
+        <a href="../unraid/">Unraid</a>
+        <a href="../proxmox/">Proxmox</a>
+        <a href="../docker/">Docker</a>
+        <a href="../linux/" aria-current="page">Linux</a>
+        <a href="../tailscale/">Tailscale</a>
+        <a href="../firebase/">Notifications</a>
+        <a href="../phone/">Add a phone</a>
+        <a href="../pc/">Add a PC</a>
+      </div>
+    </details>
+    <p class="guides-title">Guides</p>
+    <a href="../setup/">Get started</a>
+    <p class="guides-group">Server</p>
+    <a href="../unraid/">Unraid</a>
+    <a href="../proxmox/">Proxmox</a>
+    <a href="../docker/">Docker</a>
+    <a href="../linux/" aria-current="page">Linux</a>
+    <p class="guides-group">Remote access and notifications</p>
+    <a href="../tailscale/">Tailscale</a>
+    <a href="../firebase/">Notifications</a>
+    <p class="guides-group">Devices</p>
+    <a href="../phone/">Add a phone</a>
+    <a href="../pc/">Add a PC</a>
+  </aside>
 <main>
   <h1 class="with-logo"><span class="logo"><img src="../assets/logos/linux.svg" alt="" width="26" height="26"></span>Message Link Server on Linux</h1>
-  <p class="lead">A systemd service on Debian, Ubuntu, or a Linux container you made yourself. No Docker needed.</p>
+  <p class="lead"><strong>Run your server straight on Linux.</strong> One signed package sets it up as a systemd service on Debian, Ubuntu or a Linux container you made yourself, with no Docker. It keeps your accounts connected around the clock and updates itself each night.</p>
 
   <section class="part">
     <h2>Before you start</h2>
     <div>
       <ul class="box checks">
-        <li>A 64-bit x86 computer with systemd. Everything the server runs on is inside the package; the installer adds the few system libraries that are missing (ICU, OpenSSL 3, CA certificates, time zones).</li>
-        <li>For browser sign-in to any service: Debian or Ubuntu, and a kernel that lets ordinary accounts make user namespaces, which Google Chrome's sandbox is built from. On Ubuntu 24.04 and later that also means <code>kernel.apparmor_restrict_unprivileged_userns</code> set to 0.</li>
+        <li>A 64-bit x86 computer with systemd. The package brings what the server runs on, and the installer adds any system libraries that are missing (ICU, OpenSSL 3, CA certificates, time zones) with <code>apt-get</code> or <code>dnf</code>.</li>
+        <li>Debian or Ubuntu, for signing in to Google Messages, Messenger, Google Voice and Instagram. Sign-in runs in Google Chrome, which the installer takes from Google's apt repository, and Chrome's sandbox needs a kernel that lets ordinary accounts make user namespaces. On Ubuntu 24.04 and later that also means <code>kernel.apparmor_restrict_unprivileged_userns</code> set to 0.</li>
+        <li>Up to 4 GB of memory with <code>--google</code>. The service is limited to that, or to 2 GB without Chrome.</li>
       </ul>
     </div>
   </section>
@@ -72,34 +98,37 @@
     <div>
       <ol class="steps">
         <li>
-          <p><strong>Download the newest release, check its signature, unpack it and run its installer:</strong></p>
+          <p><strong>Download and install the newest release.</strong> The command checks the package's signature before it unpacks anything.</p>
     <pre><code>curl -fLO https://github.com/natvlabs/message-link/releases/latest/download/messages-server-linux-x64.tar.gz
 curl -fLO https://github.com/natvlabs/message-link/releases/latest/download/messages-server-linux-x64.tar.gz.sig
 echo 'message-link-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICfG0/0uNDU1x5BHlik1LrWyFLf7QfSvHtsigUM9dXdu' &gt; allowed-signers
 ssh-keygen -Y verify -f allowed-signers -I message-link-release -n message-link-package -s messages-server-linux-x64.tar.gz.sig &lt; messages-server-linux-x64.tar.gz \
   &amp;&amp; tar -xzf messages-server-linux-x64.tar.gz \
   &amp;&amp; sudo ./messages-server-*-linux-x64/install.sh --google</code></pre>
-          <p>Use <code>--google</code> to connect new accounts. It installs official Google Chrome and a virtual display; Messenger and Instagram sign-in need the browser too. On a plain Linux host, approve sign-in only if you trust its other users and programs. For an unattended install on a trusted host, use <code>--google --allow-host-sign-in</code>. Updates preserve the existing permission.</p>
-          <p>It makes an account called <code>messages-server</code>, puts the program in <code>/opt/messages-server</code> and starts <code>messages-server.service</code>.</p>
+          <p><code>--google</code> installs official Google Chrome and a virtual display. You need them to connect new accounts: Messenger and Instagram sign in through the browser too.</p>
+          <div class="note warn">
+            <p><strong>On a plain Linux host, approve sign-in only if you trust its other users and programs.</strong> The installer asks before it allows sign-in, because sign-in shares the host's network with them. For an unattended install on a trusted host, use <code>--google --allow-host-sign-in</code>. Updates keep your choice.</p>
+          </div>
+          <p>The installer makes an account called <code>messages-server</code>, puts the program in <code>/opt/messages-server</code> and starts <code>messages-server.service</code>.</p>
         </li>
         <li>
-          <p><strong>Choose its settings</strong> in <code>/etc/messages-server/environment</code>, then restart it. Set the names first: they go into the certificate made the first time it starts.</p>
-    <pre><code>MESSAGES_HOSTNAMES=server.lan,192.168.1.20
-MESSAGES_TAILNET=1</code></pre>
-    <pre><code>sudo systemctl restart messages-server</code></pre>
+          <p><strong>Choose the server's settings</strong> in <code>/etc/messages-server/environment</code>. The installer made the file with these settings commented out. Remove the <code>#</code> from a line to use it.</p>
+    <pre><code>MESSAGES_TAILNET=1</code></pre>
           <dl class="fields">
-            <div><dt><code>MESSAGES_HOSTNAMES</code></dt><dd>The names and addresses your devices reach the server by, separated by commas.</dd></div>
-            <div><dt><code>MESSAGES_TAILNET</code></dt><dd>1 puts the server on your Tailscale network, so your phone reaches it from anywhere. The page signs it in. Once the server's page has turned Tailscale on or off, its choice wins over this setting.</dd></div>
-            <div><dt><code>MESSAGES_TAILNET_AUTHKEY</code></dt><dd>Optional. A Tailscale auth key, for a computer you won't open a browser for. See <a href="../tailscale/#auth-key">Tailscale</a>.</dd></div>
+            <div><dt><code>MESSAGES_TAILNET</code></dt><dd>1 puts the server on your Tailscale network, so your phone reaches it from anywhere. Your server's page walks you through signing it in. Once that page has turned Tailscale on or off, its choice wins over this setting.</dd></div>
+            <div><dt><code>MESSAGES_TAILNET_AUTHKEY</code></dt><dd>Optional. A Tailscale auth key, for a computer you won't open a browser on. <a href="../tailscale/#auth-key">Learn more</a>.</dd></div>
             <div><dt><code>MESSAGES_PORT</code></dt><dd>8787 by default. Allow it in your firewall for the home network only.</dd></div>
-            <div><dt><code>MESSAGES_ADMIN_PASSWORD</code></dt><dd>Optional. The page's password, if you'd rather set it here than on the page.</dd></div>
+            <div><dt><code>MESSAGES_ADMIN_PASSWORD</code></dt><dd>Optional. The password for the server's page, if you'd rather set it here than on that page.</dd></div>
+            <div><dt><code>MESSAGES_HOSTNAMES</code></dt><dd>Names and addresses for the server's certificate, separated by commas. The server reads them only when it first makes the certificate, which the installer's first start has already done, so setting them now changes nothing. Your devices trust the certificate's fingerprint, not the names in it.</dd></div>
           </dl>
+          <p>Then restart the server:</p>
+    <pre><code>sudo systemctl restart messages-server</code></pre>
         </li>
         <li>
-          <p><strong>Get the setup code and the page's fingerprint</strong> from its log:</p>
+          <p><strong>Get the setup code and the certificate's fingerprint</strong> from the server's log. You'll need both on the server's page. The restart printed a new setup code, so use the last one shown.</p>
     <pre><code>sudo journalctl -u messages-server --no-pager | grep -iE "setup code|page certificate"</code></pre>
         </li>
-        <li><p><strong>Open the page</strong>, <code>https://&lt;this computer&gt;:8787/</code>, from a browser at home, and follow the <a href="#first-run">first run</a>.</p></li>
+        <li><p><strong>Open the server's page</strong>, <code>https://&lt;this computer&gt;:8787/</code>, in a browser on your home network. Then <a href="#first-run">finish setup there</a>.</p></li>
       </ol>
     </div>
   </section>
@@ -108,49 +137,61 @@ MESSAGES_TAILNET=1</code></pre>
     <h2>On the server's page</h2>
     <div>
       <ol class="steps">
-        <li>Before you accept the certificate warning, check that the certificate's SHA-256 fingerprint in the browser matches the <code>page certificate</code> line in the server's log. The server made its own certificate, so only that line can show the page is yours.</li>
-        <li>Enter the setup code, then choose the page's password.</li>
-        <li>If you have a backup, choose <strong>Restore from a backup</strong> on the first setup screen, before connecting accounts. Stop the old server first.</li>
-        <li>Connect your accounts: <strong>Connect…</strong> beside each service.</li>
-        <li>Sign the server in to <a href="../tailscale/">Tailscale</a>, and disable its key expiry.</li>
-        <li>Set up <a href="../firebase/">notifications</a>. A phone needs them before it can join.</li>
-        <li>Add your phone: scan the code from your own server's page, check the server shown, then choose <strong>Join</strong>. Send a test notification once the phone is joined.</li>
-        <li>Add a PC, then choose where backups go and their password.</li>
+        <li><p><strong>Check the certificate.</strong> Your browser warns on the first visit, because the server made its own certificate and a browser can't check it. Before you type anything, open the certificate from the warning or the address bar and check that its SHA-256 fingerprint matches the <code>page certificate</code> line in the server's log.</p></li>
+        <li><p><strong>Enter the setup code</strong>, then choose the page's password.</p></li>
+        <li><p><strong>Restore a backup</strong>, if you have one. Choose <strong>Restore from a backup instead</strong> on the first setup screen, before connecting accounts. Stop the old server first.</p></li>
+        <li><p><strong>Connect your accounts.</strong> Choose <strong>Connect…</strong> beside each service.</p></li>
+        <li><p><strong>Sign the server in to <a href="../tailscale/">Tailscale</a></strong>, and disable its key expiry.</p></li>
+        <li><p><strong>Set up <a href="../firebase/">notifications</a>.</strong> A phone needs them before it can join.</p></li>
+        <li><p><strong>Add your phone.</strong> Scan the code from your own server's page, check the server shown, then choose <strong>Join</strong>. Send a test notification once the phone is joined.</p></li>
+        <li><p><strong>Add a PC</strong>, then choose where backups go and their password.</p></li>
       </ol>
-      <p>Anyone with the page's password can manage the server. Joined phones and PCs read and send messages. To pick setup up later, choose <strong>Continue setup</strong> on the Overview. <a href="../setup/#first-run">More about the first run</a>.</p>
+      <p>Anyone with the page's password can manage the server. Joined phones and PCs read and send messages. To pick setup up later, choose <strong>Continue setup</strong> on the Overview. <a href="../setup/#first-run">Learn more</a>.</p>
     </div>
   </section>
 
   <section class="part">
-    <h2>Afterwards</h2>
+    <h2>Update and remove</h2>
     <div>
       <dl class="fields">
-        <div><dt>Update</dt><dd>Run a newer package's <code>install.sh</code>. The server stops (pending sends finish first), is replaced and starts again with the same sign-ins and devices. A nightly timer does this by itself for each new stable release, and keeps Google Chrome up to date. To run it now: <code>sudo systemctl start messages-server-update</code>.</dd></div>
+        <div><dt>Update</dt><dd>The server updates itself each night to the newest stable release, and keeps Google Chrome up to date. To update now: <code>sudo systemctl start messages-server-update</code>. To update by hand, run a newer package's <code>install.sh</code>. Either way the server stops (pending sends finish first), is replaced and starts again with the same sign-ins and devices.</dd></div>
         <div><dt>Read the log</dt><dd><code>sudo journalctl -u messages-server -f</code></dd></div>
-        <div><dt>Turn Google off again</dt><dd>Run <code>install.sh --no-google</code>.</dd></div>
-        <div><dt>Remove it</dt><dd><code>sudo /opt/messages-server/uninstall.sh</code> removes the program and keeps your data, keys and backups. Add <code>--all</code> to remove those too (the backups stay unless you also add <code>--backups</code>).</dd></div>
+        <div><dt>Turn Google off again</dt><dd>Run the newest package's installer again, with <code>--no-google</code> in place of <code>--google</code>: <code>sudo ./messages-server-*-linux-x64/install.sh --no-google</code>. Google Messages and Google Voice stop, and the server's page can no longer sign in to any service. Messenger and Instagram accounts already connected stay connected. Chrome stays installed.</dd></div>
+        <div><dt>Remove it</dt><dd><code>sudo /opt/messages-server/uninstall.sh</code> removes the program, its service and the nightly update, and keeps your data, keys, settings and backups. Add <code>--all</code> to remove the data, keys, settings and the <code>messages-server</code> account too. The backups stay unless you also add <code>--backups</code>.</dd></div>
       </dl>
     </div>
   </section>
 
   <section class="part">
-    <h2>Where things live</h2>
+    <h2>Storage and backups</h2>
     <div>
       <dl class="fields">
-        <div><dt><code>/var/lib/messages-server/keys</code></dt><dd>The keys the data is sealed with, Google's Chrome profile and the server's Tailscale identity.</dd></div>
+        <div><dt><code>/var/lib/messages-server/keys</code></dt><dd>The keys the data is sealed with, the server's certificate, Messenger's device and history, the Chrome profile that holds your Google sign-in, and the server's Tailscale identity.</dd></div>
         <div><dt><code>/var/lib/messages-server/data</code></dt><dd>Sign-ins, devices and history, sealed with the keys, and the server's log.</dd></div>
-        <div><dt><code>/var/lib/messages-server/backups</code></dt><dd>The default local backup folder. You can choose a network share directly on the server's <strong>Backups</strong> page. <a href="../setup/#backups">Learn more</a>.</dd></div>
+        <div><dt><code>/var/lib/messages-server/backups</code></dt><dd>Where backups go unless you choose somewhere else. To use a network share, choose it on the server's <strong>Backups</strong> page. <a href="../setup/#backups">Learn more</a>.</dd></div>
       </dl>
-      <p>The service runs with no privileges and can write only its own folder. It's limited to 2 GB of memory, or 4 GB with Google.</p>
+      <p>The service runs with no privileges and can write only its own folder.</p>
+    </div>
+  </section>
+
+  <section class="part">
+    <h2>Next</h2>
+    <div>
+      <div class="cards">
+        <a class="card" href="../tailscale/"><h3>Remote access</h3><p>Reach your server from your phone or another PC, wherever you are.</p><span class="more">Tailscale guide</span></a>
+        <a class="card" href="../firebase/"><h3>Notifications</h3><p>Set them up once. A phone needs them before it can join.</p><span class="more">Notifications guide</span></a>
+        <a class="card" href="../setup/#devices"><h3>Add your devices</h3><p>Join your phone and your PCs to the server.</p><span class="more">Get started</span></a>
+      </div>
     </div>
   </section>
 </main>
+</div>
 
 <footer>
   <div class="foot">
     <div>&copy; 2026 natv labs</div>
     <nav aria-label="More">
-      <a href="../setup/">Setup guides</a>
+      <a href="../setup/">Guides</a>
       <a href="../security/">Security</a>
       <a href="../privacy/">Privacy policy</a>
       <a href="https://ko-fi.com/natvlabs">Support natv labs</a>

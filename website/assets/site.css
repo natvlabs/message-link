@@ -219,6 +219,8 @@ dl.fields > div { padding: 14px 0; border-top: 1px solid var(--hair); }
 dl.fields > div:first-child { border-top: 0; }
 dl.fields dt { font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
 dl.fields dd { margin: 3px 0 0; color: var(--soft); font-size: 15px; line-height: 1.6; text-wrap: pretty; }
+dl.fields dd > :is(ul, ol) { margin: 6px 0 0; }
+dl.fields dd li:last-child { margin-bottom: 0; }
 @container (min-width: 640px) {
   dl.fields > div { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 28px; }
   /* Setting names fit a wider column. Paths and options, outside the numbered steps, need more or a line of their own. */
@@ -645,4 +647,31 @@ figure.hero .phone {
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* Guides: a side list of every guide, and sections stacked in one column so a guide reads top to bottom. */
+.bar .sep { width: 1px; height: 18px; margin: 0 8px; background: var(--line); }
+.bar details.small-only { display: none; }
+.guide { display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: 64px; align-items: start; }
+.guides { position: sticky; top: 32px; display: flex; flex-direction: column; gap: 2px; padding-top: 58px; font-size: 15px; }
+.guides-title { margin: 0 0 10px; padding: 0 12px; font-weight: 610; letter-spacing: -.02em; }
+.guides-group { margin: 18px 0 4px; padding: 0 12px; font-size: 13px; color: var(--muted); }
+.guides > a { padding: 7px 12px; border-radius: 10px; color: var(--soft); text-decoration: none; }
+.guides > a:hover { color: var(--fg); background: var(--field); }
+.guides > a[aria-current] { color: var(--fg); background: var(--rowhover); }
+.guides-pick { display: none; position: relative; }
+.guides-pick summary { display: flex; align-items: center; gap: 8px; list-style: none; cursor: pointer; min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 50px; font-weight: 500; }
+.guides-pick summary span { color: var(--muted); font-weight: 400; }
+.guides-pick summary svg { margin-left: auto; }
+.guides-pick .menu { left: 0; right: 0; z-index: 2; margin-top: 6px; }
+.guides-pick .menu a { display: flex; color: var(--soft); text-decoration: none; }
+.guides-pick .menu a[aria-current] { color: var(--fg); background: var(--field); }
+.guide .part { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.guide .part > h2 { position: static; }
+@media (max-width: 1000px) {
+  .bar details.small-only { display: block; }
+  .guide { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .guides { position: static; padding-top: 18px; }
+  .guides > a, .guides-title, .guides-group { display: none; }
+  .guides-pick { display: block; }
 }

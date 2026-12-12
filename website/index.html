@@ -29,28 +29,23 @@
 <nav class="bar" aria-label="Message Link">
   <a class="brand" href="./" aria-current="page"><img src="assets/icon-64.png" alt="" width="28" height="28">Message Link</a>
   <a class="wide" href="features/">Features</a>
-  <a class="wide" href="setup/">Get started</a>
   <a class="wide" href="windows/">Windows</a>
   <a class="wide" href="android/">Android</a>
-  <details>
-    <summary><span class="wide">Server</span><span class="small-only">Menu</span> <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
-    <div class="menu">
-      <a class="small-only" href="features/">Features</a>
-      <a class="small-only" href="setup/">Get started</a>
-      <a class="small-only" href="windows/">Windows</a>
-      <a class="small-only" href="android/">Android</a>
-      <a href="unraid/">Unraid</a>
-      <a href="proxmox/">Proxmox</a>
-      <a href="docker/">Docker</a>
-      <a href="linux/">Linux</a>
-      <a href="tailscale/">Tailscale</a>
-      <a href="firebase/">Notifications</a>
-      <a class="small-only" href="security/">Security</a>
-      <a class="small-only" href="downloads/">Downloads</a>
-    </div>
-  </details>
   <a class="wide" href="security/">Security</a>
   <a class="wide" href="downloads/">Downloads</a>
+  <span class="wide sep" aria-hidden="true"></span>
+  <a class="wide" href="setup/">Guides</a>
+  <details class="small-only">
+    <summary>Menu <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary>
+    <div class="menu">
+      <a href="features/">Features</a>
+      <a href="windows/">Windows</a>
+      <a href="android/">Android</a>
+      <a href="security/">Security</a>
+      <a href="downloads/">Downloads</a>
+      <a href="setup/">Guides</a>
+    </div>
+  </details>
 </nav>
 <main class="home">
   <div class="scene" aria-hidden="true">
@@ -80,13 +75,13 @@
       <div class="peek"><img class="window" src="assets/card-windows.jpg" width="800" height="340" alt=""></div>
       <h2>Windows</h2>
       <p>The full app for your PC, with your own server built in. For Windows 11 (x64).</p>
-      <span class="more">Windows guide <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><span class="state">Coming soon</span></span>
+      <span class="more">Learn more <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><span class="state">Coming soon</span></span>
     </a>
     <a class="pick" href="android/">
       <div class="peek"><img class="phone" src="assets/card-android.jpg" width="420" height="350" alt=""></div>
       <h2>Android</h2>
       <p>Your conversations on your phone, wherever you are. For Android 12 or later.</p>
-      <span class="more">Android guide <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><span class="state">Invite-only testing</span></span>
+      <span class="more">Learn more <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><span class="state">Invite-only testing</span></span>
     </a>
     <a class="pick" href="setup/#home-server">
       <div class="peek logos"><span><img src="assets/logos/unraid.svg" width="30" height="30" alt=""></span><span><img src="assets/logos/proxmox.svg" width="30" height="30" alt=""></span><span><img src="assets/logos/docker.svg" width="30" height="30" alt=""></span><span><img src="assets/logos/linux.svg" width="30" height="30" alt=""></span></div>
@@ -106,7 +101,7 @@
       <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg><h3><a href="features/#send-later">Send later</a></h3><p>Write it now and schedule it for the right time. Your server sends it, even with the app closed.</p></div>
       <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5h4"/></svg><h3><a href="features/#reminders">Reminders</a></h3><p>Set a conversation aside, or set a reminder on a single message. It comes back when you have time for it.</p></div>
       <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12s3.2-5.5 9-5.5 9 5.5 9 5.5-3.2 5.5-9 5.5-9-5.5-9-5.5z"/><path d="M4.5 19.5l15-15"/></svg><h3><a href="features/#private-reading">Private reading</a></h3><p>Read messages without sending a read receipt or showing that you're typing. Turn it on service by service.</p></div>
-      <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6 4 11.5 9.5 17"/><path d="M4 11.5h10a6 6 0 0 1 6 6V19"/></svg><h3><a href="features/#reply-from-anywhere">Reply from anywhere</a></h3><p>Answer from a notification on your PC or phone, from your watch, or in the car with Android Auto.</p></div>
+      <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6 4 11.5 9.5 17"/><path d="M4 11.5h10a6 6 0 0 1 6 6V19"/></svg><h3><a href="features/#reply-from-anywhere">Reply from anywhere</a></h3><p>Reply straight from a notification on your PC or phone, or by voice in the car with Android Auto.</p></div>
       <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg><h3><a href="features/#hermes-agent">Hermes Agent</a></h3><p>Chat with your AI assistants right beside your friends and family. Review and approve commands from the conversation.</p></div>
     </div>
     <a class="button plain" href="features/">See all features <svg class="arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
@@ -148,7 +143,7 @@
   <div class="foot">
     <div>&copy; 2026 natv labs</div>
     <nav aria-label="More">
-      <a href="setup/">Setup guides</a>
+      <a href="setup/">Guides</a>
       <a href="security/">Security</a>
       <a href="privacy/">Privacy policy</a>
       <a href="https://ko-fi.com/natvlabs">Support natv labs</a>
