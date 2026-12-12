@@ -55,10 +55,6 @@
   <h1 class="with-logo"><span class="logo"><img src="../assets/logos/unraid.svg" alt="" width="26" height="26"></span>Message Link Server on Unraid</h1>
   <p class="lead">A container on your Unraid server, installed from Community Applications.</p>
 
-  <div class="note warn">
-    <p><strong>Not listed yet.</strong> Message Link Server isn't in Community Applications yet, so it won't appear in Apps. The steps below are how the install goes once it is.</p>
-  </div>
-
   <section class="part">
     <h2>Before you start</h2>
     <div>
@@ -75,7 +71,7 @@
     <div>
       <ol class="steps">
         <li><p><strong>Set Docker's stop timeout.</strong> In <strong>Settings › Docker</strong>, set <strong>Docker Stop Timeout</strong> to at least 60 seconds, then <strong>Apply</strong>. Messages that are being sent can then finish when the container stops.</p></li>
-        <li><p><strong>Find it in Apps.</strong> Search for <strong>Message Link Server</strong> and choose <strong>Install</strong>.</p></li>
+        <li><p><strong>Find it in Apps.</strong> Search for <strong>messages-server</strong>, the one from natv labs, and choose <strong>Install</strong>.</p></li>
         <li>
           <p><strong>Check the fields.</strong> The defaults suit most servers:</p>
           <dl class="fields">
