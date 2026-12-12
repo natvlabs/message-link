@@ -7,13 +7,17 @@
 # A push to main goes through when:
 # - the pushed commits change only exempt files: *.md outside src/ and tests/ (the in-app guide is checked by
 #   HelpGuideChecks), android/ (checked by android\Build.ps1 and android\Test-Protocol.ps1), the coding agent's
-#   folder (its settings and skills, which the harness skips), these hooks, and the GitHub metadata no build reads
-#   (issue forms, FUNDING.yml, CODEOWNERS), and t3.json (the T3 Code editor's buttons). .github/workflows and .github/scripts stay gated: they build and sign
-#   the server image. website/ stays gated: SecurityPageChecks reads its security page; or
+#   folder (its settings and skills, which the harness skips), these hooks, the GitHub metadata no build reads
+#   (issue forms, FUNDING.yml, CODEOWNERS), t3.json (the T3 Code editor's buttons), and website/ (the one harness suite
+#   that reads it is the word check, which CI runs on every push). .github/workflows and .github/scripts stay gated:
+#   they build and sign the server image; or
 # - its tree, or a tree differing from it only in exempt files, has a pass recorded under
 #   <git common dir>/harness-pass/ by tools\Write-HarnessPass.ps1. The harness writes one on its ALL <n> checks passed
 #   line, and tools\Release.ps1 -Suites after its suites pass. The near-tree case covers a release commit (the tested
 #   version bump plus its docs) and a rebase over another session's docs-only push.
+#
+# A push to main that changes website/ also needs the site's own checks to pass (website/tools/check-*.mjs, with Node),
+# harness pass or not. They take about a second, and the workflow that publishes the site runs them again.
 #
 # Not covered: merges on GitHub (gh pr merge, Dependabot) run no local hook, and --no-verify skips it.
 
@@ -31,11 +35,22 @@ exempt() {
             .githooks/*) ;;
             .github/ISSUE_TEMPLATE/*|.github/FUNDING.yml|.github/CODEOWNERS) ;;
             t3.json) ;;
+            website/*) ;;
             src/*|tests/*) exit 1 ;;
             *.md) ;;
             *) exit 1 ;;
         esac
     done
+}
+
+# Runs the site's own checks on the website as $1 has it, which may differ from the working tree.
+site_passes() {
+    dir=$(mktemp -d) || return 1
+    git archive "$1" website | tar -x -C "$dir" &&
+        (cd "$dir" && for check in website/tools/check-*.mjs; do node "$check" >&2 || exit 1; done)
+    status=$?
+    rm -rf "$dir"
+    return $status
 }
 
 refused=0
@@ -48,6 +63,11 @@ while IFS= read -r line; do
     [ "$remote_ref" = "refs/heads/main" ] || continue
     # A deletion pushes no tree; GitHub decides on it.
     case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+    if ! git diff --quiet "$remote_sha" "$local_sha" -- website 2>/dev/null && ! site_passes "$local_sha"; then
+        echo "pre-push: refused. The website's own checks failed for $local_sha (website/tools, with Node)." >&2
+        refused=1
+        continue
+    fi
     tree=$(git rev-parse "$local_sha^{tree}") || exit 1
     [ -f "$marks/$tree" ] && continue
     case "$remote_sha" in
