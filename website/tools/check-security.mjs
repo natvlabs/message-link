@@ -10,7 +10,7 @@ const plain = readFileSync(join(root, 'security/index.html'), 'utf8');
 const details = readFileSync(join(root, 'security/details/index.html'), 'utf8');
 
 const learnMore = [...plain.matchAll(/<a href="details\/#([a-z-]+)">Learn more<\/a>/g)].map(m => m[1]);
-const sections = [...details.matchAll(/<h2 id="([a-z-]+)">/g)].map(m => m[1]);
+const sections = [...details.matchAll(/<section class="part" id="([a-z-]+)">/g)].map(m => m[1]);
 const reached = sections.filter(id => !['threat-model', 'architecture', 'report'].includes(id));
 
 const problems = [];
@@ -19,7 +19,7 @@ if (learnMore.join(',') !== reached.join(',')) {
   problems.push(`the Security page's Learn more links (${learnMore.join(', ')}) don't match the details page's sections in order (${reached.join(', ')})`);
 }
 // Each section of the Security page carries exactly one Learn more, after its list.
-const plainSections = plain.split(/<h2 id="/).slice(1);
+const plainSections = plain.split(/<section class="part" id="/).slice(1);
 for (const section of plainSections) {
   const id = section.slice(0, section.indexOf('"'));
   const count = (section.match(/>Learn more</g) || []).length;

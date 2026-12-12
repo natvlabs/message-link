@@ -42,9 +42,6 @@ html { background: var(--bg); -webkit-text-size-adjust: 100%; text-size-adjust: 
 body {
   width: min(1220px, 85%);
   margin: 0 auto;
-  display: grid;
-  grid-template-columns: 222px minmax(0, 1fr);
-  align-items: start;
   font: 16px/1.6 "Inter Variable", system-ui, sans-serif;
   color: var(--fg);
   -webkit-font-smoothing: antialiased;
@@ -58,7 +55,6 @@ body::before {
   background: radial-gradient(ellipse 55% 60% at 75% 30%, color-mix(in srgb, var(--tone) 11%, transparent), transparent);
   z-index: -2;
 }
-body.overview { display: block; }
 
 /* natvlabs.com's header and footer */
 
@@ -67,16 +63,16 @@ body.overview { display: block; }
   align-items: center;
 }
 .masthead, .foot { justify-content: space-between; }
-.masthead { grid-column: 1 / -1; position: relative; z-index: 3; height: var(--header); }
+.masthead { position: relative; z-index: 3; height: var(--header); }
 .masthead a, .foot a, .brand { color: inherit; text-decoration: none; }
 .wordmark { font-size: 30px; font-weight: 755; letter-spacing: -.062em; line-height: 1; }
 .wordmark img { width: 1.2em; height: 1.2em; margin-right: .19em; }
 .wordmark span { margin-left: .23em; font-weight: 355; color: #c1cde0; }
 .masthead nav { gap: 38px; font-size: 15px; font-weight: 500; line-height: 1.55; }
-.masthead summary { list-style: none; cursor: pointer; gap: 7px; min-height: 44px; }
-.masthead summary::-webkit-details-marker { display: none; }
-.masthead details { position: relative; }
-.masthead details[open] summary svg { transform: rotate(180deg); }
+.masthead summary, .bar summary { display: flex; align-items: center; list-style: none; cursor: pointer; gap: 7px; min-height: 44px; }
+summary::-webkit-details-marker { display: none; }
+.masthead details, .bar details { position: relative; }
+details[open] > summary svg { transform: rotate(180deg); }
 .menu {
   position: absolute;
   right: -18px;
@@ -94,7 +90,7 @@ body.overview { display: block; }
 .github { border: 1px solid var(--line); background: var(--field); border-radius: 100px; padding: 11px 17px; gap: 9px; }
 .github .arrow { transform: rotate(-45deg); }
 .masthead nav a:hover, .masthead summary:hover, .foot a:hover, .brand:hover { color: var(--link); }
-footer { grid-column: 1 / -1; margin-top: 64px; padding: 32px 0; border-top: 1px solid var(--line); font-size: 14px; color: var(--soft); }
+footer { margin-top: 64px; padding: 32px 0; border-top: 1px solid var(--line); font-size: 14px; color: var(--soft); }
 .foot { gap: 20px; }
 .foot nav { flex-wrap: wrap; gap: 18px 30px; }
 footer p { margin: 20px 0 0; max-width: 86ch; color: var(--muted); font-size: 13px; }
@@ -114,40 +110,52 @@ footer p { margin: 20px 0 0; max-width: 86ch; color: var(--muted); font-size: 13
   .foot nav { gap: 15px; font-size: 13px; }
 }
 
-/* Guide list stays within reach on long pages. */
-.side {
-  position: sticky;
-  top: 0;
-  max-height: 100dvh;
-  overflow-y: auto;
-  padding: 26px 14px 24px 0;
-  font-size: 14px;
-  line-height: 1.45;
-}
-.brand { display: flex; align-items: center; gap: 10px; padding: 0 0 14px; font-weight: 610; font-size: 18px; letter-spacing: -.035em; }
-.side nav { display: flex; flex-direction: column; gap: 2px; padding: 5px 5px 5px 0; }
-.side :focus-visible { outline-offset: -3px; }
-.side nav a {
+/* Message Link's own pages, under natv labs' header. On a phone they all sit in the one menu. */
+.bar {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 7px 10px;
-  border-radius: 11px;
-  color: var(--soft);
-  text-decoration: none;
+  gap: 4px;
+  padding: 7px 8px 7px 16px;
+  border: 1px solid var(--line);
+  border-radius: 50px;
+  background: #0d1523b3;
+  backdrop-filter: blur(14px);
+  font-size: 15px;
+  font-weight: 500;
 }
-.side nav a:hover { background: var(--rowhover); color: var(--fg); }
-.side nav a.here { background: var(--rowhover); color: var(--fg); font-weight: 600; }
-.side svg { flex: none; color: var(--muted); }
-.side a.here svg, .side a:hover svg { color: var(--fg); }
-.side nav a.end { margin-top: 16px; }
-.grp { margin: 18px 10px 4px; font-size: 12px; font-weight: 500; color: var(--faint); }
+.bar > a:not(.brand), .bar summary { padding: 0 14px; white-space: nowrap; min-height: 38px; border-radius: 50px; color: var(--soft); text-decoration: none; }
+.bar > a:not(.brand) { display: flex; align-items: center; }
+.bar > a:hover, .bar summary:hover { color: var(--fg); }
+.bar > a[aria-current]:not(.brand), .bar .here { background: var(--rowhover); color: var(--fg); }
+.bar .menu { right: auto; left: 0; min-width: 190px; }
+.bar .menu a { color: var(--soft); text-decoration: none; }
+.bar .menu a:hover, .bar .menu a[aria-current] { color: var(--fg); background: var(--field); }
+.bar .small-only { display: none; }
+.brand { display: flex; white-space: nowrap; align-items: center; gap: 10px; margin-right: auto; font-size: 17px; font-weight: 610; letter-spacing: -.035em; }
+@media (max-width: 900px) {
+  .bar > a.wide, .bar span.wide { display: none; }
+  .bar .small-only { display: flex; }
+  .bar .menu { left: auto; right: -2px; }
+}
 
 /* The page */
 
-main { padding: 24px 0 8px 56px; }
-/* Boxes and pictures reach the header's right edge; running text stops at a comfortable line. */
-main:not(.home) > :is(p, ul:not(.box), ol) { max-width: 78ch; }
+main { padding: 52px 0 8px; }
+/* A guide's section: its title on the left, staying in view, and what it says on the right. */
+.part { display: grid; grid-template-columns: 1fr 2.7fr; gap: 6%; align-items: start; margin-top: 52px; padding-top: 52px; border-top: 1px solid var(--line); }
+.part > h2 { position: sticky; top: 32px; margin: 0; }
+.part > div { min-width: 0; }
+.part > div > :first-child { margin-top: 0; }
+.part > div > :last-child { margin-bottom: 0; }
+/* Running text stops at a comfortable line; boxes and pictures take the width. */
+main:not(.home) > p, .part > div > :is(p, ul:not(.box), ol) { max-width: 78ch; }
+@media (max-width: 960px) {
+  main { padding-top: 38px; }
+  .part { grid-template-columns: minmax(0, 1fr); gap: 18px; margin-top: 38px; padding-top: 38px; }
+  .part > h2 { position: static; }
+}
 
 h1, h2, h3 { font-weight: 610; line-height: 1.15; text-wrap: balance; overflow-wrap: anywhere; }
 h1 { font-size: clamp(34px, 3.6vw, 52px); margin: 0 0 18px; letter-spacing: -.048em; }
@@ -215,12 +223,12 @@ dl.fields dd { margin: 3px 0 0; color: var(--soft); font-size: 15px; line-height
   dl.fields > div { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 28px; }
   /* Setting names fit a wider column. Paths and options, outside the numbered steps, need more or a line of their own. */
   dl.fields:has(dt code) > div { grid-template-columns: 230px minmax(0, 1fr); gap: 20px; }
-  main > dl.fields:has(dt code) > div { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .part > div > dl.fields:has(dt code) > div { grid-template-columns: minmax(0, 1fr); gap: 3px; }
   dl.fields dt { line-height: 24px; }
   dl.fields dd { margin: 0; max-width: 72ch; }
 }
 @container (min-width: 800px) {
-  main > dl.fields:has(dt code) > div { grid-template-columns: 330px minmax(0, 1fr); gap: 20px; }
+  .part > div > dl.fields:has(dt code) > div { grid-template-columns: 330px minmax(0, 1fr); gap: 20px; }
 }
 
 /* Places to go: one box of lines, each wholly a link with a chevron */
@@ -351,29 +359,6 @@ a.badge:hover img { opacity: 1; }
 figure.shot { margin: 12px 0 16px; }
 figure.shot img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); }
 
-@media (max-width: 860px) {
-  body { display: block; }
-  /* Let the product name scroll away while the guide links stay in reach. */
-  .side { display: contents; }
-  .brand { padding: 8px 0 4px; }
-  .brand img { width: 28px; height: 28px; }
-  .grp { display: none; }
-  .side nav {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    background: #040810d9;
-    backdrop-filter: blur(14px);
-    border-bottom: 1px solid var(--line);
-    flex-direction: row;
-    overflow-x: auto;
-    scroll-padding-inline: 6px;
-  }
-  .side nav a { flex: none; }
-  .side nav a.end { margin-top: 0; }
-  main { padding: 24px 0 8px; }
-  html { scroll-padding-top: 72px; }
-}
 /* A guide's pictures, two to a row, each a link to itself at full size. */
 .gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 12px 0 8px; }
 .gallery figure { margin: 0; }
@@ -573,9 +558,6 @@ main.home { padding: 0; }
 .scene img, .scene canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
 .scene canvas { mix-blend-mode: screen; }
 .scene::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--bg), #040810ee 30%, #04081095 46%, #04081040 70%); }
-.back { display: inline-flex; align-items: center; gap: 12px; margin: 36px 0 0; color: var(--soft); font-size: 15px; text-decoration: none; }
-.back:hover { color: var(--link); }
-.back .arrow { transform: rotate(180deg); }
 .intro {
   display: grid;
   grid-template-columns: 1fr 1.2fr;
@@ -621,7 +603,6 @@ figure.hero .phone {
   .split { gap: 24px; }
   figure.hero { width: min(100%, 640px); }
   .home .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .back { margin-top: 18px; }
   .intro { padding-top: 30px; }
   .scene { inset: calc(var(--header) + 330px) 0 auto; height: clamp(460px, 78vw, 700px); mask-image: linear-gradient(transparent, black 36%, black 74%, transparent); }
   .scene .art { left: 81%; transform: translate(-81%, -50%); }

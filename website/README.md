@@ -9,11 +9,14 @@ natvlabs.com, so a change to those there is made here too. The overview follows 
 Inter (`assets/inter.woff2`, under the SIL Open Font License in `assets/inter-OFL.txt`). There is no build
 step, no framework, nothing loaded from another site, no analytics and no cookies.
 
-There are four scripts. `assets/menu.js` closes the header's Apps menu on Escape or a click elsewhere; the menu opens
-and closes without it. `assets/ribbons.js` moves light along the overview's ribbons, and nothing moves when the system
-asks for reduced motion. `assets/viewer.js` opens the pictures on the Overview, Windows, Android and Notifications pages
-full size in a viewer; without it, a gallery picture's link opens the file. The join page's inline script reads the
-code from the address's `#` fragment on the visitor's own device and sends it nowhere.
+Every page carries the same bar of Message Link's pages under the header, with the server guides in its Server menu. On
+a phone the whole bar is one menu. Adding a page means adding it to the bar on every page.
+
+There are four scripts. `assets/menu.js` closes the menus on Escape or a click elsewhere; they open and close without
+it. `assets/ribbons.js` moves light along the overview's ribbons, and nothing moves when the system asks for reduced
+motion. `assets/viewer.js` opens the pictures on the Overview, Windows, Android and Notifications pages full size in a
+viewer; without it, a gallery picture's link opens the file. The join page's inline script reads the code from the
+address's `#` fragment on the visitor's own device and sends it nowhere.
 
 `assets/ribbons.webp`, and `natv.svg`, `notes.svg` and `forecast-center.svg` in `assets/logos`, are natv labs' own
 artwork from natvlabs.com.
