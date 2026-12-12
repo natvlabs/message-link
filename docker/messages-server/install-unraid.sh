@@ -455,5 +455,5 @@ echo "      Losing it (for example if docker.img is recreated) loses that histor
 echo "      again; the data folder is sealed and useless without it. Back it up: see the README's Backups."
 echo "Backups: see docker/messages-server/README.md (the keys go in a private 0600 file, never on an exported share)."
 echo "Logs: docker logs -f $name    Stop: docker stop -t 60 $name"
-echo "Fresh start for a move from a PC (empties the server's shared choices only; type RESET when asked; keep every other device closed until the move is done):"
+echo "Fresh start (empties the server's shared choices only; type RESET when asked; keep every other device closed until it is done):"
 echo "      docker stop -t 60 $name; docker run --rm -it --network none --user $owner -v $appdata:/data -e MESSAGES_DATA=/data \"\$(docker inspect -f '{{.Config.Image}}' $name)\" --reset-space; docker start $name"

@@ -451,7 +451,7 @@ internal sealed partial class ServerPage
                 body.Append("</ul><p><label><input type=\"checkbox\" name=\"forget_all\" value=\"yes\"> Don't bring back any devices (each one asks to join again)</label></p>");
             }
             body.Append(Para("A device that joined after this backup was made is refused and told to ask to join again. Every device starts its copy of your conversations over and keeps its drafts. The server's certificate comes back too, so your browser may warn about this page once."));
-            body.Append(Para("The phone finds the server by its Tailscale name: if this is new hardware, remove the old machine in Tailscale first, or this one becomes messages-server-1."));
+            body.Append(Para("The phone finds the server by its Tailscale name: if this is new hardware, remove the old machine in Tailscale first, or this one becomes messagelink-server-1."));
             body.Append(Para("The server page's saved password returns to the one in this backup. Use that password after the restart. A password set in the server's installation settings stays as it is."));
         }
         body.Append(PasswordAgainField(context, PasswordAgain.Restore, invalid: problem is not null))

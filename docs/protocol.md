@@ -91,8 +91,9 @@ is refused. The client learns the fingerprint when it joins ([Admission and join
 MUST finish the TLS handshake and check the pin before it writes the upgrade request, so a token only ever reaches the
 pinned server.
 
-The server also answers its own page and a few report paths on the same port, to its home network only. Those are not
-part of this protocol. Every other path is `404`.
+The server also answers its own page and a few report paths on the same port. The page answers its home network and,
+through a tailnet door on an untagged machine, the owner's tailnet. Those are not part of this protocol. Every other
+path is `404`.
 
 A server on the owner's Tailscale network is reached the same way through its [tailnet door](GLOSSARY.md#terms), with
 the same TLS, the same door and the same frames.

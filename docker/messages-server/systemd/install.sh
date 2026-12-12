@@ -3,7 +3,7 @@
 # Linux host with systemd and no Docker: Ubuntu, Debian, a Proxmox LXC. Run it as root from anywhere:
 #
 #   sudo ./install.sh              Messenger and Instagram (and Google, if an earlier install turned it on)
-#   sudo ./install.sh --google     with official Google Chrome (Debian, Ubuntu), in which the page connects accounts: without it, accounts only arrive by a move from a PC
+#   sudo ./install.sh --google     with official Google Chrome (Debian, Ubuntu), in which the page signs every account in: without it, the page can't sign in to any service
 #   sudo ./install.sh --no-google  turns Google off again; Chrome stays installed
 #   sudo ./install.sh --google --allow-host-sign-in  permits sign-in on a trusted Linux host's shared network
 #
@@ -209,8 +209,8 @@ if [ "$google" = on ]; then
     if [ "$userns" -le 0 ] || [ "$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo 1)" = 0 ] \
         || [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ]; then
         echo "WARNING: this kernel does not let an ordinary account make user namespaces, which Chrome's sandbox is built from." >&2
-        echo "         The server will not start Chrome without its sandbox, so Google stays off until they are allowed" >&2
-        echo "         (README.md, Google). Messenger and Instagram are not affected." >&2
+        echo "         The server will not start Chrome without its sandbox, so the page can't sign in to any service until" >&2
+        echo "         they are allowed (README.md, Google). Messenger and Instagram accounts already connected keep working." >&2
     fi
 fi
 
@@ -275,8 +275,8 @@ if [ ! -e "$settings/environment" ]; then
 # Message Link Server's settings, read by messages-server.service when it starts (systemctl restart messages-server after a
 # change). Root only: the page's password and a Tailscale key can be in it. Remove the # to use a line.
 
-# The names and addresses devices reach this server by, written into its certificate on the first start (what a device
-# trusts is the fingerprint, not these names).
+# The names and addresses devices reach this server by. They go into the certificate only when it is first made, on the
+# first start, so a line added later changes nothing (what a device trusts is the fingerprint, not these names).
 #MESSAGES_HOSTNAMES=server.lan,192.168.1.20
 
 # The one HTTPS port (default 8787).

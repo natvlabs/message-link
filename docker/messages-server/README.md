@@ -9,8 +9,8 @@ anyone who publishes the image from their own copy of this repository.
 Pick the option that matches what you have. Each one ends at the server's own page, `https://<the server>:8787/`. The
 browser warns about the page's certificate on the first visit, because the server made the certificate itself. Compare
 its fingerprint before you type a password ([Check the page's certificate once](#check-the-pages-certificate-once)).
-On that first visit the page asks for the setup code from the server's log. It then walks you through Tailscale, your
-accounts, your phone and PCs, notifications and backups.
+On that first visit the page asks for the setup code from the server's log. It then walks you through your accounts,
+Tailscale, notifications, your phone and PCs, and backups.
 
 ### Unraid
 
@@ -114,13 +114,10 @@ any other Docker app. The signature check controls which images `latest` can be 
 The image is always `ghcr.io/natvlabs/messages-server`, the one this repository signs. Its tags are:
 
 - `latest`, which automatic updates follow;
-- the app version, such as `0.1.433`;
 - exact builds, `sha-<commit>-run-<run-id>-<attempt>`.
 
-A version tag moves to each new build of that version, with fresh runtime layers. To pin one build, set
-`MESSAGES_GHCR_TAG=<exact-build tag>` in `install.env` or the environment. Only the newest three images are kept. Every
-tag also exists with a `-google` suffix for servers installed when there were two images; both names point to the same
-image.
+To pin one build, set `MESSAGES_GHCR_TAG=<exact-build tag>` in `install.env` or the environment. The newest three
+images are kept, along with every image of the last ten days and the one `latest` names.
 
 To return to local builds, turn off this container's automatic updates, provide the source archive and run the script
 without `--ghcr`. Remove or update the saved GHCR template before you use DockerMan to recreate the container.
@@ -246,7 +243,7 @@ password is set.
 
 The page's first visit asks for the code, then for the page's password, 12 characters or more. The server keeps a
 salted PBKDF2 hash of the password beside its keys (`server-page.password` in the keys volume), never the password
-itself. The page then walks you through Tailscale, your accounts, a phone, notifications, a PC and backups, one screen
+itself. The page then walks you through your accounts, Tailscale, notifications, a phone, a PC and backups, one screen
 each, and you can skip any of them. A checklist on the front page keeps what is left until you finish it or hide it.
 
 ### Check the page's certificate once
@@ -338,10 +335,10 @@ unpairs every device, and the log shows a new pairing code.
 ## Your tailnet
 
 Message Link on a phone reaches the server through Tailscale, which is built into the app. With `MESSAGES_TAILNET=1`
-the server joins your tailnet as a machine of its own, named `messages-server` (`MESSAGES_TAILNET_NAME` changes the
-name). It joins from inside the container with Tailscale's `tsnet`, which needs no capability, tun device or host
-network. Your devices reach it at `messages-server:8787`. The published port stays on the LAN address, and nothing on
-Unraid changes, including Unraid's own Tailscale.
+the server joins your tailnet as a machine of its own, named `messagelink-server` (`MESSAGES_TAILNET_NAME` changes
+the name). It joins from inside the container with Tailscale's `tsnet`, which needs no capability, tun device or host
+network. Your devices reach it at `messagelink-server:8787`. The published port stays on the LAN address, and nothing
+on Unraid changes, including Unraid's own Tailscale.
 
 The server joins on its own rather than through Unraid's Tailscale with the port published on it, for two reasons:
 

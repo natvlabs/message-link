@@ -14,7 +14,7 @@
 1. In Settings, Docker, set Docker Stop Timeout to at least 60 seconds, so messages being sent can finish when the container stops. Then Apply this template.[br]
 2. On the Docker tab, open the container's Logs and find the setup code.[br]
 3. Open the WebUI. The browser warns about the certificate once, because the server made its own. Enter the setup code and choose the page's password.[br]
-4. The page takes you through restoring a backup, your accounts, Tailscale, your phone and PCs, notifications and backups.[br][br]
+4. The page takes you through restoring a backup, your accounts, Tailscale, notifications, your phone and PCs, and backups.[br][br]
 [b]Where things live:[/b] the Docker volumes messages-server-data and messages-server-keys, in Docker's own storage and on none of your shares. Daily backups go to a network share you choose on the server's page (a share on this server works). They hold your history, settings and devices, never a sign-in. The volumes use space in Docker's own storage, so leave room there for your history.[br][br]
 [b]Chrome's sandbox:[/b] the server shows each service's sign-in in its own Google Chrome, which runs every page in Chrome's sandbox. For that, the container runs without Docker's default system call filter (seccomp=unconfined). It still runs as its own user, with every capability dropped.</Overview>
   <Category>Network:Messenger Network:Other</Category>

@@ -122,7 +122,7 @@ internal sealed partial class ServerPage
             body.Append("<div class=\"box\">").Append(Row(owned is null ? "Signed in" : "Signed in as " + owned, null, null, change)).Append("</div>");
         else
         {
-            var name = view.Name is { Length: > 0 } n ? n : "messages-server";
+            var name = view.Name is { Length: > 0 } n ? n : "messagelink-server";
             body.Append("<div class=\"sh\"><h2>This server</h2></div><div class=\"box\">").Append(CopyRow("Tailscale name", board.Port == NetworkEndpoint.DefaultPort ? name : $"{name}:{board.Port}"));
             // Labeled as Tailscale's console labels it, so a 100.x address isn't taken for one on the home network.
             if (view.Address is { Length: > 0 } address) body.Append(CopyRow("Tailscale IP", address));

@@ -24,9 +24,10 @@ namespace MessageLink.Server.Network;
 /// does. Beside it, when the server's owner set a password, the server's own page (<see cref="ServerPage"/>, a few
 /// paths of server-made HTML). Everything else is 404; there are no files.
 /// <para>
-/// An upgrade is admitted by a device token (<c>Authorization: Bearer</c>, <see cref="DeviceRegistry"/>) or by the open
+/// An upgrade is admitted by a device token (<c>Authorization: Bearer</c>, <see cref="DeviceRegistry"/>), by the open
 /// pairing code (<see cref="NetworkPairing.Header"/>, <see cref="PairingCodes"/>), which only ever reaches
-/// <see cref="PairingSession"/>. Nothing is reachable without one. A request that is refused gets its status and the
+/// <see cref="PairingSession"/>, or as a request to join from a trusted network while the page can answer it, which
+/// only ever reaches <see cref="JoinSession"/>. Nothing else reaches the socket. A request that is refused gets its status and the
 /// connection is closed, logged as <c>protocol connection refused reason=token|pairing|handshake</c>, each reason's
 /// first and then one in a hundred of it (<see cref="DoorRefusals"/>); the way in is <see cref="DoorAdmission"/>'s. A
 /// pairing code tried too soon is answered 429 without being looked at (<c>reason=pairing_paced</c>,

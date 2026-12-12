@@ -44,20 +44,20 @@ Message Link Server in a container of its own on Proxmox VE. Run it in the Proxm
 It offers Default settings or Advanced settings, then:
   - makes an unprivileged Debian 13 container (nesting on), started at boot;
   - installs Message Link Server in it as a systemd service, with its helpers and its tailnet door;
-  - with Google (the default), official Google Chrome from Google's own repository, so Google Messages and
-    Google Voice can be signed in on the server's page;
+  - with Google (the default), official Google Chrome from Google's own repository: the server's page signs
+    every account in through it, and Google Messages and Google Voice run;
   - optionally mounts a folder of this host into the container for the server's backups;
   - turns on the nightly update (about 03:00): the newest stable release, and the newest stable Chrome;
   - ends by printing the server page's address and the setup code.
 
 Options:
   --tarball <file or https address>   install this package (messages-server-<version>-linux-x64.tar.gz) instead of
-                                      the newest stable release. An address needs its .sha256 beside it; a file is
-                                      checked against a .sha256 beside it when there is one.
+                                      the newest stable release. An address needs its .sha256 and .sig beside it; a
+                                      file is checked against a .sha256 and a .sig beside it when they are there.
   --ctid <number>                     the container's id (default: the next free one, or the existing server's)
   --yes                               take every default without asking (no page password, no auth key)
-  --no-google                         no Chrome: the page can't connect any account, so accounts only arrive by a
-                                      move from a PC
+  --no-google                         no Chrome: the page can't sign in to any service, and Google Messages and
+                                      Google Voice don't run
   --help                              this text
 
 Running it again finds the container it made and updates the server in it: data, keys, sign-ins and paired devices
@@ -495,7 +495,7 @@ userns_warning=""
 if [ "$google" = yes ]; then
     userns=$(cat /proc/sys/user/max_user_namespaces 2>/dev/null || echo 0)
     if [ "${userns:-0}" -le 0 ] 2>/dev/null || [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ]; then
-        userns_warning="This host's kernel does not let ordinary accounts make user namespaces, which Chrome's sandbox is built from. Google stays off (the server's log says sandbox_unavailable); Messenger and Instagram are not affected."
+        userns_warning="This host's kernel does not let ordinary accounts make user namespaces, which Chrome's sandbox is built from. Chrome can't start, so the page can't sign in to any service and Google Messages and Google Voice stay off (the server's log says sandbox_unavailable). Messenger and Instagram accounts already connected keep working."
     fi
 fi
 

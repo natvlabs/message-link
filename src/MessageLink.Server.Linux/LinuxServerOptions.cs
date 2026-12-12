@@ -76,7 +76,7 @@ namespace MessageLink.Server.Linux;
 /// for a headless setup (<c>MESSAGES_TAILNET_AUTHKEY</c>) is deliberately not an option: a record's text would print it
 /// (<see cref="LinuxServerRun.TailnetAuthKeyVariable"/>).
 /// </param>
-/// <param name="TailnetNameGiven"><c>MESSAGES_TAILNET_NAME</c>, or <c>messages-server</c>: the door's name on the
+/// <param name="TailnetNameGiven"><c>MESSAGES_TAILNET_NAME</c>, or <c>messagelink-server</c>: the door's name on the
 /// tailnet (one DNS label).</param>
 /// <param name="BackupsGiven">
 /// <c>MESSAGES_BACKUPS</c>: the folder the server's daily backup goes to. Without it, <c>/backups</c> when that folder

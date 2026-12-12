@@ -51,12 +51,13 @@ The server never starts Chrome without its sandbox. When the kernel refuses, the
 `/etc/messages-server/environment` (root only), then `sudo systemctl restart messages-server`:
 
 - `MESSAGES_HOSTNAMES`: the names and addresses devices reach the server by (for example `server.lan,192.0.2.20`).
-  They go into the certificate made on the first start, so set them before then.
+  They go into the certificate only when it is first made, which the installer's first start has done, so setting them
+  afterwards changes nothing. Devices trust the certificate's fingerprint, not these names.
 - `MESSAGES_PORT`: the HTTPS port, 8787 by default. Allow it in the firewall for the home network only.
 - `MESSAGES_ADMIN_PASSWORD`: the server's own page at `https://<this server>:8787/` (12 characters or more, used
   nowhere else). Without it, the page asks for the setup code from the server's log on its first visit.
 - `MESSAGES_TAILNET=1`: the server joins your Tailscale network as a machine of its own (`MESSAGES_TAILNET_NAME`,
-  `messages-server` by default), so Message Link on a phone reaches it from anywhere. The page walks you through
+  `messagelink-server` by default), so Message Link on a phone reaches it from anywhere. The page walks you through
   signing it in; the sign-in link is also in the log. Once the server's page has turned Tailscale on or off, its
   choice wins over this setting.
 - `MESSAGES_TAILNET_AUTHKEY`: a Tailscale auth key (`tskey-auth-...`, made in Tailscale's admin console under
