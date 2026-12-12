@@ -50,13 +50,27 @@
     </figure>
   </section>
 
-  <nav class="platform-links" aria-label="Setup guides">
-    <a href="windows/"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1"/><rect x="13" y="13" width="7.5" height="7.5" rx="1"/></svg>Windows<svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-    <a href="android/"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="3" width="11" height="18" rx="2"/><path d="M11 17.5h2"/></svg>Android<svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-    <a href="setup/#home-server"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="7" rx="1.5"/><rect x="3.5" y="13" width="17" height="7" rx="1.5"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/></svg>Self-hosted server<svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+  <nav class="picks get" aria-label="Get Message Link">
+    <a class="pick" href="windows/">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1"/><rect x="13" y="13" width="7.5" height="7.5" rx="1"/></svg>
+      <h2>Windows</h2>
+      <p>For Windows 11 on x64 PCs. It has the server built in.</p>
+      <span class="more">Windows guide <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><span class="state">Coming soon</span></span>
+    </a>
+    <a class="pick" href="android/">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="3" width="11" height="18" rx="2"/><path d="M11 17.5h2"/></svg>
+      <h2>Android</h2>
+      <p>For Android 12 or later. It connects to your own server.</p>
+      <span class="more">Android guide <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><span class="state">Invite-only testing</span></span>
+    </a>
+    <a class="pick" href="setup/#home-server">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="7" rx="1.5"/><rect x="3.5" y="13" width="17" height="7" rx="1.5"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/></svg>
+      <h2>Self-hosted server</h2>
+      <p>For Docker, Linux or Proxmox, on a computer that stays on.</p>
+      <span class="more">Server guides <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><span class="state">Available now</span></span>
+    </a>
   </nav>
-  <p class="status slim">Message Link isn't public yet. The guides below show what setup involves; <a href="downloads/">downloads</a> come with the first release.</p>
-  <p class="quiet">From the built-in demo. See more on the <a href="windows/">Windows</a> and <a href="android/">Android</a> pages.</p>
+  <p class="quiet">Screenshots are from the built-in demo.</p>
 
   <section>
     <h2>What it does</h2>
@@ -97,50 +111,20 @@
         <span class="more">Choose where it runs <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></span>
       </a>
     </div>
-    <p><a href="setup/">Get started</a> shows how it fits together.</p>
   </section>
 
   <section class="split">
-    <h2>What each service needs</h2>
     <div>
-      <dl class="fields">
-        <div><dt>Google Messages</dt><dd>An Android phone with Google Messages. Message Link pairs with it the way Messages for Web does. An iPhone can't pair.</dd></div>
-        <div><dt>Messenger</dt><dd>Your Facebook sign-in. Encrypted chats work too.</dd></div>
-        <div><dt>Google Voice</dt><dd>Your Google sign-in at voice.google.com. Add as many Voice numbers as you have.</dd></div>
-        <div><dt>Instagram</dt><dd>Your Instagram username and password. Log in with Facebook isn't supported.</dd></div>
-        <div><dt>Hermes</dt><dd>A Hermes Agent your server can reach on your network. Each Hermes profile is an assistant with a conversation of its own; there's no sign-in.</dd></div>
-      </dl>
+      <h2>What you need</h2>
+      <p>Connect only the services you use.</p>
     </div>
-  </section>
-
-  <section class="split">
-    <h2 id="downloads">Downloads</h2>
-    <div>
-      <div class="badges">
-        <span class="badge soon">
-          <img src="assets/badges/microsoft-store.svg" width="161" height="44" alt="Microsoft Store">
-          <span class="tag">Coming soon</span>
-        </span>
-        <span class="badge soon">
-          <img class="play" src="assets/badges/google-play.png" width="165" height="64" alt="Google Play">
-          <span class="tag">Invite-only testing</span>
-        </span>
-      </div>
-      <dl class="fields">
-        <div>
-          <dt>Message Link for Windows</dt>
-          <dd>Coming soon to the Microsoft Store. For Windows 11 on x64 PCs; nothing else needs installing first.</dd>
-        </div>
-        <div>
-          <dt>Message Link for Android</dt>
-          <dd>Not public yet. It's in invite-only testing on Google Play. <a href="android/">Learn more</a>.</dd>
-        </div>
-        <div>
-          <dt>Message Link Server</dt>
-          <dd>The Docker image, the Linux package and the Proxmox script are available now. The Unraid listing isn't in Community Applications yet. See <a href="downloads/">Downloads</a> or <a href="setup/">Get started</a>.</dd>
-        </div>
-      </dl>
-    </div>
+    <dl class="fields">
+      <div><dt>Google Messages</dt><dd>Your Android phone with Google Messages on it. iPhones can't pair.</dd></div>
+      <div><dt>Messenger</dt><dd>Your Facebook sign-in.</dd></div>
+      <div><dt>Google Voice</dt><dd>Your Google sign-in. You can add more than one number.</dd></div>
+      <div><dt>Instagram</dt><dd>Your username and password. Log in with Facebook isn't supported.</dd></div>
+      <div><dt>Hermes</dt><dd>A Hermes Agent your server can reach. There's no sign-in.</dd></div>
+    </dl>
   </section>
 
   <nav class="explore" aria-label="Explore more apps">

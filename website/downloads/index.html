@@ -51,38 +51,33 @@
 <div class="pane">
 <main>
   <h1>Downloads</h1>
-  <p class="lead">Message Link for Windows and Android are preparing for store release. Message Link Server is available now.</p>
+  <p class="lead">The Windows and Android apps aren't public yet. Message Link Server is available now.</p>
 
   <h2>Apps</h2>
-  <div class="badges">
-    <span class="badge soon">
-      <img src="../assets/badges/microsoft-store.svg" width="161" height="44" alt="Microsoft Store">
-      <span class="tag">Coming soon</span>
-    </span>
-    <span class="badge soon">
-      <img class="play" src="../assets/badges/google-play.png" width="165" height="64" alt="Google Play">
-      <span class="tag">Invite-only testing</span>
-    </span>
+  <div class="picks">
+    <div class="pick">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="1"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="1"/><rect x="13" y="13" width="7.5" height="7.5" rx="1"/></svg>
+      <h3>Windows</h3>
+      <p>For Windows 11 on x64 PCs. It includes the server and the <code>mlink</code> terminal client.</p>
+      <span class="badge soon"><img src="../assets/badges/microsoft-store.svg" width="161" height="44" alt="Microsoft Store"></span>
+      <span class="more"><a href="../windows/">Windows guide <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><span class="state">Coming soon</span></span>
+    </div>
+    <div class="pick">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="3" width="11" height="18" rx="2"/><path d="M11 17.5h2"/></svg>
+      <h3>Android</h3>
+      <p>For Android 12 or later. It connects to your own Message Link Server.</p>
+      <span class="badge soon"><img class="play" src="../assets/badges/google-play.png" width="165" height="64" alt="Google Play"></span>
+      <span class="more"><a href="../android/">Android guide <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a><span class="state">Invite-only testing</span></span>
+    </div>
   </div>
 
-  <dl class="fields">
-    <div>
-      <dt>Message Link for Windows</dt>
-      <dd>Coming soon to the Microsoft Store. For Windows 11 on x64 PCs; nothing else needs installing first. Includes its own Message Link Server and the <code>mlink</code> terminal client. <a href="../windows/">Learn more</a>.</dd>
-    </div>
-    <div>
-      <dt>Message Link for Android</dt>
-      <dd>In invite-only testing on Google Play. Requires Android 12 or later and a Message Link Server. <a href="../android/">Learn more</a>.</dd>
-    </div>
-  </dl>
-
   <h2>Message Link Server</h2>
-  <p>For a 64-bit x86 computer that stays on. Every option runs the same server.</p>
+  <p>For a 64-bit x86 computer that stays on. The server is the same however you install it.</p>
   <div class="cards">
-    <a class="card has-logo" href="../docker/"><img class="card-logo" src="../assets/logos/docker.svg" alt="" width="22" height="22"><h3>Docker</h3><p>Container image at <code>ghcr.io/natvlabs/messages-server:latest</code>.</p><span class="more">Docker guide</span></a>
-    <a class="card has-logo" href="../linux/"><img class="card-logo" src="../assets/logos/linux.svg" alt="" width="22" height="22"><h3>Linux</h3><p>Signed <code>.tar.gz</code> package and systemd service on GitHub Releases.</p><span class="more">Linux guide</span></a>
-    <a class="card has-logo" href="../proxmox/"><img class="card-logo" src="../assets/logos/proxmox.svg" alt="" width="22" height="22"><h3>Proxmox</h3><p>Signed LXC container install script on GitHub Releases.</p><span class="more">Proxmox guide</span></a>
-    <a class="card has-logo" href="../unraid/"><img class="card-logo" src="../assets/logos/unraid.svg" alt="" width="22" height="22"><h3>Unraid <span class="tag">Not listed yet</span></h3><p>Community Applications template; runs the same Docker image.</p><span class="more">Unraid guide</span></a>
+    <a class="card has-logo" href="../docker/"><img class="card-logo" src="../assets/logos/docker.svg" alt="" width="22" height="22"><h3>Docker</h3><p>The image is <code>ghcr.io/natvlabs/messages-server:latest</code>.</p><span class="more">Docker guide</span></a>
+    <a class="card has-logo" href="../linux/"><img class="card-logo" src="../assets/logos/linux.svg" alt="" width="22" height="22"><h3>Linux</h3><p>A signed package from GitHub Releases that runs as a systemd service.</p><span class="more">Linux guide</span></a>
+    <a class="card has-logo" href="../proxmox/"><img class="card-logo" src="../assets/logos/proxmox.svg" alt="" width="22" height="22"><h3>Proxmox</h3><p>A signed script from GitHub Releases that makes an LXC container.</p><span class="more">Proxmox guide</span></a>
+    <a class="card has-logo" href="../unraid/"><img class="card-logo" src="../assets/logos/unraid.svg" alt="" width="22" height="22"><h3>Unraid <span class="tag">Not listed yet</span></h3><p>A Community Applications template for the Docker image.</p><span class="more">Unraid guide</span></a>
   </div>
 
   <h2>Source code</h2>
