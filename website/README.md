@@ -29,7 +29,8 @@ are the official store badges, hosted locally so the site loads nothing from oth
 
 The pictures in `features/` show sample conversations (`tools/Run-DevBuild.ps1 -Preview -StoreShots`), at 1200 x 900.
 For the gallery in `merged.png`, `shared-media.png` and `search.png`, the sample was given more of the repository's
-sample photos.
+sample photos. `assets/card-windows.jpg` and `assets/card-android.jpg`, on the overview's cards, are the tops of
+`features/shared-media.png` and `android/merged-light.png`, made smaller.
 
 ## Published
 
