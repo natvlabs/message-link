@@ -48,17 +48,17 @@
   </details>
 </nav>
 <main class="home">
-  <div class="scene" aria-hidden="true">
-    <div class="art"><img src="assets/ribbons.webp" width="1983" height="793" alt=""><canvas width="1983" height="793"></canvas></div>
-  </div>
   <section class="intro">
+    <div class="scene" aria-hidden="true">
+      <div class="art"><img src="assets/ribbons.webp" width="1983" height="793" alt=""><canvas width="1983" height="793"></canvas></div>
+    </div>
     <div>
       <div class="platforms">
         <img src="assets/icon-192.png" alt="" width="72" height="72">
         Preview <span>Windows &middot; Android</span>
       </div>
       <h1>Message Link</h1>
-      <p class="lead"><strong>All your messages in one app.</strong> Google Messages, Messenger, Google Voice, Instagram and Hermes Agent, together on your PC and phone, from a server you host yourself.</p>
+      <p class="lead"><strong>All your messaging services in one inbox.</strong> Bring Google Messages, Messenger, Google Voice, Instagram and Hermes Agent together on Windows and Android. Group messages by person, even when they come from different services.</p>
       <div class="actions">
         <a class="button" href="setup/">Get started <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
         <a class="button plain" href="downloads/">Downloads</a>
@@ -72,26 +72,32 @@
     </figure>
   </section>
 
-  <nav class="picks get" aria-label="Get Message Link">
+  <nav class="picks" aria-label="Get Message Link">
     <a class="pick" href="windows/">
       <div class="peek"><img class="window" src="assets/card-windows.jpg" width="800" height="340" alt=""></div>
-      <h2>Windows</h2>
-      <p>The full app for your PC, with your own server built in. For Windows 11 (x64).</p>
+      <div class="pick-title"><h2>Windows</h2><span class="state">Windows 11 (x64)</span></div>
       <span class="more">Learn more <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><span class="state">Coming soon</span></span>
     </a>
     <a class="pick" href="android/">
       <div class="peek"><img class="phone" src="assets/card-android.jpg" width="420" height="350" alt=""></div>
-      <h2>Android</h2>
-      <p>Your conversations on your phone, wherever you are. For Android 12 or later.</p>
+      <div class="pick-title"><h2>Android</h2><span class="state">Android 12 or later</span></div>
       <span class="more">Learn more <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><span class="state">Invite-only testing</span></span>
     </a>
-    <a class="pick" href="setup/#home-server">
-      <div class="peek logos"><span><img src="assets/logos/unraid.svg" width="30" height="30" alt=""></span><span><img src="assets/logos/proxmox.svg" width="30" height="30" alt=""></span><span><img src="assets/logos/docker.svg" width="30" height="30" alt=""></span><span><img src="assets/logos/linux.svg" width="30" height="30" alt=""></span></div>
-      <h2>Linux server</h2>
-      <p>Runs headless, around the clock, on Unraid, Proxmox, Docker or your own Linux machine.</p>
-      <span class="more">Server guides <svg class="arrow" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg><span class="state">Available now</span></span>
-    </a>
   </nav>
+
+  <section class="hosting">
+    <div class="pick-title">
+      <h2>Your server, your control.</h2>
+      <span>Linux server available now</span>
+    </div>
+    <p>Use the server built into the Windows app, or run Message Link on a home server to keep your accounts connected even when your PC is off.</p>
+    <nav aria-label="Server setup guides">
+      <a href="unraid/"><img src="assets/logos/unraid.svg" width="28" height="28" alt="">Unraid<svg class="arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+      <a href="proxmox/"><img src="assets/logos/proxmox.svg" width="28" height="28" alt="">Proxmox<svg class="arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+      <a href="docker/"><img src="assets/logos/docker.svg" width="28" height="28" alt="">Docker<svg class="arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+      <a href="linux/"><img src="assets/logos/linux.svg" width="28" height="28" alt="">Native Linux<svg class="arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+    </nav>
+  </section>
 
   <section>
     <h2>Features</h2>
@@ -107,18 +113,6 @@
       <div class="tile"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg><h3><a href="features/#hermes-agent">Hermes Agent</a></h3><p>Chat with your AI assistants right beside your friends and family. Review and approve commands from the conversation.</p></div>
     </div>
     <a class="button plain" href="features/">See all features <svg class="arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
-  </section>
-
-  <section class="split">
-    <div>
-      <h2>Self-hosted</h2>
-      <p>No middleman. You host your own server, and it connects straight to your services. Your messages never pass through natv labs.</p>
-    </div>
-    <dl class="fields">
-      <div><dt>Windows</dt><dd>Runs alongside the <a href="windows/">Windows app</a>, with nothing extra to install. Your accounts stay connected while your PC is on and you're signed in.</dd></div>
-      <div><dt>Linux</dt><dd>Runs headless, around the clock. Install it on <a href="unraid/">Unraid</a>, <a href="proxmox/">Proxmox</a>, <a href="docker/">Docker</a> or <a href="linux/">your own Linux machine</a>.</dd></div>
-      <div><dt>Remote access</dt><dd>Reach your server from your phone or another PC, wherever you are. <a href="tailscale/">Tailscale</a> is built in, so nothing is opened to the internet.</dd></div>
-    </dl>
   </section>
 
   <section class="split">

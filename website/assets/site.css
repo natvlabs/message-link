@@ -602,7 +602,52 @@ figure.hero {
 .home .tile svg { width: 26px; height: 26px; margin-bottom: 14px; color: var(--tone); }
 .home .tile h3 { margin-bottom: 10px; font-size: 19px; line-height: 1.2; color: var(--tone); }
 .home .tile p { color: var(--soft); font-size: 15px; line-height: 1.65; }
-.home .picks.get { margin: 0 0 22px; }
+.home .lead strong { display: block; margin-bottom: 6px; font-size: 1.08em; letter-spacing: -.02em; }
+.home .picks { margin: 0; }
+.pick-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+.home .pick-title h2 { margin: 0; }
+.home .pick h2 { font-size: clamp(23px, 2.35vw, 32px); }
+.home .pick .more { padding-top: 24px; }
+.hosting .pick-title span { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--link); }
+.hosting .pick-title span::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.hosting p { margin: 18px 0 30px; max-width: 82ch; line-height: 1.6; font-size: clamp(16px, 1.4vw, 19px); color: var(--soft); }
+.hosting nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.hosting a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px;
+  color: var(--fg);
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  text-decoration: none;
+  font-weight: 540;
+  letter-spacing: -.02em;
+}
+.hosting a:hover { background: var(--rowhover); border-color: var(--link); }
+.hosting .arrow { margin-left: auto; color: var(--link); }
+@media (max-width: 900px) {
+  .hosting nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 500px) {
+  .hosting nav { gap: 10px; }
+  .hosting a { padding: 14px 10px; gap: 8px; font-size: 14px; }
+  .hosting img { width: 21px; height: 21px; }
+  .hosting .pick-title { flex-direction: column; align-items: start; }
+  .home .pick .state { font-size: 13px; }
+}
+@media (max-width: 360px) {
+  .hosting .arrow { display: none; }
+  .hosting a { gap: 6px; font-size: 13px; }
+}
 .home .tile h3 a { color: inherit; text-decoration: none; }
 .home .tile h3 a:hover { text-decoration: underline; text-underline-offset: 4px; }
 .home .tiles + .button { margin-top: 40px; }
@@ -629,8 +674,9 @@ figure.hero {
   .split { gap: 24px; }
   figure.hero { width: min(100%, 640px); }
   .home .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .intro { padding-top: 30px; }
-  .scene { inset: calc(var(--header) + 330px) 0 auto; height: clamp(460px, 78vw, 700px); mask-image: linear-gradient(transparent, black 36%, black 74%, transparent); }
+  .intro { position: relative; padding-top: 30px; }
+  /* Anchor the wave to the screenshots as the heading wraps. The column spans 90% of the page. */
+  .scene { inset: auto calc(-100% / 18) 0; height: clamp(460px, 78vw, 700px); mask-image: linear-gradient(transparent, black 36%, black 74%, transparent); }
   .scene .art { left: 81%; transform: translate(-81%, -50%); }
   .scene::after { background: linear-gradient(150deg, var(--bg) 14%, transparent 50%); }
 }
@@ -650,8 +696,18 @@ figure.hero {
 .picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(16px, 1.7vw, 26px); margin: 16px 0; }
 .pick { display: flex; flex-direction: column; align-items: flex-start; padding: clamp(22px, 2.2vw, 34px); }
 .pick > svg { width: 40px; height: 40px; margin-bottom: 20px; color: var(--tone); stroke-width: 1.4; }
-/* The overview's cards open with what each one is, in place of the lines. */
-.picks.get .pick { padding-top: 0; }
+/* The overview has wider screenshots than the three cards on Downloads. */
+.home .pick, .picks.get .pick { padding-top: 0; }
+.home .pick::before { opacity: .35; }
+.home .peek { height: clamp(128px, 16.6vw, 220px); }
+.home .peek img { left: 50%; transform: translateX(-50%); top: 16%; }
+.home .peek .window { width: max(80%, 360px); }
+.home .peek .phone { width: clamp(145px, 18vw, 248px); }
+@media (max-width: 740px) {
+  .home .peek { height: min(33vw, 218px); }
+  .home .peek .window { width: 80%; }
+  .home .peek .phone { width: 41%; }
+}
 .picks.get .pick::before { display: none; }
 .peek { position: relative; align-self: stretch; height: 190px; margin: 0 calc(-1 * clamp(22px, 2.2vw, 34px)) 24px; overflow: hidden; border-bottom: 1px solid var(--hair); }
 .peek .window, .peek .phone { position: absolute; top: 28px; height: auto; border: 1px solid var(--line); border-bottom: 0; box-shadow: 0 14px 40px #000a; }
