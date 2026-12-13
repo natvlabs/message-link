@@ -1268,6 +1268,82 @@ class LiveInboxTest {
     }
 
     /**
+     * A merge opened from a message's notification before the phone is connected draws its members' copies whole, the message last, rather than that
+     * message alone until the server answers; the server back, its page comes and the diary says what the thread drew before it.
+     */
+    @Test
+    fun aMergeOpenedFromAPushBeforeAnyConnectionDrawsWhole() = runBlocking {
+        val saved = joined()
+        val memory = Kept()
+        val first = LiveInbox(scope, saved, "0.1-test", memory)
+        first.start()
+        val merge = first.until("the inbox") { list -> list.any { it.id.startsWith("merged:") } }.first { it.id.startsWith("merged:") }
+        first.open(merge.id)
+        first.until("the merge opened") { list -> list.single { it.id == merge.id }.let { it.loaded && it.fresh } }
+        val member = merge.sourceChatIds.first { it.startsWith("google-direct:") }
+        withTimeout(10_000) { while (memory.kept == null || merge.sourceChatIds.any { memory.conversations[it]?.revision == null }) delay(20) }
+        first.close(); delay(200)
+        server!!.destroy()
+        server!!.waitFor(5, TimeUnit.SECONDS)
+        val logs = Collections.synchronizedList(mutableListOf<String>())
+        val next = LiveInbox(scope, saved, "0.1-test", memory, logs::add)
+        next.start()
+        next.until("the kept list") { list -> list.any { it.id == merge.id } }
+        next.pushed(com.natvlabs.messagelink.protocol.PushMessage(kind = "message", chatId = member, messageId = "pushed-1", title = merge.title,
+            sender = merge.title, text = "Running late", at = java.time.Instant.now(), whole = true))
+        fun Chat.thread() = ThreadCopy.thread(this).messages.filter { it.scheduledFor == null }
+        next.until("the pushed message") { list -> list.single { it.id == merge.id }.messages.any { it.id == "pushed-1" } }
+        next.open(merge.id)
+        val drawn = next.until("the merge drawn from the phone") { list -> list.single { it.id == merge.id }.let { it.loaded && it.thread().isNotEmpty() } }
+            .single { it.id == merge.id }.thread()
+        assertFalse(next.connected)
+        assertEquals("pushed-1", drawn.last().id)
+        assertTrue("the message alone: ${drawn.size}", drawn.size > 2)
+        relaunch(port)
+        val line = said(logs, "the page") { it.contains("via=open") }
+        assertTrue(line, line.endsWith(" drew=${drawn.size}"))
+        next.close()
+    }
+
+    /**
+     * A merge read a moment ago, its copies not behind, shows a message pushed while the phone is not connected, whether it is opened then or was on
+     * screen already; connecting never takes the message away before the page is read.
+     */
+    @Test
+    fun aMessagePushedWhileNotConnectedStaysAsThePhoneConnects() = runBlocking {
+        val saved = joined()
+        for (onScreen in listOf(false, true)) Relay(port).use { relay ->
+            val inbox = through(relay, saved)
+            inbox.start()
+            val merge = inbox.until("the inbox") { list -> list.any { it.id.startsWith("merged:") } }.first { it.id.startsWith("merged:") }
+            inbox.open(merge.id)
+            inbox.until("the merge opened") { list -> list.single { it.id == merge.id }.let { it.loaded && it.fresh } }
+            if (!onScreen) inbox.close(merge.id).join()
+            // The connection goes, and the next one is on its way but not there yet.
+            relay.holding = true
+            relay.drop()
+            withTimeout(20_000) { inbox.link.first { it is com.natvlabs.messagelink.protocol.Link.Waiting } }
+            withTimeout(20_000) { inbox.link.first { it is com.natvlabs.messagelink.protocol.Link.Connecting } }
+            val pushed = "pushed-$onScreen"
+            inbox.pushed(com.natvlabs.messagelink.protocol.PushMessage(kind = "message", chatId = merge.sourceChatIds.first { it.startsWith("google-direct:") },
+                messageId = pushed, title = merge.title, sender = merge.title, text = "Running late", at = java.time.Instant.now(), whole = true)).join()
+            if (!onScreen) inbox.open(merge.id)
+            inbox.until("the pushed message in its thread") { list -> list.single { it.id == merge.id }.let { c -> ThreadCopy.thread(c).messages.any { it.id == pushed } } }
+            // Every list published from here on, none of them missed.
+            val leftOut = java.util.concurrent.atomic.AtomicInteger()
+            val watching = scope.launch(Dispatchers.Unconfined) {
+                inbox.chats.collect { list -> if (list.any { it.id == merge.id && pushed in it.threadLeavesOut }) leftOut.incrementAndGet() }
+            }
+            relay.holding = false
+            withTimeout(30_000) { inbox.link.first { it is com.natvlabs.messagelink.protocol.Link.Connected } }
+            delay(1_500)
+            watching.cancel()
+            assertEquals("onScreen=$onScreen", 0, leftOut.get())
+            inbox.close()
+        }
+    }
+
+    /**
      * A picture and a file to Dad, with words: each row shows at once (the picture from the phone's own bytes), the bytes go up a chunk at a time, and the
      * rows become the server's, delivered, under the same ids, the picture still drawn. Two files go one by one, so the words follow them as their own
      * message, as the window sends them (SendPlan), though Google takes captions. Nothing needs asking for that, so the words' row shows at once

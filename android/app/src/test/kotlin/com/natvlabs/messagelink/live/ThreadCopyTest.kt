@@ -296,6 +296,83 @@ class ThreadCopyTest {
         assertTrue("the read is over", copies.draw(chats, merge = true, connected = true) { null }.loaded)
     }
 
+    // What the open thread of a merge of [chats] draws, by id: only as far back as it is drawn whole, as RowDrawing cuts it.
+    private fun ThreadCopy.mergeThread(chats: List<ChatSummary>, connected: Boolean): List<String> {
+        val drawn = draw(chats, merge = true, connected) { null }
+        val shown = drawn.messages.filter { it.id !in drawn.leftOut && (drawn.from == null || !it.timestamp.isBefore(drawn.from)) }
+        return if (drawn.loaded) shown.sortedWith(WholeHistory.order).map { it.id } else emptyList()
+    }
+
+    /**
+     * A merge opened from a message's notification while not connected draws its copies whole with that message last, never that message alone, and
+     * connecting changes nothing until the page comes. Where it sends is still judged by the member short of its newest (readBackTo).
+     */
+    @Test
+    fun aMergeOpenedWhileNotConnectedDrawsWholeUntilItsPageComes() = runBlocking {
+        val copies = copies()
+        copies.synced("google", HistorySyncResult("e.1", messages = (10L..20L).map { m("g$it", it, "google") }, moreOlder = true))
+        copies.synced("messenger", HistorySyncResult("e.1", messages = (5L..30L).map { m("f$it", it, "messenger") }, moreOlder = true))
+        val members = listOf("google", "messenger")
+        members.forEach(copies::markStale)
+        val pushed = m("g40", 40, "google")
+        copies.pushed("google", pushed)
+        val lines = mapOf("google" to pushed, "messenger" to m("f30", 30, "messenger"))
+        val chats = members.map { row(it, lines[it]) }
+        copies.visit(members)
+        copies.beginReading(copies.toRead(members))
+        copies.shownAway(members)
+        val whole = ((10L..20L).flatMap { listOf("f$it", "g$it") } + (21L..30L).map { "f$it" } + "g40")
+        assertEquals(whole, copies.mergeThread(chats, connected = false))
+        assertEquals("connected, its page not here yet", whole, copies.mergeThread(chats, connected = true))
+        assertEquals("the route still waits for what is unread", pushed.timestamp, copies.readBackTo(members, { false }, lines::get))
+        // One member's page, then the other's: what was missing comes in, nothing drawn goes.
+        copies.synced("messenger", HistorySyncResult("e.2"))
+        assertEquals(whole, copies.mergeThread(chats, connected = true))
+        copies.endReading(members)
+        copies.synced("google", HistorySyncResult("e.2", messages = listOf(m("g35", 35, "google"), pushed)))
+        assertEquals(whole.dropLast(1) + listOf("g35", "g40"), copies.mergeThread(chats, connected = true))
+    }
+
+    /** One conversation drawn with its pushed message while not connected keeps it when the connection comes, until its page does; a later visit does not. */
+    @Test
+    fun aPushedMessageDrawnWhileNotConnectedStaysUntilThePageComes() = runBlocking {
+        val copies = copies()
+        copies.synced("c", HistorySyncResult("e.1", messages = listOf(m("a", 1))))
+        copies.markStale("c")
+        copies.pushed("c", m("p", 10))
+        val chats = listOf(row("c", m("p", 10)))
+        fun thread() = copies.draw(chats, merge = false, connected = true) { null }.thread()
+        copies.beginReading(listOf("c"))
+        copies.shownAway(listOf("c"))
+        assertEquals(listOf("a", "p"), thread())
+        // The read failed with the connection: the next one's page ends it, not the read's end.
+        copies.endReading(listOf("c"))
+        assertEquals(listOf("a", "p"), thread())
+        copies.closed("c", listOf("c"))
+        copies.beginReading(listOf("c"))
+        assertEquals("opened again while connected", listOf("a"), thread())
+        copies.synced("c", HistorySyncResult("e.3", messages = listOf(m("b", 5), m("p", 10))))
+        assertEquals(listOf("a", "b", "p"), thread())
+    }
+
+    /** A thread on screen when the connection is lost draws what comes by push meanwhile, and keeps it when the connection is back, until its page comes. */
+    @Test
+    fun aThreadOpenAsTheConnectionIsLostKeepsAPushedMessage() = runBlocking {
+        val copies = copies()
+        copies.synced("c", HistorySyncResult("e.1", messages = listOf(m("a", 1))))
+        copies.shownAway(listOf("c", "not-held"))
+        // A push's own read of what came before, then another message by push.
+        assertTrue(copies.readAhead("c", "e.1", HistorySyncResult("e.2", messages = listOf(m("a2", 2)))))
+        copies.pushed("c", m("p", 10))
+        val chats = listOf(row("c", m("p", 10)))
+        assertEquals(listOf("a", "a2", "p"), copies.draw(chats, merge = false, connected = true) { null }.thread())
+        copies.synced("c", HistorySyncResult("e.3", messages = listOf(m("b", 5), m("p", 10))))
+        assertEquals(listOf("a", "a2", "b", "p"), copies.draw(chats, merge = false, connected = true) { null }.thread())
+        // Its page came: the next one put in past it waits as ever.
+        copies.pushed("c", m("q", 20))
+        assertEquals(listOf("a", "a2", "b", "p"), copies.draw(listOf(row("c", m("q", 20))), merge = false, connected = true) { null }.thread())
+    }
+
     /** A line of the service's own wording (a stand-in) is never drawn as a message, and one not newer than the copy is not drawn twice. */
     @Test
     fun aStaleCopyDrawsOnlyANewerLineOfTheServersOwn() = runBlocking {

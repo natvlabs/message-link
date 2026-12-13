@@ -57,6 +57,11 @@ internal class ThreadCopy(
      */
     private val pushedAhead = HashMap<String, List<String>>()
     /**
+     * Members whose thread was on screen while the phone was not connected ([shownAway]), not read over the connection since ([synced]): it goes on drawing
+     * as it did then when the connection comes back ([draw]), so nothing it showed goes away only to return with the page.
+     */
+    private val drawnAway = HashSet<String>()
+    /**
      * Members whose page was asked for and did not come while connected: their thread says it couldn't load, with Try again, rather than waiting for
      * the next change or connection (a timed read again was ruled out: a sync of a conversation the server has not filled reads the service). Gone when a
      * page comes or the copy goes.
@@ -121,6 +126,7 @@ internal class ThreadCopy(
         held.remove(member)
         failed.remove(member)
         pushedAhead.remove(member)
+        drawnAway.remove(member)
         if (stale) this.stale.remove(member)
     }
 
@@ -143,6 +149,11 @@ internal class ThreadCopy(
 
     /** A sync's answer into what is held of [member], and kept on the phone. */
     fun synced(member: String, result: HistorySyncResult) {
+        drawnAway -= member
+        take(member, result)
+    }
+
+    private fun take(member: String, result: HistorySyncResult) {
         failed -= member
         val copy = held[member]
         // A change came in while it was on its way: the copy is newer than this answer, which would drop that arrival or put back an older edit.
@@ -341,13 +352,18 @@ internal class ThreadCopy(
      * the list's newest ([line]), holds the rest back to that newest until the sync comes, or the others' copies would show a week-old stretch for a
      * moment before it filled the days between. [call]: a member that is a call record, whole in its preview.
      */
-    fun readBackTo(ids: List<String>, call: (String) -> Boolean, line: (String) -> ChatMessage?): java.time.Instant? {
+    fun readBackTo(ids: List<String>, call: (String) -> Boolean, line: (String) -> ChatMessage?): java.time.Instant? = wholeFrom(ids, call, line, ::short)
+
+    // [readBackTo], with [behind] saying which held member holds the rest back to its newest.
+    private fun wholeFrom(
+        ids: List<String>, call: (String) -> Boolean, line: (String) -> ChatMessage?, behind: (String, ChatMessage) -> Boolean,
+    ): java.time.Instant? {
         if (ids.size < 2) return null
         return Pages.readBackTo(ids.filter { !call(it) }.mapNotNull { id ->
             val copy = held[id]
             val newest = line(id)
             when {
-                newest != null && (copy == null || short(id, newest)) -> listOf(newest) to true
+                newest != null && (copy == null || behind(id, newest)) -> listOf(newest) to true
                 copy != null -> copy.messages to pages(id)
                 else -> null
             }
@@ -372,7 +388,13 @@ internal class ThreadCopy(
     /** [listId] begins opening. */
     fun opened(listId: String): Opened = Opened(clock(), PAGE_NOT_YET).also { openings[listId] = it }
     fun opening(listId: String): Opened? = openings[listId]
-    fun closed(listId: String) { openings.remove(listId) }
+    /** [listId], of [members], left the screen. */
+    fun closed(listId: String, members: List<String>) {
+        openings.remove(listId)
+        drawnAway -= members.toSet()
+    }
+    /** The thread of [members] is on screen while the phone is not connected: it draws so until its page comes ([drawnAway]). */
+    fun shownAway(members: List<String>) { drawnAway += members.filter { it in held || it in opening } }
     /** How long ago [listId] began opening, -1 when it is not open. */
     fun sinceOpened(listId: String): Long = openings[listId]?.let { clock() - it.at } ?: -1
 
@@ -396,6 +418,7 @@ internal class ThreadCopy(
             keep(id)
             held.remove(id)
             pushedAhead.remove(id)
+            drawnAway.remove(id)
             stale.remove(id)
             written.remove(id)
             writtenRevision.remove(id)
@@ -446,21 +469,26 @@ internal class ThreadCopy(
      * or, while [connected], one being read that stops short of its newest ([readBackTo] would hold the merge back to that newest, and the page then fill
      * in above it). One whose copy is behind draws that copy, and while [connected] leaves out what it has newer than the copy
      * (the row's newer line, a message a push put in past it): the page brings those at the bottom with what came before them, as new arrivals. Not
-     * connected, no page is coming, so they are drawn. The list's row keeps the line, for its words and its place.
+     * connected, no page is coming yet, so they are drawn, after every member's whole copy in a merge; a thread drawn so stays so until its page comes
+     * ([drawnAway]), whatever the connection does meanwhile. The list's row keeps the line, for its words and its place.
      */
     class Drawn(
         val messages: List<ChatMessage>, val leftOut: Set<String>, val loaded: Boolean, val fresh: Boolean, val olderAvailable: Boolean,
         /** A page that failed while connected, and is not being read again: the thread says so, with Try again. */
         val failed: Boolean = false,
+        /** How far back a merge's [messages] are drawn, as each member's copy reaches back its own way; null for all of them. */
+        val from: java.time.Instant? = null,
     )
 
     fun draw(chats: List<ChatSummary>, merge: Boolean, connected: Boolean, callPreview: (String) -> ChatMessage?): Drawn {
+        // Whether the thread waits for its page: connected, and not drawn while it was not.
+        val waits = connected && chats.none { it.id in drawnAway }
         var leftOut: HashSet<String>? = null
         val messages = chats.flatMap { chat ->
             callPreview(chat.id)?.let { return@flatMap listOf(it) }
             val copy = held[chat.id] ?: return@flatMap listOfNotNull(chat.preview)
             val drawn = behindRow(chat.id, copy.messages, chat.preview)
-            if (connected) {
+            if (waits) {
                 if (drawn !== copy.messages) leftOut = (leftOut ?: HashSet()).apply { add(chat.preview!!.id) }
                 pushedAhead[chat.id]?.let { ahead -> leftOut = (leftOut ?: HashSet()).apply { addAll(ahead) } }
             }
@@ -468,9 +496,11 @@ internal class ThreadCopy(
         }
         // A merge's call record is whole in its preview.
         val loaded = chats.all { it.id in held || merge && MergeEdits.isCall(it) && it.preview != null } &&
-            !(merge && connected && chats.any { short(it.id, it.preview) })
+            !(merge && waits && chats.any { short(it.id, it.preview) })
+        val lines = if (merge) chats.associate { it.id to it.preview } else emptyMap()
+        val from = wholeFrom(lines.keys.toList(), { callPreview(it) != null }, lines::get) { id, newest -> waits && short(id, newest) }
         return Drawn(messages, leftOut.orEmpty(), loaded, chats.none { it.id in stale }, chats.any { held[it.id]?.hasMore == true },
-            failed = connected && chats.any { it.id in failed && it.id !in opening })
+            failed = connected && chats.any { it.id in failed && it.id !in opening }, from = from)
     }
 
     // A held copy behind the server (stale until it is synced) has the row's newer last message after what it holds, or the new unread count would
@@ -509,7 +539,8 @@ internal class ThreadCopy(
         if (member in held) {
             // Only what changed since the copy held: a newest page asked before it was held would drop the older pages read into it since.
             if (since == null || syncRevision(member) != since) return false
-            synced(member, result)
+            // Not [synced]: still not connected, the thread on screen may be pushed another message past this.
+            take(member, result)
             return true
         }
         queue(member, syncedKept(readKept(member), since, result) ?: return false)

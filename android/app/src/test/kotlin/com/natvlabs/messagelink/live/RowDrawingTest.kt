@@ -35,7 +35,6 @@ class RowDrawingTest {
             ThreadCopy.Drawn(chats.flatMap { copies[it.id] ?: listOfNotNull(it.preview) }, emptySet(), loaded = true, fresh = true, olderAvailable = false),
             OutboxMatches(emptyList(), emptyMap(), emptySet()))
         override fun pending() = pending
-        override fun readBackTo(ids: List<String>): Instant? = null
         override fun dressed(message: ChatMessage) = message
         override fun route(merge: MergeRow, routes: List<ChatSummary>): MergedRoute? = null
         override fun routeWait(mergeId: String, route: MergedRoute?, members: List<String>): com.natvlabs.messagelink.model.RouteWait? = null

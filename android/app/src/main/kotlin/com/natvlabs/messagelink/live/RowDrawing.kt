@@ -39,8 +39,6 @@ internal class RowDrawing {
         fun copy(chats: List<ChatSummary>, merge: Boolean): Copy
         /** The sends still on their way, as they stand once [copy] took their copies in. */
         fun pending(): List<PendingSend>
-        /** How far back every one of [ids] is read (ThreadCopy.readBackTo): a merge shows only that far. */
-        fun readBackTo(ids: List<String>): Instant?
         /** A message as its picture is drawn here (OwnPixels.dressed). */
         fun dressed(message: ChatMessage): ChatMessage
         /** Where merge [merge] sends through, of [routes] (MergedRoute.of), and how long its picker waits on looking further back (RouteLooks). */
@@ -257,8 +255,8 @@ internal class RowDrawing {
             // After the last lookup (120 s), show what did arrive. Only the missing tiles stay Not confirmed yet; hiding the confirmed photos forever
             // would leave their actions unavailable and make a partial album look as though none of it had reached the service.
             val behind = copy.matched.behind
-            // A merge shows only as far back as every member is read (readBackTo); the older rows come as paging reaches them.
-            val edge = parts.readBackTo(ids)
+            // A merge shows only as far back as every member is read (ThreadCopy.draw); the older rows come as paging reaches them.
+            val edge = copy.drawn.from
             val shown = server.filter { it.id !in behind && it.pendingId !in behind && (edge == null || !it.timestamp.isBefore(edge)) }.sortedWith(WholeHistory.order).flatMap { message ->
                 val shownId = aliases[message.id] ?: message.pendingId?.let { aliases[it] } ?: message.id
                 if (shownId != message.id) effects.shownAs[shownId] = message.id

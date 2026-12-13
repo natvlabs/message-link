@@ -500,6 +500,8 @@ class LiveInbox(
         // opening that waits on the connection asks the person to choose rather than holding Send with no word.
         scope.launch {
             session.status.collect { link ->
+                // However the connection went (lost, or stopped with the app away): what is on screen draws so until its page comes.
+                if (link !is Link.Connected) visible?.let { threadCopy.shownAway(membersOf(it)) }
                 val now = when (link) { is Link.Connected -> true; is Link.Waiting, is Link.Refused -> false; Link.Connecting -> reachable }
                 if (now == reachable) return@collect
                 reachable = now
@@ -1229,6 +1231,7 @@ class LiveInbox(
         // The members read below, marked before a copy kept on the phone is drawn.
         val reading = threadCopy.toRead(members, foldedCalls)
         threadCopy.beginReading(reading)
+        if (!connected) threadCopy.shownAway(members)
         // The row as the list drew it holds those members' newest only: drawn again at once, before the screen shows it.
         if (isMerge(id) && reading.isNotEmpty()) publish(listOf(id), "open_first")
         // A conversation kept on the phone draws at once, as the PC draws its kept history; its newest page is read behind it.
@@ -1251,13 +1254,15 @@ class LiveInbox(
         if (loads.isNotEmpty()) {
             // What is held is asked only for what changed since its revision, and one not held for its newest. Nothing is guessed: the copy is whole from
             // its newest down to its oldest once the answer is in.
+            // What the thread shows while its page is on the way, for the diary: 1 in a long conversation is the newest message alone.
+            val drew = published.value.firstOrNull { it.id == id }?.let { row -> ThreadCopy.thread(row).messages.count { it.scheduledFor == null } } ?: 0
             val synced = try { readPages(loads) } finally { threadCopy.endReading(reading) }
             for ((member, result) in synced) took(member, result)
             opened.page = if (synced.none { it.second != null }) ThreadCopy.PAGE_FAILED else ThreadCopy.PAGE_CAME
             pagesCame = synced.all { it.second != null }
             publish(listOf(id), "open_page")
             log(Opening.line("conversation", "via=open read=${synced.count { it.second != null }} whole=true " +
-                "changed=${synced.sumOf { it.second?.messages?.size ?: 0 }} reset=${synced.count { it.second?.reset == true }}"))
+                "changed=${synced.sumOf { it.second?.messages?.size ?: 0 }} reset=${synced.count { it.second?.reset == true }} drew=$drew"))
         } else {
             opened.page = ThreadCopy.PAGE_NONE
         }
@@ -1313,7 +1318,7 @@ class LiveInbox(
             trimHeld()
         } finally {
             leaving = null
-            threadCopy.closed(id)
+            threadCopy.closed(id, membersOf(id))
         }
     }
 
@@ -2467,10 +2472,10 @@ class LiveInbox(
             return RowDrawing.Copy(drawn, lifecycle.take(drawn.messages, aliases, MATCH_WINDOW))
         }
         override fun pending() = pending
-        override fun readBackTo(ids: List<String>) = threadCopy.readBackTo(ids, { callPreview(it) != null }, { summaries[it]?.preview })
         override fun dressed(message: ChatMessage) = pixels.dressed(message)
         override fun route(merge: MergeRow, routes: List<ChatSummary>) = routeOf(merge, routes)
-        override fun routeWait(mergeId: String, route: MergedRoute?, members: List<String>) = routeLooks.wait(mergeId, route, readBackTo(members), canLook = reachable)
+        override fun routeWait(mergeId: String, route: MergedRoute?, members: List<String>) = routeLooks.wait(mergeId, route,
+            threadCopy.readBackTo(members, { callPreview(it) != null }, { summaries[it]?.preview }), canLook = reachable)
         override fun draft(id: String, view: SharedView, members: List<String>) = drafts.shown(id, view, members)
         override fun typers(chats: List<ChatSummary>, now: Instant) = typingNotes.shown(chats, now)
         override fun shown(chat: ChatSummary, view: SharedView) = reads.shown(chat, view)
