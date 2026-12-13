@@ -19,8 +19,8 @@ added to the side list on every guide.
 
 There are four scripts. `assets/menu.js` closes the menus on Escape or a click elsewhere; they open and close without
 it. `assets/ribbons.js` moves light along the overview's ribbons, and nothing moves when the system asks for reduced
-motion. `assets/viewer.js` opens the pictures on the Overview, Features, Windows, Android and Notifications pages full
-size in a viewer; without it, a gallery picture's link opens the file. The join page's inline script reads the code
+motion. `assets/viewer.js` opens the pictures on the Features, Windows, Android and Notifications pages full size in a
+viewer; without it, a gallery picture's link opens the file. The join page's inline script reads the code
 from the address's `#` fragment on the visitor's own device and sends it nowhere.
 
 `assets/ribbons.webp`, and `natv.svg`, `notes.svg` and `forecast-center.svg` in `assets/logos`, are natv labs' own
@@ -34,7 +34,9 @@ are the official store badges, hosted locally so the site loads nothing from oth
 The pictures in `features/` show sample conversations (`tools/Run-DevBuild.ps1 -Preview -StoreShots`), at 1200 x 900.
 For the gallery in `merged.png`, `shared-media.png` and `search.png`, the sample was given more of the repository's
 sample photos. `assets/card-windows.jpg` and `assets/card-android.jpg`, on the overview's cards, are the tops of
-`features/shared-media.png` and `android/merged-light.png`, made smaller.
+`features/shared-media.png` and `android/merged-light.png`, made smaller. The overview pairs the Microsoft Store
+screenshot in `assets/hero-windows.png` with `assets/phone-inbox.png`. The larger text in the Store screenshot
+stays clearer at this size. CSS draws the phone frame and angles both screenshots.
 
 ## Published
 

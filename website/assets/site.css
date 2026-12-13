@@ -558,15 +558,30 @@ main.home { padding: 0; }
 .home h1 { margin: 17px 0 0; font-size: clamp(44px, 4.7vw, 72px); line-height: 1.07; letter-spacing: -.051em; }
 .home .lead { margin: 20px 0 0; font-size: clamp(17px, 1.38vw, 20px); color: #c6d1e3; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
-figure.hero { position: relative; margin: 0; padding: 0 9% 7% 0; }
-figure.hero img { box-shadow: 0 24px 70px #000a; border-radius: 14px; }
-figure.hero .phone {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 26%;
-  border-radius: 12% / 6%;
-  box-shadow: 0 0 0 4px var(--bg), 0 16px 40px #000b;
+/* Draw both screens at twice their display size to keep small text sharp after the tilt.
+   Clip the oversized layout boxes but leave room for the shadows. */
+figure.hero {
+  margin: 0; position: relative; aspect-ratio: 1.18; container-type: inline-size;
+  overflow: clip; overflow-clip-margin: 7vw;
+}
+.hero img { display: block; width: 100%; height: auto; }
+.hero .desktop {
+  position: absolute; width: 190%; top: 1%; left: -2%;
+  transform: translate(-25%, -25%) perspective(185cqw) rotateY(8deg) rotateZ(-2deg) scale(.5);
+  border-radius: 1.7cqw;
+  box-shadow: 0 0 .32cqw .2cqw #a6c6ef55, 0 8cqw 16cqw #0009;
+}
+.hero .handset {
+  position: absolute; width: 57%; right: 0; bottom: 0;
+  transform: translate(25%, 25%) perspective(180cqw) rotateY(-9deg) rotateZ(3deg) scale(.5);
+  padding: 2cqw; border-radius: 8cqw;
+  background: #08090c;
+  box-shadow: inset 0 0 0 .48cqw #536078, -4cqw 4cqw 10cqw #000a;
+}
+.hero .handset img { border-radius: 6cqw; }
+.hero .handset::after {
+  content: ""; position: absolute; left: 48%; top: 2.2%; width: 4%; aspect-ratio: 1;
+  background: radial-gradient(circle at 65% 35%, #26334b, #05060a 40%); border-radius: 50%;
 }
 .picks.get { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .home section:not(.intro) { margin-top: 58px; padding-top: 58px; border-top: 1px solid var(--line); }
