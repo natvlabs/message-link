@@ -9,16 +9,16 @@ Website: https://messagelink.natvlabs.com/ · [Downloads](https://messagelink.na
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/natvlabs/message-link/badge)](https://scorecard.dev/viewer/?uri=github.com/natvlabs/message-link)
 
 <p>
-  <img src="website/assets/badges/microsoft-store.svg" alt="Microsoft Store (coming soon)" height="44" align="middle">
+  <img src="assets/badges/microsoft-store.svg" alt="Microsoft Store (coming soon)" height="44" align="middle">
   &nbsp;
-  <img src="website/assets/badges/google-play.png" alt="Google Play (invite-only testing)" height="64" align="middle">
+  <img src="assets/badges/google-play.png" alt="Google Play (invite-only testing)" height="64" align="middle">
 </p>
 
 *Microsoft Store: coming soon · Google Play: invite-only testing · Message Link Server: available now for Docker, Linux and Proxmox.*
 
 <p>
-  <img src="website/assets/windows.png" alt="Message Link on Windows: the conversation list beside a merged conversation from three services." width="620">
-  <img src="website/assets/phone-inbox.png" alt="Message Link on Android: conversations from Google Messages, Messenger, Google Voice, Instagram and Hermes in one list." width="195">
+  <img src="assets/windows.png" alt="Message Link on Windows: the conversation list beside a merged conversation from three services." width="620">
+  <img src="assets/android.png" alt="Message Link on Android: conversations from Google Messages, Messenger, Google Voice, Instagram and Hermes in one list." width="195">
 </p>
 
 *Screenshots are from the built-in demo. More screenshots are on the [Windows](https://messagelink.natvlabs.com/windows/) and [Android](https://messagelink.natvlabs.com/android/) pages.*

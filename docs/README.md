@@ -27,7 +27,6 @@ Every document in this repository, grouped by who reads it.
 - [Native probes](probes.md): running the checks that drive the Windows app's windows.
 - [Release](release.md): building the Store package and publishing the server image and Linux package.
 - [Instagram helper](../helpers/Instagram/README.md): the Instagram helper's modes and how to build it.
-- [Website](../website/README.md): the website and how it is published.
 - [Working guide](../AGENTS.md): the project's rules for building, testing, live-account safety and wording.
 - [Contributing](../CONTRIBUTING.md): issues, and what to know before pointing a build at your own accounts.
 - [Issues and labels](agents/issue-tracker.md): how issues are filed and labeled.

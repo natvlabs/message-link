@@ -1,6 +1,6 @@
 # Message Link privacy policy
 
-_Updated 2026-12-12. Published at https://messagelink.natvlabs.com/privacy/, the page the Android app and the store
+_Updated 2026-12-13. Published at https://messagelink.natvlabs.com/privacy/, the page the Android app and the store
 listings link to. This copy follows that page. Applies to Message Link for Windows, Message Link for Android and
 Message Link Server._
 
@@ -96,9 +96,8 @@ no copy to delete.
 
 ## This website
 
-This website is a set of plain pages hosted by GitHub Pages. It sets no cookies and runs no analytics. GitHub, which
-serves it, may keep its own server logs under
-[its privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). The
+This website is a set of plain pages hosted by Cloudflare Pages. It sets no cookies and runs no analytics. Cloudflare,
+which serves it, may keep its own server logs under [its privacy policy](https://www.cloudflare.com/privacypolicy/). The
 page an Add a phone code opens reads the code in your browser only. The code is never sent to the website.
 
 ## Children

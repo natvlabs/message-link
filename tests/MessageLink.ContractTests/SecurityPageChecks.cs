@@ -1,7 +1,6 @@
-// The website's Security details page (https://messagelink.natvlabs.com/security/details/, from
-// website/security/details/index.html) cites these values as the code has them. A wrong number on a security page costs
-// more trust than a missing one, so a change to any of them fails here: change the page in the same session, then the
-// value below. Read as source text; nothing runs.
+// The website's Security details page (https://messagelink.natvlabs.com/security/details/) cites these values as the code
+// has them. A wrong number on a security page costs more trust than a missing one, so a change to any of them fails here:
+// change the page, then the value below. Read as source text; nothing runs.
 internal static class SecurityPageChecks
 {
     private static readonly (string[] File, string Text, string Cited)[] Cited =

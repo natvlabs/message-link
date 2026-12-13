@@ -271,7 +271,6 @@ network door or the tailnet door, and keeps an inbox cache between runs. `docs/a
 - `tools/MessageLink.SampleServer` is a server over made-up people, for development only. It assembles through
   `ProtocolServer.Compose`, as the real servers do.
 - `tools/MessageLink.WindowsChecks` holds checks that need Windows' own APIs.
-- `website` is the plain HTML website, published by `.github/workflows/website.yml`.
 
 **Invariant:** a check that takes over 5 s fails with `SLOW`. Enforced by `HarnessIsolation.Budget`.
 
