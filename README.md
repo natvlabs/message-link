@@ -40,7 +40,7 @@ Website: https://messagelink.natvlabs.com/ · [Downloads](https://messagelink.na
 - **Self-hosted.** Message Link Server runs on your Windows PC, or on Unraid, Proxmox, Docker or Linux. Your
   conversations are kept on hardware you own, with no cloud service in between.
 - **Tailscale built in.** Your PC and phone reach the server away from home, with no Tailscale app to install.
-- **Encrypted daily backups** to a folder, a network share or OneDrive. The server reads each one back to check it.
+- **Encrypted daily backups** to a folder or network share. The server reads each one back to check it.
 
 **Messaging**
 
