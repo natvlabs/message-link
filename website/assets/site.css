@@ -26,6 +26,8 @@
   --acc: #285edf;
   --link: #83caff;
   --tone: #50acff;
+  --wave-blue: #246dff;
+  --wave-cyan: #00ddff;
   --header: clamp(82px, 7vw, 108px);
   --radius: 18px;
   --warn: #f5a524;
@@ -545,7 +547,15 @@ main.home { padding: 0; }
 .scene .art { position: absolute; width: max(106%, 250cqh); aspect-ratio: 5 / 2; left: 12%; top: 50%; transform: translate(-12%, -50%); }
 .scene img, .scene canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; }
 .scene canvas { mix-blend-mode: screen; }
-.scene::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--bg), #040810ee 30%, #04081095 46%, #04081040 70%); }
+/* Color the ribbon and its moving highlights together. */
+.scene .art::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, var(--wave-blue) 52%, var(--wave-cyan) 91%);
+  mix-blend-mode: color;
+}
+.scene::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--bg), #040810ee 30%, #04081095 46%, #04081019 70%); }
 .intro {
   display: grid;
   grid-template-columns: 1fr 1.2fr;
