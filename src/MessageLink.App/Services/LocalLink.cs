@@ -85,8 +85,8 @@ internal static class LocalServer
         try
         {
             var info = StartInfo(executable, ownerPid);
-            // Unpackaged starts break away so a shell or installer job closing does not kill the server; packaged starts stay in
-            // Windows' package job so MSIX uninstall tears the server down with the app. A test gives its own starter.
+            // A development build runs unpackaged and breaks away, so the shell or tool that started it does not take the server down with its job. The Store
+            // package stays in Windows' package job, so an uninstall tears the server down with the app. A test gives its own starter.
             if (starter is null)
             {
                 var started = ServerProcess.Spawn(executable, [.. info.ArgumentList], info.WorkingDirectory, allowBreakaway: !AppPaths.IsPackaged);
@@ -151,7 +151,7 @@ internal sealed class LocalLink : IDisposable
         var first = reconnect?.First ?? TimeSpan.FromMilliseconds(250);
         var longest = reconnect?.Longest ?? TimeSpan.FromSeconds(10);
         // A server on this PC of another version is refused rather than reached: the application and that server are one build, and an older one left
-        // running is replaced by the installer, not talked to. A server on the network is updated on its own, so only the protocol decides there: requiring
+        // running is replaced by a Store update or a rebuild, not talked to. A server on the network is updated on its own, so only the protocol decides there: requiring
         // its app version would cut an app off a server one build apart that speaks the same protocol.
         Client = new ProtocolClient(connector, appVersion, stats: Calls, log: log, cache: State)
         {
@@ -230,7 +230,7 @@ internal sealed class LocalLink : IDisposable
     public bool Headless { get; init; }
 
     /// <summary>
-    /// Whether a server is running for this data root now. A headless start that ends refused (exit 3) while one is lost a race with another start (mlink's, or an earlier install's sign-in Run value)
+    /// Whether a server is running for this data root now. A headless start that ends refused (exit 3) while one is lost a race with another start (mlink's)
     /// made at the same moment: the client goes on to reach that one rather than giving up.
     /// </summary>
     public Func<bool>? ServerRunning { get; init; }

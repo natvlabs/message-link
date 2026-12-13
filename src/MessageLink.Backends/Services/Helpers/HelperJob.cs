@@ -6,7 +6,7 @@ namespace MessageLink.App.Services.Helpers;
 
 // Ties every helper process to this one. Windows ends every process in a kill-on-close job the moment the last handle
 // to the job closes, and this process holds the only handle, so however it ends — a normal exit, a crash, a fail-fast,
-// Task Manager, the installer's Restart Manager — its helpers end with it. A helper sees end of input only between the
+// Task Manager, a Store update or uninstall — its helpers end with it. A helper sees end of input only between the
 // calls it runs inline, so without this one that was mid-call would outlive the app and a relaunch would start a second
 // helper on the same account's stores.
 //

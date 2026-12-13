@@ -1,11 +1,11 @@
 namespace MessageLink.App.Services;
 
-// Where this copy of the app keeps its data. Installed and ordinary builds use %LOCALAPPDATA%\Message Link. A
-// development build started with MESSAGELINK_DATA_ROOT (tools\Run-DevBuild.ps1) keeps everything in that folder instead
-// and takes its own single-instance identity, so it runs beside the installed app without touching its sessions, caches
-// or archive. A copy installed from the Microsoft Store (an MSIX package, installer\Build-StorePackage.ps1) keeps its
-// data in the package's own LocalState folder and takes its own identity too, so it runs beside the unpackaged install
-// and never reads or moves that copy's data.
+// Where this copy of the app keeps its data. The installed app is the Microsoft Store package (MSIX,
+// installer\Build-StorePackage.ps1) and uses the package's own LocalState folder. A development build runs unpackaged. One
+// started with MESSAGELINK_DATA_ROOT (tools\Run-DevBuild.ps1) keeps everything in that folder and takes its own
+// single-instance identity, so it runs beside the installed app without touching its sessions, caches or archive. Without
+// that variable an unpackaged program's folder is %LOCALAPPDATA%\Message Link: a Debug window refuses to start
+// there (DevelopmentStart), while a Release build run outside the package, and a source tree's server and mlink, use it.
 internal static class AppPaths
 {
     internal const string FolderName = "Message Link";
@@ -18,20 +18,21 @@ internal static class AppPaths
 
     public static bool IsIsolated => Override is not null;
 
-    // The package family this process runs as, or null for the unpackaged install and every development build. Read
-    // once: a process's identity never changes while it runs.
+    // The package family this process runs as, or null for a development build. Read once: a process's identity never
+    // changes while it runs.
     public static string? PackageFamily { get; } = PackageIdentity.CurrentFamilyName();
     // Installed from the Microsoft Store (or a locally installed test package of it). The Store updates it, and the
-    // package declares its startup task and notification activator, so the registry paths the unpackaged install uses
-    // do not apply.
+    // package declares its startup task, notification activator and Windows Terminal profile, none of which a development
+    // build has.
     public static bool IsPackaged => PackageFamily is not null;
 
     // The real data. Nothing here reads them: a probe or a development copy refuses all of them. A package's writes to
     // %LOCALAPPDATA% are redirected for new files but land in place for existing ones (MSIX file-system
-    // virtualization), so a packaged copy opening the unpackaged folder would share the user's live stores; it uses the
+    // virtualization), so a packaged copy given a folder there would share it with unpackaged programs; it uses the
     // folder Windows keeps for the package instead, which is not virtualized, and which uninstalling the package
     // removes.
     public static string DefaultRoot => PackageFamily is { } family ? PackageRoot(family) : UnpackagedRoot;
+    // An unpackaged program's: a development server or mlink run without MESSAGELINK_DATA_ROOT, and the harness's default.
     public static string UnpackagedRoot => Path.Combine(LocalAppData, FolderName);
     internal static string PackageRoot(string family) => Path.Combine(LocalAppData, "Packages", family, "LocalState");
     // Whether a folder is the real data, or inside it, packaged or not. Naming the real folder in MESSAGELINK_DATA_ROOT
@@ -119,10 +120,10 @@ internal static class AppPaths
         }
     }
 
-    // Appended to the instance key and the data lock: empty for the normal app, a stable tag for an isolated folder or
-    // a package. One folder is one tag however it is written: with or without a trailing separator, in any case. Named
-    // objects are not virtualized for a packaged desktop app, so without a tag of its own a Store copy would find the
-    // unpackaged install's lock and refuse to start beside it.
+    // Appended to the instance key and the data lock: a stable tag for an isolated folder or a package, empty for an
+    // unpackaged program on the default folder. One folder is one tag however it is written: with or without a trailing
+    // separator, in any case. Named objects are not virtualized for a packaged desktop app, so without a tag of its own
+    // the Store package would take an unpackaged program's lock on the default folder for its own.
     public static string InstanceSuffix { get; } = (Override is { } given ? Path.TrimEndingDirectorySeparator(given).ToUpperInvariant()
             : PackageFamily is { } family ? "PACKAGE:" + family.ToUpperInvariant() : null) is not { } tagged ? "" : Tag(tagged);
 

@@ -52,7 +52,7 @@ internal static class ConversationWindowPlacement
 // holds the ones the last run saved that are still to be reopened, so a run that ends before it got to them (a
 // Start with Windows launch never opened from the tray) saves them again rather than losing them.
 //
-// Quitting closes every window on its way out, and a Windows restart or the installer may close them as the process
+// Quitting closes every window on its way out, and a Windows restart or a Store update may close them as the process
 // ends; none of those is the user closing a window. So the list is frozen when the quit begins, and closes after that
 // leave it as it was. A window the user closed before quitting was taken off the list when it closed.
 internal sealed class ConversationWindowList

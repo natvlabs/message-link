@@ -28,27 +28,21 @@ public sealed class WindowsNotifications(INotificationStore store) : INotificati
             AppLog.Write("notifications setup outcome=unsupported");
             return;
         }
-        // An isolated development copy shares the installed app's notification identity; registering would route clicks there.
-        if (AppPaths.IsIsolated)
+        // Only the Store package registers: Windows knows it by its identity, with the name, icon and activator its manifest
+        // declares (installer\Package.appxmanifest). A development build runs unpackaged and has none of those, and a package
+        // started with a data folder of its own shares the installed copy's identity, so its clicks would go there.
+        if (AppPaths.IsIsolated || !AppPaths.IsPackaged)
         {
             Status = SampleMode.Active ? "Notifications are off in sample conversations." : "Notifications are off in this development copy.";
-            AppLog.Write("notifications setup outcome=isolated");
+            AppLog.Write($"notifications setup outcome={(AppPaths.IsIsolated ? "isolated" : "unpackaged")}");
             return;
         }
-        // A package is known to Windows by its identity, with the name, icon and activator its manifest declares
-        // (installer\Package.appxmanifest); the registry identity below is the unpackaged install's alone.
-        if (!AppPaths.IsPackaged) AdoptEarlierIdentity();
         AppNotificationManager.Default.NotificationInvoked += NotificationInvoked;
         try
         {
-            // Unpackaged apps set the notification name and icon at registration; otherwise Windows keeps the name
-            // saved by an earlier registration, which may be an earlier name. A package may not pass them.
-            var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.png");
-            if (AppPaths.IsPackaged) AppNotificationManager.Default.Register();
-            else if (File.Exists(icon)) AppNotificationManager.Default.Register("Message Link", new Uri(icon));
-            else AppNotificationManager.Default.Register();
+            AppNotificationManager.Default.Register();
             registered = true; Status = "Windows notifications are ready.";
-            AppLog.Write($"notifications setup outcome=registered packaged={(AppPaths.IsPackaged ? "yes" : "no")}");
+            AppLog.Write("notifications setup outcome=registered packaged=yes");
         }
         catch (Exception ex)
         {
@@ -58,15 +52,6 @@ public sealed class WindowsNotifications(INotificationStore store) : INotificati
             // with none while app.log says nothing (MessageLink.App.csproj, WindowsAppRuntimeInsights).
             AppLog.Write($"notifications setup outcome=failed hresult=0x{ex.HResult:X8}");
         }
-    }
-    // Before registering under this program's name: the identity Windows knows the app by is found by the program's path,
-    // and the program had an earlier file name (NotificationRegistration.EarlierFileName). Carried over once, so the rename leaves one entry in
-    // Windows' notification settings, an activator that starts this program, and the reminders already scheduled.
-    private static void AdoptEarlierIdentity()
-    {
-        if (Environment.ProcessPath is not { Length: > 0 } exe) return;
-        var outcome = NotificationRegistration.AdoptEarlierName(Microsoft.Win32.Registry.CurrentUser, exe, out var error);
-        if (outcome != "none") AppLog.Write($"notifications identity outcome={outcome}" + (error is null ? "" : $" error={error}"));
     }
     private void NotificationInvoked(AppNotificationManager sender, AppNotificationActivatedEventArgs args) => Invoked?.Invoke(this, args);
     public Task ShowMessageAsync(NotificationContent content)

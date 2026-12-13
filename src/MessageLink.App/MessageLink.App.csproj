@@ -20,10 +20,9 @@
     <PublishReadyToRun>true</PublishReadyToRun>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- The installed app is called Message Link, and so is everything a person can see of it: the program is MessageLink.exe
-         (Task Manager's Details tab, Restart Manager), its resource index MessageLink.pri, its data folder (the package's
+         (Task Manager's Details tab), its resource index MessageLink.pri, its data folder (the package's
          LocalState; %LOCALAPPDATA%\Message Link outside a package, AppPaths). Code, namespaces, XAML classes and project names
-         are MessageLink.App; RootNamespace is set so the generated XAML code does not follow the assembly name. An earlier
-         install's program is Messages.exe, and launch moves what named it (NotificationRegistration). -->
+         are MessageLink.App; RootNamespace is set so the generated XAML code does not follow the assembly name. -->
     <AssemblyName>MessageLink</AssemblyName>
     <RootNamespace>MessageLink.App</RootNamespace>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>

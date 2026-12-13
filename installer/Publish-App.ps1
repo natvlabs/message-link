@@ -1,5 +1,5 @@
 # Publishes the app, the Message Link Server and mlink (Release, x64) into artifacts\publish and checks it: the folder the Store package
-# (Build-StorePackage.ps1) is made from, the only Windows form since the per-user installer was retired.
+# (Build-StorePackage.ps1) is made from, the only Windows form.
 # Requires the four helper binaries, each built by its Build.ps1 (helpers\GoogleMessages, helpers\Messenger, helpers\GoogleVoice,
 # helpers\Instagram). The app is self-contained: .NET 10 and the Windows App Runtime ship inside it, so a clean Windows 11 PC needs
 # nothing installed first. Framework-dependent, a clean PC showed "You must install .NET Desktop Runtime" and, with .NET
@@ -136,7 +136,7 @@ foreach ($required in @('MessageLink.exe', 'MessageLink.pri', 'Microsoft.Windows
         'mlink.exe', 'mlink.dll', 'mlink.deps.json', 'mlink.runtimeconfig.json', 'Assets\AppIcon.ico') + $xbf + $licenses) {
     if (-not (Test-Path -LiteralPath (Join-Path $publish $required))) { throw "Published app is missing $required." }
 }
-# Nothing under the programs' project names: Task Manager, Restart Manager and the install folder show MessageLink,
+# Nothing under the programs' project names: Task Manager and the package folder show MessageLink,
 # MessageLinkServer and mlink (the server's assembly is MessageLinkServer, so a MessageLink.Server.Windows* file would be a build that ignored that).
 $earlier = @('MessageLink.App*', 'MessageLink.Server.Windows*', 'MessageLink.Terminal*' | ForEach-Object { Get-ChildItem $publish -Recurse -File -Filter $_ } |
     ForEach-Object { $_.FullName.Substring($publish.Length + 1) })

@@ -34,8 +34,7 @@ mlink, Message Link in a terminal (`src\MessageLink.Terminal`), ships in two pla
 
 - On Windows, the publish puts its build (ahead-of-time compiled, on the app's Windows framework) beside the app and
   the server, and refuses any shared file that differs. The Store package declares the `mlink.exe` alias and a Windows
-  Terminal extension. `Build-StorePackage.ps1` prints the extension's fragment with
-  `mlink terminal-profile --print --packaged`.
+  Terminal extension. `Build-StorePackage.ps1` prints the extension's fragment with `mlink terminal-profile`.
 - On Linux, the server image and `tools\Build-ServerTarball.ps1` carry its linux-x64 build beside `messages-server`,
   linked as `/usr/local/bin/mlink` (`docker exec -it messages-server mlink`).
 

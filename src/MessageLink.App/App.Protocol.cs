@@ -22,7 +22,6 @@ public partial class App
     private static void LogProtocolChoice()
     {
         foreach (var line in ProtocolMode.Current.Lines) AppLog.Write(line);
-        RemoveServerStartup();
     }
 
     private static WindowClient? AddProtocolLocal(ServiceCollection collection)

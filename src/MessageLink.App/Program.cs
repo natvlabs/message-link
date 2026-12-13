@@ -135,7 +135,7 @@ public static class Program
             return 0;
         }
         if (primary is { IsCurrent: false }) { Redirect(primary, Activation); return 0; }
-        // A copy started from another folder (an installed copy and a development build) may not share the instance
+        // A copy started from another folder (two development builds given one data folder) may not share the instance
         // key. This per-user lock keeps two copies from using the same saved session and local data at once.
         var dataLock = new Mutex(false, MessageLink.App.Services.AppPaths.AppDataLockName);
         bool owned;
@@ -196,7 +196,7 @@ public static class Program
         // Nothing waits for the background drains once Main returns, so the last lines of the run are written here.
         App.FlushLogs();
         // Not while Windows is ending the session: the launch that arrived as this instance closed is dropped rather
-        // than started into a sign-out or a restart, or into an install that closed Message Link to replace it.
+        // than started into a sign-out or a restart, or into a Store update that closed Message Link to replace it.
         if (RelaunchArguments is { } arguments && !SessionEnded) StartAgain(arguments, dataLock, started);
         // The sample's folder goes with its run. Its stores were closed with the services; the pooled database handles are let go here,
         // and anything still open is left for the next launch's sweep.

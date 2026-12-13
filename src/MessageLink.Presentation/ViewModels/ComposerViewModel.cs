@@ -516,7 +516,7 @@ public sealed partial class ComposerViewModel : ObservableObject, INoticeSource,
         // What the box holds stays the conversation's draft, for whichever composer opens it next.
         if (chatId is { } open) { var words = CurrentDraft; if (words.Length == 0) drafts.Remove(open); else drafts[open] = words; }
         // Cleared, not just disposed: otherwise a switch arriving during session end cancels the disposed source and throws
-        // before writing the draft being left, which also keeps Setup's Restart Manager from closing the app.
+        // before writing the draft being left, which also keeps a Store update from closing the app in time.
         book.CancelPendingOf(this); permissionRequest?.Cancel(); permissionRequest?.Dispose(); permissionRequest = null; SayNoticeAfterCheck();
         outbox.Changed -= OutboxChanged;
         // A send of this composer's still in Undo send's wait can still be undone: its words come back after the window has gone (OutboxUndone).

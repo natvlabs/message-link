@@ -1,12 +1,10 @@
 using System.Diagnostics;
-using System.Runtime.Versioning;
-using Microsoft.Win32;
 using MessageLink.App.Services;
 using MessageLink.App.Services.Helpers;
 using MessageLink.Presentation.Services;
 
 // Visible product names follow Message Link; earlier names remain only for migration and stable internal identifiers.
-// These checks use scratch folders and registry keys, never the installed app's data or notification registration.
+// These checks use scratch folders, never the installed app's data.
 internal static class MessagesNameChecks
 {
     public static Task RunAsync()
@@ -14,8 +12,6 @@ internal static class MessagesNameChecks
         Program();
         DataFolder();
         HelperDataRoot();
-        if (OperatingSystem.IsWindows()) NotificationIdentity();
-        else Console.WriteLine("PASS Notification identity checks need Windows; skipped here");
         QuitCommand();
         return Task.CompletedTask;
     }
@@ -156,9 +152,9 @@ internal static class MessagesNameChecks
             .Where(file => !file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
                 File.ReadAllText(file).Contains("SpecialFolder.LocalApplicationData", StringComparison.Ordinal))
             .Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();
-        // Program.cs only for the merged development bundle's own isolated folder; TerminalLauncher.cs for Windows Terminal's own fragment folder;
+        // Program.cs only for the merged development bundle's own isolated folder;
         // WindowsStoreUpdates.cs for the package's execution alias in Windows' own WindowsApps folder.
-        Check(own.SequenceEqual(["AppPaths.cs", "Program.cs", "TerminalLauncher.cs", "WindowsStoreUpdates.cs"]));
+        Check(own.SequenceEqual(["AppPaths.cs", "Program.cs", "WindowsStoreUpdates.cs"]));
         var devBuild = Source(@"tools\Run-DevBuild.ps1");
         Check(devBuild.Contains("@('Message Link', 'Packages')", StringComparison.Ordinal) && devBuild.Contains("Refusing to run the development copy", StringComparison.Ordinal));
         // A Store package's folder is the real data to an unpackaged copy too, which cannot name the package's family.
@@ -235,82 +231,6 @@ internal static class MessagesNameChecks
         Check(launches >= 5);
         Check(Source(@"helpers\Messenger\MessageLink.Messenger.Diagnostics\Program.cs").Contains("HelperConnection.DataRoot = AppPaths.DataRoot;", StringComparison.Ordinal));
         Console.WriteLine("PASS Every helper is started with the app's data folder in its own environment, and the app's own process never is");
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static void NotificationIdentity()
-    {
-        var scratch = $@"Software\MessageLink-HarnessNotify-{Guid.NewGuid():N}";
-        var root = Registry.CurrentUser.CreateSubKey(scratch);
-        try
-        {
-            const string folder = @"C:\Harness Programs\Messages";
-            var exe = Path.Combine(folder, "MessageLink.exe");
-            var earlier = Path.Combine(folder, "Messages.exe");
-            const string activation = " ----AppNotificationActivated:";
-            string Server(string clsid) => (string)root.OpenSubKey(NotificationRegistration.ClassRoot + clsid + @"\LocalServer32")!.GetValue(null)!;
-            bool Has(string path) { using var key = root.OpenSubKey(path); return key is not null; }
-            (string Id, string Clsid) Register(string program)
-            {
-                var id = Guid.NewGuid().ToString("B").ToUpperInvariant();
-                var clsid = Guid.NewGuid().ToString("B").ToUpperInvariant();
-                using (var mapping = root.CreateSubKey(NotificationRegistration.MappingKey(program))) mapping.SetValue("NotificationGUID", id);
-                using (var identity = root.CreateSubKey(NotificationRegistration.IdentityRoot + id))
-                {
-                    identity.SetValue("DisplayName", "Messages");
-                    identity.SetValue("CustomActivator", clsid);
-                }
-                using (var server = root.CreateSubKey(NotificationRegistration.ClassRoot + clsid + @"\LocalServer32")) server.SetValue(null, $"\"{program}\"{activation}");
-                return (id, clsid);
-            }
-
-            Check(NotificationRegistration.MappingKey(exe) == @"Software\Classes\AppUserModelId\C:.Harness Programs.Messages.MessageLink.exe");
-            Check(NotificationRegistration.AdoptEarlierName(root, exe, out _, _ => false) == "none" && !Has(NotificationRegistration.MappingKey(exe)));
-
-            // An installed copy registered under the earlier name: its identity, its activator and its
-            // reminders become the new name's.
-            var (id, clsid) = Register(earlier);
-            Check(NotificationRegistration.AdoptEarlierName(root, exe, out _, _ => true) == "earlier_exists" && !Has(NotificationRegistration.MappingKey(exe)));
-            Check(NotificationRegistration.AdoptEarlierName(root, exe, out var error, _ => false) == "adopted" && error is null);
-            Check(NotificationRegistration.AppIdFor(root, exe) == id && NotificationRegistration.AppIdFor(root, earlier) is null && !Has(NotificationRegistration.MappingKey(earlier)));
-            Check(Server(clsid) == $"\"{exe}\"{activation}" && Has(NotificationRegistration.IdentityRoot + id));
-            Check(NotificationRegistration.AdoptEarlierName(root, exe, out _, _ => false) == "none");
-            // Adopted before, with the old name's key left over: it goes, and the identity stays.
-            using (var mapping = root.CreateSubKey(NotificationRegistration.MappingKey(earlier))) mapping.SetValue("NotificationGUID", id);
-            Check(NotificationRegistration.AdoptEarlierName(root, exe, out _, _ => false) == "adopted" && !Has(NotificationRegistration.MappingKey(earlier)) &&
-                NotificationRegistration.AppIdFor(root, exe) == id && Has(NotificationRegistration.ClassRoot + clsid));
-
-            // Both names registered on their own (a downgrade and back): the old one's identity and activator go.
-            var (oldId, oldClsid) = Register(earlier);
-            Check(NotificationRegistration.AdoptEarlierName(root, exe, out _, _ => false) == "old_removed");
-            Check(!Has(NotificationRegistration.IdentityRoot + oldId) && !Has(NotificationRegistration.ClassRoot + oldClsid) && !Has(NotificationRegistration.MappingKey(earlier)));
-            Check(NotificationRegistration.AppIdFor(root, exe) == id && Has(NotificationRegistration.IdentityRoot + id) && Has(NotificationRegistration.ClassRoot + clsid));
-            // An activator that starts some other program is not this one's: nothing of that identity is touched.
-            var (foreignId, foreignClsid) = Register(earlier);
-            using (var server = root.CreateSubKey(NotificationRegistration.ClassRoot + foreignClsid + @"\LocalServer32")) server.SetValue(null, $"\"C:\\Other\\Other.exe\"{activation}");
-            Check(NotificationRegistration.AdoptEarlierName(root, exe, out _, _ => false) == "old_removed" &&
-                Has(NotificationRegistration.IdentityRoot + foreignId) && Has(NotificationRegistration.ClassRoot + foreignClsid));
-            // A value that is not a GUID never becomes a key to read or delete.
-            using (var mapping = root.CreateSubKey(NotificationRegistration.MappingKey(earlier))) mapping.SetValue("NotificationGUID", @"..\..\CLSID");
-            Check(NotificationRegistration.AppIdFor(root, earlier) is null && NotificationRegistration.AdoptEarlierName(root, exe, out _, _ => false) == "none");
-            Check(NotificationRegistration.AdoptEarlierName(root, earlier, out _, _ => false) == "none");
-
-
-            // Wired: adopted before the Windows App SDK registers, never in a development copy, logged when it did anything;
-            // reminders find the identity the same way.
-            var toasts = Source(@"src\MessageLink.App\Services\WindowsNotifications.cs");
-            var isolated = toasts.IndexOf("if (AppPaths.IsIsolated)", StringComparison.Ordinal);
-            var adopt = toasts.IndexOf("AdoptEarlierIdentity();", StringComparison.Ordinal);
-            Check(isolated > 0 && adopt > isolated && adopt < toasts.IndexOf("AppNotificationManager.Default.Register(\"Message Link\"", StringComparison.Ordinal));
-            Check(toasts.Contains("AppLog.Write($\"notifications identity outcome={outcome}\"", StringComparison.Ordinal));
-            Check(Source(@"src\MessageLink.App\Services\WindowsScheduledNotifications.cs").Contains("NotificationRegistration.AppIdFor(Registry.CurrentUser, exe)", StringComparison.Ordinal));
-            Console.WriteLine("PASS Notifications keep one identity across the rename, and its activator starts MessageLink.exe");
-        }
-        finally
-        {
-            root.Dispose();
-            Registry.CurrentUser.DeleteSubKeyTree(scratch, throwOnMissingSubKey: false);
-        }
     }
 
     private static string Source(string relative) => File.ReadAllText(Path.Combine(RepositoryRoot(), relative)).Replace("\r\n", "\n", StringComparison.Ordinal);

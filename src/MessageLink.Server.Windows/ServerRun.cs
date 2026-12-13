@@ -9,7 +9,7 @@ using MessageLink.Protocol;
 namespace MessageLink.Server.Windows;
 
 /// <summary>One run of the server: the composition it starts once the window is pumping, and the stop every path ends
-/// in (a quit, Restart Manager, the end of the session).</summary>
+/// in (a quit, a Store update or uninstall, the end of the session).</summary>
 /// <param name="previousExit">The run marker's word for how the last run ended (<c>clean</c>, <c>unclean</c>, ...),
 /// which paces the restore (<see cref="RestoreLedger"/>).</param>
 internal sealed class ServerRun(ServerOptions options, string previousExit = "clean") : IServerLifecycle

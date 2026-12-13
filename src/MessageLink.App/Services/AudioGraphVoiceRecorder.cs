@@ -11,7 +11,7 @@ using WinRT;
 namespace MessageLink.App.Services;
 
 // The default microphone through an AudioGraph: one input node feeding a file node, which encodes AAC into the .m4a it
-// is given, and a frame node the level meter reads. An unpackaged app has no manifest capability to declare; Windows
+// is given, and a frame node the level meter reads. A full-trust desktop app declares no microphone capability; Windows
 // answers from Settings > Privacy & security > Microphone ("Let desktop apps access your microphone") and refuses the
 // input node with AccessDenied when either switch there is off. That refusal is reported, never worked around, and no
 // setting is touched from here.

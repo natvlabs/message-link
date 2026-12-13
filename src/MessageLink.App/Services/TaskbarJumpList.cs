@@ -3,7 +3,7 @@ using MessageLink.Presentation.Services;
 
 namespace MessageLink.App.Services;
 
-// Taskbar jump list for this unpackaged app: pinned chats, three suggested ones (ConversationSuggestions), and the New chat,
+// Taskbar jump list: pinned chats, three suggested ones (ConversationSuggestions), and the New chat,
 // Search and Quit tasks (Quit worded as the tray's, TrayMenuModel.QuitText). Windows stores the chats' names (never messages) and their pictures' paths in its per-user
 // jump list file; the pictures are JumpListIcons' files. The list follows the process's taskbar identity.
 internal static class TaskbarJumpList

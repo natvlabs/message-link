@@ -163,8 +163,8 @@ internal static class ShellLayoutStore
     //
     // The file is written synchronously: it is a few hundred bytes, and session end writes it from inside WM_ENDSESSION,
     // which another process sent. An asynchronous write there leaves COM re-posting a call to this thread millions of times
-    // until that message returns (0x403 to OleMainThreadWndClass), starving WM_QUIT: a sign-out hangs for 10 s and an
-    // installer close takes 5 s (Probe-SessionEnd). Any window move just before a sign-out could do the same.
+    // until that message returns (0x403 to OleMainThreadWndClass), starving WM_QUIT: a sign-out hangs for 10 s and a
+    // close to replace the app's files takes 5 s (Probe-SessionEnd). Any window move just before a sign-out could do the same.
     // Sealing comes first, and awaits only for an id not sealed before, on the thread pool; the write then runs there too.
     private static async Task WriteAsync()
     {

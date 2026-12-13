@@ -17,7 +17,7 @@ public partial class App
         collection.AddSingleton<INotificationPresenter>(sp => new NotificationOptionsPresenter(sp.GetRequiredService<WindowsNotifications>(),
             () => sp.GetService<NotificationObserver>()));
         // "Show the sender's photo" (off unless turned on): the observer takes this through its optional parameter. Both picture
-        // folders are named where the uninstaller's cleanup lists them, as it removes them whatever the user chooses.
+        // folders are in the data folder (PictureFolders), which a Store uninstall removes.
         collection.AddSingleton(sp => new NotificationPhotos(AppPaths.Combine(PictureFolders.NotificationPhotos),
             new NotificationPhotoSource(() => sp.GetRequiredService<LocalAvatarStore>(), () => sp.GetRequiredService<ProviderAvatarReader>()),
             log: AppLog.Write));

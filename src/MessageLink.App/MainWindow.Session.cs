@@ -6,15 +6,15 @@ using MessageLink.App.Services;
 
 namespace MessageLink.App;
 
-// Windows ending the session: a restart, a sign-out, or the installer's Restart Manager close. Left unanswered, those
+// Windows ending the session: a restart, a sign-out, or a Store update closing the running app. Left unanswered, those
 // messages end Message Link mid-run: drafts still waiting to be written are lost, each Voice account's protected cookie
 // save and Instagram's cursor save are skipped, and the next launch says previous_exit=unclean.
 //
 // WM_QUERYENDSESSION is agreed to at once and starts writing drafts, with no dialog: nobody is there to answer one, and
 // the window is never brought forward. WM_ENDSESSION then runs the ordinary close on a short budget and waits for it
 // on this thread, pumping messages, because Windows may end the process the moment the message returns. A send already
-// on the wire gets the budget's short wait and is then unknown; nothing is resent. Nothing registers for a restart
-// either: the installer does not restart Message Link, and it is left closed for the user to start.
+// on the wire gets the budget's short wait and is then unknown; nothing is resent. After a Store
+// update Windows starts Message Link again (WindowsStoreUpdates.RegisterRestart), never after a restart or a sign-out.
 //
 // Also, for measurement only, sleep, resume, lock, unlock and network changes are logged. None of them changes what
 // Message Link does.

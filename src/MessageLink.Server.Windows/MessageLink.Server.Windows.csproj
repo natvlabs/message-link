@@ -16,7 +16,7 @@
     <AssemblyTitle>Message Link Server</AssemblyTitle>
     <Description>Message Link Server</Description>
     <Company>natv labs</Company>
-    <!-- Compiled ahead of time on publish, for two reasons. The app's MessageLink.*.dll are, and the installer's build refuses two publishes
+    <!-- Compiled ahead of time on publish, for two reasons. The app's MessageLink.*.dll are, and installer\Publish-App.ps1 refuses two publishes
          that make a file of the same name with different contents. And the start then runs code instead of compiling it first, measured:
           server started to server listening, warm 141 to 118 ms and first start on new files 413-422 to 239-250 ms, then 59 and 181 with
          ServerWarmUp, for 8 MB more on disk. Development builds are unchanged. -->

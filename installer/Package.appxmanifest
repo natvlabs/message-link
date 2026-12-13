@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The Microsoft Store package's manifest. installer\Build-StorePackage.ps1 fills the $...$ tokens and packs it with the
-     same files the installer ships (artifacts\publish). Identity, Publisher and PublisherDisplayName are the Partner Center
+     files Publish-App.ps1 published (artifacts\publish). Identity, Publisher and PublisherDisplayName are the Partner Center
      reservation's (Product identity page), given by the script.
-     A packaged copy keeps its data in the package's LocalState and takes its own lock (AppPaths), so it runs beside the
-     unpackaged install without reading it. -->
+     A packaged copy keeps its data in the package's LocalState and takes its own lock (AppPaths), so it runs beside a
+     development build without reading its data. -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
@@ -43,7 +43,7 @@
           <desktop:StartupTask TaskId="MessagesStartup" Enabled="false" DisplayName="$TileName$" />
         </desktop:Extension>
         <!-- Clicking a notification while Messages is closed starts it through this COM class (Windows App SDK app
-             notifications). Its own id, not the unpackaged install's, which Windows generated per exe path. -->
+             notifications). The id is fixed: Windows finds the program by it. -->
         <desktop:Extension Category="windows.toastNotificationActivation">
           <desktop:ToastNotificationActivation ToastActivatorCLSID="9105d32d-d3cb-41be-a50b-0eaea7c80ca6" />
         </desktop:Extension>

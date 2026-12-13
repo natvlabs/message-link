@@ -6,7 +6,7 @@ using Microsoft.Win32.SafeHandles;
 namespace MessageLink.App.Services;
 
 /// <summary>
-/// Starts <c>MessageLinkServer.exe</c> outside any job this process is in (who starts it). A window launched by an installer, a shell or a
+/// Starts <c>MessageLinkServer.exe</c> outside any job this process is in (who starts it). A development build's window launched by a shell or a
 /// tool that keeps its children in a kill-on-close job would otherwise take the server with it when it ends, which defeats the server outliving a window that
 /// crashed for its own grace period. <c>CREATE_BREAKAWAY_FROM_JOB</c> is refused with access denied when the job does not allow breakaway; the start is then
 /// made the ordinary way and says so. <c>CreateProcess</c> rather than <see cref="System.Diagnostics.Process"/>: it passes <c>bInheritHandles = FALSE</c>, so the

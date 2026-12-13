@@ -16,7 +16,6 @@ internal static class WindowsServerChecks
         LaunchChoice();
         Background();
         await PacingAsync();
-        if (OperatingSystem.IsWindows()) RunValue();
         Tray();
         QuitAndStop();
         PageLink();
@@ -284,42 +283,6 @@ internal static class WindowsServerChecks
         Check(unclean.Wait == RestoreLedger.FirstBackoff, "an unclean start did not back off");
         Check(File.Exists(Path.Combine(root, "Server", RestoreLedger.FileName)), "the ledger is not where the server keeps it");
         Console.WriteLine("PASS The restore ledger (moved to MessageLink.Server, shared with Linux) remembers the hour's restores and the unclean back-off across the Windows server's starts");
-    }
-
-    // ---- No sign-in Run value: the server starts with Message Link----
-
-    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    private static void RunValue()
-    {
-        // The server starts with Message Link only: nothing writes a sign-in Run value for it, and one an earlier
-        // per-user install wrote is removed at launch by a copy that can reach it. A development copy never touches
-        // the real Run values.
-        Check(AppPaths.IsIsolated && !ServerStartup.CanRemove && ServerStartup.LeftoverValueName == "Messages Server", "a development copy could reach the server's Run value");
-        var scratch = $@"Software\MessageLink-HarnessServerStartup-{Guid.NewGuid():N}";
-        var root = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(scratch);
-        try
-        {
-            const string name = "Messages Server";
-            string? Value() { using var run = root.OpenSubKey(ServerStartup.RunKey); return run?.GetValue(name) as string; }
-            Check(ServerStartup.RemoveLeftover(root, name) == "none" && Value() is null);
-            using (var run = root.CreateSubKey(ServerStartup.RunKey)) run.SetValue(name, "\"C:\\Harness Programs\\Message Link\\MessageLinkServer.exe\" --background");
-            using (var run = root.CreateSubKey(ServerStartup.RunKey)) run.SetValue("Messages", "\"C:\\Harness Programs\\Message Link\\MessageLink.exe\" --background");
-            Check(ServerStartup.RemoveLeftover(root, name) == "removed" && Value() is null, "the leftover stayed");
-            // Only the server's: the app's own Start with Windows is the person's.
-            using (var run = root.OpenSubKey(ServerStartup.RunKey)) Check(run?.GetValue("Messages") is string, "the app's own value went too");
-            Check(ServerStartup.RemoveLeftover(root, name) == "none");
-        }
-        finally
-        {
-            root.Dispose();
-            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(scratch, throwOnMissingSubKey: false);
-        }
-        // Every launch, off the interface thread; nothing in the source writes the value.
-        var app = Source("src", "MessageLink.App", "App.OwnServer.cs");
-        Check(app.Contains("if (!ServerStartup.CanRemove) return;", StringComparison.Ordinal) && app.Contains("_ = Task.Run(", StringComparison.Ordinal)
-            && Source("src", "MessageLink.App", "App.Protocol.cs").Contains("RemoveServerStartup();", StringComparison.Ordinal));
-        Check(!Source("src", "MessageLink.App", "Services", "ServerStartup.cs").Contains("SetValue(", StringComparison.Ordinal), "something still writes the server's Run value");
-        Console.WriteLine("PASS The server starts with Message Link only: no Run value is written for it, and one an earlier install left is removed at launch, the app's own kept");
     }
 
     // ---- The tray: Close Message Link ends the app, Quit Message Link and server ends both; the server's own icon

@@ -78,12 +78,12 @@ New-Item -ItemType Directory -Force $layout | Out-Null
 Copy-Item (Join-Path $publish '*') $layout -Recurse -Force
 
 # Message Link in Windows Terminal (Package.appxmanifest, windows.appExtension): Terminal reads a packaged app's profile fragments from
-# Public\Fragments, not from LOCALAPPDATA. The fragment is mlink's own, printed for a package: its profile runs mlink through the package's alias
+# Public\Fragments, not from LOCALAPPDATA. The fragment is mlink's own: its profile runs mlink through the package's alias
 # (mlink.exe), and its icon is the picture beside it, which Terminal 1.24 and later look for there. It reads and writes nothing else.
 $fragments = Join-Path $layout 'Public\Fragments'
 New-Item -ItemType Directory -Force $fragments | Out-Null
-$fragment = & (Join-Path $layout 'mlink.exe') terminal-profile --print --packaged
-if ($LASTEXITCODE -ne 0 -or -not $fragment) { throw 'mlink terminal-profile --print --packaged failed.' }
+$fragment = & (Join-Path $layout 'mlink.exe') terminal-profile
+if ($LASTEXITCODE -ne 0 -or -not $fragment) { throw 'mlink terminal-profile failed.' }
 [IO.File]::WriteAllText((Join-Path $fragments 'message-link.json'), (($fragment -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding $false))
 Copy-Item (Join-Path $root 'src\MessageLink.App\Assets\AppIcon.png') (Join-Path $fragments 'AppIcon.png')
 

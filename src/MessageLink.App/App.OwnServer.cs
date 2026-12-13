@@ -12,17 +12,6 @@ public partial class App
     /// <summary>Set by the tray's "Quit Message Link and server" once its quit is going ahead: after this window's own sends, the server is asked to stop too.</summary>
     internal bool StopServerOnQuit { get; set; }
 
-    // Every launch, off the interface thread: the sign-in Run value an earlier per-user install wrote for its server goes (ServerStartup). A development copy and the
-    // Store package never reach it.
-    private static void RemoveServerStartup()
-    {
-        if (!ServerStartup.CanRemove) return;
-        _ = Task.Run(() =>
-        {
-            var outcome = ServerStartup.RemoveLeftover(Microsoft.Win32.Registry.CurrentUser);
-            if (outcome != "none") AppLog.Write($"server startup value={outcome}");
-        });
-    }
     // The tray's "Quit Message Link and server", after this window's own sends were waited for (LocalQuit): MessageLinkServer.exe --quit, which asks the server's hidden window
     // and refuses while one of the server's own mutations is still on the wire (exit 2); that is asked again within the sends bound. Waited for within the
     // providers' bound and then left: the stop is under way in the server whatever this window does next.

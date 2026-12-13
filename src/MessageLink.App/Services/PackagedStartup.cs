@@ -17,7 +17,7 @@ internal static class PackagedStartup
 
     public static StartupState Read() => Of(Task().State);
 
-    // enabled | disabled | unknown, as StartupRegistration.Approval says it for the Run value.
+    // enabled | disabled | unknown, as StartupRegistration.Approval says it.
     public static string Approval()
     {
         try { return Task().State switch { StartupTaskState.Enabled or StartupTaskState.EnabledByPolicy => "enabled", StartupTaskState.DisabledByUser or StartupTaskState.DisabledByPolicy => "disabled", _ => "unknown" }; }

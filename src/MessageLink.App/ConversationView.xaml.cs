@@ -17,7 +17,7 @@ public sealed partial class ConversationView : UserControl
     public ConversationViewModel History { get; }
     public ComposerViewModel Composer { get; }
     public AttachmentTransfers Transfers { get; }
-    // Taken once, when the view is made: a Windows restart or an installer ends the app's services before the window's
+    // Taken once, when the view is made: a Windows restart or a Store update ends the app's services before the window's
     // Closed runs this view's Close, and looking them up again there throws.
     public MessageActionsViewModel Actions { get; } = App.Ports.MessageActions;
     private readonly ConnectionViewModel connection;

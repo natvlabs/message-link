@@ -10,7 +10,7 @@ public sealed partial class MainWindow
     private HotkeyChoice hotkeyRegistered = HotkeyChoice.Off;
     // The choice Windows refused because another app holds the chord, for the caption under the Settings row.
     private HotkeyChoice hotkeyConflict = HotkeyChoice.Off;
-    // The Run value's state as last read off the interface thread; Settings shows it without reading the registry itself.
+    // The startup task's state as last read off the interface thread; Settings shows it without asking Windows itself.
     private Task<StartupState>? startupRead;
     private StartupState? startupState;
 

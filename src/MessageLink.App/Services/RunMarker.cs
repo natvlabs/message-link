@@ -2,7 +2,7 @@ namespace MessageLink.App.Services;
 
 // A run leaves this file in its data folder until its shutdown has finished, so finding it at launch means the last run
 // never got there. "running" is a crash, a fail-fast, Task Manager or the forced stop before an install: no shutdown ran
-// to the end. "session" is Windows ending the session (a restart, a sign-out, the installer's close) after Message Link
+// to the end. "session" is Windows ending the session (a restart, a sign-out, a Store update's close) after Message Link
 // had agreed to it and while its bounded close was still under way, so that close did not finish in time.
 //
 // Beside it, "<marker>.version" names the build that wrote it. The marker's own text stays exactly "running" or
@@ -62,9 +62,9 @@ internal static class RunMarker
 
     // Whether this launch says "Message Link closed unexpectedly last time" (MainWindow.FirstRun): show | upgraded | none.
     // Only an unclean exit of this same build. Windows ending the session leaves "session" (session_unfinished) and a
-    // finished close leaves nothing, so a restart, a sign-out, Quit and the installer's Restart Manager close never say
-    // it. A different build, or none recorded, means an install came between: the forced stop before one (Release.ps1,
-    // or tools\Stop-MessageLink.ps1 before Setup) is not a crash the person needs telling about.
+    // finished close leaves nothing, so a restart, a sign-out, Quit and a Store update's close never say
+    // it. A different build, or none recorded, means an install came between: the forced stop before one
+    // (tools\Stop-MessageLink.ps1 -Installed, before a sideloaded package) is not a crash the person needs telling about.
     public static string CrashNotice(string previousExit, string? previousVersion, string version) =>
         previousExit != "unclean" ? "none" : string.Equals(previousVersion, version, StringComparison.Ordinal) ? "show" : "upgraded";
 

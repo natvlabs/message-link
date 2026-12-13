@@ -64,7 +64,8 @@ public sealed record ServerSearch
         if (!Directory.Exists(Path.Combine(root, ServerFolder)) && !AppPaths.IsPackaged && !AppPaths.IsIsolated && StoreRoot() is { } store)
         {
             var suffix = Tag("PACKAGE:" + store.Family.ToUpperInvariant());
-            // Not started from here: the server beside this mlink is the unpackaged install's, not the Store copy's.
+            // A development build of mlink run without MESSAGELINK_DATA_ROOT. Not started from here: the server beside this mlink, if any, is the
+            // build's own, not the Store copy's.
             return new ServerSearch { DataRoot = store.Root, PipeSuffix = suffix, ServerLockName = LockPrefix + suffix, AppProtector = protector };
         }
         return new ServerSearch

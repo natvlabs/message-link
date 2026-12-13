@@ -6,8 +6,8 @@ namespace MessageLink.App.Services;
 // (tools\Run-DevBuild.ps1, the probe scripts, the harness), the welcome sample's (SampleMode names it next), or a new scratch folder a
 // native probe picks for itself. Windows also starts the program with Explorer's environment, which names none: the
 // program's name in its taskbar jump list, a middle click or Shift+click on its taskbar button, Explorer, a shortcut. Such a start would
-// run on the default data folder, mark it as running its own server, take the installed copy's notification-area icon and register Windows
-// notifications for the Debug program, so it is refused instead. Release builds, the Store package among them, compile none of this.
+// run on the default data folder, mark it as running its own server, and take the installed copy's notification-area icon, so it is
+// refused instead. Release builds, the Store package among them, compile none of this.
 // No WinUI types, so the contract harness links this file.
 internal static class DevelopmentStart
 {

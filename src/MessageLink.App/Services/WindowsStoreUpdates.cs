@@ -21,8 +21,8 @@ internal sealed class WindowsStoreUpdates : IStoreUpdatePort
         this.owner = owner;
     }
 
-    // Null when this copy updates itself; otherwise a log word for why not. Only a package the Store signed: the
-    // per-user installer copy has no package, a development copy has its own data root, and a test-signed Store package
+    // Null when this copy updates itself; otherwise a log word for why not. Only a package the Store signed: a
+    // development copy has its own data root, a build run outside the package has no identity to update, and a test-signed Store package
     // is sideloaded, which the Store does not know (it answers with an error, or nothing).
     public static string? Unavailable()
     {

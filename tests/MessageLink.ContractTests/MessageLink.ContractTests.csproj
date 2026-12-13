@@ -49,7 +49,6 @@
     <Compile Include="../../src/MessageLink.App/Services/RunMarker.cs" Link="RunMarker.cs" />
     <Compile Include="../../src/MessageLink.App/Services/SessionEnd.cs" Link="SessionEnd.cs" />
     <Compile Include="../../src/MessageLink.App/Services/StartupRegistration.cs" Link="StartupRegistration.cs" />
-    <Compile Include="../../src/MessageLink.App/Services/ServerStartup.cs" Link="ServerStartup.cs" />
     <!-- The record a new copy writes when it joins a server elsewhere. -->
     <Compile Include="../../src/MessageLink.App/Services/OwnServerSwitch.cs" Link="OwnServerSwitch.cs" />
     <Compile Include="../../src/MessageLink.App/Services/GlobalHotkey.cs" Link="GlobalHotkey.cs" />
@@ -60,7 +59,7 @@
     <Compile Include="../../src/MessageLink.App/Services/DiagnosticLogs.cs" Link="DiagnosticLogs.cs" />
     <Compile Include="../../src/MessageLink.App/Services/ServerLogCopies.cs" Link="ServerLogCopies.cs" />
     <Compile Include="../../src/MessageLink.App/Services/StorageUsage.cs" Link="StorageUsage.cs" />
-    <Compile Include="../../src/MessageLink.App/Services/NotificationRegistration.cs" Link="NotificationRegistration.cs" />
+    <Compile Include="../../src/MessageLink.App/Services/TerminalLauncher.cs" Link="TerminalLauncher.cs" />
     <Compile Include="../../src/MessageLink.App/Services/GoogleSignInNotices.cs" Link="GoogleSignInNotices.cs" />
     <Compile Include="../../src/MessageLink.App/Services/FirstUse.cs" Link="FirstUse.cs" />
     <Compile Include="../../src/MessageLink.App/Services/SetupChoices.cs" Link="SetupChoices.cs" />

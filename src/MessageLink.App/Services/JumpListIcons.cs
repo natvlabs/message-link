@@ -11,8 +11,8 @@ namespace MessageLink.App.Services;
 /// <para>Windows takes a jump list entry's picture only as a file it reads itself, so a face this PC otherwise keeps encrypted
 /// sits on disk as a readable .ico while its conversation is in the list. To
 /// keep it to what the list shows: <see cref="Keep"/> removes every picture whose conversation has left the list, and
-/// <see cref="Clear"/> removes all of them when the option is turned off, an account signs out or its data is reset; the
-/// uninstaller removes the folder whatever is chosen for the rest of the data.</para>
+/// <see cref="Clear"/> removes all of them when the option is turned off, an account signs out or its data is reset. A Store
+/// uninstall removes the folder with the rest of the data folder.</para>
 /// <para>A conversation with no picture here gets the list's own placeholder: its first letter, white on the same colour,
 /// or the person symbol. Only pictures this PC already keeps are used (NotificationPhotoSource); nothing is asked of a
 /// service. Files are named by a one-way tag of the conversation and of the picture, so the folder names no one, and a new

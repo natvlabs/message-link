@@ -36,7 +36,7 @@ internal interface IServerLifecycle
 /// <summary>
 /// The server's one STA thread: a Win32 message loop and a top-level window that is never shown. It is the process's
 /// address for the things only a window can receive: <c>MessageLinkServer.exe --quit</c> from another process (a
-/// registered message), Restart Manager's close when an installer replaces the program, and the end of the Windows
+/// registered message), the close a Store update or an uninstall asks for, and the end of the Windows
 /// session. A message-only window would hear none of the last two, since Windows broadcasts them to top-level windows.
 /// The Google renewal's WebView2 controllers live on this thread too: it carries a DispatcherQueue (<see cref="Sta"/>)
 /// that the same loop drains, and a synchronization context that brings awaits back to it.
@@ -173,7 +173,7 @@ internal sealed class ServerShell
                 shell.tray = null;
                 Native.PostQuitMessage(0);
                 return 0;
-            // Restart Manager closes a program by asking its windows to close; destroying the window here would end the
+            // A Store update or an uninstall can close a program by asking its windows to close; destroying the window here would end the
             // loop with nothing stopped.
             case Native.WM_CLOSE:
                 shell.log("server close requested");

@@ -1,6 +1,6 @@
 namespace MessageLink.App.Services;
 
-// Windows ending the session (a restart, a sign-out, the installer's Restart Manager close) and the power and lock
+// Windows ending the session (a restart, a sign-out, a Store update closing the running app) and the power and lock
 // changes logged for measurement. The words and the routing only: what the main window does with them is in
 // MainWindow.Session.cs. No WinUI types, so the contract harness links this file and drives Route with a window of its own.
 internal static class SessionEnd
@@ -10,7 +10,8 @@ internal static class SessionEnd
     public const uint WM_POWERBROADCAST = 0x0218, PBT_APMSUSPEND = 0x4, PBT_APMRESUMEAUTOMATIC = 0x12;
     public const uint WM_WTSSESSION_CHANGE = 0x02B1, WTS_SESSION_LOCK = 7, WTS_SESSION_UNLOCK = 8;
 
-    // The flags are tested in this order: an installer's close is reported as that even during a sign-out.
+    // The flags are tested in this order: a close to replace the app's files is reported as that even during a
+    // sign-out.
     public static string Reason(nint lParam)
     {
         var flags = (ulong)(long)lParam & 0xFFFFFFFF;

@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace MessageLink.App.Services;
 
 // Unread conversation count as a small red overlay on the taskbar button (ITaskbarList3.SetOverlayIcon), which works
-// for this unpackaged app. Icons Badge1–Badge9 and Badge9Plus come from installer\New-BadgeIcons.ps1.
+// in the Store package and in an unpackaged development build. Icons Badge1–Badge9 and Badge9Plus come from installer\New-BadgeIcons.ps1.
 internal static class TaskbarBadge
 {
     private const int SmallIconWidth = 49, ImageIcon = 1;
