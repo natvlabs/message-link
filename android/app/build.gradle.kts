@@ -10,7 +10,7 @@ plugins {
 
 android {
     namespace = "com.natvlabs.messagelink"
-    // 37.2: Compose 1.13 (BOM 2026.11.01) asks for at least 37.1. targetSdk stays 37.
+    // 37.2: Compose 1.13 asks for at least 37.1. targetSdk stays 37.
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
