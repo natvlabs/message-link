@@ -117,7 +117,7 @@ internal class FakeDoor(private val tailnet: FakeTailnet) {
         }.apply { isDaemon = true }.start()
     }
 
-    private fun pass(socket: java.net.Socket) = socket.use {
+    private fun pass(socket: java.net.Socket): Unit = socket.use {
         val input = java.io.DataInputStream(socket.getInputStream())
         val head = ByteArray(33).also { input.readFully(it) }
         if (!java.security.MessageDigest.isEqual(head.copyOf(32), secret)) return
