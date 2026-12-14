@@ -850,7 +850,17 @@ internal static class ProtocolLocalChecks
         Check(server.Served.Count(ProtocolMethods.OpsStatus) == 0, "the server was asked about operations nobody had read yet");
 
         await now.LoadAsync();
-        await Until(() => server.Served.Count(ProtocolMethods.OpsStatus) == 3 && linked.Lines.Has("^ops reconcile asked=3 done=1 failed=1 unknown=1$"), "the three operations being asked about");
+        // Each remembered id can start reconciliation before the next id is registered.
+        // Check the totals across passes, including the case where all three fit in one.
+        bool AllAnswered()
+        {
+            var passes = linked.Lines.All.Where(line => line.StartsWith("ops reconcile ", StringComparison.Ordinal))
+                .Select(line => Regex.Match(line, @"^ops reconcile asked=(\d+) done=(\d+) failed=(\d+) unknown=(\d+)$")).ToArray();
+            if (passes.Any(pass => !pass.Success)) return false;
+            int Total(int field) => passes.Sum(pass => int.Parse(pass.Groups[field].Value, System.Globalization.CultureInfo.InvariantCulture));
+            return Total(1) == 3 && Total(2) == 1 && Total(3) == 1 && Total(4) == 1;
+        }
+        await Until(() => server.Served.Count(ProtocolMethods.OpsStatus) == 3 && AllAnswered(), "the three operations being asked about");
         // Done: it has the id a normal answer would have, the usual lookup settles it. Failed and unknown: the warning
         // stays, because its text was never kept.
         await Until(() => now.ForChat("chat-1").Count == 0, "the done send being settled through the lookups");
