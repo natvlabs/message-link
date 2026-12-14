@@ -938,12 +938,14 @@ sys.exit(code)
         var (_, sharedCalls, sharedPort) = await AddInDocker(shared: true, "indocker", portInEnv: true);
         Check(Regex.IsMatch(sharedCalls, $@" --container --add --reach hermes-agent:{sharedPort} {door.Host.Fingerprint} ", RegexOptions.Multiline) && !sharedCalls.Contains("port hermes-agent", StringComparison.Ordinal),
             "by name on the shared network: " + sharedCalls);
+        Console.WriteLine("PASS Hermes setup command (sh, Docker): Add an assistant uses the container name on a shared network and takes the API port from .env before the environment");
         var (_, publishedCalls, _) = await AddInDocker(shared: false, "published");
         Check(Regex.IsMatch(publishedCalls, @"^port hermes-agent \d+/tcp$", RegexOptions.Multiline) && Regex.IsMatch(publishedCalls, $" --container --no-shared-network --add --published 18642 {door.Host.Fingerprint} ", RegexOptions.Multiline),
             "at the published port: " + publishedCalls);
+        Console.WriteLine("PASS Hermes setup command (sh, Docker): Add an assistant uses the published port when the containers share no network");
         var (_, unpublishedCalls, _) = await AddInDocker(shared: false, "unpublished", published: false);
         Check(Regex.IsMatch(unpublishedCalls, $" --add --published 0 {door.Host.Fingerprint} ", RegexOptions.Multiline), "published nowhere: " + unpublishedCalls);
-        Console.WriteLine("PASS Hermes setup command (sh, Docker): Add an assistant names Hermes's container on a shared network at the API port Hermes takes (its .env over the environment), or the port Docker publishes, or that it publishes none");
+        Console.WriteLine("PASS Hermes setup command (sh, Docker): Add an assistant reports when Docker publishes no port and the containers share no network");
         // Two left: the installer in the container lists them and can't ask (its standard input is itself); install.sh
         // asks in its terminal, and without one says so, with nothing changed.
         var (several, severalCalls, _) = await AddInDocker(shared: true, "pickone", another: "picktwo");
