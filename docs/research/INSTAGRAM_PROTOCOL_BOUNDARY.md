@@ -1,8 +1,7 @@
 # Instagram Direct: which parts of Messenger carry over
 
-Read against pinned `third_party/mautrix-meta` (`go.mau.fi/mautrix-meta v0.2608.1`). Everything here is what the
-pinned source does or what read-only scans of one account returned, not a claim about Instagram's product. A capability
-this note does not show stays unavailable until it is verified.
+The source review used `go.mau.fi/mautrix-meta v0.2608.1`. Read-only scans covered one account.
+Unverified capabilities stay unavailable. See [Instagram](../PROVIDERS.md#instagram) for current limits.
 
 ## Read-only protocol evidence
 
@@ -56,30 +55,19 @@ the sender by Instagram user ID, which the thread's own users map to the messagi
 
 ## Protocol boundary
 
-Read from the pinned source before any Instagram code was written. No live Instagram account was contacted and no
-endpoint was guessed: every claim below cites a file in the pinned source.
+The following findings come from the source review that preceded the live scans.
 
-### Instagram is not the Messenger client with a different flag
+### Why Instagram needs its own client
 
-`helpers/Messenger/helper` is built on `messagix.Client` and receives the account's state as `table.LSTable` values:
-the Lightspeed tables the web client consumes. The helper's `login` already accepts a `platform` string (`main.go`
-`platformFrom`; `MessengerBackend.cs` sends `"facebook"`), so it reads as though passing `"instagram"` would be most of
-the work.
+Messenger's `messagix.Client` consumes Lightspeed tables (`table.LSTable`). The helper accepts a platform string,
+but `configurePlatformClient` in `pkg/messagix/client.go` handles only `Facebook`, `FacebookTor`, `Messenger`,
+`MessengerLiteIOS` and `MessengerLiteAndroid`. Passing Instagram would leave the endpoint map nil.
+Only `pkg/instameow/client.go` reads `InstagramEndpoints` from `pkg/messagix/endpoints/instagram.go`.
 
-It would not connect at all. `pkg/messagix/client.go` `configurePlatformClient` switches over the platform and has
-cases for `Facebook`, `FacebookTor`, `Messenger`, `MessengerLiteIOS` and `MessengerLiteAndroid` only. There is no
-`types.Instagram` case, so an Instagram client is constructed with a nil endpoint map.
-`pkg/messagix/endpoints/instagram.go` still defines `InstagramEndpoints`, but the only reader of it is
-`pkg/instameow/client.go`, not messagix.
-
-Upstream has moved Instagram to its own stack. `pkg/igconnector` (16 files, about 3,800 lines) drives
-`pkg/instameow`, which is a different client: Instagram's Android protocol over `pkg/instameow/dgw` sockets, with
-thrift encoding (`pkg/instameow/thrift`), a stream controller and an MQTT bypass path (`streamcontroller.go`,
-`mqttbypass.go`). Its events are `slidetypes.ClientEvent`, not `*table.LSTable`.
-
-So the roughly 15,300 lines then in `helpers/Messenger/helper` are written against a client Instagram no longer uses.
-The conversation store, cursor and thread-range synchronization, history anchoring, realtime apply path and every
-`table.LS*` mapping are Messenger-shaped and do not transfer. An Instagram helper is a new helper.
+`pkg/igconnector` drives `pkg/instameow` over Android protocol sockets (`dgw`), Thrift encoding (`thrift`),
+a stream controller (`streamcontroller.go`) and MQTT bypass (`mqttbypass.go`). It emits `slidetypes.ClientEvent`.
+Messenger's store, cursor and thread-range synchronization, history anchors and realtime updates all depend on
+Lightspeed tables, so they cannot process these events.
 
 ### What does carry over
 
@@ -95,15 +83,12 @@ tree and are what `instameow` and `igconnector` themselves use.
 
 ### Instagram has no second encrypted transport
 
-Messenger needs two connections. `pkg/connector` imports `whatsmeow` across eight files, including
-`handlewhatsapp.go`, and the helper mirrors that with `e2ee.go`, `e2eemedia.go`, `e2eeshares.go`, `e2eestore.go`,
-`e2eethumbnail.go` and their tests: device registration, a device the account may stop recognizing, encrypted history
-that cannot be recovered from before the device was registered, and a local archive that exists because Facebook stops
-serving the history of a conversation once it encrypts it.
+Messenger's `pkg/connector` uses `whatsmeow` (see `handlewhatsapp.go`) for a second connection. Encrypted history
+before device registration is unavailable, and Facebook stops serving earlier history once a conversation encrypts.
+That explains the helper's device registration and local archive.
 
-`pkg/igconnector` does not import `whatsmeow` anywhere. Instagram's transport is `instameow` alone. On the pinned
-source there is no separate encrypted connection to register, no device to lose, and no encrypted-history boundary of
-the kind Messenger has (`docs/PROVIDERS.md`).
+At the reviewed revision, `pkg/igconnector` had no `whatsmeow` imports. The single `instameow` connection required
+no second device registration. That finding alone cannot establish whether Instagram encrypts messages.
 
 `pkg/instameow/slidetypes/responses.go` also defines `DeleteThreadResponse`, `MuteThreadResponse`, `PinThreadResponse`
 and `AcceptMessageRequestResponse`, none of which the helper uses.

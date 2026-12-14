@@ -50,8 +50,10 @@ The fixture uses public synthetic credentials and is never part of the ordinary 
 
 The fixture does not cover a real NAS's credentials and permissions, an unattended nightly run, or a real restore.
 
-SMB support changes neither the protocol nor the `.msgbackup` format. Protocol 30 and backup v2 come with multiple
-accounts (`multiple-accounts.md`). The protected local file that holds the backup password stores the password and the
+## Compatibility and recovery
+
+[Multiple accounts](multiple-accounts.md#backups) introduced protocol 30 and backup v2. SMB preserves both formats.
+The protected local file that holds the backup password stores the password and the
 time it changed in one atomic write, and older password files still read. After downgrading to a server older than
 that file format, set the backup password again before making backups. Existing archives keep the passwords they were
 made with.
@@ -65,7 +67,9 @@ On Linux, its `FinishThatFailsAsync` check cannot prevent a rename by holding a 
 blocks a rename only on Windows. SMB2 without required signing has not been tested. Restore downloads have no
 configured size limit, and abandoned encrypted snapshots are swept at startup once they are a day old.
 
-With multiple accounts, the Samba fixture passed on Windows and Linux with an original Messenger account and two added
+## Retention with multiple accounts
+
+The Samba fixture passed on Windows and Linux with an original Messenger account and two added
 accounts. It verified the encrypted v2 archive, seven history pages across the accounts, a restore of the account
 registry under new keys, the refusal of a wrong identity, and the import of each account into its own slot. Eight
 exports, alternately failing and with an account disconnected, ran across service restarts. They kept `LastSuccess`

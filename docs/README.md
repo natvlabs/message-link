@@ -44,23 +44,35 @@ For terminal tests, [connect `mlink` to the sample server](development.md#mlink)
 
 ## Research
 
-The evidence behind decisions, one area per file.
+Start with [Providers](PROVIDERS.md) for current service behavior. The notes below preserve source revisions,
+observations and failed approaches. Check the version in a note before applying a finding to a newer client.
+
+### Google Messages and Voice
 
 - [Google Messages media](research/GOOGLE_MESSAGES_MEDIA.md): what the library and Google do with photos.
-- [Google Messages sign-in lifetime and letter tiles](research/GOOGLE_MESSAGES_SESSION_AND_AVATARS.md): why Google ends
-  a sign-in after two hours, and how contact tiles are drawn.
-- [Google sign-in renewal on Linux](research/google-linux-renewal.md): how the Linux server renews a Google sign-in.
+- [Windows sign-in renewal and letter tiles](research/GOOGLE_MESSAGES_SESSION_AND_AVATARS.md) covers the two-hour
+  WebView2 observations for both Google services and how Messages distinguishes initials from photos.
+- [Linux sign-in renewal](research/google-linux-renewal.md) compares copied cookies with a server-side Chrome sign-in.
 - [Google Messages archive wire shape](research/google-messages-archive-wire.md): the request that archives and
   unarchives a conversation.
 - [Google Messages encryption mark](research/google-messages-encryption-mark.md): when a message shows the lock.
+
+### Instagram and Messenger
+
 - [Instagram protocol boundary](research/INSTAGRAM_PROTOCOL_BOUNDARY.md): which parts of the Messenger client work for
   Instagram Direct.
 - [Messenger read receipts](research/MESSENGER_READ_RECEIPTS.md): how a read marker reaches an encrypted conversation.
 - [Messenger shared links](research/MESSENGER_SHARED_LINKS.md): shared reels, posts and link previews.
+
+### Accounts, history and backups
+
 - [Merged conversations](research/merged-conversations.md): what a merge is and what it never changes.
 - [Several accounts of one service](research/multiple-accounts.md): how the server keeps added accounts apart.
 - [Server mirror paths](research/server-mirror-paths.md): how each service's changes reach the server's copy.
 - [Server backup destinations](research/server-backup-smb.md): backups to a local folder or a network share.
+
+### Performance and updates
+
 - [Responsiveness evidence](research/responsiveness-evidence.md): measurements behind the Windows app's speed work.
 - [Store updates](research/store-updates.md): what Windows does with a Store update while the app runs.
 - [Android performance](../android/docs/performance.md): measurements behind the Android app's speed work.

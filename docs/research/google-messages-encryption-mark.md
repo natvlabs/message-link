@@ -1,6 +1,6 @@
 # Google Messages per-message encryption mark
 
-Evidence from 0.1.314–0.1.315. The summary is in `docs/PROVIDERS.md`.
+Evidence from 0.1.314 to 0.1.315. See [Google Messages](../PROVIDERS.md#google-messages) for the service summary.
 
 ## Why the lock was usually missing
 

@@ -1,15 +1,13 @@
 # Google sign-in renewal on Linux
 
-Google refuses a sign-in this app makes about two hours after it was made, and only the browser that made it renews it
-(`docs/PROVIDERS.md`, `GOOGLE_MESSAGES_SESSION_AND_AVATARS.md`). On Windows that browser is WebView2. This note records
-what the Linux server does instead, and why.
+Google rejected sessions copied from WebView2 after about two hours. With Chrome running on the Linux server,
+the same limit did not appear. See the [Windows measurements](GOOGLE_MESSAGES_SESSION_AND_AVATARS.md) for
+the cookie changes behind the two-hour clock.
 
 ## Tried and failed: a profile seeded from the client's sign-in
 
 The server first kept a Chromium profile of its own, filled from the cookies of the client's WebView2 sign-in
-(`ProfileKeepingGoogleAccount`, `ChromiumGoogleBrowser`). Google never renewed that copy and refused it at two hours,
-while WebView2 renewed the same sign-in each time. Google binds a sign-in to the browser that made it, so the server
-signs in with its own Chrome.
+(`ProfileKeepingGoogleAccount`, `ChromiumGoogleBrowser`). Only the original WebView2 profile could renew that sign-in.
 
 ## What works: the server's own Chrome
 
@@ -31,18 +29,17 @@ the gate, not real phone connection latency. A four-day session and an actual re
 
 ## The sandbox
 
-The hardened container (every capability dropped, no-new-privileges) cannot give Chromium its sandbox, so there the
-browser starts only if the container is run with `MESSAGES_CHROMIUM_NO_SANDBOX=1`; the image does not set it. What
-remains without the sandbox: code in Google's own pages (or anything from the allowed Google hosts) that broke out of
-the renderer would run as the server's account and could read the keys volume. The browser's host policy also allows
-Facebook's, Messenger's and Instagram's sign-in pages, so "only Google-served content" does not hold; the Community
-Applications template keeps the sandbox with `seccomp=unconfined` (`docs/release.md`). Alternatives: a seccomp profile
-allowing user namespaces for this container, or the browser in a sidecar container reached over a Unix socket on a
-shared volume. That seccomp profile is `chrome-seccomp.json`; `install-unraid.sh` keeps Chrome's sandbox on by default
-(`--no-chrome-sandbox` runs it without), and Chrome's sandbox on the server was verified live. See
-`docker/messages-server/README.md`, "Chrome's sandbox", for what it allows, the pre-flight and how to test it. A
-separate user for Chrome was not built: it needs CAP_SETUID/SETGID in the server's account (which holds every secret),
-a worse trade than the seccomp rule.
+[Chrome's sandbox](../../docker/messages-server/README.md#chromes-sandbox) covers installation, preflight checks
+and troubleshooting. The Unraid installer uses `chrome-seccomp.json` by default so Chrome can create user namespaces.
+The Community Applications template uses `seccomp=unconfined`. Chrome's sandbox was verified on a live server.
+
+A container that drops all capabilities and blocks user namespaces cannot start sandboxed Chrome. The image leaves
+`MESSAGES_CHROMIUM_NO_SANDBOX` unset. Choosing `--no-chrome-sandbox` means a renderer escape could expose the
+server account's keys volume. The browser permits sign-in pages from Facebook, Messenger and Instagram as well as Google.
+
+Running Chrome as a separate user would have required `CAP_SETUID` and `CAP_SETGID` for the server account that
+holds the secrets. The narrower seccomp rule avoided that. Another option was a sidecar reached over a Unix socket
+on a shared volume.
 
 To repeat the browser checks: build the solution, then from `tests/MessageLink.ContractTests`,
 `dotnet bin/Debug/net10.0/MessageLink.ContractTests.dll --chromium-smoke "<chrome.exe>" --bridge node ChromiumSmoke/pipe-bridge.js`

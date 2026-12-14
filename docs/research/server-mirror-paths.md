@@ -1,9 +1,9 @@
 # How each service's changes reach the server's copy
 
-For each service, every way a conversation changes: what reaches the server (an event, a poll, or nothing), and how long
-until its copy (`ConversationHistory`, `history.db`) has it. Read from the code at protocol 25 and updated for the list
-rule below. "Gap" means nothing announces it and only a later read of the conversation finds it. The mirror check
-(`history mirror` lines) is that later read for the most recently active conversations.
+These tables trace events and polls into the server's copy (`ConversationHistory`, `history.db`). They cover four
+services at protocol 25, with later updates for list removal and Instagram messages sent elsewhere. A gap means
+the server needs a later read to discover a change. The mirror check (`history mirror` lines) does that for
+recently active conversations.
 
 ## What the server does with each event
 
@@ -39,7 +39,7 @@ exist on the service.
 | Deleted on the phone (`MESSAGE_DELETED`) | Message event that the app does not read as a deletion | unconfirmed: upstream removes it, but ignores it during a resync |
 | Read by me, created, renamed, archived | Conversation event | no |
 | Deleted | Conversation deleted | no |
-| Spam, blocked | Conversation event: the row moves to spam | no |
+| Spam, blocked | Conversation event moves the row to spam. Only `DELETED` removes it (source review). | no |
 | Reconnect | Connect, disconnect and resync events | no |
 | Unpaired | Copies kept (only Google's local reset forgets them) | yes, held only |
 
@@ -78,10 +78,14 @@ seen.
 
 ## Instagram
 
-Only polling. The newest page of the inbox is read every 20 s, with a full sweep every 10 minutes, slower while nobody
-is looking. The helper's realtime deltas are counted, never applied. An arrival is only the newest message of a thread,
-and only when it is incoming, unread and shown. Anything else that moved the thread is a conversation event, which the
-server leaves alone for Instagram. Every background read comes out of the hourly budget (`InstagramReadBudget`).
+The helper counts realtime deltas but uses polling to update the inbox. It checks the newest page every 20 s
+and sweeps every 10 minutes, less often while idle. Background reads count against `InstagramReadBudget`.
+Only a shown thread's newest message can trigger a notification, and only if incoming and unread.
+
+Since 0.1.531, [the poll](../../src/MessageLink.Backends/Services/Instagram/InstagramBackend.cs) also reports
+a new outgoing message missing from the local copy. It arrives as history, without a notification.
+[Offline checks](../../tests/MessageLink.ContractTests/InstagramPollChecks.cs) cover the distinction.
+See [the protocol evidence](INSTAGRAM_PROTOCOL_BOUNDARY.md) for the limits of the live observations.
 
 | Change | What reaches the server | Gap |
 |---|---|---|
@@ -89,7 +93,7 @@ server leaves alone for Instagram. Every background read comes out of the hourly
 | Several arrive between two polls | Only the newest is named | no: an event never calls an Instagram copy whole, and the conversation is read again within the budget |
 | Text or reply sent here | Read back after 1.5 s | no |
 | File, first message or scheduled send from here | Read back like a text | no |
-| Sent elsewhere | Nothing (not an arrival) | yes: the walk if the row moves, or the mirror check |
+| Sent elsewhere | Message event for a new, unknown outgoing message at the top of a shown thread | no, only the newest is named and the server reads the conversation again within the budget |
 | Edited or reacted to here | Read back at 1.5 s and 6 s | no |
 | Edited or reacted to elsewhere | Nothing | yes: the mirror check, within budget |
 | Unsent here | Message deleted | no |
@@ -114,10 +118,6 @@ the row again. Messenger and Google Messages send their own deletion events, and
 proves nothing, so no absence rule applies to them. Still open: a Voice conversation deleted elsewhere that is older
 than the walk's newest ~200 threads; one whose newest message was deleted elsewhere can leave and come back with the
 next daily deep read.
-
-From the code, not re-observed: Google Messages' spam and blocked conversations arrive as a change to spam, not as a
-deletion; only `DELETED` is a deletion. Voice's list read takes the first page of its archive and spam folders as well
-as the main list.
 
 ## Other edge cases
 

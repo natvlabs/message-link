@@ -10,7 +10,7 @@ The public Google Messages Web bundle at application version 20260915 builds arc
 
 The identity contains the conversation ID in field 1, an optional nested stable RCS group ID in field 2, and an optional direct participant number in field 3. Archive and unarchive use the same identity builder, so transport changes identity detail rather than the action itself.
 
-The pinned `mautrix-gmessages v0.2608.0` generated schema does not name action values 3 or 4. It also describes request field 6 as delete data and exposes an older nested conversation-status update. A helper that sent that nested status got a successful RPC response but unchanged inbox/archive counts on every authoritative refresh.
+The generated schema in `mautrix-gmessages v0.2608.0` does not name action values 3 or 4. It also describes request field 6 as delete data and exposes an older nested conversation-status update. A helper that sent that nested status got a successful RPC response but unchanged inbox/archive counts on every authoritative refresh.
 
 ## Evidence boundary
 

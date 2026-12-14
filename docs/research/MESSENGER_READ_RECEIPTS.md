@@ -22,7 +22,8 @@ Sends keep `SendFBMessage`'s server timestamp, as upstream does: with the comput
 
 ## Diagnostics
 
-Both are modes of `helpers/Messenger/MessageLink.Messenger.Diagnostics` (`docs/development.md`).
+Both modes use [Messenger diagnostics](../../helpers/Messenger/MessageLink.Messenger.Diagnostics/).
+Read [live-account safety](../../AGENTS.md#live-account-safety) before using either one.
 
 `--observe-receipts <helper> [seconds]` reuses the app's existing device with Message Link closed. It refuses device registration, device recovery and user actions, omits presence, does not write the saved session, and reports only hashes, counts and protocol fields. Normal protocol acknowledgements and message archival remain enabled.
 

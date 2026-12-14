@@ -1,9 +1,7 @@
 # Microsoft Store updates of the running app
 
-What Windows and the Store do with an update while the packaged app runs, read for the in-app install (`StoreUpdates` in
-Presentation, `App.StoreUpdates.cs`, `Services\WindowsStoreUpdates.cs`). None of this has been seen live: a real Store
-update needs a Store-installed copy (a listed app or a package flight). The points under "Not documented, so not relied
-on" should be replaced with what the first live update logs.
+These API notes explain the choices in `StoreUpdates`, `App.StoreUpdates.cs` and `Services\WindowsStoreUpdates.cs`.
+The update and restart paths remain unverified on a Store-installed copy.
 
 ## What Microsoft documents
 
@@ -32,9 +30,8 @@ on" should be replaced with what the first live update logs.
   logs it and waits for the same quiet moment.
 - A sideloaded package "will not be authenticated by the store" (Microsoft Q&A 1419198), and an app the Store does not
   know gets 0x803F6107. So the test-signed package (`MessageLink-StoreSigned`) cannot exercise any of this; the app
-  skips everything unless `Package.SignatureKind` is Store. A package flight is the way to test before the listing is public
-  (https://learn.microsoft.com/en-us/windows/apps/publish/package-flights): install a lower version from the flight, then
-  publish a higher one to it.
+  skips everything unless `Package.SignatureKind` is Store. A [package flight](https://learn.microsoft.com/en-us/windows/apps/publish/package-flights)
+  can test the transition from a lower version to a higher one before public listing.
 
 ## Not documented, so not relied on
 
