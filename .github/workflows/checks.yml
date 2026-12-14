@@ -4,8 +4,7 @@ name: Checks
 # refuses code and comments that name the tools a change was written or reviewed with. The other three fail the breaks a
 # dependency pull request can carry before anyone reads it: Dependabot changes one project's lock file or one Go module
 # and leaves the ones that build over it behind (Presentation's lock file without its dependents', and the PC's tailnet
-# helper twice), and its SDK image pull request moves the Dockerfile without global.json. The contract harness
-# needs Windows and runs before each push to main.
+# helper twice), and its SDK image pull request moves the Dockerfile without global.json.
 on:
   push:
     branches: [main]
@@ -41,6 +40,57 @@ jobs:
           global-json-file: global.json
       - name: Restore every project in locked mode
         run: dotnet restore MessageLink.slnx --locked-mode -p:Platform=x64
+
+  # On a PR, checkout uses GitHub's proposed merge. Never reuse a local push marker.
+  windows-contract:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      MESSAGELINK_REQUIRE_PYTHON: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: helpers/GoogleMessages/helper/go.mod
+          cache: false
+      - name: Build the helpers and solution
+        shell: pwsh
+        run: |
+          $python = (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source
+          & $python --version
+          if ($LASTEXITCODE -ne 0) { throw 'Python unavailable' }
+          New-Item -ItemType Directory -Force .local\toolchains | Out-Null
+          New-Item -ItemType Junction -Path .local\toolchains\python -Target (Split-Path $python) | Out-Null
+          foreach ($helper in 'GoogleMessages', 'Messenger', 'GoogleVoice', 'Instagram', 'Tailnet') {
+            powershell -NoProfile -File "helpers\$helper\Build.ps1"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to build $helper" }
+          }
+          dotnet restore MessageLink.slnx --locked-mode -p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { throw 'Locked restore failed' }
+          dotnet build MessageLink.slnx --no-restore -p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+      - name: Verify the complete Windows contract suite
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or !$head -or $head -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          git show -s --format='Commit %H tree %T' HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot identify tree' }
+          git diff --exit-code --quiet HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'Build changed tracked files' }
+          dotnet run --project tests/MessageLink.ContractTests --no-build | Tee-Object -Variable output
+          if ($LASTEXITCODE -ne 0) { throw 'Contract harness failed' }
+          if (!($output -cmatch '^ALL [1-9][0-9]* checks passed \(all [1-9][0-9]* suites ran, in (shards|one process)\)\.$')) {
+            throw 'Missing full harness result with Python'
+          }
+          git diff --exit-code --quiet HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'Harness changed tracked files' }
 
   # Each Go module builds read-only for the system it ships on, so a go.mod or go.sum that needs another change fails
   # here instead of in a helper's build. The PC's tailnet helper builds over android/tailnet through a replace.

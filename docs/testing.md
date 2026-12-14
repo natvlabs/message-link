@@ -20,7 +20,8 @@ figures were measured on 0.1.514.
 - **Hooks** (`.githooks`): pre-commit and commit-msg refuse dashes, private words and malformed messages; pre-push
   refuses a push to `main` without a harness pass for its tree.
 - **Continuous integration** (`.github/workflows`): a word check, locked restore, read-only Go module builds and the SDK
-  pin on every push and pull request; the server image workflow runs the install and Hermes self-tests.
+  pin on main and pull requests. The Windows job builds all five helpers and runs the full contract suite with Python.
+  The server image workflow runs the install and Hermes self-tests.
 
 ## Contract harness
 
@@ -136,8 +137,9 @@ themselves, or GitHub metadata no build reads (issue forms, `FUNDING.yml`, `CODE
 gated.
 Turn the hooks on once per clone with `git config core.hooksPath .githooks`.
 
-**What it leaves out.** Merges on GitHub run no local hook, and `--no-verify` skips them. The harness needs Windows,
-so continuous integration doesn't run it.
+**What it leaves out.** Merges on GitHub run no local hook, and `--no-verify` skips them. A local pass marker can also come from selected suites.
+Check the Windows job on the current proposed merge before approving a PR. It prints the commit and tree it tested.
+If the base or head changes, verify the new merge result. GitHub only enforces this check when branch rules require it.
 
 ## Policy
 
