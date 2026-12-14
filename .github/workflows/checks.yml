@@ -1,7 +1,8 @@
 name: Checks
 
-# What runs with no secrets on every push to main and every pull request. The word check (.github/scripts/word-check.py)
-# refuses code and comments that name the tools a change was written or reviewed with. The other three fail the breaks a
+# What runs with no secrets on main and pull requests. Windows runs the full contract suite.
+# The word check (.github/scripts/word-check.py)
+# refuses code and comments that name the tools a change was written or reviewed with. Three jobs catch problems a
 # dependency pull request can carry before anyone reads it: Dependabot changes one project's lock file or one Go module
 # and leaves the ones that build over it behind (Presentation's lock file without its dependents', and the PC's tailnet
 # helper twice), and its SDK image pull request moves the Dockerfile without global.json.
@@ -47,6 +48,10 @@ jobs:
     timeout-minutes: 60
     env:
       MESSAGELINK_REQUIRE_PYTHON: '1'
+      # The Hermes script and plugin manifest must keep their committed LF endings.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

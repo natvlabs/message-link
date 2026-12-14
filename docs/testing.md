@@ -137,7 +137,8 @@ themselves, or GitHub metadata no build reads (issue forms, `FUNDING.yml`, `CODE
 gated.
 Turn the hooks on once per clone with `git config core.hooksPath .githooks`.
 
-**What it leaves out.** Merges on GitHub run no local hook, and `--no-verify` skips them. A local pass marker can also come from selected suites.
+**What it leaves out.** Merges on GitHub run no local hook, and `--no-verify` skips them. A local pass marker
+can also come from selected suites.
 Check the Windows job on the current proposed merge before approving a PR. It prints the commit and tree it tested.
 If the base or head changes, verify the new merge result. GitHub only enforces this check when branch rules require it.
 
