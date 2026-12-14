@@ -153,7 +153,7 @@ internal static class ProtocolKeptHistoryChecks
 
         // A warm-up crosses without anyone waiting for it.
         proxy.Warm();
-        await Until(() => host.Warms != 0, "the warm-up reaching the host");
+        await Until(() => protocol.Served.Count(ProtocolMethods.SearchWarmKept) > 0, "the dispatcher recording the warm-up");
         Check(host.Warms == 1 && protocol.Served.Count(ProtocolMethods.SearchWarmKept) == 1, "the warm-up did not reach the host once");
 
         // The store is the server's: read only, so byte for byte the file it was, and nothing beside it. Messages never

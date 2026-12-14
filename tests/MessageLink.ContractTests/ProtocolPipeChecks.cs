@@ -133,12 +133,13 @@ internal static class ProtocolPipeChecks
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static void AccessOnWindows()
     {
-        var me = WindowsIdentity.GetCurrent().User!;
+        using var identity = WindowsIdentity.GetCurrent();
+        var me = identity.User!;
         var network = new SecurityIdentifier(WellKnownSidType.NetworkSid, null);
         var name = TestPipeName();
         using var server = PipeEndpoint.CreateServer(name, first: true);
         var security = server.GetAccessControl();
-        Check((SecurityIdentifier?)security.GetOwner(typeof(SecurityIdentifier)) == me, "the pipe is not owned by the user");
+        Check((SecurityIdentifier?)security.GetOwner(typeof(SecurityIdentifier)) == identity.Owner, "the pipe owner differs from the process token owner");
         var rules = security.GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<PipeAccessRule>().ToList();
         Check(rules.Any(rule => rule.AccessControlType == AccessControlType.Deny && (SecurityIdentifier)rule.IdentityReference == network
             && rule.PipeAccessRights.HasFlag(PipeAccessRights.ReadWrite)), "the NETWORK SID is not denied");
