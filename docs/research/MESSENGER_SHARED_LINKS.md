@@ -1,7 +1,7 @@
 # Messenger shared reels, posts and link previews
 
-Protocol evidence from the pinned `go.mau.fi/mautrix-meta v0.2608.1` and whatsmeow `fb386f152837` sources. The summary
-is in `docs/PROVIDERS.md`.
+The source review used `go.mau.fi/mautrix-meta v0.2608.1` and whatsmeow `fb386f152837`.
+See [Messenger](../PROVIDERS.md#messenger) for current limits.
 
 ## Lightspeed shares
 

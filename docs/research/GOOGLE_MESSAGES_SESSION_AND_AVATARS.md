@@ -1,9 +1,9 @@
 # Google Messages sign-in lifetime and letter tiles
 
-Measured on one Google account with versions 0.1.284 to 0.1.316. The summary is in `docs/PROVIDERS.md`, and the
-measurements the code depends on are also kept beside that code.
+Measurements from one Google account on 0.1.284 to 0.1.316 cover WebView2 on Windows.
+[Chrome on Linux](google-linux-renewal.md) behaved differently.
 
-## Google ends a sign-in two hours after it was made
+## WebView2 sign-ins expired after two hours
 
 The evidence comes from the logs of both Google services. Google Messages and Google Voice both write sanitized logs,
 and Voice's log lists the names of the cookies each answer changed.
@@ -20,27 +20,20 @@ and Voice's log lists the names of the cookies each answer changed.
   `renewed`, so its `rotate=renewed status=200` every 9 minutes said nothing about the sign-in's lifetime. Voice stayed
   connected only because its browser profile revived it every two hours.
 - Only loading the kept profile resets the clock. At two hours, Google refuses even the long-lived cookies alone.
-- The sign-in is bound to the browser that made it (evidence in `docs/PROVIDERS.md` and `google-linux-renewal.md`). A
-  copy of the cookies used elsewhere is accepted for two hours and never renewed.
 - Mid-session, the expiry shows up like this: the first 20-minute ping after two hours is refused (401),
   acknowledgements fail every 5 s, and the long poll reports 401 only when it reopens, 3 to 19 minutes later.
 
 Google Messages stopped calling RotateCookies in 0.1.307, since its answers only ever changed the `SIDCC` cookies.
 
-A renewal from the kept profile (0.1.306) changed only `__Secure-1PSIDTS` and `__Secure-3PSIDTS`. Google keeps the
-same session (SID) and lets only its short-lived timestamp cookies run out. The browser can renew those cookies, and
-the helper cannot.
-
-Source: `helpers/GoogleMessages/helper/cookie_watch.go`,
-`src/MessageLink.Backends/Services/GoogleMessages/GoogleSignInClock.cs`.
-
 ## Renewal before the two hours
 
-Loading the kept profile before the two hours are up (the app does it at 110 minutes) gets new `__Secure-1PSIDTS` and
-`__Secure-3PSIDTS` cookies with the same SID, and the running helper takes them in place. Its next read and the check
-at the old sign-in's two-hour mark were both accepted. The browser is told to keep the new `__Secure-1PSIDTS` for a
-year. Even so, the copy the helper holds is accepted for only two hours unless the browser that made the sign-in renews
-it with a page load in the kept profile. RotateCookies could not renew it.
+In 0.1.306 the kept browser profile refreshed only `__Secure-1PSIDTS` and `__Secure-3PSIDTS`. The session ID
+stayed the same. The browser could keep the new timestamp cookie for a year, but the helper's copy worked for
+only two hours. Loading the profile at 110 minutes renewed both cookies. The running helper accepted them in place,
+and both the next read and the check at the old expiry succeeded.
+
+See the [Messages cookie watcher](../../helpers/GoogleMessages/helper/cookie_watch.go) and
+[sign-in clock](../../src/MessageLink.Backends/Services/GoogleMessages/GoogleSignInClock.cs).
 
 Google Voice does the same (0.1.309), and its log showed the same two-hour clock. Voice no longer calls RotateCookies.
 It keeps each sign-in's time with the account's saved session and hands over new cookies at 110 minutes. The Voice
@@ -64,10 +57,8 @@ helper checks them with an account read for the same number before it uses them 
 - notebooklm-py signs in again headlessly from a kept browser profile after a failure, as Message Link does.
   [notebooklm-py#345](https://github.com/teng-lin/notebooklm-py/issues/345).
 
-Message Link renews the sign-in from the kept profile before connecting and again at 110 minutes, because only the
-browser that made a sign-in can renew it. It checks 20 s after the two hours, so a refusal shows within seconds, and
-it keeps the pairing. It also tells an expired sign-in from a pairing the phone removed, which upstream reports with
-the same text.
+Message Link renews before connecting and keeps the pairing across expiry. It can distinguish an expired sign-in
+from a pairing the phone removed.
 
 ## Google's letter tiles
 
@@ -85,7 +76,7 @@ thumbnail request returns contact photos at all (the linked contact's, not the p
   pictures, a low-quality tile and a smooth face on a flat backdrop scored within a few points of each other.
 - Sampling on a 32-point grid costs 0.1 ms at 96 pixels and 0.3 ms at 256.
 
-Source: `helpers/GoogleMessages/helper/letter_tile.go`.
+See the [tile detector](../../helpers/GoogleMessages/helper/letter_tile.go).
 
 ## Reasons behind detection and renewal
 

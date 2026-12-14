@@ -16,7 +16,7 @@ pinned libraries allow, how the server keeps added accounts apart, and why some 
 
 ## What the pinned libraries allow
 
-Read from the pinned sources, without connecting to any service.
+The following observations come from source review.
 
 - Google Messages: mautrix-gmessages `186284eea622` builds an independent `libgm` client, with its own `AuthData`, for
   each account. The saved `mobile.sourceID` says which account a pairing belongs to, and a slot cannot be safely tied
@@ -31,9 +31,7 @@ Read from the pinned sources, without connecting to any service.
   account's is unavailable. The per-account read budgets and checkpoint holds apply to an added account as they do to
   the original, so a second account adds no live reads beyond them.
 
-Nothing in these libraries limits a process to one account, but a second live account has not been tested. No second
-account was linked, no saved device was run twice, and no sign-in window or inbox was opened during this work, so
-native Windows sign-in for an added account is untested too.
+The sources allow several accounts in one process. A second live account and its native Windows sign-in remain untested.
 
 ## Protocol 30
 
@@ -58,7 +56,8 @@ identity before its kept Messenger pages are imported. A backup whose Messenger 
 kept and can be restored. It never replaces any account's retention anchor, and it does not advance the time of the
 last successful backup. While backups keep coming out partial, cleanup keeps the newest complete backup and every
 account's retention anchor, as well as the usual few recent copies. Version 1 backups remain readable, and a fixed
-version 1 archive in the tests checks that.
+version 1 archive in the tests checks that. The [Samba fixture](server-backup-smb.md#retention-with-multiple-accounts)
+exercises retention and restore across three Messenger accounts.
 
 ## Signing in on a Windows server
 

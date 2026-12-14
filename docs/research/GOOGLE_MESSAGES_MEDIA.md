@@ -1,6 +1,6 @@
 # Google Messages media
 
-What libgm and Google do with photos, sending and receiving. The summary is in `docs/PROVIDERS.md`.
+[Google Messages](../PROVIDERS.md#google-messages) summarizes the service limits.
 
 ## Library behavior
 
@@ -28,8 +28,7 @@ Google finishes, when its media id, and so the helper's hashed attachment id, ch
 each copy also gains a thumbnail, which is another new hashed id while it is still a preview. Copies are recognized by
 `ChatMessage.PendingId` (the receipt's `google-direct:pending:<txn>`), never by time.
 
-Google draws each photo as its own message on the phone and the web, so photos are never stacked for Google, and words
-written with them are sent after them (the other person sees messages in the order they are sent).
+Google shows one message per photo on the phone and the web. Message Link never stacks Google photos and sends the caption last.
 
 Receiving one photo: the message first arrives while the phone is still downloading it (`downloading`, no
 dimensions), then about a second later with its real dimensions and an inline preview or thumbnail, then in full
@@ -47,6 +46,4 @@ first read instead of sleeping 500 ms between polls. When a live `INCOMING_COMPL
 `GoogleMediaBackend` warms its memory and disk caches in the background from the reporting helper (never reconnecting or
 re-learning) so later reads hit cache immediately.
 
-The helper names media by a hash that includes the full-size media id, so a preview comes back under a new id when the
-phone finishes downloading it. `AttachmentIdentity.SameMediaOrUpgrade` keeps the tile and swaps the picture in place
-rather than rebuilding it, which blinked.
+`AttachmentIdentity.SameMediaOrUpgrade` keeps the tile when the full-size media ID changes the hash. Rebuilding it made the picture blink.

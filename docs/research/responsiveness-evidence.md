@@ -2,15 +2,12 @@
 
 ## Typing lag was the frame not coming (0.1.180)
 
-A keystroke changes the composer's text and the interface thread handles it in well under a millisecond, but what a
-person sees is the frame carrying that change, and the frame was not reliably coming. Characters then arrive at
-whatever rate frames happen to be produced, which reads as latency and, on key repeat, as text moving in steps.
+The composer handled a keystroke in well under a millisecond, but text appeared only when the compositor
+produced a frame. Holding a key made the text move in steps.
 
-The proof was a repeated A/B test with the diagnostic switch that measures typing frame timing (now "Record typing
-smoothness" in the log viewer): on, typing was smooth; off, it lagged. That switch subscribes to
-`CompositionTarget.Rendering` while the composer has focus, which keeps the compositor producing frames. It was built
-to measure, and turning it on was what removed the lag. The only earlier measurement of fast typing (3 ms to screen at
-144 fps) had been taken with it on.
+In repeated A/B tests, typing was smooth only with "Record typing smoothness" enabled. That switch subscribes to
+`CompositionTarget.Rendering` while the composer has focus, which keeps the compositor producing frames. The earlier
+measurement of 3 ms to screen at 144 fps had been taken with that switch on.
 
 Across every session recorded, every stall line had `keys=0`, and every window containing typing had
 `stalls=0 composer_ms=0 draft_ms=0`. That was evidence that the thread was the wrong place to look, not that typing
