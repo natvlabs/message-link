@@ -933,12 +933,11 @@ internal static class ServerCompositionChecks
                 if (ReferenceEquals(value, expected) || value is string text && expected is string wanted && text == wanted) return true;
                 if (expected is Type kind && kind.IsInstanceOfType(value)) return true;
                 if (value is System.Collections.IDictionary map && map.Values.Cast<object?>().Any(item => Equals(item, expected))) return true;
-                // What a closure the object keeps was given, alone or in a list (the snoozes' files, taken in by the
-                // shared state at its first use).
                 if (Closes(value, expected)) return true;
-                if (value is System.Collections.IEnumerable items and not string)
-                    foreach (var item in items)
-                        if (item is System.Runtime.CompilerServices.ITuple tuple && Enumerable.Range(0, tuple.Length).Any(index => Closes(tuple[index], expected))) return true;
+                // The snooze store is captured by a registered import. Other collections, such as the
+                // server's log, can change while we inspect the composition.
+                if (value is IEnumerable<(string Name, Func<CancellationToken, Task<SharedStateStore.ImportRows>> Source)> imports
+                    && imports.Any(import => Closes(import.Source, expected))) return true;
             }
         return false;
     }
