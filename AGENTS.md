@@ -76,7 +76,8 @@ dotnet run --project tests/MessageLink.ContractTests --no-build -- --only Instag
 Message Link talks to real accounts with real people on the other end.
 
 - Look at UI on an isolated dev copy (`tools\Run-DevBuild.ps1`, `-Preview` for sample data). Never start a build
-  without `MESSAGELINK_DATA_ROOT`, because a plain build opens the real data.
+  without `MESSAGELINK_DATA_ROOT`. Only the Debug app window refuses the default folder. Debug `mlink`,
+  `MessageLinkServer.exe` and Release builds can reach real data.
 - Opening the app can reopen the last conversation and mark it read, as can a conversation scrolled to the bottom.
 - Never send, reply, react, edit, unsend, delete, type into or mark read a real contact's conversation as a test.
   Typing in an Instagram composer shows the other person you are typing.

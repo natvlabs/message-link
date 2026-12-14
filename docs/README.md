@@ -1,6 +1,7 @@
 # Documentation
 
-Every document in this repository, grouped by who reads it.
+Start with the [Windows build and sample inbox](../README.md#build) or the [Android build](android.md).
+For terminal tests, [connect `mlink` to the sample server](development.md#mlink).
 
 ## Using Message Link
 
