@@ -172,7 +172,7 @@ internal static class HarnessRun
         var unfinished = chosen.Select(entry => entry.Name).Except(outcome.Ran).ToList();
         var failures = outcome.Failed.Concat(unfinished.Select(name => name + " (never finished)")).Distinct().ToList();
         if (failures.Count > 0) Console.WriteLine($"{failures.Count} FAILED, first: {failures[0]}");
-        if (outcome.Slow.Count > 0) Console.WriteLine($"{outcome.Slow.Count} SLOW: no check may take over {PassCounter.Budget.TotalSeconds:0} s (PassCounter names the few allowed longer); set the app timer it waits on short (Quick.cs).");
+        if (outcome.Slow.Count > 0) Console.WriteLine($"{outcome.Slow.Count} SLOW: no check may take over {PassCounter.Budget.TotalSeconds:0} s. Shorten the timer under test (Quick.cs).");
         if (failures.Count > 0 || outcome.Slow.Count > 0) return 1;
         if (Only.Active)
         {
@@ -182,7 +182,7 @@ internal static class HarnessRun
             return 0;
         }
         // Every PASS line every shard printed; reaching this line also means every suite in the catalogue finished.
-        // Without Python the word check and the Hermes scripts were skipped, so tools\Release.ps1 won't take this pass as its own.
+        // Without Python the Hermes scripts were skipped, so tools\Release.ps1 won't take this pass as its own.
         var withoutPython = HermesReportScriptChecks.FindPython(RepositoryRoot()) is null ? ", without Python" : "";
         var allPassed = $"ALL {outcome.Passes} checks passed (all {chosen.Count} suites ran, {(serial ? "in one process" : "in shards")}{withoutPython}).";
         Console.WriteLine(allPassed);

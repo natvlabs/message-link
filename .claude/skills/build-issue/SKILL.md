@@ -23,7 +23,7 @@ the brief has a check or a live step that will show it.
 ## 2. Build
 
 - Subtract first, before or in the same change as what replaces it. Then build in units that each end with their
-  suites passing (`--only`, always including `Provenance`). Write the test first where a cheap seam exists, and test
+  suites passing (`--only`). Write the test first where a cheap seam exists, and test
   through the interface, not the internals. Prove each new check fails with its fix
   taken out, then put the fix back.
 - An existing check that pinned the old behavior is rewritten in the same change. If what it pinned is something a

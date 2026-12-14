@@ -25,7 +25,7 @@ Welcome samples and native probes can supply their own folders. A merged develop
 ### Building and checking
 
 Read [testing](testing.md) first. The harness takes a PC-wide lock. Run it alone after a successful solution build.
-Hermes script and plugin checks and the word check skip without `.local\toolchains\python\python.exe` in this
+Hermes script and plugin checks skip without `.local\toolchains\python\python.exe` in this
 checkout or the main checkout. Require Python for a complete run.
 
 ```powershell
