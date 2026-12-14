@@ -390,6 +390,7 @@ internal static partial class WholeHistoryChecks
         service.Thread(B, 120);
         var lines = new List<string>();
         var rigs = new List<IDisposable>();
+        Action? resolveWaiting = null;
         async Task<(LoopbackProtocol Wire, MessagingProxy Proxy)> RigAsync(Service source, string name, TimeSpan? openRefresh = null, bool subscribe = true)
         {
             var history = Make(Path.Combine(folder, name), new AesProtector(), source, lines, refuse: null, openRefresh);
@@ -398,7 +399,8 @@ internal static partial class WholeHistoryChecks
             var events = new EventLog(history.Over(source));
             history.Attach(events);
             events.Start();
-            var wire = ProtocolRig.Start(new ProtocolServices(Chats: history, Sender: history, Peek: history, History: history, WholeHistory: history, Events: events), "0.0-test");
+            var sender = new ResolveAnnounced(history, () => resolveWaiting?.Invoke());
+            var wire = ProtocolRig.Start(new ProtocolServices(Chats: history, Sender: sender, Peek: history, History: history, WholeHistory: history, Events: events), "0.0-test");
             rigs.AddRange([wire, events, history]);
             await wire.Client.ConnectAsync();
             if (subscribe) await wire.Client.SubscribeEventsAsync(null, null);
@@ -432,13 +434,25 @@ internal static partial class WholeHistoryChecks
             await Within(changed.Task);
             Check(proxy.Copies.Find(A, "a13") is null && proxy.Copies.Find(A, "a10") is null, "a change does not settle the event before it");
             service.React(A, "a13", "x");
+            // Asked once the PC has the second event, as a window asks: the server starts an event's read before the event
+            // goes on. Asked straight after Emit, the resolve could reach the server first and rightly find no reaction.
+            var reacted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            wire.Client.RealtimeRead += (_, change) =>
+            {
+                if (change is { Kind: RealtimeKind.MessageChanged, IsNewMessage: false, IsHistory: false } && change.ChatId == A && change.Ids?.Contains("a13") == true) reacted.TrySetResult();
+            };
+            var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            resolveWaiting = () => waiting.TrySetResult();
             service.HoldResolves();
             service.Emit(new RealtimeEvent(RealtimeKind.MessageChanged, A, ["a13"], false));
+            await Within(reacted.Task);
             var resolving = proxy.ResolveMessageAsync(A, "a13");
-            // Fixed: nothing signals that the resolve has reached the held read.
-            await Task.Delay(100);
+            await Within(waiting.Task);
+            Check(!resolving.IsCompleted, "a resolve asked during the second event's read waits for it");
             service.ReleaseResolves();
-            Check((await resolving).Reactions?.Count == 1 && Served(ProtocolMethods.MessagesResolve) == 1, "the second event's resolve asks the server, which waits for its read");
+            // One service read for each of the two events: the resolve made none of its own.
+            Check((await resolving).Reactions?.Count == 1 && Served(ProtocolMethods.MessagesResolve) == 1 && service.Resolves == 2,
+                "the second event's resolve asks the server, which waits for its read");
             var settled = await proxy.GetMessagesAsync(A);
             Check(settled.Items[^1].Id == "a13" && proxy.Copies.Find(A, "a13")?.Reactions?.Count == 1, "a sync after both events settles the copy with both");
 
@@ -588,6 +602,20 @@ internal static partial class WholeHistoryChecks
             foreach (var rig in rigs) try { rig.Dispose(); } catch (Exception) { }
             try { Directory.Delete(folder, recursive: true); } catch (Exception) { }
         }
+    }
+
+    // The server's sender, saying when a resolve has gone as far as it can without waiting: the copy looks for an
+    // event's read under way before its first await, so by then the resolve is waiting on that read.
+    private sealed class ResolveAnnounced(IMessageSender inner, Action waiting) : IMessageSender
+    {
+        public Task<ChatMessage> ResolveMessageAsync(string chatId, string messageId, CancellationToken cancellationToken = default)
+        {
+            var resolve = inner.ResolveMessageAsync(chatId, messageId, cancellationToken);
+            waiting();
+            return resolve;
+        }
+        public Task<SendPermission> GetSendPermissionAsync(string chatId, CancellationToken cancellationToken = default) => inner.GetSendPermissionAsync(chatId, cancellationToken);
+        public Task<SendReceipt> SendTextAsync(string chatId, string text, CancellationToken cancellationToken = default) => inner.SendTextAsync(chatId, text, cancellationToken);
     }
 
     // Two older pages from the same end of the PC's copy each ask the server. When the second's answer extends the copy

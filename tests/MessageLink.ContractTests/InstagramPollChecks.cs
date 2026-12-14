@@ -286,24 +286,34 @@ internal static class InstagramPollChecks
         // The server's whole history reads only while half the hour is left for arrivals, checked and taken in one
         // step: history claims and an arrival released together at 14 used leave history one read at most, and arrivals
         // keep the rest of the hour.
-        for (var round = 0; round < 50; round++)
-        {
-            var shared = new InstagramReadBudget(30);
+        // The barrier needs all nine callers at once. Reuse dedicated workers so a small thread pool
+        // need not grow while the first callers are blocked.
+        var rounds = Enumerable.Range(0, 50).Select(_ => new InstagramReadBudget(30)).ToArray();
+        foreach (var shared in rounds)
             for (var used = 0; used < 14; used++) Check(shared.TryTake(now));
-            using var start = new Barrier(9);
-            var history = 0;
-            var arrived = false;
-            var claims = Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+        using var start = new Barrier(9);
+        Task<bool[]> Claim(int leaveFree) => Task.Factory.StartNew(() =>
+        {
+            var taken = new bool[rounds.Length];
+            try
             {
-                start.SignalAndWait();
-                if (shared.TryTake(now, leaveFree: 15)) Interlocked.Increment(ref history);
-            })).Append(Task.Run(() =>
-            {
-                start.SignalAndWait();
-                arrived = shared.TryTake(now);
-            })).ToArray();
-            Task.WaitAll(claims);
-            Check(arrived && history <= 1 && shared.Counting(now).Count == 15 + history);
+                for (var round = 0; round < rounds.Length; round++)
+                {
+                    start.SignalAndWait();
+                    taken[round] = rounds[round].TryTake(now, leaveFree);
+                }
+                return taken;
+            }
+            finally { start.RemoveParticipant(); }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        var historyClaims = Enumerable.Range(0, 8).Select(_ => Claim(15)).ToArray();
+        var arrival = Claim(0);
+        Task.WaitAll([.. historyClaims, arrival]);
+        for (var round = 0; round < rounds.Length; round++)
+        {
+            var shared = rounds[round];
+            var history = historyClaims.Count(claim => claim.Result[round]);
+            Check(arrival.Result[round] && history <= 1 && shared.Counting(now).Count == 15 + history);
             Check(!shared.TryTake(now, leaveFree: 15));
             while (shared.TryTake(now)) { }
             Check(shared.Counting(now).Count == 30);

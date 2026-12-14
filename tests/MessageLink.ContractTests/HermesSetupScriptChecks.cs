@@ -837,9 +837,12 @@ sys.exit(code)
             return;
         }
         var sh = Path.Combine(git, "usr", "bin", "sh.exe");
+        // Some Git installs lack curl. Expose Windows curl without putting the runner's Docker on PATH.
+        using var tools = new Scratch(python);
+        var curlBin = Directory.CreateDirectory(Path.Combine(tools.Root, "curl-bin")).FullName;
+        File.WriteAllText(Path.Combine(curlBin, "curl"), "#!/bin/sh\nexec \"$WINDOWS_CURL\" \"$@\"\n");
         var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
-        // Git's own tools only: no docker, no hermes, no Python.
-        var path = string.Join(';', Path.Combine(git, "usr", "bin"), Path.Combine(git, "mingw64", "bin"), system);
+        var path = string.Join(';', Path.Combine(git, "usr", "bin"), Path.Combine(git, "mingw64", "bin"));
         var syntax = await StartAsync(sh, ["-n", Path.Combine(root, "integrations", "hermes-messagelink", "setup", "install.sh")], new Dictionary<string, string?> { ["PATH"] = path });
         Check(syntax.Exit == 0, "install.sh's syntax: " + syntax.Err);
 
@@ -850,7 +853,11 @@ sys.exit(code)
         async Task<Ran> Run(Func<string, string> edit)
         {
             var (command, _, _) = await HermesSetupChecks.CommandAsync(door, cookie, form);
-            return await StartAsync(sh, [], new Dictionary<string, string?> { ["PATH"] = path }, edit(command) + "\n", TimeSpan.FromSeconds(4.5));
+            return await StartAsync(sh, [], new Dictionary<string, string?>
+            {
+                ["PATH"] = string.Join(';', path, curlBin),
+                ["WINDOWS_CURL"] = Path.Combine(system, "curl.exe").Replace('\\', '/'),
+            }, edit(command) + "\n", TimeSpan.FromSeconds(4.5));
         }
         // Checked and run: install.sh starts and, with no Docker and no hermes here, stops where it would look for
         // Hermes.
@@ -867,6 +874,7 @@ sys.exit(code)
         // Hermes in Docker: a stand-in docker lists a Hermes container and Message Link's beside it, and runs what
         // install.sh would run in the container here, against a scratch Hermes home. It records every command line it
         // is given.
+        var dockerPath = string.Join(';', path, system);
         async Task<(Ran Run, Scratch Scratch, string Calls)> InDocker(bool shared)
         {
             var scratch = new Scratch(python);
@@ -877,7 +885,7 @@ sys.exit(code)
             var (command, _, _) = await HermesSetupChecks.CommandAsync(door, cookie, form);
             var run = await StartAsync(sh, [], new Dictionary<string, string?>
             {
-                ["PATH"] = string.Join(';', scratch.Bin, Path.GetDirectoryName(python)!, path), ["HERMES_HOME"] = scratch.Home.Replace('\\', '/'),
+                ["PATH"] = string.Join(';', scratch.Bin, Path.GetDirectoryName(python)!, dockerPath), ["HERMES_HOME"] = scratch.Home.Replace('\\', '/'),
                 ["FAKE_DOCKER_LOG"] = log, ["FAKE_SHARED"] = shared ? "1" : "0", ["HERMES_PYTHON"] = python.Replace('\\', '/'),
             }, command + "\n", TimeSpan.FromSeconds(4.5));
             return (run, scratch, File.Exists(log) ? File.ReadAllText(log) : "");
@@ -924,7 +932,7 @@ sys.exit(code)
             var command = WebUtility.HtmlDecode(Regex.Match(body, "data-copy-code=\"([^\"]+)\"").Groups[1].Value);
             var run = await StartAsync(sh, [], new Dictionary<string, string?>
             {
-                ["PATH"] = string.Join(';', scratch.Bin, Path.GetDirectoryName(python)!, path), ["HERMES_HOME"] = scratch.Home.Replace('\\', '/'),
+                ["PATH"] = string.Join(';', scratch.Bin, Path.GetDirectoryName(python)!, dockerPath), ["HERMES_HOME"] = scratch.Home.Replace('\\', '/'),
                 ["FAKE_DOCKER_LOG"] = log, ["FAKE_SHARED"] = shared ? "1" : "0", ["HERMES_PYTHON"] = python.Replace('\\', '/'),
                 ["API_SERVER_PORT"] = portInEnv ? "1" : api.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), ["FAKE_NOPUBLISH"] = published ? "0" : "1",
             }, command + "\n", TimeSpan.FromSeconds(4.5));
@@ -938,12 +946,14 @@ sys.exit(code)
         var (_, sharedCalls, sharedPort) = await AddInDocker(shared: true, "indocker", portInEnv: true);
         Check(Regex.IsMatch(sharedCalls, $@" --container --add --reach hermes-agent:{sharedPort} {door.Host.Fingerprint} ", RegexOptions.Multiline) && !sharedCalls.Contains("port hermes-agent", StringComparison.Ordinal),
             "by name on the shared network: " + sharedCalls);
+        Console.WriteLine("PASS Hermes setup command (sh, Docker): Add an assistant uses the container name on a shared network and takes the API port from .env before the environment");
         var (_, publishedCalls, _) = await AddInDocker(shared: false, "published");
         Check(Regex.IsMatch(publishedCalls, @"^port hermes-agent \d+/tcp$", RegexOptions.Multiline) && Regex.IsMatch(publishedCalls, $" --container --no-shared-network --add --published 18642 {door.Host.Fingerprint} ", RegexOptions.Multiline),
             "at the published port: " + publishedCalls);
+        Console.WriteLine("PASS Hermes setup command (sh, Docker): Add an assistant uses the published port when the containers share no network");
         var (_, unpublishedCalls, _) = await AddInDocker(shared: false, "unpublished", published: false);
         Check(Regex.IsMatch(unpublishedCalls, $" --add --published 0 {door.Host.Fingerprint} ", RegexOptions.Multiline), "published nowhere: " + unpublishedCalls);
-        Console.WriteLine("PASS Hermes setup command (sh, Docker): Add an assistant names Hermes's container on a shared network at the API port Hermes takes (its .env over the environment), or the port Docker publishes, or that it publishes none");
+        Console.WriteLine("PASS Hermes setup command (sh, Docker): Add an assistant reports when Docker publishes no port and the containers share no network");
         // Two left: the installer in the container lists them and can't ask (its standard input is itself); install.sh
         // asks in its terminal, and without one says so, with nothing changed.
         var (several, severalCalls, _) = await AddInDocker(shared: true, "pickone", another: "picktwo");

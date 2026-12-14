@@ -62,8 +62,10 @@ internal static class HelperRestartPictureChecks
 
         // The new session hands the message out; asked again, unavailable now means gone.
         server.Say(1, "message", new { id = "restart-message", chatId = "restart-chat", sender = "p", text = "", at = DateTimeOffset.UtcNow, status = "INCOMING_COMPLETE" });
-        await Until(() => tile.State.Kind == MediaTileKind.Gone, "the picture asked again once its message was handed out");
-        Check(window.GoneRaised == 1, "gone was not raised once");
+        // The tile publishes its state before raising Gone. Wait for both before checking the count.
+        await Until(() => Volatile.Read(ref window.GoneRaised) > 0 && tile.State.Kind == MediaTileKind.Gone,
+            "the picture marked gone once its message was handed out");
+        Check(Volatile.Read(ref window.GoneRaised) == 1, "gone was not raised once");
         Console.WriteLine("PASS Once the new helper session hands the message out, the same answer makes the picture gone");
     }
 

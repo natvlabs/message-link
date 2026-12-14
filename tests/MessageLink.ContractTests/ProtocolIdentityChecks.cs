@@ -198,11 +198,18 @@ internal static class ProtocolIdentityChecks
             // A first state that says the same writes nothing again. A state that differs replaces what the client
             // answers and what the disk holds.
             var calls = Volatile.Read(ref protector.Protected);
+            // The save is seen by its length in the folder's listing, which never opens the file: Windows refuses to
+            // replace a file while it is open, so a wait that read it could make the one save fail. The protector adds
+            // a fixed length and the two identities differ in theirs.
+            long? Listed() => new DirectoryInfo(folder).EnumerateFiles(Path.GetFileName(path)).FirstOrDefault()?.Length;
+            var before = Listed();
             cache.Apply(StateWith(remembered));
             var changed = remembered with { GooglePaired = false, LocalKey = GoogleLocalProfile.Unpaired, SavedScopes = [new(GoogleVoiceIds.Account(VoiceKey), GoogleVoiceIds.Account(VoiceKey))] };
             cache.Apply(StateWith(changed));
             Check(!client.GooglePaired && Json(await client.ReadAsync()) == Json(changed), "the state that differs wins");
-            await Until(async () => await new LastKnownIdentity(path, protector).LoadAsync() is { } saved && Json(saved) == Json(changed), "the changed identity saved");
+            // The replacement can appear in the listing before Windows lets a reader open it.
+            await Until(async () => Listed() is { } length && length != before &&
+                await memory.LoadAsync() is { } saved && Json(saved) == Json(changed), "the changed identity saved and readable");
             Check(Volatile.Read(ref protector.Protected) == calls + 1, "an identity the disk already held was written again: " + (Volatile.Read(ref protector.Protected) - calls));
             // A later run draws from it.
             using var next = new StateIdentity(new ServerStateCache(), new LastKnownIdentity(path, protector));
