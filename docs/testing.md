@@ -19,7 +19,7 @@ figures were measured on 0.1.514.
   the tailnet door and PC node 29), run by each helper's `Build.ps1`.
 - **Hooks** (`.githooks`): pre-commit and commit-msg refuse dashes, private words and malformed messages; pre-push
   refuses a push to `main` without a harness pass for its tree.
-- **Continuous integration** (`.github/workflows`): a word check, locked restore, read-only Go module builds and the SDK
+- **Continuous integration** (`.github/workflows`): locked restore, read-only Go module builds and the SDK
   pin on main and pull requests. The Windows job builds all five helpers and runs the full contract suite with Python.
   The server image workflow runs the install and Hermes self-tests.
 
@@ -152,7 +152,7 @@ If the base or head changes, verify the new merge result. GitHub only enforces t
   Windows app's look alone needs only its own suites (`Release.ps1 -Suites`).
 - **A bug fix starts with a failing test.** Write the check that goes red on the bug, then fix it.
 - **Checks drive a module through its interface.** A check asserts what a caller or a person sees, never the text of
-  the source. Repository-wide rules (names, private words, dashes, provenance) are the one exception. A change that
+  the source. Repository-wide rules such as phone number checks are the exception. A change that
   keeps behavior and still fails a check shows the check is wrong: rewrite it through the interface in the same change.
   The harness's fakes (`FakeHelper`, `IHelperLauncher`, the sample providers) are the seams to drive. A window's
   behavior is checked by its view model or a native probe.

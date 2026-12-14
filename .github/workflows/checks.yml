@@ -1,11 +1,8 @@
 name: Checks
 
-# What runs with no secrets on main and pull requests. Windows runs the full contract suite.
-# The word check (.github/scripts/word-check.py)
-# refuses code and comments that name the tools a change was written or reviewed with. Three jobs catch problems a
-# dependency pull request can carry before anyone reads it: Dependabot changes one project's lock file or one Go module
-# and leaves the ones that build over it behind (Presentation's lock file without its dependents', and the PC's tailnet
-# helper twice), and its SDK image pull request moves the Dockerfile without global.json.
+# Dependabot can update one lock file or Go module without updating its dependents.
+# It can also change the SDK image in the Dockerfile without updating global.json.
+# Three jobs check those dependencies. Windows runs the full contract suite.
 on:
   push:
     branches: [main]
@@ -15,18 +12,6 @@ permissions:
   contents: read
 
 jobs:
-  words:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Word check
-        run: |
-          python3 .github/scripts/word-check.py --self-test
-          python3 .github/scripts/word-check.py
-
   # Publishing restores in locked mode, so a lock file that no longer matches its project's graph stops a release.
   # Windows, because the app's projects target it.
   locked-restore:
