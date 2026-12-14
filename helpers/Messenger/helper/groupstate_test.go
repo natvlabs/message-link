@@ -289,8 +289,9 @@ func TestGroupChangesAreMutations(t *testing.T) {
 func TestGroupChangeLogsHoldNoNamesOrPeople(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "helper.log")
 	t.Setenv("MESSAGELINK_MESSENGER_LOG", path)
-	openLog()
 	a, _ := groupChangeAdapter(t, true)
+	// Capture only group operations. A startup duration of 40 ms looks like the chat ID.
+	openLog()
 	call(a, "ui.renameGroup", `{"chatId":"40","title":"Secret Name"}`)
 	call(a, "ui.addGroupMembers", `{"chatId":"40","personIds":["4242"]}`)
 	call(a, "ui.removeGroupMember", `{"chatId":"40","personId":"300"}`)
