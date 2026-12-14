@@ -837,9 +837,8 @@ sys.exit(code)
             return;
         }
         var sh = Path.Combine(git, "usr", "bin", "sh.exe");
-        var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
-        // Git's own tools only: no docker, no hermes, no Python.
-        var path = string.Join(';', Path.Combine(git, "usr", "bin"), Path.Combine(git, "mingw64", "bin"), system);
+        // The hosted runner has docker.exe in System32. Keep the no-Docker case on Git's tools alone.
+        var path = string.Join(';', Path.Combine(git, "usr", "bin"), Path.Combine(git, "mingw64", "bin"));
         var syntax = await StartAsync(sh, ["-n", Path.Combine(root, "integrations", "hermes-messagelink", "setup", "install.sh")], new Dictionary<string, string?> { ["PATH"] = path });
         Check(syntax.Exit == 0, "install.sh's syntax: " + syntax.Err);
 
@@ -867,6 +866,7 @@ sys.exit(code)
         // Hermes in Docker: a stand-in docker lists a Hermes container and Message Link's beside it, and runs what
         // install.sh would run in the container here, against a scratch Hermes home. It records every command line it
         // is given.
+        var dockerPath = string.Join(';', path, Environment.GetFolderPath(Environment.SpecialFolder.System));
         async Task<(Ran Run, Scratch Scratch, string Calls)> InDocker(bool shared)
         {
             var scratch = new Scratch(python);
@@ -877,7 +877,7 @@ sys.exit(code)
             var (command, _, _) = await HermesSetupChecks.CommandAsync(door, cookie, form);
             var run = await StartAsync(sh, [], new Dictionary<string, string?>
             {
-                ["PATH"] = string.Join(';', scratch.Bin, Path.GetDirectoryName(python)!, path), ["HERMES_HOME"] = scratch.Home.Replace('\\', '/'),
+                ["PATH"] = string.Join(';', scratch.Bin, Path.GetDirectoryName(python)!, dockerPath), ["HERMES_HOME"] = scratch.Home.Replace('\\', '/'),
                 ["FAKE_DOCKER_LOG"] = log, ["FAKE_SHARED"] = shared ? "1" : "0", ["HERMES_PYTHON"] = python.Replace('\\', '/'),
             }, command + "\n", TimeSpan.FromSeconds(4.5));
             return (run, scratch, File.Exists(log) ? File.ReadAllText(log) : "");
@@ -924,7 +924,7 @@ sys.exit(code)
             var command = WebUtility.HtmlDecode(Regex.Match(body, "data-copy-code=\"([^\"]+)\"").Groups[1].Value);
             var run = await StartAsync(sh, [], new Dictionary<string, string?>
             {
-                ["PATH"] = string.Join(';', scratch.Bin, Path.GetDirectoryName(python)!, path), ["HERMES_HOME"] = scratch.Home.Replace('\\', '/'),
+                ["PATH"] = string.Join(';', scratch.Bin, Path.GetDirectoryName(python)!, dockerPath), ["HERMES_HOME"] = scratch.Home.Replace('\\', '/'),
                 ["FAKE_DOCKER_LOG"] = log, ["FAKE_SHARED"] = shared ? "1" : "0", ["HERMES_PYTHON"] = python.Replace('\\', '/'),
                 ["API_SERVER_PORT"] = portInEnv ? "1" : api.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), ["FAKE_NOPUBLISH"] = published ? "0" : "1",
             }, command + "\n", TimeSpan.FromSeconds(4.5));
