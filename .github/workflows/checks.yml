@@ -79,6 +79,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Locked restore failed' }
           dotnet build MessageLink.slnx --no-restore -p:Platform=x64
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+      # Verify Git's shell tools before the timed loopback installer checks.
+      - name: Check the Hermes installer toolchain
+        shell: pwsh
+        run: |
+          $git = Join-Path $env:ProgramFiles 'Git'
+          $env:PATH = "$git\usr\bin;$git\mingw64\bin;$env:SystemRoot\System32"
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          $digest = & "$git\usr\bin\sh.exe" -ec '
+            f=$(mktemp)
+            trap ''rm -f "$f"'' EXIT
+            curl -q --version >/dev/null
+            cat integrations/hermes-messagelink/setup/install.sh >"$f"
+            sh -n "$f"
+            sha256sum <"$f" | cut -c1-64
+          '
+          if ($LASTEXITCODE -ne 0 -or $digest -ne (Get-FileHash integrations/hermes-messagelink/setup/install.sh).Hash) {
+            throw 'Git shell failed to verify the installer'
+          }
+          Write-Host "Installer toolchain check took $($timer.ElapsedMilliseconds) ms"
       - name: Verify the complete Windows contract suite
         shell: pwsh
         run: |
