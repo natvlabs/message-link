@@ -89,6 +89,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot identify tree' }
           git diff --exit-code --quiet HEAD --
           if ($LASTEXITCODE -ne 0) { throw 'Build changed tracked files' }
+          # Keep relay socket paths below the Windows limit, even inside a shard.
+          $env:TEMP = $env:RUNNER_TEMP
+          $env:TMP = $env:RUNNER_TEMP
           dotnet run --project tests/MessageLink.ContractTests --no-build | Tee-Object -Variable output
           if ($LASTEXITCODE -ne 0) { throw 'Contract harness failed' }
           if (!($output -cmatch '^ALL [1-9][0-9]* checks passed \(all [1-9][0-9]* suites ran, in (shards|one process)\)\.$')) {
