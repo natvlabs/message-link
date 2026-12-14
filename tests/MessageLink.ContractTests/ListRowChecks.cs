@@ -59,15 +59,14 @@ internal static class ListRowChecks
         var drafts = new ComposerDrafts();
         using var list = new ChatListViewModel(new InboxState(f.Reader, f.State, f.Merges, null, drafts));
         list.Inbox.Allocated += (_, line) => { lock (lines) lines.Add(line); };
-        string? firstSeen = "unset";
+        var firstDraft = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         list.Chats.CollectionChanged += (_, args) =>
         {
-            if (firstSeen != "unset") return;
             var row = list.Chats.FirstOrDefault(item => item.Chat.Id == "gm:b");
-            if (row is not null) firstSeen = row.DraftPreview;
+            if (row is not null) firstDraft.TrySetResult(row.DraftPreview);
         };
         var load = list.RefreshCommand.ExecuteAsync(null);
-        await Until(() => list.Chats.Count != 0, "the cache on screen");
+        var firstSeen = await Within(firstDraft.Task, "the first cached draft row notification");
         // Only the cache is on screen: the provider's page has not come back.
         Check(!load.IsCompleted && list.Chats.Count == 4);
         var b = list.Chats.Single(item => item.Chat.Id == "gm:b");

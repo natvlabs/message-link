@@ -837,7 +837,11 @@ sys.exit(code)
             return;
         }
         var sh = Path.Combine(git, "usr", "bin", "sh.exe");
-        // The hosted runner has docker.exe in System32. Keep the no-Docker case on Git's tools alone.
+        // Some Git installs lack curl. Expose Windows curl without putting the runner's Docker on PATH.
+        using var tools = new Scratch(python);
+        var curlBin = Directory.CreateDirectory(Path.Combine(tools.Root, "curl-bin")).FullName;
+        File.WriteAllText(Path.Combine(curlBin, "curl"), "#!/bin/sh\nexec \"$WINDOWS_CURL\" \"$@\"\n");
+        var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
         var path = string.Join(';', Path.Combine(git, "usr", "bin"), Path.Combine(git, "mingw64", "bin"));
         var syntax = await StartAsync(sh, ["-n", Path.Combine(root, "integrations", "hermes-messagelink", "setup", "install.sh")], new Dictionary<string, string?> { ["PATH"] = path });
         Check(syntax.Exit == 0, "install.sh's syntax: " + syntax.Err);
@@ -849,7 +853,11 @@ sys.exit(code)
         async Task<Ran> Run(Func<string, string> edit)
         {
             var (command, _, _) = await HermesSetupChecks.CommandAsync(door, cookie, form);
-            return await StartAsync(sh, [], new Dictionary<string, string?> { ["PATH"] = path }, edit(command) + "\n", TimeSpan.FromSeconds(4.5));
+            return await StartAsync(sh, [], new Dictionary<string, string?>
+            {
+                ["PATH"] = string.Join(';', path, curlBin),
+                ["WINDOWS_CURL"] = Path.Combine(system, "curl.exe").Replace('\\', '/'),
+            }, edit(command) + "\n", TimeSpan.FromSeconds(4.5));
         }
         // Checked and run: install.sh starts and, with no Docker and no hermes here, stops where it would look for
         // Hermes.
@@ -866,7 +874,7 @@ sys.exit(code)
         // Hermes in Docker: a stand-in docker lists a Hermes container and Message Link's beside it, and runs what
         // install.sh would run in the container here, against a scratch Hermes home. It records every command line it
         // is given.
-        var dockerPath = string.Join(';', path, Environment.GetFolderPath(Environment.SpecialFolder.System));
+        var dockerPath = string.Join(';', path, system);
         async Task<(Ran Run, Scratch Scratch, string Calls)> InDocker(bool shared)
         {
             var scratch = new Scratch(python);
