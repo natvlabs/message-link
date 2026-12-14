@@ -81,21 +81,27 @@ Website: https://messagelink.natvlabs.com/ · [Downloads](https://messagelink.na
 
 ## Build
 
-You need Windows 11 x64, the .NET SDK pinned in `global.json`, Go, and the Windows SDK for the Store package.
-[`docs/development.md`](docs/development.md) covers the setup, [`docs/android.md`](docs/android.md) the Android app,
-and [`docs/README.md`](docs/README.md) lists every doc.
+For a Windows build, use Windows 11 x64, the [.NET SDK pinned here](global.json) and Go. Packaging for the Store
+also needs the Windows SDK. Use a PowerShell session that allows local scripts. From the repository root,
+build all five helpers and the solution, then open a sample inbox.
 
 ```powershell
-powershell -NoProfile -File helpers\GoogleMessages\Build.ps1   # and Messenger, GoogleVoice, Instagram, Tailnet
+foreach ($helper in 'GoogleMessages', 'Messenger', 'GoogleVoice', 'Instagram', 'Tailnet') {
+    powershell -NoProfile -File "helpers\$helper\Build.ps1"
+    if ($LASTEXITCODE -ne 0) { throw "Failed to build $helper" }
+}
 dotnet build MessageLink.slnx -p:Platform=x64
-dotnet run --project tests\MessageLink.ContractTests --no-build
-powershell -NoProfile -File tools\Run-DevBuild.ps1 -Preview        # isolated sample inbox, no accounts
+if ($LASTEXITCODE -ne 0) { throw "Solution build failed" }
+powershell -NoProfile -File tools\Run-DevBuild.ps1 -Preview
 ```
 
 > [!WARNING]
-> A development build started without `MESSAGELINK_DATA_ROOT` opens the installed app's real data and real
-> accounts. Messages you send from it reach real people. Start development builds with `tools\Run-DevBuild.ps1`,
-> which gives each one its own data folder.
+> Keep `-Preview` for sample data. Without it, the script can start a persistent server and connect to real
+> accounts. Opening the app can reopen the last conversation and mark it read. Messages you send reach real people.
+
+See [development copies](docs/development.md#development-copies) for launch options and
+[building and checking](docs/development.md#building-and-checking) to run the contract harness.
+See also the [Android build](docs/android.md) and [documentation index](docs/README.md).
 
 This public repository starts from a single snapshot of the private development history.
 

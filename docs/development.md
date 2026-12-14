@@ -1,21 +1,38 @@
 # Development
 
-Procedures for working on the Windows app, the server, the helpers and `mlink` on your own Windows PC. The Android app
-is in `docs/android.md`, the native probes in `docs/probes.md`, and every test layer and the rules for running them in
-`docs/testing.md`.
+Follow the [Windows build instructions](../README.md#build) first. See [Android](android.md) for the phone app,
+[native probes](probes.md) for window checks and [testing](testing.md) for the contract harness and other suites.
 
 ## Development copies
 
-- `tools\Run-DevBuild.ps1` runs an isolated copy of the solution-built app: its own data root, sessions, caches and
-  identity. Without `-Preview` it is a client of a server like every copy: its own solution-built `MessageLinkServer.exe`,
-  started for its data root and left running when the window closes (`tools\Stop-MessageLink.ps1` stops both), so real
-  accounts on a dev copy connect on that server's page. `-Protocol remote` uses a server on the network instead. It has
-  no taskbar jump list: Explorer starts a row without its data root, which would open a plain copy on the default folder.
-  `-Preview` has no server at all: sample conversations on four made-up accounts and the server's dialogs, with nothing
-  that can reach a service; `-ServerState connected|lost` draws it as a client of a server; `-Theme light|dark` starts it
-  in that theme, since a preview needs an empty data folder and its theme restart never relaunches. With no accounts it
-  opens on Settings, and every service reads "Not connected": anything that needs a real connection is checked on a
-  copy with real accounts.
+Use `powershell -NoProfile -File tools\Run-DevBuild.ps1 -Preview` for UI work. Each preview gets a fresh
+temporary folder by default, invented accounts and no server. If you supply `-DataRoot`, it must be empty.
+Use `-ServerState connected` or `-ServerState lost` to simulate a connection in Settings. Choose `-Theme light`
+or `-Theme dark` at launch because a preview cannot restart into the same folder.
+
+Without `-Preview`, the script reuses `%LOCALAPPDATA%\MessageLink-Dev` by default, even across worktrees.
+It starts the solution's `MessageLinkServer.exe`, which keeps running after the window closes.
+Read [live-account safety](../AGENTS.md#live-account-safety) before running without `-Preview` or signing in.
+A copy with no accounts opens Settings. Connect accounts on the server page. For a remote server, use
+`-Protocol remote` with `-ServerUrl`, `-ServerFingerprint` and, until paired, `-PairingCode`.
+Both modes can reach real accounts. `tools\Stop-MessageLink.ps1` can stop development copies in other worktrees too.
+
+The Debug app window refuses the default folder when `MESSAGELINK_DATA_ROOT` is missing.
+The server and `mlink` can still reach real data in Debug builds.
+Welcome samples and native probes can supply their own folders. A merged development build defaults to
+`%LOCALAPPDATA%\MessageLink-MergedDev`. Release builds omit the Debug check and can open installed data.
+
+### Building and checking
+
+Read [testing](testing.md) first. The harness takes a PC-wide lock. Run it alone after a successful solution build.
+Hermes script and plugin checks and the word check skip without `.local\toolchains\python\python.exe` in this
+checkout or the main checkout. Require Python for a complete run.
+
+```powershell
+$env:MESSAGELINK_REQUIRE_PYTHON = '1'
+dotnet run --project tests/MessageLink.ContractTests --no-build
+```
+
 - When another running copy holds `bin\Debug` locked (the solution build fails only on MSB3021 copies), build the app to
   a folder of its own (`dotnet build src\MessageLink.App -p:Platform=x64 -p:OutDir=<folder>\`) and pass
   `-Exe <folder>\MessageLink.exe`. The script fails if the copy exits within 8 seconds, with the log's crash line.
@@ -113,11 +130,24 @@ made-up accounts. `tools\Start-SampleServer.ps1` runs it on 127.0.0.1:8790 (the 
 
 ## mlink
 
-Run a development copy only with `MLINK_HOME` and `MESSAGELINK_DATA_ROOT` set to scratch folders, against the sample
-server: `mlink join "127.0.0.1:<port> <fingerprint> <code>"` with the fingerprint and pairing code the sample server
-prints. With no arguments mlink reaches this machine's own server; a development `MessageLinkServer.exe` under a
-scratch `MESSAGELINK_DATA_ROOT` gives it one (`via=pipe outcome=attached` in `mlink.log`; stop it with `--quit` under
-the same root).
+Without isolation, `mlink` can discover the installed Store server. Start the [sample server](#sample-server)
+with `tools\Start-SampleServer.ps1` in one shell. Confirm it started on `127.0.0.1:8790`. Leave it running.
+In a second PowerShell session at the repository root, use the development executable. A bare `mlink` can
+select the installed app instead.
+
+```powershell
+$env:MLINK_HOME = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+$env:MESSAGELINK_DATA_ROOT = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+$terminal = '.\src\MessageLink.Terminal\bin\Debug\net10.0\mlink.exe'
+& $terminal join 127.0.0.1:8790
+```
+
+Match the request code in both shells and enter the finish code from the sample server in the second shell.
+Only after a successful join, run `& $terminal` in that same shell. Keep both scratch paths for every test command.
+
+For a local pipe test, run a development `MessageLinkServer.exe` under the same scratch data root with a fresh
+`MLINK_HOME` and no saved pairing. Look for `via=pipe outcome=attached` in `mlink.log`. Stop that server with
+`--quit` under the same root.
 
 To drive mlink's full screen with no window, a scratch C# program over ConPTY (`CreatePseudoConsole`, returning an
 HRESULT; the child needs `STARTF_USESTDHANDLES` with null handles) feeds keys one at a time about 60 ms apart (a
@@ -175,10 +205,8 @@ where the installed app keeps its data. Leave out `-DataRoot`, or give it a fold
 
 ### `Start this development build with tools\Run-DevBuild.ps1.`
 
-A Debug `MessageLink.exe` was started with `MESSAGELINK_DATA_ROOT` unset or empty, so it would open the default data
-folder. Windows starts it that way from its taskbar button (the program's name in the jump list, a middle click,
-Shift+click), Explorer and shortcuts. It starts nothing and changes nothing. Start it with `tools\Run-DevBuild.ps1`, or
-set `MESSAGELINK_DATA_ROOT` to a scratch folder. A native probe picks a scratch folder of its own.
+Explorer, shortcuts and taskbar launches can start a Debug build without its data folder. It refuses to open
+the default folder. Use [the preview command](#development-copies) for sample data.
 
 ### `Sample previews require a fresh empty data folder.`
 
