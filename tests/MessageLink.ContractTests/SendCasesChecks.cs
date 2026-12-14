@@ -96,6 +96,7 @@ internal static class SendCasesChecks
         outbox.Resolved += (_, copy) => { lock (found) foreach (var send in item.Sends.Where(send => send.Receipt is { } receipt && (receipt == copy.Id || receipt == copy.PendingId))) found[send.Id] = copy.Id; };
         outbox.Ended += (_, end) => { if (end.Copy is { } copy) lock (found) found[end.Send.LocalId["local:".Length..]] = copy.Id; };
         DateTimeOffset? first = null;
+        var answered = new List<Task>();
         foreach (var send in item.Sends)
         {
             var localId = "local:" + send.Id;
@@ -114,15 +115,17 @@ internal static class SendCasesChecks
                 "document" => [Document(send.Id)],
                 _ => null,
             };
-            _ = outbox.SendOperationAsync(Chat, send.Words, _ => answer.Task, canRestoreText: files is null, waitForConfirmation: false, attachments: files, localId: localId);
+            var operation = outbox.SendOperationAsync(Chat, send.Words, _ => answer.Task, canRestoreText: files is null, attachments: files, localId: localId);
+            // One on its way is never answered, so its operation never ends.
+            if (send.State != "sending") answered.Add(operation);
             var made = outbox.Find(localId)!;
             first ??= made.CreatedAt;
             outbox.NoteShown(made, item.Copies.Where(copy => send.Held?.Contains(copy.Id) == true).Select(copy => Row(copy, first.Value)), made.CreatedAt);
         }
-        // Every answer applied and the quick lookups past (nothing is there to find yet), so the copies below are what settles each.
-        await Until(Ready, $"case \"{item.Name}\": the sends reaching their states");
-        // Fixed: the quick lookups that find nothing give no signal that they are past.
-        await Task.Delay(30);
+        // An operation ends once its answer is applied and its quick lookups are past (nothing is there to find yet), so the
+        // copies below are what settles each.
+        await Within(Task.WhenAll(answered), $"case \"{item.Name}\": the answered sends and their quick lookups");
+        Check(Ready(), $"case \"{item.Name}\": the sends did not reach their states");
         var read = item.Copies.Select(copy => Row(copy, first!.Value)).ToArray();
         sender.Copies = read;
         outbox.TakeCopies(read);
