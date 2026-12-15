@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
@@ -38,6 +39,159 @@ func newestPage(key int64) *table.LSTable {
 		{ThreadKey: key, MessageId: "mid:old", SenderId: 6, Text: "earlier", TimestampMs: 1000},
 		{ThreadKey: key, MessageId: "mid:new", SenderId: 6, Text: "later", TimestampMs: 5000},
 	}}
+}
+
+func TestActivityCatchUpRecoversPhotoBeforeInboxPreview(t *testing.T) {
+	a, events := activityAdapter(t, table.GROUP_THREAD)
+	preview := movedRow(22000)
+	preview.LSUpsertMessage = []*table.LSUpsertMessage{
+		{ThreadKey: 4, MessageId: "text", SenderId: 6, Text: "later", TimestampMs: 22000},
+	}
+	a.fetch = func(ctx context.Context, key int64, anchor pageAnchor) (*table.LSTable, error) {
+		return &table.LSTable{
+			LSUpsertMessage: []*table.LSUpsertMessage{
+				{ThreadKey: key, MessageId: "older", SenderId: 6, Text: "history", TimestampMs: 500},
+				{ThreadKey: key, MessageId: "photo", SenderId: 6, TimestampMs: 5000},
+				{ThreadKey: key, MessageId: "text", SenderId: 6, Text: "later", TimestampMs: 22000},
+				{ThreadKey: key, MessageId: "echo", SenderId: 5, Text: "mine", TimestampMs: 23000},
+			},
+			LSInsertBlobAttachment: []*table.LSInsertBlobAttachment{{ThreadKey: key, MessageId: "photo",
+				AttachmentFbid: "image", AttachmentType: table.AttachmentTypeImage,
+				PreviewUrl: "https://example.test/photo.jpg", PreviewWidth: 4, PreviewHeight: 3}},
+		}, nil
+	}
+	a.handle(context.Background(), preview)
+	waitFor(t, "the missing photo", func() bool {
+		messages, _ := changedFor4(t, events)
+		return contains(messages, "photo")
+	})
+	page := a.chats.historyBefore(4, 0, 10)
+	if len(page) != 5 || page[2].ID != "photo" || len(page[2].Media) != 1 || page[3].ID != "text" {
+		t.Fatal("expected one photo before the preview text")
+	}
+	messages, history := changedFor4(t, events)
+	if liveCount(messages, history, "text") != 1 || liveCount(messages, history, "photo") != 1 ||
+		!contains(history, "older") || liveCount(messages, history, "echo") != 1 {
+		t.Fatalf("fresh rows should sync once and older rows remain history, history=%v", history)
+	}
+}
+
+func TestActivityCatchUpAfterReplyOnAnotherDevice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, events := activityAdapter(t, table.GROUP_THREAD)
+		preview := movedRow(9000)
+		preview.LSUpsertMessage = []*table.LSUpsertMessage{{ThreadKey: 4, MessageId: "reply", SenderId: 5, TimestampMs: 9000}}
+		a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) { return newestPage(4), nil }
+		a.handle(t.Context(), preview)
+		time.Sleep(time.Second)
+		messages, history := changedFor4(t, events)
+		if liveCount(messages, history, "mid:new") != 1 || liveCount(messages, history, "reply") != 0 {
+			t.Fatalf("expected only the skipped incoming message as live, messages=%v history=%v", messages, history)
+		}
+	})
+}
+
+func TestActivityCatchUpRetriesFailedPreviewOnce(t *testing.T) {
+	for _, name := range []string{"recovered", "still offline"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a, events := activityAdapter(t, table.GROUP_THREAD)
+				preview := movedRow(9000)
+				preview.LSUpsertMessage = []*table.LSUpsertMessage{{ThreadKey: 4, MessageId: "preview", SenderId: 6, TimestampMs: 9000}}
+				var calls atomic.Int32
+				a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+					if calls.Add(1) == 1 || name == "still offline" {
+						return nil, context.DeadlineExceeded
+					}
+					return newestPage(4), nil
+				}
+				a.handle(t.Context(), preview)
+				time.Sleep(activityCatchUpGap - time.Second)
+				if calls.Load() != 1 {
+					t.Fatal("retry bypassed the read limit")
+				}
+				time.Sleep(3 * activityCatchUpGap)
+				messages, history := changedFor4(t, events)
+				if calls.Load() != 2 || (name == "recovered" && liveCount(messages, history, "mid:new") != 1) {
+					t.Fatalf("expected one retry preserving the original gap, calls=%d messages=%v history=%v", calls.Load(), messages, history)
+				}
+			})
+		})
+	}
+}
+
+func TestActivityCatchUpSocketPageDoesNotScheduleItself(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, events := activityAdapter(t, table.GROUP_THREAD)
+		var calls atomic.Int32
+		a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+			calls.Add(1)
+			return &table.LSTable{}, nil
+		}
+		a.handle(t.Context(), movedRow(5000))
+		synctest.Wait()
+		reply := movedRow(5000)
+		reply.LSUpsertMessage = newestPage(4).LSUpsertMessage[1:]
+		a.handle(t.Context(), reply)
+		a.handle(t.Context(), reply)
+		time.Sleep(2 * activityCatchUpGap)
+		if calls.Load() != 1 {
+			t.Fatalf("the socket page triggered another read, calls=%d", calls.Load())
+		}
+		messages, history := changedFor4(t, events)
+		if liveCount(messages, history, "mid:new") != 1 {
+			t.Fatalf("expected one live announcement, messages=%v history=%v", messages, history)
+		}
+	})
+}
+
+func liveCount(messages, history []string, id string) int {
+	count := 0
+	for _, current := range messages {
+		if current == id {
+			count++
+		}
+	}
+	for _, current := range history {
+		if current == id {
+			count--
+		}
+	}
+	return count
+}
+
+func TestActivityCatchUpCoalescesPreviewsDuringGap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, events := activityAdapter(t, table.GROUP_THREAD)
+		var calls atomic.Int32
+		a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+			if calls.Add(1) == 1 {
+				return newestPage(4), nil
+			}
+			return &table.LSTable{LSUpsertMessage: []*table.LSUpsertMessage{
+				{ThreadKey: 4, MessageId: "missing", SenderId: 6, Text: "gap", TimestampMs: 6000},
+			}}, nil
+		}
+		a.handle(t.Context(), movedRow(5000))
+		time.Sleep(time.Second)
+		for i, id := range []string{"first", "second"} {
+			at := int64(9000 + i*3000)
+			preview := movedRow(at)
+			preview.LSUpsertMessage = []*table.LSUpsertMessage{
+				{ThreadKey: 4, MessageId: id, SenderId: 6, Text: id, TimestampMs: at},
+			}
+			a.handle(t.Context(), preview)
+		}
+		time.Sleep(activityCatchUpGap - time.Second)
+		if calls.Load() != 1 {
+			t.Fatal("a preview bypassed the gap")
+		}
+		time.Sleep(2 * activityCatchUpGap)
+		messages, history := changedFor4(t, events)
+		if calls.Load() != 2 || liveCount(messages, history, "missing") != 1 {
+			t.Fatalf("expected one follow-up covering both previews, calls=%d history=%v", calls.Load(), history)
+		}
+	})
 }
 
 func waitFor(t *testing.T, what string, done func() bool) {
@@ -101,10 +255,28 @@ func TestMovedConversationReadsItsNewestPageAndAnnouncesWhatItBrings(t *testing.
 // catch-up's to handle: none of these reads anything.
 func TestActivityCatchUpReadsOnlyWhenTheConversationMovedOnALiveSocket(t *testing.T) {
 	cases := map[string]func(a *adapter) *table.LSTable{
+		"live insert": func(a *adapter) *table.LSTable {
+			tbl := movedRow(5000)
+			tbl.LSInsertMessage = []*table.LSInsertMessage{{ThreadKey: 4, MessageId: "live", SenderId: 6, TimestampMs: 5000}}
+			return tbl
+		},
+		"history page": func(a *adapter) *table.LSTable {
+			tbl := movedRow(5000)
+			tbl.LSUpsertMessage = newestPage(4).LSUpsertMessage
+			return tbl
+		},
+		"paired echo": func(a *adapter) *table.LSTable {
+			tbl := movedRow(5000)
+			tbl.LSUpsertMessage = []*table.LSUpsertMessage{{ThreadKey: 4, MessageId: "self", SenderId: 5, TimestampMs: 5000}}
+			tbl.LSReplaceOptimsiticMessage = []*table.LSReplaceOptimsiticMessage{{OfflineThreadingId: "local", MessageId: "self"}}
+			return tbl
+		},
 		"within the slack": func(a *adapter) *table.LSTable { return movedRow(1000 + 5) },
 		"encrypted": func(a *adapter) *table.LSTable {
-			return &table.LSTable{LSDeleteThenInsertThread: []*table.LSDeleteThenInsertThread{
-				{ThreadKey: 4, ThreadType: table.ENCRYPTED_OVER_WA_ONE_TO_ONE, LastActivityTimestampMs: 5000}}}
+			tbl := movedRow(5000)
+			tbl.LSDeleteThenInsertThread[0].ThreadType = table.ENCRYPTED_OVER_WA_ONE_TO_ONE
+			tbl.LSUpsertMessage = newestPage(4).LSUpsertMessage[1:]
+			return tbl
 		},
 		"opening sync": func(a *adapter) *table.LSTable { a.socketLive.Store(false); return movedRow(5000) },
 	}
