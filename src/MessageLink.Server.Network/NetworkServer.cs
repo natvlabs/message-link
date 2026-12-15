@@ -193,7 +193,7 @@ internal sealed partial class NetworkServer : IAsyncDisposable
             : null;
         var parts = new ServerPageParts(keys, devices, pairing, joins, () => Fingerprint, options.Time, log)
         {
-            Password = options.PagePassword, Admin = admin, Logs = logs, Tailnet = options.Tailnet, Pushes = pushes, History = history, Backups = options.Backups, Setup = setup,
+            Password = options.PagePassword, Admin = admin, VoiceLinks = options.VoiceLinks, Logs = logs, Tailnet = options.Tailnet, Pushes = pushes, History = history, Backups = options.Backups, Setup = setup,
             StorageFolders = [options.DataFolder, keys], SignIns = signIns, DeviceOnline = DeviceOnline, PasswordGrace = options.PasswordGrace,
             // The Windows server on its own PC (ServerPage.Desktop.cs).
             OnceSignIn = options.OnceSignIn, DesktopTrust = options.DesktopTrust, ResetLeavesTailnet = options.ResetLeavesTailnet,
@@ -282,6 +282,7 @@ internal sealed partial class NetworkServer : IAsyncDisposable
     public static Task<NetworkServer> StartAsync(ProtocolServer host, NetworkServerOptions options, CancellationToken cancellationToken = default) =>
         StartAsync(host.Services, host.Journal, host.Version, options with
         {
+            VoiceLinks = host.VoiceLinks,
             Hermes = options.Hermes ?? host.HermesSetup,
             Reports = options.Reports ?? host.HermesSetup as MessageLink.Core.Services.IAgentReports,
             ContactSaved = options.ContactSaved ?? host.SavedContactNames.NoteAsync,

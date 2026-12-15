@@ -196,7 +196,12 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
         if (writing) { readAgain = true; return; }
         current?.Cancel();
         if (writing || !ReadableNow() || history.ActiveChatId is not { } chatId) return;
-        if (history.IsMerged) { await ReadMergedAsync(chatId); return; }
+        if (history.IsMerged)
+        {
+            if (ports.Merges().Find(chatId)?.VoiceCalls is not null && ReloadAwaited(chatId)) return;
+            await ReadMergedAsync(chatId);
+            return;
+        }
         if (ReloadAwaited(chatId)) return;
         var message = history.Messages.LastOrDefault(m => !m.Message.Id.StartsWith("local:", StringComparison.Ordinal))?.Message;
         if (message is null) return;
@@ -294,7 +299,8 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
                 foreach (var message in targets)
                 {
                     var source = chats.AllLoadedChats.FirstOrDefault(c => c.Id == message.ChatId);
-                    var boundary = source?.LastActivity <= message.Timestamp ? source?.LastActivity : null;
+                    var boundary = source is null && message.CallKind is "missed" or "voicemail" ? message.Timestamp :
+                        source?.LastActivity <= message.Timestamp ? source?.LastActivity : null;
                     // Read privately, nothing else will ever record this read: the service is not told, so it never says read. Its
                     // newest activity can be newer than its newest shown message (a reaction, an edit, a hidden placeholder), and
                     // then the read is taken through that activity rather than lost.
@@ -348,7 +354,9 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
                             marked++; told.Add(message.ChatId);
                         }
                         else known++;
-                        chats.ApplyAcknowledgedRead(message.ChatId, boundary, attempt); anyRead = true;
+                        chats.ApplyAcknowledgedRead(message.ChatId, boundary, attempt,
+                            linkedCall: message.CallKind is "missed" or "voicemail" && ports.Merges().Find(displayId)?.VoiceCalls is not null);
+                        anyRead = true;
                         pending[i] = pending[i] with { Attempt = 0 };
                     }
                     catch (OperationCanceledException) { throw; }

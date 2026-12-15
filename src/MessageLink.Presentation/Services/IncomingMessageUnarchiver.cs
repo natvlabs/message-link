@@ -70,6 +70,14 @@ public sealed class IncomingMessageUnarchiver(IChatSettingsBackend settings, IMe
         if (since == DateTimeOffset.MaxValue) return default;
         var chatSettings = await settings.GetSettingsAsync(chatId, token);
         var group = MergeOf is null ? null : await MergeOf(chatSettings.Chat, token);
+        var archiveId = chatId;
+        if (group?.VoiceCalls is not null)
+        {
+            // Resolve and deduplicate the original arrival, but lift the Messages thread's provider archive.
+            archiveId = group.Id;
+            chatSettings = await settings.GetSettingsAsync(archiveId, token);
+            group = null;
+        }
         if (chatSettings.Chat.IsSpam || chatSettings.Chat.MemberChatIds.Count != 0) return default;
         // A service that cannot archive from here has only Message Link's own archive to lift, which is read before any message is: an arrival in a
         // conversation it does not hold resolves nothing (Instagram's resolution is budgeted).
@@ -135,8 +143,8 @@ public sealed class IncomingMessageUnarchiver(IChatSettingsBackend settings, IMe
         if (!await at.StillAsync()) return default;
         if (group is not null) return await MergeArrived!(chatSettings.Chat, newest, true, token);
         if (here is not null) return await HereArrived!(chatSettings.Chat, newest, token);
-        var updated = Submit is null ? await settings.SetAsync(chatId, ChatSetting.Archived, false, token)
-            : await Submit(chatId, arrival!, token);
+        var updated = Submit is null ? await settings.SetAsync(archiveId, ChatSetting.Archived, false, token)
+            : await Submit(archiveId, arrival!, token);
         return !updated.IsArchived;
     }
 

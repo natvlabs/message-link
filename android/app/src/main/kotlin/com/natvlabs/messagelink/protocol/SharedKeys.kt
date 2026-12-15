@@ -21,6 +21,7 @@ object SharedKeys {
     /** Pinned conversations in the order the person put them, one row. */
     val PinnedOrder = SharedCategory(Preferences, "pinned-order", since = 3)
     /** The merged conversations, one row kept whole (MergedConversations). */
+    val VoiceLinks = SharedCategory(Preferences, "voice-links", since = 41, compareAndSet = true, hostOwned = true)
     val Merges = SharedCategory("merges", "groups", since = 5, compareAndSet = true)
     /** The labels, one book kept whole (LabelStore). */
     val Labels = SharedCategory("labels", "book", since = 5, compareAndSet = true)
@@ -54,7 +55,7 @@ object SharedKeys {
      * server would refuse and misses none it hands over.
      */
     val all: List<SharedCategory> = listOf(QuickReplies, PinnedOrder, ChatPreference, ContactName, Snooze, Merges, Labels, ReadHere) + PrivateReading +
-        listOf(Draft, DraftOwner, Scheduled, Refused, Saved, Avatar, Repeat)
+        listOf(Draft, DraftOwner, Scheduled, Refused, Saved, Avatar, Repeat, VoiceLinks)
 
     /** A chat preference's key: the conversation's key, a dot and the setting's name ("Pinned", "Muted", "MarkedUnread", "Archived"), as the PC keys it. */
     fun chatPreferenceKey(profile: String, chatId: String, setting: String) = ChatPreference.keyOf(profile, chatId) + "." + setting

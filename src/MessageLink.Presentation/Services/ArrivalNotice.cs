@@ -1,4 +1,5 @@
 using MessageLink.Core.Messaging;
+using MessageLink.Core.Services;
 
 namespace MessageLink.Presentation.Services;
 
@@ -14,10 +15,35 @@ public enum ArrivalQuiet { Muted, Spam, Member, Snoozed }
 /// </summary>
 public static class ArrivalNotice
 {
+    public static async Task<ChatSummary> WithOwnerAsync(ChatSummary call, string id, MergedConversations merges,
+        IChatReader reader, CancellationToken token)
+    {
+        ChatSummary owner;
+        try { owner = await reader.GetChatAsync(id, token).ConfigureAwait(false); }
+        catch (Exception) when (!token.IsCancellationRequested)
+        {
+            // Voice still receives voicemail while the phone is offline. The saved mute and
+            // reminder belong to the Messages id even before its first page has loaded.
+            var retained = merges.Source(id);
+            if (reader is LocalPreferenceChatReader local)
+                owner = await local.AppliedAsync(retained ?? (call with { Id = id, Network = "Google Messages",
+                    Participants = [], Preview = null, IsCallHistory = false }), token).ConfigureAwait(false);
+            else if (retained is not null) owner = retained;
+            else return call;
+        }
+        return WithOwner(call, owner);
+    }
+
+    private static ChatSummary WithOwner(ChatSummary call, ChatSummary owner) => call with
+    {
+        Title = owner.Title, IsMuted = owner.IsMuted, MutedUntil = owner.MutedUntil,
+        SnoozedUntil = owner.SnoozedUntil, IsArchived = false
+    };
+
     /// <summary>The conversation an arrival in <paramref name="chat"/> is announced as: under its merge's settings when
     /// <paramref name="group"/> (read from <paramref name="merges"/>) shows it, and in the inbox.</summary>
     public static ChatSummary Announced(ChatSummary chat, MergedConversations? merges, MergedConversation? group, DateTimeOffset now) =>
-        (merges is null || group is null ? chat
+        (merges is null || group is null || group.VoiceCalls is not null ? chat
             : chat with { IsMuted = merges.IsMuted(group.Id, now), MutedUntil = merges.MutedUntil(group.Id), Title = group.Title, SnoozedUntil = group.SnoozedUntil })
         with { IsArchived = false };
 

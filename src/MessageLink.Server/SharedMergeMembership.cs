@@ -43,7 +43,8 @@ internal sealed class SharedMergeMembership
     /// no merge (every way in takes one-to-one conversations only), so its arrivals never read the row.</summary>
     public Task<MergedConversation?> MergeOfAsync(ChatSummary chat, CancellationToken cancellationToken) =>
         !MergedConversations.IsMerged(chat.Id) && chat.Type == "group" ? Task.FromResult<MergedConversation?>(null)
-            : ReadAsync(chat, () => merges.Find(merges.DisplayId(chat.Id)), cancellationToken);
+            : ReadAsync(chat, () => merges.VoiceOwner(chat) is { } owner ? new MergedConversation(owner, "", [], VoiceCalls: [chat.Id])
+                : merges.Find(merges.DisplayId(chat.Id)) is { VoiceCalls: null } manual ? manual : null, cancellationToken);
 
     private async Task<T> ReadAsync<T>(ChatSummary chat, Func<T> answer, CancellationToken cancellationToken)
     {

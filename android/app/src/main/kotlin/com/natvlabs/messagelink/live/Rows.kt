@@ -34,6 +34,7 @@ data class MergeRow(
     val sendingRoute: RouteChoice? = null,
     val mutedUntil: Iso? = null,
     val pinnedRoute: PinnedRoute? = null,
+    val voiceCalls: List<String>? = null,
 )
 
 /** The service the person last chose to send with (ManualSendingRoute); a newer arrival elsewhere clears it. */
@@ -165,8 +166,12 @@ class SharedView(private val rows: Map<String, JsonElement>, private val profile
         return rows[key]?.let { runCatching { RowJson.decodeFromJsonElement(serializer, it) }.getOrNull() }
     }
 
-    val merges: List<MergeRow> by lazy {
-        read(SharedKeys.Merges, ListSerializer(MergeRow.serializer()))?.filter { it.members.size in 2..8 } ?: emptyList()
+    private val groups by lazy { read(SharedKeys.Merges, ListSerializer(MergeRow.serializer())).orEmpty() }
+    val merges by lazy { groups.filter { it.voiceCalls == null && it.members.size in 2..8 } }
+    val links by lazy {
+        val value = profile?.let { rows[SharedKeys.VoiceLinks.keyOf(it)] }
+        val index = value?.let { runCatching { VoiceLinkIndex.decode(it) }.getOrNull() } ?: VoiceLinkIndex()
+        index.copy(targets = index.targets - groups.filter { it.voiceCalls?.isEmpty() == true }.map { it.id }.toSet())
     }
 
     val labels: LabelBook by lazy { read(SharedKeys.Labels, LabelBook.serializer()) ?: LabelBook() }

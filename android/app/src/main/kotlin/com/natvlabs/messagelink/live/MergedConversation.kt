@@ -20,6 +20,7 @@ class MergedConversation private constructor(
     val members: List<ChatSummary>,
     private val held: Set<String>,
     private val rows: Rows,
+    private val unlisted: List<ChatSummary> = emptyList(),
 ) {
     /**
      * What a device's rows are: the whole list ([Whole], the phone's), or only its newest ([Newest], the inbox cache's head the car and notifications
@@ -41,11 +42,12 @@ class MergedConversation private constructor(
 
     /** Pinned, muted, archived, marked unread and its reminder at [now] (ConversationPreferences.ofMerge). */
     fun preferences(view: SharedView, now: Instant): ConversationPreferences.Shown =
-        ConversationPreferences.ofMerge(merge, if (rows == Rows.Whole) members.filter { holds(it.id) } else members, view, now)
+        if (merge.voiceCalls != null) ConversationPreferences.of(members.first(), view, now)
+        else ConversationPreferences.ofMerge(merge, if (rows == Rows.Whole) members.filter { holds(it.id) } else members, view, now)
 
     /** Its row (MergedRow), each member shown unread as [shown] says. */
     fun row(view: SharedView, now: Instant, shown: (ChatSummary) -> ShownUnread): MergedRow =
-        MergedRow.of(members.map { MergedRow.Member(it, shown(it), holds(it.id)) }, merge.markedUnread, preferences(view, now).markedUnread)
+        MergedRow.of((members + unlisted).map { MergedRow.Member(it, shown(it), holds(it.id)) }, merge.markedUnread, preferences(view, now).markedUnread, settleCalls = merge.voiceCalls == null)
 
     /**
      * The members a read of it reaches, opened or marked read, on the phone or in the car: only those the device holds a row of, never one its service
@@ -55,8 +57,8 @@ class MergedConversation private constructor(
      */
     val toRead: List<ChatSummary> by lazy {
         val listed = members.filter { holds(it.id) }
-        val through = MergedRow.readThrough(listed.map { it to 0 })
-        listed.filter { !it.isSpam && !MergedRow.settled(it, through) }
+        val through = if (merge.voiceCalls == null) MergedRow.readThrough(listed.map { it to 0 }) else null
+        listed.filter { !it.isSpam && !MergedRow.settled(it, through) } + unlisted
     }
 
     /** Each member [toRead] reaches with the message [reader] reads it up to ([upTo]); [copyOf] gives the messages kept of a member, null for none. */
@@ -70,7 +72,13 @@ class MergedConversation private constructor(
         }
 
         /** Every merge [view] holds, over [chats]. */
-        fun all(view: SharedView, chats: Map<String, ChatSummary>, rows: Rows = Rows.Whole): List<MergedConversation> = view.merges.map { of(it, chats, rows) }
+        fun all(view: SharedView, chats: Map<String, ChatSummary>, rows: Rows = Rows.Whole): List<MergedConversation> =
+            view.merges.map { of(it, chats, rows) } + view.links.groups(chats, view.merges).map { group ->
+                val members = displayMembers(group, chats)
+                val older = view.links.points(group.id).filter { it.chat !in chats &&
+                    it.chat.split(':').getOrNull(1) in view.links.enabled && view.merges.none { m -> m.members.any { c -> c.id == it.chat } } }
+                MergedConversation(group, members, members.mapTo(HashSet()) { it.id }, rows, older.map { it.row() })
+            }
 
         /** The merge [chatId] names, or the first that shows it among its members; null when it is in none. */
         fun holding(chatId: String, view: SharedView, chats: Map<String, ChatSummary>, rows: Rows = Rows.Whole): MergedConversation? {
@@ -106,6 +114,12 @@ class MergedConversation private constructor(
          */
         private fun displayMembers(merge: MergeRow, chats: Map<String, ChatSummary>): List<ChatSummary> {
             val direct = merge.members.map { chats[it.id] ?: it.copy(unreadCount = 0, isMarkedUnread = false) }
+            merge.voiceCalls?.let { calls ->
+                return direct + calls.mapNotNull(chats::get).filter {
+                    it.network == "Google Voice" && it.type == "single" && !it.isSpam && it.isCallHistory &&
+                        (it.preview?.callKind == "missed" || it.preview?.callKind == "voicemail")
+                }
+            }
             val voice = direct.filter { it.network == "Google Voice" }
             if (voice.isEmpty()) return direct.distinctBy { it.id }
             val all = LinkedHashMap<String, ChatSummary>()

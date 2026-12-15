@@ -127,18 +127,20 @@ internal class RowDrawing {
             val route = parts.route(merge, routing)
             val draft = parts.draft(merge.id, view, ids)
             val typers = parts.typers(members, snapshot.now)
-            val photoId = AvatarRows.conversationId(merge.id)
+            val photoId = if (merge.voiceCalls != null) AvatarRows.idOf(members.first()) else AvatarRows.conversationId(merge.id)
             val photo = view.avatar(photoId) as? AvatarRows.Choice.Photo
             val shown = merged.preferences(view, snapshot.now)
             val row = merged.row(view, snapshot.now) { parts.shown(it, view) }
             return Chat(
                 id = merge.id,
-                title = merge.title,
+                title = if (merge.voiceCalls != null) members.first().title else merge.title,
                 // The merge wears the first face any member has: a member with none (a folded-in Google Voice call record) would otherwise leave
                 // the merge showing an initial.
                 people = members.flatMap { peopleOf(it) }.let { all -> listOfNotNull(all.firstOrNull { it.face != null } ?: all.firstOrNull()) }
                     .let { if (photo != null) withPhoto(it, photoId, photo) else it },
                 photoId = photoId,
+                nameId = photoId.takeIf { merge.voiceCalls != null },
+                customName = merge.voiceCalls != null && view.name(photoId) != null,
                 customPhoto = photo != null,
                 members = routes.ifEmpty { members.mapNotNull { memberFor(it)?.copy(blocked = LiveInbox.CANNOT_REPLY) } },
                 // Only beside routes: with none, every member is already in the list above. A person's many call records are one number.
@@ -173,7 +175,7 @@ internal class RowDrawing {
                 route = route,
                 routeWait = parts.routeWait(merge.id, route, ids),
                 pinnedAt = merge.pinnedRoute?.pinnedAt,
-                sourceChatIds = ids,
+                sourceChatIds = if (merge.voiceCalls != null) merged.toRead.map { it.id } else ids,
                 searchNames = members.flatMap { listOf(it.title) + MergeSuggestions.others(it).flatMap { p -> listOfNotNull(p.displayName, p.username) } }.distinct(),
                 searchPhones = members.flatMap { MergeSuggestions.others(it).mapNotNull { p -> p.phone } }.distinct(),
                 typing = typers.map(::personOf),

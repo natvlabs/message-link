@@ -14,6 +14,7 @@ internal sealed record ServerPageParts(string KeysFolder, DeviceRegistry Devices
     /// <summary>The password set where the server was installed; none leaves the page off, unless <see cref="Setup"/>
     /// lets the first run choose one.</summary>
     public string? Password { get; init; }
+    public VoiceCallLinks? VoiceLinks { get; init; }
     public IServerAdmin? Admin { get; init; }
     public IServerLogs? Logs { get; init; }
     public TailnetBoard? Tailnet { get; init; }

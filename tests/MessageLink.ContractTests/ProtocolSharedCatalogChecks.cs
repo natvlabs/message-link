@@ -118,6 +118,8 @@ internal static class ProtocolSharedCatalogChecks
                 (byte[])typeof(SavedMessages).GetMethod("Serialize", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [saved])!),
             (SharedCategories.Avatar, SharedCategories.Avatar.KeyOf(Profile, "chat:" + Chat),
                 JsonSerializer.SerializeToUtf8Bytes(Activator.CreateInstance(avatar, [new byte[] { 0x89, 0x50, 0x4E, 0x47 }]), avatar, state)),
+            (SharedCategories.VoiceLinks, SharedCategories.VoiceLinks.KeyOf(Profile),
+                JsonSerializer.SerializeToUtf8Bytes(new MessageLink.Presentation.Services.VoiceLinkIndex(["0123456789abcdef"], [], [], []))),
             (SharedCategories.Repeat, SharedCategories.Repeat.KeyOf(Profile, "repeat-sample"), HermesThreads.RepeatRows.Encode(
                 new RepeatingSend("repeat-sample", hermes, "Morning brief", RepeatRule.Weekdays, 7 * 60, Noon, Noon.AddDays(1)))),
         ];

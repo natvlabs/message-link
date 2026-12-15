@@ -174,7 +174,7 @@ class NotificationActions : BroadcastReceiver() {
             if (profile == null) ReadClears.Outcome(0, "no_profile")
             else withTimeoutOrNull(leftMs.coerceAtLeast(0)) {
                 ReadClears.clear({ method, params, mutating -> connection.call(method, params, mutating = mutating) }, profile,
-                    inbox.byId, chatId, Instant.now())
+                    inbox.byId, chatId, Instant.now(), connection.version)
             } ?: ReadClears.Outcome(0, "timeout")
         } catch (e: CancellationException) {
             throw e

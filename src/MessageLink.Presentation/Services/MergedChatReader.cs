@@ -54,7 +54,7 @@ public sealed class MergedChatReader(IChatReader source, MergedConversations mer
     public async Task<ChatSummary> GetChatAsync(string chatId, IReadOnlySet<string>? refresh, CancellationToken cancellationToken = default)
     {
         await merges.EnsureLoadedAsync();
-        if (!MergedConversations.IsMerged(chatId))
+        if (!merges.Combined(chatId))
         {
             var chat = await source.GetChatAsync(chatId, cancellationToken);
             merges.Observe([chat]);
@@ -72,7 +72,7 @@ public sealed class MergedChatReader(IChatReader source, MergedConversations mer
     }
     public async Task<Page<ChatMessage>> GetMessagesAsync(string chatId, string? olderThan = null, CancellationToken cancellationToken = default)
     {
-        if (!MergedConversations.IsMerged(chatId))
+        if (!merges.Combined(chatId))
         {
             var (single, _) = await ReadAsync(chatId, olderThan, cancellationToken);
             // One Google page answers one page here, so one ahead is enough.

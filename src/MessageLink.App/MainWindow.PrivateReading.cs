@@ -67,7 +67,9 @@ public sealed partial class MainWindow
         chatActionBusy = true;
         try
         {
-            var members = Chats.Inbox.AllLoadedChats.Where(c => ids.Contains(c.Id)).ToArray();
+            var selected = ids.ToHashSet(StringComparer.Ordinal);
+            var members = Chats.Inbox.AllLoadedChats.Where(c => selected.Contains(c.Id))
+                .Concat(Merges.UnlistedCalls(chat.Id).Where(p => selected.Contains(p.Chat)).Select(p => p.Summary())).ToArray();
             var target = new ChatTarget(chat.Id, chat.Title, chat.Title, chat.Type == "group", members,
                 [.. members.Select(m => m.Network).Distinct()], chat.LastActivity, false);
             // Only the conversations read here privately: a merged row's other members are not read by this.

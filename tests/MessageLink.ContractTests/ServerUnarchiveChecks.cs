@@ -24,6 +24,7 @@ internal static class ServerUnarchiveChecks
         await TwoClientsGroupAsync();
         await TwoClientsOneToOneAsync();
         await UnnamedArrivalAsync();
+        await LinkedVoicemailAsync();
         await ArchivedMergeWithNoClientAsync();
         await ArchivedHereWithNoClientAsync();
         await MergeArrivalsAsync();
@@ -342,6 +343,33 @@ internal static class ServerUnarchiveChecks
         Check(provider.Mutations == 1 && !provider.Chats["messenger:one"].IsArchived, $"{provider.Mutations} unarchives reached the provider");
         Check(host.Count("^incoming unarchive via=host outcome=done archived=false$") == 1 && host.State.Count("incoming-unarchive:") == 1, "the host did not take it");
         Console.WriteLine("PASS Host unarchive: an archived one-to-one conversation no merge holds is returned once by the host, and both clients hear it");
+    }
+
+    private static async Task LinkedVoicemailAsync()
+    {
+        const string key = "0123456789abcdef";
+        const string number = "+12025550110";
+        var provider = new Provider();
+        var text = provider.Add("google-direct:linked", "single", archived: true) with
+        {
+            Network = "Google Messages", ExpectedTransport = "SMS", Participants = [new(number, "Person", IsSelf: false, Phone: number)]
+        };
+        provider.Chats[text.Id] = text;
+        using var host = new Host(provider);
+        var links = new VoiceCallLinks(host.Store);
+        await links.SetAsync(key, true, default);
+        await links.RefreshAsync([text], default);
+        var call = MessageLink.App.Services.GoogleVoice.GoogleVoiceModels.Map(key, new MessageLink.App.Services.GoogleVoice.VoiceChat("new", "Person", [new(number, "Person", false)],
+            true, 3000, new("event", "new", number, 3000, false, "voicemail", null, [], "voicemail"), false, false, false));
+        provider.Chats[call.Id] = call;
+        var membership = new SharedMergeMembership(host.Store);
+        var reader = new IncomingMessageUnarchiver(provider, provider, new PrivateState(new MemoryState(), new FakeTokens(LocalKey)))
+        {
+            MergeOf = membership.MergeOfAsync
+        };
+        await reader.ObserveAsync(Connected(provider.At) with { Scope = "gvoice:" }, default);
+        Check(await reader.ObserveAsync(Arrival(call.Id), default) && !provider.Chats[text.Id].IsArchived && provider.Mutations == 1,
+            "first voicemail lifts the Messages archive before the list refresh");
     }
 
     private static async Task UnnamedArrivalAsync()

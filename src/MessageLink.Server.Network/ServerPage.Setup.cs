@@ -407,6 +407,8 @@ internal sealed partial class ServerPage
                 // its own above.
                 body.Append("<section id=\"connect\">").Append(Para("Connect the accounts you use. The server keeps every conversation from them."));
                 ConnectList(body, accounts, walkthrough: true, request.HttpContext, token);
+                var enabled = await VoiceSettingsAsync(accounts, cancellationToken).ConfigureAwait(false);
+                foreach (var account in accounts ?? []) body.Append(VoiceSwitch(account, enabled, token, setup: true));
                 body.Append("</section>");
                 break;
             case "phone":

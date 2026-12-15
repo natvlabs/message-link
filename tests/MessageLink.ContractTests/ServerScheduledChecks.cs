@@ -720,7 +720,9 @@ internal static partial class ServerScheduledChecks
     {
         var category = SharedCategories.All.Single(found => found == SharedCategories.Scheduled);
         Check(category is { Row: null, HostOwned: true, Since: ProtocolVersion.ServerScheduled }, "scheduled rows are the server's, from version 9");
-        Check(SharedCategories.All.Count(found => found.HostOwned) == 3 && SharedCategories.All.Single(found => found == SharedCategories.Repeat) is { Row: null, HostOwned: true, Since: ProtocolVersion.Hermes } && SharedCategories.All.Single(found => found == SharedCategories.Refused) is { Row: null, HostOwned: true, Since: ProtocolVersion.ServerScheduled });
+        Check(SharedCategories.All.Count(found => found.HostOwned) == 4
+            && SharedCategories.VoiceLinks is { Row: "voice-links", HostOwned: true, Since: ProtocolVersion.VoiceLinks }
+            && SharedCategories.All.Single(found => found == SharedCategories.Repeat) is { Row: null, HostOwned: true, Since: ProtocolVersion.Hermes } && SharedCategories.All.Single(found => found == SharedCategories.Refused) is { Row: null, HostOwned: true, Since: ProtocolVersion.ServerScheduled });
         var key = SharedCategories.Scheduled.KeyOf(Profile, "host:scheduled:op");
         Check(SharedCategories.Match(key, Profile) is { HostOwned: true } && SharedCategories.Match(key, Profile, protocol: 8) is null && SharedCategories.MayBeShared(key));
         // The in-process schedule's whole-list row shares the prefix and is no part of it: a replica never sends it,

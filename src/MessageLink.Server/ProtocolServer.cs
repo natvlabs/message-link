@@ -99,6 +99,7 @@ internal sealed class ProtocolServer : IDisposable
         this.caughtUp = caughtUp; Tailnet = tailnet; SavedContactNames = savedContactNames;
     }
 
+    internal VoiceCallLinks VoiceLinks { get; private init; } = null!;
     public ProtocolServices Services { get; private set; }
     internal Func<string, string?, CancellationToken, Task<NativeAuthenticationTarget>>? NativeAuthentication { get; set; }
 
@@ -209,7 +210,8 @@ internal sealed class ProtocolServer : IDisposable
             Imports = new ServerStateImport(shared, uploads, () => Task.Run(() => statePublisher.Refresh()), log),
         };
         server = new ProtocolServer(services, core.Version, eventLog, statePublisher, journal, uploads, typingHub, identity, scheduled, unsettled, repeats, savedPhotos, history, core.Hermes,
-            core.CaughtUp, core.Tailnet, history.SavedNames);
+            core.CaughtUp, core.Tailnet, history.SavedNames) { VoiceLinks = new(shared) };
+        history.LinkCalls(server.VoiceLinks);
         step.Took("host.rest");
         // Loaded and started off this thread: a message found sending is carried as interrupted, one whose window
         // passed while the server was down is held, and the rest wait for their time. A start that fails is tried again
@@ -229,7 +231,8 @@ internal sealed class ProtocolServer : IDisposable
     internal Task ForgetAsync(string account, string? key, DateTimeOffset? createdBefore = null)
     {
         savedPhotos.Ended(account, key);
-        return Task.WhenAll(history.Ended(account, key), Scheduled.Ended(account, key, createdBefore));
+        return Task.WhenAll(history.Ended(account, key), Scheduled.Ended(account, key, createdBefore),
+            account == "voice" && key is not null ? VoiceLinks.SetAsync(key, false, CancellationToken.None) : Task.CompletedTask);
     }
 
     /// <summary>Stops publishing state. A transport calls it before it closes its clients, and <see cref="Dispose"/>

@@ -56,7 +56,7 @@ public sealed class ExplicitRead(IReadStateWriter reads, InboxState chats, Merge
                 if (!await reads.CanMarkReadAsync(member.Id, ct)) { unavailable++; continue; }
                 attempt = chats.ApplyPendingRead(member.Id, boundary);
                 await reads.MarkReadAsync(member.Id, message.Id, ct);
-                chats.ApplyAcknowledgedRead(member.Id, boundary, attempt);
+                chats.ApplyAcknowledgedRead(member.Id, boundary, attempt, linkedCall: member.IsCallHistory && target.DisplayId != member.Id);
                 confirmed = true; done++;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

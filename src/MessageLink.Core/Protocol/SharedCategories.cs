@@ -226,10 +226,12 @@ public static class SharedCategories
     /// only.</summary>
     public static SharedCategory Repeat { get; } = new("repeat", null, SharedConflictPolicy.LastWriterWins, ProtocolVersion.Hermes, HostOwned: true);
 
+    public static SharedCategory VoiceLinks { get; } = new(Preferences, "voice-links", SharedConflictPolicy.CompareAndSet, ProtocolVersion.VoiceLinks, HostOwned: true);
+
     public static IReadOnlyList<SharedCategory> All { get; } =
     [
         QuickReplies, PinnedOrder, ChatPreference, ContactName, Snooze, Merges, Labels, ReadHere, .. PrivateReading,
-        Draft, DraftOwner, Scheduled, Refused, Saved, Avatar, Repeat,
+        Draft, DraftOwner, Scheduled, Refused, Saved, Avatar, Repeat, VoiceLinks,
     ];
 
     /// <summary>The row of one service's private reading choice (<see cref="PrivateReadingRowPrefix"/>), as

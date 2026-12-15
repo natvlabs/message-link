@@ -109,7 +109,9 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         // The shared state's word, as the server's push judges it (ArrivalNotice): the server returns an archived
         // conversation or merge to the inbox for this arrival, so it is judged as the inbox will show it.
         var now = DateTimeOffset.UtcNow;
-        chat = ArrivalNotice.Announced(chat, merges, merges?.Find(merges.DisplayId(chat.Id)), now);
+        chat = merges?.VoiceOwner(chat) is { } owner
+            ? await ArrivalNotice.WithOwnerAsync(chat, owner, merges!, chats, token)
+            : ArrivalNotice.Announced(chat, merges, merges?.Find(merges.DisplayId(chat.Id)), now);
         var quiet = ArrivalNotice.Quiet(chat, now);
         if (quiet is ArrivalQuiet.Muted or ArrivalQuiet.Spam or ArrivalQuiet.Member || (preferences.RequireUnreadSnapshot && chat.UnreadCount == 0)) return;
         // Snoozed: the conversation stays quiet until its moment, when one reminder covers whatever is unread then.

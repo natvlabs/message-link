@@ -14,6 +14,22 @@ import org.junit.Test
 
 /** The shared rows' replica taking the feed's commits, without a server. */
 class ReplicaTest {
+    @Test
+    fun aSavedPositionBeforeVoiceLinksRequiresOneFreshSnapshot() = runBlocking {
+        val requests = mutableListOf<Boolean>()
+        val upgraded = Replica { _, params ->
+            requests += (params?.get("since")?.let { it !is kotlinx.serialization.json.JsonNull } == true)
+            kotlinx.serialization.json.Json.parseToJsonElement("""{"epoch":"e1","rev":5,"reset":true,"rows":[{"key":"links","rev":4,"value":1}]}""")
+        }
+        upgraded.seed(emptyMap(), SharedPosition("e1", 5), protocol = 40)
+        assertTrue(upgraded.needsSnapshot(41))
+        upgraded.sync(41)
+        assertEquals(JsonPrimitive(1), upgraded["links"])
+        assertFalse(upgraded.needsSnapshot(41))
+        upgraded.sync(41)
+        assertEquals(listOf(false, true), requests)
+    }
+
     private var asked = 0
     private val replica = Replica { _, _ -> asked++; throw java.io.IOException("no server here") }
 

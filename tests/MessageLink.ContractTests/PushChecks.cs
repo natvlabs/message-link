@@ -218,6 +218,18 @@ internal static class PushChecks
         // A voicemail says it is one, so the phone files it under its own notification category; a message says nothing
         // of calls.
         var grandma = SampleWorld.Voice("t.+15550177");
+        // The arriving row is available before the list worker includes the new voicemail.
+        const string key = "1234567890abcdef", number = "+12025550110";
+        var incoming = MessageLink.App.Services.GoogleVoice.GoogleVoiceModels.Map(key,
+            new MessageLink.App.Services.GoogleVoice.VoiceChat("new", "Caller", [new(number, "Caller", false)], true, 3000,
+                new("event", "new", number, 3000, false, "voicemail", null, [], "voicemail"), false, false, false));
+        chats.Arrivals[grandma] = incoming;
+        rows.Links(new([key], [], new() { [NotificationIdentity.Hash(number)] = becca }, []));
+        rows.Muted(becca);
+        await Handled(Arrives(grandma, "New voicemail"), "the Messages mute before history refresh");
+        Check(transport.Sent.Count == 7, "a voicemail honors the Messages mute");
+        rows.Clear();
+        chats.Arrivals.Clear();
         var voicemail = Arrive(world, grandma, "Call me back when you can", "voicemail");
         await Handled(events.Append(new RealtimeEvent(RealtimeKind.MessageChanged, grandma, [voicemail.Id], IsNewMessage: true)), "the voicemail's push");
         Check(transport.Sent.Count == 8 && Opened(7) is { CallKind: "voicemail" } call && call.ChatId == grandma && Opened(6).CallKind is null, "a voicemail's push names its kind");
@@ -772,9 +784,11 @@ internal static class PushChecks
     // A conversation muted at the service as Messenger reports one: ServiceMute, never IsMuted.
     private sealed class ServiceMutes(IChatReader inner) : IChatReader
     {
+        public readonly ConcurrentDictionary<string, ChatSummary> Arrivals = new(StringComparer.Ordinal);
         public readonly ConcurrentDictionary<string, ServiceMute> Mutes = new(StringComparer.Ordinal);
         public async Task<ChatSummary> GetChatAsync(string chatId, CancellationToken cancellationToken = default)
         {
+            if (Arrivals.TryGetValue(chatId, out var arrival)) return arrival;
             var chat = await inner.GetChatAsync(chatId, cancellationToken);
             return Mutes.TryGetValue(chatId, out var mute) ? chat with { ServiceMute = mute } : chat;
         }
@@ -794,6 +808,7 @@ internal static class PushChecks
             rows[SharedCategories.ChatPreferenceKey(profile, chatId, "Archived")] = $$"""{"Version":1,"Value":true,"At":{{at.ToUnixTimeMilliseconds()}}}""";
         public void Snoozed(string chatId, DateTimeOffset until) =>
             rows[SharedCategories.Snooze.KeyOf(profile, chatId)] = Encoding.UTF8.GetString(SharedRows.Snoozes.Encode(new ChatSnooze(profile, chatId, until)));
+        public void Links(VoiceLinkIndex index) => rows[SharedCategories.VoiceLinks.KeyOf(profile)] = JsonSerializer.Serialize(index);
         public void Merged(params MergedConversation[] merges) =>
             rows[SharedCategories.Merges.KeyOf(profile)] = JsonSerializer.Serialize(merges);
         public void Clear() => rows.Clear();

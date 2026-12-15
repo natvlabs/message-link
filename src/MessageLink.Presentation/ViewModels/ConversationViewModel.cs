@@ -354,7 +354,7 @@ public sealed partial class ConversationViewModel(IChatReader reader, Conversati
             OnPropertyChanged(nameof(Accounts));
             try
             {
-                if (MergedConversations.IsMerged(chat.Id))
+                if (merges?.Combined(chat.Id) == true)
                 {
                     // Opened again while something is held for its route — words typed, a reply, an attachment, a recording —
                     // keeps that route rather than letting go of it for the read: the route would otherwise be none for a
@@ -597,7 +597,7 @@ public sealed partial class ConversationViewModel(IChatReader reader, Conversati
     {
         if (held is not null)
             return await held is { } copy ? (copy.Snapshot, copy.Snapshot.Messages.Count, copy.Fresh ? "held" : "saved") : (null, 0, "none");
-        if (copies is not null || windows is null || MergedConversations.IsMerged(chat.Id)) return (null, 0, "none");
+        if (copies is not null || windows is null || merges?.Combined(chat.Id) == true) return (null, 0, "none");
         try
         {
             return await windows.ReadHeldAsync(chat.Id, DateTimeOffset.MinValue, ColdHeldRows, token) is { Messages.Count: > 0 } cold

@@ -15,7 +15,7 @@ public sealed partial class InboxState
     /// </summary>
     public bool Matches(ChatSummary row, Func<ChatSummary, bool> test)
     {
-        if (merges is null || !MergedConversations.IsMerged(row.Id)) return test(row);
+        if (merges is null || !merges.Combined(row.Id)) return test(row);
         foreach (var member in merges.Sources(row)) if (test(member)) return true;
         return false;
     }

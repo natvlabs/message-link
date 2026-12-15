@@ -526,6 +526,12 @@ Click the conversation's title, or **Details** in its menu, for a panel beside t
 
 ## 10. Merged conversations {#linked-conversations}
 
+Open **Settings → Connections → Message Link Server**. Choose **Open server page** or the link to your server. Under each Google Voice number, **Combine calls and voicemail with Google Messages** starts off. You can also turn it on during setup. Calls from all the numbers you turn on can appear together. Turning one off separates only the calls and voicemail it added automatically.
+
+Existing and new missed calls and voicemail appear with your Google Messages texts when exactly one individual conversation has the same full number. Texts still go through Google Messages. Voice texts and answered calls stay separate. Choose **Unmerge conversations…** to keep that caller separate, even if you turn the setting off and back on. Conversations you merged yourself keep their settings.
+
+Turning on this setting doesn’t mark anything as read. Opening the conversation marks all linked missed calls and voicemail as read, including older ones outside the loaded page. Your usual read and private reading settings still apply. Your Google Messages name, draft, labels, pin, mute, snooze and archive settings stay with that conversation when you separate the calls.
+
 When the same person is on several services, you can merge your one-to-one conversations with them into one history in Message Link. Nothing changes on the services, and you can unmerge any time.
 
 - **Merge with another conversation…** in the conversation menu opens **Merge conversations**: give it a name if you like, then pick from **Suggested** and **All conversations** (search with "Find a conversation"). Matching Google Voice calls and voicemail are included. Up to eight conversations can be merged. If the phone numbers differ, Message Link warns you to merge only if they're the same person.

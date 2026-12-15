@@ -28,15 +28,16 @@ object CarConversations {
     /** [readHere]: the car's own Mark as read and replies, by conversation, with when, until the server's next push says them. */
     fun pick(inbox: OfflineInbox, limit: Int = SHOWN, readHere: Map<String, Instant> = emptyMap(), keptOf: (String) -> KeptConversation? = { null }): List<CarConversation> {
         val newest = compareByDescending<ChatSummary> { it.preview?.timestamp ?: Instant.EPOCH }
-        // A conversation in a merge is archived only with its merge.
-        val mergeOf = inbox.merged.filter { !it.merge.archived }.flatMap { merge -> merge.ids.map { it to merge } }.toMap()
+        fun archived(group: MergedConversation) =
+            if (group.merge.voiceCalls != null) inbox.archived(group.members.first()) else group.merge.archived
+        val mergeOf = inbox.merged.filterNot(::archived).flatMap { merge -> merge.ids.map { it to merge } }.toMap()
         val listed = inbox.chats.filter {
             it.preview != null && it.mergedIntoChatId == null && !it.isSpam && !it.isReadOnly && !MergeEdits.isCall(it) && (it.id in mergeOf || !inbox.archived(it))
         }
         // Every member of an archived merge, and each other merge's members as the list folds them other than the newest the car lists. Merge rows from
         // two devices can name the same member: either one leaving it out keeps it out.
         val left = inbox.merged.flatMap { merge ->
-            if (merge.merge.archived) merge.ids else listed.filter { it.id in merge.ids }.sortedWith(newest).drop(1).map { it.id }
+            if (archived(merge)) merge.ids else listed.filter { it.id in merge.ids }.sortedWith(newest).drop(1).map { it.id }
         }.toSet()
         return listed.filter { it.id !in left }.sortedWith(newest).take(limit).map { chat ->
             val merge = mergeOf[chat.id]

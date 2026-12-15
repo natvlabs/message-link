@@ -72,7 +72,7 @@ public sealed partial class ConversationViewModel
         if (copies is null) return null;
         try
         {
-            if (!MergedConversations.IsMerged(chat.Id) || merges is null)
+            if (merges?.Combined(chat.Id) != true)
                 return await copies.RecallAsync(chat.Id, token) is { Messages.Count: > 0 } held && Copied(new(chat, [], null, false, new HashSet<string>())) is { } drawn
                     ? (drawn, held.Fresh) : null;
             var members = merges.HistoryMembers(chat.Id).ToArray();
@@ -93,7 +93,7 @@ public sealed partial class ConversationViewModel
     {
         if (copies is null) return null;
         var id = basis.Chat.Id;
-        if (!MergedConversations.IsMerged(id) || merges is null)
+        if (merges?.Combined(id) != true)
             return copies.Copy(id) is { } copy
                 ? basis with { Messages = copy.Messages, HasMore = copy.MoreOlder && !copy.Full, AtLimit = copy.MoreOlder && copy.Full, PaginationStalled = false }
                 : null;

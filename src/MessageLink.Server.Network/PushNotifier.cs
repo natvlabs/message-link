@@ -377,7 +377,10 @@ internal sealed class PushNotifier : IAsyncDisposable
         var now = DateTimeOffset.UtcNow;
         // The one rule the PC judges by too (ArrivalNotice): this server returns an archived conversation or merge to
         // the inbox for the arrival, so archive never quiets it.
-        chat = ArrivalNotice.Announced(chat, merges, await MergeOfAsync(chat).ConfigureAwait(false), now);
+        var group = await MergeOfAsync(chat).ConfigureAwait(false);
+        chat = merges.VoiceOwner(chat) is { } owner
+            ? await ArrivalNotice.WithOwnerAsync(chat, owner, merges, judged, token).ConfigureAwait(false)
+            : ArrivalNotice.Announced(chat, merges, group, now);
         return ArrivalNotice.Quiet(chat, now) is null ? chat : null;
     }
 

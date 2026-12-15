@@ -380,11 +380,11 @@ public sealed partial class MainWindow
 
     private MenuFlyoutItemBase MergeItem(ChatSummary chat, XamlRoot dialogRoot, Func<string, string, Func<Task>, MenuFlyoutItem> item)
     {
-        if (!MergedConversations.IsMerged(chat.Id))
+        if (!Merges.Combined(chat.Id))
             return item("Merge with another conversation…", "\uE71B", () => MergeConversationAsync(chat, dialogRoot));
         var merged = new MenuFlyoutSubItem { Text = "Merged conversations", Icon = new FontIcon { Glyph = "\uE71B" }, IsEnabled = !ChatBusy };
         var add = item("Add a conversation…", "\uE710", () => AddToMergeAsync(chat, dialogRoot));
-        add.IsEnabled &= Merges.Find(chat.Id)?.Members.Length < MergedConversations.MaxMembers;
+        add.IsEnabled &= Merges.Find(chat.Id) is { VoiceCalls: null, Members.Length: < MergedConversations.MaxMembers };
         merged.Items.Add(add);
         // Two have to stay, so a merge of two offers Unmerge alone.
         if (Merges.Find(chat.Id)?.Members.Length >= 3)

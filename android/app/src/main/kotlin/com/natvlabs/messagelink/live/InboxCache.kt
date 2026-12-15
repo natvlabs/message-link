@@ -52,6 +52,8 @@ data class Remembered(
     val copy: String? = null,
     /** In a head only: rows a push or a catch-up changed after the whole copy was written, newer here than there (InboxCache.keepPushed). */
     val pushed: List<String> = emptyList(),
+    /** The negotiated version that determined which shared rows this position covers. */
+    val sharedProtocol: Int = 0,
 )
 
 /** A conversation's messages as kept on the phone, with where its next older page starts. */

@@ -18,6 +18,60 @@ namespace MessageLink.Server;
 /// </summary>
 internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, IChatReader chats, IHistoryFacts facts, HistoryTimings timings, Action<string> log, CancellationToken stop)
 {
+    private VoiceCallLinks? links;
+    private Dictionary<string, ChatSummary>? candidates;
+    private int linksDue;
+    private bool retryLinks;
+
+    internal void LinkCalls(VoiceCallLinks service)
+    {
+        links = service;
+        service.Watch(LinksDue, stop);
+        linksDue = 1;
+    }
+
+    private void LinksDue()
+    {
+        if (links is not null && Interlocked.Exchange(ref linksDue, 1) == 0) signal.Release();
+    }
+
+    private static bool Relevant(string id) => id.StartsWith("google-direct:", StringComparison.Ordinal)
+        || id.StartsWith(GoogleVoiceIds.Prefix, StringComparison.Ordinal);
+
+    // Seed once from all retained pages, then update from the same writes as the feed.
+    // The list gate keeps a first scan and a deletion from crossing.
+    private async Task RefreshLinksAsync()
+    {
+        if (links is null || Interlocked.Exchange(ref linksDue, 0) == 0) return;
+        retryLinks = true;
+        if ((await links.EnabledAsync(stop).ConfigureAwait(false)).Length == 0) candidates = null;
+        else if (candidates is null)
+        {
+            var held = new Dictionary<string, ChatSummary>(StringComparer.Ordinal);
+            foreach (var item in await db.ReadListedAsync(stop).ConfigureAwait(false))
+            {
+                if (!Relevant(item.ChatId) || item.Payload is not { } payload) continue;
+                try
+                {
+                    if (JsonSerializer.Deserialize<ChatSummary>(payload, ProtocolJson.Options) is { } row && row.Id == item.ChatId)
+                        held[row.Id] = row;
+                }
+                catch (JsonException) { }
+            }
+            candidates = held;
+        }
+        try { await links.RefreshAsync(candidates?.Values.ToArray() ?? [], stop).ConfigureAwait(false); }
+        catch (SharedRowMovedException) { LinksDue(); }
+        catch (VoiceCallLinks.VoiceLinkCapacityException) { log("voice links paused reason=shared_row_limit"); }
+        retryLinks = false;
+    }
+
+    private void ForgetLinks(IEnumerable<string> ids)
+    {
+        if (candidates is null) return;
+        foreach (var id in ids) if (candidates.Remove(id)) LinksDue();
+    }
+
     private const string DeepListNote = "deep_list_at";
     // A whole read of the list on a reconnect at most this often; the walk reads it every half hour anyway. Each reads
     // Instagram's inbox when its list is more than a few seconds old, as its poll does.
@@ -189,6 +243,7 @@ internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, 
         {
             foreach (var id in named) listed.TryRemove(id, out _);
             var gone = await db.WriteRowsAsync([.. named.Select(id => new HistoryListRow(id, null))], stop).ConfigureAwait(false);
+            ForgetLinks(named);
             if (Events is { } sequence)
                 foreach (var id in gone.Select(row => row.ChatId).Union(copied, StringComparer.Ordinal)) sequence.AppendRow(new(id, null));
         }
@@ -201,7 +256,14 @@ internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, 
     {
         var rows = (await db.ReadListedAsync(stop).ConfigureAwait(false)).Select(row => row.ChatId).Where(matches).ToArray();
         foreach (var id in rows) listed.TryRemove(id, out _);
-        return (await db.WriteRowsAsync([.. rows.Select(id => new HistoryListRow(id, null))], stop).ConfigureAwait(false)).Count;
+        await gate.WaitAsync(stop).ConfigureAwait(false);
+        try
+        {
+            var gone = await db.WriteRowsAsync([.. rows.Select(id => new HistoryListRow(id, null))], stop).ConfigureAwait(false);
+            ForgetLinks(rows);
+            return gone.Count;
+        }
+        finally { gate.Release(); }
     }
 
     /// <summary>Builds the rows asked for, a moment after the first ask so a burst builds each once, and the whole list
@@ -249,7 +311,9 @@ internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, 
                     }
                     var at = Environment.TickCount64;
                     foreach (var row in rows) builtAt[row.Id] = at;
+                    if (retryLinks && due.Any(item => Relevant(item.Id))) Interlocked.Exchange(ref linksDue, 1);
                     await StoreAsync(rows, since, stop, announce: true).ConfigureAwait(false);
+                    if (Volatile.Read(ref deepReading) == 0) await RefreshLinksAsync().ConfigureAwait(false);
                 }
                 finally { gate.Release(); }
             }
@@ -289,7 +353,7 @@ internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, 
             if (coverage.Covered) await db.WriteNoteAsync(DeepListNote, DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture), cancellationToken: cancellationToken).ConfigureAwait(false);
             return rows;
         }
-        finally { Volatile.Write(ref deepReading, 0); }
+        finally { Volatile.Write(ref deepReading, 0); if (Volatile.Read(ref linksDue) != 0) signal.Release(); }
     }
 
     /// <summary>
@@ -399,6 +463,7 @@ internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, 
         // open conversation's copy on a row event with no row, where the feed's removal keeps it until the conversation
         // is left.
         var gone = (await db.WriteRowsAsync([.. left.Select(id => new HistoryListRow(id, null))], cancellationToken).ConfigureAwait(false)).Count;
+        ForgetLinks(left);
         return (gone, missingSince.Count);
     }
 
@@ -432,6 +497,10 @@ internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, 
         foreach (var id in built.Keys.Where(id => DroppedSince(id, since)).ToArray()) built.Remove(id);
         var changed = await db.WriteRowsAsync([.. built.Values.Select(row => new HistoryListRow(row.Id, JsonSerializer.SerializeToUtf8Bytes(row, ProtocolJson.Options)))],
             cancellationToken).ConfigureAwait(false);
+        if (retryLinks && built.Keys.Any(Relevant)) LinksDue();
+        if (candidates is not null)
+            foreach (var item in changed)
+                if (Relevant(item.ChatId)) { candidates[item.ChatId] = built[item.ChatId]; LinksDue(); }
         if ((announce || announceIf is not null) && Events is { } sequence)
             foreach (var row in changed.Where(row => announce || announceIf!(row.ChatId))) sequence.AppendRow(new(row.ChatId, built.GetValueOrDefault(row.ChatId)));
         return changed.Count;

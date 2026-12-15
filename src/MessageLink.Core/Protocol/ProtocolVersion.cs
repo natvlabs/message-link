@@ -217,8 +217,9 @@ namespace MessageLink.Protocol;
 /// </remarks>
 public static class ProtocolVersion
 {
-    public const int Current = 40;
+    public const int Current = 41;
     public const int MediaPrefetch = 40;
+    public const int VoiceLinks = 41;
     /// <summary>The first version that judges a create-only write's condition <c>neverHeld</c> (SharedWriteCondition).</summary>
     public const int NeverHeld = 39;
     /// <summary>The first version whose scheduled rows name their state and reason (ScheduledRowJson).</summary>

@@ -2,6 +2,8 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using MessageLink.App.Services;
+using MessageLink.App.Services.GoogleMessages;
+using MessageLink.App.Services.GoogleVoice;
 using MessageLink.Client;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
@@ -23,6 +25,7 @@ internal static class ProtocolSharedMergeChecks
     public static async Task RunAsync()
     {
         Categories();
+        await VoiceCallsAsync();
         await TwoGroupsAsync();
         await SameChatAsync();
         await LabelsAsync();
@@ -51,6 +54,178 @@ internal static class ProtocolSharedMergeChecks
         await EqualMergeChangeAsync();
         await MergesRefusedAsync();
         InProcess();
+    }
+
+    private static async Task VoiceCallsAsync()
+    {
+        const string key = "1234567890abcdef";
+        const string number = "+12025550110";
+        ChatSummary Text(string transport) => GoogleModels.Map(new GoogleChat("1", "Sam",
+            [new(number, "Sam", false, "1", "(202) 555-0110"), new("self", "You", true, "2")],
+            "Synthetic", DateTimeOffset.UnixEpoch, false, false, ReadOnly: false, Transport: transport, ExpectedTransport: transport));
+        var text = Text("RCS") with { Participants = [.. Text("RCS").Participants, new("hidden", "Hidden", IsSelf: false, Phone: "")] };
+        var call = GoogleVoiceModels.Map(key, new VoiceChat(
+            "call", "Sam", [new(number, "Sam", false)], true, 2000,
+            new("event", "call", number, 2000, false, "call", null, [], "missed"), false, false, false));
+        string? Destination(ChatSummary candidate, params ChatSummary[] more) =>
+            VoiceCallLinks.Index([candidate, .. more], [key], [], []).Owner(call, []);
+        Check(Destination(Text("SMS")) == text.Id);
+        var foreign = text with { Participants = [new("+442025550110", "Sam", IsSelf: false, Phone: "(202) 555-0110")] };
+        Check(Destination(foreign) is null, "international id beats a national display");
+        Check(Destination(text) == text.Id);
+        Check(VoiceCallLinks.Index([text, call], [], [], []).Owner(call, []) is null);
+        Check(Destination(text, text with { Id = "google-direct:2" }) is null);
+        foreach (var invalid in new[] { text with { Type = "group" }, text with { Participants = [] }, text with { IsSpam = true },
+            text with { Participants = [new(number, "Sam", IsSelf: true, Phone: number)] },
+            text with { Participants = [new(number, "Sam", IsSelf: false, Phone: "")] },
+            text with { Participants = [new("other", "Sam", IsSelf: false, Phone: "+442025550110")] },
+            text with { Participants = [new("other", "Sam", Phone: "5550110")] },
+            text with { Participants = [.. text.Participants, new("other", "Sam")] } })
+            Check(Destination(invalid) is null);
+        var manual = new MergedConversation("merged:manual", "Chosen", [text, Person("messenger:1")]);
+        Check(VoiceCallLinks.Index([text, call], [key], [manual], []).Owner(call, [manual]) is null);
+        using var root = new Folder();
+        const string otherKey = "fedcba0987654321";
+        var other = GoogleVoiceModels.Map(otherKey, new VoiceChat("other", "Sam", [new(number, "Sam", false)], true, 4000,
+            new("other-event", "other", number, 4000, false, "call", null, [], "missed"), false, false, false));
+        var many = Enumerable.Range(0, 10000).Select(i => call with
+        {
+            Id = GoogleVoiceIds.Qualify(key, $"record-{i}"), Preview = call.Preview! with { Id = GoogleVoiceIds.Qualify(key, $"message-{i}") }
+        });
+        var large = VoiceCallLinks.Index(many.Prepend(text), [key], [], []);
+        var packed = VoiceLinkIndex.Encode(large);
+        Check(packed.Length <= SharedLimits.ValueBytes && VoiceLinkIndex.Decode(packed).Unread.SequenceEqual(large.Unread), "large unread history fits");
+        var provider = new ListedChats(text, call, other);
+        using var host = new TestServer(provider: provider);
+        using var peer = new Peer(host, root.Sub("calls"));
+        await peer.ReadyAsync();
+        var links = host.Server.VoiceLinks;
+        using var window = new ListWindow(peer, [text, call], TimeSpan.FromMilliseconds(20));
+        await window.OpenAsync();
+        Check((await window.ShownAsync()).Contains(call.Id), "off before enabling");
+        using (var retained = new HistoryDatabase(host.HistoryPath, new CopyingProtector()))
+        {
+            await retained.OpenAsync();
+            await retained.WriteRowsAsync([new HistoryListRow("google-direct:bad", "{"u8.ToArray())]);
+        }
+        var label = peer.Labels.Create("Calls", "teal", applyTo: text.Id);
+        await links.SetAsync(key, true, default);
+        await Until(() => peer.Merges.GroupIds.Count == 1, "automatic merge");
+        var group = peer.Merges.GroupIds.Single();
+        Check(group == text.Id, "Google Messages owns preferences and drafts");
+        await Until(async () => (await window.ShownAsync()).SequenceEqual([text.Id]), "automatic links redraw without a refresh");
+        Check(peer.Labels.Has(group, label.Id));
+        foreach (var version in new[] { 39, 40 })
+        {
+            host.Highest = version;
+            using var older = new Peer(host, root.Sub($"old-{version}"));
+            await older.ReadyAsync();
+            Check(older.Merges.Project([text, call]).All(c => c.MergedIntoChatId is null), $"new client on v{version}");
+        }
+        host.Highest = ProtocolVersion.Current;
+        using (var upgraded = new Peer(host, root.Sub("old-40")))
+        {
+            await upgraded.ReadyAsync();
+            Check(upgraded.Merges.Project([text, call]).Single(c => c.Id == call.Id).MergedIntoChatId == text.Id,
+                "a saved v40 position cannot hide an existing automatic match after upgrading");
+        }
+        var old = await host.Store.SyncAsync(new StateSyncParams(), protocol: 40);
+        Check(old.Rows.All(row => row.Key != SharedCategories.VoiceLinks.KeyOf(Profile)) &&
+            old.Rows.All(row => row.Key != MergesKey));
+        Check(ProtocolVersion.Negotiate(41, 27, highest: 40) == 40 && SharedCategories.Match(SharedCategories.VoiceLinks.KeyOf(Profile), Profile, 40) is null);
+        var legacy = new MergedConversation("merged:other", "Other", [Person("messenger:a"), Person("messenger:b")]);
+        await host.Store.PutAsync(new StatePutParams(ProtocolClient.NewOperationId(),
+            [new SharedWrite(MergesKey, JsonSerializer.SerializeToElement(new[] { legacy }))]), protocol: 40);
+        await Until(() => peer.Merges.Find(legacy.Id) is not null, "legacy edit arrives");
+        Check(peer.Merges.DisplayId(call.Id) == text.Id, "legacy edits leave automatic matches alone");
+        await host.Store.PutAsync(new StatePutParams(ProtocolClient.NewOperationId(),
+            [new SharedWrite(MergesKey, JsonSerializer.SerializeToElement(Array.Empty<MergedConversation>()))]), protocol: 40);
+        await Until(() => peer.Merges.Find(legacy.Id) is null, "legacy unmerge");
+        // The open window keeps observing both rows. Model a second client with just the text page.
+        using var second = new Peer(host, root.Sub("partial"));
+        await second.ReadyAsync();
+        var partialList = second.Merges;
+        partialList.Observe([text]);
+        Check(partialList.UnlistedCalls(text.Id).Single().Chat == call.Id);
+        using (var targets = new ConversationTargets(() => [text], partialList))
+        {
+            var linked = targets.Entries().Single();
+            Check(linked.Unread("Google Voice") && linked.Members.Any(m => m.Id == call.Id), "terminal includes off-page calls");
+            Check(targets.Route(linked, null, _ => null) is RouteResult.To destination && destination.Source.Id == text.Id);
+        }
+        var privateMarks = new ReadHereMarks(reading: new PrivateReading(PrivateReading.All));
+        await privateMarks.EnsureLoadedAsync();
+        using (var privateInbox = new InboxState(provider, merges: partialList, readHere: privateMarks))
+        {
+            privateInbox.Include(text);
+            Check(privateInbox.UnreadChatCount == 1 && privateMarks.Through(call.Id) is null);
+            using var named = new ConversationTargets(() => privateInbox.AllShownChats, partialList, present: privateInbox.Present);
+            Check(named.Entries().Single().Unread("Google Voice"));
+            privateInbox.ApplyAcknowledgedRead(call.Id, call.LastActivity, linkedCall: true);
+            Check(!named.Entries().Single().Unread("Google Voice"), "terminal follows off-page private reads");
+            Check(privateInbox.ReadHereOnly(privateInbox.Snapshot.Rows.Single()).SequenceEqual([call.Id]), "private call receipt remains available");
+            privateInbox.Include(call);
+            Check(privateInbox.ReadHereOnly(privateInbox.Snapshot.Rows.Single(r => r.Id == text.Id)).SequenceEqual([call.Id]), "loaded private call receipt");
+            Check(privateMarks.Through(call.Id) == call.LastActivity && privateInbox.UnreadChatCount == 0, "off-page private read");
+        }
+        partialList.Forget(call.Id);
+        using (var history = new ConversationViewModel(new MergedChatReader(provider, partialList), new ConversationCache(), merges: partialList))
+        {
+            await history.OpenAsync(text);
+            Check(history.MergedReadTargets([text]).Any(m => m.ChatId == call.Id && m.Id == call.Preview!.Id), "outside loaded pages");
+        }
+        var settled = false;
+        peer.Merges.CallRecordsSettled += (_, _) => settled = true;
+        var newer = text with { Title = "Changed", IsPinned = true, IsMuted = true, IsArchived = true, SnoozedUntil = DateTimeOffset.UtcNow.AddDays(1), LastActivity = call.LastActivity!.Value.AddDays(1) };
+        using var inbox = new InboxState(provider, merges: peer.Merges);
+        inbox.Include(newer);
+        inbox.Include(call);
+        var shownCall = inbox.Snapshot.Rows.Single(c => c.Id == call.Id);
+        Check(inbox.Snapshot.ShownThroughParent(shownCall), "the call appears only inside Messages");
+        var projected = peer.Merges.Project([newer, call, other]);
+        Check(projected.Single(c => c.Id == group) is { Title: "Changed", IsPinned: true, IsMuted: true, IsArchived: true, SnoozedUntil: not null });
+        Check(peer.Merges.DisplayId(other.Id) == other.Id);
+        await links.SetAsync(otherKey, true, default);
+        await Until(() => peer.Merges.DisplayId(other.Id) == group, "second Voice account");
+        await links.SetAsync(otherKey, false, default);
+        await Until(() => peer.Merges.DisplayId(other.Id) == other.Id, "only the second Voice account separates");
+        Check(peer.Merges.DisplayId(call.Id) == group);
+        Check(!settled && projected.Single(c => c.Id == group) is { UnreadCount: 1, DefaultMemberChatId: "google-direct:1" });
+        var voicemail = GoogleVoiceModels.Map(key, new VoiceChat("mail", "Sam", [new(number, "Sam", false)], true, 3000,
+            new("event2", "mail", number, 3000, false, "voicemail", null, [], "voicemail"), false, false, false));
+        var answered = call with { Id = GoogleVoiceIds.Qualify(key, "answer"), Preview = call.Preview! with { CallKind = "incoming" } };
+        Check(peer.Merges.VoiceOwner(voicemail) == text.Id, "arrival before the list refresh");
+        var offline = new LocalPreferenceChatReader(new ListedChats(), peer.Preferences, peer.Composed.Ports.AccessTokens, snoozes: peer.Snoozes);
+        await peer.Preferences.SetAsync(Profile, text.Id, ChatSetting.Muted, true);
+        Check((await ArrivalNotice.WithOwnerAsync(voicemail, text.Id, peer.Merges, offline, default)).IsMuted, "offline owner mute");
+        await peer.Preferences.SetAsync(Profile, text.Id, ChatSetting.Muted, false);
+        Check(!(await ArrivalNotice.WithOwnerAsync(voicemail, text.Id, peer.Merges, offline, default)).IsMuted, "offline owner unmuted");
+        provider.Chats = [text, call, voicemail, answered];
+        await host.Server.Services.Chats!.GetChatAsync(voicemail.Id);
+        await host.Server.Services.Chats.GetChatAsync(answered.Id);
+        peer.Merges.Observe([voicemail, answered]);
+        await Until(() => peer.Merges.Members(group).Count == 3, "new voicemail");
+        Check(peer.Merges.DisplayId(answered.Id) == answered.Id);
+        var routes = peer.Merges.Members(group).Where(m => !MergedConversations.IsCall(m) && !m.IsReadOnly).ToArray();
+        Check(MergedRoute.Choose(peer.Merges.Find(group), routes, _ => false, [call.Preview!, voicemail.Preview!])?.Chat.Id == text.Id);
+        var linkedLabel = peer.Labels.Create("New", "blue", applyTo: group);
+        await peer.Merges.UnmergeAsync(group);
+        Check(peer.Labels.Has(text.Id, linkedLabel.Id) && peer.Labels.Has(text.Id, label.Id), "labels stay on the owner");
+        await peer.SettledAsync("unmerge automatic calls");
+        await host.RowsWhenAsync(rows => rows.Any(row => row.Key == MergesKey && row.Value?.GetArrayLength() == 0), "server remembered unmerge");
+        peer.Cut();
+        host.RestartLog();
+        var restarted = host.Server.VoiceLinks;
+        await restarted.SetAsync(key, false, default);
+        await restarted.SetAsync(key, true, default);
+        await restarted.RefreshAsync([text with { Id = "google-direct:rebuilt" }, voicemail], default);
+        var state = await host.Store.SyncAsync(new StateSyncParams());
+        var saved = state.Rows.Single(r => r.Key == SharedCategories.VoiceLinks.KeyOf(Profile)).Value!.Value.Deserialize<VoiceLinkIndex>()!;
+        Check(saved.Exceptions.Contains(NotificationIdentity.Hash(number)) && saved.Owner(voicemail, []) is null, "caller excluded after thread recreation");
+        await host.Server.ForgetAsync("voice", key);
+        Check(!(await restarted.EnabledAsync(default)).Contains(key));
+        Check((await HostMergesAsync(host)).Length == 0);
+        Console.WriteLine("PASS Voice links only exact calls, keeps texts on Google Messages and remembers Unmerge across restarts");
     }
 
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
