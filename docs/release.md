@@ -75,12 +75,12 @@ named by `-Probes` (none by default), and builds the Store packages. It stops at
 - `-KnownProbeFailure "photo send confirmation"` continues past a known flaky probe, named by text from its FAIL line.
   Any other failure stops the release.
 - The harness doesn't run again when a full run with Python already passed on the commit being released and the
-  release changed only the version number, as after a landing. The release records that pass for the bumped tree, so
-  the pre-push hook takes the release commit.
+  release changed only the version number, as after a landing. The release records that pass for the bumped tree.
+  The pull request still runs the full Windows job.
 - `-NoProbes -NoPackage` is a quick build-and-harness check, never a release.
 - `-Suites Bubble` runs only the named harness suites, for a release whose changes touch only the Windows app's look.
 
-Steps 5 to 7 (the docs, the commit and its tag) are done by hand.
+Steps 5 to 7 (the docs, the pull request and the tag) are done by hand.
 
 ## Source offer
 
@@ -89,7 +89,7 @@ build that ships points at its own source in this repository (`Core\Services\Sou
 
 - A server image's page links to the commit it was built from (the image's `MESSAGES_REVISION`), which is on `main`.
 - Settings > About's "View source" opens the release's `v<version>` tag. The release commit comes after `Release.ps1`,
-  so the tag is made by hand once it is pushed (step 7 below); until then the link finds no tag.
+  so the tag is made by hand once its pull request is merged (step 7 below); until then the link finds no tag.
 - Builds made before the move to this repository link to `wrenchware/message-link-source`, which is archived with its
   tags and releases.
 
@@ -115,7 +115,7 @@ is the build's fixed name and what a release or a rollback asks for. A build mov
 
 ### Releasing the server
 
-After the release commit is pushed, `tools\Publish-ServerRelease.ps1` waits for that commit's image build, then runs
+After the release commit is merged to `main`, `tools\Publish-ServerRelease.ps1` waits for that commit's image build, then runs
 `messages-server-promote.yml` on it and waits for the promotion. A commit that built no image releases the newest
 image built before it. `-Commit <sha>` names another commit, and `-DryRun` checks the package without moving anything.
 
@@ -263,7 +263,10 @@ VE, and the website guide offers it first.
    whose programs are running, hence step 1).
 5. Update what the code cannot say, and nothing else: `docs/PROVIDERS.md`, `docs/research/` and the in-app guide
    (`src/MessageLink.Presentation/Help/guide.md`) where the change made them wrong.
-6. Commit focused changes and push `main` without force-pushing.
-7. Tag the release commit `v<version>` and push the tag (`git tag v<version> <commit>`, `git push origin v<version>`):
-   Settings > About's "View source" opens it.
+6. Open a focused pull request to `main`. Before merging, verify that all four required jobs in `checks.yml` passed
+   against the current `main`. Never push directly to `main`. If the branch changes after packaging, including an
+   update from `main`, repeat steps 1 to 4 with the chosen version and applicable probes. Rerun the checks and
+   verify the packages match the revision to be merged before requesting approval.
+7. After separate release approval, tag the merged commit on `main` with `git tag v<version> <merged-commit>`
+   and push the tag with `git push origin v<version>`. Settings > About's "View source" opens this tag.
 8. Release the Linux server: `tools\Publish-ServerRelease.ps1` ("Releasing the server", above).
