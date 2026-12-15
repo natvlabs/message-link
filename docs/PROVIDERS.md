@@ -373,6 +373,11 @@ receiving tables with no rows the helper counts: database 1 sequence bumps. Upst
 mailbox again and passing on the conversations whose activity moved; the helper then reads each one's newest page and
 announces what it brings as arrivals (`activity catchup chat= behind_ms=` and `read rows= answered=` lines).
 
+A live Lightspeed inbox update can include just the newest text and skip an earlier photo. In one group a later
+page read returned the missing message. The helper keeps the previous message time for these single-message
+previews (`activity catchup chat= preview_ms=`) and reads the newest page even when the text matches the activity
+time. A failed or unanswered read gets one more attempt after the usual 30-second gap.
+
 ## Google Voice
 
 The helper pins libgv from `mautrix-gvoice` and runs one helper process per Voice account. Every id carries its account

@@ -200,9 +200,10 @@ func (a *adapter) handle(ctx context.Context, evt any) {
 		a.observeHistoryTable(tbl)
 		// Which messages are new is a question about the store before this table is applied.
 		arrivals := a.chats.arrivalRows(tbl)
+		previews := a.inboxPreviews(tbl, arrivals)
 		touched := a.applyTable(ctx, tbl)
 		a.activity.promote(arrivals, touched)
-		a.noteActivity(tbl)
+		a.noteActivity(tbl, previews, touched)
 		a.ordinaryTyping(tbl)
 		a.record("table", summarize(tbl))
 		logRows("socket", tbl, touched)
