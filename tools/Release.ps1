@@ -1,4 +1,4 @@
-# The release workflow in docs/release.md, steps 1-4 and 7, as one command. Docs (step 5) and the commit (step 6) stay by hand,
+# The release workflow in docs/release.md, steps 1-4, as one command. Documentation, the PR and tagging stay manual
 # because they need judgement; the run ends by printing what is left.
 #
 #   powershell -NoProfile -File tools\Release.ps1 -Bump -Probes console   # next patch version, the probes its changes touch, the packages
@@ -13,7 +13,7 @@
 # passed on this commit and only the version changed since (a release right after a landing); run the native probes
 # (tools\Run-Probes.ps1, only those named by -Probes); build the Store packages (installer\Build-StorePackage.ps1 -StoreIdentityTest:
 # the upload file and the StoreSigned copy, the only Windows form). Each step stops the run on failure and says which step
-# it was. Installing the StoreSigned copy and tagging the pushed release commit stay by hand (docs/release.md).
+# it was. Installing the StoreSigned copy and tagging the merged release commit stay by hand (docs/release.md).
 # -KnownProbeFailure names failures already known, as text from their FAIL line (e.g. 'photo send
 # confirmation' for the captioned-photo bounce). A failing run continues only when every FAIL line matches one of them;
 # any other failure stops the release, so a new failure is never waved through.
@@ -188,7 +188,9 @@ Write-Host ("=== Release {0} finished in {1:n1} min" -f $Version, ((Get-Date) - 
 $notes | ForEach-Object { Write-Host "  $_" }
 Write-Host ""
 Write-Host 'Left by hand: docs/PROVIDERS.md if something changed there, the notes AGENTS.local.md names,'
-Write-Host 'The guide if needed, then a focused commit and push of main (docs/release.md steps 5-6).'
+Write-Host 'the guide if needed, then a focused commit on a branch and a pull request to main (docs/release.md steps 5-6).'
+Write-Host 'If the branch changes after packaging, rebuild with the chosen version and repeat the applicable probes and checks.'
+Write-Host 'Verify the required checks against current main before merging. Never push main directly.'
 # Settings > About's "View source" opens this tag (SourceCode.cs), the AGPL offer for the release.
-Write-Host "After the push: git tag v$Version <the release commit>; git push origin v$Version"
+Write-Host "With separate release approval, run git tag v$Version <merged-commit> on the merged revision, then git push origin v$Version"
 Write-Host "Then release the Linux server: powershell -NoProfile -File tools\Publish-ServerRelease.ps1"
