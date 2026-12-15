@@ -1,6 +1,12 @@
 package com.natvlabs.messagelink.push
 
 import com.natvlabs.messagelink.live.PictureFiles
+import com.natvlabs.messagelink.live.KeptConversation
+import com.natvlabs.messagelink.live.LinkPictures
+import com.natvlabs.messagelink.live.OfflineInbox
+import com.natvlabs.messagelink.live.PushTarget
+import com.natvlabs.messagelink.live.Remembered
+import com.natvlabs.messagelink.live.wordOf
 import com.natvlabs.messagelink.live.serviceOf
 import com.natvlabs.messagelink.model.Service
 import com.natvlabs.messagelink.protocol.Connection
@@ -23,7 +29,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal object PushPictures {
     private const val MOST = 6
     private const val CHUNK = 1 shl 20
-    private const val LIMIT = 16L shl 20
     private const val PICTURE_MS = 20_000L
 
     /** The photos in [result] worth reading ahead, in order. */
@@ -39,8 +44,20 @@ internal object PushPictures {
             .take(MOST)
             .toList()
 
+    suspend fun recentLinks(head: Remembered, ahead: List<String>, copy: (String) -> KeptConversation?,
+        target: PushTarget? = null, version: Int = 0, prepare: suspend (MessageAttachment) -> Boolean) {
+        val inbox = OfflineInbox(head)
+        val ids = (ahead + head.chats.sortedByDescending { it.lastActivity }.map { it.id }).distinct()
+            .filter { it !in head.owed && LinkPictures.supports(it) }
+        LinkPictures.recent(ids, { id ->
+            val row = inbox.chat(id) ?: return@recent emptyList()
+            val privateReading = inbox.readsPrivately(wordOf(serviceOf(id)!!))
+            target?.linksWhileAway(id, privateReading, version) ?: LinkPictures.wanted(row, copy(id)?.messages.orEmpty(), privateReading, version = version)
+        }) { image -> LinkPictures.reading(image.id!!) { prepare(image) } }
+    }
+
     /** Reads each of [photos] the store does not hold yet; how many it kept. A photo that cannot be read is left to the conversation. */
-    suspend fun keep(connection: Connection, files: PictureFiles, photos: List<MessageAttachment>): Int {
+    suspend fun keep(connection: Connection, files: PictureFiles, photos: List<MessageAttachment>, current: () -> Boolean = { true }): Int {
         var kept = 0
         for (photo in photos) {
             val key = photo.id!! + "#inline"
@@ -50,21 +67,27 @@ internal object PushPictures {
             // Bytes that are no picture (an error page, a cut-off read) are not kept, as InboxStore.picture does not keep them.
             val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth <= 0) continue
+            if (bounds.outWidth <= 0 || !current()) continue
             files.write(key, bytes)
             kept++
         }
         return kept
     }
 
-    private suspend fun read(connection: Connection, photo: MessageAttachment): ByteArray? {
+    internal fun request(photo: MessageAttachment, offset: Long, version: Int): MediaReadParams? {
+        val protect = LinkPictures.generatedMessenger(photo)
+        if (protect && version < com.natvlabs.messagelink.protocol.MEDIA_PREFETCH) return null
+        return MediaReadParams(photo, offset, CHUNK, inline = true, prefetch = protect)
+    }
+
+    // Use one connection throughout. A retry after reconnect could reach an older server.
+    suspend fun read(connection: Connection, photo: MessageAttachment): ByteArray? {
         val bytes = java.io.ByteArrayOutputStream()
         do {
-            val chunk = connection.call(Methods.MediaRead, paramsOf(MediaReadParams(photo, bytes.size().toLong(), CHUNK, inline = true)), MediaChunk.serializer())
+            val chunk = connection.call(Methods.MediaRead, paramsOf(request(photo, bytes.size().toLong(), connection.version) ?: return null), MediaChunk.serializer())
             val data = java.util.Base64.getDecoder().decode(chunk.data)
-            if (data.isEmpty()) return null
+            if (data.isEmpty() || chunk.total !in 1..PictureFiles.MAX_PICTURE || bytes.size().toLong() + data.size > chunk.total) return null
             bytes.write(data)
-            if (chunk.total > LIMIT) return null
         } while (bytes.size() < chunk.total)
         return bytes.toByteArray()
     }

@@ -142,9 +142,10 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 		return nil, "login_required"
 	}
 	var p struct {
-		ID     string `json:"id"`
-		Offset int    `json:"offset"`
-		Avatar bool   `json:"avatar"`
+		ID       string `json:"id"`
+		Offset   int    `json:"offset"`
+		Avatar   bool   `json:"avatar"`
+		Prefetch bool   `json:"prefetch"`
 	}
 	if json.Unmarshal(r.Params, &p) != nil || p.ID == "" || p.Offset < 0 {
 		return nil, "invalid_input"
@@ -153,6 +154,9 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 	// fetch from a url Facebook supplied.
 	secure, encrypted := a.chats.secureFor(p.ID)
 	source, mime, ok := a.chats.mediaSource(p.ID)
+	if p.Prefetch && (p.Avatar || encrypted || !generatedLinkPreview(p.ID)) {
+		return nil, "invalid_input"
+	}
 	if !encrypted && (!ok || source == "") {
 		logf("media id=%s not known here known=%v addressed=%v", tagOf(p.ID), ok, source != "")
 		return nil, "media_unavailable"
@@ -193,7 +197,10 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 		body, kind, err := fetchPreviewImage(ctx, source)
 		if err != nil {
 			logf("link preview image id=%s fetched=false", tagOf(p.ID))
-			a.retryLinkPreview(p.ID)
+			// Only an on-screen read may remove the card and revisit its page.
+			if !p.Prefetch {
+				a.retryLinkPreview(p.ID)
+			}
 			return nil, "media_unavailable"
 		}
 		held = &mediaCache{id: p.ID, mime: kind, data: body}

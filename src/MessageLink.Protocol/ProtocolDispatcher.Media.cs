@@ -60,7 +60,7 @@ public sealed partial class ProtocolDispatcher
     /// ten).</summary>
     public const int MaxBatchFiles = 32;
 
-    private sealed record MediaKey(MessageAttachment Attachment, bool Inline, bool Save);
+    private sealed record MediaKey(MessageAttachment Attachment, bool Inline, bool Save, bool Prefetch);
 
     /// <summary>
     /// The most media fetches one connection runs at once. The cache bounds what it keeps, not fetches still running:
@@ -76,6 +76,8 @@ public sealed partial class ProtocolDispatcher
         await mediaFetches.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (parameters.Prefetch)
+                return await services.Media!.PrefetchLinkImageAsync(parameters.Attachment, cancellationToken).ConfigureAwait(false);
             // A scheduled message's file is the server's own, read from its schedule whichever way it is asked (drawn,
             // opened or saved), never from a service.
             if (ScheduledFiles.TryParse(parameters.Attachment.Id, out var message, out var place) && services.Scheduled is { } schedule)
@@ -94,10 +96,15 @@ public sealed partial class ProtocolDispatcher
         // A scheduled message's file is read only from a schedule, never handed to a service's media as an id it does
         // not know.
         var scheduledFile = ScheduledFiles.TryParse(parameters.Attachment.Id, out _, out _);
+        if (parameters.Prefetch)
+        {
+            if (negotiated < ProtocolVersion.MediaPrefetch) throw new NotSupportedException();
+            if (scheduledFile || parameters.Save || !parameters.Inline) throw Invalid();
+        }
         if (scheduledFile && services.Scheduled is null) throw new NotSupportedException();
         if (!scheduledFile && (parameters.Save ? services.Attachments is null : services.Media is null)) throw new NotSupportedException();
         // What one item is, however it is cut: its chunks all find the one fetch.
-        var key = OperationJournal.Fingerprint(ProtocolMethods.MediaRead, ProtocolJson.ToElement(new MediaKey(parameters.Attachment, parameters.Inline, parameters.Save)));
+        var key = OperationJournal.Fingerprint(ProtocolMethods.MediaRead, ProtocolJson.ToElement(new MediaKey(parameters.Attachment, parameters.Inline, parameters.Save, parameters.Prefetch)));
         // A backend's "media_unavailable" is the word a picture's tile and the viewer decide on (MediaAnswers), so it
         // crosses as the code word it is (Coded) and not as the generic internal error, which left a remote tile saying
         // Failed for what is only "not yet".
