@@ -109,7 +109,14 @@ internal static class StorageChecks
             }
             Check(Encoding.UTF8.GetString((await store.ReadAsync("draft:one"))!) == "replacement");
             Pass("atomic replacement and cancelled writes preserve prior state");
-            for (var i = 0; i < 66; i++) await store.WriteAsync("cache:" + i, [1, 2]);
+            for (var i = 0; i < 64; i++) await store.WriteAsync("cache:" + i, [1, 2]);
+            // Set the order before the first eviction. Several writes can share a millisecond.
+            using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()))
+            {
+                db.Open(); using var cmd = db.CreateCommand();
+                cmd.CommandText = "UPDATE private_state SET updated = CAST(substr(key, 7) AS INTEGER) WHERE key LIKE 'cache:%'"; cmd.ExecuteNonQuery();
+            }
+            for (var i = 64; i < 66; i++) await store.WriteAsync("cache:" + i, [1, 2]);
             Check(await store.ReadAsync("draft:one") is not null);
             using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()))
             {
@@ -118,11 +125,6 @@ internal static class StorageChecks
             Pass("cache eviction preserves drafts");
             // A copy kept current while closed keeps its place in that order: written in place, the oldest copy
             // is still the oldest, so the next new copy pushes it out rather than one that was opened since.
-            using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString()))
-            {
-                db.Open(); using var cmd = db.CreateCommand();
-                cmd.CommandText = "UPDATE private_state SET updated = CAST(substr(key, 7) AS INTEGER) WHERE key LIKE 'cache:%'"; cmd.ExecuteNonQuery();
-            }
             await store.WriteInPlaceAsync("cache:2", [9, 9]);
             Check((await store.ReadAsync("cache:2"))!.SequenceEqual(new byte[] { 9, 9 }));
             await store.WriteAsync("cache:66", [1, 2]);
