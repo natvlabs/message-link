@@ -44,9 +44,9 @@ public sealed partial class MainWindow
             // Taken now, on the UI thread: what the window had loaded when the person asked. Written only when the server cannot answer from its copy.
             // A scheduled message has not been sent, so it is not part of the conversation yet.
             var loaded = shown ? history.Messages.Where(row => !row.IsScheduled).Select(row => (row.Message, row.Sender, row.SourceNetwork)).ToArray() : [];
-            var merged = shown ? history.IsMerged : MergedConversations.IsMerged(chat.Id);
+            var merged = Merges.Combined(chat.Id);
             var title = string.IsNullOrWhiteSpace(chat.Title) ? "Conversation" : chat.Title.Trim();
-            IReadOnlyList<ChatSummary> members = merged ? Merges.Members(chat.Id) : [chat];
+            var members = Merges.Sources(chat);
             if (members.Count == 0) members = [chat];
 
             var clock = Stopwatch.StartNew();
@@ -108,6 +108,9 @@ public sealed partial class MainWindow
             var parts = new List<ExportPart>();
             foreach (var member in members)
             {
+                // A call's row holds its whole record, as MergedChatReader shows it. Read one at a time, a caller's calls could outlast the timeout, and one
+                // that could not be read would leave out every message.
+                if (members.Count > 1 && MergedConversations.IsCall(member) && member.Preview is { } record) { parts.Add(new(member, [record], true, false)); continue; }
                 var held = await reader.ReadHeldAsync(member.Id, timeout.Token);
                 parts.Add(new(member, [.. held.Messages], held.Complete, ConversationExportReader.MayReadOlder(member.Id)));
             }

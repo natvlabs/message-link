@@ -7,6 +7,9 @@ public sealed partial class ConversationViewModel
 {
     private string? sendChatId;
     public bool IsMerged => merges?.Combined(ActiveChatId) ?? MergedConversations.IsMerged(ActiveChatId);
+    // The conversations the open one stands for, whose sends are its own.
+    private IReadOnlyList<string> OpenSources => ActiveChatId is not { } id ? [] : !IsMerged ? [id]
+        : CurrentChat is not { } chat ? [] : merges?.SourceIds(chat) ?? chat.MemberChatIds;
     public string? SendChatId => sendChatId;
     public ChatSummary? SendChat => sendChatId is null ? null : SourceChat(sendChatId);
     public Func<bool>? CanChangeAutomaticRoute { get; set; }

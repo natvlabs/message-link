@@ -14,8 +14,7 @@ public sealed partial class MainWindow
         MessageLink.Presentation.Services.SavedMessage? selected = null;
         try
         {
-            IReadOnlyCollection<string>? sources = conversation is null ? null : conversation.MemberChatIds.Count > 0
-                ? conversation.MemberChatIds.ToArray() : [conversation.Id];
+            var sources = conversation is null ? null : Merges.SourceIds(conversation);
             selected = await SavedMessagesDialog.ShowAsync(dialogRoot ?? Root.XamlRoot, sources);
         }
         catch { ShowActionNotice("Saved messages could not be loaded. Try again."); }

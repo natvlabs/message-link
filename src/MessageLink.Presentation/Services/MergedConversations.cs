@@ -21,6 +21,8 @@ public sealed record MergedConversation(string Id, string Title, ChatSummary[] M
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string[]? VoiceCalls = null);
 public sealed record ManualSendingRoute(string ChatId, DateTimeOffset ChosenAt);
+/// <summary>The name, mute, archive and snooze that stand in for a conversation's own (<see cref="MergedConversations.SettingsOver"/>).</summary>
+public sealed record ShownSettings(string Title, bool Muted, bool Archived, DateTimeOffset? SnoozedUntil);
 
 public sealed partial class MergedConversations
 {
@@ -285,6 +287,21 @@ public sealed partial class MergedConversations
     public IReadOnlyList<ChatSummary> Members(string id) => id is not null && Current().Members.TryGetValue(id, out var members) ? members : [];
     /// <summary>The conversations a shown row stands for: a merged conversation's <see cref="Members"/>, any other row itself.</summary>
     public IReadOnlyList<ChatSummary> Sources(ChatSummary row) => Combined(row.Id) ? Members(row.Id) : [row];
+    /// <summary><see cref="Sources"/> by id: a saved merge's as its row lists them, so a row read before a change keeps the ones it was read with.</summary>
+    public IReadOnlyList<string> SourceIds(ChatSummary row) =>
+        row.MemberChatIds.Count > 0 ? row.MemberChatIds : [.. Sources(row).Select(source => source.Id)];
+    /// <summary>
+    /// The settings a conversation follows in place of its own: its saved merge's, or for a call a Voice link shows, those of the Google Messages
+    /// conversation showing it. Null for one that keeps its own, as that Google Messages conversation does.
+    /// </summary>
+    public ShownSettings? SettingsOver(string chatId, DateTimeOffset now)
+    {
+        var shownBy = DisplayId(chatId);
+        if (shownBy == chatId || Find(shownBy) is not { } group) return null;
+        if (group.VoiceCalls is null) return new(group.Title, MutedAt(group, now), group.Archived, group.SnoozedUntil);
+        var text = group.Members[0];
+        return new(text.Title, text.IsMuted && (text.MutedUntil is null || text.MutedUntil > now), text.IsArchived, text.SnoozedUntil);
+    }
     /// <summary>The conversations a row's history is read from, each with a thread copy of its own: a merge's members but a
     /// call record, whose row is its summary; any other row, itself.</summary>
     public IEnumerable<string> HistoryMembers(string id) =>

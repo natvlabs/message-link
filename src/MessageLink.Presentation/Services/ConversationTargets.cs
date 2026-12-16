@@ -16,6 +16,10 @@ public sealed record ChatTarget(string DisplayId, string Title, string Label, bo
     /// <summary>A merged person's own row as the list shows it (MergedConversations.Summary): its members' unread by the merge's rule, and Mark unread.</summary>
     public ChatSummary? MergedRow { get; init; }
 
+    /// <summary>The rows whose pin, mute, archive and snooze are this entry's: its members, or for a conversation showing linked Voice calls its own row
+    /// alone, as the calls follow it.</summary>
+    public IReadOnlyList<ChatSummary> Settings => MergedRow is { } row && row.DefaultMemberChatId == row.Id ? [row] : Members;
+
     /// <summary>
     /// Counted unread (<see cref="ShownUnread"/>, spam included: mlink counts everything), through any member or only <paramref name="network"/>'s. The
     /// members are the rows as the list shows them, so a private read on any device is read here too. A merged person counts as its row does in the window

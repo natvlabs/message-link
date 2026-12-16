@@ -303,14 +303,25 @@ public sealed partial class InboxState(IChatReader reader, PrivateState? state =
     {
         if (accountId is null && network is null) return UnreadChatCount;
         var count = 0;
-        foreach (var chat in Snapshot.Rows)
+        HashSet<string>? listed = null;
+        foreach (var row in Snapshot.Rows)
         {
-            if (chat.MemberChatIds.Count > 0) continue;
-            if (accountId is not null && chat.AccountId != accountId) continue;
-            if (network is not null && !string.Equals(chat.Network, network, StringComparison.OrdinalIgnoreCase)) continue;
-            if (ShownUnread.CountsShown(chat)) count++;
+            if (row.MemberChatIds.Count > 0) continue;
+            if (row.DefaultMemberChatId != row.Id || merges is null) { Count(row); continue; }
+            // A conversation showing linked Voice calls: its row's unread is its calls' too. The text conversation counts for itself, and a call the
+            // list has no row for, which nothing else here would count, under its own service.
+            listed ??= Snapshot.Rows.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var source in merges.Members(row.Id)) if (source.Id == row.Id || !listed.Contains(source.Id)) Count(Present(source));
+            foreach (var call in merges.UnlistedCalls(row.Id)) Count(Present(call.Summary()));
         }
         return count;
+
+        void Count(ChatSummary chat)
+        {
+            if (accountId is not null && chat.AccountId != accountId) return;
+            if (network is not null && !string.Equals(chat.Network, network, StringComparison.OrdinalIgnoreCase)) return;
+            if (ShownUnread.CountsShown(chat)) count++;
+        }
     }
 
     // ---- Mutes ----
