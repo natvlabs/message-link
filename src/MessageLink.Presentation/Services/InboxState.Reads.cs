@@ -169,9 +169,15 @@ public sealed partial class InboxState
         Publish();
     }
 
-    public void ApplyAcknowledgedRead(string chatId, DateTimeOffset? activityAtRead, long attempt = 0)
+    public void ApplyAcknowledgedRead(string chatId, DateTimeOffset? activityAtRead, long attempt = 0, bool linkedCall = false)
     {
         var index = loaded.FindIndex(c => c.Id == chatId);
+        if (index < 0 && linkedCall && activityAtRead is { } through && readHere?.Wants(chatId) == true)
+        {
+            readHere.Mark(chatId, through);
+            Publish();
+            return;
+        }
         // A newer activity event may have arrived while the bounded read marker was submitted.
         if (index < 0 || activityAtRead is null || loaded[index].LastActivity != activityAtRead) return;
         if (attempt != 0 && (!localReads.TryGetValue(chatId, out var pending) || pending.Attempt != attempt)) return;
@@ -255,6 +261,12 @@ public sealed partial class InboxState
     public IReadOnlyList<string> ReadHereOnly(ChatSummary row)
     {
         if (readHere is null) return [];
+        if (row.DefaultMemberChatId == row.Id && merges is not null)
+        {
+            var idsInRow = merges.Members(row.Id).Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+            return [.. loaded.Where(m => idsInRow.Contains(m.Id) && m.UnreadCount > 0 && readHere.Through(m.Id) >= m.LastActivity).Select(m => m.Id),
+                .. merges.UnlistedCalls(row.Id).Where(p => readHere.Through(p.Chat) >= p.At).Select(p => p.Chat)];
+        }
         IEnumerable<string> ids = row.MemberChatIds.Count > 0 ? row.MemberChatIds : [row.Id];
         return [.. ids.Where(id => readHere.Through(id) is not null && loaded.Any(chat => chat.Id == id && chat.UnreadCount > 0))];
     }

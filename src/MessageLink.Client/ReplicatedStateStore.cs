@@ -940,6 +940,16 @@ internal sealed class ReplicatedStateStore : IPrivateStateStore, ICompactableSto
                 // An event showed a commit this sync had not reached when it read its last page.
                 if (Volatile.Read(ref seen) <= (await MetaAsync(token).ConfigureAwait(false)).Rev) break;
             }
+            // An older client advanced past this server-owned row without receiving it.
+            // Fetch only that row, preserving the position and any edits awaiting upload.
+            if (!reset && profile is not null && version >= ProtocolVersion.VoiceLinks &&
+                (await MetaAsync(token).ConfigureAwait(false)).HostProtocol is not >= ProtocolVersion.VoiceLinks)
+            {
+                var key = SharedCategories.VoiceLinks.KeyOf(profile);
+                var reply = await remote.GetAsync(new StateGetParams([key]), cancellationToken: token).ConfigureAwait(false);
+                var links = await CompleteAsync(reply.Rows, profile, false, token).ConfigureAwait(false);
+                await ApplyAsync(links, null, false, profile, token, version).ConfigureAwait(false);
+            }
             // Rows whose own write was overtaken or refused, left from a connection that ended before the server's row
             // was read.
             await ResolveAsync(token).ConfigureAwait(false);

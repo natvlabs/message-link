@@ -59,6 +59,12 @@ class Replica(private val call: suspend (String, kotlinx.serialization.json.Json
 
     /** The position the rows are as of; null before any read. */
     val held: SharedPosition? get() = position
+    var sharedProtocol: Int = 0
+        private set
+
+    // A replay cannot supply rows omitted before the last saved position.
+    fun needsSnapshot(protocol: Int) = position != null &&
+        (sharedProtocol >= SharedKeys.VoiceLinks.since) != (protocol >= SharedKeys.VoiceLinks.since)
 
     /** The server's own row, under any change of this phone's: what a change is replayed over after a conflict. */
     fun hostRow(key: String): JsonElement? = synchronized(rows) { rows[key] }
@@ -68,9 +74,10 @@ class Replica(private val call: suspend (String, kotlinx.serialization.json.Json
      * before protocol 35 holds the server's refused sends under their older name ([SharedKeys.RefusedBefore]); they take the new one here, with the same
      * rev, as the server renamed its own, so the position kept still describes what is held.
      */
-    fun seed(kept: Map<String, JsonElement>, at: SharedPosition?, keptRevs: Map<String, Long> = emptyMap()) {
+    fun seed(kept: Map<String, JsonElement>, at: SharedPosition?, keptRevs: Map<String, Long> = emptyMap(), protocol: Int = 0) {
         if (position != null) return
         synchronized(rows) { rows.clear(); rows.putAll(renamed(kept)); revs.clear(); revs.putAll(renamed(keptRevs)); version++ }
+        sharedProtocol = protocol
         position = at
     }
 
@@ -116,8 +123,8 @@ class Replica(private val call: suspend (String, kotlinx.serialization.json.Json
     }
 
     /** Reads what changed since the position held (all of it with none), until the server has no more. */
-    suspend fun sync() = gate.withLock {
-        var since = position
+    suspend fun sync(protocol: Int = sharedProtocol) = gate.withLock {
+        var since = if (needsSnapshot(protocol)) null else position
         var snapshot = false
         while (true) {
             val page = read(Methods.StateSync, paramsOf(StateSyncParams(since, snapshot = snapshot)), StateSyncResult.serializer())
@@ -128,6 +135,7 @@ class Replica(private val call: suspend (String, kotlinx.serialization.json.Json
             if (!page.more) break
             snapshot = snapshot || page.reset
         }
+        sharedProtocol = protocol
     }
 
     /** One commit from the feed. False when it could not be applied (another space, or past the next commit): the caller syncs. One already held is true. */

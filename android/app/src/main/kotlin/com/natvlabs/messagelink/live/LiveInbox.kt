@@ -598,7 +598,7 @@ class LiveInbox(
 
     private fun fill(remembered: Remembered, whole: Boolean) {
         if (!summaries.recall(remembered, whole)) return
-        replica.seed(remembered.shared, remembered.position, remembered.revs)
+        replica.seed(remembered.shared, remembered.position, remembered.revs, remembered.sharedProtocol)
         profile = profile ?: remembered.profile
         messengerScope = messengerScope ?: remembered.messengerScope
         if (savedScopes.isEmpty()) savedScopes = remembered.savedScopes
@@ -611,7 +611,7 @@ class LiveInbox(
         // The replay's reads under way are owed too, should the app end before they are back.
         val list = summaries.toKeep(catchUp.readsUnderWay) ?: return
         val remembered = Remembered(list.rows, replica.serverSnapshot(), replica.held, profile, messengerScope, replica.revsSnapshot(),
-            feed = list.feed, owed = list.owed, savedScopes = savedScopes, listRevision = list.revision)
+            feed = list.feed, owed = list.owed, savedScopes = savedScopes, listRevision = list.revision, sharedProtocol = replica.sharedProtocol)
         withContext(Dispatchers.IO) { runCatching { kept.write(remembered) }.onFailure { log("live remember failed type=${it.javaClass.simpleName}") } }
     }
 
@@ -911,7 +911,8 @@ class LiveInbox(
         val looking = scope.launch { readOpenConversations() }
         // The shared rows first (one quick read): merges and labels then apply from the first page, and a copy kept after it carries them. A replay
         // brought every change to them already.
-        if (whole) { replica.sync(); drafts.letGo(visible) }
+        val protocol = (session.status.value as? Link.Connected)?.version ?: replica.sharedProtocol
+        if (whole || replica.needsSnapshot(protocol)) { replica.sync(protocol); drafts.letGo(visible) }
         // The kept list's own revision is what the feed reads on from.
         recalledList.await()
         readFeed()
@@ -1243,7 +1244,12 @@ class LiveInbox(
     private fun membersOf(id: String): List<String> = merged(id)?.ids ?: listOf(id)
 
     /** The merge the list shows as [id], over the rows the phone holds; null when [id] is no merge. */
-    private fun merged(id: String): MergedConversation? = shared().merges.firstOrNull { it.id == id }?.let { MergedConversation.of(it, summaries) }
+    private fun merged(id: String): MergedConversation? {
+        val view = shared()
+        if (isMerge(id)) return view.merges.firstOrNull { it.id == id }?.let { MergedConversation.of(it, summaries) }
+        if (view.links.caller(id) == null) return null
+        return MergedConversation.all(view, summaries).firstOrNull { it.id == id }
+    }
 
     // As MergedChatReader on the PC: a Voice call/voicemail preview is its complete single-message history, including the
     // media reference. Folding hundreds of records must not open hundreds of history requests (or download their audio).
@@ -1269,7 +1275,7 @@ class LiveInbox(
         // When it began opening, for the diary's lines on what it draws from here.
         val opened = threadCopy.opened(id)
         val members = membersOf(id)
-        val foldedCalls = if (isMerge(id)) members.filter { callPreview(it) != null }.toSet() else emptySet()
+        val foldedCalls = if (isMerge(id) || members.size > 1) members.filter { callPreview(it) != null }.toSet() else emptySet()
         foldedCalls.forEach { threadCopy.forget(it) }
         threadCopy.visit(members)
         trimHeld()
@@ -1344,7 +1350,7 @@ class LiveInbox(
 
     // The members of what the list shows as [id] whose thread waits for their page (ThreadCopy.draw): not held, and not call records a merge draws from
     // their previews.
-    private fun unheld(id: String) = membersOf(id).filter { !threadCopy.holds(it) && !(isMerge(id) && callPreview(it) != null) }
+    private fun unheld(id: String) = membersOf(id).filter { !threadCopy.holds(it) && !((isMerge(id) || id != it) && callPreview(it) != null) }
 
     fun close(id: String) = scope.launch {
         if (gate.close(id)) lookingChanged()
@@ -1382,7 +1388,7 @@ class LiveInbox(
 
     /** The next older page of what the list shows as [id] (ThreadCopy.loadOlder), from the server's whole copy. */
     fun loadOlder(id: String, onlyIf: () -> Boolean = { true }) = scope.launch {
-        threadCopy.loadOlder(id, isMerge(id), { membersOf(id) }, { callPreview(it) != null }, { summaries[it]?.preview },
+        threadCopy.loadOlder(id, isMerge(id) || merged(id) != null, { membersOf(id) }, { callPreview(it) != null }, { summaries[it]?.preview },
             read = { member, oldest ->
                 session.read(Methods.HistoryOlder, paramsOf(HistoryOlderParams(member, oldest.timestamp, oldest.sortKey, oldest.id)), HistoryOlderResult.serializer())
             },
@@ -2395,6 +2401,11 @@ class LiveInbox(
     fun unmerge(mergeId: String) = scope.launch {
         // Its draft filed first, while the merge still names a member for it: with the merge gone, words typed in it would belong to nothing.
         drafts.keep(mergeId)
+        if (!isMerge(mergeId)) {
+            val caller = shared().links.caller(mergeId) ?: return@launch
+            writeShared { writer.change(mergesKey()!!) { MergeEdits.excludeCaller(it, caller) } }
+            return@launch
+        }
         val members = MergeEdits.memberIds(mergesKey()?.let { replica[it] }, mergeId)
         writeShared {
             writer.change(mergesKey()!!) { MergeEdits.unmerge(it, mergeId) }

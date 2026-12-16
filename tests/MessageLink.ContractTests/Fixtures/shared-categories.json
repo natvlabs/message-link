@@ -133,6 +133,13 @@
       "since": 31,
       "policy": "lastWriterWins",
       "hostOwned": true
+    },
+    {
+      "category": "preferences",
+      "row": "voice-links",
+      "since": 41,
+      "policy": "compareAndSet",
+      "hostOwned": true
     }
   ],
   "rows": [
@@ -505,6 +512,19 @@
       "key": "avatar-v2:40FC783BA9F7BD258AE30C7AB7DE647ED287433F471FE2D6054E790A2461FB76",
       "value": {
         "Bytes": "iVBORw=="
+      }
+    },
+    {
+      "category": "preferences",
+      "row": "voice-links",
+      "key": "preferences:93F7B1064888FD37BDE44DFCAD3A906521F7AEC062AD37BF56C0F1DD77B9AAE2",
+      "value": {
+        "Enabled": [
+          "0123456789abcdef"
+        ],
+        "Exceptions": [],
+        "Targets": {},
+        "Unread": []
       }
     },
     {

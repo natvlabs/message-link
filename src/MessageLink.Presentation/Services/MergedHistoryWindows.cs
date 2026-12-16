@@ -13,12 +13,12 @@ namespace MessageLink.Presentation.Services;
 /// </summary>
 public sealed class MergedHistoryWindows(IHistoryWindowReader source, MergedConversations merges, Action<string>? log = null) : IHistoryWindowReader
 {
-    public bool CanReadWindow(string chatId) => !MergedConversations.IsMerged(chatId) ? source.CanReadWindow(chatId)
+    public bool CanReadWindow(string chatId) => !merges.Combined(chatId) ? source.CanReadWindow(chatId)
         : Readable(merges.Members(chatId)).Any(member => source.CanReadWindow(member.Id));
 
     public async Task<HistoryWindow> ReadWindowAsync(string chatId, DateTimeOffset at, int older, int newer, CancellationToken cancellationToken = default)
     {
-        if (!MergedConversations.IsMerged(chatId)) return await source.ReadWindowAsync(chatId, at, older, newer, cancellationToken);
+        if (!merges.Combined(chatId)) return await source.ReadWindowAsync(chatId, at, older, newer, cancellationToken);
         await merges.EnsureLoadedAsync();
         var members = merges.Members(chatId);
         var kept = Readable(members).Where(member => source.CanReadWindow(member.Id)).ToList();
@@ -39,7 +39,7 @@ public sealed class MergedHistoryWindows(IHistoryWindowReader source, MergedConv
 
     // A merge is asked member by member (ConversationViewModel), each from where its own rows in the saved copy end.
     public Task<HeldHistory?> ReadHeldAsync(string chatId, DateTimeOffset after, int limit, CancellationToken cancellationToken = default) =>
-        MergedConversations.IsMerged(chatId) ? Task.FromResult<HeldHistory?>(null) : source.ReadHeldAsync(chatId, after, limit, cancellationToken);
+        merges.Combined(chatId) ? Task.FromResult<HeldHistory?>(null) : source.ReadHeldAsync(chatId, after, limit, cancellationToken);
 
     // Every member's fresher rows together; one member's failure leaves the others'.
     private static async Task<IReadOnlyList<ChatMessage>> AllRefreshed(Task<IReadOnlyList<ChatMessage>>[] refreshing)

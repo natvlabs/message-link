@@ -15,8 +15,8 @@ data class MergedRow(val count: Int, val counted: Boolean, val lastActivity: Ins
 
     companion object {
         /** [own]: the merge's own mark as unread; [marked]: whether the row shows marked unread (ConversationPreferences.ofMerge). */
-        fun of(members: List<Member>, own: Boolean, marked: Boolean): MergedRow {
-            val through = readThrough(members.filter { it.listed }.map { it.chat to it.shown.count })
+        fun of(members: List<Member>, own: Boolean, marked: Boolean, settleCalls: Boolean = true): MergedRow {
+            val through = if (settleCalls) readThrough(members.filter { it.listed }.map { it.chat to it.shown.count }) else null
             val unread = members.filter { counts(it, through) }.sumOf { it.shown.count }
             val count = maxOf(if (own) 1 else 0, unread)
             // Messenger dates a thread with no messages by its activity and gives it no snippet, so a newer empty member does not date the row.

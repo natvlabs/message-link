@@ -77,10 +77,12 @@ internal static class SharedRig
         public Lines Lines { get; } = new();
         public ProtocolCallStats Served { get; }
         public StoreClock Clock { get; } = new();
+        public ProtocolServer Server => host.Server;
         public SharedStateStore Store => host.Store;
         public EventLog Log => host.Log;
         /// <summary>The file of the store now served.</summary>
         public string StorePath => host.StorePath;
+        public string HistoryPath => Path.Combine(host.Folder, "history.db");
         /// <summary>The snoozes over the store now served, as every server keeps them.</summary>
         public IChatSnoozes Snoozes
         {
@@ -105,10 +107,10 @@ internal static class SharedRig
         public bool Down { get => host.Down; set => host.Down = value; }
 
         /// <param name="localKey">The key the server is paired as, which its space is filed under.</param>
-        public TestServer(string localKey = LocalKey)
+        public TestServer(string localKey = LocalKey, IChatReader? provider = null)
         {
             Served = new ProtocolCallStats("protocol served", Lines.Add);
-            host = new HarnessServer(new HarnessServerOptions { LocalKey = localKey, Clock = Clock, Log = Lines.Add, Served = Served });
+            host = new HarnessServer(new HarnessServerOptions { LocalKey = localKey, Provider = provider, Clock = Clock, Log = Lines.Add, Served = Served });
             host.Committed += _ => Interlocked.Exchange(ref committed, new(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
             host.Serve = services => services with
             {

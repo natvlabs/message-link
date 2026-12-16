@@ -228,7 +228,8 @@ public sealed partial class InboxState(IChatReader reader, PrivateState? state =
         // Keep members visible if the parent has not yet been paged in, so no history becomes unreachable.
         HashSet<string>? parentIds = null;
         for (var i = 0; i < presented.Length; i++)
-            if (presented[i].MemberChatIds.Count > 0) (parentIds ??= new(StringComparer.Ordinal)).Add(presented[i].Id);
+            if (presented[i].MemberChatIds.Count > 0 || presented[i].DefaultMemberChatId == presented[i].Id)
+                (parentIds ??= new(StringComparer.Ordinal)).Add(presented[i].Id);
         var snapshot = new InboxSnapshot(presented, parentIds, BuildPinnedRank(), CountSources(), loaded.Count);
         Snapshot = snapshot;
         Published?.Invoke(this, snapshot);
@@ -567,7 +568,7 @@ public sealed partial class InboxState(IChatReader reader, PrivateState? state =
     /// </summary>
     public void Include(ChatSummary chat)
     {
-        if (MergedConversations.IsMerged(chat.Id)) { Publish(); return; }
+        if (MergedConversations.IsMerged(chat.Id) || chat.DefaultMemberChatId == chat.Id) { Publish(); return; }
         var index = loaded.FindIndex(c => c.Id == chat.Id);
         if (index >= 0) loaded[index] = chat with { IsPinned = loaded[index].IsPinned, IsMuted = loaded[index].IsMuted };
         else loaded.Add(chat);

@@ -10,7 +10,7 @@ public sealed class MergedSearchBackend(ISearchBackend source, IChatReader reade
     public string SearchScopeDescription => source is ISearchScopeInfo scope ? scope.SearchScopeDescription : "Searches each service's messages.";
     public async Task<Page<SearchHit>> SearchAsync(SearchRequest request, string? cursor = null, CancellationToken cancellationToken = default)
     {
-        if (!MergedConversations.IsMerged(request.ChatId)) return await source.SearchAsync(request, cursor, cancellationToken);
+        if (!merges.Combined(request.ChatId)) return await source.SearchAsync(request, cursor, cancellationToken);
         if (!request.CanSearch) return new([], false, null, null);
         await merges.EnsureLoadedAsync();
         cancellationToken.ThrowIfCancellationRequested();

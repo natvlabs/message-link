@@ -1,7 +1,7 @@
 # The Message Link protocol
 
 This is the wire contract between a Message Link server and its clients: the Windows app, the Android app and the
-terminal client `mlink`. It describes protocol version 40. A client in any language that follows it can talk to either
+terminal client `mlink`. It describes protocol version 41. A client in any language that follows it can talk to either
 server (`MessageLinkServer.exe` or the `messages-server` Linux image), because both run the same
 [server engine](GLOSSARY.md#terms).
 
@@ -291,7 +291,7 @@ A client moves through these states in order. The server's side of each is the s
    [Admission and joining](#admission-and-joining)). The door answers with an error status, or upgrades.
 3. **Negotiate.** The client MUST send `hello` first, with the highest version it speaks in `protocol` and the lowest it
    accepts in `minProtocol`. The server chooses the highest version both speak and answers with its own `hello` naming
-   it. The server serves 25 through 40. If there is no common version, or the server holds an account that needs a newer
+   it. The server serves 25 through 41. If there is no common version, or the server holds an account that needs a newer
    client (an added account beside a service's first needs 30), it answers a `hello` with `error`
    `protocol_unsupported` and no common version, and serves nothing more. A client MUST then stop and ask the person to
    update; it MUST NOT reconnect in a loop. A client MUST likewise refuse a server whose chosen version is below the
@@ -1151,6 +1151,7 @@ and changes only through its own methods.
 | `chatpref` | 3 | clients | One setting of one conversation. |
 | `name` | 3 | clients | A name kept for a person or a group. |
 | `snooze` | 3 | clients | One conversation's snooze. |
+| `preferences` (voice-links) | 41 | server | Google Voice account choices and unmerge exceptions. |
 | `merges` | 5 | clients, with `ifRev` | The merged conversations, one row (`groups`). |
 | `labels` | 5 | clients, with `ifRev` | The labels and their assignments, one row (`book`). |
 | `draft` | 6 | clients | One conversation's draft. |
@@ -1172,10 +1173,23 @@ message is the `ChatSummary` or `ChatMessage` the protocol describes, spelled in
 | --- | --- |
 | `preferences:<H(profile, "quick-replies")>` | An array of `{Id, Name, Text}`, at most 50. |
 | `preferences:<H(profile, "pinned-order")>` | An array of chat ids, the pinned conversations in the order the person put them. |
-| `merges:<H(profile, "groups")>` | An array of merged conversations: `Id`, `Title`, `Members` (the member conversations as `ChatSummary` snapshots), `Archived`, `Pinned`, `Muted`, `MarkedUnread`, `SnoozedUntil`, `SendingRoute` (`{ChatId, ChosenAt}`), `MutedUntil`, `PinnedRoute` (`{ChatId, PinnedAt}`) and `PinEnded` (`{Service, Reason}`). |
+| `preferences:<H(profile, "voice-links")>` | Protocol 41 only. `Enabled` lists Voice account keys. `Exceptions` lists excluded caller hashes. `Targets` maps the uppercase SHA-256 hex of each full international number (UTF-8) to the unique eligible Google Messages chat id. `Unread` holds `{Owner, Chat, Message, At, Kind}` boundaries for linked unread calls including those outside the loaded list. Above 512 KiB the row is a base64 string containing gzip-compressed UTF-8 JSON (32 MiB expanded limit). Absent means off. |
+| `merges:<H(profile, "groups")>` | An array of merged conversations: `Id`, `Title`, `Members` (the member conversations as `ChatSummary` snapshots), `Archived`, `Pinned`, `Muted`, `MarkedUnread`, `SnoozedUntil`, `SendingRoute` (`{ChatId, ChosenAt}`), `MutedUntil`, `PinnedRoute` (`{ChatId, PinnedAt}`) and `PinEnded` (`{Service, Reason}`). Protocol 41 Unmerge for an automatic link appends a temporary entry with the caller hash as `Id`, empty `Title`, `Members: []` and `VoiceCalls: []`. The server records the caller exception and removes that entry together. Automatic membership never occupies the manual merges row. |
 | `labels:<H(profile, "book")>` | `{Labels, Assignments}`: the labels as `{Id, Name, Color}` in the order they were made, and the label ids each chat id wears. |
 | `preferences:<H(profile, "read-here")>` | An object from chat id to the moment it was read here through, at most 2,000 entries. |
 | `preferences:<H(profile, "private-reading.<word>")>` | A JSON boolean, `true` for private. The words are `google-messages`, `messenger`, `instagram` and `google-voice`. |
+
+At version 41 the server identifies one individual RCS or SMS destination for each full number, across all pages.
+An enabled Voice account contributes incoming missed calls and voicemail only. The Messages id owns the thread,
+preferences, labels, name, drafts and text route. Manual merges take precedence. Disabling one account removes
+only its automatic matches. An Unmerge exception follows the caller across accounts, recreated threads and
+disable/enable cycles. With either peer below 41, automatic matches stay separate. Editing manual merges from an
+older client leaves the server index intact. On upgrading, a client fetches the index or takes a fresh
+snapshot since its saved position can already be past an index the server omitted for that version.
+
+Enabling links never reads a call. Opening the Messages conversation reads all linked missed calls and voicemail,
+including older items beyond the loaded page. Each read still goes through the client's ordinary visibility,
+connection and private reading checks. The server supplies message boundaries without voicemail text or audio.
 
 A `chatpref` key ends in a dot and the setting it holds: `Pinned`, `Muted`, `MarkedUnread` or `Archived`.
 
@@ -2019,7 +2033,7 @@ These fields are plain strings with a fixed set of words.
 | Scheduled id prefix | ScheduledAnswer `id` | `host:scheduled:` |
 | Repeat status | RepeatAnswer `status` | `done`, `refused` |
 | Shared category | SharedRow `key` | `preferences`, `chatpref`, `name`, `snooze`, `merges`, `labels`, `draft`, `draft-owner`, `saved`, `avatar-v2`, `scheduled`, `repeat`, `refused`, `outbox` (below 35) |
-| Shared row id | fixed row ids | `groups` (merges), `book` (labels), `read-here`, `private-reading.` followed by a service (preferences), `all` (an older app's scheduled), `unsettled` (an older app's refused) |
+| Shared row id | fixed row ids | `groups` (merges), `book` (labels), `voice-links`, `read-here`, `private-reading.` followed by a service (preferences), `all` (an older app's scheduled), `unsettled` (an older app's refused) |
 | Push phone state | PushPhone `state` | `on`, `failing`, `missingApp`, `notSignedUp` |
 | Push failure | PushPhone `reason` | `refused`, `unreachable`, `gone` |
 | Phone contact kind | PhoneContactRequest `kind` | `new`, `addNumber`, `photo`, `search` |
@@ -2110,6 +2124,7 @@ version they speak in `hello`, and the server picks the highest both speak.
 | 38 | Names in scheduled sends. |
 | 39 | `if: neverHeld` on a create-only `state.put` write. |
 | 40 | `media.read` accepts `prefetch` for generated Messenger link pictures. |
+| 41 | Automatic Google Voice call links and per-account settings. Older peers continue to show separate rows. |
 
 Both servers and all three clients move to a new version together: the Windows app and the server share one version
 number, and Android's `PROTOCOL` and `mlink` follow in the same change.

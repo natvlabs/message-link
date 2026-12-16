@@ -196,8 +196,8 @@ private fun MainPage(store: InboxStore, chat: Chat, dismiss: () -> Unit, leave: 
         repeats?.let { Action(Symbols.Schedule, "Repeats", "actions.hermes.repeats", it) }
         HorizontalDivider(Modifier.padding(vertical = 4.dp))
     }
-    if (chat.merged) {
-        if (chat.members.size < 8) Action(Symbols.Add, "Add a conversation…", "actions.add", toMerge)
+    if (chat.merged || chat.id.startsWith("google-direct:") && chat.sourceChatIds.any { it.startsWith("gvoice:") }) {
+        if (chat.merged && chat.members.size < 8) Action(Symbols.Add, "Add a conversation…", "actions.add", toMerge)
         if (chat.members.size >= 3) Action(Symbols.Remove, "Remove a conversation…", "actions.remove") { go(Page.Remove) }
         Action(Symbols.Merge, "Unmerge conversations…", "actions.unmerge", unmerge)
         HorizontalDivider(Modifier.padding(vertical = 4.dp))

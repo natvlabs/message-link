@@ -457,7 +457,7 @@ internal static partial class ServerPageChecks
         [
             ("/", G, In, Form, false, "/"), ("/login", B, Open, Form, false, "/"), ("/logout", P, In, Form, false, "/"), ("/pair", B, In, Form, false, "/"),
             ("/devices/details", G, In, Form, false, "/"), ("/devices/remove", B, In, Form, false, "/"), ("/devices/rename", B, In, Form, false, "/"),
-            ("/accounts/remove", B, In, Form, false, "/"), ("/mirror", P, In, Form, false, "/manage/sync"), ("/theme", P, In, Form, false, "/"),
+            ("/accounts/voice-links", P, In, Form, false, "/"), ("/accounts/remove", B, In, Form, false, "/"), ("/mirror", P, In, Form, false, "/manage/sync"), ("/theme", P, In, Form, false, "/"),
             ("/logo.png", G, Asset, Form, false, "/"), ("/page-pictures.png", G, Asset, Form, false, "/"), ("/page-font.woff2", G, Asset, Form, false, "/"),
             ("/log", G, In, Form, false, "/log"), ("/log/tail", G, In, Form, false, "/"),
             ("/joins/watch", G, In, Form, false, "/"), ("/joins/review", G, In, Form, false, "/"), ("/joins/approve", B, In, Form, false, "/"),
@@ -658,8 +658,16 @@ internal static partial class ServerPageChecks
             ],
         };
         admin.Removal = (_, _) => new AccountRemoved(true);
-        await using var site = await Site.StartAsync(Password, admin: admin);
+        using var shared = new SharedRig.TestServer();
+        var voice = new MessageLink.Server.VoiceCallLinks(shared.Store);
+        await using var site = await Site.StartAsync(Password, admin: admin, parts: parts => parts with { VoiceLinks = voice });
         var (cookie, token) = await SignedInAsync(site);
+        var switchForm = new Dictionary<string, string> { ["form"] = token, ["enable"] = "key/one" };
+        Check((await site.GetAsync("/", cookie)).Body.Contains("name=\"enable\" value=\"key/one\"", StringComparison.Ordinal), "Voice setting off at first");
+        Check((await site.PostAsync("/accounts/voice-links", switchForm, cookie)).Response.StatusCode == HttpStatusCode.SeeOther &&
+            (await voice.EnabledAsync(default)) is ["key/one"], "only the selected Voice number changes");
+        switchForm["enable"] = "unknown";
+        Check((await site.PostAsync("/accounts/voice-links", switchForm, cookie)).Response.StatusCode == HttpStatusCode.BadRequest, "unknown Voice account");
         // A line's menu is in the line, closed; a link naming the line opens it; only a name the server lists opens
         // anything.
         async Task<string> Opened(string id) => (await site.GetAsync("/?open=" + Uri.EscapeDataString(id), cookie)).Body;

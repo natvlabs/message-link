@@ -85,6 +85,7 @@ internal sealed partial class ServerPage
         new("/devices/details", Verbs.Get, (page, call) => page.DeviceDetailsAsync(call.Context, call.Request.Query["id"].ToString())),
         new("/devices/remove", Verbs.Both, (page, call) => page.RemoveDeviceAsync(call.Context, call.Field("id"), call.Form, call.Token)),
         new("/devices/rename", Verbs.Both, (page, call) => page.RenameDeviceAsync(call.Context, call.Field("id"), call.Form, call.Token)),
+        new("/accounts/voice-links", Verbs.Post, (page, call) => page.SetVoiceLinksAsync(call)),
         new("/accounts/remove", Verbs.Both, (page, call) => page.RemoveAccountAsync(call.Context, call.Field("id"), call.Form, call.Token)),
         new("/mirror", Verbs.Post, (page, call) => page.MirrorAsync(call)) { Place = "/manage/sync" },
     ];

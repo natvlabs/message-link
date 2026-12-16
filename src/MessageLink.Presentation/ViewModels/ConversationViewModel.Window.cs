@@ -172,7 +172,7 @@ public sealed partial class ConversationViewModel
     // Whether a window of this conversation holds all of its history from then, so it can join the history. A merge's
     // holds only its members that keep their history here (MergedHistoryWindows): joined, it would put their older rows in
     // the history with none of the others' from then, a gap that paging fills only until the history is full.
-    private bool WindowsEveryMember(string chatId) => !MergedConversations.IsMerged(chatId) ||
+    private bool WindowsEveryMember(string chatId) => !(merges?.Combined(chatId) ?? MergedConversations.IsMerged(chatId)) ||
         merges is not null && windows is not null && merges.Members(chatId).Where(m => !MergedConversations.IsCall(m)).All(m => windows.CanReadWindow(m.Id));
 
     // How many of the window's rows the conversation's own history also holds. Newer rows go on loading until a page of

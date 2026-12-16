@@ -176,7 +176,7 @@ internal static class ProtocolSharedStateChecks
         // 1. The categories each version brought are the catalogue's (ProtocolSharedCatalogChecks).
         // A server refuses a client below 25; one made to speak less stands in for an older server and answers down to 1.
         Check(ProtocolVersion.Negotiate(2, 1) is null && ProtocolVersion.Negotiate(1) is null && ProtocolVersion.Negotiate(24) is null && ProtocolVersion.Negotiate(25) == 25 && ProtocolVersion.Negotiate(2, 1, highest: 1) == 1
-            && ProtocolVersion.Negotiate(2, 2, highest: 1) is null && ProtocolVersion.Negotiate(3, 1, highest: 2) == 2 && ProtocolVersion.Negotiate(41) is null && ProtocolVersion.Negotiate(40) == 40 && ProtocolVersion.Negotiate(39) == 39 && ProtocolVersion.Negotiate(38) == 38 && ProtocolVersion.Negotiate(37) == 37 && ProtocolVersion.Negotiate(36) == 36 && ProtocolVersion.Negotiate(35) == 35 && ProtocolVersion.Negotiate(34) == 34 && ProtocolVersion.Negotiate(33) == 33 && ProtocolVersion.Negotiate(32) == 32 && ProtocolVersion.Negotiate(31) == 31 && ProtocolVersion.Negotiate(30) == 30 && ProtocolVersion.Negotiate(29) == 29 && ProtocolVersion.Negotiate(28) == 28 && ProtocolVersion.Negotiate(27) == 27 && ProtocolVersion.Negotiate(26) == 26 && ProtocolVersion.Negotiate(25) == 25);
+            && ProtocolVersion.Negotiate(2, 2, highest: 1) is null && ProtocolVersion.Negotiate(3, 1, highest: 2) == 2 && ProtocolVersion.Negotiate(42) is null && ProtocolVersion.Negotiate(41) == 41 && ProtocolVersion.Negotiate(40) == 40 && ProtocolVersion.Negotiate(39) == 39 && ProtocolVersion.Negotiate(38) == 38 && ProtocolVersion.Negotiate(37) == 37 && ProtocolVersion.Negotiate(36) == 36 && ProtocolVersion.Negotiate(35) == 35 && ProtocolVersion.Negotiate(34) == 34 && ProtocolVersion.Negotiate(33) == 33 && ProtocolVersion.Negotiate(32) == 32 && ProtocolVersion.Negotiate(31) == 31 && ProtocolVersion.Negotiate(30) == 30 && ProtocolVersion.Negotiate(29) == 29 && ProtocolVersion.Negotiate(28) == 28 && ProtocolVersion.Negotiate(27) == 27 && ProtocolVersion.Negotiate(26) == 26 && ProtocolVersion.Negotiate(25) == 25);
         Check(EventKinds.Shared == "shared");
         // The shapes on the wire: camelCase, enums as words, a delete without a value, and a deleted row that says so.
         Check(Json(new SharedRow("k", 3, Value("{\"a\":1}"), false, 7)) == "{\"key\":\"k\",\"rev\":3,\"value\":{\"a\":1},\"size\":7}");
@@ -201,7 +201,7 @@ internal static class ProtocolSharedStateChecks
         // sends, the newest; versions 10 and 11 brought none; a category added later must come with a new version and
         // this check with it), and a peer of an older version shares none of them.
         Check(SharedCategories.All.All(category => category.Since is >= ProtocolVersion.SharedState and <= ProtocolVersion.Current)
-            && SharedCategories.All.Max(category => category.Since) == ProtocolVersion.Hermes, "a category was added without a protocol version");
+            && SharedCategories.All.Max(category => category.Since) == ProtocolVersion.VoiceLinks, "a category was added without a protocol version");
         Check(SharedCategories.Match(QuickKey, Profile, protocol: 1) is null && SharedCategories.Match(QuickKey, Profile, protocol: 2) is not null);
         Check(SharedCategories.QuickReplies.KeyOf(Profile) == QuickKey, "the allowlist computes another key than PrivateState");
         Check(SharedCategories.Match(QuickKey, Profile) is not null);

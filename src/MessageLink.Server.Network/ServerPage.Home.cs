@@ -313,7 +313,7 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')shut(null)})
         Attention(body, attention);
         Checklist(body, progress, token);
 
-        AccountsSection(body, accounts, signIns, open, request.HttpContext, token);
+        AccountsSection(body, accounts, signIns, open, request.HttpContext, token, await VoiceSettingsAsync(accounts, cancellationToken).ConfigureAwait(false));
         DevicesSection(body, open, token);
         await ServerSectionAsync(body, attention, cancellationToken).ConfigureAwait(false);
         AboutSection(body, request, status, open, token);
@@ -364,7 +364,44 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')shut(null)})
         body.Append("<section class=\"sec\" id=\"attention\"><div class=\"sh\"><h2 class=\"warn\">Needs attention</h2></div><div class=\"box alert\">").Append(rows).Append("</div></section>");
     }
 
-    private void AccountsSection(StringBuilder body, IReadOnlyList<ServerAccount>? accounts, SignInOffers signIns, string open, HttpContext context, string token)
+    private async Task<string[]?> VoiceSettingsAsync(IReadOnlyList<ServerAccount>? accounts, CancellationToken token)
+    {
+        if (parts.VoiceLinks is not { } links || accounts?.Any(a => a.Provider == ServerAccountProviders.GoogleVoice) != true) return null;
+        try { return await links.EnabledAsync(token).ConfigureAwait(false); }
+        catch (Exception failure) when (failure is not OperationCanceledException) { return null; }
+    }
+
+    private static string VoiceSwitch(ServerAccount account, string[]? enabled, string token, bool setup)
+    {
+        if (enabled is null || account.Provider != ServerAccountProviders.GoogleVoice || account.Key is not { Length: > 0 } key) return "";
+        var on = enabled.Contains(key);
+        const string title = "Combine calls and voicemail with Google Messages";
+        const string detail = "Show missed calls and voicemail in your Google Messages conversation with the same phone number.";
+        return Row(title, setup ? Who(account) + " · " + detail : detail, null,
+            Switch("/accounts/voice-links" + (setup ? "?setup=1" : ""), token, on, on ? "disable" : "enable", key, title + ", " + Who(account)), kind: "sub");
+    }
+
+    private async Task SetVoiceLinksAsync(Call call)
+    {
+        var on = call.Field("enable").Length > 0;
+        var key = call.Field(on ? "enable" : "disable");
+        var token = call.Context.RequestAborted;
+        if (parts.VoiceLinks is not { } links || admin is null || key.Length == 0 ||
+            !(await admin.AccountsAsync(token).ConfigureAwait(false)).Any(a => a.Provider == ServerAccountProviders.GoogleVoice && a.Key == key))
+        {
+            call.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+        try { await links.SetAsync(key, on, token).ConfigureAwait(false); }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            await PlainAsync(call.Context, StatusCodes.Status500InternalServerError, "Couldn't save this Google Voice setting. Try again.").ConfigureAwait(false);
+            return;
+        }
+        Redirect(call.Response, call.Request.Query["setup"] == "1" ? "/welcome?step=accounts" : "/#row-google-voice");
+    }
+
+    private void AccountsSection(StringBuilder body, IReadOnlyList<ServerAccount>? accounts, SignInOffers signIns, string open, HttpContext context, string token, string[]? enabled)
     {
         body.Append("<section class=\"sec\" id=\"accounts\"><div class=\"sh\"><h2>Accounts</h2></div><div class=\"box\">");
         if (DesktopAccountSignIn is not null || signInServices?.AccountSignIn is not null)
@@ -408,6 +445,7 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')shut(null)})
                     if (line.Removable) items.Add(Item("/accounts/remove?id=" + Html(Uri.EscapeDataString(id)), "Remove…", "Remove " + AccountLabel(account), danger: true));
                     else if (line.UnpairNote) items.Add(MenuNote(UnpairGoogle));
                     body.Append(Row(name, Who(account), Word(account), Act(Menu("Manage " + AccountLabel(account), open == id, items)), Icon(provider), Warns(account), "row-" + id));
+                    body.Append(VoiceSwitch(account, enabled, token, setup: false));
                 }
                 // Hermes after Instagram, before any service a newer server lists.
                 if (provider == ServerAccountProviders.Instagram) HermesLine(body);

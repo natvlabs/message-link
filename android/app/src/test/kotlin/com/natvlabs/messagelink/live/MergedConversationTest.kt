@@ -84,6 +84,46 @@ class MergedConversationTest {
         assertTrue(MergedConversation.holding(voiceTexts.id, view, chats)!!.holds(voiceTexts.id))
     }
 
+    @Test
+    fun automaticCallsKeepOnlyGoogleMessagesForTextsAndRememberUnmerge() {
+        val profile = SharedKeys.profileOf("merged-conversation")!!
+        val text = chat("google-direct:1").copy(isMuted = true, isPinned = true, isArchived = true)
+        val number = "+12025550110"
+        val account = "gvoice:1234567890abcdef"
+        val call = chat("$account:mail").copy(accountId = account, network = "Google Voice", type = "single",
+            participants = listOf(com.natvlabs.messagelink.protocol.ChatParticipant("$account:person:$number", phone = number)),
+            isCallHistory = true, preview = ChatMessage(id = "mail", callKind = "voicemail"), unreadCount = 1, lastActivity = at.minusSeconds(60))
+        val voiceText = call.copy(id = "$account:t.other", isCallHistory = false, preview = null)
+        val key = SharedKeys.VoiceLinks.keyOf(profile)
+        val caller = com.natvlabs.messagelink.protocol.Hex.upper(java.security.MessageDigest.getInstance("SHA-256").digest(number.toByteArray()))
+        val row = Json.parseToJsonElement("""{"Enabled":["1234567890abcdef"],"Targets":{"$caller":"${text.id}"},
+            "Unread":[{"Owner":"${text.id}","Chat":"$account:older","Message":"old","At":"2026-01-01T00:00:00Z","Kind":"missed"}]}""")
+        val view = SharedView(mapOf(key to row, PreferenceRows.key(profile, text.id, "Muted") to PreferenceRows.on(),
+            PreferenceRows.key(profile, text.id, "Pinned") to PreferenceRows.on()), profile)
+        val preview = requireNotNull(call.preview)
+        for (invalid in listOf(preview.copy(isDeleted = true), preview.copy(isHidden = true), preview.copy(id = ""))) {
+            val rows = mapOf(text.id to text, call.id to call.copy(preview = invalid))
+            assertTrue(view.links.copy(unread = emptyList()).groups(rows, emptyList()).isEmpty())
+        }
+        val chats = listOf(text, call, voiceText).associateBy { it.id }
+        val merge = MergedConversation.all(view, chats).single()
+        assertEquals(text.id, merge.id)
+        assertEquals(listOf(text.id, call.id), merge.ids)
+        assertEquals(listOf(text.id), merge.members.filterNot(MergeEdits::isCall).map { it.id })
+        assertTrue(merge.preferences(view, at).muted)
+        assertTrue(merge.preferences(view, at).pinned)
+        assertTrue(merge.preferences(view, at).archived)
+        val inbox = OfflineInbox(Remembered(listOf(text, call), mapOf(key to row), profile = profile))
+        assertTrue(com.natvlabs.messagelink.car.CarConversations.pick(inbox).isEmpty())
+        assertEquals(listOf(text.id, call.id, "$account:older"), merge.reads(MergedConversation.Reader.Opening) { null }.map { it.chat.id })
+        val packed = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(packed).use { it.write(row.toString().toByteArray()) }
+        val encoded = kotlinx.serialization.json.JsonPrimitive(java.util.Base64.getEncoder().encodeToString(packed.toByteArray()))
+        assertEquals(view.links, VoiceLinkIndex.decode(encoded))
+        val changed = MergeEdits.excludeCaller(null, caller)
+        assertTrue(MergedConversation.all(SharedView(mapOf(key to row, SharedKeys.Merges.keyOf(profile) to changed), profile), chats).isEmpty())
+    }
+
     private fun chat(id: String) = ChatSummary(id = id, title = id, network = "Google Messages", lastActivity = at,
         preview = ChatMessage(id = "$id-last", chatId = id, text = "Synthetic words", timestamp = at))
 

@@ -125,7 +125,7 @@ internal sealed class SampleHost : IAsyncDisposable
             {
                 BindAddress = options.BindAddress, Port = options.Port,
                 // The page makes the server one a request to join can be approved on with nobody paired yet; its password is only the sample's.
-                PagePassword = PagePassword,
+                PagePassword = PagePassword, VoiceLinks = server.VoiceLinks,
                 Push = new PushSetup(SamplePushes.Offer, new SamplePushes(options.DataFolder, say)),
                 ShowCode = say,
                 Tailnet = options.Page ? SamplePage.Tailnet(options.Port) : null,

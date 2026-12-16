@@ -15,6 +15,7 @@ internal sealed record NetworkServerOptions(string DataFolder, IStateProtector P
     /// <summary>Every interface, by default: the home network reaches the host by its address. A test binds
     /// <c>127.0.0.1</c>.</summary>
     public string BindAddress { get; init; } = "0.0.0.0";
+    internal VoiceCallLinks? VoiceLinks { get; init; }
 
     /// <summary>The one TCP port, HTTPS only; 0 takes any free port (the harness), which
     /// <see cref="NetworkServer.Port"/> then names.</summary>

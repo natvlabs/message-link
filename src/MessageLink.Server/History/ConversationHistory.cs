@@ -213,6 +213,8 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
     /// whoever asked.</summary>
     public IChatReader Lookups => chats;
 
+    internal void LinkCalls(VoiceCallLinks links) => rows.LinkCalls(links);
+
     /// <summary>The clock the refusal ledger counts days by (for the checks).</summary>
     internal TimeProvider Clock { get => timings.Clock; init => timings.Clock = value; }
 

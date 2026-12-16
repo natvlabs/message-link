@@ -230,7 +230,8 @@ internal sealed class SharedListChanges : IDisposable
         // Another device's merges or labels: already held where the list reads them, so one redraw builds the merged
         // rows and the pills again.
         var regrouped = burst.Keys.Contains(SharedCategories.Merges.KeyOf(profile), StringComparer.Ordinal);
-        var regroup = regrouped || burst.Keys.Contains(SharedCategories.Labels.KeyOf(profile), StringComparer.Ordinal);
+        var regroup = regrouped || burst.Keys.Contains(SharedCategories.Labels.KeyOf(profile), StringComparer.Ordinal)
+            || burst.Keys.Contains(SharedCategories.VoiceLinks.KeyOf(profile), StringComparer.Ordinal);
         // Another device's private reads: ReadHereMarks holds them (the replica hands them over first, as it does the
         // merges and labels), and the redraw applies them to every row (InboxState.Present), clearing the bold
         // of a conversation read on another device. Nothing to read again.
@@ -344,7 +345,7 @@ internal sealed class SharedListChanges : IDisposable
         var rows = new List<ReappliedChat>();
         foreach (var id in merges.GroupIds)
         {
-            if (merges.Members(id).Count == 0) continue;
+            if (!MergedConversations.IsMerged(id) || merges.Members(id).Count == 0) continue;
             ChatSummary chat;
             // Unmerged since the ids were taken (Summary's "no longer exists"): nothing of it is open to follow.
             try { chat = merges.Summary(id); }

@@ -171,7 +171,7 @@ internal static class StateImportChecks
         Check(ProtocolDispatcher.Mismatches().Count == 0, string.Join("; ", ProtocolDispatcher.Mismatches()));
         Check(ProtocolMethods.StateImport == "state.import" && ProtocolVersion.StateImport == 11 && ProtocolVersion.Current >= 11);
         // Version 11 brought a method and no category: nothing a version 10 peer shared changed.
-        Check(SharedCategories.All.Max(category => category.Since) == ProtocolVersion.Hermes);
+        Check(SharedCategories.All.Max(category => category.Since) == ProtocolVersion.VoiceLinks);
         Console.WriteLine("PASS state.import is in the catalogue and the dispatcher's routes as a journaled mutation, protocol version 11 brought it and no category");
     }
 

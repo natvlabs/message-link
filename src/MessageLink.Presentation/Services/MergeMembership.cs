@@ -115,7 +115,9 @@ public sealed class MergeMembership(MergedConversations merges, LabelStore label
         var target = shown ? MergedConversations.UnmergeTarget(open.SendChatId, merges.Members(id),
             inbox.AllLoadedChats.Select(c => c.Id).ToHashSet(StringComparer.Ordinal)) : null;
         if (shown) open.Deselect();
+        var automatic = merges.Find(id)?.VoiceCalls is not null;
         await merges.UnmergeAsync(id);
+        if (automatic) return new(Open: shown ? id : null, Left: members, MembersBefore: originals.Length, WasOpen: shown);
         Include(originals);
         Settle(id, MembershipMove.Ended, members, "unmerge");
         return new(Open: target, Left: members, MembersBefore: originals.Length, WasOpen: shown);

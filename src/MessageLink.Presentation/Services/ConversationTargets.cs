@@ -167,8 +167,10 @@ public sealed class ConversationTargets : IDisposable
             // Spam is kept out of every view but Spam; a merged-away row is its merged person; the new-chat draft is
             // not a conversation yet.
             if (row.IsSpam || row.MergedIntoChatId is not null || row.Id.StartsWith("draft:", StringComparison.Ordinal)) continue;
-            IReadOnlyList<ChatSummary> members = !MergedConversations.IsMerged(row.Id) ? [row]
+            IReadOnlyList<ChatSummary> members = !merges.Combined(row.Id) ? [row]
                 : listed is null ? merges.Members(row.Id) : [.. merges.Members(row.Id).Select(m => listed.Contains(m.Id) ? m : present!(m))];
+            if (row.DefaultMemberChatId == row.Id)
+                members = [.. members, .. merges.UnlistedCalls(row.Id).Select(p => present?.Invoke(p.Summary()) ?? p.Summary())];
             if (members.Count == 0) continue;
             var title = !string.IsNullOrWhiteSpace(row.Title) ? row.Title.Trim()
                 : members.SelectMany(m => m.Participants).FirstOrDefault(p => p.IsSelf != true && !string.IsNullOrWhiteSpace(p.DisplayName))?.DisplayName.Trim();
@@ -181,7 +183,7 @@ public sealed class ConversationTargets : IDisposable
         for (var i = 0; i < drafts.Count; i++)
         {
             var (row, members, title) = drafts[i];
-            var merged = MergedConversations.IsMerged(row.Id);
+            var merged = merges.Combined(row.Id);
             var label = !shared.Contains(title) ? title
                 : title + Separator + (merged ? LinkedLabel : merges.ServiceRouteLabel(row));
             var target = Target(row, members, title, label);
@@ -198,11 +200,11 @@ public sealed class ConversationTargets : IDisposable
 
     private ChatTarget Target(ChatSummary row, IReadOnlyList<ChatSummary> members, string title, string label) =>
         new(row.Id, title, label, row.Type == "group", members, [.. members.Select(m => m.Network).Distinct(StringComparer.Ordinal)],
-            row.LastActivity, CanWrite(row, members)) { MergedRow = MergedConversations.IsMerged(row.Id) ? row : null };
+            row.LastActivity, CanWrite(row, members)) { MergedRow = merges.Combined(row.Id) ? row : null };
 
     private bool CanWrite(ChatSummary row, IReadOnlyList<ChatSummary> members)
     {
-        if (MergedConversations.IsMerged(row.Id)) return members.Any(Writable);
+        if (merges.Combined(row.Id)) return members.Any(Writable);
         if (row.IsReadOnly) return false;
         return !MergedConversations.IsCall(row) || voiceTextRoute?.Invoke(row) is not null;
     }

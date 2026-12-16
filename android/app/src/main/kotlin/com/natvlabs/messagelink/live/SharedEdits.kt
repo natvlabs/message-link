@@ -132,6 +132,7 @@ object MergeEdits {
     fun add(row: JsonElement?, mergeId: String, added: List<JsonObject>, now: Instant, shown: List<ChatMessage>, addedShown: List<ChatMessage>): JsonElement =
         edit(row, mergeId) { group, groups ->
         val have = members(group)
+        if (group["VoiceCalls"] is JsonArray) throw EditRefused("Unmerge calls and voicemail before adding a conversation.")
         val ids = added.mapNotNull(::memberId)
         // Made again over a row that holds them already: done (AddMembersAsync).
         if (ids.isNotEmpty() && ids.all { id -> have.any { memberId(it) == id } }) return@edit group
@@ -160,11 +161,24 @@ object MergeEdits {
         next
     }
 
+    fun excludeCaller(row: JsonElement?, caller: String): JsonElement {
+        val prior = groups(row)
+        if (prior.any { idOf(it) == caller }) return JsonArray(prior)
+        return JsonArray(prior + JsonObject(mapOf("Id" to JsonPrimitive(caller), "Title" to JsonPrimitive(""),
+            "Members" to JsonArray(emptyList()), "VoiceCalls" to JsonArray(emptyList()))))
+    }
+
     /** Merge [mergeId] is undone: its conversations are listed on their own again. */
     fun unmerge(row: JsonElement?, mergeId: String): JsonElement {
         val groups = groups(row)
         if (groups.none { idOf(it) == mergeId }) throw EditRefused(SharedWriter.CHANGED_ELSEWHERE)
-        return JsonArray(groups.filter { idOf(it) != mergeId })
+        return JsonArray(groups.mapNotNull {
+            when {
+                idOf(it) != mergeId -> it
+                it["VoiceCalls"] is JsonArray -> JsonObject(it + ("VoiceCalls" to JsonArray(emptyList())))
+                else -> null
+            }
+        })
     }
 
     /** The merge's own settings ("Archived", "Pinned", "Muted", "MutedUntil", "MarkedUnread", "SnoozedUntil"). */

@@ -35,7 +35,7 @@ public sealed partial class MergedConversations
     /// </summary>
     public IReadOnlyList<MergeSuggestion> AlsoOn(string id, IEnumerable<ChatSummary> loaded, DateTimeOffset now)
     {
-        if (Find(id) is not { } group || group.Members.Length >= MaxMembers) return [];
+        if (Find(id) is not { VoiceCalls: null } group || group.Members.Length >= MaxMembers) return [];
         var members = Members(group);
         var routes = members.Select(m => (m.Network, m.AccountId)).ToHashSet();
         var recent = CandidatesFor(members, loaded).Where(c => !routes.Contains((c.Network, c.AccountId)) &&

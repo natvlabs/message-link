@@ -7,7 +7,7 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
     IMessageSender sender, IReadStateWriter reads, INotificationPresenter presenter, IChatSnoozes snoozes, MergedConversations? merges = null,
     ILocalChatPreferences? localPreferences = null, INotificationAccountScope? accountScopes = null,
     // Hands a snooze made here to Windows when Message Link is closed (NotificationSnoozeService.HandOffAsync). Appended.
-    NotificationSnoozeService? snoozeReminders = null)
+    NotificationSnoozeService? snoozeReminders = null, IChatReader? chats = null)
 {
     /// <summary>
     /// Puts the words of a reply certainly not sent in their conversation's draft, answering whether they are there: otherwise typing them again is the only way back. Set
@@ -68,9 +68,8 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
         if (action == "mute")
         {
             if (record.IsTest) { await presenter.ShowResultAsync(record, "Test mute received. No conversation was changed."); return; }
-            if (merges is not null) await merges.EnsureLoadedAsync();
+            var target = await ActionTargetAsync(record.ChatId);
             if (!await AccountCurrentAsync(record)) return;
-            var target = merges?.DisplayId(record.ChatId) ?? record.ChatId;
             // Until turned off, as for one conversation, replacing a timed mute still running.
             if (MergedConversations.IsMerged(target)) await merges!.SetMutedAsync(target, true, null);
             else if (localPreferences is not null) await localPreferences.SetAsync(record.Profile, target, ChatSetting.Muted, true);
@@ -83,14 +82,18 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
         {
             // Nothing is sent, read or changed on the account: the conversation is held quiet here, and one
             // reminder is raised when the hour is up.
-            await presenter.RemoveAsync(record.Id);
-            if (record.IsTest) { await presenter.ShowResultAsync(record, "Test snooze received. No conversation was changed."); return; }
+            if (record.IsTest)
+            {
+                await presenter.RemoveAsync(record.Id);
+                await presenter.ShowResultAsync(record, "Test snooze received. No conversation was changed.");
+                return;
+            }
             var until = DateTimeOffset.UtcNow + SnoozeDuration;
-            if (merges is not null) await merges.EnsureLoadedAsync();
+            var target = await ActionTargetAsync(record.ChatId);
             if (!await AccountCurrentAsync(record)) return;
-            var target = merges?.DisplayId(record.ChatId) ?? record.ChatId;
             await snoozes.SetAsync(record.Profile, target, until);
             if (MergedConversations.IsMerged(target)) await merges!.SetAsync(target, g => g with { SnoozedUntil = until });
+            await presenter.RemoveAsync(record.Id);
             Snoozed?.Invoke(this, new(record.Profile, target, until));
             // With Message Link closed nothing else would hand its reminder to Windows before this process ends. The snooze is
             // made whatever happens here; a reminder Windows could not take comes when Message Link next runs.
@@ -169,6 +172,17 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
         { await presenter.RemoveAsync(record.Id); return; }
         await presenter.ShowResultAsync(record, result);
     }
+    private async Task<string> ActionTargetAsync(string id)
+    {
+        if (merges is null) return id;
+        await merges.EnsureLoadedAsync();
+        var display = merges.DisplayId(id);
+        if (display != id || chats is null || !merges.MayLinkCall(id)) return display;
+        // A notification can start the app before the inbox has loaded either row.
+        var call = merges.Source(id) ?? await chats.GetChatAsync(id);
+        return merges.VoiceOwner(call) ?? id;
+    }
+
     private async Task<bool> KeptAsDraftAsync(NotificationRecord record, string? words)
     {
         if (KeepNotSentWords is not { } keep || string.IsNullOrWhiteSpace(words)) return false;

@@ -6,7 +6,7 @@ namespace MessageLink.Presentation.ViewModels;
 public sealed partial class ConversationViewModel
 {
     private string? sendChatId;
-    public bool IsMerged => MergedConversations.IsMerged(ActiveChatId);
+    public bool IsMerged => merges?.Combined(ActiveChatId) ?? MergedConversations.IsMerged(ActiveChatId);
     public string? SendChatId => sendChatId;
     public ChatSummary? SendChat => sendChatId is null ? null : SourceChat(sendChatId);
     public Func<bool>? CanChangeAutomaticRoute { get; set; }
@@ -23,7 +23,7 @@ public sealed partial class ConversationViewModel
         (CurrentChat?.MemberChatIds.Contains(id) == true || merges?.DisplayId(id) == ActiveChatId));
     public ChatSummary SourceChat(string id) => merges?.Source(id) ?? CurrentChat!;
     public IReadOnlyList<ConversationAccount> Accounts => CurrentChat is not { } chat ? [] :
-        ConversationAccounts.Collect(MergedConversations.IsMerged(chat.Id) && merges is not null ? merges.Members(chat.Id) : [chat],
+        ConversationAccounts.Collect(merges?.Combined(chat.Id) == true ? merges.Members(chat.Id) : [chat],
             merges is null ? null : merges.ServiceRouteLabel);
     public IReadOnlyList<ChatMessage> DisplayedReadTargets() => Messages.Select(m => m.Message)
         .Where(m => !m.Id.StartsWith("local:", StringComparison.Ordinal) && !m.IsHidden && current?.UnavailableSources?.Contains(m.ChatId) != true)
@@ -44,7 +44,7 @@ public sealed partial class ConversationViewModel
         // stream is one of them without being a list row (a missed call on neither the page nor the list would otherwise
         // go unread). The list's copy where it has one, being the newer.
         var listed = new Dictionary<string, ChatSummary>(StringComparer.Ordinal);
-        foreach (var row in loaded) listed.TryAdd(row.Id, row);
+        foreach (var row in loaded) if (row.DefaultMemberChatId != row.Id) listed.TryAdd(row.Id, row);
         IEnumerable<ChatSummary> members = merges?.Members(id) ?? [];
         if (CurrentChat is { } chat) members = members.Concat(chat.MemberChatIds.Select(m => listed.GetValueOrDefault(m)).OfType<ChatSummary>());
         int unread = 0, onPage = 0, unavailable = 0, nothing = 0, fromList = 0;
@@ -59,6 +59,10 @@ public sealed partial class ConversationViewModel
             if (ExplicitRead.Through(member, null) is not { } newest) { nothing++; continue; }
             unseen.Add(newest with { ChatId = member.Id });
         }
+        if (merges is not null)
+            foreach (var point in merges.UnlistedCalls(id))
+                if (covered.Add(point.Chat) && current?.UnavailableSources?.Contains(point.Chat) != true)
+                    unseen.Add(point.Boundary());
         MergedReadNote = $"members_unread={unread} listed={fromList} on_page={onPage} unavailable={unavailable} no_message={nothing} saved_only={merges?.SavedOnly(id) ?? 0}";
         return [.. shown, .. unseen];
     }

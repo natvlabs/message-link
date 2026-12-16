@@ -110,6 +110,28 @@ class ReadClearsTest {
     }
 
     @Test
+    fun aLinkedVoicemailReadClearsTheTextThreadsMarkAndReminder() = runBlocking {
+        val account = "gvoice:1234567890abcdef"
+        val number = "+12025550110"
+        val call = chat("$account:mail", "Google Voice", "caller").copy(accountId = account, isCallHistory = true,
+            participants = listOf(ChatParticipant("$account:person:$number", phone = number)),
+            preview = com.natvlabs.messagelink.protocol.ChatMessage(id = "mail", callKind = "voicemail"))
+        val caller = com.natvlabs.messagelink.protocol.Hex.upper(java.security.MessageDigest.getInstance("SHA-256").digest(number.toByteArray()))
+        val index = VoiceLinkIndex(listOf("1234567890abcdef"), mapOf(caller to dad.id))
+        val store = Store(mapOf(
+            SharedKeys.VoiceLinks.keyOf(me) to RowJson.encodeToJsonElement(VoiceLinkIndex.serializer(), index),
+            marked(dad.id) to PreferenceRows.on(),
+            snoozed(dad.id) to PreferenceRows.snooze(me, dad.id, now.plusSeconds(3600)),
+        ))
+        val listed = chats + (call.id to call)
+        assertEquals(ReadClears.Outcome(0), ReadClears.clear(store.call, me, listed, call.id, now, 40))
+        assertEquals(ReadClears.Outcome(2), ReadClears.clear(store.call, me, listed, call.id, now, 41))
+        assertTrue(isOff(store, marked(dad.id)))
+        assertNull(store.value(snoozed(dad.id)))
+        assertEquals(0, store.conditional)
+    }
+
+    @Test
     fun nothingMarkedWritesNothing() = runBlocking {
         val store = Store(mapOf(marked(dad.id) to PreferenceRows.off(), mergesKey to mergedRow(emptyMap())))
         assertEquals(ReadClears.Outcome(0), ReadClears.clear(store.call, me, chats, dad.id, now))

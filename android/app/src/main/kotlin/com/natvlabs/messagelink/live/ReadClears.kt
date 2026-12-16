@@ -50,7 +50,7 @@ object ReadClears {
             return Plan(off, unsnooze, emptyMap())
         }
         // The merge's own reminder row goes whenever the merge names one, run out or not, as the merge's field is cleared with it.
-        if (merge.snoozedUntil != null || view.snooze(id) != null) unsnooze += SharedKeys.Snooze.keyOf(profile, id)
+        if (merge.voiceCalls == null && (merge.snoozedUntil != null || view.snooze(id) != null)) unsnooze += SharedKeys.Snooze.keyOf(profile, id)
         members.forEach(::own)
         return Plan(off, unsnooze, mergeFields(merge))
     }
@@ -75,15 +75,20 @@ object ReadClears {
      * as the inbox's writer does; then it is let go, and so is anything the caller's time runs out on: never sent later, where it could take off a mark as
      * unread made after the read.
      */
-    suspend fun clear(call: Call, profile: String, chats: Map<String, ChatSummary>, chatId: String, now: Instant): Outcome {
+    suspend fun clear(call: Call, profile: String, chats: Map<String, ChatSummary>, chatId: String, now: Instant, version: Int = SharedKeys.VoiceLinks.since): Outcome {
         val mergesKey = SharedKeys.Merges.keyOf(profile)
-        var mergesRow = get(call, listOf(mergesKey))[mergesKey]
+        val groupKeys = buildList {
+            add(mergesKey)
+            if (version >= SharedKeys.VoiceLinks.since && chatId.startsWith("gvoice:")) add(SharedKeys.VoiceLinks.keyOf(profile))
+        }
+        val groups = get(call, groupKeys)
+        var mergesRow = groups[mergesKey]
         // A notification names the member a message came to; the list (and the car) shows its merge.
-        val merged = MergedConversation.holding(chatId, SharedView(mergesRow?.value?.let { mapOf(mergesKey to it) }.orEmpty(), profile), chats)
+        val merged = MergedConversation.holding(chatId, SharedView(groups.mapValues { it.value.value!! }, profile), chats)
         val merge = merged?.merge
         val members = merged?.ids ?: listOf(chatId)
         val keys = members.flatMap { listOf(PreferenceRows.key(profile, it, MARKED_UNREAD), SharedKeys.Snooze.keyOf(profile, it)) } +
-            listOfNotNull(merge?.let { SharedKeys.Snooze.keyOf(profile, it.id) })
+            listOfNotNull(merge?.takeIf { it.voiceCalls == null }?.let { SharedKeys.Snooze.keyOf(profile, it.id) })
         val rows = get(call, keys).mapValues { it.value.value!! }
         val plan = plan(SharedView(rows, profile), profile, merge?.id ?: chatId, merge, members, now)
         var cleared = 0
