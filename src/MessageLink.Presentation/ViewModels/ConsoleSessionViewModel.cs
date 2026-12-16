@@ -1285,7 +1285,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
     private bool MutedNow(ChatTarget target) =>
         mutedHere.TryGetValue(target.DisplayId, out var here) ? here
             : MergedConversations.IsMerged(target.DisplayId) && merges.Find(target.DisplayId) is { } group ? MergedConversations.MutedAt(group, clock.GetUtcNow())
-            : target.Members.Any(m => m.IsMuted);
+            : target.Settings.Any(m => m.IsMuted);
 
     // ---- Typing strip ----
 
@@ -1297,9 +1297,9 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
             var chat = merges.Source(chatId);
             if (chat is { IsSpam: true }) return false;
             var display = merges.DisplayId(chatId);
-            var group = display != chatId ? merges.Find(display) : null;
-            if (group?.Archived ?? chat?.IsArchived ?? false) return false;
-            var muted = mutedHere.TryGetValue(display, out var here) ? here : group is not null ? MergedConversations.MutedAt(group, clock.GetUtcNow()) : chat?.IsMuted ?? false;
+            var shown = merges.SettingsOver(chatId, clock.GetUtcNow());
+            if (shown?.Archived ?? chat?.IsArchived ?? false) return false;
+            var muted = mutedHere.TryGetValue(display, out var here) ? here : shown?.Muted ?? chat?.IsMuted ?? false;
             if (muted && !showMuted) return false;
             var network = chat?.Network ?? ServiceScopes.Name(chatId) ?? "";
             if (serviceFilter.Count > 0 && !serviceFilter.Any(f => ServiceMatches(f, network, formatter.RouteLabel(chatId, network, chat?.AccountId))))
