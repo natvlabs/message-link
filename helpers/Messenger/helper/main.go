@@ -445,10 +445,10 @@ func (a *adapter) history(ctx context.Context, key int64, count int, before int6
 	// Left set, every later open answered from memory, often with only the newest message, until the archiver reached
 	// the conversation or a restart. One with nothing held also starts the emptyRetry wait: the chat list asks about
 	// every such conversation again after each change, and without the wait each of them cost a fetch every time while
-	// Facebook kept failing.
-	reached := false
-	unask := func() {
-		if reached {
+	// Facebook kept failing. Deferred, so a fetch that panicked gives its mark back too.
+	reached, finished := false, false
+	defer func() {
+		if reached || finished {
 			return
 		}
 		a.mu.Lock()
@@ -461,7 +461,7 @@ func (a *adapter) history(ctx context.Context, key int64, count int, before int6
 			a.emptyFailed[key] = time.Now()
 		}
 		a.mu.Unlock()
-	}
+	}()
 	// A conversation with nothing known needs two rounds: one to be given its most recent messages, one to page back
 	// from them. The rounds stop as soon as one brings nothing, and the helper answers one call at a time, so this is
 	// deliberately short — everything else on screen is waiting behind it.
@@ -521,7 +521,6 @@ func (a *adapter) history(ctx context.Context, key int64, count int, before int6
 			if err != nil {
 				logf("history chat=%s round=%d failed", tag(key), round)
 				if round == 0 {
-					unask()
 					return nil, "history_failed"
 				}
 				break
@@ -535,9 +534,7 @@ func (a *adapter) history(ctx context.Context, key int64, count int, before int6
 			}
 		}
 	}
-	if ctx.Err() != nil {
-		unask()
-	}
+	finished = ctx.Err() == nil
 	page := a.chats.historyBefore(key, before, count)
 	logf("history chat=%s returning=%d withMedia=%d known=%d stale=%v", tag(key), len(page), withMedia(page), a.chats.messageCount(key), stale)
 	return page, ""
