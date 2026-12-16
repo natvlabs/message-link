@@ -11,8 +11,24 @@ internal static class MergedMembershipChecks
     private const string Key = "0123456789abcdef";
     private static readonly DateTimeOffset At = new(2026, 10, 14, 12, 0, 0, TimeSpan.Zero);
 
+    // What a shown row stands for, which the window's export and saved messages ask: a saved merge's members, the conversation and its calls where a
+    // Voice link shows them, any other row itself.
+    private static async Task RowSourcesAsync()
+    {
+        var store = new MemoryState(); var state = new PrivateState(store, new FakeTokens("synthetic-profile"));
+        var merges = new MergedConversations(state);
+        var text = VoiceLinked.Text(At); var call = VoiceLinked.Call(At); var a = Plain("messenger:", 1); var b = Plain("instagram:", 2); var other = Plain("messenger:", 3);
+        await VoiceLinked.LinkAsync(store, state, merges, text, call);
+        var merged = await merges.MergeAsync("Chosen", [a, b]);
+        Check(merges.SourceIds(merges.Summary(text.Id)).SequenceEqual([text.Id, call.Id]) && merges.Sources(text).Select(c => c.Id).SequenceEqual([text.Id, call.Id]));
+        Check(merges.SourceIds(merges.Summary(merged)).SequenceEqual([a.Id, b.Id]) && merges.SourceIds(other).SequenceEqual([other.Id]));
+        Check(merges.SettingsOver(text.Id, At) is null && merges.SettingsOver(other.Id, At) is null && merges.SettingsOver(a.Id, At) is { Title: "Chosen" });
+        Console.WriteLine("PASS A row stands for its saved merge's members, or for itself and the Voice calls linked to it");
+    }
+
     public static async Task RunAsync()
     {
+        await RowSourcesAsync();
         var merges = new MergedConversations(new PrivateState(new MemoryState(), new FakeTokens("synthetic-profile")), GoogleVoiceIds.TextRouteForCall);
         await merges.EnsureLoadedAsync();
         var known = new Dictionary<string, ChatSummary>(StringComparer.Ordinal);

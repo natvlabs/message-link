@@ -161,15 +161,15 @@ public sealed partial class ConsoleSessionViewModel
         var network = ConversationTargets.ServiceOf(word) is { } label ? label.Split(" · ")[0] : null;
         var rows = (word == "spam" ? targets.Spam() : targets.Entries()).Where(c => word switch
         {
-            "" or "all" or "*" => !c.Members.All(m => m.IsArchived),
+            "" or "all" or "*" => !c.Settings.All(m => m.IsArchived),
             "unread" => c.Unread(),
-            "pinned" => c.Members.Any(m => m.IsPinned),
+            "pinned" => c.Settings.Any(m => m.IsPinned),
             "muted" => MutedNow(c),
-            "archive" or "archived" => c.Members.Any(m => m.IsArchived),
+            "archive" or "archived" => c.Settings.Any(m => m.IsArchived),
             "spam" => true,
             _ when network is not null => c.Networks.Contains(network),
             _ => c.Title.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase),
-        }).OrderByDescending(c => c.Members.Any(m => m.IsPinned)).ThenByDescending(c => c.LastActivity ?? DateTimeOffset.MinValue).ToArray();
+        }).OrderByDescending(c => c.Settings.Any(m => m.IsPinned)).ThenByDescending(c => c.LastActivity ?? DateTimeOffset.MinValue).ToArray();
         var shown = Capturing ? rows : rows.Take(50).ToArray();
         lock (gate) refs = [.. shown.Select(chat => new ConsoleRef(chat, null))];
         if (rows.Length == 0) { Out("No matching chats.", ConsoleTone.Dim); return; }
@@ -181,8 +181,8 @@ public sealed partial class ConsoleSessionViewModel
             var chat = shown[i];
             var unread = chat.Members.Sum(m => m.UnreadCount);
             var marked = chat.Members.Any(m => m.IsMarkedUnread);
-            var flags = (chat.Members.Any(m => m.IsPinned) ? "*" : " ") + (unread > 0 || marked ? "u" : " ") +
-                (MutedNow(chat) ? "m" : " ") + (chat.Members.Any(m => m.IsArchived) ? "a" : " ");
+            var flags = (chat.Settings.Any(m => m.IsPinned) ? "*" : " ") + (unread > 0 || marked ? "u" : " ") +
+                (MutedNow(chat) ? "m" : " ") + (chat.Settings.Any(m => m.IsArchived) ? "a" : " ");
             var tags = string.Join("/", chat.Networks.Select(ConsoleLineFormatter.Tag).Where(t => t.Length > 0).Distinct());
             table.Add(new((i + 1).ToString(CultureInfo.InvariantCulture), ConsoleTone.Accent), new(flags, ConsoleTone.Dim),
                 ConsoleSpan.For(tags, chat.Networks.Count == 1 ? BubbleColours.TagFamily(chat.Networks[0], null) : null),

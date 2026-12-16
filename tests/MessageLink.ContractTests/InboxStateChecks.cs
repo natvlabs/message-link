@@ -16,6 +16,7 @@ internal static class InboxStateChecks
         await PinnedAsync();
         await MergedRowsAsync();
         await FindLoadedAsync();
+        await LinkedCallsUnreadAsync();
     }
 
     // What a shown row stands for, as the window's list asks it once per row: a merge's members are shown only through its row, a filter matches the
@@ -58,6 +59,47 @@ internal static class InboxStateChecks
         drafts.Holding(holder, null);
         Check(inbox.DraftLine(row) == "Draft in B", "let go, it shows again");
         Console.WriteLine("PASS Inbox state: a merged row stands for its members, which show only through it, match its filters and carry its draft line");
+    }
+
+    // Each service's count is its own, as a merge's members count: a linked call is Google Voice's, listed or known to the server alone, and
+    // the conversation showing it is Google Messages' only for its texts.
+    private static async Task LinkedCallsUnreadAsync()
+    {
+        foreach (var (texts, marked) in new[] { (0, false), (2, false), (0, true) })
+        {
+            var store = new MemoryState(); var state = new PrivateState(store, new FakeTokens("synthetic-credential"));
+            var merges = new MergedConversations(state);
+            var text = VoiceLinked.Text(Start) with { UnreadCount = texts, IsMarkedUnread = marked }; var call = VoiceLinked.Call(Start);
+            using var inbox = new InboxState(new Reader([text, call]), state, merges);
+            await inbox.RefreshAsync(announce: false);
+            await VoiceLinked.LinkAsync(store, state, merges, text, call, offPage: VoiceLinked.Call(Start, "off-page"));
+            // Seen this run, and since gone from the list.
+            merges.Observe([VoiceLinked.Call(Start, "off-list")]);
+            inbox.Publish();
+            Check(inbox.UnreadChatCount == 1 && inbox.UnreadChats.Single().Id == text.Id, "one conversation is unread");
+            var own = texts > 0 || marked ? 1 : 0;
+            Check(inbox.UnreadCountFor(null, "Google Messages") == own && inbox.UnreadCountFor(text.AccountId, null) == own, $"Google Messages counts only its texts texts={texts} marked={marked}");
+            Check(inbox.UnreadCountFor(null, "Google Voice") == 3 && inbox.UnreadCountFor(call.AccountId, null) == 3, "Google Voice counts its calls, those off the list too");
+            bool Voice(ChatSummary chat) => chat.Network == "Google Voice";
+            Check(inbox.Matches(inbox.UnreadChats.Single(), Voice), "a filter on Google Voice shows the conversation its count is about");
+            await OffTheListAsync(text, Voice);
+        }
+        Console.WriteLine("PASS Inbox state: an unread linked Voice call counts under Google Voice, not under Google Messages as well");
+    }
+
+    // Only a call the list never held is unread: counted under Google Voice, so a filter on it shows the conversation.
+    private static async Task OffTheListAsync(ChatSummary text, Func<ChatSummary, bool> voice)
+    {
+        var store = new MemoryState(); var state = new PrivateState(store, new FakeTokens("synthetic-credential"));
+        // Links the caller through another copy, so this one has only the text conversation and the server's index.
+        await VoiceLinked.LinkAsync(store, state, new MergedConversations(state), text, VoiceLinked.Call(Start), offPage: VoiceLinked.Call(Start, "off-page"));
+        var merges = new MergedConversations(state);
+        await merges.ReloadAsync();
+        using var inbox = new InboxState(new Reader([text]), state, merges);
+        await inbox.RefreshAsync(announce: false);
+        merges.Observe([text]);
+        inbox.Publish();
+        Check(inbox.UnreadCountFor(null, "Google Voice") == 1 && inbox.Matches(inbox.UnreadChats.Single(), voice), "a call off the list is counted and shown alike");
     }
 
     private static async Task MuteClockAsync()

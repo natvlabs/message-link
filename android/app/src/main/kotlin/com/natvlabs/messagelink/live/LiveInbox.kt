@@ -496,7 +496,7 @@ class LiveInbox(
             try { session.events.collect { handle(it) } }
             catch (e: Throwable) { log("live feed ended type=${e.javaClass.simpleName}"); throw e }
         }
-        pushes?.let { address -> scope.launch { address.tokenChanges.collect { pushRegistered = false; registerPush() } } }
+        pushes?.let { address -> scope.launch { address.tokenChanges.collect { pushRegistration.changed() } } }
         // A merge open while the server stops or starts being reachable: whether its route can still be looked for (RouteLooks) is drawn again, so an
         // opening that waits on the connection asks the person to choose rather than holding Send with no word.
         scope.launch {
@@ -707,7 +707,7 @@ class LiveInbox(
             when (event) {
                 is SessionEvent.Subscribed -> {
                     // The push address again on every connection: the server may have dropped it (a token Firebase said was gone), and it costs one call.
-                    pushRegistered = false
+                    pushRegistration.expire()
                     // Save contacts from your PC said again, and what waited while the phone was away answered.
                     serveContacts("connected")
                     catchUp.subscribed(event.resync, event.head)
@@ -800,7 +800,7 @@ class LiveInbox(
                     for (member in blocked.keys.toList()) if (blocked[member] != CANNOT_REPLY) signIns.sentence(member)?.let { blocked[member] = it }
                     publish("sign_in")
                 }
-                if (!pushRegistered) scope.launch { registerPush() }
+                pushRegistration.ensure()
                 val identity = state.identity ?: return null
                 // A state that names no identity keeps the last one: nothing changed that the phone could see.
                 val next = SharedKeys.profileOf(identity.localKey)
@@ -1640,8 +1640,7 @@ class LiveInbox(
 
     // ---- Pushes ----
 
-    @Volatile private var pushRegistered = false
-    private val pushing = kotlinx.coroutines.sync.Mutex()
+    private val pushRegistration = PushRegistration(scope, ::registerPush)
     private val pushState = MutableStateFlow(false)
     /** The server sends this phone notifications: it offered pushes and took this phone's address. */
     val pushOn: StateFlow<Boolean> = pushState.asStateFlow()
@@ -1659,73 +1658,65 @@ class LiveInbox(
      * package) without an event that says so, and a phone already connected then would wait for its next connection.
      */
     fun recheckPush() {
-        if (pushes == null || pushState.value || pushKeyState.value || link.value !is Link.Connected) return
-        pushRegistered = false
-        scope.launch { registerPush() }
+        // Not by link, which still says Connected after a stop: connecting registers anyway, and this would ask a second time.
+        if (pushes == null || pushState.value || pushKeyState.value || !session.connected) return
+        scope.launch { pushRegistration.changed() }
     }
 
     // The server said its pushes changed: asked again whatever this phone thought, and a missing app reported again if it still is.
     private fun pushChanged() {
         if (pushes == null || pushKeyState.value) return
         log("live push changed")
-        pushRegistered = false
         missingReported = false
-        scope.launch { registerPush() }
+        pushRegistration.changed()
     }
 
-    // Asks what the server offers and, when it offers pushes, registers this phone's address: on every connection, on coming to the front while not signed up
-    // (recheckPush), when the server says its pushes changed (pushChanged), and when Firebase changes the token.
-    private suspend fun registerPush() {
-        val address = pushes ?: return
-        if (!pushing.tryLock()) return
-        try {
-            if (pushRegistered) return
-            val offer = runCatching { session.read(Methods.PushOffer, null, com.natvlabs.messagelink.protocol.PushOffer.serializer()) }.getOrNull() ?: return
-            if (!offer.available) {
-                pushRegistered = true
-                pushNoAppState.value = false
-                log("live push offered=false was_on=${pushState.value}")
-                pushState.value = false
-                heartbeats(false)
-                return
-            }
-            // Some phones that came to Android 12 by an update have a keystore that cannot agree keys: no push could be opened there, so none is asked for.
-            val (key, auth) = runCatching { address.publicKey() to address.auth() }.getOrElse {
-                pushRegistered = true
-                pushKeyState.value = true
-                log("live push key unsupported type=${it.javaClass.simpleName}")
-                heartbeats(false)
-                return
-            }
-            // The server's Firebase project knows other packages but not this one (a Play install where only the development copy was added): said in Settings
-            // rather than left at "not set up", and told to the server for its page.
-            if (offer.apps.none { it.`package` == address.packageName }) {
-                pushRegistered = true
-                pushState.value = false
-                pushNoAppState.value = true
-                log("live push offered=true app=missing")
-                heartbeats(false)
-                if (!missingReported) reportMissingApp(address.packageName, key, auth)
-                return
-            }
+    // Asks what the server offers and, when it offers pushes, registers this phone's address; false when that did not finish. Run by [pushRegistration] alone:
+    // on every connection, on coming to the front while not signed up (recheckPush), when the server says its pushes changed (pushChanged), and when Firebase
+    // changes the token.
+    private suspend fun registerPush(): Boolean {
+        val address = pushes ?: return true
+        val offer = runCatching { session.read(Methods.PushOffer, null, com.natvlabs.messagelink.protocol.PushOffer.serializer()) }.getOrNull() ?: return false
+        if (!offer.available) {
             pushNoAppState.value = false
-            val token = runCatching { address.tokenFor(offer) }.getOrNull()
-            if (token == null) { log("live push token=none"); return }
-            // The version this registration is made at, read before the call: a connection dropping just after it answers must not read as a server below 36.
-            val version = (session.status.value as? Link.Connected)?.version
-            val registration = com.natvlabs.messagelink.protocol.PushRegisterParams(token, address.packageName,
-                java.util.Base64.getEncoder().encodeToString(key), java.util.Base64.getEncoder().encodeToString(auth), backgroundSync = true, heartbeat = true)
-            runCatching { session.read(Methods.PushRegister, paramsOf(registration)) }
-                .onSuccess {
-                    pushRegistered = true; pushState.value = true; log("live push registered")
-                    // A server below 36 skipped the ask and sends none.
-                    // No version before the call (the connection dropped while the token was read): the one the call went over, if it still holds.
-                    (version ?: (session.status.value as? Link.Connected)?.version)?.let { heartbeats(it >= com.natvlabs.messagelink.protocol.HEARTBEAT) }
-                }
-                .onFailure { log("live push register failed type=${it.javaClass.simpleName}") }
-        } finally {
-            pushing.unlock()
+            log("live push offered=false was_on=${pushState.value}")
+            pushState.value = false
+            heartbeats(false)
+            return true
         }
+        // Some phones that came to Android 12 by an update have a keystore that cannot agree keys: no push could be opened there, so none is asked for.
+        val (key, auth) = runCatching { address.publicKey() to address.auth() }.getOrElse {
+            pushKeyState.value = true
+            log("live push key unsupported type=${it.javaClass.simpleName}")
+            heartbeats(false)
+            return true
+        }
+        // The server's Firebase project knows other packages but not this one (a Play install where only the development copy was added): said in Settings
+        // rather than left at "not set up", and told to the server for its page.
+        if (offer.apps.none { it.`package` == address.packageName }) {
+            pushState.value = false
+            pushNoAppState.value = true
+            log("live push offered=true app=missing")
+            heartbeats(false)
+            if (!missingReported) reportMissingApp(address.packageName, key, auth)
+            return true
+        }
+        pushNoAppState.value = false
+        val token = runCatching { address.tokenFor(offer) }.getOrNull()
+        if (token == null) { log("live push token=none"); return false }
+        // The version this registration is made at, read before the call: a connection dropping just after it answers must not read as a server below 36.
+        val version = (session.status.value as? Link.Connected)?.version
+        val registration = com.natvlabs.messagelink.protocol.PushRegisterParams(token, address.packageName,
+            java.util.Base64.getEncoder().encodeToString(key), java.util.Base64.getEncoder().encodeToString(auth), backgroundSync = true, heartbeat = true)
+        return runCatching { session.read(Methods.PushRegister, paramsOf(registration)) }
+            .onSuccess {
+                pushState.value = true; log("live push registered")
+                // A server below 36 skipped the ask and sends none.
+                // No version before the call (the connection dropped while the token was read): the one the call went over, if it still holds.
+                (version ?: (session.status.value as? Link.Connected)?.version)?.let { heartbeats(it >= com.natvlabs.messagelink.protocol.HEARTBEAT) }
+            }
+            .onFailure { log("live push register failed type=${it.javaClass.simpleName}") }
+            .isSuccess
     }
 
     /**
