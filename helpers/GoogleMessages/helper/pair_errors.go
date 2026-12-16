@@ -14,6 +14,7 @@ import (
 // generic pair_start_failed or pair_finish_failed would hide the one thing worth knowing: Google's own error numbers.
 // 32, 33 and 35 are client attestation, which Google Messages betas require (mautrix/gmessages#91); seeing one says the
 // phone's app refuses this kind of client, not that anything was mistyped, and that trying again will not help.
+// 49 is Google's own check at the start of a Google-account pairing.
 func pairStartCode(err error) string {
 	var request events.RequestError
 	switch {
@@ -23,6 +24,9 @@ func pairStartCode(err error) string {
 		return "pair_multiple_devices"
 	case errors.Is(err, libgm.ErrPairingInitTimeout):
 		return "pair_phone_not_responding"
+	// Google's own demand for a browser check (its error 49), which carries the plain refusal's type and words too.
+	case errors.Is(err, events.ErrAttestationRequired):
+		return "pair_attestation_49"
 	case errors.Is(err, events.ErrCallerNoPermission):
 		return "pair_no_permission"
 	case errors.As(err, &request) && request.Data != nil:
