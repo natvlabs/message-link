@@ -1,13 +1,29 @@
 # Pinned Google Messages library source
 
-This is `pkg/libgm` of `go.mau.fi/mautrix-gmessages v0.2611.1-0.20261209161319-1b5df4687762` (upstream `main` at
-`1b5df46`, 2026-12-09, 44 commits after the `v0.2611.0` tag), with that module's `go.mod`, `go.sum`, `LICENSE` and
+This is `pkg/libgm` of `go.mau.fi/mautrix-gmessages v0.2611.1-0.20261214134003-58cb85221698` (upstream `main` at
+`58cb852`, 2026-12-14, 50 commits after the `v0.2611.0` tag), with that module's `go.mod`, `go.sum`, `LICENSE` and
 `LICENSE.exceptions`, exported from the upstream repository at that commit. It remains AGPL-3.0. The bridge's
 `pkg/connector` is left out because the helper does not import it. The helper's `go.mod` requires that version and
 replaces the module with this directory so fresh clones build the same patched source.
 
-Synced 2026-12-10 (before that 2026-12-08 at `b5d7fea`, 2026-12-04 at `fd59202`, 2026-12-02 at `c213afe`, 2026-12-01
-at `5c40ab9`, 2026-11-29 at `5dee805`, 2026-11-26 at `6d8ba56`, and 2026-11-22 at `ed5dc19`). The 2026-12-10 sync took
+Synced 2026-12-15 (before that 2026-12-10 at `1b5df46`, 2026-12-08 at `b5d7fea`, 2026-12-04 at `fd59202`, 2026-12-02 at `c213afe`, 2026-12-01
+at `5c40ab9`, 2026-11-29 at `5dee805`, 2026-11-26 at `6d8ba56`, and 2026-11-22 at `ed5dc19`). The 2026-12-15 sync
+took five commits. Its `go.mod` is unchanged. What reaches the helper:
+
+- `ce5b0a3` (#196) posts `GET_UPDATES` one at a time. The phone sends updates to the session registered last, and the
+  connect, the catch-up after a gap and the helper's `retrySetActive` could each have one in flight, so an older one
+  arriving last left the client connected to a session it had replaced. `Disconnect` now also ends a registration in
+  flight or waiting. The number of requests is unchanged. Not seen here live.
+- `58cb852` (#200) stops a long poll that is ending from clearing the connection a newer one has just stored.
+- `fa8b5af` (#195) reads the number inside a relay refusal and names 49 `ErrAttestationRequired`. It also matches
+  `ErrCallerNoPermission`, whose type and words it shares, so the helper asks for it first (`pair_attestation_49`). A
+  refusal whose details do not parse now keeps its type and words instead of arriving as a bare HTTP error.
+- `9ebaced` (#198) lets `StartGaiaPairing` take a BotGuard token made in Google's page. The helper passes none, so the
+  sign-in request carries no token and no new headers; its array is three empty slots longer, as upstream's is.
+  `PairedPhoneRegistered` and `HasOtherGaiaPhone`, which it also changes, are not called.
+- `6a9286e` removes `gmtest`, which nothing here built.
+
+The 2026-12-10 sync took
 three commits in `pkg/libgm`, none touching a file with a local change, and none changes a request libgm sends.
 `FinishGaiaPairing` now answers Google's codes 10 (`NOT_LATEST_ATTEMPT`) and 23
 (`NEW_REQUEST_WHILE_WAITING_FOR_VERIFICATION`) with `ErrPairingSuperseded`, "(code: type/NAME)" (`1b5df46`), where they
@@ -73,8 +89,8 @@ Local changes:
   50 contacts of about 410 (2026-10-05). Go refuses `-overlay` for files in the module cache, so an added file needs this
   copy.
 - A request to the phone is posted again after a 5xx only when its action is on a list of actions that change nothing
-  (the added `pkg/libgm/relay_retry.go`; `http.go` takes the number of attempts and `session_handler.go`'s
-  `postMessage`, upstream's one post for both kinds of request since `cdbe4a4`, passes it by action). Upstream posts
+  (the added `pkg/libgm/relay_retry.go`; `http.go`'s request takes `MaxAttempts`, where unset
+  keeps upstream's three, and `session_handler.go`'s `postMessage`, upstream's one post for both kinds of request since `cdbe4a4`, passes it by action). Upstream posts
   every request up to three times while Google answers 5xx, with the same body. Every action, read or write, goes through the same relay endpoint, and a 5xx does not say whether the relay had already passed the
   request to the phone, so a repeated send could arrive twice, and so could a reaction, a delete, a read marker or a
   group made by `GET_OR_CREATE_CONVERSATION`. The app never resends an uncertain mutation, and the library must not
@@ -102,6 +118,7 @@ Local changes:
   `Retry-After` asks (seconds or a date), whichever is longer; a background poll gives up on it at once. The Google
   long poll has not been seen answering 429; this keeps the 2-second try from answering Google's request for fewer
   requests with a faster one.
+- The added `pkg/libgm/session_order_test.go`, an offline test of upstream `ce5b0a3`, which came without one.
 - The added `pkg/libgm/nested_ids_test.go`, a test of upstream `b580a1a`: a conversation's and a message's empty
   top-level IDs are filled from `someKindOfGroupID` and `anotherMessageID`, which some phones now send alone (a
   cousin's phone paired through a Google account: every list answer came back with no conversation and every pushed
@@ -109,9 +126,9 @@ Local changes:
 
 The helper build script runs the `libgm` package tests through the helper's dependency graph. When moving the upstream
 pin, copy the new version's `pkg/libgm` and module files here and keep `contacts_page.go`, `relay_retry.go` and its
-test, `longpoll_retry.go` and its test with `retryIn`'s call to it in `longpoll.go`, `nested_ids_test.go`, and the attempts argument in `http.go` and in `session_handler.go`'s `postMessage`, or remove the replacement if
+test, `longpoll_retry.go` and its test with `retryIn`'s call to it in `longpoll.go`, `nested_ids_test.go`, `session_order_test.go`, and `MaxAttempts` in `http.go` and in `session_handler.go`'s `postMessage`, or remove the replacement if
 upstream gains equivalents. Check any action upstream added against the list above before adding it. Then move the
 helper's `go.mod` require line, its hello `library` string (`main.go`, `main_test.go`) and the mautrix-gmessages
 paragraph in `THIRD_PARTY_NOTICES.md`.
 
-Source: https://github.com/mautrix/gmessages/tree/b5d7feafff6c
+Source: https://github.com/mautrix/gmessages/tree/58cb85221698

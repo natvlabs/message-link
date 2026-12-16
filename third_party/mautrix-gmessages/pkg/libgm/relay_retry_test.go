@@ -126,6 +126,17 @@ func TestRelayRepeatsOnlyReadsAfterServerError(t *testing.T) {
 	}
 }
 
+// Signing in to the Google account is not a phone action, and keeps upstream's attempts.
+func TestGoogleSignInKeepsItsAttemptsAfterServerError(t *testing.T) {
+	client, relay := failingRelayClient(t)
+	if _, err := client.signInGaiaGetToken(t.Context(), nil); err == nil {
+		t.Fatal("a 503 must fail the sign-in")
+	}
+	if got := relay.take(); got[gmproto.ActionType_UNSPECIFIED] != ServerErrorMaxAttempts {
+		t.Fatalf("the sign-in must keep its %d attempts after a 503, got %v", ServerErrorMaxAttempts, got)
+	}
+}
+
 // The list names what may repeat. Nothing that changes the account, reaches a conversation or pairs a device may be on it.
 func TestRepeatableRelayActionsHoldNoMutation(t *testing.T) {
 	for _, action := range []gmproto.ActionType{

@@ -84,11 +84,13 @@ library, not a Google API.
 - Three relay 403s in a row, or twenty pushes in a row from this pairing that fail their HMAC check, mean a lost
   pairing, as upstream treats them. The phone keeps refusing the pairing, so a reconnect only loops.
 - Some QR-paired phones answer every request with only an account change (mautrix/gmessages#159 and #193). libgm names
-  that answer `ErrResponseWasAccountChange` since upstream `2ab2378`, pinned here at `1b5df46`; it has not been seen here
-  yet. Upstream asks for a re-link. The helper counts three such answers in a row as a lost pairing
+  that answer `ErrResponseWasAccountChange` since upstream `2ab2378`; it has not been seen here yet. Upstream asks for a re-link. The helper counts three such answers in a row as a lost pairing
   (`reason=account_change`); a real answer resets the count. The list read asks again on such an answer, because the
   connect's check is one list read in a new helper each time.
-- Refusals 32, 33 and 35 are client attestation (mautrix/gmessages#91), which libgm cannot pass.
+- Refusals 32, 33 and 35 are client attestation (mautrix/gmessages#91), which libgm cannot pass. Error 49 is Google
+  itself asking for a BotGuard token when a Google-account pairing starts. libgm takes one since upstream `9ebaced`, but
+  it has to be made by a script run in Google's page, which the sign-in rules below rule out, so the helper reports
+  `pair_attestation_49`. It has not been seen here.
 - The phone takes one web client and two tablets. This app pairs as a tablet and the server's Chrome as the second
   tablet, so a PC and the server can both be paired. The phone's pairing challenge lasts 5 minutes, so `pair.finish`
   gets 6.
