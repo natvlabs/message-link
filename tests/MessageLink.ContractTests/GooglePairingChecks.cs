@@ -43,6 +43,7 @@ internal static class GooglePairingChecks
         Check(GooglePairingFailure.IsCode("pair_attestation_32") && GooglePairingFailure.IsCode("pair_failed_code_17") &&
             GooglePairingFailure.Message("pair_attestation_32")?.Text.Contains("code 32", StringComparison.Ordinal) == true &&
             GooglePairingFailure.Message("pair_attestation_32")!.Text.Contains("can't finish", StringComparison.Ordinal) &&
+            GooglePairingFailure.Message("pair_attestation_49")?.Text.StartsWith("Google asks", StringComparison.Ordinal) == true &&
             !GooglePairingFailure.Message("pair_attestation_32")!.Text.Contains("try again", StringComparison.OrdinalIgnoreCase), "Attestation says a new pairing cannot finish, not to try again");
         Check(GooglePairingFailure.Message("pair_failed_code_17")?.Text.Contains("code 17", StringComparison.Ordinal) == true, "Another refusal names its number");
         Check(GooglePairingFailure.Message("pair_finish_google_9")?.Text.Contains("error 9", StringComparison.Ordinal) == true, "Google's own error number");

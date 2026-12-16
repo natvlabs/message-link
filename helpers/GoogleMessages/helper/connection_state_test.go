@@ -124,6 +124,7 @@ func TestPairingFailuresKeepGooglesReason(t *testing.T) {
 		{pairStartCode(fmt.Errorf("%w (%w)", libgm.ErrPairingInitTimeout, libgm.ErrHadMultipleDevices)), "pair_multiple_devices"},
 		{pairStartCode(libgm.ErrPairingInitTimeout), "pair_phone_not_responding"},
 		{pairStartCode(events.ErrCallerNoPermission), "pair_no_permission"},
+		{pairStartCode(fmt.Errorf("failed to prepare gaia pairing: %w", refusal(403, &events.ErrAttestationRequired))), "pair_attestation_49"},
 		{pairStartCode(events.RequestError{Data: &gmproto.ErrorResponse{Type: 5, Message: "Synthetic words"}}), "pair_start_google_5"},
 		{pairStartCode(errors.New("synthetic")), "pair_start_failed"},
 		{pairFinishCode(libgm.ErrIncorrectEmoji), "pair_wrong_emoji"},

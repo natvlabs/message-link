@@ -49,6 +49,8 @@ internal static class GooglePairingFailure
         "pair_wrong_emoji" => Sentence.Of("The emoji tapped on your phone didn't match. Try again and tap the one shown here."),
         "pair_cancelled" => Sentence.Of("Pairing was canceled on your phone."),
         "pair_timeout" => Sentence.Of("Your phone didn't confirm in time. Try again, and tap the emoji when Google Messages asks."),
+        // Google itself asks for a browser check when a Google-account pairing starts, before the phone is involved.
+        "pair_attestation_49" => Sentence.Of("Google asks for a check Message Link can't pass (code 49), so pairing with this Google account can't finish."),
         // Client attestation (codes 32, 33, 35): the phone's Google Messages checks the pairing app in a way this app cannot
         // pass yet (https://github.com/mautrix/gmessages/issues/91). Retrying cannot help, and nothing here is the user's doing. The library reports
         // these as an unknown error, which would read as "did not finish connecting... try again".

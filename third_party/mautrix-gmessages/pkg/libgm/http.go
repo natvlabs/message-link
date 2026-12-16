@@ -2,6 +2,7 @@ package libgm
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/base64"
@@ -35,51 +36,73 @@ func (c *Client) makeProtobufHTTPRequest(url string, data proto.Message, content
 }
 
 func (c *Client) makeProtobufHTTPRequestContext(ctx context.Context, url string, data proto.Message, contentType string, longPoll bool) (*http.Response, error) {
-	return c.makeProtobufHTTPRequestAttempts(ctx, url, data, contentType, longPoll, ServerErrorMaxAttempts)
+	return c.makeProtobufHTTPRequestFull(ctx, protobufHTTPRequest{
+		URL:         url,
+		Data:        data,
+		ContentType: contentType,
+		LongPoll:    longPoll,
+	})
 }
 
-// Posts the request at most maxAttempts times while the server answers 5xx. Requests to the phone pass a number by
-// action (relayAttempts), so an action that changes something is posted once (NATIVE_MESSAGES_PATCH.md).
-func (c *Client) makeProtobufHTTPRequestAttempts(ctx context.Context, url string, data proto.Message, contentType string, longPoll bool, maxAttempts int) (*http.Response, error) {
+type protobufHTTPRequest struct {
+	URL         string
+	Data        proto.Message
+	ContentType string
+	LongPoll    bool
+	Headers     map[string]string
+	// How many times the request may be posted while the server answers 5xx; unset keeps upstream's number. Requests to
+	// the phone pass one by action (relayAttempts), so one that changes something is posted once (NATIVE_MESSAGES_PATCH.md).
+	MaxAttempts int
+}
+
+func (c *Client) makeProtobufHTTPRequestFull(ctx context.Context, params protobufHTTPRequest) (*http.Response, error) {
 	if c == nil {
 		return nil, ErrClientIsNil
 	}
 	var body []byte
 	var err error
-	switch contentType {
+	switch params.ContentType {
 	case ContentTypeProtobuf:
-		body, err = proto.Marshal(data)
+		body, err = proto.Marshal(params.Data)
 	case ContentTypePBLite:
-		body, err = pblite.Marshal(data)
+		body, err = pblite.Marshal(params.Data)
 	default:
-		return nil, fmt.Errorf("unknown request content type %s", contentType)
+		return nil, fmt.Errorf("unknown request content type %s", params.ContentType)
 	}
 	if err != nil {
 		return nil, err
 	}
 	client := c.http
-	if longPoll {
+	if params.LongPoll {
 		client = c.lphttp
 	}
+	maxAttempts := cmp.Or(params.MaxAttempts, ServerErrorMaxAttempts)
 	for attempt := 1; ; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, params.URL, bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
-		util.BuildRelayHeaders(req, contentType, "*/*")
+		util.BuildRelayHeaders(req, params.ContentType, "*/*")
+		for k, v := range params.Headers {
+			if v != "" {
+				req.Header.Set(k, v)
+			} else {
+				req.Header.Del(k)
+			}
+		}
 		c.AuthData.AddCookiesToRequest(req)
 		res, reqErr := client.Do(req)
 		if reqErr != nil {
 			return res, reqErr
 		}
 		c.AuthData.UpdateCookiesFromResponse(res)
-		if longPoll || res.StatusCode < 500 || attempt >= maxAttempts {
+		if params.LongPoll || res.StatusCode < 500 || attempt >= maxAttempts {
 			return res, nil
 		}
 		retryIn := time.Duration(attempt) * serverErrorRetryInterval
 		zerolog.Ctx(ctx).Debug().
 			Int("status_code", res.StatusCode).
-			Str("url", url).
+			Str("url", params.URL).
 			Int("attempt", attempt).
 			Stringer("retry_in", retryIn).
 			Msg("Server error from Google Messages, retrying in a while")
@@ -131,13 +154,20 @@ func typedHTTPResponse[T proto.Message](resp *http.Response, err error) (parsed 
 			Str("response_body", base64.StdEncoding.EncodeToString(body))
 		httpErr := events.HTTPError{Resp: resp, Body: body}
 		retErr = httpErr
-		var errorResp gmproto.ErrorResponse
-		errErr := decodeProtoResp(body, resp.Header.Get("Content-Type"), &errorResp)
+		errorResp := &gmproto.ErrorResponse{}
+		errErr := decodeProtoResp(body, resp.Header.Get("Content-Type"), errorResp)
+		if errErr != nil {
+			basicResp := &gmproto.BasicErrorResponse{}
+			if decodeProtoResp(body, resp.Header.Get("Content-Type"), basicResp) == nil {
+				logEvt = logEvt.AnErr("error_details_parse_err", errErr)
+				errorResp, errErr = &gmproto.ErrorResponse{Type: basicResp.Type, Message: basicResp.Message}, nil
+			}
+		}
 		if errErr == nil && errorResp.Message != "" {
-			logEvt = logEvt.Any("response_proto_err", &errorResp)
+			logEvt = logEvt.Any("response_proto_err", errorResp)
 			retErr = events.RequestError{
 				HTTP: &httpErr,
-				Data: &errorResp,
+				Data: errorResp,
 			}
 		} else {
 			logEvt = logEvt.AnErr("proto_parse_err", errErr)
