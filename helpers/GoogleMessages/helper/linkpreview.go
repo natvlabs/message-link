@@ -20,8 +20,6 @@ import (
 // That means this computer requests the page. Which pages, and when, is deliberately narrow: only links already
 // visible in the conversation the user has open, never the chat list, never history being walked in the background,
 // and never anything the user has not been shown. The request carries no Google session, no cookies and no referrer.
-//
-// This is the same design already running for Messenger; the fetcher itself is the same file.
 
 const linkPreviewPrefix = "link-preview:"
 

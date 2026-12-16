@@ -74,8 +74,7 @@ header avatar or guessed reel URL is substituted. The fetcher carries no Messeng
 proxy, and dials a checked public IP so DNS rebinding cannot reach a private address. Sites without an anonymously
 reachable preview image stay links.
 
-Google Messages carries no link preview either; the Google and Messenger helpers build the card with the same fetcher
-(`linkpreview_fetch.go`, one copy in each).
+Google Messages carries no link preview either. Each helper builds its own card in `linkpreview_fetch.go`.
 
 - A link preview whose picture cannot be fetched draws as title, description and site, not as `media_unavailable`, which
   marks a photo Google has dropped. The failure is remembered for the session, so the card is built without a picture
