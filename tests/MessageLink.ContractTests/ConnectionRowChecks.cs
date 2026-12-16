@@ -142,6 +142,8 @@ internal static class ConnectionRowChecks
         Encrypted(Messenger(true, true, enabled: true, MessengerEncryption.Connecting), true, "Connecting", false, MessengerEncryptedStatus.Connecting, true, true);
         Encrypted(Messenger(true, true, enabled: true, MessengerEncryption.DeviceGone), true, "Removed", false, MessengerEncryptedStatus.DeviceGone, true, true);
         Encrypted(Messenger(true, true, enabled: true, MessengerEncryption.DeviceMissing), true, "Keys missing", false, MessengerEncryptedStatus.DeviceMissing, true, true);
+        // The missing keys turned it off, which is when a person has to read why.
+        Encrypted(Messenger(true, true, enabled: false, MessengerEncryption.DeviceMissing), true, "Keys missing", false, MessengerEncryptedStatus.DeviceMissing, true, true);
         // Saved but not connected: the helper's last word is not read, so even a removed device keeps the plain On, and
         // nothing is asked.
         Encrypted(Messenger(false, true, enabled: true, MessengerEncryption.DeviceGone), true, "On", true, Healthy, false, false);

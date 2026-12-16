@@ -79,7 +79,8 @@ public static class ConnectionRows
     {
         var signedIn = state.Connected || state.Saved;
         var (word, healthy, line) = card(state.Connected ? state.Encrypted : MessengerEncryption.Unknown, signedIn);
-        var enabled = state.EncryptedEnabled;
+        // Missing keys turn encryption off (MessengerBackend.RestoreEncryptedAsync), and the card still has to say why.
+        var enabled = state.EncryptedEnabled || state is { Connected: true, Encrypted: MessengerEncryption.DeviceMissing };
         return new(enabled, word, healthy, enabled ? line : MessengerEncryptedOff, SectionShown: signedIn && (!enabled || healthy == false),
             AskAgain: enabled && state.Connected);
     }
