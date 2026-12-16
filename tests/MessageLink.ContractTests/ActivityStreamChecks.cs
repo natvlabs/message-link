@@ -36,6 +36,7 @@ internal static class ActivityStreamChecks
         await SyncTap();
         await OutboxSubmit();
         await MergedTimedMute();
+        await LinkedCallSettings();
     }
 
     // 1. A peekable arrival is one entry with the right sender, found in memory; 200 more cost no provider call.
@@ -599,6 +600,25 @@ internal static class ActivityStreamChecks
         Check(merges.Find(merged) is { Muted: true } && entries.All(e => e.DisplayChatId == merged));
         Check(entries[0] is { Message.Id: "t1", IsMuted: true } && entries[1] is { Message.Id: "t2", IsMuted: false });
         Console.WriteLine("PASS Activity: a merged conversation's timed mute marks its entries muted until it ends, and not after");
+    }
+
+    // 15. A linked Voice call's entry carries the mute, archive and name of the Google Messages conversation showing it.
+    private static async Task LinkedCallSettings()
+    {
+        foreach (var (muted, archived) in new[] { (false, false), (true, false), (false, true) })
+        {
+            var store = new MemoryState(); var state = new PrivateState(store, new FakeTokens("activity-profile"));
+            var merges = new MergedConversations(state);
+            var text = VoiceLinked.Text(T0, "Sam from work") with { IsMuted = muted, IsArchived = archived };
+            var call = VoiceLinked.Call(T0) with { IsMuted = !muted };
+            await VoiceLinked.LinkAsync(store, state, merges, text, call);
+            await using var run = new Run(merges: merges);
+            run.Peek.Put(Msg("t1", text.Id)); run.Peek.Put(Msg("c1", call.Id));
+            run.Stream.Offer(Batch([New(text.Id, "t1"), New(call.Id, "c1")], text, call));
+            await Until(() => run.Stream.Snapshot().Count == 2);
+            Check(run.Stream.Snapshot().All(e => e.DisplayChatId == text.Id && e.ConversationTitle == "Sam from work" && e.IsMuted == muted && e.IsArchived == archived));
+        }
+        Console.WriteLine("PASS Activity: a linked Voice call's entry takes the mute, archive and name of its Google Messages conversation");
     }
 
     // ---- Fixtures ----

@@ -256,7 +256,7 @@ public sealed partial class ConversationViewModel
     }
     private IEnumerable<ChatMessage> WithOutgoing(IReadOnlyList<ChatMessage> history)
     {
-        var targets = IsMerged ? CurrentChat?.MemberChatIds ?? [] : ActiveChatId is null ? [] : new[] { ActiveChatId };
+        var targets = OpenSources;
         // Expected route until the phone reports the actual one.
         string? Family(string chatId) => MessageLink.Presentation.Services.ComposeTransport.BubbleFamily(IsMerged ? SourceChat(chatId).ExpectedTransport : ExpectedTransport);
         // A send whose copy is among these is settled now, before its row is drawn: this draw already shows it gone.
@@ -327,6 +327,17 @@ public sealed partial class ConversationViewModel
     }
     private static bool IsChatEvent(RealtimeEvent change) => change.Kind is RealtimeKind.ChatChanged or RealtimeKind.ChatDeleted;
 
+    // Whether the batch says the open conversation itself was deleted, which leaves it: one showing linked Voice calls too, whose link can outlast it.
+    // No service names a saved merge, so a deleted member leaves that open.
+    private bool ClosedByDeletion(string id, IReadOnlyList<RealtimeEvent> events)
+    {
+        if (!events.Any(e => e.Kind == RealtimeKind.ChatDeleted && (e.ChatId == id || e.Ids?.Contains(id) == true))) return false;
+        // Deselect, not Clear: the history cache is shared with every window, and the send confirmations and photo
+        // batches are other conversations' too. ForgetOpenCopy has already dropped this one's kept history.
+        Deselect(); ForgetSends(id);
+        return true;
+    }
+
     private async Task ApplyEventsCoreAsync(IMessageSender lookup, IReadOnlyList<RealtimeEvent> events, bool full, CancellationToken token)
     {
         ForgetOpenCopy(events, full);
@@ -346,6 +357,7 @@ public sealed partial class ConversationViewModel
             return;
         }
         var id = ActiveChatId; var version = generation;
+        if (ClosedByDeletion(id, events)) return;
         if (IsMerged)
         {
             var relevant = events.Where(e => HistoryEvents.Names(e).Any(ContainsChat)).ToArray();
@@ -449,9 +461,6 @@ public sealed partial class ConversationViewModel
            
             return;
         }
-        // Deselect, not Clear: the history cache is shared with every window, and the send confirmations and photo
-        // batches are other conversations' too. ForgetOpenCopy has already dropped this one's kept history.
-        if (events.Any(e => e.Kind == RealtimeKind.ChatDeleted && (e.ChatId == id || e.Ids?.Contains(id) == true))) { Deselect(); ForgetSends(id); return; }
         var selectedChanged = events.Any(e => e.ChatId == id || e.Ids?.Contains(id) == true);
         if (full || current is null || (needsRecovery || awaitingProviderRefresh) && selectedChanged)
         {

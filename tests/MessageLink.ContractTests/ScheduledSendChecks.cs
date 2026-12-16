@@ -29,7 +29,7 @@ internal static class ScheduledSendChecks
         await WindowJudgedAtSendAsync();
         StatusWords();
         await RowsAsync();
-        await ConversationRowsAsync();
+        foreach (var linked in new[] { false, true }) await ConversationRowsAsync(linked);
         Presets();
         RowSentences();
         await RemindersAsync();
@@ -395,13 +395,17 @@ internal static class ScheduledSendChecks
         await Task.CompletedTask;
     }
 
-    private static async Task ConversationRowsAsync()
+    // linked: the conversation also shows a caller's missed call through a Voice link.
+    private static async Task ConversationRowsAsync(bool linked)
     {
         using var rig = await Rig.CreateAsync();
-        var chat = Summary(Chat, "Messenger");
+        var chat = linked ? VoiceLinked.Text(Start) with { Id = Chat } : Summary(Chat, "Messenger");
+        var store = new MemoryState(); var state = new PrivateState(store, new FakeTokens("synthetic-profile"));
+        var merges = new MergedConversations(state);
+        if (linked) await VoiceLinked.LinkAsync(store, state, merges, chat, VoiceLinked.Call(Start));
         rig.Sender.Summary = chat;
         rig.Sender.Page = [Message("sent-1", Chat, Start.AddMinutes(-5), "Already sent", true) with { Delivery = new("SUCCESS", null, null, null, new Dictionary<string, bool?>()) }];
-        using var history = new ConversationViewModel(rig.Sender, new());
+        using var history = new ConversationViewModel(rig.Sender, new(), merges: merges);
         history.AttachOutbox(rig.Outbox);
         history.AttachScheduled(rig.Scheduled);
         await history.OpenAsync(chat);
@@ -421,7 +425,7 @@ internal static class ScheduledSendChecks
         Check(history.Messages[^1].Message.Id == later.Id && history.Messages[^1].IsScheduled);
         await rig.Scheduled.CancelAsync(later.Id);
         Check(history.Messages.All(item => item.Message.Id != later.Id));
-        Console.WriteLine("PASS Send later: scheduled rows follow the conversation, soonest first, and the row that starts sending stays the same row");
+        Console.WriteLine($"PASS Send later: scheduled rows follow the conversation{(linked ? " showing linked Voice calls" : "")}, soonest first, and the row that starts sending stays the same row");
     }
 
     // What a scheduled row says when Send now, Edit or Cancel did nothing or threw: the module's own words where the

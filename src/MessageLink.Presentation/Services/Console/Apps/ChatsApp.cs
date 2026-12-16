@@ -44,15 +44,15 @@ public sealed class ChatsApp : ConsoleApp
         rows = [.. Shell.Targets.Entries().Where(chat => Views[view] switch
             {
                 "unread" => chat.Unread(),
-                "pinned" => chat.Members.Any(m => m.IsPinned),
+                "pinned" => chat.Settings.Any(m => m.IsPinned),
                 "muted" => Shell.IsMuted(chat),
-                "archived" => chat.Members.Any(m => m.IsArchived),
-                _ => !chat.Members.All(m => m.IsArchived),
+                "archived" => chat.Settings.Any(m => m.IsArchived),
+                _ => !chat.Settings.All(m => m.IsArchived),
             })
             .Where(chat => service is null || chat.Networks.Contains(service))
             .Where(chat => Filter.Length == 0 || chat.Title.Contains(Filter, StringComparison.CurrentCultureIgnoreCase) ||
                 chat.Label.Contains(Filter, StringComparison.CurrentCultureIgnoreCase))
-            .OrderByDescending(chat => chat.Members.Any(m => m.IsPinned))
+            .OrderByDescending(chat => chat.Settings.Any(m => m.IsPinned))
             .ThenByDescending(chat => chat.LastActivity ?? DateTimeOffset.MinValue)];
         if (keep is not null && rows.ToList().FindIndex(r => r.DisplayId == keep) is var at and >= 0) selected = at;
         selected = Math.Clamp(selected, 0, Math.Max(0, rows.Count - 1));
@@ -158,7 +158,7 @@ public sealed class ChatsApp : ConsoleApp
             var tags = string.Join("/", chat.Networks.Select(ConsoleLineFormatter.Tag).Where(t => t.Length > 0).Distinct());
             var unread = chat.Members.Sum(m => m.UnreadCount);
             var marked = chat.Members.Any(m => m.IsMarkedUnread);
-            var flags = (chat.Members.Any(m => m.IsPinned) ? "*" : "·") + (Shell.IsMuted(chat) ? "m" : "·") + (chat.Members.Any(m => m.IsArchived) ? "a" : "·") +
+            var flags = (chat.Settings.Any(m => m.IsPinned) ? "*" : "·") + (Shell.IsMuted(chat) ? "m" : "·") + (chat.Settings.Any(m => m.IsArchived) ? "a" : "·") +
                 (chat.IsGroup ? "g" : "·") + (chat.Members.Count > 1 ? "l" : "·");
             var cells = new List<ConsoleSpan>
             {

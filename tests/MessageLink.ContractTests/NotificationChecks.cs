@@ -644,6 +644,44 @@ internal static class NotificationChecks
                 Check(merges.Find(mergedId) is { Muted: true } && await repeats.DeliverDueAsync() == (lapsed ? 1 : 0) && f.Presenter.Shown == (lapsed ? 2 : 1));
                 Check(f.Backend.Reads == 0 && f.Backend.Sends == 0);
             });
+        // The settings are the Google Messages conversation's own, for its texts and for the calls it shows alike.
+        foreach (var called in new[] { false, true })
+            await Test($"{(called ? "A linked Voice call's" : "A conversation's own")} repeats follow the Google Messages conversation's mute, snooze, archive and name", async () =>
+            {
+                foreach (var quiet in new[] { "none", "muted", "muted until later", "mute ended", "snoozed", "archived" })
+                {
+                    var f = await Fixture.CreateAsync();
+                    var store = new MappedStore(); var clock = new ManualClock(DateTimeOffset.UtcNow); var now = clock.GetUtcNow();
+                    var preferences = new NotificationPreferences { RepeatInterval = TimeSpan.FromMinutes(15) };
+                    var text = VoiceLinked.Text(now, "Sam from work") with { UnreadCount = 1 }; var call = VoiceLinked.Call(now);
+                    var rows = new MemoryState(); var state = new PrivateState(rows, f.Tokens);
+                    var merges = new MergedConversations(state);
+                    await VoiceLinked.LinkAsync(rows, state, merges, text, call);
+                    var arrived = called ? call : text;
+                    f.Backend.Chats[text.Id] = text; f.Backend.Chats[call.Id] = call;
+                    f.Backend.Messages[(arrived.Id, "m")] = f.Backend.Message with { ChatId = arrived.Id, Timestamp = DateTimeOffset.UtcNow.AddSeconds(1) };
+                    var observer = new NotificationObserver(f.Backend, f.Backend, f.Backend, f.Tokens, store, f.Presenter, preferences, merges, f.Scopes);
+                    using var repeats = new NotificationRepeatService(observer, f.Backend, f.Backend, f.Tokens, store, f.Presenter, preferences, merges, clock, f.Scopes);
+                    await observer.ObserveAsync(new(RealtimeKind.Connected), default);
+                    await observer.ObserveAsync(new(RealtimeKind.MessageChanged, arrived.Id, ["m"]), default);
+                    Check(f.Presenter.Shown == 1);
+                    f.Backend.Chats[text.Id] = quiet switch
+                    {
+                        "muted" => text with { IsMuted = true }, "muted until later" => text with { IsMuted = true, MutedUntil = now.AddHours(1) },
+                        "mute ended" => text with { IsMuted = true, MutedUntil = now.AddMinutes(5) }, "snoozed" => text with { SnoozedUntil = now.AddHours(1) },
+                        "archived" => text with { IsArchived = true }, _ => text
+                    };
+                    // What the list holds once the setting is made: the conversation's row, observed again.
+                    merges.Observe([f.Backend.Chats[text.Id]]);
+                    clock.Advance(TimeSpan.FromMinutes(15));
+                    // A conversation read for itself is given with an ended mute already off (LocalPreferenceChatReader).
+                    if (quiet == "mute ended") f.Backend.Chats[text.Id] = text;
+                    var repeated = quiet is "none" or "mute ended";
+                    if (await repeats.DeliverDueAsync() != (repeated ? 1 : 0)) throw new Exception($"{quiet}: repeated={!repeated}");
+                    if (repeated) Check(f.Presenter.Last!.Title.Contains("Sam from work", StringComparison.Ordinal));
+                    Check(f.Backend.Reads == 0 && f.Backend.Sends == 0);
+                }
+            });
         await Test("A snooze that has not come due is left alone", async () =>
         {
             var fixture = await Fixture.CreateAsync(); fixture.Store.Record = null;

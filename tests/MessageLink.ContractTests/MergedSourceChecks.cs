@@ -24,6 +24,53 @@ internal static class MergedSourceChecks
         await PinSavedBeforeReadsBackAsync();
         await PinWaitsForSignInAsync();
         await HeldRouteSurvivesReopenAsync();
+        await LinkedCallerSendsAsync();
+        foreach (var copied in new[] { false, true }) await LinkedCallerDeletedAsync(copied);
+    }
+
+    // A conversation whose missed calls a Voice link shows keeps its own id and lists no members, so its sends under way
+    // and refused are its own to draw.
+    private static async Task LinkedCallerSendsAsync()
+    {
+        var (f, text, _) = await LinkedCallerAsync();
+        f.Backend.Allowed = true;
+        using var outbox = new Outbox(f.Backend, []);
+        using var history = new ConversationViewModel(f.Reader, new ConversationCache(), merges: f.Merges);
+        history.AttachOutbox(outbox);
+        await history.OpenAsync(text);
+        Check(history.IsMerged && history.SendChatId == text.Id && history.Messages.Any(m => m.Message.CallKind == "missed"));
+        outbox.Submit(text.Id, "Synthetic under way");
+        Check(history.Messages.Any(m => m.Message.Text == "Synthetic under way"));
+        try { await outbox.SendOperationAsync(text.Id, "Synthetic refused", _ => Task.FromException<SendReceipt>(new SendException(false, $"Synthetic refusal"))); }
+        catch (SendException) { }
+        Check(outbox.ForChat(text.Id).Any(m => m.State == OutgoingState.Rejected) && history.Messages.Any(m => m.Message.Text == "Synthetic refused"));
+        Console.WriteLine("PASS A conversation showing linked Voice calls draws its messages being sent and those refused");
+    }
+
+    // Deleted on the phone, it closes as any conversation does, whether or not the link has gone yet; a deleted call leaves it open.
+    private static async Task LinkedCallerDeletedAsync(bool copied)
+    {
+        var (f, text, call) = await LinkedCallerAsync();
+        var held = new HeldCopies();
+        held.Hold(text.Id, f.Backend.Rows[text.Id], fresh: true);
+        using var history = new ConversationViewModel(f.Reader, new ConversationCache(), merges: f.Merges, copies: copied ? held : null);
+        await history.OpenAsync(text);
+        await history.ApplyEventsAsync(f.Backend, [new(RealtimeKind.ChatDeleted, call.Id, [call.Id])], false, default);
+        Check(history.ActiveChatId == text.Id);
+        await history.ApplyEventsAsync(f.Backend, [new(RealtimeKind.ChatDeleted, text.Id, [text.Id])], false, default);
+        Check(history.ActiveChatId is null && !history.HasConversation);
+        Console.WriteLine($"PASS A deleted conversation showing linked Voice calls closes{(copied ? ", drawn from its copies" : "")}, and stays open when a call is deleted");
+    }
+
+    private static async Task<(Fixture F, ChatSummary Text, ChatSummary Call)> LinkedCallerAsync()
+    {
+        var f = new Fixture();
+        var text = VoiceLinked.Text(At); var call = VoiceLinked.Call(At.AddMinutes(1));
+        f.Backend.Chats = [text, call];
+        f.Backend.Rows[text.Id] = [Message(text.Id, "linked", 0)];
+        f.Backend.Rows[call.Id] = [call.Preview!];
+        await VoiceLinked.LinkAsync(f.Store, f.State, f.Merges, text, call);
+        return (f, text, call);
     }
 
     // A pinned service that stops and waits on the user (a session expired, a checkpoint, a pairing lost) is passed
