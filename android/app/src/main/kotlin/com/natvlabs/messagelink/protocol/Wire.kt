@@ -49,8 +49,11 @@ import java.time.ZoneOffset
  * with names once, and server, PC and phone update together.
  * 39: a create-only state.put write may carry if: neverHeld, which holds only where the server never kept the row; the phone sends none
  * (a PC moving its old preference files does), so nothing here changes.
+ * 40: media.read can preload a generated Messenger picture without refreshing the link card.
  */
-const val PROTOCOL = 39
+const val PROTOCOL = 40
+/** Older servers can remove a generated Messenger link card when its picture fails to load. */
+const val MEDIA_PREFETCH = 40
 /** The first protocol whose Send later carries photos and files: below it the composer keeps files for a send now. */
 const val SCHEDULED_FILES = 37
 /** The first protocol whose server sends the heartbeat a phone asks for: below it none comes, and a deadline would only raise false notices. */

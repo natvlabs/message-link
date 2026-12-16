@@ -827,16 +827,20 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
 
     // Photos, files and profile pictures: the helper holds the Facebook urls and downloads them with the session's own
     // cookies, then hands the bytes over in chunks.
-    public async Task<byte[]> ReadImageAsync(MessageAttachment attachment, CancellationToken cancellationToken = default, bool inline = false)
+    public Task<byte[]> ReadImageAsync(MessageAttachment attachment, CancellationToken cancellationToken = default, bool inline = false)
+        => ReadPictureAsync(ImageSource(attachment, inline), false, cancellationToken);
+
+    public Task<byte[]> PrefetchLinkImageAsync(MessageAttachment attachment, CancellationToken cancellationToken)
+        => ReadPictureAsync(attachment, true, cancellationToken);
+
+    private async Task<byte[]> ReadPictureAsync(MessageAttachment attachment, bool prefetch, CancellationToken cancellationToken)
     {
-        // A video always shows its still rather than the clip. A photo shows its smaller copy only while it is drawn
-        // in the conversation: opening it is a request for the photograph, and answering that with the copy Facebook
-        // sends for a thumbnail is what makes opened pictures look soft.
         using var memory = new MemoryStream();
-        await CopyToAsync(ImageSource(attachment, inline), memory, cancellationToken);
+        await ReadMediaAsync(attachment, memory, prefetch, cancellationToken);
         return memory.ToArray();
     }
 
+    // A video always shows its still. Opening a photo needs the original because the thumbnail looks soft.
     private static MessageAttachment ImageSource(MessageAttachment attachment, bool inline) =>
         (inline || attachment.Type == "video") && attachment.SourceUrl is { Length: > 0 } smaller ? attachment with { Id = smaller } : attachment;
 
@@ -863,14 +867,17 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     // out, stopped for a sign-in or given up, the person has to act instead.
     private MessageLink.Core.Backend.BackendException NotConnected() => Helper.Availability.NotConnected(Tag);
 
-    public async Task CopyToAsync(MessageAttachment attachment, Stream destination, CancellationToken cancellationToken = default)
+    public Task CopyToAsync(MessageAttachment attachment, Stream destination, CancellationToken cancellationToken = default)
+        => ReadMediaAsync(attachment, destination, false, cancellationToken);
+
+    private async Task ReadMediaAsync(MessageAttachment attachment, Stream destination, bool prefetch, CancellationToken cancellationToken)
     {
         if (!IsConnected || helper is not { } started)
             throw NotConnected();
         var id = Models.NativeMedia(attachment);
         var avatar = attachment.Id is null;
         await HelperMediaTransfer.ReadAsync(MediaRules, (method, parameters, token) => started.CallAsync(method, parameters, token),
-            offset => new { id, offset, avatar }, destination, cancellationToken);
+            offset => new { id, offset, avatar, prefetch }, destination, cancellationToken);
     }
 
     // Text messages. A send whose outcome the helper could not confirm is reported as unknown, never retried: the

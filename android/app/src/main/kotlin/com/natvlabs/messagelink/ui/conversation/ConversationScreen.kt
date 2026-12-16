@@ -700,23 +700,40 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     val pictures = LocalPictures.current
     val prefetchDensity = LocalDensity.current
     val latestRows by rememberUpdatedState(rows)
-    LaunchedEffect(chatId, pictures, prefetchDensity, chat.group) {
+    LaunchedEffect(chatId, pictures, prefetchDensity, chat.group, chat.spam) {
         val load = pictures ?: return@LaunchedEffect
-        snapshotFlow { (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) to listState.layoutInfo.viewportSize.width }
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val first = (info.visibleItemsInfo.lastOrNull()?.index ?: 0) + 1
+            val rows = latestRows
+            rows.subList(first.coerceAtMost(rows.size), (first + AHEAD_ROWS).coerceAtMost(rows.size)).toList() to info.viewportSize.width
+        }
             .distinctUntilChanged()
-            .collectLatest { (last, viewport) ->
+            .collectLatest { (ahead, viewport) ->
                 if (viewport <= 0) return@collectLatest
-                for (row in latestRows.drop(last + 1).take(AHEAD_ROWS)) {
+                for (row in ahead) {
                     val messages = (row as? ThreadRow.Said)?.messages.orEmpty().take(MaxTiles)
-                    val width = with(prefetchDensity) {
+                    val available = with(prefetchDensity) {
                         val inset = Grid.margin * 2 + Grid.bubbleFarGap +
                             if (chat.group && messages.firstOrNull()?.outgoing == false) Grid.groupAvatar + 8.dp else 0.dp
-                        minOf(Grid.photo.roundToPx(), viewport - inset.roundToPx()).coerceAtLeast(1)
+                        (viewport - inset.roundToPx()).coerceAtLeast(1)
                     }
+                    val width = minOf(available, with(prefetchDensity) { Grid.photo.roundToPx() })
                     val gap = with(prefetchDensity) { TileGap.roundToPx() }
                     if (row is ThreadRow.Photos && width <= gap * 2) continue
                     val tiles = if (row is ThreadRow.Photos) tileLayout(messages.size, width, gap) else null
                     for ((index, message) in messages.withIndex()) {
+                        val link = message.body as? Body.Link
+                        if (link != null) {
+                            val picture = link.picture ?: continue
+                            val wide = minOf(available, with(prefetchDensity) { Grid.linkCard.roundToPx() })
+                            val space = androidx.compose.ui.unit.IntSize(wide, (wide / linkAspect(link)).toInt().coerceAtLeast(1))
+                            if (!chat.spam && DecodedPictures.covering(picture, true, space) == null && store.canPrepareLink(message, picture)) {
+                                val bytes = store.aheadPicture(picture) ?: continue
+                                DecodedPictures.prepare(picture, inline = true, { _, _ -> bytes }, want = space)
+                            }
+                            continue
+                        }
                         val photo = message.body as? Body.Photo ?: continue
                         val picture = photo.picture ?: continue
                         val space = tiles?.get(index)?.let { androidx.compose.ui.unit.IntSize(it.width, it.height) }

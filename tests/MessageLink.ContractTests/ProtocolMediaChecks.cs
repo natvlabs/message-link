@@ -49,6 +49,7 @@ internal static partial class ProtocolMediaChecks
         await DraftPicturesAsync();
         await PlayedClipsAsync();
         await ClientVideoStillsAsync();
+        await PrefetchAsync();
         await ReadRulesAsync();
         await ReadCacheAsync();
         await ScriptedHostAsync();
@@ -79,6 +80,13 @@ internal static partial class ProtocolMediaChecks
             using var memory = new MemoryStream();
             await stream.CopyToAsync(memory, ct);
             return memory.ToArray();
+        }
+
+        public async Task<byte[]> PrefetchLinkImageAsync(MessageAttachment attachment, CancellationToken ct)
+        {
+            Count("prefetch");
+            await Enter("prefetch", ct);
+            throw new BackendException(BackendFailure.Unavailable, $"Expired picture.");
         }
 
         public async Task<byte[]> ReadImageAsync(MessageAttachment attachment, CancellationToken ct = default, bool inline = false)
@@ -172,21 +180,21 @@ internal static partial class ProtocolMediaChecks
 
         public Task Ended { get; }
 
-        public RawHost(ProtocolServices services, OperationJournal? journal = null, Action<string>? log = null, MediaReadCache? cache = null)
+        public RawHost(ProtocolServices services, OperationJournal? journal = null, Action<string>? log = null, MediaReadCache? cache = null, int highest = ProtocolVersion.Current)
         {
             var (client, server) = ProtocolRig.CreatePair();
             wire = client;
             // A finished read is kept for a minute here, not two seconds, so a test that starves for a while does not
             // fetch twice.
             // A bare dispatcher: the media cache is the dispatcher's own, checked alone.
-            Dispatcher = new ProtocolDispatcher(server, services, "9.9.9", log: log, journal: journal, mediaCache: cache ?? new MediaReadCache { FinishedLifetime = TimeSpan.FromMinutes(1) });
+            Dispatcher = new ProtocolDispatcher(server, services, "9.9.9", log: log, journal: journal, mediaCache: cache ?? new MediaReadCache { FinishedLifetime = TimeSpan.FromMinutes(1) }) { HighestProtocol = highest };
             Ended = Dispatcher.Start();
         }
 
-        public async Task HelloAsync()
+        public async Task HelloAsync(int version = ProtocolVersion.Minimum, int? expected = null)
         {
-            await wire.SendAsync(Frames.Serialize(new HelloFrame(ProtocolVersion.Minimum, "1.0.0")));
-            Check(await NextFrameAsync() is HelloFrame { Error: null });
+            await wire.SendAsync(Frames.Serialize(new HelloFrame(version, "1.0.0", MinProtocol: ProtocolVersion.Minimum)));
+            Check(await NextFrameAsync() is HelloFrame { Error: null } hello && hello.Protocol == (expected ?? version));
         }
 
         public async Task<Frame> NextFrameAsync()
@@ -1336,6 +1344,46 @@ internal static partial class ProtocolMediaChecks
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => onWrite();
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) { onWrite(); return ValueTask.CompletedTask; }
+    }
+
+    private static async Task PrefetchAsync()
+    {
+        const string id = "messenger-media:link-preview:synthetic";
+        var attachment = AttachmentOf(id) with { Link = "https://example.test/" };
+        var visible = new MediaReadParams(attachment, 0, 10, Inline: true);
+        var ahead = visible with { Prefetch = true };
+        var fake = new MediaFake();
+        fake.Images[id + ":inline"] = [1];
+        using var raw = new RawHost(HostOf(fake, new UploadStore()));
+        await raw.HelloAsync(ProtocolVersion.Current);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.Enter = (method, ct) =>
+        {
+            entered.TrySetResult();
+            return method == "prefetch" ? release.Task.WaitAsync(ct) : Task.CompletedTask;
+        };
+        foreach (var invalid in new[] { ahead with { Inline = false }, ahead with { Save = true } })
+            Check((await raw.AskAsync(ProtocolMethods.MediaRead, invalid)).Error?.Code == ProtocolErrorCodes.InvalidRequest);
+        var pending = await raw.SendRequestAsync(ProtocolMethods.MediaRead, ahead);
+        await Within(entered.Task);
+        try
+        {
+            Check(fake.CallsOf("prefetch") == 1, "a preload used the foreground read");
+            Check((await raw.AskAsync(ProtocolMethods.MediaRead, visible)).Error is null, "the foreground joined a pending preload");
+        }
+        finally { release.TrySetResult(); }
+        var failed = await raw.NextResponseAsync();
+        Check(failed.Id == pending && failed.Error is not null);
+        Check((await raw.AskAsync(ProtocolMethods.MediaRead, ahead)).Error is not null && fake.CallsOf("prefetch") == 2);
+        using var older = new RawHost(HostOf(fake, new UploadStore()));
+        await older.HelloAsync(39);
+        Check((await older.AskAsync(ProtocolMethods.MediaRead, ahead)).Error?.Code == ProtocolErrorCodes.NotSupported);
+        Check((await older.AskAsync(ProtocolMethods.MediaRead, visible)).Error is null && fake.CallsOf("read") == 2);
+        using var olderServer = new RawHost(HostOf(fake, new UploadStore()), highest: 39);
+        await olderServer.HelloAsync(ProtocolVersion.Current, expected: 39);
+        Check((await olderServer.AskAsync(ProtocolMethods.MediaRead, visible)).Error is null && fake.CallsOf("read") == 3);
+        Console.WriteLine("PASS A failed Messenger picture preload stays separate from on-screen reads and requires protocol 40");
     }
 
     private static async Task ReadRulesAsync()

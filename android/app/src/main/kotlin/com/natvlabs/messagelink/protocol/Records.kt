@@ -408,7 +408,7 @@ fun isReactionEmoji(key: String): Boolean {
 @Serializable data class ChatMutationParams(val clientOpId: String, val chatId: String)
 
 /** [inline]: the smaller copy a conversation draws; without it, the picture itself. [save]: the file as saved. */
-@Serializable data class MediaReadParams(val attachment: MessageAttachment, val offset: Long, val count: Int, val inline: Boolean = false, val save: Boolean = false)
+@Serializable data class MediaReadParams(val attachment: MessageAttachment, val offset: Long, val count: Int, val inline: Boolean = false, val save: Boolean = false, val prefetch: Boolean = false)
 
 /** What this device says of itself (client.state): all four are required. */
 @Serializable data class ClientStateParams(val presence: Boolean, val busy: Boolean, val privateReading: List<String>, val linkPreviews: Boolean)

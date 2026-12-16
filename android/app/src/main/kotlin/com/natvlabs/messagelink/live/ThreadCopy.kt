@@ -87,6 +87,7 @@ internal class ThreadCopy(
 
     fun holds(member: String) = member in held
     fun messagesOf(member: String): List<ChatMessage>? = held[member]?.messages
+    suspend fun localMessages(member: String): List<ChatMessage> = messagesOf(member) ?: readKept(member)?.messages.orEmpty()
     fun isStale(member: String) = member in stale
     fun heldIds(): List<String> = held.keys.toList()
     /** Held from a copy with no revision: read again when next opened. */

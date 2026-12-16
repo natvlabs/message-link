@@ -165,6 +165,7 @@ class LiveInbox(
     private val opened: suspend (Throwable?) -> Unit = {},
     // Android's on the phone; a check's own, as the PC's JVM answers 0 for Android's and so never spaces anything.
     private val typingClock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val prepareLink: (suspend (LiveInbox, Picture) -> Boolean)? = null,
     /** Whether the server sends this phone its hourly heartbeat (protocol 36), as each connection's registration finds: the phone keeps a deadline on it (ServerWatch). */
     private val heartbeats: (Boolean) -> Unit = {},
 ) {
@@ -939,28 +940,72 @@ class LiveInbox(
             .sortedByDescending { it.lastActivity ?: Instant.EPOCH }
             .take(ThreadCopy.KEEP_AHEAD).map { it.id }.toList()
         val missing = threadCopy.notKept(wanted)
+        val recent = wanted.filter(LinkPictures::supports).take(LinkPictures.CHATS)
+        // Start as soon as the newest copies are available, without waiting for all 200 conversations.
+        val lastRecent = missing.indexOfLast { it in recent }
+        if (lastRecent < 0) prepareRecentLinks(recent)
         if (missing.isEmpty()) return
         val clock = System.nanoTime()
         var kept = 0
         var refused = 0
-        for (id in missing) {
+        for ((index, id) in missing.withIndex()) {
             if (!foreground || !connected) break
             val result = try {
                 session.read(Methods.HistorySync, paramsOf(HistorySyncParams(id, null, heldOnly = true)), HistorySyncResult.serializer())
             } catch (e: ServerRefused) {
                 // Not held by the server yet: kept when it is, or opened.
-                refused++; continue
+                refused++; null
             } catch (e: java.io.IOException) {
                 break
             } catch (e: kotlinx.serialization.SerializationException) {
-                refused++; continue
+                refused++; null
             }
-            if (threadCopy.readAhead(id, null, result)) kept++
+            if (result != null && threadCopy.readAhead(id, null, result)) kept++
+            if (index == lastRecent) prepareRecentLinks(recent)
+            if (result == null) continue
             // One at a time, so the screens' own reads never wait behind a run of these.
             delay(KEEP_AHEAD_PACE_MS)
         }
         log("live kept ahead wanted=${wanted.size} missing=${missing.size} kept=$kept refused=$refused ms=${(System.nanoTime() - clock) / 1_000_000}")
     }
+
+    private var preparingLinks: Job? = null
+
+    private fun prepareRecentLinks(ids: List<String>) {
+        val prepare = prepareLink ?: return
+        if (preparingLinks?.isActive == true) return
+        preparingLinks = scope.launch {
+            var row: ChatSummary? = null
+            var choices = replica.version
+            LinkPictures.recent(ids, { id ->
+                val images = if (isOpen(id)) emptyList() else linksOf(id)
+                row = summaries[id]
+                choices = replica.version
+                images
+            }) { image ->
+                val id = row?.id ?: return@recent false
+                if (foreground && connected && !isOpen(id) && summaries[id] === row && choices == replica.version)
+                    prepare(this@LiveInbox, Picture(image.id!!, image)) else false
+            }
+        }
+    }
+
+    // A push uses its own connection and its replayed settings as well as any stricter local choice.
+    private suspend fun linksOf(id: String, ahead: MessageAttachment? = null, awayReading: Boolean? = null, version: Int = session.openNow()?.version ?: 0): List<MessageAttachment> {
+        fun active() = if (awayReading == null) foreground && connected else !foreground
+        if (!LinkPictures.supports(id) || !active()) return emptyList()
+        val messages = threadCopy.localMessages(id)
+        val row = summaries[id] ?: return emptyList()
+        if (!active() || id in summaries.owed()) return emptyList()
+        return LinkPictures.wanted(row, messages, awayReading == true || readsPrivately(serviceOf(id)!!), ahead, version)
+    }
+
+    suspend fun canPrepareLink(id: String, image: MessageAttachment): Boolean = withContext(confined) {
+        isOpen(id) && linksOf(id, image).isNotEmpty()
+    }
+
+    internal suspend fun linksWhileAway(id: String, privateReading: Boolean, version: Int = 0) =
+        withContext(confined) { linksOf(id, awayReading = privateReading, version = version) }
 
     /** The copies held compared with the server's, unless they were within the last half hour (CatchUp.checkCopies). [now]: the wall clock's milliseconds. */
     internal suspend fun checkCopies(now: Long = System.currentTimeMillis()): Unit = withContext(confined) { catchUp.checkCopies(now) }

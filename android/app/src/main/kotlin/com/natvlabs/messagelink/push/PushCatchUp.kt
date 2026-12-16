@@ -10,6 +10,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.natvlabs.messagelink.live.InboxCache
 import com.natvlabs.messagelink.live.Pushed
+import com.natvlabs.messagelink.live.LinkPictures
 import com.natvlabs.messagelink.live.PushTarget
 import com.natvlabs.messagelink.live.Remembered
 import com.natvlabs.messagelink.live.ServerStore
@@ -109,7 +110,8 @@ object PushCatchUp {
         val kept = cache.readForCatchUp()
         val pictures = com.natvlabs.messagelink.live.PictureFiles(context)
         // One copy for the whole read, the screens' or the kept one; a queued job of a forgotten server never writes into the next server's.
-        val target = PushTarget.choose(cache) { ServerStore(context).read()?.deviceId == saved.deviceId }
+        fun sameServer() = ServerStore(context).read()?.deviceId == saved.deviceId
+        val target = PushTarget.choose(cache, ::sameServer)
         if (linger > 0) PhoneDiary.write("catch-up lingering ms=$linger")
         // The phone's node is held for the read (withServer): the screens' grace cannot cut it from under this job, and it stops when this ends unless
         // the screens or another action still need it.
@@ -156,6 +158,18 @@ object PushCatchUp {
                         val outcome = target.advance(kept) { it.copy(shared = replica.serverSnapshot(), position = replica.held, revs = replica.revsSnapshot(), feed = feed) }
                         if (outcome == "advanced") PhoneDiary.write("catch-up advanced from=${kept?.feed?.seq} to=${feed.seq}")
                         else PhoneDiary.write("catch-up advanced=no reason=$outcome")
+                        // Only after a complete replay: the device's private-reading choices may have changed meanwhile.
+                        fun away() = !com.natvlabs.messagelink.AppFront.inFront && target.stillCurrent()
+                        if ((outcome == "advanced" || target.toLive) && away()) {
+                            val head = cache.readHead() ?: return@read
+                            if (head.profile != kept?.profile) return@read
+                            PushPictures.recentLinks(head.copy(shared = replica.serverSnapshot()), ahead, cache::readConversation, target, connection.version) { image ->
+                                if (!away() || pictures.has(image.id!! + "#inline")) false else LinkPictures.attempt(image.id) {
+                                    // Opening the app hands the inbox to the screens, but the same phone can still use the finished picture.
+                                    PushPictures.keep(connection, pictures, listOf(image), ::sameServer) > 0
+                                }
+                            }
+                        }
                     },
                     lingerMs = linger,
                     // The screens' own feed takes over once the app is opened.

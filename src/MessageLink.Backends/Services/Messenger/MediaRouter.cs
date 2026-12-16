@@ -34,6 +34,14 @@ internal sealed class MediaRouter(ConversationOwners owners,
         }
     }
 
+    public Task<byte[]> PrefetchLinkImageAsync(MessageAttachment attachment, CancellationToken cancellationToken)
+    {
+        if (!MessengerModels.IsGeneratedLinkPicture(attachment)) throw new NotSupportedException();
+        return KeptAsync(owners.MediaOwner(attachment).ImageKey(attachment, true),
+            token => owners.OfMedia(attachment) is MessengerBackend messenger
+                ? messenger.PrefetchLinkImageAsync(attachment, token) : throw new NotSupportedException(), cancellationToken);
+    }
+
     private Task<byte[]> ReadProviderImageAsync(MessageAttachment attachment, CancellationToken cancellationToken, bool inline)
         => DraftMediaStore.TryRead(attachment.SourceUrl, out var bytes) ? Task.FromResult(bytes)
             : inline && stills is not null && ProviderMedia.DerivesVideoStill(attachment) ? ReadDerivedStillAsync(attachment, cancellationToken)
@@ -122,7 +130,9 @@ internal sealed class MediaRouter(ConversationOwners owners,
         if (string.IsNullOrEmpty(key) ||
             await MessageLink.Presentation.Services.NotificationIdentity.ProfileAsync(tokens, cancellationToken) is not { } profile) return null;
         if (await disk.HoldsAsync(profile, key, cancellationToken)) return 0;
-        var bytes = await ReadProviderImageAsync(picture, cancellationToken, inline: true);
+        var bytes = MessengerModels.IsGeneratedLinkPicture(picture)
+            ? await PrefetchLinkImageAsync(picture, cancellationToken)
+            : await ReadProviderImageAsync(picture, cancellationToken, inline: true);
         return bytes.LongLength;
     }
 

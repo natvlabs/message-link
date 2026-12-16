@@ -1,7 +1,7 @@
 # The Message Link protocol
 
 This is the wire contract between a Message Link server and its clients: the Windows app, the Android app and the
-terminal client `mlink`. It describes protocol version 39. A client in any language that follows it can talk to either
+terminal client `mlink`. It describes protocol version 40. A client in any language that follows it can talk to either
 server (`MessageLinkServer.exe` or the `messages-server` Linux image), because both run the same
 [server engine](GLOSSARY.md#terms).
 
@@ -291,7 +291,7 @@ A client moves through these states in order. The server's side of each is the s
    [Admission and joining](#admission-and-joining)). The door answers with an error status, or upgrades.
 3. **Negotiate.** The client MUST send `hello` first, with the highest version it speaks in `protocol` and the lowest it
    accepts in `minProtocol`. The server chooses the highest version both speak and answers with its own `hello` naming
-   it. The server serves 25 through 39. If there is no common version, or the server holds an account that needs a newer
+   it. The server serves 25 through 40. If there is no common version, or the server holds an account that needs a newer
    client (an added account beside a service's first needs 30), it answers a `hello` with `error`
    `protocol_unsupported` and no common version, and serves nothing more. A client MUST then stop and ask the person to
    update; it MUST NOT reconnect in a loop. A client MUST likewise refuse a server whose chosen version is below the
@@ -1039,6 +1039,13 @@ AttachmentMeta has the same fields as UploadRef without `uploadId`: it describes
 | `count` | integer | yes | How many bytes. |
 | `inline` | boolean | no | The smaller copy a conversation draws. |
 | `save` | boolean | no | The file as it would be saved; for a video, the clip rather than its still. |
+| `prefetch` | boolean | no | Read a generated Messenger link picture ahead of display. Requires protocol 40, `inline: true` and `save` false or absent. Defaults to false. |
+
+Set `prefetch` on every chunk only for a picture already attached to a Messenger link card by the helper
+(`messenger-media:link-preview:`, with the optional account prefix after `messenger-media:`). The server uses the
+attached picture alone. A failed preload leaves the message and card intact and never requests the page. An on-screen
+read keeps its own retry even during a preload. Below 40, skip the preload entirely. An older server ignores the flag
+and could refresh the page on failure.
 
 | MediaChunk | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -2102,6 +2109,7 @@ version they speak in `hello`, and the server picks the highest both speak.
 | 37 | Files in scheduled sends. |
 | 38 | Names in scheduled sends. |
 | 39 | `if: neverHeld` on a create-only `state.put` write. |
+| 40 | `media.read` accepts `prefetch` for generated Messenger link pictures. |
 
 Both servers and all three clients move to a new version together: the Windows app and the server share one version
 number, and Android's `PROTOCOL` and `mlink` follow in the same change.

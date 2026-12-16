@@ -38,6 +38,12 @@ class PushTarget private constructor(
         return !lost
     }
 
+    internal fun stillCurrent() = synchronized(Pushed.gate) { current() }
+
+    /** The screens can still own the copy with the app in the background. Check their newer rows and local choices too. */
+    internal suspend fun linksWhileAway(id: String, privateReading: Boolean, protocol: Int) =
+        live?.linksWhileAway(id, privateReading, protocol)
+
     /** Where the feed is read on from: the screens' list when they hold it, the kept list's ([keptRevision]) otherwise. */
     suspend fun feedSince(keptRevision: String?): String? = if (live != null) live.feedRevision() else keptRevision
 
