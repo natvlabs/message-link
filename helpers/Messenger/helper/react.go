@@ -122,7 +122,7 @@ func (a *adapter) reactEncrypted(ctx context.Context, key int64, target viewMess
 		return nil, "react_failed"
 	}
 	a.remember(ctx, key, target.ID, self, reaction)
-	a.out.write(response{Event: "changed", Result: a.chats.react(key, target.ID, self, reaction)})
+	a.out.write(response{Event: "changed", Result: a.chats.react(key, target.ID, self, reaction, 0)})
 	logf("react chat=%s encrypted accepted remove=%v", tag(key), reaction == "")
 	return map[string]any{"outcome": "accepted"}, ""
 }

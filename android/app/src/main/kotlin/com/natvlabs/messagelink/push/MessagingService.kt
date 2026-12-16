@@ -45,9 +45,9 @@ object Pushes {
         // Every push the phone can open is a sign of its server, a "heartbeat" (protocol 36) only that.
         runCatching { ServerWatch.heard(context, sentAt) }.onFailure { PhoneDiary.write("server watch heard failed type=${it.javaClass.simpleName}") }
         when (push.kind) {
-            "message" -> {
+            "message", "reaction" -> {
                 if (Notifications.posted(context, push) == ConversationNotifications.Posted.OnScreen) PhoneDiary.write("push not shown reason=on_screen")
-                keep(context, push)
+                if (push.kind == "message") keep(context, push)
             }
             "read" -> {
                 Notifications.read(context, push.chatId)

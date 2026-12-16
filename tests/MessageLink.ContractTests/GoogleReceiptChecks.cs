@@ -116,6 +116,10 @@ internal static class GoogleReceiptChecks
         var direct = GoogleGroup with { Group = false, Participants = [GoogleMe, new("+15550001", "Ann Lee", false, "p1", First: "Ann")] };
         var chat = GoogleModels.Map(direct);
         var echo = new GoogleMessage("m", "g", "p0", "Synthetic", Now, "OUTGOING_SENDING", TmpId: "txn", Transport: "RCS");
+        var reacted = GoogleModels.Map(echo with { Reactions = [new("❤️", "p1")] }, direct);
+        Check(MessageLink.Core.Services.ReactionAddition.Between(GoogleModels.Map(echo, direct), reacted)
+            is [{ ParticipantId: "+15550001", Key: "❤️", MessageId: "google-direct:m" }]);
+        Check(MessageLink.Core.Services.ReactionAddition.Between(reacted, reacted) is null);
         var delivered = GoogleModels.MergeUpdate(echo, echo with { Status = "OUTGOING_DELIVERED", TmpId = null });
         var held = GoogleModels.MergeUpdate(delivered, echo with { Status = "OUTGOING_COMPLETE", TmpId = null });
         Check(held.Status == "OUTGOING_DELIVERED" && held.TmpId == "txn");

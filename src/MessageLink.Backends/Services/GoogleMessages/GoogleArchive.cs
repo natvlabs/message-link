@@ -386,6 +386,14 @@ internal sealed class GoogleArchive(MessageArchive store)
         }
     }
 
+    internal async Task<GoogleMessage?> ReactionTargetAsync(GoogleMessage current)
+    {
+        if (Profile is not { } account || !current.Status.StartsWith("OUTGOING_", StringComparison.Ordinal) ||
+            current.Reactions is not { Length: > 0 }) return null;
+        var earlier = await ReadMessageAsync(account, current.Id, CancellationToken.None).ConfigureAwait(false);
+        return Profile == account && earlier?.ChatId == current.ChatId && earlier.Id == current.Id && earlier.At == current.At ? earlier : null;
+    }
+
     public async Task<GoogleMessage?> ReadMessageAsync(string account, string id, CancellationToken token)
     {
         lock (sync)

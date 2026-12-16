@@ -65,7 +65,8 @@ internal class ConversationNotifications(private val shade: Shade, private val m
     companion object {
         const val REMINDER_TAG = "reminder"
         const val SCHEDULED_TAG = "scheduled"
-        private val ALL_TAGS = Kind.entries.map { it.tag } + REMINDER_TAG + SCHEDULED_TAG
+        const val REACTION_TAG = "reaction"
+        private val ALL_TAGS = Kind.entries.map { it.tag } + REMINDER_TAG + SCHEDULED_TAG + REACTION_TAG
     }
 }
 

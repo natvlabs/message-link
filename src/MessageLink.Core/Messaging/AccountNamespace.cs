@@ -46,6 +46,7 @@ public sealed class AccountNamespace
     public MessageLink.Core.Services.RealtimeEvent Map(MessageLink.Core.Services.RealtimeEvent value) => Key is null ? value : value with
     {
         ChatId = value.ChatId is null ? null : Qualify(value.ChatId),
+        ReactionAdds = value.ReactionAdds?.Select(r => r with { MessageId = Qualify(r.MessageId) }).ToArray(),
         Ids = value.Ids?.Select(Qualify).ToArray(), Scope = value.Scope is null ? null : Qualify(value.Scope)
     };
     public MessageAttachment Map(MessageAttachment value) => Key is null ? value : value with

@@ -27,7 +27,13 @@ internal sealed class InstagramKind(IStateProtector protector, IAppPresence pres
     public static InstagramBackend Of(ProviderAccounts.Account account) => account.Own<InstagramBackend>();
 
     public override ProviderAccounts.Account Make(ProviderAccounts.Registration row, ProviderAccountSlot slot) =>
-        new ProviderAccounts.Account<InstagramBackend>(row, slot, this, new(protector, presence, accountSlot: slot));
+        new ProviderAccounts.Account<InstagramBackend>(row, slot, this, new(protector, presence, accountSlot: slot)
+        {
+            // The server attaches its history reader after existing accounts have been created.
+            // Resolve it at arrival time and keep this account's qualified chat and message ids.
+            SavedReactionTarget = (chat, target, token) =>
+                instagram.SavedReactionTarget?.Invoke(chat, target, token) ?? Task.FromResult<ChatMessage?>(null)
+        });
 
     public override bool SessionSavedAt(string root) => InstagramSessionStore.Exists(Path.Combine(root, "Instagram"));
 

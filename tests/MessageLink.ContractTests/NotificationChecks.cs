@@ -1,13 +1,73 @@
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
+using MessageLink.Protocol;
 
 internal static class NotificationChecks
 {
+    private sealed record EarlierChange(RealtimeKind Kind, string ChatId, string[] Ids, bool IsNewMessage);
+
     public static async Task RunAsync()
     {
         var passed = 0;
         async Task Test(string name, Func<Task> test) { await test(); passed++; Console.WriteLine("PASS " + name); }
+        await Test("A reaction to an old sent message notifies once even when the conversation is read", async () =>
+        {
+            var f = new Fixture();
+            f.Backend.Chat = f.Backend.Chat with { Type = "group", Participants = [new("p", "Alex", IsSelf: false)], UnreadCount = 0, ReadUpTo = DateTimeOffset.UtcNow };
+            f.Backend.Message = f.Backend.Message with { IsOutgoing = true, Timestamp = DateTimeOffset.UtcNow.AddDays(-1) };
+            var observer = new NotificationObserver(f.Backend, f.Backend, f.Backend, f.Tokens, f.Store, f.Presenter, new());
+            var change = new RealtimeEvent(RealtimeKind.MessageChanged, "c", ["m"], false, DateTimeOffset.UtcNow, ReactionAdds: [new("m", "p", "❤️")]);
+            await observer.ObserveAsync(change, default);
+            await observer.ObserveAsync(change, default);
+            Check(f.Presenter.Shown == 1 && f.Presenter.Last is { Title: "Alex · Chat", Preview: "Reacted ❤️ to “Text”" } && f.Backend.Reads == 0);
+        });
+        await Test("An older client sees a redraw and an older server supplies no reaction", () =>
+        {
+            var next = new RealtimeEvent(RealtimeKind.MessageChanged, "c", ["m"], false, ReactionAdds: [new("m", "p", "👍")]);
+            var earlier = ProtocolJson.FromElement<EarlierChange>(ProtocolJson.ToElement(next))!;
+            Check(earlier is { Kind: RealtimeKind.MessageChanged, IsNewMessage: false, Ids: ["m"] });
+            Check(ProtocolJson.FromElement<RealtimeEvent>(ProtocolJson.ToElement(earlier)) is { ReactionAdds: null, ReactionChat: null });
+            return Task.CompletedTask;
+        });
+        await Test("Instagram reactions use the poll and kept message only, respecting privacy and quiet conversations", async () =>
+        {
+            var f = new Fixture();
+            var settings = new NotificationPreferences();
+            var chats = new CountingChatReader(f.Backend, () => throw new Exception("unexpected chat read"));
+            f.Backend.BeforeResolve = () => throw new Exception("unexpected message read");
+            var observer = new NotificationObserver(chats, f.Backend, f.Backend, f.Tokens, f.Store, f.Presenter, settings, accountScopes: f.Scopes);
+            var chat = f.Backend.Chat with { Id = "instagram:c", Title = "Alex", Network = "Instagram", UnreadCount = 0,
+                Participants = [new("p", "Alex", IsSelf: false), new("self", "Me", IsSelf: true)] };
+            var change = new RealtimeEvent(RealtimeKind.MessageChanged, chat.Id, ["notice"], false, DateTimeOffset.UtcNow,
+                ReactionAdds: [new("m", "p", "👍")], ReactionChat: chat);
+            change = ProtocolJson.FromElement<RealtimeEvent>(ProtocolJson.ToElement(change))!;
+            f.Backend.Message = f.Backend.Message with { ChatId = chat.Id };
+            await observer.ObserveAsync(change, default);
+            f.Backend.Message = f.Backend.Message with { IsOutgoing = true, Type = "photo" };
+            await observer.ObserveAsync(change with { ReactionAdds = [new("m", "self", "👍")] }, default);
+            await observer.ObserveAsync(change with { ReactionChat = chat with { IsMuted = true } }, default);
+            await observer.ObserveAsync(change with { IsHistory = true }, default);
+            await observer.ObserveAsync(change with { ReceivedAt = DateTimeOffset.UtcNow.AddHours(-1) }, default);
+            settings.WindowFocused = true;
+            await observer.ObserveAsync(change, default);
+            Check(f.Presenter.Shown == 0);
+            settings.WindowFocused = false;
+            await observer.ObserveAsync(new(RealtimeKind.Connected), default);
+            await observer.ObserveAsync(change with { ReactionAdds = [new("m", "p", "😂", DateTimeOffset.UtcNow.AddHours(-3))] }, default);
+            Check(f.Presenter.Shown == 0);
+            await observer.ObserveAsync(change, default);
+            Check(f.Presenter.Last is { Title: "Alex", Preview: "Reacted 👍 to your message", Record: { CanRead: false, CanReply: false } });
+            f.Store.Record = null;
+            settings.Options = settings.Options with { Detail = NotificationDetail.None };
+            await observer.ObserveAsync(change with { ReactionAdds = [new("m", "p", "😂")] }, default);
+            Check(f.Presenter.Shown == 2 && f.Presenter.Last is { Title: "Message Link", Preview: "New message" });
+            f.Store.Record = null;
+            settings.Options = settings.Options with { Detail = NotificationDetail.SenderOnly };
+            await observer.ObserveAsync(change with { ReactionAdds = [new("m", "p", "❤️", DateTimeOffset.UtcNow)] }, default);
+            Check(f.Presenter.Shown == 3 && f.Presenter.Last is { Title: "Alex", Preview: "New reaction" });
+            Check(f.Scopes.ChatLookups == 0 && f.Backend.PermissionChecks == 0 && f.Backend.Reads == 0);
+        });
         await Test("A conversation that left the list takes its notifications with it, from before a restart too; another's, and a reminder, stay", async () =>
         {
             var fixture = await Fixture.CreateAsync();
@@ -808,8 +868,9 @@ internal static class NotificationChecks
     {
         public (bool Reply, bool Read) GetNotificationActions(string chatId) => (true, true);
     }
-    private class Backend : IMessageSender, IReadStateWriter, IChatReader
+    private class Backend : IMessageSender, IReadStateWriter, IChatReader, IMessagePeek
     {
+        public ValueTask<ChatMessage?> PeekAsync(string chatId, string messageId, CancellationToken cancellationToken = default) => ValueTask.FromResult<ChatMessage?>(Message);
         public int Sends, Reads; public string? ReadMessage; public Action? BeforeSend, BeforeResolve;
         public int PermissionChecks;
         public bool CanRead = true;

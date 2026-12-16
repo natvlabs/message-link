@@ -234,12 +234,30 @@ internal static class PushChecks
         await Handled(events.Append(new RealtimeEvent(RealtimeKind.MessageChanged, grandma, [voicemail.Id], IsNewMessage: true)), "the voicemail's push");
         Check(transport.Sent.Count == 8 && Opened(7) is { CallKind: "voicemail" } call && call.ChatId == grandma && Opened(6).CallKind is null, "a voicemail's push names its kind");
 
+        var sent = world.Add(dad, (id, at) => message with { Id = id, IsOutgoing = true, SenderId = "self", Timestamp = at.AddDays(-2), Text = "Synthetic quote" })!;
+        chats.Arrivals[dad] = (await provider.GetChatAsync(dad)) with { Participants = [new(message.SenderId, "Dad", IsSelf: false)] };
+        var reacted = new RealtimeEvent(RealtimeKind.MessageChanged, dad, [sent.Id], false, DateTimeOffset.UtcNow,
+            ReactionAdds: [new(sent.Id, message.SenderId, "❤️")]);
+        await Handled(events.Append(reacted with { IsHistory = true }), "reaction history");
+        rows.Muted(dad);
+        await Handled(events.Append(reacted), "muted reaction");
+        Check(transport.Sent.Count == 8, "history and muted reactions stay quiet");
+        rows.Clear();
+        await Handled(events.Append(reacted with { ReactionAdds = [new(sent.Id, message.SenderId, "👍", DateTimeOffset.UtcNow.AddHours(-3))] }), "queued stale reaction");
+        Check(transport.Sent.Count == 8, "a stale reaction delivered now stays quiet");
+        var live = reacted with { ReceivedAt = DateTimeOffset.UtcNow };
+        await Handled(events.Append(live), "reaction push");
+        await Handled(events.Append(live), "replayed reaction");
+        Check(transport.Sent.Count == 9 && transport.Sent[8].Urgent && Opened(8) is
+            { Kind: "reaction", Title: "Dad", Text: "Reacted ❤️ to “Synthetic quote”", Whole: false }, "a reaction is a separate encrypted alert");
+        Check(lines.All(line => !line.Contains("Synthetic quote", StringComparison.Ordinal)), "reaction quote stays private");
+
         // A long message is cut to fit; a token Firebase says is gone is forgotten.
         rows.Clear();
         transport.Outcome = PushOutcome.Gone;
         await Handled(Arrives(becca, new string('é', 2000)), "the long push");
-        Check(transport.Sent.Count == 9 && Opened(8).Text is { Length: > 100 and <= 601 } text && text.EndsWith('…'), "cut to fit");
-        Check(!Opened(8).Whole, "a cut message's push not whole");
+        Check(transport.Sent.Count == 10 && Opened(9).Text is { Length: > 100 and <= 601 } text && text.EndsWith('…'), "cut to fit");
+        Check(!Opened(9).Whole, "a cut message's push not whole");
         Check(registry.All().Count == 0, "the gone token forgotten");
         Check(lines.All(line => !line.Contains("token-phone", StringComparison.Ordinal) && !line.Contains("Running late", StringComparison.Ordinal)), "nothing of a token or a message logged");
         Console.WriteLine("PASS Once a snooze and a merge's mute go the same conversations notify (a merge under its own name), a voicemail names its kind, long words are cut to fit, a gone token is forgotten, and nothing of a token or a message is logged");

@@ -72,6 +72,7 @@ type viewMessage struct {
 }
 
 type viewReaction struct {
+	AtMs   int64  `json:"atMs,omitempty"`
 	Key    string `json:"key"`
 	Sender string `json:"sender"`
 }

@@ -184,6 +184,18 @@ internal static class ArchiveChecks
 
             var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var previous = new GoogleMessage("target", "c1", "me", "Synthetic", now, "OUTGOING_COMPLETE");
+            var updated = previous with { Reactions = [new("👍", "p")] };
+            var saved = new GoogleArchive(new MessageArchive(Path.Combine(directory, "reaction.db"), protector));
+            Check(await saved.LoadAsync("account"));
+            saved.RememberMessages("account", [previous]);
+            await saved.FlushAsync();
+            var fresh = new GoogleArchive(new MessageArchive(Path.Combine(directory, "reaction.db"), protector));
+            Check(await fresh.LoadAsync("account"));
+            Check(await fresh.ReactionTargetAsync(updated) == previous);
+            Check(await fresh.ReactionTargetAsync(updated with { ChatId = "other" }) is null);
+            Check(await fresh.ReactionTargetAsync(updated with { Id = "absent" }) is null);
+
             var paced = new GoogleArchive(new MessageArchive(googlePath, protector));
             var warming = paced.LoadAsync("account-1", async () => { paused.TrySetResult(); await resume.Task; });
             await Within(paused.Task);

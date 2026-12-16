@@ -46,11 +46,12 @@ internal sealed class InstagramSessionKnowledge
     /// Returns the page as it may be answered: without a message taken back after the read began, which the read may
     /// have fetched before the unsend reached Instagram.
     /// </summary>
-    public ChatMessage[] Answered(object connection, string chatId, long stamp, IReadOnlyList<ChatMessage> messages, bool hasMore, bool hold)
+    public ChatMessage[] Answered(object connection, string chatId, long stamp, IReadOnlyList<ChatMessage> messages, bool hasMore, bool hold,
+        List<ReactionAddition>? additions = null, ChatMessage? saved = null)
     {
         lock (gate)
         {
-            var shown = Seen.Remember(messages, stamp);
+            var shown = Seen.Remember(messages, stamp, stamp > retired ? additions : null, saved);
             if (hold && stamp > retired) Held.Record(connection, chatId, messages, shown, hasMore, stamp);
             return shown;
         }
@@ -224,7 +225,7 @@ internal sealed class InstagramSessionKnowledge
 
         public ChatMessage? Find(string messageId) => entries.TryGet(messageId, out var entry) ? entry.Message : null;
 
-        public ChatMessage[] Remember(IReadOnlyList<ChatMessage> messages, long read)
+        public ChatMessage[] Remember(IReadOnlyList<ChatMessage> messages, long read, List<ReactionAddition>? additions, ChatMessage? saved)
         {
             var shown = new List<ChatMessage>(messages.Count);
             foreach (var message in messages)
@@ -233,7 +234,11 @@ internal sealed class InstagramSessionKnowledge
                 if (unsent.TryGet(message.Id, out var at) && at > read) continue;
                 // A read begun after the unsend brings it back: that is Instagram's word.
                 unsent.Remove(message.Id);
-                if (!entries.TryGet(message.Id, out var kept) || kept.Read <= read) entries.Put(message.Id, new(message, read));
+                if (!entries.TryGet(message.Id, out var kept) || kept.Read <= read)
+                {
+                    if (additions is not null && ReactionAddition.Between(kept.Message ?? saved, message) is { } added) additions.AddRange(added);
+                    entries.Put(message.Id, new(message, read));
+                }
                 shown.Add(message);
             }
             return [.. shown];

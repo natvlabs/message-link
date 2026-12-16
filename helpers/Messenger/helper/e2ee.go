@@ -355,7 +355,7 @@ func (a *adapter) applyEncrypted(evt *events.FBMessage) {
 		}
 		logf("e2ee reaction chat=%s about=%s remove=%v", tag(key), tagOf(about), reaction.GetText() == "")
 		a.remember(context.Background(), key, about, sender, reaction.GetText())
-		a.out.write(response{Event: "changed", Result: a.chats.react(key, about, sender, reaction.GetText())})
+		a.out.write(response{Event: "changed", Result: a.chats.react(key, about, sender, reaction.GetText(), evt.Info.Timestamp.UnixMilli())})
 		return
 	}
 	// A correction to a message already here, whether made on this computer or on the phone. Like a reaction, it is an

@@ -131,6 +131,9 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
     /// <summary>Every conversation's event work done so far has finished (for the checks).</summary>
     internal Task SettledAsync() => copy.AllSettled();
 
+    internal Task<ChatMessage?> SavedReactionTargetAsync(string chatId, string messageId, CancellationToken token) =>
+        copy.HeldMessageAsync(chatId, messageId, token);
+
     /// <summary>The log the history changes go into.</summary>
     public void Attach(EventLog log) => copy.Events = rows.Events = log;
 

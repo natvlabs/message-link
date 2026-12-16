@@ -311,7 +311,27 @@ internal sealed partial class GoogleMessagesBackend(GoogleArchive archive, [Micr
                 else { var was=chats.TryGetValue(c.Id,out var held) ? held.Unread : (bool?)null; GoogleMessagesLog.Write($"event=chat state=changed chat={GoogleMessagesLog.Tag(c.Id)} unread={c.Unread} was={(was?.ToString() ?? "unknown")} spam={c.Spam}"); SetChat(c); ArrivalHold.Deliver(c.Id,new(RealtimeKind.ChatChanged,Models.Qualify(c.Id))); }
             }
             else if((kind=="message" || kind=="messageUpdate") && value.Deserialize<GoogleMessage>(Json) is { } m)
-            { var from=messages.TryGetValue(m.Id,out var before) && before.ChatId!=m.ChatId ? before.ChatId : null; var isNew=messages.TryAdd(m.Id,m); GoogleMessagesLog.Write($"event=message state={(isNew ? "new" : "updated")} chat={GoogleMessagesLog.Tag(m.ChatId)} message={GoogleMessagesLog.Tag(m.Id)} status={GoogleMessagesLog.Status(m.Status)} chatUnread={(chats.TryGetValue(m.ChatId,out var owner) ? owner.Unread.ToString() : "unknown")}{ReaderCounts([m],owner)}"); if(!isNew) RememberMessage(m); else ArchiveMessages([m]); if(isNew && kind=="message") NoteRealtimeMessage(); if(isNew && kind=="message" && GoogleModels.EndsTyping(m,owner,DateTimeOffset.UtcNow,out var typist)) Typing.Ended(Models.Qualify(m.ChatId),typist); if(isNew) HoldIfUnsettled(m); ReinstateIfReal(m); if(kind=="message") OfferLiveImages(reporter, m); ArrivalHold.Deliver(m.ChatId,new(RealtimeKind.MessageChanged,Models.Qualify(m.ChatId),[Models.Qualify(m.Id)],isNew && kind=="message",DateTimeOffset.UtcNow)); ReleaseIfSettled(m.ChatId); if(from is not null) MessageMoved(from,m); }
+            {
+                var from=messages.TryGetValue(m.Id,out var before) && before.ChatId!=m.ChatId ? before.ChatId : null;
+                var isNew=messages.TryAdd(m.Id,m);
+                GoogleMessagesLog.Write($"event=message state={(isNew ? "new" : "updated")} chat={GoogleMessagesLog.Tag(m.ChatId)} message={GoogleMessagesLog.Tag(m.Id)} status={GoogleMessagesLog.Status(m.Status)} chatUnread={(chats.TryGetValue(m.ChatId,out var owner) ? owner.Unread.ToString() : "unknown")}{ReaderCounts([m],owner)}");
+                // Start the local lookup before queuing this update for the same archive key.
+                var saved = isNew && kind == "message" && owner is not null && m.Reactions is { Length: > 0 }
+                    ? archive.ReactionTargetAsync(m) : null;
+                if(!isNew) RememberMessage(m);
+                else ArchiveMessages([m]);
+                if(isNew && kind=="message") NoteRealtimeMessage();
+                if(isNew && kind=="message" && GoogleModels.EndsTyping(m,owner,DateTimeOffset.UtcNow,out var typist)) Typing.Ended(Models.Qualify(m.ChatId),typist);
+                if(isNew) HoldIfUnsettled(m);
+                ReinstateIfReal(m);
+                if(kind=="message") OfferLiveImages(reporter, m);
+                var additions = kind == "message" && before is not null && owner is not null && m.Reactions is { Length: > 0 }
+                    ? ReactionAddition.Between(Models.Map(before, owner), Models.Map(m, owner)) : null;
+                ArrivalHold.Deliver(m.ChatId,new(RealtimeKind.MessageChanged,Models.Qualify(m.ChatId),[Models.Qualify(m.Id)],isNew && kind=="message",DateTimeOffset.UtcNow, ReactionAdds: additions));
+                if (saved is not null) _ = AnnounceSavedReactionAsync(saved, reporter, owner!, m, DateTimeOffset.UtcNow);
+                ReleaseIfSettled(m.ChatId);
+                if(from is not null) MessageMoved(from,m);
+            }
         }
         catch (Exception) { GoogleMessagesLog.Write("event=invalid action=resync"); Publish(new(RealtimeKind.ResyncRequired)); }
     }
@@ -373,6 +393,16 @@ internal sealed partial class GoogleMessagesBackend(GoogleArchive archive, [Micr
         if (!messages.TryGetValue(Models.Native(messageId),out var message) || message.ChatId!=Models.Native(chatId)) return null;
         return chats.TryGetValue(message.ChatId,out var chat) ? Models.Map(message,chat) : null;
     }
+    private async Task AnnounceSavedReactionAsync(Task<GoogleMessage?> saved, HelperConnection reporter, GoogleChat chat,
+        GoogleMessage update, DateTimeOffset received)
+    {
+        if (await saved.ConfigureAwait(false) is not { } prior || !ReferenceEquals(helper, reporter) ||
+            !messages.TryGetValue(update.Id, out var current) || !ReferenceEquals(current, update)) return;
+        var added = ReactionAddition.Between(Models.Map(prior, chat), Models.Map(update, chat));
+        if (added is not [var one]) return;
+        ArrivalHold.Deliver(chat.Id, new(RealtimeKind.MessageChanged, Models.Qualify(chat.Id), [one.MessageId], false, received, ReactionAdds: added));
+    }
+
     private void RememberMessage(GoogleMessage message)
     {
         var kept = messages.AddOrUpdate(message.Id, message, (_, previous) => GoogleModels.MergeUpdate(previous, message));

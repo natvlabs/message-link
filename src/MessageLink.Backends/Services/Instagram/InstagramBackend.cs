@@ -504,7 +504,8 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
         return ReadMessagesAsync(chatId, olderThan, cancellationToken);
     }
 
-    private async Task<Page<ChatMessage>> ReadMessagesAsync(string chatId, string? olderThan, CancellationToken cancellationToken)
+    private async Task<Page<ChatMessage>> ReadMessagesAsync(string chatId, string? olderThan, CancellationToken cancellationToken,
+        List<ReactionAddition>? additions = null, ChatMessage? saved = null)
     {
         if (identity is not { } known) throw NotConnected("read");
         if (helper is not { } started || !IsConnected) throw NotConnected("read");
@@ -536,7 +537,8 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
         var read = page.Messages.Select(message => known.WithReaders(known.Map(message), positions)).ToArray();
         // What an unsend since the read began took back is left out of what this read answers and holds, not only out
         // of memory. A reused page (Held) was kept as it was answered, when first read.
-        var mapped = knowledge.Answered(started, chatId, begun, read, page.HasMore, hold: olderThan is null && answer != InstagramNewestAnswer.Held);
+        var mapped = knowledge.Answered(started, chatId, begun, read, page.HasMore, hold: olderThan is null && answer != InstagramNewestAnswer.Held,
+            additions: additions, saved: saved);
         // One line per request Instagram saw; the answers shared or reused are counted in the ledger (threadsReused=).
         if (answer == InstagramNewestAnswer.Asked)
             InstagramLog.Write(InstagramLog.History(native, mapped.Length, olderThan is not null, positions?.Count ?? 0,
@@ -671,7 +673,7 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
                 // A photo, a video or a share is read whole before it is announced, so everyone who asks for it — the
                 // conversation it lands in, a merge keeping its rows, the photos prepared ahead — gets its picture
                 // rather than the list's words for it (InstagramBackend.CatchUp).
-                if (partial.Length > 0) await ReadArrivalsAsync(started, known, partial, cancellationToken);
+                if (partial.Length > 0) await ReadArrivalsAsync(started, known, partial, fresh, arrived, cancellationToken);
                 foreach (var change in arrived) realtime.Writer.TryWrite(change);
             }
             catch (OperationCanceledException) { return; }
@@ -720,7 +722,7 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
         InstagramLog.Write($"instagram arrivals announced={arrived.Length} sent_elsewhere={elsewhere.Length} complete={complete.Length}");
         var now = DateTimeOffset.UtcNow;
         return ([.. found.Select(item => new RealtimeEvent(RealtimeKind.MessageChanged, known.Chat(item.Message.ChatId),
-            [known.Message(item.Message.Id)], item.New, now))],
+            [known.Message(item.Message.Id)], item.New && !item.Message.ReactionLog, now))],
             [.. found.Where(item => !InstagramArrivals.Complete(item.Message)).Select(item => item.Message.ChatId).Distinct(StringComparer.Ordinal)]);
     }
 

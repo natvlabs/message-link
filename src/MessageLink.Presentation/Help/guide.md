@@ -444,6 +444,8 @@ Hover a message for a small toolbar: **Reply**, **React**, **Save photo** (when 
 
 ### Reactions {#reactions}
 
+On Windows and Android, message notifications also let you know when someone adds or changes an emoji on a message you sent. Your own reactions and removed reactions stay quiet. A reaction doesn't mark the conversation unread. After a restart, Google Messages and Instagram may skip an alert if Message Link can't confirm what changed from saved history.
+
 - **React** shows the service's emoji: Google Messages 👍 ❤️ 😂 😮 😢 👎, Messenger 👍 ❤️ 😆 😮 😢 😡 (one each, so a new one replaces yours), Instagram ❤️ 😂 😮 😢 😡 👍.
 - **More reactions** (the smiley with a plus, at the end of the row, or at the end of the menu's **React**) opens every emoji, with search, to react with any of them. On Android, it opens the full emoji picker; touch and hold an emoji to choose its skin tone.
 - Each reaction sits in a small round badge on the message's bottom corner, with a count when several people chose the same one. Click one to add the same or remove yours; hover to see who reacted.

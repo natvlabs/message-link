@@ -261,7 +261,9 @@ internal sealed class PushNotifier : IAsyncDisposable
             {
                 try
                 {
-                    if (change.ChatId is { } chatId && change.Kind == RealtimeKind.MessageChanged && !change.ReceiptOnly &&
+                    if (change is { Kind: RealtimeKind.MessageChanged, ChatId: not null, ReceiptOnly: false, ReactionAdds.Count: > 0 })
+                        await ReactionsAsync(change, token).ConfigureAwait(false);
+                    else if (change.ChatId is { } chatId && change.Kind == RealtimeKind.MessageChanged && !change.ReceiptOnly &&
                         (change.IsNewMessage == true || registry.All().Any(r => r.BackgroundSync)))
                     {
                         // A change to messages already there can also be their reading, which withdraws the phone's
@@ -285,6 +287,36 @@ internal sealed class PushNotifier : IAsyncDisposable
                 }
             }
             Volatile.Write(ref through, item.Seq);
+        }
+    }
+
+    private async Task ReactionsAsync(RealtimeEvent change, CancellationToken token)
+    {
+        var devices = registry.All().Where(r => !inFront(r.DeviceId)).ToArray();
+        var now = DateTimeOffset.UtcNow;
+        if (change.ReceivedAt is not { } at || now - at > Fresh) return;
+        ForgetStale(now);
+        var additions = new List<ReactionAddition>();
+        foreach (var addition in change.ReactionAdds!)
+        {
+            if (!ReactionNotice.Timely(addition, now, Fresh)) continue;
+            var id = "reaction:" + ReactionNotice.Identity(addition, at);
+            if (judgedOnce.ContainsKey((change.ChatId!, id))) continue;
+            Judged(change.ChatId!, id);
+            additions.Add(addition);
+        }
+        if (devices.Length == 0 || additions.Count == 0) return;
+        var chat = await ReactionNotice.ChatAsync(change, judged, token).ConfigureAwait(false);
+        var group = await MergeOfAsync(chat).ConfigureAwait(false);
+        chat = ArrivalNotice.Announced(chat, merges, group, now);
+        if (ArrivalNotice.Quiet(chat, now) is not null) return;
+        foreach (var addition in additions)
+        {
+            if (await ReactionNotice.FindAsync(chat, addition, messages, token).ConfigureAwait(false) is not { } notice) continue;
+            var push = new PushMessage(1, "reaction", chat.Id, notice.Target.Id, Cut(chat.Title, NameLimit), chat.Type == "group",
+                Cut(notice.Actor.DisplayName, NameLimit), Cut(notice.Preview, TextLimit), addition.OccurredAt ?? at);
+            foreach (var device in devices)
+                Enqueue(new(device.DeviceId, quietFor?.Invoke(device.DeviceId) == true ? push with { Quiet = true } : push, Urgent: true));
         }
     }
 

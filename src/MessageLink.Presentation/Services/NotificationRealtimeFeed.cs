@@ -46,7 +46,8 @@ public sealed class NotificationRealtimeFeed(IRealtimeFeed inner, NotificationOb
         // Looks at a failed arrival again after its next pause, through the queue so it never runs beside another event's look (the observer is one reader).
         void Retry(Work failed)
         {
-            if (observer is null || failed.Change is not { Kind: RealtimeKind.MessageChanged, IsNewMessage: not false } change || failed.Attempt >= RetryDelays.Count) return;
+            if (observer is null || failed.Change is not { Kind: RealtimeKind.MessageChanged } change ||
+                change.IsNewMessage == false && change.ReactionAdds is not { Count: > 0 } || failed.Attempt >= RetryDelays.Count) return;
             if (DateTimeOffset.UtcNow - (change.ReceivedAt ?? DateTimeOffset.UtcNow) > RetryWindow) return;
             _ = Task.Run(async () =>
             {

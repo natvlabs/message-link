@@ -1,5 +1,17 @@
 namespace MessageLink.Core.Services;
 
+public sealed record ReactionAddition(string MessageId, string ParticipantId, string Key, DateTimeOffset? OccurredAt = null)
+{
+    public static IReadOnlyList<ReactionAddition>? Between(Messaging.ChatMessage? before, Messaging.ChatMessage after)
+    {
+        if (before is not { IsOutgoing: true } || !after.IsOutgoing || before.Id != after.Id || before.ChatId != after.ChatId) return null;
+        var added = after.Reactions.Where(r => !before.Reactions.Any(old =>
+            old.ParticipantId == r.ParticipantId && ReactionKey.Same(old.Key, r.Key)))
+            .Select(r => new ReactionAddition(after.Id, r.ParticipantId, r.Key)).Distinct().ToArray();
+        return added.Length == 0 ? null : added;
+    }
+}
+
 public enum RealtimeKind { Connected, Disconnected, AuthenticationRequired, ResyncRequired, ChatChanged, ChatDeleted, MessageChanged, MessageDeleted }
 // ReceivedAt: when the backend received the event. A server's event log gives every event one (EventLog.Append), and a client
 // judges what a resumed feed replays by it: notification delay, and whether a message is still news (NotificationObserver).
@@ -20,7 +32,10 @@ public sealed record RealtimeEvent(RealtimeKind Kind, string? ChatId = null, IRe
     // feed replays what the client missed, so a reader that treats a provider's disconnect as "what follows may be
     // backfill" (NotificationObserver) must not treat this one so. Set only by the proxy, never by a server, so it is
     // not on the wire.
-    bool? ClientLink = null)
+    bool? ClientLink = null,
+    IReadOnlyList<ReactionAddition>? ReactionAdds = null,
+    // Instagram supplies just the row needed to judge the reaction, without a preview, to avoid a service read.
+    Messaging.ChatSummary? ReactionChat = null)
 {
     // The client lost its server (ClientLink), not a provider its service: the server and its helpers ran on, and readers
     // that act on a provider's disconnect leave this one alone. A method, so it is never serialized.

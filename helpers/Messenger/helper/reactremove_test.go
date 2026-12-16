@@ -26,7 +26,7 @@ func TestStaleReactionRemovalLeavesTheNewerReaction(t *testing.T) {
 				LSInsertMessage:          []*table.LSInsertMessage{{ThreadKey: 7, MessageId: "m", SenderId: 42, TimestampMs: 1000, Text: "synthetic"}},
 			})
 		}
-		a.chats.react(7, "m", 1, "❤️")
+		a.chats.react(7, "m", 1, "❤️", 0)
 		result, code := a.reactTo(context.Background(), 7, "m", "👍", true)
 		answer, _ := result.(map[string]any)
 		if code != "" || answer["outcome"] != "accepted" || answer["changed"] != false {

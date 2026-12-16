@@ -89,10 +89,12 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
             return;
         }
         if (change.Kind == RealtimeKind.ChatDeleted) { await WithdrawAsync(change, token); return; }
-        if (!preferences.Enabled || change.Kind != RealtimeKind.MessageChanged || change.ChatId is null || change.IsNewMessage == false) return;
+        if (!preferences.Enabled || change.Kind != RealtimeKind.MessageChanged || change.ChatId is null || change.IsHistory || change.ReceiptOnly) return;
+        var reactions = change.ReactionAdds is { Count: > 0 };
+        if (change.IsNewMessage == false && !reactions) return;
         var at = await ProfileEpochs.ReadAsync(tokens, token);
         if (at.Profile is not { } profile) return;
-        var chat = await chats.GetChatAsync(change.ChatId, token);
+        var chat = await ReactionNotice.ChatAsync(change, chats, token);
         if (readHere is not null) await readHere.EnsureLoadedAsync();
         // Judged by the service that received the message, before a merged conversation's settings are laid over it.
         var serviceKey = NotificationOptions.ServiceKey(chat);
@@ -113,7 +115,8 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
             ? await ArrivalNotice.WithOwnerAsync(chat, owner, merges!, chats, token)
             : ArrivalNotice.Announced(chat, merges, merges?.Find(merges.DisplayId(chat.Id)), now);
         var quiet = ArrivalNotice.Quiet(chat, now);
-        if (quiet is ArrivalQuiet.Muted or ArrivalQuiet.Spam or ArrivalQuiet.Member || (preferences.RequireUnreadSnapshot && chat.UnreadCount == 0)) return;
+        if (quiet is ArrivalQuiet.Muted or ArrivalQuiet.Spam or ArrivalQuiet.Member ||
+            !reactions && preferences.RequireUnreadSnapshot && chat.UnreadCount == 0) return;
         // Snoozed: the conversation stays quiet until its moment, when one reminder covers whatever is unread then.
         if (quiet is ArrivalQuiet.Snoozed)
         { RecordDelivery($"not shown (snoozed until {chat.SnoozedUntil!.Value.ToLocalTime():t})"); return; }
@@ -129,7 +132,15 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         // A notification Windows refuses does not cost the rest of its batch theirs: each is shown, and the first refusal is
         // thrown once the batch is done, for the feed to log.
         var refusals = new List<Exception>();
-        foreach (var messageId in change.Ids ?? [])
+        if (reactions)
+            foreach (var addition in change.ReactionAdds!)
+            {
+                if (!ReactionNotice.Timely(addition, now, ReplayWindow, since)) continue;
+                if (await ReactionNotice.FindAsync(chat, addition, messages, token) is not { } notice) continue;
+                var id = NotificationIdentity.Hash($"{profile}\n{sourceScope}\n{chat.Id}\nreaction\n{ReactionNotice.Identity(addition, change.ReceivedAt)}");
+                await PublishAsync(chat, notice.Target, at, id, null, sourceScope, serviceKey, token, refusals, caughtUp, notice);
+            }
+        foreach (var messageId in reactions ? Array.Empty<string>() : change.Ids ?? [])
         {
             var message = await messages.ResolveMessageAsync(chat.Id, messageId, token);
             if (message.ChatId != chat.Id || message.Id != messageId || message.IsOutgoing || message.IsHidden || message.IsDeleted || message.Type == "system" || message.Timestamp < since ||
@@ -382,18 +393,23 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
     /// <param name="refusals">Given, Windows refusing to show it is added here and it counts as not shown, instead of being thrown.</param>
     /// <param name="caughtUp">Why a message replayed after the fact goes without a banner, as being away from the PC does.</param>
     private async Task<bool> PublishAsync(ChatSummary chat, ChatMessage message, ProfileEpoch at, string id, string? attribution, string? sourceScope, string serviceKey, CancellationToken token,
-        List<Exception>? refusals = null, string? caughtUp = null)
+        List<Exception>? refusals = null, string? caughtUp = null, ReactionNotice? reaction = null)
     {
         if (at.Profile is not { } profile || await store.UpdateAsync(id, prior => (prior, prior is not null), token)) return false;
         var reply = false; var read = false;
-        try
+        if (reaction is null)
         {
-            if (messages is INotificationActionHints hints) (reply, read) = hints.GetNotificationActions(message.ChatId);
-            else { reply = (await messages.GetSendPermissionAsync(message.ChatId, token)).Allowed; read = await reads.CanMarkReadAsync(message.ChatId, token); }
+            try
+            {
+                if (messages is INotificationActionHints hints) (reply, read) = hints.GetNotificationActions(message.ChatId);
+                else { reply = (await messages.GetSendPermissionAsync(message.ChatId, token)).Allowed; read = await reads.CanMarkReadAsync(message.ChatId, token); }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception) { /* Preview remains useful if action capability discovery fails. */ }
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (Exception) { /* Preview remains useful if action capability discovery fails. */ }
-        var owner = accountScopes is null ? null : await accountScopes.ForChatAsync(message.ChatId, token);
+        // A reaction has no read or reply action. Recheck the supplied account without fetching its conversation.
+        var owner = accountScopes is null ? null : reaction is not null
+            ? await accountScopes.ForSourceAsync(chat, token) : await accountScopes.ForChatAsync(message.ChatId, token);
         // A reminder (attribution) whose account or connection can't be told after these lookups is not refused: false would
         // end its snooze with nothing raised, so it throws and the snooze tries again within its grace (RemindAsync).
         if (attribution is not null && (accountScopes is not null && owner is null || !await at.StillAsync(token)))
@@ -401,27 +417,28 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         if (accountScopes is not null && (sourceScope is null || sourceScope != owner)) return false;
         if (!await at.StillAsync(token)) return false;
         // A shared private read may arrive while message/action lookups await. Re-check without writing a read marker or making another provider read.
-        if (attribution is null && AlreadyRead(chat, message)) return false;
+        if (reaction is null && attribution is null && AlreadyRead(chat, message)) return false;
         var groupId = NotificationIdentity.Hash(profile + "\n" + (merges?.DisplayId(message.ChatId) ?? message.ChatId));
         var record = new NotificationRecord(id, profile, message.ChatId, message.Id, DateTimeOffset.UtcNow, reply, read, GroupId: groupId, SourceScope: sourceScope);
         if (!await store.UpdateAsync(id, prior => prior is null ? (record, true) : (prior, false), token)) return false;
-        var title = chat.Type == "group" ? $"{message.SenderName ?? "New message"} · {chat.Title}" : chat.Title;
-        var preview = string.IsNullOrWhiteSpace(message.Text) ? message.Attachments.Count > 0 ? "Attachment" : "New message" : MessageText.Readable(message);
+        var title = chat.Type == "group" ? $"{reaction?.Actor.DisplayName ?? message.SenderName ?? "New message"} · {chat.Title}" : chat.Title;
+        var preview = reaction?.Preview ?? (string.IsNullOrWhiteSpace(message.Text) ? message.Attachments.Count > 0 ? "Attachment" : "New message" : MessageText.Readable(message));
         // A reminder says so on the notification itself, so it is never read as a message that just arrived.
         var kind = attribution is null ? "" : "reminder ";
         // Focus can return while the message and actions resolve.
         if (preferences.WindowFocused) { RecordDelivery($"{kind}not shown (app window focused)"); return false; }
         // Away from the PC, the notification lands in Notification Center without a banner, so nothing floods in on return.
         var away = preferences.AwayReason() ?? caughtUp;
-        var photo = await PhotoAsync(id, chat, chat.Type == "group" ? message.SenderId : null, token);
+        var photo = await PhotoAsync(id, chat, chat.Type == "group" ? reaction?.Actor.Id ?? message.SenderId : null, token);
         // A cancel during the read check still takes the picture with it, so none is left behind a settings change's clear.
-        try { if (attribution is null && (AlreadyRead(chat, message) || await ReadSinceAsync(message, token))) { photos?.Release(id); return false; } }
+        try { if (reaction is null && attribution is null && (AlreadyRead(chat, message) || await ReadSinceAsync(message, token))) { photos?.Release(id); return false; } }
         catch (OperationCanceledException) { photos?.Release(id); throw; }
         // What the notification shows, by Notification options as they are now, not as they were before the photo and read
         // check awaited: No details chosen meanwhile hides this one too, as it does a repeat (ForRepeat). A picture
         // written after that change cleared the folder goes with it.
         var options = preferences.Options;
         (title, preview) = NotificationOptions.Shape(title, preview, options.Detail);
+        if (reaction is not null && options.Detail == NotificationDetail.SenderOnly) preview = "New reaction";
         if (photo is not null && (!options.SenderPhoto || options.Detail == NotificationDetail.None)) { photos?.Release(id); photo = null; }
         var content = new NotificationContent(record, Clip(title, 100), Clip(preview, 240), chat.Network, Silent: away is not null, Attribution: attribution,
             Sound: options.SoundFor(serviceKey), Photo: photo, CustomSound: options.CustomSoundFor(serviceKey));
@@ -429,7 +446,8 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         try { await presenter.ShowMessageAsync(content); }
         catch (Exception failure) when (refusals is not null) { photos?.Release(id); refusals.Add(failure); return false; }
         catch (Exception) { photos?.Release(id); throw; }
-        Published?.Invoke(this, content);
+        // Only unread messages participate in repeats. A reaction must not replace a pending message reminder.
+        if (reaction is null) Published?.Invoke(this, content);
         RecordDelivery(away is not null ? $"{kind}silent ({away})"
             : preferences.WindowsBannerState() is { } windows ? $"{kind}banner requested, but {windows}" : $"{kind}banner");
         return true;

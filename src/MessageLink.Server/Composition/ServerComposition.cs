@@ -165,6 +165,7 @@ internal static class ServerComposition
             platform.Version, log)
         { CaughtUp = new BackendCaughtUp(accounts), Tailnet = tailnet };
         var host = ProtocolServer.Compose(core);
+        instagram.SavedReactionTarget = host.ConversationHistory.SavedReactionTargetAsync;
         var statePublisher = host.StatePublisher;
         accounts.Changed += () => statePublisher.Refresh();
         statePublisher.Attach(messengerAccount, instagramAccount, googleAccount, voiceAccounts);

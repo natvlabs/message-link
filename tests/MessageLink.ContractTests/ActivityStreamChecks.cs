@@ -354,12 +354,15 @@ internal static class ActivityStreamChecks
     {
         using var data = JsonDocument.Parse("""
             {"messages":{"7":["old","live"]},"deleted":{"7":["gone-old","gone-live"]},
+             "reactionAdds":{"old":[{"sender":"1","key":"👍"}],"live":[{"sender":"2","key":"❤️","atMs":1700000000000}]},
              "history":{"7":["old","gone-old"]},"receipts":{"7":["read"]}}
             """);
         var events = MessengerModels.MessageEvents(data.RootElement, T0).ToArray();
         Check(events.Length == 5);
         Check(events.Single(e => e.Ids!.Contains("messenger:old")) is { IsHistory: true, IsNewMessage: false, ReceiptOnly: false });
-        Check(events.Single(e => e.Ids!.Contains("messenger:live")) is { IsHistory: false, IsNewMessage: true });
+        Check(events.Single(e => e.Ids!.Contains("messenger:live")) is { IsHistory: false, IsNewMessage: false,
+            ReactionAdds: [{ MessageId: "messenger:live", ParticipantId: "fb:2", Key: "❤️", OccurredAt: { } occurred }] } && occurred.ToUnixTimeMilliseconds() == 1700000000000);
+        Check(events.All(e => !e.IsHistory || e.ReactionAdds is null));
         Check(events.Single(e => e.Ids!.Contains("messenger:gone-old")) is { Kind: RealtimeKind.MessageDeleted, IsHistory: true });
         Check(events.Single(e => e.Ids!.Contains("messenger:gone-live")) is { Kind: RealtimeKind.MessageDeleted, IsHistory: false });
         Check(events.Single(e => e.ReceiptOnly) is { IsHistory: false, IsNewMessage: false });

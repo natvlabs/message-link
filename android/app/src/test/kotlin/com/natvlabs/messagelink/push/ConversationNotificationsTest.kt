@@ -31,6 +31,20 @@ class ConversationNotificationsTest {
         PushMessage(kind = "message", chatId = chatId, messageId = "m", text = "hi", at = Instant.ofEpochMilli(at), callKind = callKind)
 
     @Test
+    fun `reactions respect the message channel and open chat and clear with the conversation`() {
+        val shade = FakeShade(setOf(Kind.Message))
+        val notifications = ConversationNotifications(shade, merges) { it == google }
+        val reaction = push(messenger).copy(kind = "reaction")
+        assertEquals(ConversationNotifications.Posted.Off, notifications.posted(reaction))
+        shade.off = emptySet()
+        assertEquals(ConversationNotifications.Posted.OnScreen, notifications.posted(reaction.copy(chatId = google)))
+        assertEquals(ConversationNotifications.Posted.Shown, notifications.posted(reaction))
+        shade.show(messenger, 10, "reaction")
+        notifications.read(google)
+        assertTrue(shade.shown.isEmpty())
+    }
+
+    @Test
     fun `a read of one member, as the shade, car and read push name it, clears every member`() {
         val shade = FakeShade().apply { show(google, 10); show(messenger, 20, "missed"); show(other, 5) }
         ConversationNotifications(shade, merges).read(messenger)

@@ -291,7 +291,7 @@ func TestEncryptedReactionSurvivesRestart(t *testing.T) {
 	a.chats.addEncrypted(7, "m1", 42, "synthetic", "", 1700)
 	kept.remember(ctx, 7, "m1", 42, "synthetic", "", 1700)
 	a.remember(ctx, 7, "m1", 43, "ok")
-	a.chats.react(7, "m1", 43, "ok")
+	a.chats.react(7, "m1", 43, "ok", 0)
 
 	back := newStore()
 	kept.restore(ctx, back)
