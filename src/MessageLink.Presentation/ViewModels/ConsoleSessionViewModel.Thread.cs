@@ -69,14 +69,14 @@ public sealed partial class ConsoleSessionViewModel
         var unread = target.Members.Sum(m => m.UnreadCount);
         if (unread > 0) Flag($"{unread.ToString(CultureInfo.CurrentCulture)} unread", ConsoleTone.Strong);
         if (target.Members.Any(m => m.IsMarkedUnread)) Flag("marked unread", ConsoleTone.Strong);
-        if (target.Members.Any(m => m.IsPinned)) Flag("pinned");
+        if (target.Settings.Any(m => m.IsPinned)) Flag("pinned");
         if (((IConsoleAppHost)this).IsMuted(target))
             // A merged person's mute ends when the merge's does, not a member's.
             Flag((MergedConversations.IsMerged(target.DisplayId) ? merges.MutedUntil(target.DisplayId)
-                    : target.Members.Select(m => m.MutedUntil).FirstOrDefault(u => u is not null)) is { } until
+                    : target.Settings.Select(m => m.MutedUntil).FirstOrDefault(u => u is not null)) is { } until
                 ? "muted until " + TimeZoneInfo.ConvertTime(until, clock.LocalTimeZone).ToString("t", CultureInfo.CurrentCulture) : "muted", ConsoleTone.Dim);
-        if (target.Members.Any(m => m.IsArchived)) Flag("archived", ConsoleTone.Dim);
-        if (target.Members.Select(m => m.SnoozedUntil).FirstOrDefault(u => u is not null && u > now) is { } snoozed)
+        if (target.Settings.Any(m => m.IsArchived)) Flag("archived", ConsoleTone.Dim);
+        if (target.Settings.Select(m => m.SnoozedUntil).FirstOrDefault(u => u is not null && u > now) is { } snoozed)
             Flag("snoozed until " + TimeZoneInfo.ConvertTime(snoozed, clock.LocalTimeZone).ToString("t", CultureInfo.CurrentCulture), ConsoleTone.Dim);
         if (target.Members.Any(m => m.IsEncrypted == true)) Flag("end-to-end encrypted", ConsoleTone.Ok);
         if (target.Members.All(m => m.IsReadOnly)) Flag("read only", ConsoleTone.Warn);

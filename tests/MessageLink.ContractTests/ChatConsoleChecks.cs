@@ -62,6 +62,7 @@ internal static partial class ChatConsoleChecks
         await ReadMuteSearchAsync();
         await ReadAllAsync();
         await MergedTimedMuteAsync();
+        await LinkedCallerAsync();
         await VerbosityAndFilterAsync();
         await KeysAsync();
         Typing();
@@ -691,6 +692,30 @@ internal static partial class ChatConsoleChecks
         Check(env.Merges.Find(lapsing) is { Muted: true } && !listed.Any(b => b.Contains("Short Mute")) && listed.Any(b => b.Contains("Long Mute")));
         Check(env.Sender.Sends == 0 && env.Reader.Reads == 0 && env.Reads.Marks.Count == 0);
         Console.WriteLine("PASS Console: /ls chats muted counts a merged conversation's timed mute until it ends, and not after");
+    }
+
+    // A conversation showing linked Voice calls is muted, pinned, archived and snoozed as its Google Messages conversation is: never by what a
+    // call record carries, and its calls follow it.
+    private static async Task LinkedCallerAsync()
+    {
+        await using var env = await Env.CreateAsync();
+        var text = env.Add(VoiceLinked.Text(T0)); var call = env.Add(VoiceLinked.Call(T0) with { IsMuted = true, IsPinned = true, IsArchived = true });
+        await VoiceLinked.LinkAsync(env.Store, env.State, env.Merges, text, call);
+        var session = env.Start();
+        async Task<bool> Lists(string filter)
+        {
+            var before = Bodies(session).Count;
+            await session.SubmitAsync(("/ls chats " + filter).TrimEnd());
+            return Bodies(session).Skip(before).Any(b => b.Contains("Sam", StringComparison.Ordinal));
+        }
+        Check(await Lists("") && !await Lists("muted") && !await Lists("pinned") && !await Lists("archived"));
+        Check(session.Typing.Visible!(call.Id));
+        env.Replace(text with { IsMuted = true, IsPinned = true });
+        env.Replace(call with { IsMuted = false, IsPinned = false, IsArchived = false });
+        Check(await Lists("muted") && await Lists("pinned") && !session.Typing.Visible!(call.Id));
+        env.Replace(text with { IsArchived = true });
+        Check(!await Lists("") && await Lists("archived") && !session.Typing.Visible!(call.Id));
+        Console.WriteLine("PASS Console: a conversation showing linked Voice calls, and its calls, are muted, pinned and archived as the Google Messages conversation is");
     }
 
     // ---- Read, mute, search ----

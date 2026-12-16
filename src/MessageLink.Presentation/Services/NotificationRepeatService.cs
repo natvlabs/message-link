@@ -132,8 +132,8 @@ public sealed class NotificationRepeatService : IDisposable
         if (merges is not null)
         {
             await merges.EnsureLoadedAsync();
-            if (merges.Find(merges.DisplayId(chat.Id)) is { } group)
-                chat = chat with { IsMuted = MergedConversations.MutedAt(group, clock.GetUtcNow()), IsArchived = group.Archived, Title = group.Title, SnoozedUntil = group.SnoozedUntil };
+            if (merges.SettingsOver(chat.Id, clock.GetUtcNow()) is { } shown)
+                chat = chat with { IsMuted = shown.Muted, IsArchived = shown.Archived, Title = shown.Title, SnoozedUntil = shown.SnoozedUntil };
         }
         return chat;
     }
