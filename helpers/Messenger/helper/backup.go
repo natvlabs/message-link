@@ -57,8 +57,8 @@ import (
 //	               "previewOutgoing", "muteUntil"}],
 //	 "mappings":  [{"jid", "thread"}],
 //	 "deletions": [{"id", "thread", "at"}],
-//	 "messages":  [{"id", "thread", "sender", "body", "reply", "at", "encrypted", "aiUpdatedAt", "editedAt", "cardText", "notice",
-//	               "media": [{"id", "name", "mime", "size", "width", "height", "video", "animated", "kind",
+//	 "messages":  [{"id", "thread", "sender", "body", "reply", "at", "encrypted", "aiUpdatedAt", "editedAt", "edits", "cardText",
+//	               "notice", "media": [{"id", "name", "mime", "size", "width", "height", "video", "animated", "kind",
 //	                          "transport", "at", "link"}],
 //	               "share": the retained share schema,
 //	               "attachments": [{"id", "name", "mime", "size", "width", "height", "video", "animated", "source",
@@ -73,7 +73,8 @@ import (
 // order, because a deletion or a conversation's cutoff has to be known before the messages it covers, and the messages
 // before the receipts that place faces on them. Receipts are the encrypted conversations' kept read and delivery
 // positions (receiptstore.go): the encrypted connection reports each one once, so they exist nowhere else either. A
-// build that predates them ignores the section.
+// build that predates them ignores the section, as it does a message's "edits" (how many edits its words carry), and a
+// page written before "edits" was in it reads as none counted.
 //
 // Deliberately not in it: e2ee.db (the device identity and Signal sessions — restored anywhere else they clone this
 // computer's device), encrypted.on, the session and its cookies, the archive walk markers, the store's own rebuild
@@ -247,6 +248,7 @@ type backupMessage struct {
 	Encrypted   bool               `json:"encrypted,omitempty"`
 	AIUpdatedAt int64              `json:"aiUpdatedAt,omitempty"`
 	EditedAt    int64              `json:"editedAt,omitempty"`
+	Edits       int64              `json:"edits,omitempty"`
 	CardText    string             `json:"cardText,omitempty"`
 	Notice      bool               `json:"notice,omitempty"`
 	Media       []backupMedia      `json:"media,omitempty"`
@@ -850,7 +852,7 @@ func threadForBackup(saved savedThread) backupThread {
 // and an import can take or refuse a message whole.
 func (e *backupExport) messageBatch(ctx context.Context, after int64) ([]backupUnit, bool, error) {
 	rows, err := e.db.QueryContext(ctx, `SELECT p.rowid, p.id, p.thread, p.sender, p.body, p.reply, p.at, p.encrypted,
-		p.ai_updated_at, p.edited_at, p.card_text, p.notice FROM encrypted_message AS p
+		p.ai_updated_at, p.edited_at, p.edits, p.card_text, p.notice FROM encrypted_message AS p
 		WHERE p.rowid > ? AND NOT EXISTS (SELECT 1 FROM deleted_message AS d WHERE d.id = p.id)
 		ORDER BY p.rowid LIMIT ?`, after, backupBatch)
 	if err != nil {
@@ -866,7 +868,7 @@ func (e *backupExport) messageBatch(ctx context.Context, after int64) ([]backupU
 		var h held
 		var body, reply, card []byte
 		if err := rows.Scan(&h.rowid, &h.message.ID, &h.message.Thread, &h.message.Sender, &body, &reply, &h.message.At,
-			&h.message.Encrypted, &h.message.AIUpdatedAt, &h.message.EditedAt, &card, &h.message.Notice); err != nil {
+			&h.message.Encrypted, &h.message.AIUpdatedAt, &h.message.EditedAt, &h.message.Edits, &card, &h.message.Notice); err != nil {
 			rows.Close()
 			return nil, false, err
 		}
@@ -1422,10 +1424,10 @@ func (a *adapter) importMessage(ctx context.Context, tx *sql.Tx, plan *importPla
 			return nil
 		}
 		written, err := tx.ExecContext(ctx, `INSERT INTO encrypted_message
-			(id, thread, sender, body, reply, at, encrypted, ai_updated_at, edited_at, card_text, notice)
-			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM deleted_message WHERE id = ?)
+			(id, thread, sender, body, reply, at, encrypted, ai_updated_at, edited_at, edits, card_text, notice)
+			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM deleted_message WHERE id = ?)
 			ON CONFLICT(id) DO NOTHING`,
-			m.ID, plan.key, m.Sender, plan.sealed[0], plan.sealed[1], m.At, m.Encrypted, m.AIUpdatedAt, m.EditedAt, plan.sealed[2], m.Notice, m.ID)
+			m.ID, plan.key, m.Sender, plan.sealed[0], plan.sealed[1], m.At, m.Encrypted, m.AIUpdatedAt, m.EditedAt, m.Edits, plan.sealed[2], m.Notice, m.ID)
 		if err != nil {
 			return err
 		}
@@ -1556,7 +1558,7 @@ func (a *adapter) showImported(plan *importPlan, shown *importChanges) bool {
 			if m.AIUpdatedAt > 0 || m.EditedAt > 0 || m.CardText != "" || m.Notice {
 				a.chats.mu.Lock()
 				if current := a.chats.messages[plan.key][m.ID]; current != nil {
-					current.aiUpdatedAt, current.editedAt = m.AIUpdatedAt, m.EditedAt
+					current.aiUpdatedAt, current.editedAt, current.edits = m.AIUpdatedAt, m.EditedAt, m.Edits
 					current.cardText, current.choices = unpackCard(m.CardText)
 					current.notice = m.Notice
 				}
