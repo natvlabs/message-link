@@ -463,6 +463,14 @@ func parseLinkPreview(body []byte, base *url.URL) (*linkPreviewResult, error) {
 			description = fallback
 		}
 	}
+	if title == "Google Maps" || title == "" {
+		if place := googleMapsPlace(base); place != "" {
+			title = place
+			if description == "Find local businesses, view maps and get driving directions in Google Maps." {
+				description = ""
+			}
+		}
+	}
 	pictures = append(pictures, previewImageCandidate{url: twitterImage})
 	for _, picture := range pictures {
 		for _, candidate := range []string{picture.secureURL, picture.url} {
@@ -482,6 +490,26 @@ func parseLinkPreview(body []byte, base *url.URL) (*linkPreviewResult, error) {
 	return nil, errPreviewMissing
 }
 
+// A Maps short link can redirect to a named place even when the page only
+// advertises "Google Maps". Split before decoding so an escaped slash stays in the name.
+func googleMapsPlace(base *url.URL) string {
+	switch strings.ToLower(base.Hostname()) {
+	case "www.google.com", "google.com", "maps.google.com":
+	default:
+		return ""
+	}
+	path, ok := strings.CutPrefix(base.EscapedPath(), "/maps/place/")
+	if !ok {
+		return ""
+	}
+	segment, _, _ := strings.Cut(path, "/")
+	name, err := url.QueryUnescape(segment)
+	if err != nil || strings.HasPrefix(name, "@") || strings.HasPrefix(name, "data=") {
+		return ""
+	}
+	return previewTitle(name)
+}
+
 func previewTitle(value string) string {
 	runes := []rune(strings.Join(strings.Fields(value), " "))
 	if len(runes) > 500 {
@@ -498,8 +526,8 @@ func previewDimension(value string) int64 {
 	return n
 }
 
-// Many sites publish their sharing picture only as WebP (this fetcher is the same file in both helpers). Refused, the
-// card would lose its picture. The app is handed JPEG, PNG or GIF whatever codecs Windows has, so a WebP is decoded here
+// Many sites publish their sharing picture only as WebP.
+// The app is handed JPEG, PNG or GIF whatever codecs Windows has, so a WebP is decoded here
 // and drawn again: JPEG when it is opaque, PNG when it has transparency, which JPEG would turn black. An animated WebP
 // does not decode and stays refused.
 func webpAsJPEGOrPNG(body []byte, config image.Config) ([]byte, string, error) {

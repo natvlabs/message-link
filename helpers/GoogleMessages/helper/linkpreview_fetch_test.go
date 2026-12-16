@@ -27,6 +27,46 @@ func previewTestResponse(req *http.Request, status int, mime, body string) *http
 	}
 }
 
+func TestLinkPreviewGoogleMapsPlace(t *testing.T) {
+	calls := 0
+	fetcher := newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			response := previewTestResponse(req, http.StatusFound, "text/html", "")
+			response.Header.Set("Location", "https://www.google.com/maps/place/Caf%C3%A9+A%2FB+%26+C%2B%2B/@1,2,17z/data=!3m1")
+			return response, nil
+		}
+		return previewTestResponse(req, 200, "text/html", `<meta content="Google Maps" property="og:title">
+			<meta content="Find local businesses, view maps and get driving directions in Google Maps." property="og:description">
+			<meta content="https://public.example/map.jpg" property="og:image">`), nil
+	}))
+	got, err := fetcher.link(context.Background(), "https://maps.app.goo.gl/example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || got.title != "Café A/B & C++" || got.description != "" || got.imageURL != "https://public.example/map.jpg" {
+		t.Fatalf("unexpected place preview: %#v calls=%d", got, calls)
+	}
+}
+
+func TestLinkPreviewGoogleMapsPreservesPageDetails(t *testing.T) {
+	for _, tc := range []struct{ link, title, want string }{
+		{"https://www.google.com/maps/place/Park", "Park · Museum", "Park · Museum"},
+		{"https://www.google.com/maps/@1,2,17z", "Google Maps", "Google Maps"},
+		{"https://www.google.com/maps/place//data=!3m1", "Google Maps", "Google Maps"},
+		{"https://www.google.com.example/maps/place/Park", "Google Maps", "Google Maps"},
+		{"https://maps.google.com/maps/place/Park", "", "Park"},
+	} {
+		base, _ := url.Parse(tc.link)
+		got, err := parseLinkPreview([]byte(`<meta property="og:title" content="`+tc.title+`">
+			<meta property="og:description" content="Museum">
+			<meta property="og:image" content="/photo.jpg">`), base)
+		if err != nil || got.title != tc.want || got.description != "Museum" {
+			t.Errorf("%s: got %#v, %v", tc.link, got, err)
+		}
+	}
+}
+
 func TestLinkPreviewReadsOpenGraphAndResolvesAtFinalURL(t *testing.T) {
 	var calls int
 	fetcher := newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {

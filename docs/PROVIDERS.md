@@ -17,9 +17,12 @@ measurements, failed approaches, project decisions and open questions. The limit
   read began (`MediaAnswers`). Messenger's answer can also mean an expired address that is being fetched again. Google
   Voice's answer is final.
 - Google Messages carries no link preview, and Messenger's encrypted shares often carry none. Both helpers build preview
-  cards from the linked page, fetched anonymously (`linkpreview_fetch.go`, one copy in each helper).
+  cards from the linked page, fetched anonymously (`linkpreview_fetch.go` in each helper).
 
 ## Google Messages
+
+On 0.1.534, Google Maps short links to named places returned a generic title and map for anonymous requests.
+The redirect kept the place name in `/maps/place/`. The preview metadata had no place photos or ratings.
 
 The helper pins `mautrix-gmessages` and its libgm library (`helpers/GoogleMessages/helper/go.mod`). libgm is a community
 library, not a Google API.
