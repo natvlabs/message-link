@@ -87,6 +87,15 @@ internal static class MultipleAccountChecks
         foreach (var service in new[] { "google", "messenger", "instagram" })
         {
             var a = await pool.AddAsync(service);
+            // The server attaches history after loading existing slots. A later slot needs the same
+            // lookup, with the account-qualified identifiers passed through unchanged.
+            var lookups = new List<(string Chat, string Target)>();
+            if (service == "instagram")
+                instagram.SavedReactionTarget = (chat, target, _) =>
+                {
+                    lookups.Add((chat, target));
+                    return Task.FromResult<ChatMessage?>(null);
+                };
             var b = await pool.AddAsync(service);
             await Refused(() => pool.OpenSignInAsync(service, null, opened => opened, default));
             await Refused(() => pool.OpenSignInAsync(service, "", opened => opened, default));
@@ -123,6 +132,15 @@ internal static class MultipleAccountChecks
             if (service == "instagram")
             {
                 Check(ReferenceEquals(pool.Instagram(two), b.InstagramOf()));
+                foreach (var account in new[] { a, b })
+                {
+                    var lookup = account.InstagramOf()!.SavedReactionTarget;
+                    Check(lookup is not null);
+                    await lookup!(account.Slot.Ids.Qualify("instagram:chat"), account.Slot.Ids.Qualify("instagram:target"), default);
+                }
+                Check(lookups.SequenceEqual(new[] {
+                    (a.Slot.Ids.Qualify("instagram:chat"), a.Slot.Ids.Qualify("instagram:target")),
+                    (b.Slot.Ids.Qualify("instagram:chat"), b.Slot.Ids.Qualify("instagram:target")) }));
                 await ReadKeptByAccountAsync(pool, google, messenger, idle.Voice, instagram, b);
             }
             // A restart finds the account its scope names, the first included, a sign-in still open on it too.

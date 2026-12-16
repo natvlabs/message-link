@@ -26,6 +26,9 @@ func TestHistoryActivityIsMarkedPerMessage(t *testing.T) {
 	if !reflect.DeepEqual(changed.History["7"], []string{"old"}) || len(changed.Messages["7"]) != 3 {
 		t.Fatalf("snapshot and unrelated live ids not separated: %+v", changed)
 	}
+	if len(changed.ReactionAdds) != 1 || len(changed.ReactionAdds["other-old"]) != 1 {
+		t.Fatal("only the live reaction belongs to the change")
+	}
 	page := s.historyBefore(7, 0, 50)
 	if len(page) != 3 || len(page[1].Reactions) != 1 || len(page[0].Reactions) != 1 {
 		t.Fatal("history reactions did not reach the stored message snapshots")
@@ -41,6 +44,31 @@ func TestHistoryActivityIsMarkedPerMessage(t *testing.T) {
 		}})
 		if len(live.History) != 0 || !reflect.DeepEqual(live.Messages["7"], []string{"old"}) {
 			t.Fatalf("live reaction was labelled history: %+v", live)
+		}
+	}
+}
+
+func TestReactionAge(t *testing.T) {
+	s := newStore()
+	change := s.apply(&table.LSTable{LSUpsertReaction: []*table.LSUpsertReaction{
+		{ThreadKey: 7, MessageId: "old", ActorId: 2, Reaction: "❤", TimestampMs: 1700000000000},
+	}})
+	wire, err := json.Marshal(change)
+	if err != nil || !strings.Contains(string(wire), `"atMs":1700000000000`) {
+		t.Fatal("a queued reaction must retain its original time")
+	}
+}
+
+func TestReactionChanges(t *testing.T) {
+	s := newStore()
+	for _, step := range []struct {
+		emoji string
+		want  int
+	}{{"👍", 1}, {"👍", 0}, {"😂", 1}, {"", 0}, {"👍", 1}} {
+		change := s.react(7, "old", 2, step.emoji, 1700000000000)
+		added, ok := change.ReactionAdds["old"]
+		if !ok || len(added) != step.want || step.want == 1 && (added[0].AtMs != 1700000000000 || added[0].Sender != "2" || added[0].Key != step.emoji) {
+			t.Fatal("only a new or changed reaction identifies its actor")
 		}
 	}
 }

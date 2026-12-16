@@ -87,11 +87,13 @@ type message struct {
 }
 
 // What a batch of rows changed, so the app can refresh just those conversations rather than reloading everything.
-// Ids only: no names, text or urls cross the pipe in an event.
+// Ids and changed emoji only: no names, message text or urls cross the pipe in an event.
 type changes struct {
-	Chats    []string            `json:"chats,omitempty"`
-	Messages map[string][]string `json:"messages,omitempty"`
-	Deleted  map[string][]string `json:"deleted,omitempty"`
+	// A reaction-only change, even when nothing was added (removal or replay).
+	ReactionAdds map[string][]viewReaction `json:"reactionAdds,omitempty"`
+	Chats        []string                  `json:"chats,omitempty"`
+	Messages     map[string][]string       `json:"messages,omitempty"`
+	Deleted      map[string][]string       `json:"deleted,omitempty"`
 	// Whole conversations deleted, here or on another of the account's devices.
 	ChatsDeleted []string `json:"chatsDeleted,omitempty"`
 	// Messages whose only change is who has received or read them. Redrawn like the rest, but not new messages, and
@@ -886,13 +888,38 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 	// Reactions arrive as rows of their own, one per person: reacting again replaces what that person had, and an
 	// empty one takes it away. They belong to a message that may not be in this batch, which is why they are kept by
 	// message id rather than on the message itself.
+	type who struct {
+		id    string
+		actor int64
+	}
+	before := map[who]string{}
+	times := map[who]int64{}
+	react := func(thread int64, id string, actor int64, emoji string) {
+		person := who{id, actor}
+		if _, seen := before[person]; !seen {
+			before[person] = s.reactions[id][actor]
+		}
+		s.setReaction(id, actor, emoji)
+		note(thread, id)
+	}
 	for _, row := range tbl.LSUpsertReaction {
-		s.setReaction(row.MessageId, row.ActorId, row.Reaction)
-		note(row.ThreadKey, row.MessageId)
+		times[who{row.MessageId, row.ActorId}] = row.TimestampMs
+		react(row.ThreadKey, row.MessageId, row.ActorId, row.Reaction)
 	}
 	for _, row := range tbl.LSDeleteReaction {
-		s.setReaction(row.MessageId, row.ActorId, "")
-		note(row.ThreadKey, row.MessageId)
+		react(row.ThreadKey, row.MessageId, row.ActorId, "")
+	}
+	if len(before) > 0 {
+		// Keep a new incoming message in the normal arrival path even when it already has reactions.
+		bundled := map[string]bool{}
+		for _, row := range rows {
+			bundled[row.MessageId] = true
+		}
+		for person, previous := range before {
+			if !bundled[person.id] {
+				touched.reacted(person.id, person.actor, previous, s.reactions[person.id][person.actor], times[person])
+			}
+		}
 	}
 	// A message whose words were corrected, on any of this account's devices or by whoever sent it. Without this the
 	// conversation keeps showing what it said before the edit until it is fetched again.
@@ -1912,13 +1939,29 @@ func (s *store) reactionBy(messageID string, actor int64) string {
 	return s.reactions[messageID][actor]
 }
 
+func (c *changes) reacted(id string, actor int64, previous, current string, atMs int64) {
+	if c.ReactionAdds == nil {
+		c.ReactionAdds = map[string][]viewReaction{}
+	}
+	if _, ok := c.ReactionAdds[id]; !ok {
+		c.ReactionAdds[id] = []viewReaction{}
+	}
+	if current == "" || strings.TrimSuffix(current, "\uFE0F") == strings.TrimSuffix(previous, "\uFE0F") {
+		return
+	}
+	c.ReactionAdds[id] = append(c.ReactionAdds[id], viewReaction{AtMs: atMs, Key: current, Sender: strconv.FormatInt(actor, 10)})
+}
+
 // One person's reaction, from outside the lock. Reports the conversation it belongs to so it can be announced.
-func (s *store) react(key int64, messageID string, actor int64, reaction string) *changes {
+func (s *store) react(key int64, messageID string, actor int64, reaction string, atMs int64) *changes {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	previous := s.reactions[messageID][actor]
 	s.setReaction(messageID, actor, reaction)
 	chat := strconv.FormatInt(key, 10)
-	return &changes{Chats: []string{chat}, Messages: map[string][]string{chat: {messageID}}}
+	change := &changes{Chats: []string{chat}, Messages: map[string][]string{chat: {messageID}}}
+	change.reacted(messageID, actor, previous, s.reactions[messageID][actor], atMs)
+	return change
 }
 
 // Call with the lock held.

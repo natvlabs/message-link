@@ -229,7 +229,7 @@ internal static class InstagramNewestReadsChecks
         }
         var poll = backend.IndexOf("foreach (var chat in changed) Announced(known.Chat(chat.Id));", StringComparison.Ordinal);
         Check(poll > 0 && poll < backend.IndexOf("realtime.Writer.TryWrite(new(RealtimeKind.ChatChanged", StringComparison.Ordinal)
-            && poll < backend.IndexOf("await ReadArrivalsAsync(started, known, partial, cancellationToken)", StringComparison.Ordinal), "the poll announces after it reads or tells");
+            && poll < backend.IndexOf("await ReadArrivalsAsync(", StringComparison.Ordinal), "the poll announces after it reads or tells");
         Check(Read("InstagramBackend.Directory.cs").Contains("Announced(owner.Chat(chat.Id));", StringComparison.Ordinal), "a first message or a new group does not announce its conversation");
     }
 

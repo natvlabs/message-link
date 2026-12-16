@@ -1,4 +1,5 @@
 using MessageLink.Core.Services;
+using MessageLink.Core.Messaging;
 using MessageLink.App.Services.Helpers;
 
 namespace MessageLink.App.Services.Instagram;
@@ -13,6 +14,8 @@ namespace MessageLink.App.Services.Instagram;
 // moment apart and under one hourly ceiling; reading a conversation sends nothing and marks nothing read.
 internal sealed partial class InstagramBackend
 {
+    internal Func<string, string, CancellationToken, Task<ChatMessage?>>? SavedReactionTarget { get; set; }
+
     private const int CatchUpChats = 5, ArrivalReadsPerPoll = 3, OwnReadsPerHour = 30;
     // After the launch's own opening has had its turn; a moment between reads; and a bound that leaves the conversation
     // to its opening's own read when Instagram is slow. An arrival's bound is shorter: its announcement waits on it.
@@ -86,7 +89,8 @@ internal sealed partial class InstagramBackend
 
     // The conversations a poll found a photo, a video or a share in, read whole before the poll announces them. One
     // that cannot be read in time, or is over the ceiling, is announced with the list's words for it.
-    private async Task ReadArrivalsAsync(HelperConnection started, InstagramIdentity known, string[] partial, CancellationToken cancellationToken)
+    private async Task ReadArrivalsAsync(HelperConnection started, InstagramIdentity known, string[] partial, InstagramChat[] fresh,
+        List<RealtimeEvent> arrived, CancellationToken cancellationToken)
     {
         int read = 0, failed = 0, refused = 0;
         foreach (var native in partial)
@@ -98,7 +102,35 @@ internal sealed partial class InstagramBackend
             {
                 using var bound = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 bound.CancelAfter(ArrivalTimeout);
-                await ReadMessagesAsync(known.Chat(native), null, bound.Token);
+                var listed = fresh.First(chat => chat.Id == native);
+                var chatId = known.Chat(native);
+                // Only the poll's live reaction notice authorizes a comparison. Never fetch a target or use a
+                // conversation opening, history fill or reconnect to infer that a reaction just arrived.
+                List<ReactionAddition>? additions = listed.Last is { ReactionLog: true, Outgoing: false } ? [] : null;
+                // A saved page alone cannot say which reaction was just added. Only use a saved
+                // target when this arrival names it and the refreshed page confirms the same actor.
+                var target = additions is not null && listed.Last?.ReplyTo is { Length: > 0 } reply ? known.Message(reply) : null;
+                ChatMessage? saved = null;
+                if (target is not null && knowledge.Find(target) is null && SavedReactionTarget is { } lookup)
+                    saved = await lookup(chatId, target, bound.Token);
+                await ReadMessagesAsync(chatId, null, bound.Token, additions, saved);
+                if (additions is not null && listed.Last is { } log)
+                {
+                    additions.RemoveAll(a => a.ParticipantId != known.Person(log.Sender) || target is not null && a.MessageId != target);
+                    if (additions.Count > 1) additions.Clear();
+                }
+                if (additions is { Count: > 0 } && ReferenceEquals(helper, started))
+                {
+                    var index = arrived.FindIndex(e => e.ChatId == chatId);
+                    var row = known.Map(listed);
+                    var actors = row.Participants.Where(p => additions.Any(a => a.ParticipantId == p.Id))
+                        .Select(p => new ChatParticipant(p.Id, p.DisplayName, IsSelf: p.IsSelf)).ToArray();
+                    arrived[index] = arrived[index] with
+                    {
+                        ReactionAdds = additions,
+                        ReactionChat = row with { Preview = null, AvatarUrl = null, Participants = actors }
+                    };
+                }
                 read++;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

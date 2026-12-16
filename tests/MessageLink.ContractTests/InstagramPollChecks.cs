@@ -13,6 +13,7 @@ internal static class InstagramPollChecks
     public static Task RunAsync()
     {
         Arrivals();
+        ReactionChanges();
         Storage();
         Ledger();
         Failures();
@@ -21,6 +22,33 @@ internal static class InstagramPollChecks
         Held();
         UnsentEverywhere();
         return Task.CompletedTask;
+    }
+
+    private static void ReactionChanges()
+    {
+        var identity = new InstagramIdentity(Account);
+        var knowledge = new InstagramSessionKnowledge();
+        var connection = new object();
+        var sent = identity.Map(Said("m", 1000, outgoing: true) with { ChatId = "a" });
+        var additions = new List<MessageLink.Core.Services.ReactionAddition>();
+        void Answer(string? emoji) => knowledge.Answered(connection, sent.ChatId, knowledge.BeginRead(),
+            [sent with { Reactions = emoji is null ? [] : [new(emoji, "p")] }], false, true, additions);
+        var restarted = new InstagramSessionKnowledge();
+        void Recovered(ChatMessage? saved) => restarted.Answered(connection, sent.ChatId, restarted.BeginRead(),
+            [sent with { Reactions = [new("❤️", "p")] }], false, true, additions, saved);
+        Recovered(sent);
+        Recovered(sent);
+        Check(additions is [{ ParticipantId: "p", Key: "❤️" }]);
+        additions.Clear();
+        Answer("❤️");
+        Answer("❤");
+        Answer(null);
+        Check(additions.Count == 0);
+        Answer("👍");
+        Answer("👍");
+        Answer("😂");
+        Check(additions is [{ Key: "👍" }, { Key: "😂" }]);
+        Console.WriteLine("PASS Instagram announces only changes to known reactions on a live arrival read");
     }
 
     private static void Arrivals()

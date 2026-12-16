@@ -80,6 +80,7 @@ internal sealed class ProtocolServer : IDisposable
     private readonly TypingHub typingHub;
     private readonly ServerSavedPhotos savedPhotos;
     private readonly ConversationHistory history;
+    internal ConversationHistory ConversationHistory => history;
     // The providers' catch-ups, which only the real server announces.
     private readonly BackendCaughtUp? caughtUp;
 

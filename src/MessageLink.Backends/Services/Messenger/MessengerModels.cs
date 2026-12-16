@@ -154,6 +154,19 @@ internal static class MessengerModels
                 // A single helper table can contain a fetched page and unrelated live reactions. Split by message id,
                 // never by the whole conversation or by the age of the message a reaction belongs to.
                 var live = ids.Where(id => !historical.Contains(id)).ToArray();
+                if (property == "messages" && data.TryGetProperty("reactionAdds", out var reactions))
+                {
+                    foreach (var id in live.Distinct())
+                    {
+                        if (!reactions.TryGetProperty(Native(id), out var additions)) continue;
+                        var added = additions.EnumerateArray().Select(item => new ReactionAddition(id,
+                            Person(item.GetProperty("sender").GetString()!), item.GetProperty("key").GetString()!,
+                            item.TryGetProperty("atMs", out var stamp) && stamp.TryGetInt64(out var ms) && ms is > 0 and <= 253402300799999
+                                ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : DateTimeOffset.MinValue)).ToArray();
+                        yield return new(change, Qualify(chat.Name), [id], false, received, ReactionAdds: added.Length == 0 ? null : added);
+                    }
+                    live = live.Where(id => !reactions.TryGetProperty(Native(id), out _)).ToArray();
+                }
                 if (live.Length > 0)
                     yield return new(change, Qualify(chat.Name), live, isNew, received, ReceiptOnly: property == "receipts");
                 var snapshots = ids.Where(historical.Contains).ToArray();

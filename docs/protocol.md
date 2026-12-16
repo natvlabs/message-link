@@ -1613,6 +1613,11 @@ sealed to the phone's key so Firebase carries only ciphertext (Web Push encrypti
 [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291)). `push.register` belongs to a device, so only a network connection
 is answered.
 
+An encrypted `reaction` push uses the message channel. Its `messageId` names the outgoing target, `sender` names the
+person reacting, `text` is a notification preview and `at` is the event time. It never adds a message or changes unread
+state. Older phones ignore this kind and older Windows clients ignore the optional reaction fields. An older server
+sends neither, so reaction alerts start when both the server and the receiving device have updated.
+
 | Method | Since | Kind | Params | Result |
 | --- | --- | --- | --- | --- |
 | `push.offer` | 22 | read | none | PushOffer |
@@ -1896,6 +1901,8 @@ read).
 | `receiptOnly` | boolean | no | Only read or delivery marks changed. |
 | `signInOnly` | boolean | no | Only the sign-in was refused; the pairing stands. |
 | `isHistory` | boolean | no | It came from a history fill, not live. |
+| `reactionAdds` | object[] | no | Live additions or replacements on a message change with `isNewMessage: false`. Each has a `messageId`, `participantId` and emoji `key`. Optional `occurredAt` gives the service timestamp for freshness and replay checks. Otherwise the event time dates the reaction. |
+| `reactionChat` | ChatSummary | no | Instagram's poll supplies the notification context without a preview, with only the relevant participants. Never use it to replace a list row. |
 | `clientLink` | boolean | no | It came from the service's link to its phone or browser client. |
 
 #### ServerState

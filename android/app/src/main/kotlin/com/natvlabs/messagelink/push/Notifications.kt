@@ -104,7 +104,15 @@ object Notifications {
             return context.getSystemService(NotificationManager::class.java).getNotificationChannel(kind.channel)?.importance != NotificationManager.IMPORTANCE_NONE
         }
 
-        override fun post(push: PushMessage, kind: Kind) = show(context, push, kind)
+        override fun post(push: PushMessage, kind: Kind) {
+            // A reaction belongs beside the messages, with no reply or read action on the outgoing target.
+            if (push.kind == "reaction") {
+                val chat = push.title ?: "Message Link"
+                val title = if (push.group) "${push.sender ?: "Someone"} · $chat" else chat
+                plain(context, push.chatId, title, push.text ?: "Reacted to your message", ConversationNotifications.REACTION_TAG,
+                    silent = push.quiet == true && !inCar(context))
+            } else show(context, push, kind)
+        }
     }
 
     // Adds [push]'s message to its conversation's notification of [kind], or starts one.
@@ -200,7 +208,7 @@ object Notifications {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(words)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setCategory(if (kind == ConversationNotifications.REACTION_TAG) NotificationCompat.CATEGORY_MESSAGE else NotificationCompat.CATEGORY_REMINDER)
             .setContentIntent(openIntent(context, chatId, tag))
             .setAutoCancel(true)
             .setSilent(silent)
