@@ -212,10 +212,13 @@ namespace MessageLink.Protocol;
 /// its preference and name files into rows loses to a setting another device turned off since. Additive: a client below
 /// 39 never sends it, and a server below 39 ignores it and judges the <c>ifRev</c> of 0 alone, as before, so a client
 /// sends it to any server.</para>
+/// <para>40 adds media.read prefetch for a generated Messenger picture. Older servers would treat it as
+/// an on-screen read and could replace the card, so the client waits for 40.</para>
 /// </remarks>
 public static class ProtocolVersion
 {
-    public const int Current = 39;
+    public const int Current = 40;
+    public const int MediaPrefetch = 40;
     /// <summary>The first version that judges a create-only write's condition <c>neverHeld</c> (SharedWriteCondition).</summary>
     public const int NeverHeld = 39;
     /// <summary>The first version whose scheduled rows name their state and reason (ScheduledRowJson).</summary>

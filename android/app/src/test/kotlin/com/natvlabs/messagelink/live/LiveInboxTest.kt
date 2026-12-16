@@ -368,6 +368,25 @@ class LiveInboxTest {
     }
 
     @Test
+    fun aKeptLinkPictureIsPreparedWithoutOpeningTheChat() = runBlocking {
+        val memory = Kept()
+        val chatId = "google-direct:dad"
+        val image = com.natvlabs.messagelink.protocol.MessageAttachment(type = "img", mimeType = "image/jpeg",
+            id = "google-media:link-preview:kept", link = "https://example.org/")
+        val line = com.natvlabs.messagelink.protocol.ChatMessage(id = "kept", chatId = chatId, isOutgoing = true, attachments = listOf(image))
+        memory.writeConversation(chatId, KeptConversation(listOf(line)))
+        val prepared = kotlinx.coroutines.CompletableDeferred<String>()
+        val inbox = LiveInbox(scope, joined(), "0.1-test", memory, prepareLink = { _, picture -> prepared.complete(picture.key) })
+        inbox.start()
+        try {
+            assertEquals(image.id, withTimeout(10_000) { prepared.await() })
+            assertTrue(inbox.linksWhileAway(chatId, privateReading = true).isEmpty())
+            inbox.setForeground(false).join()
+            assertEquals(listOf(image), inbox.linksWhileAway(chatId, privateReading = true))
+        } finally { inbox.close() }
+    }
+
+    @Test
     fun aRevisionUsesItsWholeCopyWhenTheHeadIsFromAnOlderWrite() = runBlocking {
         val saved = joined()
         val memory = Kept()

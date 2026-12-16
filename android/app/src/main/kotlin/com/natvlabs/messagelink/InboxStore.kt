@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.natvlabs.messagelink.live.InboxCache
 import com.natvlabs.messagelink.live.LiveInbox
+import com.natvlabs.messagelink.live.LinkPictures
 import com.natvlabs.messagelink.live.MessageMatch
 import com.natvlabs.messagelink.protocol.ContactOptions
 import com.natvlabs.messagelink.protocol.ContactPerson
@@ -724,7 +725,8 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
                 if (failure == null) com.natvlabs.messagelink.push.ServerWatch.heard(getApplication())
                 if (saved.address.tailnet) nudgeTailnet(failure)
             },
-            heartbeats = { com.natvlabs.messagelink.push.ServerWatch.serverSends(getApplication(), it) })
+            heartbeats = { com.natvlabs.messagelink.push.ServerWatch.serverSends(getApplication(), it) },
+            prepareLink = ::prepareLink)
         // A push while this process lives goes to this inbox, which would otherwise write its own list over what the push kept. The gate is taken off the main
         // thread: a push's catch-up holds it across its sealed reads and writes, and the splash waited behind it. Cancelled meanwhile (the open
         // started again), the inbox made here goes, and is not left as the one pushes go to.
@@ -1510,6 +1512,45 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         null
     }
 
+    suspend fun canPrepareLink(message: Message, picture: Picture): Boolean {
+        return live?.canPrepareLink(message.chatId ?: return false, picture.attachment) == true
+    }
+
+    private suspend fun prepareLink(source: LiveInbox, picture: Picture) = withContext(Dispatchers.IO) {
+        LinkPictures.reading(picture.key) {
+            // A cache hit needs neither a file read nor a new last-viewed time. Leave room for visible pictures.
+            if (live === source && networkReads.availablePermits > 1 && !pictureFiles.has(picture.key + "#inline")) {
+                LinkPictures.attempt(picture.key) { preload(source, picture) != null }
+            } else false
+        }
+    }
+
+    suspend fun aheadPicture(picture: Picture): ByteArray? = withContext(Dispatchers.IO) {
+        val source = live ?: return@withContext null
+        LinkPictures.reading(picture.key) {
+            if (source !== live) return@reading null
+            pictureFiles.read(picture.key + "#inline")?.let { return@reading it }
+            var bytes: ByteArray? = null
+            LinkPictures.attempt(picture.key) {
+                bytes = preload(source, picture)
+                bytes != null
+            }
+            bytes
+        }
+    }
+
+    private suspend fun preload(source: LiveInbox, picture: Picture): ByteArray? {
+        val connection = source.session.openNow() ?: return null
+        val bytes = try {
+            kotlinx.coroutines.withTimeoutOrNull(4_000) {
+                networkReads.withPermit { com.natvlabs.messagelink.push.PushPictures.read(connection, picture.attachment) }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: return null
+        if (live !== source || !isPicture(bytes)) return null
+        pictureFiles.write(picture.key + "#inline", bytes)
+        return bytes
+    }
+
     /** A picture the server holds; null when it cannot be read now. */
     // The phone's own bytes first, then the copy kept on the phone, then the server, which is kept for next time. Off the main thread throughout (the
     // viewer and the avatars ask from their compositions): a read's answer is JSON and Base64 to unpack, and the cached copy is a file.
@@ -1522,14 +1563,20 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         if (picture.isVideo) return@withContext videoPosters.read(picture,
             thumbnail = { networkReads.withPermit { inbox.picture(picture, inline) } },
             original = { mediaFile(picture, save = true) })
+        if (inline && picture.attachment.link != null)
+            LinkPictures.reading(picture.key, visible = true) { cachedPicture(inbox, picture, inline) }
+        else cachedPicture(inbox, picture, inline)
+    }
+
+    private suspend fun cachedPicture(inbox: LiveInbox, picture: Picture, inline: Boolean): ByteArray? {
         val key = picture.key + if (inline) "#inline" else ""
         // A preview Google holds while the phone has the whole photo is never kept: asked again, the server fetches the whole one (the PC never serves a
         // preview from its disk either, GoogleMediaBackend).
         val keep = picture.attachment.availability == null
-        if (keep) pictureFiles.read(key)?.let { return@withContext it }
+        if (keep) pictureFiles.read(key)?.let { return it }
         // Only reads of the server take a turn, four at a time as the PC's; what the phone holds is never kept waiting behind them.
-        networkReads.withPermit { inbox.picture(picture, inline) }
-            ?.also { bytes -> if (keep && isPicture(bytes)) pictureFiles.write(key, bytes) }
+        return networkReads.withPermit { inbox.picture(picture, inline) }
+            ?.also { bytes -> if (keep && live === inbox && isPicture(bytes)) pictureFiles.write(key, bytes) }
     }
 
     private val networkReads = kotlinx.coroutines.sync.Semaphore(4)

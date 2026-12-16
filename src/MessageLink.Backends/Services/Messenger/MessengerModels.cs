@@ -73,6 +73,12 @@ internal static class MessengerModels
     public static bool OwnsMedia(MessageAttachment attachment) =>
         attachment.Id?.StartsWith(MediaPrefix, StringComparison.Ordinal) == true ||
         attachment.SourceUrl?.StartsWith(MediaPrefix, StringComparison.Ordinal) == true;
+    // A generated card carries its picture under its own id. Never follow a supplied alternate source.
+    public static bool IsGeneratedLinkPicture(MessageAttachment attachment) =>
+        attachment is { Type: "img", Id: { } id, Link.Length: > 0, SourceUrl: null } &&
+        id.StartsWith(MediaPrefix, StringComparison.Ordinal) &&
+        new AccountNamespace(AccountNamespace.KeyOf(id)).Native(id).StartsWith(MediaPrefix + "link-preview:", StringComparison.Ordinal);
+
     public static string NativeMedia(MessageAttachment attachment)
     {
         var id = attachment.Id?.StartsWith(MediaPrefix, StringComparison.Ordinal) == true ? attachment.Id

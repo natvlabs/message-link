@@ -281,9 +281,10 @@ public sealed record AttachmentBatchParams(string ClientOpId, string ChatId, IRe
 /// One chunk of what a message carries, from <paramref name="Offset"/>. <paramref name="Save"/> asks for the file as
 /// <c>IAttachmentBackend.CopyToAsync</c> would write it; without it the bytes are <c>IMediaReader.ReadImageAsync</c>'s
 /// (<paramref name="Inline"/>: the smaller copy a conversation draws). A video's read is its still and its copy is the
-/// clip, so the two are not interchangeable.
+/// clip, so the two are not interchangeable. <paramref name="Prefetch"/> reads an attached Messenger link
+/// picture ahead of display without refreshing its page on failure (protocol 40).
 /// </summary>
-public sealed record MediaReadParams(MessageAttachment Attachment, long Offset, int Count, bool Inline = false, bool Save = false);
+public sealed record MediaReadParams(MessageAttachment Attachment, long Offset, int Count, bool Inline = false, bool Save = false, bool Prefetch = false);
 /// <summary>Up to the requested count of bytes (base64), and the size of the whole item in bytes.</summary>
 public sealed record MediaChunk(string Data, long Total);
 

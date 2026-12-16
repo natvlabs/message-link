@@ -21,6 +21,7 @@ internal static class ConversationOwnersChecks
         await OwnersAsync();
         await UnownedAsync();
         await MediaAsync();
+        await LinkPicturesAsync();
         await HermesAsync();
         await InstagramAsync();
         await VoiceAsync();
@@ -176,6 +177,30 @@ internal static class ConversationOwnersChecks
             && none.MediaOwner(Named($"gvoice-media:{VoiceKey}:x")).ImageKey(Named($"gvoice-media:{VoiceKey}:x"), false) == $"gvoice-media:{VoiceKey}:x"
             && none.MediaOwner(Named("google-media:1")).WarmKey(Named("google-media:1")) == "google-media:1");
         Console.WriteLine("PASS An attachment goes to the service its media name says, and one nothing claims to Google Messages; its disk keys ask no account");
+    }
+
+    private static async Task LinkPicturesAsync()
+    {
+        await using var idle = new TestKit.IdleBackends();
+        var disk = new MessageLink.Storage.MediaDiskCache(Path.Combine(idle.Root, "pictures"), new XorProtector());
+        var tokens = new FakeTokens("synthetic");
+        var profile = await MessageLink.Presentation.Services.NotificationIdentity.ProfileAsync(tokens);
+        IMediaReader router = new MediaRouter(idle.Owners(), tokens, disk);
+        var picture = new MessageAttachment(null, "img", "image/jpeg", null, false, false, false,
+            Id: "messenger-media:link-preview:card", Link: "https://example.test/");
+        foreach (var card in new[] { picture, new AccountNamespace(Slot).Map(picture) })
+        {
+            await disk.WriteAsync(profile!, MessengerBackend.ImageCacheKey(card, true)!, [42], TimeSpan.FromDays(1));
+            Check(await router.PrefetchLinkImageAsync(card, None) is [42], "preload missed a kept Messenger card");
+        }
+        foreach (var other in new[] { picture with { Id = "instagram-media:link-preview:card" }, picture with { Id = "messenger-media:photo" },
+            picture with { SourceUrl = "instagram-media:1" }, picture with { Type = "video" }, picture with { Link = null } })
+        {
+            try { await router.PrefetchLinkImageAsync(other, None); }
+            catch (NotSupportedException) { continue; }
+            throw new Exception("A preload accepted something other than a generated Messenger picture");
+        }
+        Console.WriteLine("PASS Only generated Messenger link pictures can preload, including an added account's kept picture");
     }
 
     // Hermes answers only for its own threads, for privacy: everything else is refused by name.

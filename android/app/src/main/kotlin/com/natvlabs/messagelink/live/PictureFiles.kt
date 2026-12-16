@@ -24,10 +24,10 @@ class PictureFiles(context: Context) {
     fun has(key: String): Boolean = runCatching { fileOf(key).isFile }.getOrDefault(false)
 
     fun write(key: String, bytes: ByteArray) {
-        if (bytes.isEmpty() || bytes.size > LIMIT / 16) return
+        if (bytes.isEmpty() || bytes.size > MAX_PICTURE) return
         runCatching {
             val file = fileOf(key)
-            val temporary = File(folder, file.name + ".tmp")
+            val temporary = File(folder, file.name + "." + Thread.currentThread().id + ".tmp")
             temporary.writeBytes(bytes)
             if (!temporary.renameTo(file)) { file.delete(); temporary.renameTo(file) }
         }
@@ -57,8 +57,9 @@ class PictureFiles(context: Context) {
     private fun fileOf(key: String) =
         File(folder, MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) })
 
-    private companion object {
-        const val LIMIT = 256L * 1024 * 1024
-        const val TRIM_EVERY = 8L * 1024 * 1024
+    companion object {
+        private const val LIMIT = 256L * 1024 * 1024
+        internal const val MAX_PICTURE = LIMIT / 16
+        private const val TRIM_EVERY = 8L * 1024 * 1024
     }
 }
