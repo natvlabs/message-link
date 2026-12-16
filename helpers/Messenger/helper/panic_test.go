@@ -21,6 +21,9 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 )
 
+// The panics here are Go's own, never a nil dereference. Windows writes that one's record on the goroutine's stack, which on
+// some processors doesn't hold it, and the Go runtime then ends the test process, recover or not (seen on a GitHub runner).
+
 // A helper's request loop over pipes, as the app drives it. ask sends one request and waits for its answer.
 func dispatchLoop(t *testing.T, call func(context.Context, request) (any, string)) (ask func(method, params string) response) {
 	t.Helper()
@@ -134,20 +137,16 @@ func TestAPanickingLifecycleCallIsAnswered(t *testing.T) {
 // arriving message, would wait for it for the life of the helper.
 func TestAPanicWhileKeepingIdentityReleasesTheStateLock(t *testing.T) {
 	a, _ := groupChangeAdapter(t, true)
-	kept := a.kept
 	ask := dispatchLoop(t, func(ctx context.Context, r request) (any, string) {
 		if r.ID != 1 {
 			return a.callContext(ctx, r)
 		}
-		// The store goes away between Messenger's answer and the write, so the write panics.
-		return a.sendGroupChange(ctx, "rename", 40, &socket.RenameThreadTask{ThreadKey: 40}, func() { a.kept = &messageStore{} })
+		// Run under the lock, with the write that follows it.
+		return a.sendGroupChange(ctx, "rename", 40, &socket.RenameThreadTask{ThreadKey: 40}, func() { panic("synthetic") })
 	})
 	if r := ask("ui.renameGroup", `{"chatId":"40","title":"Synthetic"}`); r.Error != "internal_error" {
 		t.Fatalf("the panicking change answered %q", r.Error)
 	}
-	a.mu.Lock()
-	a.kept = kept
-	a.mu.Unlock()
 	if r := ask("ui.renameGroup", `{"chatId":"40","title":"Synthetic"}`); r.Error != "" {
 		t.Fatalf("the change after it answered %q", r.Error)
 	}
@@ -185,8 +184,8 @@ func TestPanickedEncryptedStartLeavesNoClient(t *testing.T) {
 	a := moveAdapter(t)
 	a.chats.setSelf(moveViewer)
 	a.client = messagix.NewClient(&cookies.Cookies{Platform: types.Facebook}, zerolog.Nop(), &messagix.Config{})
-	// A message an old build kept beside the keys, with no store open to take it: copying it panics, before the socket
-	// opens, so nothing here reaches the network.
+	// A message an old build kept beside the keys, with no map for its conversation to go into: copying it panics, before
+	// the socket opens, so nothing here reaches the network.
 	old, err := sql.Open("sqlite", sqliteFile(path, "_pragma=busy_timeout(5000)"))
 	if err != nil {
 		t.Fatal(err)
@@ -196,8 +195,10 @@ func TestPanickedEncryptedStartLeavesNoClient(t *testing.T) {
 	if closed := old.Close(); err != nil || closed != nil {
 		t.Fatal("the old copy could not be written")
 	}
-	a.kept = &messageStore{}
-	t.Cleanup(func() { a.kept = nil })
+	if a.kept, err = openMessageStore(context.Background(), filepath.Join(t.TempDir(), "messages.db")); err != nil {
+		t.Fatal(err)
+	}
+	a.chats.threads = nil
 	ask := dispatchLoop(t, a.callContext)
 	if r := ask("ui.encrypted", `{"restore":true}`); r.Error != "internal_error" {
 		t.Fatalf("the panicking start answered %q", r.Error)
