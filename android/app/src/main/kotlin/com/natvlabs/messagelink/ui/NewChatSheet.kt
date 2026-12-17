@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.natvlabs.messagelink.InboxStore
+import com.natvlabs.messagelink.live.ConversationTargets
 import com.natvlabs.messagelink.live.LiveInbox
 import com.natvlabs.messagelink.model.Person
 import com.natvlabs.messagelink.model.Service
@@ -137,7 +138,8 @@ fun NewChatSheet(store: InboxStore, onPick: (String) -> Unit, onDismiss: () -> U
         }
         Text("New chat", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = Grid.margin + 8.dp, bottom = 16.dp))
         // Short enough to show whole on a phone: the PC's "Search people, phone numbers, or handles" is cut off.
-        SearchPill(query, "Name, number or username") { state.query = it; state.firstContact = null; problem = null }
+        // Back to the top on every change, as the share sheet goes: the list would otherwise hold on to a row scrolled to, with better matches above it.
+        SearchPill(query, "Name, number or username") { state.query = it; state.firstContact = null; problem = null; list.requestScrollToItem(0) }
         // The wavy line is 10 dp tall: with its padding it takes the 16 dp the space keeps, so nothing moves when it comes and goes.
         if (busy || searching) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Grid.margin, vertical = 3.dp)) else Spacer(Modifier.height(16.dp))
         problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = Grid.margin + 8.dp, vertical = 4.dp)) }
@@ -150,7 +152,7 @@ fun NewChatSheet(store: InboxStore, onPick: (String) -> Unit, onDismiss: () -> U
         // otherwise the same person shows twice, with their photo in one row and only an initial in the other.
         val known = if (words.isEmpty()) frequent.associate { person -> person.id to conversationWith(store.chats, person) } else emptyMap()
         val shown = known.values.mapNotNull { it?.id }.toSet()
-        val conversations = store.chats.filter { !it.archived && !it.hermes && it.id !in shown && (words.isEmpty() || it.title.contains(words, true)) }.sortedBy { it.title }
+        val conversations = ConversationTargets.toOpen(store.chats, query, besides = shown)
         LazyColumn(Modifier.padding(bottom = 16.dp).imePadding(), state = list) {
             if (words.isEmpty() && directories.any { it.groups?.allowed == true }) item(key = "group") {
                 PersonRow(title = "New group", subtitle = null, onClick = { state.group = true }) {
@@ -171,7 +173,7 @@ fun NewChatSheet(store: InboxStore, onPick: (String) -> Unit, onDismiss: () -> U
             if (conversations.isNotEmpty()) {
                 item(key = "conversations") { Header("Conversations") }
                 items(conversations, key = { it.id }) { chat ->
-                    PersonRow(chat.title, chat.services.joinToString(" · ") { it.title }, { onPick(chat.id) }) { ChatAvatar(chat, Grid.avatar, ring = sheet) }
+                    PersonRow(chat.title, ConversationTargets.detail(chat), { onPick(chat.id) }) { ChatAvatar(chat, Grid.avatar, ring = sheet) }
                 }
             }
             for (directory in directories) {
@@ -446,7 +448,8 @@ private fun PersonRow(title: String, subtitle: String?, onClick: () -> Unit, lea
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             subtitle?.let {
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Two lines, which the row has room for, so a merge of several services still shows that it is archived.
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
