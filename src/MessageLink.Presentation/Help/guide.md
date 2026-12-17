@@ -264,6 +264,7 @@ Pins, mutes, labels, reminders, unread marks and the names and photos you give c
 
 - **Archive** moves a conversation out of your inbox. On Google Messages, Messenger and Google Voice it archives on the service too. Instagram can't be archived from outside its own app, so Message Link hides it **in Message Link only**, and merged conversations are archived in Message Link only.
 - An archived conversation, merged ones too, returns to your inbox when a new message arrives, even while Message Link is closed.
+- On Android, typing a name in **New chat** or **Send to** also finds archived conversations. They're listed after the others and marked **Archived**.
 - A conversation deleted in a service's own app leaves the list too: at once on Google Messages and Messenger, and within about an hour on Google Voice and Instagram when it had recent messages. Its saved messages stay on your Message Link Server.
 - When your list shows both an ordinary and an encrypted Messenger conversation with a person, deleting one keeps the other.
 - If Messenger doesn't confirm a deletion you make in Message Link, the conversation stays and a notice says so. An encrypted conversation with no messages in Message Link is removed anyway, and comes back when a new message arrives.
