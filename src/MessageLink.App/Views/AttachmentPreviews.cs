@@ -171,7 +171,7 @@ internal sealed class AttachmentPreviews(IMediaReader reader) : IPictureSource<B
             var (width, height) = (decoder.OrientedPixelWidth, decoder.OrientedPixelHeight);
             var scale = PictureSizing.DecodeScale(width, height, box.Width, box.Height, box.Cover, Full.Width, Full.Height);
             BitmapImage? bitmap = null;
-            if (Softens(attachment, decoder))
+            if (PictureSizing.Softens(attachment.Availability, decoder.PixelWidth, decoder.PixelHeight))
             {
                 try { bitmap = await SoftenAsync(attachment, decoder); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { } // Drawn as it came.
@@ -192,13 +192,9 @@ internal sealed class AttachmentPreviews(IMediaReader reader) : IPictureSource<B
             return bitmap;
         }, token);
 
-    // What Google shows of a photo the phone has not finished fetching is a thumbnail a few dozen pixels across, so
-    // heavily compressed that each 8-pixel block is close to one colour. Stretched over the photo's tile it drew a grid of
-    // hard-edged squares. Softened, it reads as the photo coming into focus, and the full picture
-    // fades in over it. Only while the full size is known to be on its way: a small picture someone sent stays sharp.
+    // A tiny preview (PictureSizing.Softens) is so heavily compressed that each 8-pixel block is close to one colour.
+    // Softened, it reads as the photo coming into focus, and the full picture fades in over it.
     private const int SoftenedSide = 64;
-    private static bool Softens(MessageAttachment attachment, BitmapDecoder decoder) =>
-        attachment.Availability is "preview" or "downloading" && Math.Max(decoder.PixelWidth, decoder.PixelHeight) <= 160;
 
     private static async Task<BitmapImage> SoftenAsync(MessageAttachment attachment, BitmapDecoder decoder)
     {

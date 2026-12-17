@@ -1,0 +1,17 @@
+{
+  "about": "Which pictures are drawn blurred while the whole photo is on its way: a preview a few dozen pixels across, never a sharp one or a small picture somebody sent. Held by the PC's PictureSizing.Softens (PictureSizingChecks) and the phone's softened (PhotoStagesTest), so a photo looks the same arriving on both. The width and height are the picture's own pixels, before it is decoded for its tile.",
+  "cases": [
+    { "name": "tiny portrait preview", "availability": "preview", "width": 37, "height": 81, "soft": true },
+    { "name": "tiny landscape preview", "availability": "preview", "width": 89, "height": 67, "soft": true },
+    { "name": "tiny picture, the phone still downloading", "availability": "downloading", "width": 67, "height": 89, "soft": true },
+    { "name": "longer side at the limit, wide", "availability": "preview", "width": 160, "height": 90, "soft": true },
+    { "name": "longer side at the limit, tall", "availability": "preview", "width": 90, "height": 160, "soft": true },
+    { "name": "longer side just over it, wide", "availability": "preview", "width": 161, "height": 90, "soft": false },
+    { "name": "longer side just over it, tall", "availability": "preview", "width": 90, "height": 161, "soft": false },
+    { "name": "sharp thumbnail", "availability": "preview", "width": 480, "height": 1040, "soft": false },
+    { "name": "whole photo", "availability": null, "width": 3024, "height": 4032, "soft": false },
+    { "name": "small picture somebody sent", "availability": null, "width": 64, "height": 64, "soft": false },
+    { "name": "auto-download is off", "availability": "manual", "width": 67, "height": 89, "soft": false },
+    { "name": "the phone couldn't download it", "availability": "failed", "width": 67, "height": 89, "soft": false }
+  ]
+}

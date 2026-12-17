@@ -1,13 +1,12 @@
 package com.natvlabs.messagelink.ui.common
 
 import android.graphics.ImageDecoder
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,13 +14,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import com.natvlabs.messagelink.model.Picture
@@ -47,58 +42,46 @@ val LocalPictures = staticCompositionLocalOf<(suspend (Picture, Boolean) -> Byte
 /**
  * A message's picture from the server, filling its space; the space stays the bubble's quiet colour until it arrives. One decoded before (a row scrolled
  * back, a conversation opened again) is drawn in the row's first frame, from [DecodedPictures]; and while the picture's id changes (a photo sent from here
- * confirmed under the server's id, a preview made whole) the pixels already shown stay until the new ones are ready, rather than the tile going blank.
- * Decoded for the space it is laid out in ([sized]); unsized, at the size a conversation's photo has, so it shares the conversation's copy (the viewer's
- * blurred backdrop).
+ * confirmed under the server's id, a preview made whole) the pixels already shown stay until the new ones are ready, rather than the tile going blank
+ * ([PhotoStages]). Decoded for the space it is laid out in ([sized]); unsized, at the size a conversation's photo has, so it shares the conversation's copy
+ * (the viewer's blurred backdrop).
  */
 @Composable
 fun RemotePicture(picture: Picture, modifier: Modifier = Modifier, inline: Boolean = true, sized: Boolean = true) {
-    val load = LocalPictures.current
-    val ready = DecodedPictures.best(picture, inline)
-    var shown by remember { mutableStateOf(ready) }
     // The diary's watch on the tile from its first drawn frame, pixels in it or not (LateDraws). Unsized is the viewer's backdrop.
     val first = remember { LateDraws.Tile(video = picture.isVideo, backdrop = !sized) }
-    // Not state the tile recomposes on: only the decoding below reads it.
+    // Not state the tile recomposes on: only the decoding reads it.
     val box = remember { mutableStateOf(IntSize.Zero) }
-    LaunchedEffect(picture.key, inline, sized) {
-        val sizes = if (sized) snapshotFlow { box.value }.filter { it.width > 0 && it.height > 0 } else kotlinx.coroutines.flow.flowOf(null)
-        // A new size bucket (a rotated phone) asks again; a pixel or two either way does not.
-        sizes.distinctUntilChanged { a, b -> a?.let { stepOf(it) } == b?.let { stepOf(it) } }.collectLatest { want ->
-            // Held here too, so a picture the cache lets go of while it is on screen stays drawn.
-            DecodedPictures.covering(picture, inline, want)?.let { shown = it; return@collectLatest }
-            DecodedPictures.prepare(picture, inline, load ?: return@collectLatest, want)?.let { shown = it; return@collectLatest }
-            // Nothing read or decoded, and the tile still empty.
-            if (shown == null) first.failed()
-        }
-    }
-    val drawn = ready ?: shown
-    val follow = followDraws(first, drawn != null)
-    // A preview (Google hands one over while its phone fetches the whole photo: the attachment's availability says so) is
-    // drawn blurred, as Google Messages draws one, and the whole photo fades in over it when it comes. Stretched sharp, a
-    // preview is a pixelated mess that snaps into the photo.
-    var previewed by remember { mutableStateOf<ImageBitmap?>(null) }
-    if (picture.attachment.availability != null && drawn != null && previewed !== drawn) previewed = drawn
-    var under by remember { mutableStateOf<ImageBitmap?>(null) }
-    val fade = remember { androidx.compose.animation.core.Animatable(1f) }
-    LaunchedEffect(drawn) {
-        val blurred = previewed
-        if (blurred == null || drawn == null || drawn === blurred) return@LaunchedEffect
-        previewed = null
-        under = blurred
-        fade.snapTo(0f)
-        try { fade.animateTo(1f, androidx.compose.animation.core.tween(PREVIEW_FADE_MS)) } finally { under = null }
-    }
+    val stage = tileStage(picture, inline, if (sized) box else null, missed = first::failed)
+    val follow = followDraws(first, stage != null)
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest).onSizeChanged { box.value = it }.then(follow)) {
-        under?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().blur(PREVIEW_BLUR)) }
-        drawn?.let {
-            Image(it, contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().then(if (it === previewed) Modifier.blur(PREVIEW_BLUR) else Modifier).graphicsLayer { alpha = fade.value })
-        }
+        stage?.let { StagedPhoto(it) }
     }
 }
 
-private val PREVIEW_BLUR = 12.dp
-private const val PREVIEW_FADE_MS = 220
+/**
+ * What [RemotePicture] draws of [picture] now, read and decoded for the space in [box] (a conversation's photo when null); null until there is something.
+ * Asked again when its availability changes, not only its id: a photo the phone was still downloading gets its first preview under the same id. [missed]: it
+ * could not be read, and the tile is still empty.
+ */
+@Composable
+internal fun tileStage(picture: Picture, inline: Boolean, box: State<IntSize>?, missed: () -> Unit): PhotoStage? {
+    val load = LocalPictures.current
+    val stages = remember { PhotoStages() }
+    val ready = DecodedPictures.best(picture, inline)
+    var read by remember(picture.key, inline) { mutableStateOf<DecodedPictures.Decoded?>(null) }
+    LaunchedEffect(picture.key, picture.attachment.availability, inline, box != null) {
+        val sizes = if (box != null) snapshotFlow { box.value }.filter { it.width > 0 && it.height > 0 } else kotlinx.coroutines.flow.flowOf(null)
+        // A new size bucket (a rotated phone) asks again; a pixel or two either way does not.
+        sizes.distinctUntilChanged { a, b -> a?.let { stepOf(it) } == b?.let { stepOf(it) } }.collectLatest { want ->
+            DecodedPictures.covering(picture, inline, want)?.let { read = it; return@collectLatest }
+            DecodedPictures.prepare(picture, inline, load ?: return@collectLatest, want)?.let { read = it; return@collectLatest }
+            // Nothing read or decoded, and the tile still empty; one there was nothing to read of yet has not failed.
+            if (stages.now == null && !picture.nothingToRead) missed()
+        }
+    }
+    return stages.of(picture, ready ?: read)
+}
 
 /**
  * Pictures already decoded, by picture and size, as the PC keeps them (DecodedImageCache, 64 MiB): a row coming back on screen draws its picture at once
@@ -109,8 +92,8 @@ private const val PREVIEW_FADE_MS = 220
  * The viewer's whole photographs are kept apart ([whole]), so one large photo never pushes a conversation's photos out, and are let go of when it closes.
  */
 object DecodedPictures {
-    /** [whole]: decoded at the picture's own size (or the largest made of it), so no larger copy of it exists to decode. */
-    class Decoded(val image: ImageBitmap, val whole: Boolean) {
+    /** [whole]: decoded at the picture's own size (or the largest made of it), so no larger copy of it exists to decode. [from]: that own size. */
+    class Decoded(val image: ImageBitmap, val whole: Boolean, val from: IntSize) {
         val bytes get() = image.asAndroidBitmap().allocationByteCount
         fun covers(want: IntSize) = whole || (image.width >= want.width * COVERED && image.height >= want.height * COVERED)
     }
@@ -158,25 +141,26 @@ object DecodedPictures {
     fun seed(key: String, image: ImageBitmap) {
         val kept = "$key#inline@seed"
         synchronized(sizes) { sizes.getOrPut(baseOf(kept)) { HashSet() }.add(kept) }
-        cache.put(kept, Decoded(image, whole = false))
+        cache.put(kept, Decoded(image, whole = false, from = IntSize(image.width, image.height)))
     }
 
     /** The largest copy of [picture] decoded now, for a first frame drawn before its space is measured; null for none. */
-    fun best(picture: Picture, inline: Boolean = true): ImageBitmap? = copies(picture, inline).firstOrNull()?.image
+    fun best(picture: Picture, inline: Boolean = true): Decoded? = copies(picture, inline).firstOrNull()
 
     /** A copy of [picture] decoded now that fills [want] without being stretched ([inline]: a conversation's photo when null); null for none. */
-    fun covering(picture: Picture, inline: Boolean, want: IntSize?): ImageBitmap? {
+    fun covering(picture: Picture, inline: Boolean, want: IntSize?): Decoded? {
         val space = if (inline) want ?: conversationSize(picture) else null
-        return copies(picture, inline).firstOrNull { space == null && it.whole || space != null && it.covers(space) }?.image
+        return copies(picture, inline).firstOrNull { space == null && it.whole || space != null && it.covers(space) }
     }
 
     /**
      * The picture decoded for [want] (with [inline], the space it fills, a conversation's photo when null; otherwise the whole photograph), read and
-     * decoded now unless a copy that covers it already is (or is being).
+     * decoded now unless a copy that covers it already is (or is being). Null without a read while there is nothing to read ([nothingToRead]).
      */
-    suspend fun prepare(picture: Picture, inline: Boolean, load: suspend (Picture, Boolean) -> ByteArray?, want: IntSize? = null): ImageBitmap? {
+    suspend fun prepare(picture: Picture, inline: Boolean, load: suspend (Picture, Boolean) -> ByteArray?, want: IntSize? = null): Decoded? {
         val space = if (inline) want ?: conversationSize(picture) else null
         covering(picture, inline, space)?.let { return it }
+        if (picture.nothingToRead) return null
         val key = keyOf(picture, inline, space)
         val kept = keptFor(inline)
         val entry = synchronized(decoding) {
@@ -199,7 +183,7 @@ object DecodedPictures {
             }).also { it.waiters++ }
         }
         try {
-            return entry.job.await()?.image
+            return entry.job.await()
         } finally {
             synchronized(decoding) {
                 entry.waiters--
@@ -319,6 +303,6 @@ internal suspend fun decodeCovering(bytes: ByteArray, want: IntSize?, maxSide: I
     }.getOrNull()?.let { bitmap ->
         android.util.Log.i("MessageLink", "picture decoded kind=$kind from=${from.width}x${from.height} to=${bitmap.width}x${bitmap.height} " +
             "space=${want?.let { "${it.width}x${it.height}" } ?: "none"} bytes=${bitmap.allocationByteCount} ms=${android.os.SystemClock.uptimeMillis() - began}")
-        DecodedPictures.Decoded(bitmap.asImageBitmap(), whole)
+        DecodedPictures.Decoded(bitmap.asImageBitmap(), whole, from)
     }
 }

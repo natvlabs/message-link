@@ -34,6 +34,8 @@ Receiving one photo: the message first arrives while the phone is still download
 dimensions), then about a second later with its real dimensions and an inline preview or thumbnail, then in full
 under new ids about 2.5 s after it arrived. One tile takes all stages without a futile read during `downloading`
 (`media resized in place`, `media preview softened`, `media preview upgraded in place`, `media upgraded in place`).
+The inline preview comes under the id the photo was `downloading` under, since the id is made of the media and thumbnail
+ids and both are still empty. A client therefore reads again when the availability changes, not only the id.
 Messenger's photos show at once by comparison, because its attachments come with dimensions and a CDN preview the
 helper fetches directly.
 
