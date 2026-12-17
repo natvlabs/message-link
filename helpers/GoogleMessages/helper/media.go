@@ -496,7 +496,8 @@ func (a *adapter) downloadMedia(ctx context.Context, mediaID string, key []byte)
 	if a.client == nil {
 		return nil, errors.New("pairing required")
 	}
-	return a.client.DownloadMedia(ctx, mediaID, key)
+	stream, _, err := a.client.DownloadMedia(ctx, mediaID, key)
+	return stream, err
 }
 
 func hasFullSizeMedia(m *gmproto.Message) bool {
