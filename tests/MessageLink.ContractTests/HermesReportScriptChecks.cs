@@ -473,6 +473,34 @@ internal static class HermesReportScriptChecks
 
     internal static string Code(string url, string pin) => Encode(Json(url, pin, Token));
 
+    // Everything ml-report loads before it connects, each part timed.
+    private const string Loads = """
+        import sys, time
+        marks = [time.perf_counter()]
+        sys.path.insert(0, sys.argv[1])
+        import mlreport_client, mimetypes, ssl
+        marks.append(time.perf_counter())
+        mimetypes.guess_type("a.pdf", strict=False)
+        marks.append(time.perf_counter())
+        ssl.create_default_context()
+        marks.append(time.perf_counter())
+        print("libraries %.1f s, file types %.1f s, certificates %.1f s" % tuple(b - a for a, b in zip(marks, marks[1:])))
+        """;
+
+    /// <summary>Starts Python once over what ml-report loads, before any check is timed, and says what each part took.
+    /// Without it the first check to run the script pays for the machine's first start: on GitHub's Windows machines
+    /// that check took 1.7 to 6.8 s, and the two script runs after it 0.4 to 0.7 s together.</summary>
+    internal static async Task FirstStartAsync()
+    {
+        var root = RepositoryRoot();
+        if (FindPython(root) is not { } python) return;
+        var clock = Stopwatch.StartNew();
+        using var process = Process.Start(new ProcessStartInfo(python) { ArgumentList = { "-B", "-c", Loads, Path.Combine(root, Folder) }, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+        var parts = await Within(process.StandardOutput.ReadToEndAsync(), "Python's first start");
+        await Within(process.WaitForExitAsync(), "Python's first start");
+        Console.WriteLine($"PYTHON first start {clock.Elapsed.TotalSeconds:0.0} s: {parts.Trim()}");
+    }
+
     // ---- Where things are ----
 
     // A worktree has no .local of its own: the toolchains are the main checkout's, found through git's common folder.
