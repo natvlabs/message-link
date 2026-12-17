@@ -105,14 +105,15 @@ internal static partial class ProtocolMediaChecks
         var photo = AttachmentOf("google-media:LOCAL-PHOTO");
         await disk.WriteAsync(profile, photo.Id!, Bytes(30, 70), TimeSpan.FromDays(1));
 
+        // Its still is being made before any tile asks, so it is the one that says how many bytes the video took.
         var ahead = seams.Ports.MediaPreparer.PrepareImageAsync(videos[0]);
-        var tiles = videos.Select(video => seams.Ports.MediaReader.ReadImageAsync(video, inline: true)).ToArray();
         await Within(extractor.Entered.Task);
+        var tiles = videos.Select(video => seams.Ports.MediaReader.ReadImageAsync(video, inline: true)).ToArray();
         Check((await Within(seams.Ports.MediaReader.ReadImageAsync(photo, inline: true))).SequenceEqual(Bytes(30, 70)), "a photo is read while every video waits");
         Check(!ahead.IsCompleted && tiles.All(tile => !tile.IsCompleted), "the stills were still being made");
         release.SetResult();
         Check(await Within(ahead) == 50 && (await Within(Task.WhenAll(tiles))).All(still => still.SequenceEqual(StillFrame)), "each tile has its still");
-        Check(extractor.Extractions == videos.Length, "each made once, by whichever asked first: " + extractor.Extractions);
+        Check(extractor.Extractions == videos.Length, "each made once, however many asked: " + extractor.Extractions);
         Check(await Within(seams.Ports.MediaPreparer.PrepareImageAsync(videos[1])) == 0 && extractor.Extractions == videos.Length, "one already kept costs nothing");
         Console.WriteLine("PASS The server on this PC makes each video's still once, ahead or for its tile, and photos are read while the stills are being made");
     }

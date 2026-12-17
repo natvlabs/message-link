@@ -148,6 +148,13 @@ internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.St
     {
         await turns.WaitAsync(token);
         using var turn = new Turn(turns, TurnLimit);
+        // Whoever asked found nothing kept, but another ask may have kept it and left since. One that gave no frame is
+        // JoinAsync's to remember (gaveUp), not looked for here.
+        if (profile is not null && await disk.ReadAsync(profile, key, token, renewFor: Kept) is { } kept)
+        {
+            Tell(video, "frame", 0, 0, once: true);
+            return new(kept, 0);
+        }
         var began = System.Diagnostics.Stopwatch.GetTimestamp();
         long videoBytes = 0;
         byte[]? frame = null;

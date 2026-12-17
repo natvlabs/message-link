@@ -28,6 +28,7 @@ internal static class VideoStillChecks
         await FailuresAsync();
         await LeavingAsync();
         await PreparedAsync();
+        await KeptMeanwhileAsync();
         await TurnsAsync();
         await PhotoPlacesAsync();
     }
@@ -205,6 +206,71 @@ internal static class VideoStillChecks
             Check(await relaunched.Stills.PrepareAsync(clip, relaunched.Read([1]), CancellationToken.None) == 0, "and then it is kept");
         }
         Console.WriteLine("PASS A still made ahead is kept and drawn without being made again, and is not made where it can't be kept");
+    }
+
+    // An ask that finds nothing kept just before another ask keeps the still, and goes on once that one has left, uses what
+    // was kept.
+    private static async Task KeptMeanwhileAsync()
+    {
+        using var world = new World();
+        async Task<Task<T>> AskedJustBeforeAsync<T>(MessageAttachment video, Func<Task<T>> ask, Func<Task> other)
+        {
+            var steps = new Steps();
+            var late = steps.Start(ask);
+            // Its look in the cache ends, finding nothing; what it does next is held while the other ask comes and goes.
+            await steps.RunNextAsync();
+            await steps.HeldAsync();
+            Check(!await world.Disk.HoldsAsync(world.Profile, VideoStills.FrameKey(video)) && !late.IsCompleted, "it looked before the still was kept");
+            await Waits.Within(other());
+            steps.RunFreely();
+            return late;
+        }
+        MessageAttachment drawn = Google with { Id = "google-media:DRAWN" }, ahead = Google with { Id = "google-media:AHEAD" };
+        var tile = await AskedJustBeforeAsync(drawn, () => world.Stills.ReadAsync(drawn, world.Read([1, 2]), CancellationToken.None),
+            () => world.Stills.PrepareAsync(drawn, world.Read([1, 2]), CancellationToken.None));
+        Check((await Waits.Within(tile)).SequenceEqual(Frame) && world.Reads == 1 && world.Extractions == 1, "a tile draws the still made ahead meanwhile");
+        var prepared = await AskedJustBeforeAsync(ahead, () => world.Stills.PrepareAsync(ahead, world.Read([1, 2]), CancellationToken.None),
+            () => world.Stills.ReadAsync(ahead, world.Read([1, 2]), CancellationToken.None));
+        Check(await Waits.Within(prepared) == 0 && world.Reads == 2 && world.Extractions == 2, "one its tile made meanwhile is not made ahead again");
+        Console.WriteLine("PASS A still kept just after an ask found none is used by that ask, not downloaded and made a second time");
+    }
+
+    // Holds the steps of one ask after its first wait, to let other work in between them.
+    private sealed class Steps : SynchronizationContext
+    {
+        private readonly object gate = new();
+        private readonly Queue<(SendOrPostCallback Step, object? State)> held = [];
+        private bool free;
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            lock (gate) if (!free) { held.Enqueue((d, state)); return; }
+            ThreadPool.QueueUserWorkItem(_ => d(state));
+        }
+
+        public Task<T> Start<T>(Func<Task<T>> ask)
+        {
+            var before = Current;
+            SetSynchronizationContext(this);
+            try { return ask(); }
+            finally { SetSynchronizationContext(before); }
+        }
+
+        public Task HeldAsync() => Waits.Until(() => { lock (gate) return held.Count > 0; }, "the ask's next step");
+
+        // Run outside this context, so what waits for the step is held in its turn.
+        public async Task RunNextAsync()
+        {
+            await HeldAsync();
+            (SendOrPostCallback Step, object? State) next;
+            lock (gate) next = held.Dequeue();
+            await Task.Run(() => next.Step(next.State));
+        }
+
+        public void RunFreely()
+        {
+            lock (gate) { free = true; while (held.TryDequeue(out var next)) { var (step, state) = next; ThreadPool.QueueUserWorkItem(_ => step(state)); } }
+        }
     }
 
     // Different videos are made one after another. One already made never waits behind them, and one that is stuck keeps
