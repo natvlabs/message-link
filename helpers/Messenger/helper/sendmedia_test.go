@@ -19,7 +19,7 @@ func stageRequest(t *testing.T, offset int, data []byte) request {
 // The bytes of a file arrive a chunk at a time. They have to arrive in order and add up, or what gets sent is a
 // muddle of two files rather than either of them.
 func TestStagedFileArrivesInOrder(t *testing.T) {
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	a.client = &messagix.Client{}
 	if _, code := a.mediaStage(stageRequest(t, 0, []byte("hello "))); code != "" {
 		t.Fatalf("first chunk: %s", code)
@@ -45,7 +45,7 @@ func TestStagedFileArrivesInOrder(t *testing.T) {
 
 // Nothing staged is nothing to send, and saying so is better than uploading an empty file.
 func TestSendingNothingIsRefused(t *testing.T) {
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	a.client = &messagix.Client{}
 	raw, _ := json.Marshal(map[string]any{"chatId": "7", "name": "x.jpg", "mime": "image/jpeg"})
 	if _, code := a.sendMedia(t.Context(), request{Method: "ui.sendMedia", Params: raw}); code != "invalid_input" {

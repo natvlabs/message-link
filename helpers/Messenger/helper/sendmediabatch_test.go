@@ -21,7 +21,7 @@ func batchStageRequest(t *testing.T, index, offset int, reset bool, data []byte)
 }
 
 func TestPhotoBatchStagesInFileAndChunkOrder(t *testing.T) {
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	for _, part := range []struct {
 		index, offset int
 		reset         bool

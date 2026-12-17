@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"go.mau.fi/mautrix-meta/pkg/messagix"
 	"go.mau.fi/whatsmeow/proto/waAdv"
 	wadevice "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -236,12 +238,18 @@ func TestExplicitEnableAfterRefusalClearsOnlyTheRefusedDevice(t *testing.T) {
 		} else {
 			_ = devices.Close()
 		}
-		// No Messenger client exists here, so the start stops (with a panic on the missing client) right after the
-		// stored device is chosen and before anything could be registered.
-		func() {
-			defer func() { _ = recover() }()
+		// A client that knows no addresses: the start stops, with a panic of the client's own, where it asks for the one
+		// to connect to. By then the stored device is chosen, and nothing has been registered or sent.
+		a.client = &messagix.Client{}
+		stopped := func() (stopped any) {
+			defer func() { stopped = recover() }()
 			a.startEncrypted(context.Background(), false)
+			return nil
 		}()
+		a.client = nil
+		if words, ok := stopped.(string); !ok || !strings.Contains(words, "endpoint") {
+			t.Fatalf("refused=%v: the start did not stop where the client needs an address: %v", refused, stopped)
+		}
 		left := storedDeviceNumbers(t, path)
 		if !left[9] {
 			t.Fatalf("refused=%v: the account's other device was cleared", refused)

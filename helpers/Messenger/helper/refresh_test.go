@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -58,8 +60,12 @@ func answerFor(key int64, anchor pageAnchor) *table.LSTable {
 	}}
 }
 
+// An output that takes what it is given and shows it to nobody. An empty one has no encoder, so a change announced
+// behind a test is a nil dereference that the helper recovers from unseen (panic_test.go says what Windows can do then).
+func silentOutput() *output { return &output{encoder: json.NewEncoder(io.Discard)} }
+
 func restoredChat(count int) (*adapter, *asks) {
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	for index := 0; index < count; index++ {
 		a.chats.addEncrypted(9, id(index), 1, "synthetic", "", int64(1000+index))
 	}
@@ -215,7 +221,7 @@ func TestRefreshAgainResetsTries(t *testing.T) {
 // photos with no caption, which are filtered out until their attachments come back. Stopping at the oldest one
 // visible would leave those unreachable for good.
 func TestShortPageIsWalkedPastWhatItShows(t *testing.T) {
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	for index := 0; index < 60; index++ {
 		body := ""
 		if index >= 50 {
@@ -252,7 +258,7 @@ func TestAttachmentsSurviveRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer kept.db.Close()
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	a.kept = kept
 	touched := a.chats.apply(&table.LSTable{
 		LSUpsertMessage: []*table.LSUpsertMessage{{ThreadKey: 7, MessageId: "m1", SenderId: 5, TimestampMs: 1700}},
@@ -286,7 +292,7 @@ func TestEncryptedReactionSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer kept.db.Close()
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	a.kept = kept
 	a.chats.addEncrypted(7, "m1", 42, "synthetic", "", 1700)
 	kept.remember(ctx, 7, "m1", 42, "synthetic", "", 1700)
@@ -360,7 +366,7 @@ func TestEncryptedShareKeepsItsLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer kept.db.Close()
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	a.kept = kept
 	a.chats.addEncrypted(7, "m1", 42, "", "", 1700)
 	kept.remember(ctx, 7, "m1", 42, "", "", 1700)
