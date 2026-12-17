@@ -8,28 +8,61 @@ namespace MessageLink.Storage;
 // Separate, expendable database: media eviction cannot remove drafts or account state.
 public sealed class MediaDiskCache(string path, IStateProtector protector, long capacity = 512L * 1024 * 1024)
 {
-    private readonly SemaphoreSlim gate = new(1);
+    // One change at a time. Reading never waits here: the write-ahead log lets a small picture be read while a large
+    // video is being saved. Behind one gate for both, a picture waited out the whole save (measured at 100 MB on an SSD,
+    // 0.2 to 0.5 s).
+    private readonly SemaphoreSlim writes = new(1);
     // As large as anything a provider here lets be received (Google Messages, 100 MB): a bigger item would not be kept,
     // so each view of it would download it again.
     private const int ItemLimit = 100 * 1024 * 1024;
     private static string Key(string profile, string id) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(profile + "\n" + id)));
-    private SqliteConnection Open()
+    private const int Version = 2;
+    private SqliteConnection Connect(out int version)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
         try
         {
             connection.Open();
             using var command = connection.CreateCommand();
-            command.CommandText = "PRAGMA user_version";
-            var version = Convert.ToInt32(command.ExecuteScalar());
-            if (version > 2) throw new InvalidDataException("Media cache requires a newer app.");
+            // The last connection to close folds the log back into the file, and one opening at that moment waits for
+            // it: in SQLite's own steps of a few milliseconds, not the library's 150.
+            command.CommandText = "PRAGMA busy_timeout=10000; PRAGMA user_version";
+            using (var rows = command.ExecuteReader())
+            {
+                rows.NextResult(); rows.Read();
+                version = rows.GetInt32(0);
+            }
+            if (version > Version) throw new InvalidDataException("Media cache requires a newer app.");
+            return connection;
+        }
+        catch { connection.Dispose(); throw; }
+    }
+    // For a read, which changes nothing and so holds no gate: null when there is no cache yet. One an earlier version
+    // left is brought up to date first, under the gate.
+    private async Task<SqliteConnection?> OpenToReadAsync(CancellationToken token)
+    {
+        if (!File.Exists(path)) return null;
+        var connection = Connect(out var version);
+        if (version == Version) return connection;
+        connection.Dispose();
+        await writes.WaitAsync(token);
+        try { return Open(); }
+        finally { writes.Release(); }
+    }
+    // For a change, made while holding the gate.
+    private SqliteConnection Open()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var connection = Connect(out var version);
+        try
+        {
+            using var command = connection.CreateCommand();
             if (version == 0)
             {
                 command.CommandText = "PRAGMA auto_vacuum=INCREMENTAL; CREATE TABLE IF NOT EXISTS media(key TEXT PRIMARY KEY, payload BLOB NOT NULL, expires INTEGER NOT NULL, accessed INTEGER NOT NULL); PRAGMA user_version=1;";
                 command.ExecuteNonQuery();
             }
-            if (version < 2)
+            if (version < Version)
             {
                 using var transaction = connection.BeginTransaction();
                 command.Transaction = transaction;
@@ -51,9 +84,20 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
                     """;
                 command.ExecuteNonQuery(); transaction.Commit(); command.Transaction = null;
             }
+            command.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=0";
+            command.ExecuteNonQuery();
             return connection;
         }
         catch { connection.Dispose(); throw; }
+    }
+    // Folds the log back into the file at the end of a change, while reads go on beside it. Left to the last connection
+    // to close, a 100 MB log is folded with every read shut out (a small read then took up to 0.5 s). A read in progress
+    // can put the rest of it off to the next change.
+    private static void Fold(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA busy_timeout=1000; PRAGMA wal_checkpoint(TRUNCATE)";
+        command.ExecuteNonQuery();
     }
     /// <summary>
     /// The entry's bytes, or null when it is not held. <paramref name="renewFor"/>, for a caller whose entries all live
@@ -66,32 +110,27 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
     {
         try
         {
-            byte[]? encrypted;
-            await gate.WaitAsync(token);
-            try
+            var encrypted = await Task.Run(async () =>
             {
-                encrypted = await Task.Run(() =>
-                {
-                    using var connection = Open(); using var command = connection.CreateCommand();
-                    var key = Key(profile, id);
-                    var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    command.CommandText = "SELECT payload, accessed, expires FROM media WHERE key=$key AND expires>$now";
-                    command.Parameters.AddWithValue("$key", key);
-                    command.Parameters.AddWithValue("$now", now);
-                    using var row = command.ExecuteReader();
-                    if (!row.Read()) return null;
-                    var bytes = (byte[])row[0];
-                    var renewal = renewFor is { } span && span > RenewSlack && row.GetInt64(2) < now + (long)(span - RenewSlack).TotalMilliseconds
-                        ? now + (long)span.TotalMilliseconds : (long?)null;
-                    // Approximate LRU to the minute: repeated paints of one tile do not each write the database.
-                    if (renewal is not null) Touch(key, renewal);
-                    else if (row.GetInt64(1) < now - 60000) Touch(key);
-                    return bytes;
-                }, token);
-            }
-            finally { gate.Release(); }
+                using var connection = await OpenToReadAsync(token);
+                if (connection is null) return null;
+                using var command = connection.CreateCommand();
+                var key = Key(profile, id);
+                var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                command.CommandText = "SELECT payload, accessed, expires FROM media WHERE key=$key AND expires>$now";
+                command.Parameters.AddWithValue("$key", key);
+                command.Parameters.AddWithValue("$now", now);
+                using var row = command.ExecuteReader();
+                if (!row.Read()) return null;
+                var bytes = (byte[])row[0];
+                var renewal = renewFor is { } span && span > RenewSlack && row.GetInt64(2) < now + (long)(span - RenewSlack).TotalMilliseconds
+                    ? now + (long)span.TotalMilliseconds : (long?)null;
+                // Approximate LRU to the minute: repeated paints of one tile do not each write the database.
+                if (renewal is not null) Touch(key, renewal);
+                else if (row.GetInt64(1) < now - 60000) Touch(key);
+                return bytes;
+            }, token);
             if (encrypted is null) return null;
-            // The blob has been copied out of SQLite, so protection work does not serialize independent media reads.
             var result = await protector.UnprotectAsync(encrypted);
             token.ThrowIfCancellationRequested();
             return result.Length <= ItemLimit ? result : null;
@@ -108,27 +147,23 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
     {
         try
         {
-            await gate.WaitAsync(token);
-            try
+            return await Task.Run(async () =>
             {
-                return await Task.Run(() =>
-                {
-                    if (!File.Exists(path)) return false;
-                    using var connection = Open(); using var command = connection.CreateCommand();
-                    command.CommandText = "SELECT 1 FROM media WHERE key=$key AND expires>$now";
-                    command.Parameters.AddWithValue("$key", Key(profile, id));
-                    command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-                    return command.ExecuteScalar() is not null;
-                }, token);
-            }
-            finally { gate.Release(); }
+                using var connection = await OpenToReadAsync(token);
+                if (connection is null) return false;
+                using var command = connection.CreateCommand();
+                command.CommandText = "SELECT 1 FROM media WHERE key=$key AND expires>$now";
+                command.Parameters.AddWithValue("$key", Key(profile, id));
+                command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                return command.ExecuteScalar() is not null;
+            }, token);
         }
         catch (OperationCanceledException) { throw; }
         catch { return false; }
     }
 
     // Reading an entry marks it recently used, for eviction. As a standalone UPDATE per read, SQLite's journal makes
-    // each about 6.5 ms against 0.6 ms for the read itself; with every read serialized behind the one gate, a launch
+    // each about 6.5 ms against 0.6 ms for the read itself; when every read waited its turn behind one gate, a launch
     // burst of 31 avatars took 204 ms that way instead of 16 (measured on a 370 MB synthetic cache). The marks are
     // gathered and written together a moment later in one transaction. A mark lost to the app closing only ages an
     // entry. The offline checks shorten it, to wait for those marks without sitting through two seconds each time.
@@ -158,7 +193,7 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
         await Task.Delay(TouchDelay);
         KeyValuePair<string, long?>[] keys;
         lock (touched) { keys = [.. touched]; touched.Clear(); touchQueued = false; }
-        await gate.WaitAsync();
+        await writes.WaitAsync();
         try
         {
             await Task.Run(() =>
@@ -171,10 +206,11 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
                 var expires = command.Parameters.Add("$expires", SqliteType.Integer);
                 foreach (var (value, renewal) in keys) { key.Value = value; expires.Value = renewal is { } until ? until : DBNull.Value; command.ExecuteNonQuery(); }
                 transaction.Commit();
+                Fold(connection);
             });
         }
         catch { /* Only eviction order and a renewal's expiry depend on this. */ }
-        finally { gate.Release(); }
+        finally { writes.Release(); }
     }
 
     // Removes these entries in one transaction and returns how many were there. Keys are digests, so the ids are hashed
@@ -184,7 +220,7 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
     {
         var wanted = await Task.Run(() => ids.Select(id => Key(profile, id)).ToHashSet(StringComparer.Ordinal), token);
         if (wanted.Count == 0) return 0;
-        await gate.WaitAsync(token);
+        await writes.WaitAsync(token);
         try
         {
             return await Task.Run(() =>
@@ -205,10 +241,11 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
                     command.Transaction = null; command.Parameters.Clear();
                     command.CommandText = "PRAGMA incremental_vacuum(256)"; command.ExecuteNonQuery();
                 }
+                Fold(connection);
                 return removed;
             }, CancellationToken.None);
         }
-        finally { gate.Release(); }
+        finally { writes.Release(); }
     }
 
     public async Task WriteAsync(string profile, string id, byte[] bytes, TimeSpan lifetime, CancellationToken token = default)
@@ -216,7 +253,7 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
         if (bytes.Length == 0 || bytes.Length > ItemLimit || bytes.Length > capacity) return;
         var encrypted = await protector.ProtectAsync(bytes);
         if (encrypted.LongLength > capacity) return;
-        await gate.WaitAsync(token);
+        await writes.WaitAsync(token);
         try
         {
             await Task.Run(() =>
@@ -249,9 +286,10 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
                     command.Transaction = null; command.Parameters.Clear();
                     command.CommandText = "PRAGMA incremental_vacuum(256)"; command.ExecuteNonQuery();
                 }
+                Fold(connection);
             }, token);
         }
-        finally { gate.Release(); }
+        finally { writes.Release(); }
     }
 
     /// <summary>
@@ -261,7 +299,7 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
     /// </summary>
     public async Task<(int Entries, long Bytes)> ClearAsync(CancellationToken token = default)
     {
-        await gate.WaitAsync(token);
+        await writes.WaitAsync(token);
         try
         {
             lock (touched) touched.Clear();
@@ -282,17 +320,18 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
                 command.Transaction = null;
                 command.CommandText = "PRAGMA incremental_vacuum";
                 command.ExecuteNonQuery();
+                Fold(connection);
                 return (entries, bytes);
             }, CancellationToken.None);
         }
-        finally { gate.Release(); }
+        finally { writes.Release(); }
     }
 
-    /// <summary>Gives the cache's free pages back to the disk (incremental vacuum), inside its gate. A cache made
+    /// <summary>Gives the cache's free pages back to the disk (incremental vacuum), as one change. A cache made
     /// before it could vacuum incrementally is rewritten once so that it can.</summary>
     public async Task<StoreCompaction> CompactAsync(CancellationToken token = default)
     {
-        await gate.WaitAsync(token);
+        await writes.WaitAsync(token);
         try
         {
             return await Task.Run(() =>
@@ -310,6 +349,6 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
                 return StoreCompaction.Run(path, Open, mode == 2 ? "PRAGMA incremental_vacuum" : "PRAGMA auto_vacuum=INCREMENTAL; VACUUM");
             }, CancellationToken.None);
         }
-        finally { gate.Release(); }
+        finally { writes.Release(); }
     }
 }

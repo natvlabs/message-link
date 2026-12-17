@@ -40,6 +40,7 @@ internal static class HelperErrorCodes
         ["unsupported"] = Yes,
         ["access_denied"] = Yes,
         ["media_unavailable"] = No,
+        ["media_expired"] = No,
         ["pairing_required"] = Yes,
         ["missing_cookies"] = No,
         ["invalid_session"] = No,

@@ -34,6 +34,8 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
     public ConcurrentQueue<(string Method, Dictionary<string, string> Cookies)> Given { get; } = new();
     /// <summary>How the helper answers a hand-over; it takes it by default.</summary>
     public Func<Dictionary<string, string>, Task> Replace { get; set; } = _ => Task.CompletedTask;
+    /// <summary>How the helper answers a read of media.</summary>
+    public Func<JsonElement, Task<object?>>? Media { get; set; }
 
     public VoiceAccountsRig(Func<string, Task<string>> login)
     {
@@ -56,6 +58,7 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
                     return new { replaced = true };
                 case "session": return new { cookies = held };
                 case "ui.chats": return Array.Empty<object>();
+                case "ui.mediaRead" when Media is { } media: return await media(data);
                 default: return new { };
             }
         });

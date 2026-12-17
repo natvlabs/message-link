@@ -175,6 +175,11 @@ before the send, a cancellation included, reported as never begun. Each service 
 meaning of an empty file (`HelperMediaRules`). Enforced by `HelperMediaTransferChecks`; that no backend stages around
 it is not enforced: take care.
 
+**Invariant:** a Google Messages, Messenger or Google Voice download in progress belongs to `MediaDownloads`, not to
+whoever asked for it: one download for everyone who wants the item, answered before it is saved, kept apart by account
+profile, and finished after its last reader leaves only within a set time and size. Instagram has no `Lane`, so each
+read stays its reader's own. Enforced by `MediaDownloadChecks`.
+
 **Invariant:** directory searches are paced in the backend for every caller, not only the window. Enforced by
 `PacedDirectorySearch` and its checks in `NewChatDirectoryChecks` and `InstagramGuardChecks`.
 

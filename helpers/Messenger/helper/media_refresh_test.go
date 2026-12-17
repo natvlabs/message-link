@@ -79,6 +79,23 @@ func TestExpiredVideoRenewsDuringPlaybackAndKeepsChunks(t *testing.T) {
 	}
 }
 
+// A read nobody may be waiting for any more asks Facebook for no new address by itself; the one that follows it does,
+// without trying the refused address again.
+func TestHeldRenewalAsksFacebookOnlyOnTheNextRead(t *testing.T) {
+	a, requests := expiredVideoFixture(t, http.StatusForbidden)
+	fetches := 0
+	a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+		fetches++
+		return videoMediaRows("https://scontent.xx.fbcdn.net/fresh"), nil
+	}
+	if _, code := a.mediaRead(context.Background(), request{Params: json.RawMessage(`{"id":"video","holdRenewal":true}`)}); code != "media_expired" || fetches != 0 || requests.Load() != 1 {
+		t.Fatalf("a held read renewed the address: code=%s fetches=%d", code, fetches)
+	}
+	if result, code := a.mediaRead(context.Background(), request{Params: json.RawMessage(`{"id":"video"}`)}); code != "" || result == nil || fetches != 1 || requests.Load() != 2 {
+		t.Fatalf("the read after a held one did not renew once: code=%s fetches=%d requests=%d", code, fetches, requests.Load())
+	}
+}
+
 func TestExpiredVideoPreviewAlsoRenewsItsOwnMessage(t *testing.T) {
 	a, _ := expiredVideoFixture(t, http.StatusForbidden)
 	a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
