@@ -155,7 +155,7 @@ func TestAPanicWhileKeepingIdentityReleasesTheStateLock(t *testing.T) {
 // A first history fetch that panicked leaves the conversation to be asked again, as one that failed does. Still marked
 // asked, every later open would answer from memory with only the message the list had named.
 func TestPanickedFirstHistoryFetchIsTriedAgain(t *testing.T) {
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	defer a.stop()
 	a.client = &messagix.Client{}
 	a.chats.get(5).kind = table.ONE_TO_ONE

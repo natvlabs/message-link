@@ -18,7 +18,7 @@ func TestMarketplaceNoticesSurviveRestartAndCardStaysHidden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	a.kept = kept
 	a.chats.setSelf(1)
 	a.keepMessages(ctx, a.chats.apply(&table.LSTable{

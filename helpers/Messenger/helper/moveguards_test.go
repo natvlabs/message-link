@@ -3,13 +3,19 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"go.mau.fi/mautrix-meta/pkg/messagix"
+	"go.mau.fi/mautrix-meta/pkg/messagix/cookies"
+	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	waLog "go.mau.fi/whatsmeow/util/log"
 )
@@ -154,16 +160,22 @@ func TestEncryptedWithoutRestoreStillGoesOnToRegister(t *testing.T) {
 	root := moveRoot(t)
 	a := moveAdapter(t)
 	a.chats.setSelf(moveViewer)
-	// restore false is the explicit turn-on: it creates the device file and goes on to register. Registration needs the
-	// network, which this test must not use, so it stops where the nil client is first used; that it got that far is
-	// the point.
-	reached := func() (reached bool) {
-		defer func() { reached = recover() != nil }()
-		a.startEncrypted(context.Background(), false)
-		return false
-	}()
-	if !reached {
-		t.Fatal("restore false no longer proceeds to registration")
+	// restore false is the explicit turn-on: it creates the device file and goes on to register. The network here refuses
+	// everything; that it was asked to register, once, is the point.
+	a.client = messagix.NewClient(&cookies.Cookies{Platform: types.Facebook}, zerolog.Nop(), &messagix.Config{})
+	var asked []string
+	a.client.GetHTTP().HTTP = &http.Client{Transport: mediaTestTransport(func(r *http.Request) (*http.Response, error) {
+		asked = append(asked, r.Method+" "+r.URL.String())
+		return nil, errors.New("no network here")
+	})}
+	if code := a.startEncrypted(context.Background(), false); code != "e2ee_register_failed" {
+		t.Fatalf("a refused registration answered %q", code)
+	}
+	if !slices.Equal(asked, []string{"POST " + a.client.GetEndpoint("icdc_register")}) {
+		t.Fatalf("restore false no longer proceeds to registration: %q", asked)
+	}
+	if a.crypto != nil {
+		t.Fatal("a refused registration left an encrypted connection")
 	}
 	if _, err := os.Stat(filepath.Join(moveFolder(root, moveViewer), "e2ee.db")); err != nil {
 		t.Fatal("restore false no longer creates the device file")

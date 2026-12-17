@@ -95,7 +95,7 @@ func TestChangedIdentityIsStillWritten(t *testing.T) {
 // sendWait waiting for the connection is waiting for something queued behind itself. A cold start lost exactly
 // twenty seconds to that, because opening a conversation marks it read while login is still running.
 func TestMutationDoesNotWaitForAConnectionNobodyHasAskedFor(t *testing.T) {
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	started := time.Now()
 	if a.readyToSend(context.Background()) {
 		t.Fatal("a mutation was allowed before the helper had been asked to connect")
@@ -115,7 +115,7 @@ func TestBatchedKeepWritesEveryMessageAndItsAttachments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	a.kept = kept
 	const messages = 40
 	ids := make([]string, 0, messages)
