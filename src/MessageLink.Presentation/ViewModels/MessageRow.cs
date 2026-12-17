@@ -156,14 +156,17 @@ public sealed record MessageRow
     public static string? ReplyAuthorName(ChatMessage? original, ChatSummary chat) => original is null ? null : original.IsOutgoing ? "You"
         : original.SenderName ?? (original.SenderId is { } id ? People.Of(chat.Participants).GetValueOrDefault(id)?.DisplayName : null) ?? "Original message";
 
+    // One attachment in a word or two.
+    public static string MediaLabel(MessageAttachment media) =>
+        AttachmentAvailability.IsDeleted(media) ? AttachmentLabel.Deleted : media.IsGif ? "GIF" : media.IsSticker ? "Sticker" : media.IsVoiceNote ? "Voice message" :
+        media.MimeType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true || media.Type == "img" ? "Photo" : media.Type == "video" ? "Video" :
+        media.Type == "audio" ? RecordingLabel.Preview(media.Name, false) : "File";
+
     public static string PreviewText(ChatMessage message)
     {
         if (message.IsDeleted) return "Message deleted";
         if (message.IsHidden) return "Message unavailable";
-        var media = message.Attachments.FirstOrDefault();
-        var mediaLabel = media is null ? null : AttachmentAvailability.IsDeleted(media) ? AttachmentLabel.Deleted : media.IsGif ? "GIF" : media.IsSticker ? "Sticker" : media.IsVoiceNote ? "Voice message" :
-            media.MimeType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true || media.Type == "img" ? "Photo" : media.Type == "video" ? "Video" :
-            media.Type == "audio" ? RecordingLabel.Preview(media.Name, false) : "File";
+        var mediaLabel = message.Attachments.FirstOrDefault() is { } media ? MediaLabel(media) : null;
         var readableText = MetaAiMessages.Text(message);
         var text = string.IsNullOrWhiteSpace(readableText) ? mediaLabel ?? message.Type ?? "Message" : readableText;
         text = (!string.IsNullOrWhiteSpace(readableText) && MessageText.IsMarkdown(message)

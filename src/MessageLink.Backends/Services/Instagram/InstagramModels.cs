@@ -47,7 +47,9 @@ internal sealed record InstagramMedia(string Id, string? Preview = null, bool Vi
 internal sealed record InstagramMessage(string Id, string ChatId, string Sender, string? Name, string? Text,
     long At, bool Outgoing, string? ReplyTo = null, InstagramReaction[]? Reactions = null, long EditedAt = 0,
     string? Kind = null, string? Title = null, string? Link = null, string? Snippet = null,
-    InstagramMedia[]? Media = null, bool ReactionLog = false);
+    InstagramMedia[]? Media = null, bool ReactionLog = false,
+    // The helper left out something the message carries, so Media is not the whole of it.
+    bool Partial = false);
 // Reads come with the newest page only, which is read with its whole thread.
 internal sealed record InstagramMessagePage(InstagramMessage[] Messages, bool HasMore, string? Cursor, InstagramRead[]? Reads = null);
 
@@ -188,8 +190,9 @@ internal sealed class InstagramIdentity(string accountKey, AccountNamespace? slo
         var share = string.Join('\n', new[] { message.Title, message.Link }.Where(part => !string.IsNullOrWhiteSpace(part)));
         if (share.Length > 0) return share;
         // A picture that draws needs no caption naming it. Everything below this line exists because there was
-        // nothing to show, so saying "Photo" under a photograph would be describing what is already visible.
-        if (message.Media is { Length: > 0 }) return null;
+        // nothing to show, so saying "Photo" under a photograph would be describing what is already visible. Where some
+        // of it can't be shown, the words stay to say there was more.
+        if (message.Media is { Length: > 0 } && !message.Partial) return null;
         if (!string.IsNullOrWhiteSpace(message.Snippet)) return message.Snippet;
         return message.Kind switch
         {

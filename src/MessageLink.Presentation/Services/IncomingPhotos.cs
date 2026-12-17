@@ -137,6 +137,7 @@ public sealed class IncomingPhotos(IMessagePeek messages, Func<MessageAttachment
             var prepared = false;
             foreach (var photo in message.Attachments)
             {
+                if (ProviderMedia.WaitsForOpening(photo, message.Type)) continue;
                 if (stills?.Wants(photo) == true)
                 {
                     if (videos.Any(video => video.Id == photo.Id)) continue;

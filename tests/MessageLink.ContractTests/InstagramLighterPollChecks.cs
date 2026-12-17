@@ -20,6 +20,7 @@ internal static class InstagramLighterPollChecks
         Presence();
         Ledger();
         Media();
+        Mixed();
         Recordings();
     }
 
@@ -251,6 +252,31 @@ internal static class InstagramLighterPollChecks
         var photo = identity.Map(new InstagramMessage("p", "c", "456", null, null, 1000, false, Kind: "photo", Media: [new("fbid-1", "preview:fbid-1")]));
         Check(photo.Attachments.Single() is { Type: "img", MimeType: null, IsGif: false, IsSticker: false, DurationSeconds: null });
         Console.WriteLine("PASS Instagram voice messages, GIFs and stickers become a recording, a looping clip or a picture");
+    }
+
+    // Photos and videos sent together: every item in the order sent, none of the words beside them, and the words kept
+    // when the helper says an item is missing.
+    private static void Mixed()
+    {
+        var identity = new InstagramIdentity(Account);
+        const string items = """
+            "media":[{"id":"photo-1","preview":"preview:photo-1","width":640,"height":480},{"id":"clip-1","preview":"preview:clip-1","video":true,"play":true},{"id":"photo-2"}]
+            """;
+        var wire = JsonSerializer.Deserialize<InstagramMessage[]>($$"""
+            [{"id":"a","chatId":"c","sender":"456","at":1000,"kind":"media","snippet":"Someone sent attachments.",{{items}}},
+             {"id":"b","chatId":"c","sender":"456","at":1000,"kind":"media","snippet":"Someone sent attachments.","partial":true,{{items}}},
+             {"id":"d","chatId":"c","sender":"456","at":1000,"kind":"media","partial":true,{{items}}},
+             {"id":"e","chatId":"c","sender":"456","at":1000,"kind":"media","snippet":"Someone sent attachments."}]
+            """, Web)!;
+        var whole = identity.Map(wire[0]);
+        Check(whole.Text is null && whole.Attachments.Select(a => (a.Id, a.Type, a.Play)).SequenceEqual(
+            [("instagram-media:photo-1", "img", false), ("instagram-media:clip-1", "video", true), ("instagram-media:photo-2", "img", false)]));
+        Check(ProviderMedia.IsVideoStill(whole.Attachments[1].SourceUrl));
+        Check(identity.Map(wire[1]) is { Text: "Someone sent attachments.", Attachments.Count: 3 });
+        Check(identity.Map(wire[2]) is { Text: "Attachment", Attachments.Count: 3 });
+        // As a message of this kind was saved before its items were shown.
+        Check(identity.Map(wire[3]) is { Text: "Someone sent attachments.", Attachments.Count: 0 });
+        Console.WriteLine("PASS Instagram photos and videos sent together are all shown in order, and the words stay when an item can't be");
     }
 
     private static void Recordings()

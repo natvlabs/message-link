@@ -72,6 +72,13 @@ internal static class FileCardChecks
         var kinds = message.Select(a => new[] { PhotoPresentation.IsPhoto(a), BubbleMedia.Clips([a]).Length > 0, BubbleMedia.Videos([a]).Length > 0,
             BubbleMedia.Recordings([a]).Length > 0, BubbleMedia.Files([a]).Length > 0 }.Count(kind => kind));
         Check(kinds.All(count => count == 1));
+        // Pictures are stacked as they were sent: photos side by side make one set, anything else stands alone.
+        static string Stack(params MessageAttachment[] sent) => string.Join(" | ", BubbleMedia.Pictures(sent).Select(set => string.Join("+", set.Select(a => a.Name))));
+        MessageAttachment p1 = A("p1", "img", null), p2 = A("p2", "img", null), p3 = A("p3", "img", null), clip = A("clip", "video", null), gif = A("gif", "video", "video/mp4", gif: true);
+        var card = A("card", "img", null) with { Link = "https://example.com/" };
+        Check(Stack(p1, clip, p2) == "p1 | clip | p2" && Stack(clip, p1, p2, gif, p3) == "clip | p1+p2 | gif | p3");
+        Check(Stack(p1, p2, p3) == "p1+p2+p3" && Stack(p1, card, p2) == "p1 | card | p2" && Stack() == "");
+        Check(Stack(message) == "clip | photo | loop | film | still");
 
         // The window's half is WinUI: its source is held to building from those lists and refreshing videos and files
         // in place.
@@ -81,8 +88,7 @@ internal static class FileCardChecks
         reuse = reuse[..reuse.IndexOf("return;", StringComparison.Ordinal)];
         Check(reuse.Contains("BubbleMedia.Videos(message.Attachments)", StringComparison.Ordinal) && reuse.Contains("UpdateVideo(videoControls[i], videos[i])", StringComparison.Ordinal) &&
             reuse.Contains("BubbleMedia.Files(message.Attachments)", StringComparison.Ordinal) && reuse.Contains("cards[i].UpdateAttachment(files[i])", StringComparison.Ordinal));
-        Check(bubble.Contains("foreach (var attachment in BubbleMedia.Videos(item.Message.Attachments))", StringComparison.Ordinal) &&
-            bubble.Contains("foreach (var attachment in BubbleMedia.Files(item.Message.Attachments))", StringComparison.Ordinal) &&
+        Check(bubble.Contains("foreach (var attachment in BubbleMedia.Files(item.Message.Attachments))", StringComparison.Ordinal) &&
             bubble.Contains("foreach (var attachment in BubbleMedia.Recordings(item.Message.Attachments))", StringComparison.Ordinal) &&
             bubble.Contains("sender is Button { Tag: MessageLink.Core.Messaging.MessageAttachment video }", StringComparison.Ordinal));
         Check(File.ReadAllText(Path.Combine(views, "VideoStillTile.cs")).Contains("play.Tag = updated;", StringComparison.Ordinal) &&

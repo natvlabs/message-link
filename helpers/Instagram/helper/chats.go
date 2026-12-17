@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
+	"go.mau.fi/mautrix-meta/pkg/messagix/table"
 )
 
 // The first methods that answer with conversation content rather than counts: stage 5 draws these in the app.
@@ -110,6 +111,9 @@ type uiMessage struct {
 	// An admin notice that only records a reaction. The reaction already shows on the message it was made to, so a
 	// line of its own would say it twice.
 	ReactionLog bool `json:"reactionLog,omitempty"`
+	// Some of what the message carries is not in Media: an item of a kind this build does not know, or one with no
+	// address. The app then keeps the words beside the items it can show.
+	Partial bool `json:"partial,omitempty"`
 }
 
 type uiMedia struct {
@@ -150,6 +154,8 @@ func mapMedia(content slidetypes.MessageContent, messageID string, media *mediaS
 		attachments = actual.Attachments
 	case *slidetypes.MessageContentVideo:
 		attachments, video = actual.Videos, true
+	case *slidetypes.MessageContentMultiMedia:
+		return mapMixed(actual, messageID, media)
 	case *slidetypes.MessageContentXMA:
 		// A shared reel or post has a preview image rather than an attachment, and no id of its own.
 		if actual.XMA == nil {
@@ -187,37 +193,70 @@ func mapMedia(content slidetypes.MessageContent, messageID string, media *mediaS
 	}
 	result := make([]uiMedia, 0, len(attachments))
 	for _, attachment := range attachments {
-		if attachment == nil {
-			continue
+		if item, ok := mapAttachment(attachment, video, messageID, media); ok {
+			result = append(result, item)
 		}
-		full := attachment.AttachmentCDNURL
-		if full == "" {
-			full = attachment.AttachmentCDNFallbackURL
-		}
-		preview := attachment.PreviewCDNURL
-		if preview == "" {
-			preview = attachment.PreviewCDNFallbackURL
-		}
-		// A video with no clip address: its preview stands for the whole of it, and the app is told that is all there is.
-		stillOnly := video && full == ""
-		if stillOnly {
-			full = preview
-		}
-		id := media.remember(attachment.AttachmentFBID, full)
-		if id == "" {
-			// Nothing addressable: a picture with neither copy is not reported as one that failed to load.
-			continue
-		}
-		item := uiMedia{ID: id, Video: video, StillOnly: stillOnly, Play: video, Width: attachment.PreviewWidth, Height: attachment.PreviewHeight}
-		if preview != "" && preview != full {
-			item.Preview = media.remember(previewID(attachment.AttachmentFBID, messageID), preview)
-		}
-		result = append(result, item)
 	}
 	if len(result) == 0 {
 		return nil
 	}
 	return result
+}
+
+// One photo or video, and whether there is anything to address it by.
+func mapAttachment(attachment *slidetypes.Attachment, video bool, messageID string, media *mediaStore) (uiMedia, bool) {
+	if attachment == nil {
+		return uiMedia{}, false
+	}
+	full := attachment.AttachmentCDNURL
+	if full == "" {
+		full = attachment.AttachmentCDNFallbackURL
+	}
+	preview := attachment.PreviewCDNURL
+	if preview == "" {
+		preview = attachment.PreviewCDNFallbackURL
+	}
+	// A video with no clip address: its preview stands for the whole of it, and the app is told that is all there is.
+	stillOnly := video && full == ""
+	if stillOnly {
+		full = preview
+	}
+	id := media.remember(attachment.AttachmentFBID, full)
+	if id == "" {
+		// Nothing addressable: a picture with neither copy is not reported as one that failed to load.
+		return uiMedia{}, false
+	}
+	item := uiMedia{ID: id, Video: video, StillOnly: stillOnly, Play: video, Width: attachment.PreviewWidth, Height: attachment.PreviewHeight}
+	if preview != "" && preview != full {
+		item.Preview = media.remember(previewID(attachment.AttachmentFBID, messageID), preview)
+	}
+	return item, true
+}
+
+// Photos and videos sent together, in the order they were sent. Each names its own kind, by the numbers Instagram's web
+// client writes there (2 and 4, Meta's attachment types). Any other kind is left out rather than guessed at, and
+// leftOut then says so.
+func mapMixed(content *slidetypes.MessageContentMultiMedia, messageID string, media *mediaStore) []uiMedia {
+	var result []uiMedia
+	for _, attachment := range content.Attachments {
+		if attachment == nil {
+			continue
+		}
+		kind := table.AttachmentType(attachment.AttachmentType)
+		if kind != table.AttachmentTypeImage && kind != table.AttachmentTypeVideo {
+			continue
+		}
+		if item, ok := mapAttachment(attachment, kind == table.AttachmentTypeVideo, messageID, media); ok {
+			result = append(result, item)
+		}
+	}
+	return result
+}
+
+// Whether a mixed message carries more than the items mapped from it.
+func leftOut(content slidetypes.MessageContent, mapped []uiMedia) bool {
+	mixed, ok := content.(*slidetypes.MessageContentMultiMedia)
+	return ok && len(mapped) < len(mixed.Attachments)
 }
 
 // A share's picture: the first address present, the primary one before its fallback, the XMA preview before the
@@ -715,6 +754,7 @@ func mapMessage(message *slidetypes.Message, threadID string, self int64, media 
 	mapped := messageBody(message, threadID, self)
 	mapped.Title, mapped.Link = shareDetail(message.Content.Content)
 	mapped.Media = mapMedia(message.Content.Content, message.ID, media)
+	mapped.Partial = leftOut(message.Content.Content, mapped.Media)
 	return mapped
 }
 

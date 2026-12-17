@@ -1,3 +1,4 @@
+using MessageLink.App.Services.Instagram;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
@@ -39,6 +40,7 @@ internal static class IncomingPhotoChecks
         Console.WriteLine("PASS incoming and canonical outgoing photos, stickers and link cards warm before thread selection; local/hidden/deleted/old records, read receipts, GIFs and manual media cause no downloads");
 
         await StillsAndClipsAsync();
+        await InstagramMixedAsync();
         await StillsMadeAheadAsync();
         await StuckVideoAsync();
         await CardsPerProviderAsync();
@@ -196,6 +198,31 @@ internal static class IncomingPhotoChecks
         }
         Check(plain.SequenceEqual(["still:gif", "end"]));
         Console.WriteLine("PASS incoming video stills are prepared where the provider names one; a GIF clip prepares the very still drawn under it and keeps its bytes ahead; plain videos are never fetched");
+    }
+
+    // Instagram's photos and videos sent together are downloaded once their conversation is opened; its photo alone is
+    // prepared as it arrives, as every service's is. Named by a catch-up or not.
+    private static async Task InstagramMixedAsync()
+    {
+        var identity = new InstagramIdentity(new string('a', 64));
+        ChatMessage Arrived(string id, string kind, params InstagramMedia[] media) =>
+            identity.Map(new InstagramMessage(id, "c", "456", null, null, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), false, Kind: kind, Media: media));
+        InstagramMedia photo = new("photo", "preview:photo"), clip = new("clip", "preview:clip", Video: true, Play: true);
+        var rows = new[] { Arrived("mixed", "media", photo, clip), Arrived("caught", "media", clip, photo), Arrived("alone", "photo", new InstagramMedia("alone", "preview:alone")) };
+        var peek = new Peek();
+        foreach (var row in rows) peek.Rows[row.Id] = row;
+        var warmed = new List<string>();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var photos = new IncomingPhotos(peek, (picture, _) => { warmed.Add(picture.Id!); if (picture.Id == "instagram-media:alone") done.TrySetResult(); return Task.CompletedTask; },
+            hasStill: picture => ProviderMedia.IsVideoStill(picture.SourceUrl));
+        photos.OfferCaughtUp(rows[1].ChatId, [rows[1].Id]);
+        photos.Offer(Batch([.. new[] { rows[0], rows[2] }.Select(row => new RealtimeEvent(RealtimeKind.MessageChanged, row.ChatId, [row.Id], true, DateTimeOffset.UtcNow))]));
+        using (var lifetime = new CancellationTokenSource())
+        {
+            var running = photos.RunAsync(lifetime.Token); await Within(done.Task); lifetime.Cancel(); await running;
+        }
+        Check(warmed.SequenceEqual(["instagram-media:alone"]) && peek.Calls.SequenceEqual([rows[1].Id, rows[0].Id, rows[2].Id]));
+        Console.WriteLine("PASS Instagram photos and videos sent together wait for their conversation to be opened; its photo alone is prepared as it arrives");
     }
 
     private const long Megabyte = 1024 * 1024;
