@@ -553,6 +553,11 @@ messagix, which has no Instagram endpoint map.
   risk without making anything more durable. The server's whole history does keep them, sealed on the server, so every
   client can show them at once. The server's background reads come out of the hourly budget only while half of the
   budget is left for arrivals.
+- One photo or video download runs beside the helper's other calls, so a send or another conversation does not wait for
+  it. There is never a second one. A download carries the account's cookies and headers, so several at once would change
+  what Instagram sees. Reads of the same file share its download, and nothing is downloaded before it is asked for.
+- The session headers are copied while the read has its turn in the queue and used for every attempt. Upstream replaces
+  the page settings they are built from during a send or a read (`ReloadIndex`), with no lock.
 - Spam and requests are never marked read, so no sender learns they were seen. Requests are not read at all, because
   paging them was most of the first list's cost.
 - Voice recording is not offered. Nothing has been sent that way, there is no approved test target, and unknown

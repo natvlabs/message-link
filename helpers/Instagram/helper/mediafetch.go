@@ -57,12 +57,24 @@ func refusedMedia(err error) bool {
 	return errors.Is(err, errMediaRefused) || errors.Is(err, webfetch.ErrDestination) || errors.Is(err, errMediaTooLarge)
 }
 
+// What a download takes of the session: its client, and the headers it signs with. Copied during the call's turn in the
+// queue, because a call running beside the download may be replacing the page settings the headers are built from, and
+// those are not guarded.
+type mediaSession struct {
+	client  http.Client
+	headers http.Header
+}
+
+func signMedia(session *httpclient.HTTPClient) mediaSession {
+	return mediaSession{*session.HTTP, session.BuildHeaders(true, false)}
+}
+
 // One download, held to mediaLimit before anything is buffered: a declared length above it is refused unread, and a
 // body is read no further than one byte past it. Upstream's request loop read the whole body first and compared
 // afterwards. A Meta address goes through the session, with upstream's retries kept as they were: a connection that
 // failed or a 5xx is asked again after the same backoff. Any other https address, or a Meta address redirecting off
 // Meta, is fetched once through anonymous; the bool says which happened. Plain http is refused.
-func fetchMedia(ctx context.Context, session *httpclient.HTTPClient, anonymous *http.Client, source string) (*http.Response, []byte, bool, error) {
+func fetchMedia(ctx context.Context, session mediaSession, anonymous *http.Client, source string) (*http.Response, []byte, bool, error) {
 	address, err := url.Parse(source)
 	if err != nil {
 		return nil, nil, false, errMediaRefused
@@ -74,7 +86,7 @@ func fetchMedia(ctx context.Context, session *httpclient.HTTPClient, anonymous *
 		resp, body, err := fetchAnonymously(ctx, anonymous, address)
 		return resp, body, true, err
 	}
-	client := *session.HTTP
+	client := session.client
 	follow := client.CheckRedirect
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if !metaMediaURL(next.URL) {
@@ -94,7 +106,7 @@ func fetchMedia(ctx context.Context, session *httpclient.HTTPClient, anonymous *
 		if err != nil {
 			return nil, nil, false, errMediaRefused
 		}
-		request.Header = session.BuildHeaders(true, false)
+		request.Header = session.headers.Clone()
 		resp, body, err := fetchBounded(&client, request)
 		if err == nil && resp.StatusCode >= http.StatusMultipleChoices && resp.Header.Get("Location") != "" {
 			next, invalid := resp.Location()
