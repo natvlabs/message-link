@@ -47,9 +47,9 @@ internal static class ViewModelFixChecks
         model.ClearFilters(InboxScope.Inbox);
         var waiting = model.Chats.First();
         Check(waiting.Chat.Id == "c");
+        var drawn = LineDrawn(waiting, "visible c");
         reader.Pending["c"].SetResult(new([Message("c", "visible")], false, null, null));
-        // The row itself rather than the collection: in this harness the fill finishes on another thread.
-        await Until(() => waiting.Line.Words == "visible c");
+        await Within(drawn);
         await Task.Delay(100);
         Console.WriteLine("PASS A preview read that is still waiting holds up no new conversation, pin or revealed conversation in the list");
     }
@@ -80,8 +80,9 @@ internal static class ViewModelFixChecks
             Check(context.Pump() == 1);
             lock (lines) Check(lines.Count(line => line.StartsWith("list redraw flushed during a waiting batch kind=previews waited_ms=", StringComparison.Ordinal)) == 1);
             var waiting = model.Chats.Single(r => r.Chat.Id == "b");
+            var drawn = LineDrawn(waiting, "visible b");
             reader.Pending["b"].SetResult(new([Message("b", "visible")], false, null, null));
-            await Until(() => waiting.Line.Words == "visible b");
+            await Within(drawn);
             // Fixed: a trailing redraw that finds nothing wanted says nothing and gives no signal that it ran.
             await Task.Delay(400);
             context.Pump();
@@ -89,6 +90,17 @@ internal static class ViewModelFixChecks
             lock (lines) Check(lines.Count(line => line.StartsWith("list redraw", StringComparison.Ordinal)) == 1);
         }
         Console.WriteLine("PASS Batch work drawn inside the flush window gets one trailing redraw, reported once when a fill has waited");
+    }
+
+    // Completes when the row says its line changed to these words, as the window's binding hears it. Asked for before the
+    // change, and never polled: in this harness the fill finishes on another thread, where the app has one for both. A
+    // row keeps the line it last worked out, so a poll that began before the fill and ended after it would put the old
+    // line back for good.
+    private static Task LineDrawn(ChatItemViewModel row, string words)
+    {
+        var drawn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        row.PropertyChanged += (_, change) => { if (change.PropertyName == nameof(ChatItemViewModel.Line) && row.Line.Words == words) drawn.TrySetResult(); };
+        return drawn.Task;
     }
 
     // Events name the provider's conversation, and a merged one is listed under its own row.

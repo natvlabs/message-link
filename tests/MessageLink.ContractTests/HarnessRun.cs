@@ -29,6 +29,12 @@ internal static class HarnessRun
         if (Only.Active) Console.WriteLine($"ONLY suites and checks naming: {string.Join(", ", Only.Words)}");
         var chosen = SuiteCatalogue.Chosen();
         var serial = args.Contains("--serial", StringComparer.Ordinal);
+        // The Hermes suites run Python scripts. Its first start on this machine is nobody's check, so it is timed apart.
+        if (chosen.Any(entry => entry.Name.StartsWith("Hermes", StringComparison.Ordinal)))
+        {
+            await HermesReportScriptChecks.FirstStartAsync();
+            HarnessIsolation.Passes.Restart();
+        }
         var outcome = serial ? await SerialAsync(chosen) : await ShardedAsync(chosen, ShardCount(args));
         await HarnessIsolation.RemoveAsync();
         return Finish(outcome, chosen, serial, args.Contains("--times", StringComparer.Ordinal));
