@@ -240,6 +240,13 @@ internal sealed class FakeChromium(Func<string, FakePage?> pages) : IChromiumLau
             var id = (int)command["id"]!;
             var method = (string)command["method"]!;
             var parameters = command["params"];
+            // Under way before it is recorded: a check waits for the command and then sends the browser on by itself, and
+            // that must not be overtaken by this request, which would leave the page where the command sent it.
+            if (method == "Page.navigate")
+            {
+                navigateId = id;
+                await RequestAsync((string)parameters!["url"]!);
+            }
             record(method, parameters);
             recordSession?.Invoke(method, (string?)command["sessionId"]);
             switch (method)
@@ -268,8 +275,6 @@ internal sealed class FakeChromium(Func<string, FakePage?> pages) : IChromiumLau
                     await AnswerAsync(id, new JsonObject { ["cookies"] = matching });
                     break;
                 case "Page.navigate":
-                    navigateId = id;
-                    await RequestAsync((string)parameters!["url"]!);
                     break;
                 case "Fetch.continueRequest":
                     await AnswerAsync(id, new JsonObject());
