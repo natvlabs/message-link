@@ -2041,6 +2041,16 @@ internal static partial class WholeHistoryChecks
             }
         }
 
+        public void Say(string chat, string id, string text)
+        {
+            lock (threads)
+            {
+                var list = threads[chat];
+                var at = list.FindIndex(m => m.Id == id);
+                list[at] = list[at] with { Text = text };
+            }
+        }
+
         public void Emit(RealtimeEvent change) => feed.Writer.TryWrite(change);
 
         /// <summary>The next page read waits until this is set, then fails; <see cref="ReadHeld"/> is released when it
