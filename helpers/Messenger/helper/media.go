@@ -194,7 +194,7 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 	}
 	if held == nil && generatedLinkPreview(p.ID) {
 		// External preview images must never inherit Facebook cookies/headers, including after a failed fetch.
-		body, kind, err := fetchPreviewImage(ctx, source)
+		body, kind, err := previews.Picture(ctx, source)
 		if err != nil {
 			logf("link preview image id=%s fetched=false", tagOf(p.ID))
 			// Only an on-screen read may remove the card and revisit its page.

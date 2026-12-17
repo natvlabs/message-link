@@ -376,6 +376,21 @@ internal static partial class WholeHistoryChecks
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }
     }
 
+    // A feed from nowhere opens with a resync, after its answer. One that arrived during a read would make that read ask
+    // again, as it should, so it has come before a check counts what its reads ask.
+    private static async Task SubscribeFromNowhereAsync(ProtocolClient client)
+    {
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Opened(object? sender, EventArgs e) => opened.TrySetResult();
+        client.FeedResynced += Opened;
+        try
+        {
+            await client.SubscribeEventsAsync(null, null);
+            await Within(opened.Task, "the feed's opening resync");
+        }
+        finally { client.FeedResynced -= Opened; }
+    }
+
     /// <summary> The PC's copies of the server's whole history (ThreadCopies, behind MessagingProxy): every newest
     /// read asks only what changed, older pages, a message and the held rows come from a copy known current with no
     /// call, a change patches the copy but only a sync asked after its event settles it, reads at once share one sync,
@@ -403,7 +418,7 @@ internal static partial class WholeHistoryChecks
             var wire = ProtocolRig.Start(new ProtocolServices(Chats: history, Sender: sender, Peek: history, History: history, WholeHistory: history, Events: events), "0.0-test");
             rigs.AddRange([wire, events, history]);
             await wire.Client.ConnectAsync();
-            if (subscribe) await wire.Client.SubscribeEventsAsync(null, null);
+            if (subscribe) await SubscribeFromNowhereAsync(wire.Client);
             return (wire, new MessagingProxy(wire.Client, new ServerStateCache()));
         }
         try
@@ -641,7 +656,7 @@ internal static partial class WholeHistoryChecks
             var wire = ProtocolRig.Start(new ProtocolServices(Chats: history, Sender: history, Peek: history, History: history, WholeHistory: older, Events: events), "0.0-test");
             rigs.AddRange([wire, events, history]);
             await wire.Client.ConnectAsync();
-            await wire.Client.SubscribeEventsAsync(null, null);
+            await SubscribeFromNowhereAsync(wire.Client);
             var proxy = new MessagingProxy(wire.Client, new ServerStateCache());
             var newest = await proxy.GetMessagesAsync(chat);
             Check(newest.Items.Count == 5 && newest.HasMore, $"the newest five of twenty: {newest.Items.Count}");

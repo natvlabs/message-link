@@ -530,9 +530,15 @@ internal static class LinuxServerChecks
                 var code = Regex.Match(shown.Single(), "^server pairing code=(\\S+) expires_s=600$").Groups[1].Value;
                 var socket = new Uri($"wss://127.0.0.1:{network.Port}{NetworkEndpoint.Target}");
                 var pin = Convert.FromHexString(network.Fingerprint);
-                var (_, token) = await Within(NetworkEndpoint.ClaimAsync(socket, pin, code, "Kept phone", "0.0.0-test"));
+                var (device, token) = await Within(NetworkEndpoint.ClaimAsync(socket, pin, code, "Kept phone", "0.0.0-test"));
                 using var client = new ProtocolClient(NetworkEndpoint.Connector(socket, pin, _ => Task.FromResult<byte[]?>(token)), "0.0.0-test", client: "android");
                 await Within(client.ConnectAsync());
+                // The pairing is saved before it is answered, but the connection's two saves of the device (seen, and
+                // what it runs) are the server's own in the background, and its stop doesn't wait for them: one still
+                // writing would hold a file of the folders deleted below. The list counts each save as it writes it, and
+                // a rename waits its turn behind the last of them.
+                await Until(() => network.Devices.Generation == 3, "the connection's two saves of the device");
+                Check(await Within(network.Devices.RenameAsync(device, "Kept phone renamed")) is not null, "the paired device was not found");
                 var proxy = new KeptHistoryProxy(client);
                 var windowsSide = new MessageLink.App.Services.Messenger.MessengerKeptHistory(() => account with { DatabasePath = windowsStore },
                     messenger.KnownChat, _ => { }, new MessageLink.WindowsPlatform.MessengerSealedCells());
