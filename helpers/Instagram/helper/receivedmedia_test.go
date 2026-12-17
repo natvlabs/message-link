@@ -278,7 +278,7 @@ func TestAVideoWithNoClipSaysItsFileIsItsStill(t *testing.T) {
 	}
 	// Sent together with a photo, each item is told apart the same way.
 	message, _ := readMixed(t, `{"__typename":"SlideMessageMultiMediaContent","ordered_photo_video_attachments":[
-		{"attachment_fbid":"p","attachment_type":2,"preview_cdn_url":"https://cdn.example/p.jpg"},
+		{"attachment_fbid":"p","attachment_type":2,"attachment_cdn_url":"https://cdn.example/p.jpg"},
 		{"attachment_fbid":"v","attachment_type":4,"preview_cdn_url":"https://cdn.example/v.jpg"}]}`)
 	if len(message.Media) != 2 || message.Media[0].StillOnly || !message.Media[1].StillOnly {
 		t.Errorf("sent together, only the video is its still: %+v", message.Media)
