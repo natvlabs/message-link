@@ -292,14 +292,17 @@ internal static class ProtocolSharedDraftChecks
         // The caret is in B's untouched box: the draft waits, and is taken once the caret is gone.
         Check(onB.Text == "");
         onB.InputFocused = false;
-        await Until(() => onB.Text == "from A", "the draft taken when the caret left");
+        // Text changes while the composer still treats changes as part of restoring the draft.
+        await Until(() => b.Lines.Has("^drafts remote applied=1 kept=0$"), "the draft taken when the caret left");
+        Check(onB.Text == "from A");
         // Focus lost with words typed keeps them.
         onB.InputFocused = true;
         onB.Text = "typed at the caret";
         onB.InputFocused = false;
-        // Fixed: losing focus gives no signal when it decides to keep the words; a replaced text would show after a moment.
-        await Task.Delay(50);
+        // The flush waits behind the focus change's draft read, even when keeping the words gives no signal.
+        Check(await onB.FlushDraftAsync(chat));
         Check(onB.Text == "typed at the caret");
+        Check(await b.ReplicaTextAsync(chat) == "typed at the caret");
         Console.WriteLine("PASS A draft that comes while the caret is in the box waits, and is taken when the caret leaves unless words were typed");
     }
 
