@@ -104,32 +104,61 @@ func (a *adapter) startDirect(ctx context.Context, r request) (any, string) {
 	if err != nil || person <= 0 || person == a.chats.viewer() {
 		return nil, "invalid_input"
 	}
-	if a.client == nil {
+	// The offline tests stand in for the socket, as startGroup's do.
+	if a.client == nil && a.executeTasks == nil {
 		return nil, "login_required"
 	}
-	if existing, ok := a.chats.directChat(person); ok && !existing.ReadOnly {
+	// One that can't be written to just now is opened all the same: asking Facebook again would start an empty one beside it.
+	if existing, ok := a.openDirect(ctx, person, 0); ok {
 		return existing, ""
 	}
-	if !a.readyToSend(ctx) {
+	if a.executeTasks == nil && !a.readyToSend(ctx) {
 		return nil, "not_connected"
 	}
+	held := a.chats.holdsDirect(person)
+	started, code := a.createDirect(ctx, person, held)
+	if code == "" {
+		return started, ""
+	}
+	logf("start direct unanswered code=%s held=%t", code, held)
+	// What is held can still be read.
+	if held {
+		a.chats.directUnanswered(person)
+		if existing, ok := a.openDirect(ctx, person, 0); ok {
+			return existing, ""
+		}
+	}
+	return nil, code
+}
+
+// Asks Facebook to start a conversation with this person, and answers with the one it leads to. With one already held
+// (asks in directchat.go) only the encrypted one is asked for, as upstream does to learn a missing address
+// (fetchHybridThreadKey): asking for the ordinary one too could leave an empty one behind.
+func (a *adapter) createDirect(ctx context.Context, person int64, held bool) (viewChat, string) {
 	tasks := directCreateTasks(person)
 	startedAt := tasks[1].(*socket.CreateWhatsAppThreadTask).BumpTimestampMS
 	asked := a.chats.pairingCount(person)
-	ordinary, err := a.request(ctx, func() []socket.Task { return tasks[:1] })
-	if err != nil {
-		return nil, "start_failed"
+	if !held {
+		ordinary, err := a.request(ctx, func() []socket.Task { return tasks[:1] })
+		if err != nil {
+			return viewChat{}, "start_failed"
+		}
+		if ordinary == nil || len(ordinary.LSHandleFailedTask) > 0 || len(ordinary.LSIssueNewError) > 0 {
+			return viewChat{}, "start_rejected"
+		}
+		logRows("start ordinary reply", ordinary, a.applyTable(ctx, ordinary))
+		// Facebook may answer with a conversation the list never reached. Starting the encrypted one as well would open
+		// an empty copy beside it.
+		if existing, ok := a.openDirect(ctx, person, startedAt); ok {
+			return existing, ""
+		}
 	}
-	if ordinary == nil || len(ordinary.LSHandleFailedTask) > 0 || len(ordinary.LSIssueNewError) > 0 {
-		return nil, "start_rejected"
-	}
-	logRows("start ordinary reply", ordinary, a.applyTable(ctx, ordinary))
 	secure, err := a.request(ctx, func() []socket.Task { return tasks[1:] })
 	if err != nil || secure == nil {
-		return nil, "start_failed"
+		return viewChat{}, "start_failed"
 	}
 	if len(secure.LSHandleFailedTask) > 0 || len(secure.LSIssueNewError) > 0 {
-		return nil, "start_failed"
+		return viewChat{}, "start_failed"
 	}
 	logRows("start encrypted reply", secure, a.applyTable(ctx, secure))
 	if len(secure.LSIssueNewTask) > 0 {
@@ -139,35 +168,54 @@ func (a *adapter) startDirect(ctx context.Context, r request) (any, string) {
 		}
 		continued, followupErr := a.request(ctx, func() []socket.Task { return followups })
 		if followupErr != nil || continued == nil {
-			return nil, "start_failed"
+			return viewChat{}, "start_failed"
 		}
 		if len(continued.LSHandleFailedTask) > 0 || len(continued.LSIssueNewError) > 0 {
-			return nil, "start_failed"
+			return viewChat{}, "start_failed"
 		}
 		logRows("start followup reply", continued, a.applyTable(ctx, continued))
 	}
 	a.awaitPairing(ctx, person, asked)
+	// Or name it over the socket a moment later, as it does the pairing.
+	if existing, ok := a.openDirect(ctx, person, startedAt); ok {
+		return existing, ""
+	}
 	// A successful encrypted-create task establishes this direct JID even when its response contains no mapping row.
 	// Restore an intentionally deleted conversation as one atomic, persisted identity update: keeping deletedAt still
 	// prevents old history from returning, while the self-mapping makes the new conversation immediately writable.
 	var key int64
-	a.changeIdentity(ctx, func() { key = a.chats.activateDirect(person, startedAt) })
+	unnamed := false
+	a.changeIdentity(ctx, func() {
+		// Only one held before asking: what Facebook has just made is paired a moment later.
+		if unnamed = held && a.chats.directUnnamed(person); !unnamed {
+			key = a.chats.activateDirect(person, startedAt)
+		}
+	})
+	if unnamed {
+		return viewChat{}, "start_unavailable"
+	}
 	found, ok := a.chats.chatByKey(key)
 	if !ok || found.ReadOnly {
 		logf("start direct remains unavailable chat=%s", tag(key))
-		return nil, "start_unavailable"
+		return viewChat{}, "start_unavailable"
 	}
 	if found.ID == "" {
-		return nil, "start_failed"
+		return viewChat{}, "start_failed"
 	}
 	return found, ""
+}
+
+// The conversation already held with this person, completed and saved; askedAt as openDirect takes it.
+func (a *adapter) openDirect(ctx context.Context, person, askedAt int64) (chat viewChat, ok bool) {
+	a.changeIdentity(ctx, func() { chat, ok = a.chats.openDirect(person, askedAt) })
+	return chat, ok
 }
 
 // How long starting a direct chat waits for Facebook to name the encrypted thread it made. None of the create replies
 // carry that pairing; it follows over the socket, a fraction of a second later in live use. Without it the chat opens
 // under a stand-in that the pairing then replaces. The app speaks to the helper one call at a time, so this stays brief:
 // a pairing that arrives after it gives up still replaces the stand-in, only with the stand-in briefly on screen.
-const pairingWait = 2 * time.Second
+var pairingWait = 2 * time.Second
 
 func (a *adapter) awaitPairing(ctx context.Context, person int64, asked int) {
 	deadline := time.Now().Add(pairingWait)

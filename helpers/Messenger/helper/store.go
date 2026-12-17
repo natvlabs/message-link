@@ -41,6 +41,9 @@ type thread struct {
 	// The ordinary conversation with the same person was joined into this encrypted one, so a deletion that names it
 	// can't be told from this one's (deletionMeansLocked). Until this one is deleted.
 	joined bool
+	// How far the last deletion here reached that took messages of the ordinary conversation with the same person, which
+	// a pairing had joined into this one (cutLocked). Facebook can still send its own copy of that one.
+	cutOrdinary int64
 	// An encrypted message can precede all metadata. Keep it, but wait for identity before showing a nameless row.
 	unresolved bool
 	// How this account muted the conversation in Messenger, on whatever device it did: 0 not muted, -1 until turned off,
@@ -199,6 +202,9 @@ type store struct {
 	// How many pairing rows have arrived for each encrypted address this session. Starting a direct chat watches this
 	// to tell Facebook's answer from a pairing that was already known before it asked.
 	pairings map[int64]int
+	// Who Facebook was asked about without naming where to write to them (directUnanswered), until it does. For this run
+	// only.
+	unanswered map[int64]bool
 	// Whether the encrypted connection is up, which decides whether encrypted conversations can be carried at all.
 	secure bool
 	// Delivery positions, read times and encrypted receipts still waiting for their message (receiptbook.go).
@@ -233,7 +239,7 @@ func newStore() *store {
 	return &store{threads: map[int64]*thread{}, contacts: map[int64]string{}, pictures: map[int64]string{},
 		messages: map[int64]map[string]*message{}, media: map[string]*attachment{}, attached: map[string][]*attachment{},
 		files: map[string]*secureMedia{}, shares: map[shareMessageKey]*shareRows{}, reactions: map[string]map[int64]string{}, fromStore: map[int64]bool{}, rev: map[int64]int{}, pages: map[int64]map[int64]bool{}, refreshTries: map[int64]map[int64]int{},
-		sent: map[string]string{}, tried: map[int64]bool{}, hybrid: map[int64]int64{}, pairings: map[int64]int{}}
+		sent: map[string]string{}, tried: map[int64]bool{}, hybrid: map[int64]int64{}, pairings: map[int64]int{}, unanswered: map[int64]bool{}}
 }
 
 // People in the most recent conversations whose picture Facebook has not sent, newest conversations first. Asking is
@@ -770,6 +776,9 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 	for _, row := range hybridRows {
 		if row.ThreadJID == 0 || row.ThreadKey == 0 {
 			continue
+		}
+		if s.hybrid[row.ThreadJID] != row.ThreadKey {
+			delete(s.unanswered, row.ThreadJID)
 		}
 		s.hybrid[row.ThreadJID] = row.ThreadKey
 		s.pairings[row.ThreadJID]++
@@ -1458,7 +1467,7 @@ func (s *store) chatByKey(key int64) (viewChat, bool) {
 	if !ok || !s.visible(current) {
 		return viewChat{}, false
 	}
-	return s.view(current), true
+	return s.viewDirect(current), true
 }
 
 // A message this account just sent moves its conversation up the list, whether or not Facebook's reply carried the
@@ -1545,8 +1554,13 @@ func (s *store) chats(limit int) []viewChat {
 	chats := make([]viewChat, 0, len(known))
 	kinds := map[table.ThreadType]int{}
 	encryptedWithout := 0
+	directs := s.directChoicesLocked(0)
 	for _, current := range known {
-		chats = append(chats, s.view(current))
+		chat := s.view(current)
+		if current.kind.IsOneToOne() {
+			chat.DirectWith = s.directWithLocked(directs, current)
+		}
+		chats = append(chats, chat)
 		kinds[current.kind]++
 		// A conversation Facebook has moved to end-to-end encryption keeps its messages somewhere this protocol
 		// cannot read; counting them beside the ones with no messages says whether that is the whole story.
@@ -1737,21 +1751,6 @@ func (s *store) rememberSearchContact(id int64, name, picture string) string {
 	return s.rememberMedia("avatar:"+strconv.FormatInt(id, 10), picture)
 }
 
-// An already synchronized one-to-one wins over creating another conversation for the same person.
-func (s *store) directChat(person int64) (viewChat, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, current := range s.threads {
-		if current.deleted || !current.kind.IsOneToOne() {
-			continue
-		}
-		if _, ok := current.participants[person]; ok {
-			return s.view(current), true
-		}
-	}
-	return viewChat{}, false
-}
-
 func (s *store) pairingCount(jid int64) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1811,10 +1810,23 @@ func (s *store) standIns(jid, paired int64) []int64 {
 }
 
 // Call with the lock held. The real thread takes over the stand-in's deletion cutoff and, when the stand-in was started
-// after that deletion, its place in the list.
+// after that deletion, its place in the list. Messages the real one already holds from before that were never the
+// stand-in's, so the deletion wasn't of them and the cutoff, which would erase them, isn't taken over. Two kinds don't
+// count: lines of Facebook's, and ordinary messages an earlier deletion took, which Facebook can have sent again.
 func (s *store) retire(key int64, successor *thread) {
 	stale := s.threads[key]
-	successor.deletedAt = max(successor.deletedAt, stale.deletedAt)
+	older := false
+	for _, held := range s.messages[successor.key] {
+		older = older || !held.notice && held.timestamp <= stale.deletedAt && (held.encrypted || held.timestamp > stale.cutOrdinary)
+	}
+	if !older {
+		successor.deletedAt = max(successor.deletedAt, stale.deletedAt)
+		// What the pairing has just moved in from before that goes at once, not only from the store.
+		if s.cutBefore(successor.key, successor.deletedAt); len(s.messages[successor.key]) == 0 && successor.lastActivity <= successor.deletedAt {
+			successor.snippet = ""
+		}
+	}
+	successor.cutOrdinary = max(successor.cutOrdinary, stale.cutOrdinary)
 	if stale.lastActivity > successor.deletedAt {
 		successor.deleted = false
 		if stale.lastActivity > successor.lastActivity {

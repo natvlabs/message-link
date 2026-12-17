@@ -30,6 +30,8 @@ type savedThread struct {
 	MuteUntil int64 `json:",omitempty"`
 	// thread.joined, left out for the same reason.
 	Joined bool `json:",omitempty"`
+	// thread.cutOrdinary, left out for the same reason.
+	CutOrdinary int64 `json:",omitempty"`
 }
 
 // How long an apply has to take before it is worth a line of its own. Every socket batch comes through here, so this
@@ -288,7 +290,7 @@ func (m *messageStore) saveIdentityChecked(ctx context.Context, s *store) (writt
 	purged, remapped := map[int64]int64{}, map[int64]bool{}
 	for key, t := range s.threads {
 		data, e := json.Marshal(savedThread{key, t.name, t.picture, t.folder, t.snippet, t.kind, t.participants,
-			t.lastActivity, t.readAt, t.anchorAt, t.anchorID, t.cannotReply, t.deleted, t.unresolved, t.deletedAt, t.previewOutgoing, t.muteUntil, t.joined})
+			t.lastActivity, t.readAt, t.anchorAt, t.anchorID, t.cannotReply, t.deleted, t.unresolved, t.deletedAt, t.previewOutgoing, t.muteUntil, t.joined, t.cutOrdinary})
 		if e != nil {
 			return
 		}
@@ -486,6 +488,7 @@ func (m *messageStore) restoreIdentity(ctx context.Context, s *store) {
 		current.previewOutgoing = t.PreviewOutgoing
 		current.muteUntil = t.MuteUntil
 		current.joined = t.Joined
+		current.cutOrdinary = t.CutOrdinary
 	}
 	rows.Close()
 	rows, err = m.db.QueryContext(ctx, `SELECT id, name, picture FROM thread_contact`)

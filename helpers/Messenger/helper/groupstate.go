@@ -112,7 +112,7 @@ func (s *store) manageable(current *thread) groupManagement {
 	if current == nil || current.deleted || current.cannotReply || current.kind != table.GROUP_THREAD || s.self == 0 {
 		return groupManagement{}
 	}
-	if strings.HasPrefix(current.folder, "e2ee_cutover") {
+	if movedToEncryption(current.folder) {
 		return groupManagement{}
 	}
 	for _, key := range s.hybrid {

@@ -344,7 +344,9 @@ func (s *store) forgetThreadThrough(key, through int64) (count int, dropped []st
 // The whole conversation, deleted at through (Unix ms). Call with the lock held. Returns how many messages were dropped.
 func (s *store) forgetThreadLocked(key, through int64) int {
 	thread := s.messages[key]
-	for id := range thread {
+	current := s.get(key)
+	for id, held := range thread {
+		current.cutLocked(held, through)
 		for _, item := range s.attached[id] {
 			delete(s.media, item.id)
 			delete(s.files, item.id)
@@ -354,7 +356,6 @@ func (s *store) forgetThreadLocked(key, through int64) int {
 	}
 	delete(s.messages, key)
 	s.staleLocked(key)
-	current := s.get(key)
 	current.deletedAt = max(current.deletedAt, through)
 	current.deleted, current.joined = true, false
 	current.snippet, current.lastActivity, current.readAt = "", 0, 0
@@ -377,6 +378,13 @@ func (s *store) forgetThreadLocked(key, through int64) int {
 		}
 	}
 	return len(thread)
+}
+
+// Notes a message a deletion takes out of the conversation, and how far that deletion reached. Call with the lock held.
+func (t *thread) cutLocked(held *message, through int64) {
+	if !held.encrypted && !held.notice {
+		t.cutOrdinary = max(t.cutOrdinary, through)
+	}
 }
 
 // Everything written down for the conversation. Returns the number of stored messages removed.
