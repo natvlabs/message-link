@@ -1,151 +1,140 @@
-# Repository working guide
+# Working on Message Link
 
-Message Link is a native Windows 11 app (WinUI 3, .NET 10) for Google Messages, Messenger, Google Voice, Instagram and
-Hermes Agent, with a server (`MessageLinkServer.exe` on Windows, the `messages-server` image on Linux), an Android
-client and a terminal client (`mlink`). Each messaging service runs in its own Go helper process; Hermes is plain HTTP.
-
-A maintainer may keep personal setup in a gitignored `AGENTS.local.md` beside this file. Read it when it exists. In a
-git worktree, read the main checkout's copy, which is the first path `git worktree list` prints. Where it is more
-specific than this file, it wins.
-
-## Server rules
-
-- **There is always a server.** An installed PC runs `MessageLinkServer.exe` beside the app, as the signed-in user,
-  with the same page, network door and services as the Linux image. Only the welcome's samples, the development
-  previews and the probes run without one, on invented data. Changing servers is a backup restore, then signing in.
-- **One backend codebase.** Both servers run `MessageLink.Server`; one conformance suite (the contract harness) proves
-  they respond the same.
-- **One version number** for app and server; a Linux image is tagged with its version. Compatibility across machines is
-  a separate integer protocol version, negotiated on connect.
-- **The protocol is language-neutral.** It is JSON frames with string enums, over a WebSocket or, on the same PC, a
-  named pipe (`docs/protocol.md`).
-- **Shared state belongs to the server.** That covers merges, labels, read state, drafts, snoozes, saved messages, the
-  outbox and scheduled sends. Per-device state stays on the client: windows, layout, notifications, tray, hotkeys and
-  the local cache.
-- **The chosen server is the only connection to the services.** Servers don't replicate to each other, and each device
-  keeps a local copy of the server's shared state.
-- **The real app and a server are never signed in to the same account at once.**
-
-## Names
-
-The product is **Message Link** wherever a person looks (`MessageLink.exe`, `%LOCALAPPDATA%\Message Link`); earlier
-names are in `docs/GLOSSARY.md`. Code uses `MessageLink.*`, `messagelink.local/*` and `MESSAGELINK_*`. Names nobody
-sees keep "Messages" where saved data or signatures depend on them (the `messages-server` image, the
-`Messages server private state v1` seal, `messages-join-v1`, `MESSAGES_*`). The Android package is
-`com.natvlabs.messagelink`.
+Message Link runs on Windows 11 (WinUI 3, .NET 10), Android and in a terminal (`mlink`).
+Read `AGENTS.local.md` if present. In a worktree, use the main checkout's copy (first in `git worktree list`).
+This optional, gitignored guide takes precedence where it is more specific.
 
 ## Read first
 
-1. Search the GitHub issues, including those closed as not planned, before proposing work.
-2. Read the section of `docs/PROVIDERS.md` for the service you touch. It records what each service allows and how it
-   behaved.
-3. Read the file in `docs/research/` that covers your area, if there is one. It holds the evidence behind decisions.
-4. Read the area guide: `docs/development.md`, `docs/android.md`, `docs/release.md`, `docs/testing.md` or
-   `docs/probes.md`.
-5. Use the words in `docs/GLOSSARY.md` with the meaning given there.
-6. For protocol work, read `docs/protocol.md`, the wire contract, and update it in the same change.
-
-## Layout
-
-`ARCHITECTURE.md` maps every project, its entry points and the invariants each keeps. Read it before changing code
-in a project you haven't touched. Every adb command names its device (`adb -s emulator-5554` or `-e`).
-
-## Build and test
-
-You need Windows 11 x64, the .NET SDK version named in `global.json`, and Go. `docs/development.md` covers the helpers
-and worktrees.
-
-```powershell
-powershell -NoProfile -File tools\Stop-MessageLink.ps1         # not Stop-Process; development copies only (-Installed: before an install)
-powershell -NoProfile -File helpers\<Name>\Build.ps1             # each helper whose source changed
-dotnet build MessageLink.slnx -p:Platform=x64
-dotnet run --project tests/MessageLink.ContractTests --no-build                  # full, in parallel shards, ~2 min
-dotnet run --project tests/MessageLink.ContractTests --no-build -- --serial      # full, in one process, ~7 min
-dotnet run --project tests/MessageLink.ContractTests --no-build -- --only Instagram,Receipt
-```
-
-- Before running any check, read `docs/testing.md`: which change runs which suites, when the full harness runs, the
-  5 s `SLOW` budget, probes and known flakes.
-- Keep libraries at upstream's latest version, vendored copies and pseudo-version pins included, and say why when one
-  can't be. Every project commits `packages.lock.json`, and publishing uses locked restore. NuGet audit findings fail
-  the build.
-- `docs/release.md` describes releasing.
+- Check [CONTRIBUTING.md](CONTRIBUTING.md) and search GitHub issues, including those closed as not planned,
+  before proposing work. Report security problems privately through [SECURITY.md](SECURITY.md).
+- Use the [glossary](docs/GLOSSARY.md). Read the relevant [provider notes](docs/PROVIDERS.md) and
+  [research](docs/research/) for your area.
+- Read the relevant guide for [development](docs/development.md), [Android](docs/android.md),
+  [native probes](docs/probes.md) or [releases](docs/release.md). Read [testing](docs/testing.md) before any check.
 
 ## Live-account safety
 
-Message Link talks to real accounts with real people on the other end.
-
-- Look at UI on an isolated dev copy (`tools\Run-DevBuild.ps1`, `-Preview` for sample data). Never start a build
-  without `MESSAGELINK_DATA_ROOT`. Only the Debug app window refuses the default folder. Debug `mlink`,
-  `MessageLinkServer.exe` and Release builds can reach real data.
-- Opening the app can reopen the last conversation and mark it read, as can a conversation scrolled to the bottom.
-- Never send, reply, react, edit, unsend, delete, type into or mark read a real contact's conversation as a test.
-  Typing in an Instagram composer shows the other person you are typing.
-- `mlink` sends for real; use the sample server for testing. Never pair, register a device, sign into Tailscale or
-  replace a saved session as a test. Instagram's New chat sends a first message, and a new group appears to every
-  member at once, so neither is ever used as a test or retried.
-- Rate limits protect the accounts and are not tuning knobs (`RemoteContactSearch.cs`, `InstagramReadBudget`, the
-  helpers' resume schedules). Don't add faster retry loops or new Instagram reads. Diagnostics use the Instagram
-  helper's `--read-only` mode.
-- The outcome of an interrupted send is unknown; never resend it automatically.
-- Run backup restores only against a scratch `MESSAGELINK_DATA_ROOT`.
+- Use invented data. For Windows UI work, run `powershell -NoProfile -File tools\Run-DevBuild.ps1 -Preview`.
+  Never launch a development copy without an isolated `MESSAGELINK_DATA_ROOT`. Restore backups only in a scratch
+  root. The Debug window refuses an ordinary launch without a data root.
+  Debug `mlink`, `MessageLinkServer.exe` and Release builds can reach real data.
+- Test `mlink` only against the [sample server with isolated client folders](docs/development.md#mlink).
+  A bare `mlink` can launch the installed client and send for real. Never pair with a real service or
+  server, register a real device, sign in to Tailscale or replace a saved session as a test.
+- Opening the app can reopen a conversation and mark it read. Scrolling to the bottom can do the same.
+  Never send, reply, react, edit, unsend, delete, mark read or type in a real conversation as a test.
+  Instagram can show typing. Its New chat sends a first message and a new group is visible to every member.
+  Never test or retry either action on Instagram.
+- Never automatically resend after an interruption. The first send may have succeeded.
+- Preserve search, poll and resume limits (`RemoteContactSearch.cs`, `InstagramReadBudget` and helper schedules).
+  Don't speed up retries or add Instagram reads. Instagram helper diagnostics require `--read-only`.
 
 ## Privacy
 
-- The repository is public. Never commit secrets, personal paths, hostnames, accounts or local data to files, history,
-  issues or pull requests.
+- This repository is public. Keep secrets, personal paths, hostnames, accounts and local data (including
+  `%LOCALAPPDATA%\Message Link`) out of files, history, issues and pull requests.
 - Never read, print or log credentials, cookies, session files, message bodies, contact details or phone numbers.
-  Diagnostics carry counts, states, one-way tags and allowlisted names.
-- `%LOCALAPPDATA%\Message Link` is never committed. Messenger's device databases and `<data root>\Tailnet` are
-  identities, so never copy them or put them in backups.
+  Limit diagnostics to counts, states, one-way tags and allowlisted names.
+- Messenger device databases and Tailnet state are identities. Never copy them or include them in backups.
+
+## Server rules
+
+- Only the selected server runs messaging providers. The Windows app uses a network server or a named pipe to
+  `MessageLinkServer.exe`, which it starts as the signed-in user if needed. Cached data can appear offline.
+  Never run a second server or an independent app session on the same accounts.
+- Only the welcome sample, Debug previews (including Store screenshots) and in-app probes bypass the server
+  for invented conversations. The shell, tray and session-end scripts use a scratch server.
+- Keep messaging behavior in the shared `MessageLink.Server` engine. Windows and Linux (`messages-server`) both
+  call `ServerComposition.Compose` and share the network listener and server page code. Paths, key protection,
+  sign-in, available services and page wording can differ.
+  The [contract harness](docs/testing.md#contract-harness) checks the engine, transports and selected host paths
+  without starting either server program.
+- The server owns merges, labels, read state, drafts, snoozes, saved messages, shared send outcomes and scheduled
+  sends. Clients track pending sends in the outbox and keep local copies of shared state. Keep window layout,
+  notifications, tray, hotkeys and caches on the device.
+- Servers never replicate to each other. To move accounts, take the old server offline before restoring its backup
+  on the new server, then sign in again. Joining an existing server is a client operation.
+- Both hosts build with the Windows app's version. The Linux image carries it as metadata and has a separate
+  build tag. Clients and servers negotiate an integer protocol version. Keep the wire language-neutral with JSON
+  frames and string enums over WebSocket or local named pipe. Read and update the [wire contract](docs/protocol.md)
+  with any protocol change.
+
+## Layout
+
+Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing an unfamiliar project. Google Messages, Messenger,
+Google Voice and Instagram use Go helpers. Hermes Agent uses HTTP or HTTPS.
+Target a device in every `adb` command (`adb -s emulator-5554` or `adb -e`).
+
+## Build and test
+
+For a fresh checkout, follow the [Windows build](README.md#build) for prerequisites and all five helpers.
+Rebuild each changed helper (Instagram shown below). To stop development copies, use
+`powershell -NoProfile -File tools\Stop-MessageLink.ps1` instead of `Stop-Process`. This can stop other worktrees'
+copies. Reserve `-Installed` for immediately before an install.
+
+```powershell
+powershell -NoProfile -File helpers\Instagram\Build.ps1
+dotnet build MessageLink.slnx -p:Platform=x64
+```
+
+After a successful build, [require Python](docs/development.md#building-and-checking) for full coverage.
+Choose the run that matches the [test policy](docs/testing.md#policy) for your change.
+
+```powershell
+dotnet run --project tests/MessageLink.ContractTests --no-build                # full, parallel
+dotnet run --project tests/MessageLink.ContractTests --no-build -- --serial    # full, one process
+dotnet run --project tests/MessageLink.ContractTests --no-build -- --only Instagram,Receipt
+```
+
+Keep libraries, vendored copies and pseudo-version pins at upstream's latest. Explain exceptions. Commit each
+.NET project's `packages.lock.json`, publish with locked restore and fail builds on known NuGet vulnerabilities.
+
+## Names
+
+Use **Message Link** in the product, `MessageLink.*`, `messagelink.local/*` and `MESSAGELINK_*` in code.
+The Windows app is `MessageLink.exe`. The Android release ID is `com.natvlabs.messagelink`.
+Preserve compatibility names such as `messages-server`, `Messages server private state v1`, `messages-join-v1`
+and `MESSAGES_*`.
 
 ## Product and wording
 
-- The interface is native and polished. WebView2 is used only for sign-in and the PC's server page. A capability the
-  app can't confirm counts as unavailable.
-- Every string a person sees reads like Windows' own setup pages: a title saying what the person does, then one or two
-  sentences of fact in their terms. No slogans, reassurance or filler. Links say "Learn more". Services appear in the
-  order Google Messages, Messenger, Google Voice, Instagram, Hermes. Spelling is American.
-- The in-app guide `src/MessageLink.Presentation/Help/guide.md` (F1) changes with anything a user sees.
-  `HelpGuideChecks` fails when a shortcut or an mlink command is missing from it.
+- Keep the Windows UI native and polished. Reserve WebView2 for sign-in and the PC's server page.
+  Treat an unconfirmed capability as unavailable.
+- Follow Windows setup wording. Name the action in the title, then give the facts in one or two sentences
+  in the person's terms.
+  Use American spelling and "Learn more" links. Omit slogans, reassurance and filler.
+  List Google Messages, Messenger, Google Voice, Instagram and Hermes in that order.
+- Update the [F1 guide](src/MessageLink.Presentation/Help/guide.md) for every visible change.
+  `HelpGuideChecks` checks shortcuts against the guide and terminal commands against `mlink`'s `/help`.
 
 ## Code design
 
-When two goals conflict, the earlier one wins:
+Prioritize live-account safety, then privacy, then performance and stability, then ease of maintenance.
 
-1. Live-account safety.
-2. Privacy.
-3. Performance and stability.
-4. A clean codebase that is easy to build on.
-
-- **Deep modules.** Put a lot of behavior behind a small interface and test it through that interface. Add an
-  interface when a second implementation exists, not for a single one.
-- **Subtract first.** Remove dead code, one-caller wrappers and stale guards before building on them.
-- **One owner per rule.** Name the module that owns each new rule. When the same steps repeat in three places, deepen
-  that module first. A second fix to the same rule changes the owning module rather than adding another guard.
-- **Leftovers are issues.** Work left for later becomes a GitHub issue, never a note in a commit message.
-- **Fix the cause.** A guard is a fix only when the state it handles is legitimate.
-- **Model the domain.** Use typed models and state machines. Parse input at the boundaries and trust the types
-  inside.
-- **Migrate, then delete.** A new interface moves every caller and removes the old one in the same change, with no
-  compatibility layer. Saved data gets a migration.
+- Hide behavior behind small interfaces and test through them. Introduce an interface only for a second implementation.
+- Remove dead code, one-caller wrappers and stale guards first. Fix the cause. Guard only legitimate states.
+- **One owner per rule.** Name the owning module. If three places repeat the steps, move the behavior there.
+  A second fix to the same rule belongs in that module.
+- Model states and transitions with types. Validate at boundaries. Move every caller and remove the old interface
+  in the same change. Migrate saved data safely.
 
 ## Working in this repo
 
-- One finished change reaches `main` as one commit. Commit as often as you like on a branch, then combine the review
-  rounds and fixes into the change they belong to before pushing. Unrelated changes stay separate commits.
-- A commit subject is a short command of at most 72 characters, naming what changes for a person where it can: "Add
-  pictures to the home page cards". After a blank line, the body says in a few sentences why, and the suites that
-  passed. Leave out how the test went red and the internal names a reader doesn't need. `.githooks/commit-msg` refuses a
-  longer subject, a body of 1000 characters or more, or an em or en dash, which `.githooks/pre-commit` also refuses in
-  added Markdown lines.
-- Before deleting a worktree or folder, unlink its reparse points with `[IO.Directory]::Delete(link, $false)`: removing
-  a junction's folder can empty its target.
-- Keep each file's line endings. Use UTF-8 for PowerShell text writes.
+- Keep unrelated changes separate. Fold review fixes into their change before pushing. Each finished change
+  reaches `main` through a pull request as one commit. A merge does not authorize a release.
+- Write a command of at most 72 characters as the subject, naming the user impact where possible.
+  After a blank line, explain why and which checks passed in fewer than 1,000 characters. Omit test history
+  and internal details. Avoid em and en dashes in commit messages and added Markdown.
+- Preserve line endings. Write UTF-8 from PowerShell. Before deleting a worktree or folder, unlink directory
+  reparse points with `[IO.Directory]::Delete($link, $false)` to protect their targets.
 
 ## Documentation
 
-Write down only what the code can't say: what a service did when observed, measurements, failed approaches, project
-decisions and their reasons, safety rules. A fact keeps the version it was seen on, not the day. Every bug and feature,
-and every finding that meets build-issue's bar, is a GitHub issue, built or closed as not planned with its reason. The repository keeps no `docs/adr/`;
-`docs/agents/domain.md` explains where decisions go instead.
+Document only what the code cannot show. Record service observations by version, measurements, failed approaches,
+decisions and their reasons, and safety rules. Follow [the decision guide](docs/agents/domain.md) instead of
+creating `docs/adr/`.
+
+Track bugs, features and follow-up work in [GitHub issues](docs/agents/issue-tracker.md). File review findings
+only when they meet the [review criteria](.claude/skills/build-issue/SKILL.md#3-review). Build the change or
+close the issue as not planned with a reason. Keep security reports private.
