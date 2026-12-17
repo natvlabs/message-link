@@ -33,7 +33,7 @@ func backupAdapter(t *testing.T, root string, viewer int64) (*adapter, *bytes.Bu
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	kept, err := openAccountMessageStore(ctx, filepath.Join(folder, "messages.db"), viewer)
+	kept, err := openAccountMessageStore(ctx, freshKeptPath(t, folder), viewer)
 	if err != nil {
 		t.Fatal(err)
 	}
