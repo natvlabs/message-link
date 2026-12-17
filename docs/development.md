@@ -1,6 +1,6 @@
 # Development
 
-Follow the [Windows build instructions](../README.md#build) first. See [Android](android.md) for the phone app,
+See the [Windows build instructions](../README.md#build) for the app, [Android](android.md) for the phone,
 [native probes](probes.md) for window checks and [testing](testing.md) for the contract harness and other suites.
 
 ## Development copies
@@ -24,7 +24,10 @@ Welcome samples and native probes can supply their own folders. A merged develop
 
 ### Building and checking
 
-Read [testing](testing.md) first. The harness takes a PC-wide lock. Run it alone after a successful solution build.
+Choose [checks for the change](testing.md#policy) first. Some [focused checks](testing.md#--only-runs)
+build without the rest of the solution. The harness takes a PC-wide lock. Run it alone.
+
+For the full suite, build the solution first and run these commands in the same shell.
 Hermes script and plugin checks skip without `.local\toolchains\python\python.exe` in this
 checkout or the main checkout. Require Python for a complete run.
 

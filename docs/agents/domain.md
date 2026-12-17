@@ -8,14 +8,14 @@ How to use this repository's domain documentation when exploring the code. The r
 - `docs/GLOSSARY.md` defines the words used here with one meaning, such as thread copy and inbox cache.
 - The "Server rules" section of `AGENTS.md` holds the project decisions that every server, protocol and client change
   keeps.
-- GitHub issues hold all coding work: open ones are to be built, and closed ones were closed as not planned with their
-  reason. Search the closed ones too before proposing anything.
+- Check [issues and pull requests](issue-tracker.md#what-an-issue-is-for) for earlier decisions.
+  Search closed issues too, including those closed as not planned.
 
 ## Where decisions go
 
 Never create `docs/adr/`. Where a decision would otherwise be written up as an architecture decision record:
 
-- A rejected idea becomes an issue closed as not planned, with its reason.
+- When an issue is closed as not planned, record the reason there.
 - A new shared term goes into `docs/GLOSSARY.md`.
 - A decision about how something works goes in a comment beside the code, or in the area guide it belongs to.
 

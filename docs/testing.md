@@ -67,9 +67,20 @@ throwaway Hermes test profile named in `MESSAGES_HERMES_LIVE_*`.
 **What it catches.** The suites and top-level checks whose name holds one of the words, case ignored
 (`--only Instagram,Receipt`). `StandaloneChecks` always runs, and its checks match by their own names.
 
-**How to run it.** `dotnet run --project tests/MessageLink.ContractTests --no-build -- --only <words>`. It ends
-`ONLY <n> checks passed in <matched>` and fails when nothing matched. `tools\Release.ps1 -Suites` runs the same for a
-release that changes only the Windows app's look.
+**How to run it.** If the selected checks need only the contract project and its dependencies, let
+`dotnet run` build them. For example, check the shipped F1 guide in a fresh checkout with the
+[pinned .NET SDK](../global.json) on Windows. No Go helper or app build is needed for this suite.
+
+```powershell
+dotnet run --project tests/MessageLink.ContractTests -- --only HelpGuideChecks
+```
+
+Check the exit code and the matched names in the `ONLY` result. The run fails if nothing matches.
+Use `--no-build` only after building the current inputs successfully.
+
+Build the [Windows solution](../README.md#build) first for checks that inspect other build outputs.
+For example, `CompositionFixtureChecks` needs the Debug app and `LinuxServerChecks` reads the Linux
+server assembly. A contract project build alone can leave those files missing or stale.
 
 **What it leaves out.** Everything else. It records no pass for the pre-push hook, except through `Release.ps1 -Suites`.
 
@@ -161,13 +172,16 @@ Run `node --test .github/scripts/checks.test.js` to check the decisions locally.
 
 ## Policy
 
-- **Which change runs what.** Ordinary prose can skip local app tests. A change only under `android/` runs
-  `android\Build.ps1` and `android\Test-Protocol.ps1`. A helper change runs that helper's `Build.ps1`.
-  Everything else runs the `--only`
-  suites it touches while working. A window change also runs the probes for its area, once per batch; server,
-  protocol, storage and helper changes run no probes.
-- **When the full harness runs.** Before merging code changes into `main` and before a Windows release. A change to the
-  Windows app's look alone needs only its own suites (`Release.ps1 -Suites`).
+- **Guides.** For ordinary prose, check changed links and examples. You can skip app tests. For shipped
+  help, run [`HelpGuideChecks`](#--only-runs).
+- **Local builds.** For Android changes run `android\Build.ps1` and `android\Test-Protocol.ps1`.
+  Rebuild each affected helper with its `Build.ps1`. Run the affected contract suites with `--only`.
+  A window change also needs the probes for its area once per batch. Server, protocol, storage and helper
+  changes alone need no probes.
+- **Full checks.** Run the applicable local checks before pushing a branch. [GitHub](#what-ran-on-github)
+  runs the full suite with Python on the proposed merge for code changes. For a [Windows release](release.md#releaseps1),
+  run the full suite locally with Python. A release changing only the Windows app's look can use
+  `Release.ps1 -Suites` for the affected suites.
 - **A bug fix starts with a failing test.** Write the check that goes red on the bug, then fix it.
 - **Checks drive a module through its interface.** A check asserts what a caller or a person sees, never the text of
   the source. Repository-wide rules such as phone number checks are the exception. A change that

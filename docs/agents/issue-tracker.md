@@ -1,22 +1,27 @@
 # Issues and labels
 
-This repository tracks its work in GitHub issues, and uses the `gh` CLI for them. Run inside a clone, `gh` finds the
-repository from `git remote -v`. Run `gh` outside any command sandbox: inside one, `gh issue create` hangs without
-output until it times out.
-
 ## What an issue is for
 
-Every bug, feature, refactor and review finding is an issue, and each one gets a decision: it is built or it is closed.
-Nothing waits as "maybe later". An idea that is turned down is closed as not planned, with the reason in a comment:
+Track confirmed bugs, agreed features, refactors and follow-up work in GitHub issues. A tiny fix you can
+finish immediately, such as correcting a broken link, needs no new issue. Describe the problem, fix and
+verification in the pull request. Link any existing issue. The same review and merge requirements apply.
+
+Fix missed requirements and new regressions in the same pull request. For an independent finding,
+trace the caller and compare with the base before opening a separate issue. Explain how it can happen in real
+use and why it matters. Even rare failures count if they can lose or duplicate messages, affect the wrong
+account or conversation, break a service limit, crash the app or lose saved data. Keep
+[security reports](../../SECURITY.md) private.
+
+When an idea is turned down, close its issue as not planned and explain why.
 
 ```powershell
 gh issue close <n> --reason "not planned" --comment "<reason>"
 ```
 
-Before proposing work, search the closed issues too:
+Before proposing work, search open and closed issues.
 
 ```powershell
-gh issue list --state closed --search "<words>"
+gh issue list --state all --search "<words>"
 ```
 
 Issues are public, so their text follows the Privacy section of `AGENTS.md`. An issue never carries message bodies,
@@ -43,13 +48,14 @@ A `ready-for-agent` issue's brief states the current and the desired behavior, t
 of scope. An issue that needs a maintainer decision first carries the question in its body. Dependabot's pull
 requests carry the labels Dependabot adds itself: `dependencies` and one for each package ecosystem.
 
-An `architecture` issue is picked up when the maintainer names it, and the agreed plan is built with the issue as its
-brief (`.claude/skills/build-issue/SKILL.md`). A code review files the problems it finds the same way: it checks each
-one against the code first, and searches the closed issues before filing.
+Pick up an `architecture` issue when the maintainer names it. Use the agreed plan in the issue as the brief.
 
 Pull requests from outside the project are not treated as feature requests and don't get these labels.
 
 ## Commands
+
+`gh issue create` has timed out without output in a command sandbox. Check whether the issue exists
+before retrying to avoid filing it twice.
 
 ```powershell
 gh issue create --title "<title>" --label bug --label ready-for-agent --body-file <file>

@@ -68,7 +68,10 @@ Target a device in every `adb` command (`adb -s emulator-5554` or `adb -e`).
 
 ## Build and test
 
-For a fresh checkout, follow the [Windows build](README.md#build) for prerequisites and all five helpers.
+Start with the [test policy](docs/testing.md#policy). Some [focused checks](docs/testing.md#--only-runs)
+can build just the contract project and its dependencies, even in a fresh checkout.
+
+For a full Windows build, follow the [Windows build](README.md#build) for prerequisites and all five helpers.
 Rebuild each changed helper (Instagram shown below). To stop development copies, use
 `powershell -NoProfile -File tools\Stop-MessageLink.ps1` instead of `Stop-Process`. This can stop other worktrees'
 copies. Reserve `-Installed` for immediately before an install.
@@ -78,8 +81,7 @@ powershell -NoProfile -File helpers\Instagram\Build.ps1
 dotnet build MessageLink.slnx -p:Platform=x64
 ```
 
-After a successful build, [require Python](docs/development.md#building-and-checking) for full coverage.
-Choose the run that matches the [test policy](docs/testing.md#policy) for your change.
+After a successful solution build, [require Python](docs/development.md#building-and-checking) for full coverage.
 
 ```powershell
 dotnet run --project tests/MessageLink.ContractTests --no-build                # full, parallel
@@ -121,8 +123,8 @@ Prioritize live-account safety, then privacy, then performance and stability, th
 
 ## Working in this repo
 
-- Keep unrelated changes separate. Fold review fixes into their change before pushing. Each finished change
-  reaches `main` through a pull request as one commit. A merge does not authorize a release.
+- Keep unrelated changes separate. Fold review fixes into their change. Every change, including documentation,
+  reaches `main` through a pull request and the merge queue as one commit. A merge does not authorize a release.
 - Write a command of at most 72 characters as the subject, naming the user impact where possible.
   After a blank line, explain why and which checks passed in fewer than 1,000 characters. Omit test history
   and internal details. Avoid em and en dashes in commit messages and added Markdown.
@@ -135,6 +137,5 @@ Document only what the code cannot show. Record service observations by version,
 decisions and their reasons, and safety rules. Follow [the decision guide](docs/agents/domain.md) instead of
 creating `docs/adr/`.
 
-Track bugs, features and follow-up work in [GitHub issues](docs/agents/issue-tracker.md). File review findings
-only when they meet the [review criteria](.claude/skills/build-issue/SKILL.md#3-review). Build the change or
-close the issue as not planned with a reason. Keep security reports private.
+Follow the [issue guide](docs/agents/issue-tracker.md#what-an-issue-is-for) to decide when the pull request
+is enough and which review findings need a separate issue. Keep security reports private.
