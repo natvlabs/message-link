@@ -92,6 +92,19 @@ func (a *adapter) applyTable(ctx context.Context, tbl *table.LSTable) *changes {
 	return touched
 }
 
+// One change a request makes to what is known of a conversation, and its write, as a step no arriving batch comes
+// between. The lock is let go however the step ends: a request that panics is answered and the helper goes on
+// (guardedCall), and held it would stop every later batch.
+func (a *adapter) changeIdentity(ctx context.Context, change func()) {
+	a.state.Lock()
+	defer a.state.Unlock()
+	change()
+	a.mu.Lock()
+	kept := a.kept
+	a.mu.Unlock()
+	kept.saveIdentity(ctx, a.chats)
+}
+
 func (s *store) visible(t *thread) bool {
 	if t.deleted {
 		return false

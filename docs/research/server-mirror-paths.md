@@ -54,7 +54,9 @@ The helper's store announces messages, receipts and deletions with ids, and conv
 | Encrypted reaction | Message event; the list's line and time do not move | no: the list row is built from the copy |
 | Receipts | Message event, receipt only | no |
 | Read elsewhere, created, renamed, archived | Conversation event | no |
-| Deleted | Conversation deleted | no |
+| Deleted here or elsewhere | Conversation deleted | no |
+| Encrypted, deleted elsewhere | Conversation deleted, from a notice on the encrypted connection; when newer messages are already held, Message deleted for the older ones | unconfirmed: built from upstream's reading, not seen live |
+| Encrypted and empty, deleted here without Messenger's confirmation | Conversation deleted | no |
 | Spam | Only a folder field | unverified |
 | Reconnect | Connect, plus a conversation event naming every conversation (64 read at once; 100 caught up) | partial: the rest wait for an open, the walk or the mirror check |
 | A row the router cannot read (`GetChatAsync` throws) | The walk's check failed (`history work failed work=Check error=BackendException`) | no: the walk reads the conversation from the row it already holds |

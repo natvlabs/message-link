@@ -150,13 +150,8 @@ func (a *adapter) startDirect(ctx context.Context, r request) (any, string) {
 	// A successful encrypted-create task establishes this direct JID even when its response contains no mapping row.
 	// Restore an intentionally deleted conversation as one atomic, persisted identity update: keeping deletedAt still
 	// prevents old history from returning, while the self-mapping makes the new conversation immediately writable.
-	a.state.Lock()
-	key := a.chats.activateDirect(person, startedAt)
-	a.mu.Lock()
-	kept := a.kept
-	a.mu.Unlock()
-	kept.saveIdentity(ctx, a.chats)
-	a.state.Unlock()
+	var key int64
+	a.changeIdentity(ctx, func() { key = a.chats.activateDirect(person, startedAt) })
 	found, ok := a.chats.chatByKey(key)
 	if !ok || found.ReadOnly {
 		logf("start direct remains unavailable chat=%s", tag(key))
