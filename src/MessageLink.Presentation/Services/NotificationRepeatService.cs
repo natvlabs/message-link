@@ -132,6 +132,12 @@ public sealed class NotificationRepeatService : IDisposable
         if (merges is not null)
         {
             await merges.EnsureLoadedAsync();
+            // A Voice link keeps the text conversation's id and settings, but its count and newest activity include calls.
+            if (chat.DefaultMemberChatId == chat.Id)
+            {
+                var source = merges.Source(chatId) ?? throw new InvalidOperationException("The linked conversation is no longer available.");
+                chat = chat with { UnreadCount = source.UnreadCount, LastActivity = source.LastActivity };
+            }
             if (merges.SettingsOver(chat.Id, clock.GetUtcNow()) is { } shown)
                 chat = chat with { IsMuted = shown.Muted, IsArchived = shown.Archived, Title = shown.Title, SnoozedUntil = shown.SnoozedUntil };
         }

@@ -608,8 +608,9 @@ internal static class NotificationChecks
             f.Backend.Chats[a.Id] = a; f.Backend.Chats[b.Id] = b;
             f.Backend.Messages[(a.Id, "m")] = f.Backend.Message with { ChatId = a.Id, Timestamp = DateTimeOffset.UtcNow.AddSeconds(1) };
             f.Backend.Messages[(b.Id, "m")] = f.Backend.Message with { ChatId = b.Id, Timestamp = DateTimeOffset.UtcNow.AddSeconds(1) };
-            var observer = new NotificationObserver(f.Backend, f.Backend, f.Backend, f.Tokens, store, f.Presenter, preferences, merges, f.Scopes);
-            using var repeats = new NotificationRepeatService(observer, f.Backend, f.Backend, f.Tokens, store, f.Presenter, preferences, merges, clock, f.Scopes);
+            var reader = new MergedChatReader(f.Backend, merges);
+            var observer = new NotificationObserver(reader, f.Backend, f.Backend, f.Tokens, store, f.Presenter, preferences, merges, f.Scopes);
+            using var repeats = new NotificationRepeatService(observer, reader, f.Backend, f.Tokens, store, f.Presenter, preferences, merges, clock, f.Scopes);
             await observer.ObserveAsync(new(RealtimeKind.Connected), default);
             await observer.ObserveAsync(new(RealtimeKind.MessageChanged, a.Id, ["m"]), default);
             await observer.ObserveAsync(new(RealtimeKind.MessageChanged, b.Id, ["m"]), default);
@@ -646,24 +647,29 @@ internal static class NotificationChecks
             });
         // The settings are the Google Messages conversation's own, for its texts and for the calls it shows alike.
         foreach (var called in new[] { false, true })
-            await Test($"{(called ? "A linked Voice call's" : "A conversation's own")} repeats follow the Google Messages conversation's mute, snooze, archive and name", async () =>
+            await Test($"{(called ? "A linked voicemail" : "A text with a linked missed call")} repeats only for its own unread count under the conversation's settings", async () =>
             {
-                foreach (var quiet in new[] { "none", "muted", "muted until later", "mute ended", "snoozed", "archived" })
+                foreach (var quiet in new[] { "read", "read privately", "none", "muted", "muted until later", "mute ended", "snoozed", "archived" })
                 {
                     var f = await Fixture.CreateAsync();
                     var store = new MappedStore(); var clock = new ManualClock(DateTimeOffset.UtcNow); var now = clock.GetUtcNow();
                     var preferences = new NotificationPreferences { RepeatInterval = TimeSpan.FromMinutes(15) };
-                    var text = VoiceLinked.Text(now, "Sam from work") with { UnreadCount = 1 }; var call = VoiceLinked.Call(now);
+                    var text = VoiceLinked.Text(now.AddSeconds(1), "Sam from work") with { UnreadCount = 2 };
+                    var call = VoiceLinked.Call(now.AddSeconds(2));
+                    if (called) call = call with { Preview = call.Preview! with { Type = "text", CallKind = "voicemail", Text = "Voicemail" } };
                     var rows = new MemoryState(); var state = new PrivateState(rows, f.Tokens);
                     var merges = new MergedConversations(state);
                     await VoiceLinked.LinkAsync(rows, state, merges, text, call);
                     var arrived = called ? call : text;
                     f.Backend.Chats[text.Id] = text; f.Backend.Chats[call.Id] = call;
-                    f.Backend.Messages[(arrived.Id, "m")] = f.Backend.Message with { ChatId = arrived.Id, Timestamp = DateTimeOffset.UtcNow.AddSeconds(1) };
-                    var observer = new NotificationObserver(f.Backend, f.Backend, f.Backend, f.Tokens, store, f.Presenter, preferences, merges, f.Scopes);
-                    using var repeats = new NotificationRepeatService(observer, f.Backend, f.Backend, f.Tokens, store, f.Presenter, preferences, merges, clock, f.Scopes);
+                    var message = called ? call.Preview! : f.Backend.Message with { ChatId = text.Id, Timestamp = now.AddSeconds(1) };
+                    f.Backend.Messages[(arrived.Id, message.Id)] = message;
+                    var reader = new MergedChatReader(f.Backend, merges);
+                    var readHere = new ReadHereMarks();
+                    var observer = new NotificationObserver(reader, f.Backend, f.Backend, f.Tokens, store, f.Presenter, preferences, merges, f.Scopes);
+                    using var repeats = new NotificationRepeatService(observer, reader, f.Backend, f.Tokens, store, f.Presenter, preferences, merges, clock, f.Scopes, readHere);
                     await observer.ObserveAsync(new(RealtimeKind.Connected), default);
-                    await observer.ObserveAsync(new(RealtimeKind.MessageChanged, arrived.Id, ["m"]), default);
+                    await observer.ObserveAsync(new(RealtimeKind.MessageChanged, arrived.Id, [message.Id]), default);
                     Check(f.Presenter.Shown == 1);
                     f.Backend.Chats[text.Id] = quiet switch
                     {
@@ -671,6 +677,8 @@ internal static class NotificationChecks
                         "mute ended" => text with { IsMuted = true, MutedUntil = now.AddMinutes(5) }, "snoozed" => text with { SnoozedUntil = now.AddHours(1) },
                         "archived" => text with { IsArchived = true }, _ => text
                     };
+                    if (quiet == "read") f.Backend.Chats[arrived.Id] = arrived with { UnreadCount = 0 };
+                    if (quiet == "read privately") readHere.Mark(arrived.Id, message.Timestamp);
                     // What the list holds once the setting is made: the conversation's row, observed again.
                     merges.Observe([f.Backend.Chats[text.Id]]);
                     clock.Advance(TimeSpan.FromMinutes(15));
@@ -678,7 +686,11 @@ internal static class NotificationChecks
                     if (quiet == "mute ended") f.Backend.Chats[text.Id] = text;
                     var repeated = quiet is "none" or "mute ended";
                     if (await repeats.DeliverDueAsync() != (repeated ? 1 : 0)) throw new Exception($"{quiet}: repeated={!repeated}");
-                    if (repeated) Check(f.Presenter.Last!.Title.Contains("Sam from work", StringComparison.Ordinal));
+                    if (repeated)
+                    {
+                        Check(f.Presenter.Last!.Title.Contains("Sam from work", StringComparison.Ordinal));
+                        Check(f.Presenter.Last.Attribution == (called ? "Still unread" : "Still unread · 2 messages"));
+                    }
                     Check(f.Backend.Reads == 0 && f.Backend.Sends == 0);
                 }
             });
