@@ -1,4 +1,4 @@
-package main
+package linkpreview
 
 import (
 	"bytes"
@@ -8,48 +8,48 @@ import (
 	"image/color"
 	"image/png"
 	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
+
+	"messagelink.local/webfetch"
 )
 
-type previewTestTransport func(*http.Request) (*http.Response, error)
+type testTransport func(*http.Request) (*http.Response, error)
 
-func (f previewTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+func (f testTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-func previewTestResponse(req *http.Request, status int, mime, body string) *http.Response {
+func testResponse(req *http.Request, status int, mime, body string) *http.Response {
 	return &http.Response{
 		StatusCode: status, Header: http.Header{"Content-Type": {mime}},
 		Body: io.NopCloser(strings.NewReader(body)), Request: req,
 	}
 }
 
-func TestLinkPreviewGoogleMapsPlace(t *testing.T) {
+func TestGoogleMapsPlace(t *testing.T) {
 	calls := 0
-	fetcher := newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
+	fetcher := New(testTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
 		if calls == 1 {
-			response := previewTestResponse(req, http.StatusFound, "text/html", "")
+			response := testResponse(req, http.StatusFound, "text/html", "")
 			response.Header.Set("Location", "https://www.google.com/maps/place/Caf%C3%A9+A%2FB+%26+C%2B%2B/@1,2,17z/data=!3m1")
 			return response, nil
 		}
-		return previewTestResponse(req, 200, "text/html", `<meta content="Google Maps" property="og:title">
+		return testResponse(req, 200, "text/html", `<meta content="Google Maps" property="og:title">
 			<meta content="Find local businesses, view maps and get driving directions in Google Maps." property="og:description">
 			<meta content="https://public.example/map.jpg" property="og:image">`), nil
 	}))
-	got, err := fetcher.link(context.Background(), "https://maps.app.goo.gl/example")
+	got, err := fetcher.Page(context.Background(), "https://maps.app.goo.gl/example")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls != 2 || got.title != "Café A/B & C++" || got.description != "" || got.imageURL != "https://public.example/map.jpg" {
+	if calls != 2 || got.Title != "Café A/B & C++" || got.Description != "" || got.ImageURL != "https://public.example/map.jpg" {
 		t.Fatalf("unexpected place preview: %#v calls=%d", got, calls)
 	}
 }
 
-func TestLinkPreviewGoogleMapsPreservesPageDetails(t *testing.T) {
+func TestGoogleMapsPreservesPageDetails(t *testing.T) {
 	for _, tc := range []struct{ link, title, want string }{
 		{"https://www.google.com/maps/place/Park", "Park · Museum", "Park · Museum"},
 		{"https://www.google.com/maps/@1,2,17z", "Google Maps", "Google Maps"},
@@ -58,18 +58,18 @@ func TestLinkPreviewGoogleMapsPreservesPageDetails(t *testing.T) {
 		{"https://maps.google.com/maps/place/Park", "", "Park"},
 	} {
 		base, _ := url.Parse(tc.link)
-		got, err := parseLinkPreview([]byte(`<meta property="og:title" content="`+tc.title+`">
+		got, err := parse([]byte(`<meta property="og:title" content="`+tc.title+`">
 			<meta property="og:description" content="Museum">
 			<meta property="og:image" content="/photo.jpg">`), base)
-		if err != nil || got.title != tc.want || got.description != "Museum" {
+		if err != nil || got.Title != tc.want || got.Description != "Museum" {
 			t.Errorf("%s: got %#v, %v", tc.link, got, err)
 		}
 	}
 }
 
-func TestLinkPreviewReadsOpenGraphAndResolvesAtFinalURL(t *testing.T) {
+func TestReadsOpenGraphAndResolvesAtFinalURL(t *testing.T) {
 	var calls int
-	fetcher := newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
+	fetcher := New(testTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
 		for _, header := range []string{"Cookie", "Authorization", "Proxy-Authorization", "Referer"} {
 			if req.Header.Get(header) != "" {
@@ -80,12 +80,12 @@ func TestLinkPreviewReadsOpenGraphAndResolvesAtFinalURL(t *testing.T) {
 			if req.URL.Fragment != "" {
 				t.Fatal("fragment must not be sent")
 			}
-			response := previewTestResponse(req, http.StatusFound, "text/html", "")
+			response := testResponse(req, http.StatusFound, "text/html", "")
 			response.Header.Set("Location", "https://public.example/final/page")
 			response.Header.Set("Set-Cookie", "synthetic_cookie=should_not_be_sent")
 			return response, nil
 		}
-		return previewTestResponse(req, 200, "text/html; charset=UTF-8", `<html><head>
+		return testResponse(req, 200, "text/html; charset=UTF-8", `<html><head>
 		<meta property="og:title" content="A &amp; B">
 		<meta property="og:image" content="old.jpg">
 		<meta property="og:image:secure_url" content="../cover.jpg?x=1&amp;y=2">
@@ -94,16 +94,16 @@ func TestLinkPreviewReadsOpenGraphAndResolvesAtFinalURL(t *testing.T) {
 		<meta name="twitter:image" content="/ignored.jpg">
 		</head><body><meta property="og:image" content="/body.jpg"></body></html>`), nil
 	}))
-	preview, err := fetcher.link(context.Background(), "https://public.example/start?synthetic_secret=1#local")
+	preview, err := fetcher.Page(context.Background(), "https://public.example/start?synthetic_secret=1#local")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls != 2 || preview.title != "A & B" || preview.imageURL != "https://public.example/cover.jpg?x=1&y=2" || preview.width != 320 || preview.height != 480 {
+	if calls != 2 || preview.Title != "A & B" || preview.ImageURL != "https://public.example/cover.jpg?x=1&y=2" || preview.Width != 320 || preview.Height != 480 {
 		t.Fatalf("unexpected synthetic metadata: %#v calls=%d", preview, calls)
 	}
 }
 
-func TestLinkPreviewOpenGraphCandidatesAndTwitterFallback(t *testing.T) {
+func TestOpenGraphCandidatesAndTwitterFallback(t *testing.T) {
 	base, _ := url.Parse("https://public.example/directory/page")
 	tests := []struct {
 		name, html, want string
@@ -117,8 +117,8 @@ func TestLinkPreviewOpenGraphCandidatesAndTwitterFallback(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			result, err := parseLinkPreview([]byte(test.html), base)
-			if err != nil || result.imageURL != test.want || result.width != test.width || result.height != test.height {
+			result, err := parse([]byte(test.html), base)
+			if err != nil || result.ImageURL != test.want || result.Width != test.width || result.Height != test.height {
 				t.Fatalf("unexpected synthetic result: %#v, %v", result, err)
 			}
 		})
@@ -129,14 +129,14 @@ func TestLinkPreviewOpenGraphCandidatesAndTwitterFallback(t *testing.T) {
 		`<meta property="og:image" content="http://169.254.169.254/private">`,
 		`<body><meta property="og:image" content="https://public.example/body.jpg">`,
 	} {
-		if _, err := parseLinkPreview([]byte(body), base); !errors.Is(err, errPreviewMissing) {
+		if _, err := parse([]byte(body), base); !errors.Is(err, errMissing) {
 			t.Fatalf("no usable metadata should produce missing preview: %v", err)
 		}
 	}
 }
 
-func TestLinkPreviewRejectsNonpublicURLsBeforeTransport(t *testing.T) {
-	fetcher := newPreviewFetcher(previewTestTransport(func(*http.Request) (*http.Response, error) {
+func TestRejectsNonpublicURLsBeforeTransport(t *testing.T) {
+	fetcher := New(testTransport(func(*http.Request) (*http.Response, error) {
 		t.Fatal("blocked destination reached transport")
 		return nil, nil
 	}))
@@ -151,90 +151,40 @@ func TestLinkPreviewRejectsNonpublicURLsBeforeTransport(t *testing.T) {
 		"http://[2001:db8::1]/a", "http://[2002:7f00:1::]/a", "https://public.example:0/a",
 		"https://public.example:65536/a", "https://public.example:bad/a",
 		"https://public.example:8443/a", "http://public.example:22/a", "https://public.example:80/a", "http://public.example:443/a",
-		"https://public.example/" + strings.Repeat("x", previewURLLimit),
+		"https://public.example/" + strings.Repeat("x", 8192),
 	} {
-		if _, err := fetcher.link(context.Background(), value); !errors.Is(err, errPreviewDestination) {
+		if _, err := fetcher.Page(context.Background(), value); !errors.Is(err, webfetch.ErrDestination) {
 			t.Errorf("expected destination rejection for synthetic URL %q, got %v", value, err)
 		}
 	}
 }
 
-func TestLinkPreviewRedirectsCannotReachPrivateOrCredentialledDestinations(t *testing.T) {
+func TestRedirectsCannotReachPrivateOrCredentialledDestinations(t *testing.T) {
 	for _, destination := range []string{"http://127.0.0.1/", "http://[::1]/", "https://user:pass@public.example/", "file:///private"} {
 		calls := 0
-		fetcher := newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
+		fetcher := New(testTransport(func(req *http.Request) (*http.Response, error) {
 			calls++
-			response := previewTestResponse(req, http.StatusFound, "text/html", "")
+			response := testResponse(req, http.StatusFound, "text/html", "")
 			response.Header.Set("Location", destination)
 			return response, nil
 		}))
-		if _, err := fetcher.link(context.Background(), "https://public.example/"); err == nil || calls != 1 {
+		if _, err := fetcher.Page(context.Background(), "https://public.example/"); err == nil || calls != 1 {
 			t.Fatalf("redirect was followed: calls=%d, err=%v", calls, err)
 		}
 	}
 	calls := 0
-	fetcher := newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
+	fetcher := New(testTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
-		response := previewTestResponse(req, http.StatusFound, "text/html", "")
+		response := testResponse(req, http.StatusFound, "text/html", "")
 		response.Header.Set("Location", "/again")
 		return response, nil
 	}))
-	if _, err := fetcher.link(context.Background(), "https://public.example/"); err == nil || calls != 6 {
+	if _, err := fetcher.Page(context.Background(), "https://public.example/"); err == nil || calls != 6 {
 		t.Fatalf("redirect cap should allow five hops: calls=%d err=%v", calls, err)
 	}
 }
 
-func TestLinkPreviewDialPinsCheckedDNSResult(t *testing.T) {
-	lookupCalls, dialCalls := 0, 0
-	lookup := func(ctx context.Context, network, host string) ([]netip.Addr, error) {
-		lookupCalls++
-		if host != "public.example" || network != "ip" {
-			t.Fatal("unexpected resolver input")
-		}
-		return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
-	}
-	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
-		dialCalls++
-		if address != "8.8.8.8:443" {
-			t.Fatal("transport must dial checked IP, never resolve hostname again")
-		}
-		return nil, errors.New("offline synthetic connection failure")
-	}
-	_, err := previewPublicDial(lookup, noHostNetworks, dial)(context.Background(), "tcp", "public.example:443")
-	if !errors.Is(err, errPreviewRequest) || lookupCalls != 1 || dialCalls != 1 {
-		t.Fatalf("DNS check/dial mismatch: %v %d %d", err, lookupCalls, dialCalls)
-	}
-	for _, ips := range [][]netip.Addr{
-		{netip.MustParseAddr("127.0.0.1")},
-		{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("10.1.1.1")},
-		{netip.MustParseAddr("::ffff:192.168.1.1")},
-	} {
-		lookup := func(context.Context, string, string) ([]netip.Addr, error) { return ips, nil }
-		blockedDial := func(context.Context, string, string) (net.Conn, error) {
-			t.Fatal("nonpublic DNS result reached dial")
-			return nil, nil
-		}
-		if _, err := previewPublicDial(lookup, noHostNetworks, blockedDial)(context.Background(), "tcp", "public.example:443"); !errors.Is(err, errPreviewDestination) {
-			t.Fatal(err)
-		}
-	}
-	if !publicPreviewIP(netip.MustParseAddr("2606:4700:4700::1111")) || !publicPreviewIP(netip.MustParseAddr("8.8.8.8")) {
-		t.Fatal("public IPv4 and IPv6 must be accepted")
-	}
-	transport := newPreviewTransport()
-	defer transport.CloseIdleConnections()
-	if transport.Proxy != nil || newPreviewFetcher(transport).client.Jar != nil {
-		t.Fatal("preview transport must not use ambient proxy credentials or cookies")
-	}
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-	beforeLookups, beforeDials := lookupCalls, dialCalls
-	if _, err := previewPublicDial(lookup, noHostNetworks, dial)(canceled, "tcp", "public.example:443"); !errors.Is(err, errPreviewRequest) || lookupCalls != beforeLookups || dialCalls != beforeDials {
-		t.Fatal("canceled work must not start DNS or dial")
-	}
-}
-
-func TestLinkPreviewBoundsPageResponseAndSanitizesErrors(t *testing.T) {
+func TestBoundsPageResponseAndSanitizesErrors(t *testing.T) {
 	for _, test := range []struct {
 		name, body, mime string
 		status           int
@@ -244,32 +194,32 @@ func TestLinkPreviewBoundsPageResponseAndSanitizesErrors(t *testing.T) {
 		{"status failure", "", "text/html", 403, -1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			fetcher := newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
-				response := previewTestResponse(req, test.status, test.mime, test.body)
+			fetcher := New(testTransport(func(req *http.Request) (*http.Response, error) {
+				response := testResponse(req, test.status, test.mime, test.body)
 				response.ContentLength = test.length
 				return response, nil
 			}))
-			if _, err := fetcher.link(context.Background(), "https://public.example/"); !errors.Is(err, errPreviewResponse) {
+			if _, err := fetcher.Page(context.Background(), "https://public.example/"); !errors.Is(err, errResponse) {
 				t.Fatal(err)
 			}
 		})
 	}
 	// A page longer than the limit is read up to it, never past it, whether or not it declared its length: a large page
 	// with nothing in its first MiB is missing a preview, not refused.
-	for _, length := range []int64{-1, previewHTMLLimit + 1} {
-		fetcher := newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
-			response := previewTestResponse(req, 200, "text/html", strings.Repeat("x", previewHTMLLimit+1))
+	for _, length := range []int64{-1, htmlLimit + 1} {
+		fetcher := New(testTransport(func(req *http.Request) (*http.Response, error) {
+			response := testResponse(req, 200, "text/html", strings.Repeat("x", htmlLimit+1))
 			response.ContentLength = length
 			return response, nil
 		}))
-		if _, err := fetcher.link(context.Background(), "https://public.example/"); !errors.Is(err, errPreviewMissing) {
+		if _, err := fetcher.Page(context.Background(), "https://public.example/"); !errors.Is(err, errMissing) {
 			t.Fatalf("length %d: %v", length, err)
 		}
 	}
-	fetcher := newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
+	fetcher := New(testTransport(func(req *http.Request) (*http.Response, error) {
 		return nil, errors.New("synthetic-secret: " + req.URL.String())
 	}))
-	_, err := fetcher.link(context.Background(), "https://public.example/private?synthetic_secret=1")
+	_, err := fetcher.Page(context.Background(), "https://public.example/private?synthetic_secret=1")
 	if err == nil || strings.Contains(err.Error(), "synthetic") || strings.Contains(err.Error(), "public.example") {
 		t.Fatalf("fetch errors must omit all URLs and transport details: %v", err)
 	}
@@ -277,39 +227,39 @@ func TestLinkPreviewBoundsPageResponseAndSanitizesErrors(t *testing.T) {
 
 // The measured shape of a YouTube watch page: about 1.4 MB, its og:image near 770 KB. The first MiB is read;
 // a tag past it is not.
-func TestLinkPreviewReadsTheStartOfALongPage(t *testing.T) {
+func TestReadsTheStartOfALongPage(t *testing.T) {
 	page := func(at int) string {
 		head := `<html><head><meta property="og:title" content="Long">`
 		tag := `<meta property="og:image" content="/cover.jpg">`
 		return head + strings.Repeat(" ", at-len(head)) + tag + strings.Repeat("x", 1_400_000-at)
 	}
-	read := func(body string) (*linkPreviewResult, error) {
-		fetcher := newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
-			return previewTestResponse(req, 200, "text/html", body), nil
+	read := func(body string) (*Preview, error) {
+		fetcher := New(testTransport(func(req *http.Request) (*http.Response, error) {
+			return testResponse(req, 200, "text/html", body), nil
 		}))
-		return fetcher.link(context.Background(), "https://public.example/watch")
+		return fetcher.Page(context.Background(), "https://public.example/watch")
 	}
 	preview, err := read(page(770_000))
-	if err != nil || preview.imageURL != "https://public.example/cover.jpg" {
+	if err != nil || preview.ImageURL != "https://public.example/cover.jpg" {
 		t.Fatalf("a tag inside the first MiB was not read: %#v %v", preview, err)
 	}
-	if _, err := read(page(previewHTMLLimit + 10)); !errors.Is(err, errPreviewMissing) {
+	if _, err := read(page(htmlLimit + 10)); !errors.Is(err, errMissing) {
 		t.Fatalf("a tag past the limit was read: %v", err)
 	}
 }
 
-func TestLinkPreviewPictureValidatesBytesAndCapsDimensions(t *testing.T) {
+func TestPictureValidatesBytesAndCapsDimensions(t *testing.T) {
 	img := image.NewRGBA(image.Rect(0, 0, 2, 3))
 	img.Set(0, 0, color.RGBA{R: 255, A: 255})
 	var encoded bytes.Buffer
 	if err := png.Encode(&encoded, img); err != nil {
 		t.Fatal(err)
 	}
-	fetcher := newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
+	fetcher := New(testTransport(func(req *http.Request) (*http.Response, error) {
 		// MIME comes from the image bytes, not a possibly incorrect server header.
-		return previewTestResponse(req, 200, "application/octet-stream", encoded.String()), nil
+		return testResponse(req, 200, "application/octet-stream", encoded.String()), nil
 	}))
-	data, mime, err := fetcher.picture(context.Background(), "https://images.example/cover")
+	data, mime, err := fetcher.Picture(context.Background(), "https://images.example/cover")
 	if err != nil || mime != "image/png" || !bytes.Equal(data, encoded.Bytes()) {
 		t.Fatalf("valid picture failed: mime=%s err=%v", mime, err)
 	}
@@ -317,29 +267,29 @@ func TestLinkPreviewPictureValidatesBytesAndCapsDimensions(t *testing.T) {
 		`<svg xmlns="http://www.w3.org/2000/svg"></svg>`,
 		`<html>synthetic sign-in response</html>`,
 		"\x89PNG\r\n\x1a\n", // Truncated signature is not a valid picture header.
-		strings.Repeat("x", previewImageLimit+1),
+		strings.Repeat("x", PictureLimit+1),
 		// GIF header advertises 65535 x 65535 pixels, before any decoding allocation.
 		"GIF89a\xff\xff\xff\xff\x00\x00\x00",
 	} {
-		fetcher := newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
-			return previewTestResponse(req, 200, "image/png", body), nil
+		fetcher := New(testTransport(func(req *http.Request) (*http.Response, error) {
+			return testResponse(req, 200, "image/png", body), nil
 		}))
-		if _, _, err := fetcher.picture(context.Background(), "https://images.example/cover"); !errors.Is(err, errPreviewResponse) {
+		if _, _, err := fetcher.Picture(context.Background(), "https://images.example/cover"); !errors.Is(err, errResponse) {
 			t.Fatalf("invalid image body was accepted: %v", err)
 		}
 	}
 }
 
 // The card shows what a page says about itself: Open Graph first, then Twitter's tag, then the plain meta description.
-func TestLinkPreviewReadsTheDescription(t *testing.T) {
+func TestReadsTheDescription(t *testing.T) {
 	base, _ := url.Parse("https://example.com/")
 	for body, want := range map[string]string{
 		`<meta property="og:description" content="From Open Graph"><meta name="description" content="Plain"><meta property="og:image" content="https://example.com/a.jpg">`: "From Open Graph",
-		`<meta name="twitter:description" content="From Twitter"><meta name="description" content="Plain"><meta property="og:image" content="https://example.com/a.jpg">`:     "From Twitter",
-		`<meta name="description" content="  Plain   words  "><meta property="og:image" content="https://example.com/a.jpg">`:                                            "Plain words",
+		`<meta name="twitter:description" content="From Twitter"><meta name="description" content="Plain"><meta property="og:image" content="https://example.com/a.jpg">`:   "From Twitter",
+		`<meta name="description" content="  Plain   words  "><meta property="og:image" content="https://example.com/a.jpg">`:                                               "Plain words",
 	} {
-		result, err := parseLinkPreview([]byte("<html><head>"+body+"</head></html>"), base)
-		if err != nil || result.description != want {
+		result, err := parse([]byte("<html><head>"+body+"</head></html>"), base)
+		if err != nil || result.Description != want {
 			t.Fatalf("description came out as %+v (%v), wanted %q", result, err, want)
 		}
 	}

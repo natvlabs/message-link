@@ -12,9 +12,14 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
+	"messagelink.local/webfetch/linkpreview"
 )
 
 const linkPreviewPrefix = "link-preview:"
+
+// Asks websites without the account's session. Tests replace it.
+var previews = linkpreview.New(nil)
 
 var previewLinks = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `]+`)
 
@@ -66,7 +71,7 @@ func (target linkPreviewTarget) key() string {
 }
 
 type linkPreviewCached struct {
-	result  *linkPreviewResult
+	result  *linkpreview.Preview
 	expires time.Time
 }
 
@@ -75,7 +80,7 @@ type linkPreviewJobs struct {
 	wg           sync.WaitGroup
 	ctx          context.Context
 	a            *adapter
-	fetch        func(context.Context, string) (*linkPreviewResult, error)
+	fetch        func(context.Context, string) (*linkpreview.Preview, error)
 	queue        chan linkPreviewTarget
 	pending      map[string]bool
 	attempted    map[string]time.Time
@@ -84,7 +89,7 @@ type linkPreviewJobs struct {
 	group        singleflight.Group
 }
 
-func newLinkPreviewJobs(a *adapter, ctx context.Context, fetch func(context.Context, string) (*linkPreviewResult, error)) *linkPreviewJobs {
+func newLinkPreviewJobs(a *adapter, ctx context.Context, fetch func(context.Context, string) (*linkpreview.Preview, error)) *linkPreviewJobs {
 	jobs := &linkPreviewJobs{a: a, ctx: ctx, fetch: fetch, queue: make(chan linkPreviewTarget, 200),
 		pending: map[string]bool{}, attempted: map[string]time.Time{}, cache: map[string]linkPreviewCached{}, imageRetries: map[string]time.Time{}}
 	for range 2 {
@@ -105,7 +110,7 @@ func (a *adapter) loadLinkPreviews(key int64, ids []string) {
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		a.previewJobs = newLinkPreviewJobs(a, ctx, fetchLinkPreview)
+		a.previewJobs = newLinkPreviewJobs(a, ctx, previews.Page)
 	}
 	jobs := a.previewJobs
 	a.mu.Unlock()
@@ -164,7 +169,7 @@ func (jobs *linkPreviewJobs) offer(target linkPreviewTarget) {
 	}
 }
 
-func (jobs *linkPreviewJobs) result(link string) *linkPreviewResult {
+func (jobs *linkPreviewJobs) result(link string) *linkpreview.Preview {
 	value, _, _ := jobs.group.Do(link, func() (any, error) {
 		jobs.mu.Lock()
 		cached, ok := jobs.cache[link]
@@ -176,7 +181,7 @@ func (jobs *linkPreviewJobs) result(link string) *linkPreviewResult {
 		defer cancel()
 		result, err := jobs.fetch(ctx, link)
 		ttl := 24 * time.Hour
-		if err != nil || result == nil || result.imageURL == "" {
+		if err != nil || result == nil || result.ImageURL == "" {
 			result = nil
 			ttl = 10 * time.Minute
 		}
@@ -195,7 +200,7 @@ func (jobs *linkPreviewJobs) result(link string) *linkPreviewResult {
 		jobs.mu.Unlock()
 		return result, nil
 	})
-	result, _ := value.(*linkPreviewResult)
+	result, _ := value.(*linkpreview.Preview)
 	return result
 }
 
@@ -253,11 +258,11 @@ func (jobs *linkPreviewJobs) work() {
 
 // Recheck the exact message after HTTP finishes. A deleted/edited message or a native preview arriving in the
 // meantime must not receive an obsolete or duplicate generated card.
-func (s *store) attachLinkPreview(key int64, id, originalText string, result *linkPreviewResult) *attachment {
+func (s *store) attachLinkPreview(key int64, id, originalText string, result *linkpreview.Preview) *attachment {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current := s.messages[key][id]
-	if current == nil || current.unsent || current.text != originalText || result == nil || result.imageURL == "" {
+	if current == nil || current.unsent || current.text != originalText || result == nil || result.ImageURL == "" {
 		return nil
 	}
 	link := firstPreviewURL(originalText)
@@ -270,12 +275,12 @@ func (s *store) attachLinkPreview(key int64, id, originalText string, result *li
 		}
 	}
 	sum := sha256.Sum256([]byte(strconv.FormatInt(key, 10) + "\x00" + id + "\x00" + link))
-	name := result.title
+	name := result.Title
 	if name == "" {
 		name = "Shared link"
 	}
 	item := &attachment{id: linkPreviewPrefix + hex.EncodeToString(sum[:]), name: name, mime: "image/jpeg",
-		source: result.imageURL, link: link, width: result.width, height: result.height, description: result.description,
+		source: result.ImageURL, link: link, width: result.Width, height: result.Height, description: result.Description,
 		// A preview of something that plays gets the badge, wherever the preview came from.
 		play: playableLink(link)}
 	s.attach(id, item)

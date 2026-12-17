@@ -13,15 +13,16 @@ $helper = Join-Path $root "helpers\$Provider\helper"
 $exe = @{ GoogleMessages = 'gmessages-helper.exe'; Messenger = 'messenger-helper.exe'; GoogleVoice = 'gvoice-helper.exe'; Instagram = 'instagram-helper.exe' }[$Provider]
 $stamp = Join-Path $helper "bin\$exe.source-sha256"
 
-# The helper's own Go source and module files, plus the locally patched mautrix-meta or libgm its go.mod replaces the
-# module with.
+# The helper's own Go source and module files, plus each folder of this repository its go.mod replaces a module with:
+# helpers\webfetch, and the locally patched mautrix-meta or libgm.
 # Also the kinds of file //go:embed compiles in: the patched module's bloks package embeds minify.json and a captcha
 # .png and .ogg into both Meta helpers, and its database and config packages embed .sql and .yaml. A change to one of
 # those left the stamp as it was, and a helper carrying the old copy shipped. Instagram's web sign-in embeds a captcha .js
 # too; RepositoryHygieneChecks fails when an embed's kind is missing here.
 $folders = @($helper)
-if ($Provider -in 'Messenger', 'Instagram') { $folders += Join-Path $root 'third_party\mautrix-meta' }
-if ($Provider -eq 'GoogleMessages') { $folders += Join-Path $root 'third_party\mautrix-gmessages' }
+foreach ($line in [IO.File]::ReadAllLines((Join-Path $helper 'go.mod'))) {
+    if ($line -match '^replace\s+\S+\s+=>\s+(\.\.?/\S+)') { $folders += [IO.Path]::GetFullPath((Join-Path $helper $Matches[1])) }
+}
 $compiled = '.go', '.json', '.sql', '.yaml', '.png', '.ogg', '.js'
 # Build.ps1 runs under Windows PowerShell and the publish may not, so nothing here depends on the engine: .NET
 # Framework hashing and hex, an ordinal sort rather than a culture-dependent one, and a plain .NET listing, because
