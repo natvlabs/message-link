@@ -180,7 +180,7 @@ static void check(int holds, const char *what, int status)
     fflush(stdout);
 }
 
-/* The calls the filter lets through with some arguments; every other number has to end the process. */
+/* The calls the filter lets through with some arguments; every other number has to be refused. */
 static int allowed(long call)
 {
     switch (call) {
@@ -191,6 +191,17 @@ static int allowed(long call)
     return 0;
 }
 
+/* Whether the kernel refused a call the filter doesn't name. The filter's own answer is SIGSYS. Newer kernels let two past
+ * every filter (confine.c) and refuse them themselves: the one with SIGILL, the other with an error, which was ENXIO until
+ * the kernel changed it to EPROTO. Their x32 forms are other numbers, which the filter does see. */
+static int refused(long number, int status)
+{
+    enum { Uretprobe = 335, Uprobe = 336 };
+    if (killed_by(status, SIGSYS)) return 1;
+    if (number == Uretprobe) return killed_by(status, SIGILL);
+    return number == Uprobe && WIFEXITED(status) && (WEXITSTATUS(status) == ENXIO || WEXITSTATUS(status) == EPROTO);
+}
+
 static void every_other_call(void)
 {
     enum { Newest = 1024, X32 = 0x40000000 };
@@ -198,18 +209,22 @@ static void every_other_call(void)
     for (int door = 0; door < 2; door++)
         for (long call = 0; call < Newest; call++) {
             if (!door && allowed(call)) continue;
+            long number = call | (door ? X32 : 0);
             pid_t child = fork();
             if (child == 0) {
                 if (confine() != 0) _exit(99);
-                syscall(call | (door ? X32 : 0), 0, 0, 0, 0, 0, 0);
-                _exit(0);
+                _exit(syscall(number, 0, 0, 0, 0, 0, 0) == -1 ? errno : 0);
             }
-            int status = ended(child);
+            int status = ended(child), held = refused(number, status);
             tried++;
-            if (!killed_by(status, SIGSYS)) { survived++; printf("FAIL call %ld%s came back\n", call, door ? " (x32)" : ""); }
+            if (!held) survived++;
+            if (!killed_by(status, SIGSYS))
+                printf("%s call %ld%s got past the filter%s (%s %d)\n", held ? "ok  " : "FAIL", call, door ? " (x32)" : "",
+                    held ? ", and the kernel refused it" : "", WIFSIGNALED(status) ? "signal" : "exit",
+                    WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
         }
     failures += survived;
-    printf("%s every other system call ends it: %d numbers tried, %d came back\n", survived ? "FAIL" : "ok  ", tried, survived);
+    printf("%s every other system call is refused: %d numbers tried, %d were not\n", survived ? "FAIL" : "ok  ", tried, survived);
 }
 
 static int take_memory(void)

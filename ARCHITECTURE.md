@@ -226,7 +226,8 @@ On Linux a video is decoded by `messages-video-still` (`docker/messages-server/v
 FFmpeg linked in, one process a video. It holds no file, no environment and no network: a seccomp filter it sets on
 itself ends it at any system call but the few that read its input, write its output and manage its memory, and limits
 bound its memory and time. That works in a container with Docker's defaults, where the server has no capability and no
-second user to run the decoder as.
+second user to run the decoder as. Newer kernels let two calls past every filter and refuse them themselves
+(`confine.c`).
 
 **Invariant:** no video reaches a decoder that hasn't confined itself. The program reads nothing before it has, and the
 server (`ConfinedVideoFrameExtractor`) sends nothing before it says so; where it can't, the server makes no stills.
