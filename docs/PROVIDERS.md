@@ -448,6 +448,9 @@ The helper pins libgv from `mautrix-gvoice` and runs one helper process per Voic
   3 s later, and the phone received it.
 - libgv retries a send on its own; the helper turns that off. libgv's realtime channel never ends without an error, so
   the helper counts failures only when they come in a row.
+- Google creating a realtime channel without naming its session is a failed try since upstream `3e4c119`, and the helper
+  waits its minute. Before, libgv crashed on it and took the helper down. A poll whose text is cut inside a character
+  between two reads is still misread; it is dropped whole and asked for again from the last event, so nothing is lost.
 - Phone approval at sign-in hands off through `accounts.youtube.com/accounts/SetSID`.
 - Google's two-hour limit on WebView2 sign-ins applies here too (see Google Messages). Voice refused a session two
   hours after its last recovery.
