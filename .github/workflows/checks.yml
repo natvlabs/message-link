@@ -4,8 +4,6 @@ name: Checks
 # It can also change the SDK image in the Dockerfile without updating global.json.
 # Three jobs check those dependencies. Windows runs the full contract suite.
 on:
-  push:
-    branches: [main]
   pull_request:
   merge_group:
     types: [checks_requested]
@@ -14,24 +12,66 @@ permissions:
   contents: read
 
 jobs:
-  # Publishing restores in locked mode, so a lock file that no longer matches its project's graph stops a release.
-  # Windows, because the app's projects target it.
-  locked-restore:
-    runs-on: windows-2025
-    timeout-minutes: 20
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: node --test .github/scripts/checks.test.js
+      - id: plan
+        run: node .github/scripts/checks.js
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          GH_TOKEN: ${{ github.event_name == 'merge_group' && github.token || '' }}
+      # The jobs API exposes this step name and its result without downloading logs or PR artifacts.
+      - name: Full PR ${{ github.event.number }} base ${{ github.event.pull_request.base.sha }} tree ${{ steps.plan.outputs.tree }}
+        if: github.event_name == 'pull_request' && steps.plan.outputs.mode == 'full'
+        run: echo "Running all four checks for this proposed merge."
+
+  # Publishing restores in locked mode, so a lock file that no longer matches its project's graph stops a release.
+  # Windows, because the app's projects target it.
+  locked-restore:
+    needs: plan
+    if: always()
+    runs-on: ${{ needs.plan.outputs.mode == 'full' && 'windows-2025' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    steps:
+      # GitHub accepts skipped jobs. Fail each required check if planning failed or returned no decision.
+      - &decision
+        name: Check the plan
+        shell: bash
+        env:
+          RESULT: ${{ needs.plan.result }}
+          MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          echo "Checks: $MODE"
+          [[ "$RESULT" == success && "$MODE" =~ ^(full|docs|reuse)$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.plan.outputs.mode == 'full'
+        with:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: needs.plan.outputs.mode == 'full'
         with:
           global-json-file: global.json
       - name: Restore every project in locked mode
+        if: needs.plan.outputs.mode == 'full'
         run: dotnet restore MessageLink.slnx --locked-mode -p:Platform=x64
 
   # On a PR, checkout uses GitHub's proposed merge. Never reuse a local push marker.
   windows-contract:
-    runs-on: windows-2025
+    needs: plan
+    if: always()
+    runs-on: ${{ needs.plan.outputs.mode == 'full' && 'windows-2025' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     env:
       MESSAGELINK_REQUIRE_PYTHON: '1'
@@ -40,17 +80,22 @@ jobs:
       GIT_CONFIG_KEY_0: core.autocrlf
       GIT_CONFIG_VALUE_0: 'false'
     steps:
+      - *decision
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.plan.outputs.mode == 'full'
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: needs.plan.outputs.mode == 'full'
         with:
           global-json-file: global.json
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.plan.outputs.mode == 'full'
         with:
           go-version-file: helpers/GoogleMessages/helper/go.mod
           cache: false
       - name: Build the helpers and solution
+        if: needs.plan.outputs.mode == 'full'
         shell: pwsh
         run: |
           $python = (Get-Command python.exe -CommandType Application | Select-Object -First 1).Source
@@ -68,6 +113,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
       # Verify Git's shell tools before the timed loopback installer checks.
       - name: Check the Hermes installer toolchain
+        if: needs.plan.outputs.mode == 'full'
         shell: pwsh
         run: |
           $git = Join-Path $env:ProgramFiles 'Git'
@@ -86,6 +132,7 @@ jobs:
           }
           Write-Host "Installer toolchain check took $($timer.ElapsedMilliseconds) ms"
       - name: Verify the complete Windows contract suite
+        if: needs.plan.outputs.mode == 'full'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -109,17 +156,23 @@ jobs:
   # Each Go module builds read-only for the system it ships on, so a go.mod or go.sum that needs another change fails
   # here instead of in a helper's build. The PC's tailnet helper builds over android/tailnet through a replace.
   go-modules:
+    needs: plan
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - *decision
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.plan.outputs.mode == 'full'
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: needs.plan.outputs.mode == 'full'
         with:
           go-version-file: helpers/GoogleMessages/helper/go.mod
           cache: false
       - name: Build every module read-only
+        if: needs.plan.outputs.mode == 'full'
         env:
           GOTOOLCHAIN: local
           GOFLAGS: -mod=readonly
@@ -150,13 +203,18 @@ jobs:
 
   # The server image's SDK and global.json move together: the image builds with the SDK global.json names.
   sdk-pin:
+    needs: plan
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - *decision
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.plan.outputs.mode == 'full'
         with:
           persist-credentials: false
       - name: SDK image matches global.json
+        if: needs.plan.outputs.mode == 'full'
         run: |
           python3 - <<'PY'
           import json, re, sys

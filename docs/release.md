@@ -267,8 +267,8 @@ VE, and the website guide offers it first.
    If the branch changes after packaging, including an update from `main`, repeat steps 1 to 4 with the chosen
    version and applicable probes. Before requesting approval, verify that the packages match the proposed merge
    against current `main` and that all four jobs in `checks.yml` passed. Queue the approved release alone. The
-   queue runs all four checks again. Keep other pull requests out until the release merges and any server image
-   build it triggers has started. Never push directly to `main`.
+   queue [verifies the tested tree](testing.md#what-ran-on-github). Keep other pull requests out until the release
+   merges and any server image build it triggers has started. Never push directly to `main`.
 7. After separate release approval, tag the merged commit on `main` with `git tag v<version> <merged-commit>`
    and push the tag with `git push origin v<version>`. Settings > About's "View source" opens this tag.
 8. Fetch `main` and release the Linux server with `tools\Publish-ServerRelease.ps1 -Commit <merged-commit>`

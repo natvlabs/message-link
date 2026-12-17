@@ -21,9 +21,9 @@ figures were measured on 0.1.514.
   inside, then decodes real, damaged and hostile samples. Run by the server image's build, which fails with it.
 - **Hooks** (`.githooks`): pre-commit and commit-msg refuse dashes, private words and malformed messages; pre-push
   refuses a push to `main` without a harness pass for its tree.
-- **Continuous integration** (`.github/workflows`): locked restore, read-only Go module builds and the SDK
-  pin on main, pull requests and merge groups. The Windows job builds all five helpers and runs the full contract
-  suite with Python.
+- **Continuous integration** (`.github/workflows`): pull requests and merge groups report four required checks.
+  A full run checks locked restore, read-only Go module builds and the SDK pin. The Windows job builds all five
+  helpers and runs the full contract suite with Python.
   The server image workflow runs the install and Hermes self-tests.
 
 ## Contract harness
@@ -142,13 +142,28 @@ Turn the hooks on once per clone with `git config core.hooksPath .githooks`.
 
 **What it leaves out.** Merges on GitHub run no local hook, and `--no-verify` skips them. A local pass marker
 can also come from selected suites.
-Check the Windows job on the current proposed merge before approving a PR. It prints the commit and tree it tested.
-If the base or head changes, verify the new merge result. GitHub only enforces this check when branch rules require it.
+
+### What ran on GitHub
+
+Check `plan` in the Checks workflow for the proposed commit, tree and mode. All four required jobs check the
+decision. A failed or missing plan blocks the merge. A green job alone does not tell you which work ran.
+
+- **full** builds and tests the proposed merge. Check the Windows job for the tested tree and full harness result.
+- **docs** checks the diff for whitespace errors and conflict markers on both the PR and the queue. Only ordinary
+  guides qualify. The protocol, security policy, notices, shipped help and mixed changes still get full checks.
+- **reuse** links to the PR run that covered the queue's tree. Only a complete successful attempt less than a day
+  old from this repository qualifies. The PR, base, head, checked-out tree, workflow and required steps must match.
+  Missing evidence, a different tree or a partial retry means a fresh full run.
+
+Recheck the decision if the base or head changes. The queue checks the merge before it lands, so Checks has no
+push trigger on main. Image builds and Scorecard have their own triggers.
+Run `node --test .github/scripts/checks.test.js` to check the decisions locally.
 
 ## Policy
 
-- **Which change runs what.** A docs-only change runs nothing. A change only under `android/` runs `android\Build.ps1`
-  and `android\Test-Protocol.ps1`. A helper change runs that helper's `Build.ps1`. Everything else runs the `--only`
+- **Which change runs what.** Ordinary prose can skip local app tests. A change only under `android/` runs
+  `android\Build.ps1` and `android\Test-Protocol.ps1`. A helper change runs that helper's `Build.ps1`.
+  Everything else runs the `--only`
   suites it touches while working. A window change also runs the probes for its area, once per batch; server,
   protocol, storage and helper changes run no probes.
 - **When the full harness runs.** Before merging code changes into `main` and before a Windows release. A change to the
