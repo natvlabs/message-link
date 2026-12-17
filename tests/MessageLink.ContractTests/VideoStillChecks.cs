@@ -21,6 +21,7 @@ internal static class VideoStillChecks
     public static async Task RunAsync()
     {
         Who();
+        StillOnly();
         await MadeOnceAsync();
         await ProviderStillAsync();
         await TransientAsync();
@@ -44,6 +45,39 @@ internal static class VideoStillChecks
         Check(!ProviderMedia.DerivesVideoStill(With("google-media:x", type: "img", mime: "image/jpeg")) &&
             !ProviderMedia.DerivesVideoStill(With("google-media:x", gif: true)) && !ProviderMedia.DerivesVideoStill(With("other:x")), "photos, clips that loop and strangers");
         Console.WriteLine("PASS Only a Google Messages or Google Voice video with no still of its own is given one made from the clip");
+    }
+
+    // A Messenger or Instagram video that came with no clip: the server passes on the helper's word that its only file is
+    // its still. Nothing Windows goes by changes, so it draws the plain play button as before and fetches nothing ahead.
+    private static void StillOnly()
+    {
+        var web = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var messengerMessage = MessageLink.App.Services.Messenger.MessengerModels.Map(System.Text.Json.JsonSerializer.Deserialize<MessageLink.App.Services.Messenger.MessengerMessage>("""
+            {"id":"m","chatId":"4","sender":"5","text":"","at":"2026-12-01T12:00:00Z","outgoing":false,"deleted":false,"media":[
+             {"id":"v","mime":"video/mp4","video":true,"stillOnly":true},{"id":"w","mime":"video/mp4","video":true,"preview":"w:preview"}]}
+            """, web)!);
+        var messenger = messengerMessage.Attachments;
+        var instagram = new MessageLink.App.Services.Instagram.InstagramIdentity("1").Map(System.Text.Json.JsonSerializer.Deserialize<MessageLink.App.Services.Instagram.InstagramMessage>("""
+            {"id":"i","chatId":"c","sender":"456","at":1000,"kind":"video","media":[
+             {"id":"v","video":true,"play":true,"stillOnly":true},{"id":"w","video":true,"play":true,"preview":"preview:w"}]}
+            """, web)!).Attachments;
+        foreach (var (service, videos) in new[] { ("messenger", messenger), ("instagram", instagram) })
+        {
+            Check(videos.Select(v => v.StillOnly).SequenceEqual([true, false]), service + " passes it on");
+            var video = videos[0];
+            Check(video is { Type: "video", SourceUrl: null } && video.Id == service + "-media:v", service + " names the file once");
+            Check(!ProviderMedia.IsVideoStill(video.SourceUrl) && !ProviderMedia.DerivesVideoStill(video) &&
+                !IncomingPhotos.Eligible(video, a => ProviderMedia.IsVideoStill(a.SourceUrl)), service + " is a plain play button, not prepared ahead");
+        }
+        // Written only when true: the server compares a message's bytes, so a value on every attachment would send each
+        // photo and file again after an update.
+        string Wire(ChatMessage message) => System.Text.Json.JsonSerializer.Serialize(message, MessageLink.Protocol.ProtocolJson.Options);
+        var whole = messengerMessage with { Attachments = [messenger[1]] };
+        Check(Wire(messengerMessage).Contains("\"stillOnly\":true") && !Wire(whole).Contains("stillOnly"), "written for that video alone");
+        // Drawn and opened, it is one file on the server's disk: asked of the service once.
+        Check(MessageLink.App.Services.Messenger.MessengerBackend.ImageCacheKey(messenger[0], true) == MessageLink.App.Services.Messenger.MessengerBackend.ImageCacheKey(messenger[0], false) &&
+            MessageLink.App.Services.Instagram.InstagramBackend.ImageCacheKey(instagram[0], true) == MessageLink.App.Services.Instagram.InstagramBackend.ImageCacheKey(instagram[0], false), "one copy");
+        Console.WriteLine("PASS A Messenger or Instagram video whose only file is its still says so, and Windows treats it as before");
     }
 
     private static async Task MadeOnceAsync()

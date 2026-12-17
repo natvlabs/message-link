@@ -118,6 +118,8 @@ type uiMedia struct {
 	// The smaller copy, drawn in the conversation. Opening the picture asks for the full one instead.
 	Preview string `json:"preview,omitempty"`
 	Video   bool   `json:"video,omitempty"`
+	// A video Instagram gave no clip address for: ID is its still, and there is nothing to play.
+	StillOnly bool `json:"stillOnly,omitempty"`
 	// Stands for something that plays, without being a clip this build can play: a shared reel or post.
 	Play   bool `json:"play,omitempty"`
 	Width  int  `json:"width,omitempty"`
@@ -196,8 +198,9 @@ func mapMedia(content slidetypes.MessageContent, messageID string, media *mediaS
 		if preview == "" {
 			preview = attachment.PreviewCDNFallbackURL
 		}
-		// A video has no still of its own to open, so its preview stands for the whole of it.
-		if video && full == "" {
+		// A video with no clip address: its preview stands for the whole of it, and the app is told that is all there is.
+		stillOnly := video && full == ""
+		if stillOnly {
 			full = preview
 		}
 		id := media.remember(attachment.AttachmentFBID, full)
@@ -205,7 +208,7 @@ func mapMedia(content slidetypes.MessageContent, messageID string, media *mediaS
 			// Nothing addressable: a picture with neither copy is not reported as one that failed to load.
 			continue
 		}
-		item := uiMedia{ID: id, Video: video, Play: video, Width: attachment.PreviewWidth, Height: attachment.PreviewHeight}
+		item := uiMedia{ID: id, Video: video, StillOnly: stillOnly, Play: video, Width: attachment.PreviewWidth, Height: attachment.PreviewHeight}
 		if preview != "" && preview != full {
 			item.Preview = media.remember(previewID(attachment.AttachmentFBID, messageID), preview)
 		}

@@ -21,6 +21,8 @@ type viewMedia struct {
 	Video  bool   `json:"video,omitempty"`
 	// A video's still image, fetched like any other media.
 	Preview string `json:"preview,omitempty"`
+	// A video Facebook gave no clip address for: ID is its still, and there is nothing to play.
+	StillOnly bool `json:"stillOnly,omitempty"`
 	// Where a shared reel, post or link leads. The picture is the thumbnail; opening it is the browser's job.
 	Link string `json:"link,omitempty"`
 	// A shared reel or video: the picture gets a play badge, and following it opens where it leads.

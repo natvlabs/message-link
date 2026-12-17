@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
+import com.natvlabs.messagelink.live.still
 import com.natvlabs.messagelink.model.Picture
 import com.natvlabs.messagelink.ui.theme.Grid
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +31,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 
-/** A message's file on the phone (a recording, a clip), read from the server the first time (InboxStore.mediaFile); null where there is no server. */
+/** A message's file on the phone (a recording, a clip), read from the server the first time (InboxStore.originalOf); null where there is no server. */
 val LocalMediaFiles = staticCompositionLocalOf<(suspend (Picture) -> java.io.File?)?> { null }
 
 /** A recording to play and draw (InboxStore.recordingOf); null where there is no server. */
@@ -61,8 +62,8 @@ fun RemotePicture(picture: Picture, modifier: Modifier = Modifier, inline: Boole
 
 /**
  * What [RemotePicture] draws of [picture] now, read and decoded for the space in [box] (a conversation's photo when null); null until there is something.
- * Asked again when its availability changes, not only its id: a photo the phone was still downloading gets its first preview under the same id. [missed]: it
- * could not be read, and the tile is still empty.
+ * Asked again when its availability or a video's still changes, not only its id: a photo the phone was still downloading gets its first preview under the
+ * same id. [missed]: it could not be read, and the tile is still empty.
  */
 @Composable
 internal fun tileStage(picture: Picture, inline: Boolean, box: State<IntSize>?, missed: () -> Unit): PhotoStage? {
@@ -70,7 +71,7 @@ internal fun tileStage(picture: Picture, inline: Boolean, box: State<IntSize>?, 
     val stages = remember { PhotoStages() }
     val ready = DecodedPictures.best(picture, inline)
     var read by remember(picture.key, inline) { mutableStateOf<DecodedPictures.Decoded?>(null) }
-    LaunchedEffect(picture.key, picture.attachment.availability, inline, box != null) {
+    LaunchedEffect(picture.key, picture.attachment.availability, picture.attachment.still, inline, box != null) {
         val sizes = if (box != null) snapshotFlow { box.value }.filter { it.width > 0 && it.height > 0 } else kotlinx.coroutines.flow.flowOf(null)
         // A new size bucket (a rotated phone) asks again; a pixel or two either way does not.
         sizes.distinctUntilChanged { a, b -> a?.let { stepOf(it) } == b?.let { stepOf(it) } }.collectLatest { want ->

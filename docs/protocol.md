@@ -1833,6 +1833,7 @@ read).
 | `caption` | string | no | Words sent with it. |
 | `durationSeconds` | number | no | How long a recording runs. |
 | `actionTitle` | string | no | What the service's button on a shared card says. |
+| `stillOnly` | boolean | no | A video the service gave no clip for: its `id` reads its still image, and there is nothing to play. |
 
 ### ChatAccount
 

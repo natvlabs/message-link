@@ -1,8 +1,55 @@
 package com.natvlabs.messagelink.live
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import com.natvlabs.messagelink.model.Picture
+import com.natvlabs.messagelink.protocol.MessageAttachment
 import java.io.File
 import java.security.MessageDigest
+
+/** The smaller copy of a photo, or the still of a video, that its service names; null when it names none. */
+internal val MessageAttachment.smaller: String? get() = sourceUrl?.takeIf { it.isNotBlank() && it != id }
+
+/**
+ * What reads a video's still: its smaller copy, or the video's own id where its service gave no clip ([MessageAttachment.stillOnly]). Null when its service
+ * names none: then the server can make one ([stillFromServer]), or it is made here from the whole video.
+ */
+internal val MessageAttachment.still: String? get() = smaller ?: id.takeIf { stillOnly }
+
+/**
+ * Whether the server makes the still of this video, which its service sent without one, when a conversation's copy of it is asked for: the two services
+ * the server makes them for (docs/protocol.md, media.read). Any other video asked for is answered whole.
+ */
+internal val Picture.stillFromServer: Boolean get() =
+    isVideo && !attachment.isGif && attachment.still == null && STILLS_MADE.any { attachment.id?.startsWith(it) == true }
+
+private val STILLS_MADE = listOf("google-media:", "gvoice-media:")
+
+// These services have one size of a photo and answer every read with it, whatever smaller copy they name (Google names one for each of its photos).
+private val ONE_SIZE = listOf("google-media:", "gvoice-media:", "hermes-media:")
+
+/** Ends the name of a photo its service has in one copy (Picture.copyName). */
+internal const val ONLY = "#only"
+
+/**
+ * The name of the copy of this picture a read gives: with [inline] the one a conversation draws, otherwise the whole one (the viewer, a moving GIF, Save
+ * and Share). Where both are the same bytes they have one name, so what one reader brought the next one finds.
+ *
+ * What the service says of a photo can change under one id, and the bytes with it, so each has names of its own: a preview (Google's, until its phone has
+ * handed over the whole photo), a photo with a smaller copy, and one without (Messenger first names some by their small copy alone). None is ever opened or
+ * saved as another.
+ */
+internal fun Picture.copyName(inline: Boolean): String = when {
+    attachment.availability != null -> if (inline) "$key#preview#inline" else "$key#preview"
+    ONE_SIZE.any { attachment.id?.startsWith(it) == true } -> "$key#inline"
+    attachment.smaller == null -> key + ONLY
+    inline -> "$key#inline"
+    else -> key
+}
+
+/** Whether [bytes] are a picture: an error page or a cut-off read kept as one would be drawn as nothing for good. */
+internal fun isPicture(bytes: ByteArray): Boolean =
+    BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }.outWidth > 0
 
 /**
  * The pictures conversations drew, in the app's own cache folder (which Android keeps private to it) under one-way names, so a conversation seen before
@@ -20,8 +67,19 @@ class PictureFiles(context: Context) {
         null
     }
 
-    /** Whether a picture is kept under [key], without reading it or counting it as drawn. */
-    fun has(key: String): Boolean = runCatching { fileOf(key).isFile }.getOrDefault(false)
+    /** The copy of [picture] a read gives ([copyName]); null when it is not kept, as a preview never is. */
+    internal fun read(picture: Picture, inline: Boolean): ByteArray? {
+        if (picture.attachment.availability != null) return null
+        // A conversation also draws what it kept while the service named a smaller copy, or before a photo without one had a name of its own.
+        return read(picture.copyName(inline)) ?: if (inline) read(picture.key + "#inline") else null
+    }
+
+    /** Whether the copy of [picture] a conversation draws is kept, without reading it or counting it as drawn. */
+    internal fun has(picture: Picture): Boolean = runCatching { fileOf(picture.copyName(true)).isFile || fileOf(picture.key + "#inline").isFile }.getOrDefault(false)
+
+    internal fun write(picture: Picture, inline: Boolean, bytes: ByteArray) {
+        if (picture.attachment.availability == null) write(picture.copyName(inline), bytes)
+    }
 
     fun write(key: String, bytes: ByteArray) {
         if (bytes.isEmpty() || bytes.size > MAX_PICTURE) return

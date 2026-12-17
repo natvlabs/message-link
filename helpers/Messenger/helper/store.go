@@ -229,6 +229,10 @@ type attachment struct {
 	actionTitle string
 }
 
+// Whether a video's file is its still: Facebook gave the picture and no clip. Worked out rather than kept, so a message
+// kept before this was asked answers too. An encrypted video has no source here: its file is the clip.
+func (a *attachment) stillOnly() bool { return a.video && a.source != "" && a.playable == "" }
+
 func newStore() *store {
 	return &store{threads: map[int64]*thread{}, contacts: map[int64]string{}, pictures: map[int64]string{},
 		messages: map[int64]map[string]*message{}, media: map[string]*attachment{}, attached: map[string][]*attachment{},
@@ -1581,7 +1585,7 @@ func (s *store) mediaFor(messageID string) []viewMedia {
 	media := make([]viewMedia, 0, len(list))
 	for _, item := range list {
 		media = append(media, viewMedia{ID: item.id, Name: item.name, Mime: item.mime, Size: item.size,
-			Width: item.width, Height: item.height, Video: item.video, Preview: item.preview, Animated: item.animated,
+			Width: item.width, Height: item.height, Video: item.video, StillOnly: item.stillOnly(), Preview: item.preview, Animated: item.animated,
 			Link: item.link, Play: item.play, Description: item.description, ActionTitle: item.actionTitle})
 	}
 	return media
