@@ -45,6 +45,16 @@ public static class PictureSizing
         var ownSize = decodedWidth < fullWidth - 1 && decodedHeight < fullHeight - 1;
         return ownSize || decodedWidth >= boxWidth - 1 && decodedHeight >= boxHeight - 1;
     }
+
+    /// <summary>
+    /// Whether a picture of <paramref name="width"/> x <paramref name="height"/> of its own pixels is drawn softened. What Google shows of a photo the
+    /// phone has not finished fetching is a thumbnail a few dozen pixels across, which stretched over its tile is a grid of hard-edged squares; the sharper
+    /// preview that follows it is drawn as it is. Only while the whole photo is known to be on its way: a small picture someone sent stays sharp. The Android
+    /// app keeps the same rule (<c>ui/common/PhotoStages.kt</c>), held to the same table of cases (<c>Fixtures/photo-preview-cases.json</c>).
+    /// </summary>
+    public static bool Softens(string? availability, uint width, uint height) =>
+        availability is "preview" or "downloading" && Math.Max(width, height) <= TinyPreviewSide;
+    private const uint TinyPreviewSide = 160;
 }
 
 /// <summary>A decode scaled to <see cref="ScaledWidth"/> x <see cref="ScaledHeight"/> stored pixels, then cropped to the <see cref="Side"/>-pixel

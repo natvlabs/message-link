@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using MessageLink.Presentation.Services;
 
 // The sizes the window decodes pictures at. Windows' own decoder can't run here; it scales in stored pixels, turns by
@@ -10,6 +11,21 @@ internal static class PictureSizingChecks
     {
         TurnedAvatarCrop();
         TileReusesOnlyASharpEnoughPreview();
+        OnlyTinyPreviewsAreSoftened();
+    }
+
+    // The table the phone's PhotoStagesTest holds its own rule to.
+    private static void OnlyTinyPreviewsAreSoftened()
+    {
+        using var file = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot(), "tests", "MessageLink.ContractTests", "Fixtures", "photo-preview-cases.json")));
+        var cases = file.RootElement.GetProperty("cases").EnumerateArray().ToArray();
+        Check(cases.Length >= 10, "the table of previews is there");
+        foreach (var item in cases)
+        {
+            var softens = PictureSizing.Softens(item.GetProperty("availability").GetString(), item.GetProperty("width").GetUInt32(), item.GetProperty("height").GetUInt32());
+            Check(softens == item.GetProperty("soft").GetBoolean(), $"\"{item.GetProperty("name").GetString()}\" softened {softens}");
+        }
+        Console.WriteLine($"PASS Only a tiny preview is softened while the whole photo is on its way: {cases.Length} cases (the phone holds the same table)");
     }
 
     // A notification's or Jump List's round picture of an avatar stored on its side: scaled by its stored size, cropped

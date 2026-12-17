@@ -23,7 +23,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Image
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.FiniteAnimationSpec
@@ -120,10 +119,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -136,6 +133,8 @@ import com.natvlabs.messagelink.model.Body
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.Message
 import com.natvlabs.messagelink.ui.common.LocalPictures
+import com.natvlabs.messagelink.ui.common.PhotoStages
+import com.natvlabs.messagelink.ui.common.StagedPhoto
 import com.natvlabs.messagelink.ui.common.Tip
 import com.natvlabs.messagelink.ui.common.clockTime
 import com.natvlabs.messagelink.ui.common.dayName
@@ -349,7 +348,7 @@ fun MediaViewer(
             Box(Modifier.fillMaxSize().graphicsLayer {
                 alpha = (1f - drag.progress) * (1f - backNow() / 2) * opened.value.coerceIn(0f, 1f)
             }) {
-                Backdrop(shown.body as Body.Photo, Modifier.fillMaxSize())
+                Backdrop(shown.id, shown.body as Body.Photo, Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = full }.background(Color.Black))
             }
             Box(Modifier.fillMaxSize().graphicsLayer {
@@ -735,8 +734,9 @@ private fun Zoomable(
     // already) only once the photo on show has its whole picture. One seen before in this viewer is drawn whole at once.
     val conversation = picture?.let { DecodedPictures.best(it) }
     var whole by remember(picture?.key) { mutableStateOf(picture?.let { DecodedPictures.covering(it, inline = false, want = null) }) }
-    var copy by remember(picture?.key) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(picture?.key) {
+    var copy by remember(picture?.key) { mutableStateOf<DecodedPictures.Decoded?>(null) }
+    // Asked again when its availability changes too: a photo opened while the phone was still downloading it gets its first preview under the same id.
+    LaunchedEffect(picture?.key, picture?.attachment?.availability) {
         if (picture == null || load == null) { if (showing) first.reading = false; return@LaunchedEffect }
         try {
             if (whole != null) return@LaunchedEffect
@@ -748,12 +748,14 @@ private fun Zoomable(
             if (showing) first.reading = false
         }
     }
-    LaunchedEffect(picture?.key) {
+    LaunchedEffect(picture?.key, picture?.attachment?.availability) {
         if (picture == null || load == null || DecodedPictures.best(picture) != null) return@LaunchedEffect
         snapshotFlow { !first.reading }.first { it }
         if (whole == null) copy = DecodedPictures.prepare(picture, inline = true, load)
     }
-    val image = whole ?: copy ?: conversation
+    // While it arrives its id changes: the last picture drawn stays until the next one is ready, rather than the photo going away behind the spinner.
+    val stages = remember { PhotoStages() }
+    val stage = picture?.let { stages.of(it, whole ?: copy ?: conversation) }
     Box(
         Modifier
             .fillMaxSize()
@@ -839,7 +841,7 @@ private fun Zoomable(
             },
         contentAlignment = Alignment.Center,
     ) {
-        val drawn = image
+        val drawn = stage?.copy?.image
         // The picture's own shape once it is decoded (turned as its camera said), the message's until then.
         val aspect = drawn?.let { it.width.toFloat() / it.height } ?: body.aspect
         if (drawn == null && picture != null) LoadingIndicator(color = Color.White)
@@ -858,7 +860,7 @@ private fun Zoomable(
         ) {
             // A GIF moves here as it does in the thread (MovingPicture, its still until the first frame), the photo on show only.
             if (active && picture?.moves == true) com.natvlabs.messagelink.ui.common.MovingPicture(picture, Modifier.fillMaxSize())
-            else if (drawn != null) Image(drawn, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            else if (stage != null) StagedPhoto(stage)
             else PhotoArt(body.art, Modifier.fillMaxSize())
         }
     }
@@ -874,12 +876,16 @@ private fun Modifier.leaning(lean: () -> Float) = layout { measurable, constrain
 
 /**
  * The photo on show, blurred and darkened behind the viewer, as Google Messages' viewer has it: from the conversation's copy, already decoded for the
- * bubble. It crossfades as the photos change.
+ * bubble. It crossfades as the photos change: from one message's ([id]) to another's, not as one photo arrives in stages, which its picture fades by itself.
  */
 @Composable
-private fun Backdrop(body: Body.Photo, modifier: Modifier) {
+private fun Backdrop(id: String, body: Body.Photo, modifier: Modifier) {
     Box(modifier.background(Color.Black)) {
-        Crossfade(body, animationSpec = tween(400), label = "backdrop") { photo ->
+        Crossfade(id, animationSpec = tween(400), label = "backdrop") { of ->
+            // The one fading out keeps its own photo.
+            val last = remember { arrayOf(body) }
+            if (of == id) last[0] = body
+            val photo = last[0]
             val blurred = Modifier.fillMaxSize().graphicsLayer {
                 val radius = 48.dp.toPx()
                 renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
