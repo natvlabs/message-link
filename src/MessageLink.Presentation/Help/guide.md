@@ -384,6 +384,7 @@ Message Link never sends anything twice on its own.
 - <kbd>Left</kbd>/<kbd>Right</kbd> move through the conversation's photos, loading earlier ones at the start. <kbd>F11</kbd> or a double-click goes full screen; <kbd>Esc</kbd> closes.
 - **Download** saves the original. The controls fade after three seconds without moving the mouse.
 - A video shows its thumbnail and how much of it has downloaded, then starts playing with normal controls.
+- If Google Messages or Google Voice sends a video without a thumbnail, a server that can make one sends just the thumbnail, even on mobile data. If it can't make one, you may see only the play button.
 - Older Messenger attachments may take a moment to reopen.
 - Looking at a photo never marks a conversation read.
 

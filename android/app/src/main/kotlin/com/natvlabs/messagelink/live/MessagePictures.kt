@@ -7,6 +7,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -14,6 +15,8 @@ import java.io.File
 
 /** Where pictures and files come from when the phone keeps no copy on disk: the joined server's inbox (LiveInbox). */
 interface PictureSource {
+    /** Unknown until the first state arrives. */
+    val makesVideoStills: StateFlow<Boolean?>
     /** A picture being sent, from the phone's own bytes. */
     fun ownPicture(picture: Picture): ByteArray?
     suspend fun picture(picture: Picture, inline: Boolean): ByteArray?
@@ -73,7 +76,8 @@ class MessagePictures internal constructor(
         if (picture.isVideo) return@withContext posters.read(picture, onScreen,
             // Naming no still, only the phone's own can answer (a video sent from here), which takes no turn.
             thumbnail = { if (picture.attachment.still == null) from.picture(picture, inline = false) else reads.withPermit { from.picture(picture, inline) } },
-            made = { if (picture.stillFromServer) reads.withPermit { from.picture(picture, inline = true) } else null },
+            serverStills = from.makesVideoStills,
+            made = { reads.withPermit { from.picture(picture, inline = true) } },
             original = { file(picture) })
         if (inline && picture.attachment.link != null)
             LinkPictures.reading(picture.key, visible = true) { copy(from, picture, inline) }

@@ -1051,8 +1051,15 @@ A read with `inline: true` of a Google Messages or Google Voice video that came 
 none) asks for a frame of the video. Where `makesVideoStills` is true the answer is a JPEG, upright, its longer side at
 most 960 pixels. The server fetches the whole video for the first such read and keeps the frame, so a later read is
 quick. A video no frame can be made from is answered as unavailable media, and the server doesn't try it again for 10
-minutes. Where `makesVideoStills` is false or absent, a client that can play
-the video makes its own.
+minutes. Windows and Android use this read even on a metered connection. When the server cannot
+make a frame, Windows leaves the play button in place. Android can still make a frame from a local
+copy or download a video on screen of known size up to 8 MB on an unmetered connection.
+
+For an uncached frame the clients wait for the first server state. When `makesVideoStills` is
+false or absent, remote clients make their own frames. They skip the
+inline request for a missing still because older servers can answer with the video itself. Windows
+prepares stills ahead on unmetered connections for videos of known size up to 25 MB, using
+`media.prepare` when the server makes them. Android only asks the server to make a frame on screen.
 
 | MediaChunk | Type | Required | Meaning |
 | --- | --- | --- | --- |
