@@ -53,7 +53,25 @@ internal static class GoogleRemoveChecks
             Check(await google.RemoveAsync() == GoogleMessagesBackend.Removal.None && renewal.IsCancellationRequested, "a removal waited for the server's own renewal");
         }
         finally { try { Directory.Delete(root, true); } catch (IOException) { } }
+        await AskedOverAConnectionAsync();
         Console.WriteLine("PASS Removing Google Messages forgets the pairing and its sign-in's age, clears an expired sign-in, and asks the phone only over a connection");
+    }
+
+    // Over a connection the phone is asked once. Whether it refused or never answered, the removal says which and forgets
+    // the pairing.
+    private static async Task AskedOverAConnectionAsync()
+    {
+        foreach (var refusal in new[] { GoogleMessagesBackend.Removal.TimedOut, GoogleMessagesBackend.Removal.Failed })
+        {
+            await using var rig = new GoogleAccountRig();
+            await rig.SaveSessionAsync();
+            await rig.Google.DiscoverAsync();
+            rig.Refuse("unpair", refusal);
+            var outcome = await rig.Google.RemoveAsync();
+            Check(outcome == refusal, $"{refusal} was said as {outcome}");
+            Check(rig.Calls("unpair") == 1 && !rig.Google.Files.SessionSaved, "the phone was asked again, or the pairing was kept");
+        }
+        Console.WriteLine("PASS Removing Google Messages asks a connected phone once, says whether it refused or never answered, and forgets the pairing either way");
     }
 
     private static void Check(bool condition, string what)

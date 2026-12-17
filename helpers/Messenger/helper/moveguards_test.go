@@ -85,6 +85,22 @@ func moveCall(t *testing.T, a *adapter, method string, params string) (any, stri
 	return a.callContext(context.Background(), request{ID: 1, Method: method, Params: raw})
 }
 
+// The app turns encrypted conversations off when their keys are missing, so a file that only could not be looked at must
+// not be called missing: the next start asks for it again.
+func TestUnreadableDeviceFileIsNotCalledMissing(t *testing.T) {
+	root := moveRoot(t)
+	a := moveAdapter(t)
+	a.chats.setSelf(moveViewer)
+	statDevices = func(string) (os.FileInfo, error) { return nil, os.ErrPermission }
+	t.Cleanup(func() { statDevices = os.Stat })
+	if code := a.startEncrypted(context.Background(), true); code != "e2ee_store_failed" {
+		t.Fatalf("a device file that could not be looked at answered %q", code)
+	}
+	if _, err := os.Stat(filepath.Join(moveFolder(root, moveViewer), "e2ee.db")); !os.IsNotExist(err) {
+		t.Fatal("the refused restore created e2ee.db")
+	}
+}
+
 func TestEncryptedRestoreNeverCreatesOrRegistersADevice(t *testing.T) {
 	root := moveRoot(t)
 	folder := moveFolder(root, moveViewer)
