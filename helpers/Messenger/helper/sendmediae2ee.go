@@ -214,7 +214,7 @@ func mediaBatchMetadata(groupID string, size, index int) *waMsgApplication.Messa
 }
 
 // The largest picture decoded here to be re-encoded, the bounds a link preview's image is held to
-// (linkpreview_fetch.go). A header can claim any size, and decoding allocates for what it claims.
+// (helpers/webfetch/linkpreview). A header can claim any size, and decoding allocates for what it claims.
 const (
 	pictureMaxSide   = 16384
 	pictureMaxPixels = 40_000_000

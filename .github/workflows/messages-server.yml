@@ -17,6 +17,8 @@ on:
       - 'helpers/GoogleMessages/helper/**'
       - 'helpers/GoogleVoice/helper/**'
       - 'helpers/Tailnet/door/**'
+      # What the Google Messages, Messenger and Instagram helpers share.
+      - 'helpers/webfetch/**'
       - 'third_party/**'
       - 'docker/messages-server/**'
       # The Hermes report scripts and plugin, built into the server for its page's downloads.

@@ -12,6 +12,8 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"messagelink.local/webfetch/linkpreview"
 )
 
 const mediaLimit = 50 * 1024 * 1024
@@ -180,11 +182,11 @@ const mediaReadWait = 5 * time.Second
 
 // External images always use the anonymous public-address fetcher.
 func (a *adapter) previewRead(ctx context.Context, id, source string, offset int) (any, string) {
-	// The fetcher refuses a card larger than previewImageLimit, so that is what it may hold, not the unknown-size reserve.
-	return a.downloadReadWait(ctx, mediaReadWait, id, offset, true, previewImageLimit, func() ([]byte, error) {
+	// The fetcher refuses a picture larger than PictureLimit, so that is what it may hold, not the unknown-size reserve.
+	return a.downloadReadWait(ctx, mediaReadWait, id, offset, true, linkpreview.PictureLimit, func() ([]byte, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		data, _, err := fetchPreviewImage(ctx, source)
+		data, _, err := previews.Picture(ctx, source)
 		return data, err
 	})
 }

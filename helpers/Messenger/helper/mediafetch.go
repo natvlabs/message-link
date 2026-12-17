@@ -12,6 +12,8 @@ import (
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 	"go.mau.fi/mautrix-meta/pkg/messagix/useragent"
+
+	"messagelink.local/webfetch"
 )
 
 // A download through the session carries every cookie and x-fb-lsd beside them, so it is made only to Meta's own
@@ -41,37 +43,13 @@ func metaMediaURL(address *url.URL) bool {
 	return false
 }
 
-// An address fit for the anonymous fetch: https, and a host the link-preview fetcher would call public.
-func anonymousMediaURL(address *url.URL) bool {
-	if address == nil || !strings.EqualFold(address.Scheme, "https") {
-		return false
-	}
-	_, err := publicPreviewURL(address.String())
-	return err == nil
-}
-
-// The anonymous fetch: no jar, no proxy, the link-preview fetcher's dial guard on the address actually dialled
-// (previewPublicDial), and at most five redirects, each held to the same rules.
-func newAnonymousMedia(transport http.RoundTripper) *http.Client {
-	return &http.Client{Transport: transport, Timeout: 60 * time.Second,
-		CheckRedirect: func(next *http.Request, via []*http.Request) error {
-			if len(via) > 5 {
-				return httpclient.ErrTooManyRedirects
-			}
-			if !anonymousMediaURL(next.URL) {
-				return errMediaRefused
-			}
-			next.Header.Del("Referer")
-			return nil
-		}}
-}
-
-var anonymousMedia = newAnonymousMedia(newPreviewTransport())
+// The anonymous fetch. Tests give a download their own.
+var anonymousMedia = webfetch.MediaClient(nil)
 
 // Why a download was refused rather than failed, as a fixed word for the log, or "" when it was not.
 func mediaRefusal(err error) string {
 	switch {
-	case errors.Is(err, errMediaRefused), errors.Is(err, errPreviewDestination):
+	case errors.Is(err, errMediaRefused), errors.Is(err, webfetch.ErrDestination):
 		return "address"
 	case errors.Is(err, errMediaTooLarge):
 		return "size"
@@ -90,7 +68,7 @@ func fetchMedia(ctx context.Context, session *httpclient.HTTPClient, anonymous *
 		return nil, nil, false, errMediaRefused
 	}
 	if !metaMediaURL(address) {
-		if !anonymousMediaURL(address) {
+		if !webfetch.PublicMediaURL(address) {
 			return nil, nil, false, errMediaRefused
 		}
 		resp, body, err := fetchAnonymously(ctx, anonymous, address)
@@ -120,7 +98,7 @@ func fetchMedia(ctx context.Context, session *httpclient.HTTPClient, anonymous *
 		resp, body, err := fetchBounded(&client, request)
 		if err == nil && resp.StatusCode >= http.StatusMultipleChoices && resp.Header.Get("Location") != "" {
 			next, invalid := resp.Location()
-			if invalid != nil || !anonymousMediaURL(next) {
+			if invalid != nil || !webfetch.PublicMediaURL(next) {
 				return resp, nil, false, errMediaRefused
 			}
 			resp, body, err = fetchAnonymously(ctx, anonymous, next)
@@ -140,7 +118,7 @@ func fetchMedia(ctx context.Context, session *httpclient.HTTPClient, anonymous *
 
 // A fresh request carrying nothing but an ordinary User-Agent.
 func fetchAnonymously(ctx context.Context, client *http.Client, address *url.URL) (*http.Response, []byte, error) {
-	if !anonymousMediaURL(address) {
+	if !webfetch.PublicMediaURL(address) {
 		return nil, nil, errMediaRefused
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)

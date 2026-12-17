@@ -11,30 +11,34 @@
 # ---- Google Messages helper (Go). The version is helpers/GoogleMessages/helper/go.mod's "go" line. -------------------------------------------
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS gmessages-helper
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
-# go.mod replaces go.mau.fi/mautrix-gmessages with ../../../third_party/mautrix-gmessages, so the tree keeps the repo's layout.
+# go.mod replaces go.mau.fi/mautrix-gmessages with ../../../third_party/mautrix-gmessages, and
+# messagelink.local/webfetch with ../../webfetch, so the tree keeps the repo's layout.
 COPY third_party/mautrix-gmessages/ /source/third_party/mautrix-gmessages/
+COPY helpers/webfetch/ /source/helpers/webfetch/
 WORKDIR /source/helpers/GoogleMessages/helper
 COPY helpers/GoogleMessages/helper/go.mod helpers/GoogleMessages/helper/go.sum ./
 RUN go mod download && go mod verify
 COPY helpers/GoogleMessages/helper/ ./
 # The same tests helpers/GoogleMessages/Build.ps1 runs before it builds.
-RUN go test ./... && go build -trimpath -o /out/gmessages-helper .
+RUN go test ./... messagelink.local/webfetch/... && go build -trimpath -o /out/gmessages-helper .
 
 # ---- Messenger helper (Go), built from its own source. ----------------------------------------------------------------------------------------
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS messenger-helper
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 COPY third_party/mautrix-meta/ /source/third_party/mautrix-meta/
+COPY helpers/webfetch/ /source/helpers/webfetch/
 WORKDIR /source/helpers/Messenger/helper
 COPY helpers/Messenger/helper/go.mod helpers/Messenger/helper/go.sum ./
 RUN go mod download && go mod verify
 COPY helpers/Messenger/helper/ ./
-RUN go test ./... go.mau.fi/mautrix-meta/pkg/messagix \
+RUN go test ./... messagelink.local/webfetch/... go.mau.fi/mautrix-meta/pkg/messagix \
  && go build -trimpath -o /out/messenger-helper .
 
 # ---- Instagram helper (Go), built from its own source. ----------------------------------------------------------------------------------------
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS instagram-helper
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 COPY third_party/mautrix-meta/ /source/third_party/mautrix-meta/
+COPY helpers/webfetch/ /source/helpers/webfetch/
 WORKDIR /source/helpers/Instagram/helper
 COPY helpers/Instagram/helper/go.mod helpers/Instagram/helper/go.sum ./
 RUN go mod download && go mod verify

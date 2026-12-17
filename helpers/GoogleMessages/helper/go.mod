@@ -8,9 +8,10 @@ require (
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	go.mau.fi/mautrix-gmessages v0.2611.1-0.20261214134003-58cb85221698
 	go.mau.fi/util v0.11.2-0.20261208185107-21e4fb43c84a
-	golang.org/x/image v0.48.0
-	golang.org/x/net v0.64.0
+	golang.org/x/image v0.48.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	google.golang.org/protobuf v1.36.12
+	messagelink.local/webfetch v0.0.0
 )
 
 require (
@@ -23,3 +24,6 @@ require (
 )
 
 replace go.mau.fi/mautrix-gmessages => ../../../third_party/mautrix-gmessages
+
+// The helpers' shared web fetcher.
+replace messagelink.local/webfetch => ../../webfetch
