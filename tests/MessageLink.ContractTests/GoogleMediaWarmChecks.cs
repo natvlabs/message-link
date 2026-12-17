@@ -8,16 +8,18 @@ using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
 using MessageLink.Storage;
 
-// Server-side background cache warming for live full-size Google Messages images (GoogleMediaBackend.Warm.cs):
-// live INCOMING_COMPLETE full-size images warm GoogleMediaBackend's memory and disk caches from the helper without
-// waiting for a client; replays (messageUpdate), previews, outgoing, deleted, tombstones, pixel placeholders,
-// non-images and oversized files do not; duplicates run once; multi-account slots qualify their keys; failures do not
-// stall later images; stopping cancels in-flight warms.
+// Downloading Google Messages photos before a client asks (GoogleMediaBackend.Warm.cs): full-size photos of finished
+// messages, received, sent from another device or caught up after a reconnect, reach the memory and disk caches from
+// the helper that reported them; previews, deleted, tombstones, pixel placeholders, non-images and oversized files do
+// not; duplicates run once; multi-account slots qualify their keys; a catch-up downloads a fixed number, newest first,
+// after what has just arrived; failures do not stall later images; stopping cancels in-flight warms.
 internal static class GoogleMediaWarmChecks
 {
     public static async Task RunAsync()
     {
         await LiveFullSizeWarmsMemoryAndDiskAsync();
+        await CatchUpIsWaitedForAndLimitedAsync();
+        await LaunchCatchUpWarmsItsPageAsync();
         await AddedAccountSlotWarmsUnderQualifiedKeyAsync();
         await HelperReplacementDropsQueuedWarmWithoutReconnectingOrRelearningAsync();
         await FailureResilienceAndStopCancellationAsync();
@@ -39,6 +41,8 @@ internal static class GoogleMediaWarmChecks
             {
                 ["stage3-photo"] = [10, 20, 30, 40],
                 ["direct-photo"] = [50, 60, 70, 80],
+                ["replay-img"] = [11, 12, 13, 14],
+                ["out-img"] = [21, 22, 23, 24],
             };
 
             using var google = new GoogleMessagesBackend(new GoogleArchive(new MessageArchive(Path.Combine(root, "archive.db"), protector)), tokens,
@@ -65,7 +69,7 @@ internal static class GoogleMediaWarmChecks
             var helper = helpers.Started[^1];
             var now = DateTimeOffset.UtcNow;
 
-            // Excluded arrivals must NOT trigger ui.mediaRead.
+            // Only the finished full-size photos below may trigger ui.mediaRead.
             helper.Emit("message", new
             {
                 id = "m-stage1", chatId = "c1", sender = "p1", text = "", at = now, status = "INCOMING_AUTO_DOWNLOADING",
@@ -136,21 +140,166 @@ internal static class GoogleMediaWarmChecks
                 media = new[] { new { id = "direct-photo", name = "b.jpg", mime = "image/jpeg", size = 4, width = 800, height = 600, thumbnail = false, fullSize = true } },
             });
 
-            await Until(() => media.HeldImages.Count == 2, "both live full-size images warmed into memory cache");
-            Check(readIds.ToArray().SequenceEqual(["stage3-photo", "direct-photo"]), "only eligible live full-size images were warmed, once each: " + string.Join(",", readIds));
+            await Until(() => media.HeldImages.Count == 4, "every eligible full-size image warmed into memory cache");
+            Check(readIds.Order(StringComparer.Ordinal).SequenceEqual(["direct-photo", "out-img", "replay-img", "stage3-photo"]), "only eligible full-size images were warmed, once each: " + string.Join(",", readIds));
 
             // Subsequent client read hits memory cache with zero additional helper calls.
             var attachment = new MessageAttachment("a.jpg", "img", "image/jpeg", 4, false, false, false, "google-media:stage3-photo", "google-preview:stage3-photo", 800, 600, null);
             var got = await media.ReadImageAsync(attachment);
-            Check(got.SequenceEqual(bytesByMedia["stage3-photo"]) && readIds.Count == 2, "client read hit warmed memory cache without calling helper");
+            Check(got.SequenceEqual(bytesByMedia["stage3-photo"]) && readIds.Count == 4, "client read hit warmed memory cache without calling helper");
 
             // Disk cache also holds the warmed bytes under the account's profile epoch.
             var profile = (await ProfileEpochs.ReadAsync(tokens, CancellationToken.None)).Profile!;
-            var onDisk = await disk.ReadAsync(profile, "google-media:stage3-photo", CancellationToken.None);
-            Check(onDisk is not null && onDisk.SequenceEqual(bytesByMedia["stage3-photo"]), "warmed image was persisted to MediaDiskCache");
+            foreach (var (id, expected) in bytesByMedia)
+            {
+                // Saved after it is handed over.
+                await Until(() => disk.HoldsAsync(profile, "google-media:" + id, CancellationToken.None), "a warmed image reaching the disk cache");
+                Check((await disk.ReadAsync(profile, "google-media:" + id, CancellationToken.None))!.SequenceEqual(expected), "the disk cache holds the warmed image's own bytes");
+            }
 
             await google.StopAsync();
-            Console.WriteLine("PASS Live full-size Google images warm memory and disk caches automatically; replays, previews, placeholders, deleted, outgoing, videos and duplicates are skipped");
+            Console.WriteLine("PASS Full-size Google photos that arrive, are sent from another device or are caught up are downloaded ahead once each; previews, placeholders, deleted messages, videos and oversized files are not");
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    // A helper replays what it missed while its connect is still running, so those photos wait for it. However many
+    // there are, a window's worth is downloaded, the newest, and a photo arriving meanwhile goes first and is not
+    // counted.
+    private static async Task CatchUpIsWaitedForAndLimitedAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "messages-google-warm-catchup-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var protector = new StateImportChecks.Protector();
+            var tokens = new FakeTokens("catchup-profile");
+            var readIds = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var clock = new ManualClock();
+            var connecting = false;
+            var readWhileConnecting = false;
+            var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            using var google = new GoogleMessagesBackend(new GoogleArchive(new MessageArchive(Path.Combine(root, "archive.db"), protector)), tokens,
+                new PrivateState(new SqlitePrivateStateStore(Path.Combine(root, "state.db"), protector), tokens), protector, new ProviderAccountSlot(null, root))
+            { HistoryIndexingEnabled = false, ReconnectPause = Quick.Resync };
+            FakeHelper helpers = null!;
+            void Report(string kind, string id, int second) => helpers.Started[^1].Emit(kind, new
+            {
+                id = "m-" + id, chatId = "c1", sender = "p1", text = "", at = DateTimeOffset.UnixEpoch.AddSeconds(second), status = "INCOMING_COMPLETE",
+                media = new[] { new { id, name = "a.jpg", mime = "image/jpeg", size = 1, width = 10, height = 10, thumbnail = false, fullSize = true } },
+            });
+            // The helper's events and its answers come down one pipe, so a call's answer says what went before was heard.
+            Task HeardAsync() => google.Helper.Current!.CallAsync("ui.chatList", new { }, default);
+            helpers = new FakeHelper(async (method, parameters, _) =>
+            {
+                if (method == "hello") return new { protocol = 7 };
+                if (method == "ui.chatList") return Array.Empty<object>();
+                if (method == "connect")
+                {
+                    Volatile.Write(ref connecting, true);
+                    for (var n = 1; n <= 40; n++) Report("messageUpdate", $"missed-{n}", n);
+                    await Task.Delay(400);
+                    Volatile.Write(ref connecting, false);
+                    return new { };
+                }
+                if (method != "ui.mediaRead") return new { };
+                if (Volatile.Read(ref connecting)) Volatile.Write(ref readWhileConnecting, true);
+                readIds.Enqueue(parameters.GetProperty("id").GetString()!);
+                first.TrySetResult();
+                await release.Task;
+                return new { data = Convert.ToBase64String([7]), total = 1, next = 1 };
+            });
+            google.Helper.Launcher = helpers;
+            var media = new GoogleMediaBackend(google, tokens, new MediaDiskCache(Path.Combine(root, "media.db"), protector)) { WarmClock = clock };
+
+            await SaveSessionAsync(google, protector);
+            await google.DiscoverAsync();
+            await Within(first.Task);
+            Report("message", "live-1", 50);
+            await HeardAsync();
+            release.TrySetResult();
+            const int Limit = GoogleMediaBackend.CaughtUpWarms;
+            await Until(() => !media.IsWarming, "the catch-up ending");
+            var read = readIds.ToArray();
+            Check(!readWhileConnecting, "no photo was asked of a helper that was still connecting");
+            Check(read[1] == "live-1", "the photo that arrived went before the ones still waiting to be caught up: " + string.Join(",", read));
+            var caughtUp = read.Where(id => id != "live-1").ToArray();
+            // The first is taken as soon as it is heard, before the rest are there to compare it with.
+            Check(caughtUp.Skip(1).Select(id => int.Parse(id[7..])).Zip(caughtUp.Skip(2).Select(id => int.Parse(id[7..]))).All(pair => pair.First > pair.Second), "the newest went first: " + string.Join(",", caughtUp));
+            Check(caughtUp.Contains("missed-40") && caughtUp.Length == Limit, "a catch-up downloads its limit, the newest among them");
+
+            Report("messageUpdate", "late", 60);
+            Report("message", "live-2", 61);
+            await HeardAsync();
+            await Until(() => !media.IsWarming, "the photos after the catch-up's limit is spent");
+            Check(readIds.Contains("live-2"), "a photo that arrives is downloaded whatever a catch-up has used");
+            Check(!readIds.Contains("late"), "a caught-up photo past the limit is left for whoever opens its conversation");
+            clock.Advance(GoogleMediaBackend.CaughtUpWindow);
+            Report("messageUpdate", "late", 60);
+            await Until(() => readIds.Contains("late"), "a caught-up photo in the next window");
+            await google.StopAsync();
+            Console.WriteLine($"PASS Photos missed while disconnected wait for the connect, then the newest {Limit} in 15 minutes are downloaded, after any photo that just arrived");
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    // After the app or server was closed, the messages it missed come as pages the catch-up reads rather than as events.
+    private static async Task LaunchCatchUpWarmsItsPageAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "messages-google-warm-launch-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var protector = new StateImportChecks.Protector();
+            var tokens = new FakeTokens("launch-profile");
+            var profile = NotificationIdentity.ProfileOf("launch-profile")!;
+            var boundary = DateTimeOffset.UtcNow.AddHours(-2);
+            GoogleMessage Photo(string id, DateTimeOffset at) => new("m-" + id, "c1", "p1", "", at, "INCOMING_COMPLETE", Media: [new(id, "a.jpg", "image/jpeg", 1, 10, 10)]);
+            var known = Photo("known", boundary);
+            var page = new[] { Photo("missed", boundary.AddHours(1)), known };
+
+            var before = new GoogleArchive(new MessageArchive(Path.Combine(root, "archive.db"), protector));
+            Check(await before.LoadAsync(profile), "the archive loads");
+            before.RememberMessages(profile, [known]);
+            before.SetCrawlState(profile, new("c1", null, true, 1, 1, boundary, NewestBoundary: known.Id));
+            await before.FlushAsync();
+
+            var readIds = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            using var google = new GoogleMessagesBackend(new GoogleArchive(new MessageArchive(Path.Combine(root, "archive.db"), protector)), tokens,
+                new PrivateState(new SqlitePrivateStateStore(Path.Combine(root, "state.db"), protector), tokens), protector, new ProviderAccountSlot(null, root))
+            { HistoryIndexingEnabled = true, ReconnectPause = Quick.Resync };
+            var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            google.Helper.Launcher = new FakeHelper((method, parameters, _) =>
+            {
+                if (method == "ui.mediaRead") readIds.Enqueue(parameters.GetProperty("id").GetString()!);
+                return Task.FromResult<object?>(method switch
+                {
+                    "hello" => new { protocol = 7 },
+                    "ui.chatList" when parameters.TryGetProperty("folder", out JsonElement _) => Array.Empty<object>(),
+                    "ui.chatList" => new[] { JsonSerializer.SerializeToElement(new GoogleChat("c1", "A chat", [], "", boundary.AddHours(1), true, false), json) },
+                    "ui.messagePage" => new { messages = JsonSerializer.SerializeToElement(page, json), cursor = (string?)null },
+                    "ui.mediaRead" => new { data = Convert.ToBase64String([7]), total = 1, next = 1 },
+                    _ => new { },
+                });
+            });
+            var media = new GoogleMediaBackend(google, tokens, new MediaDiskCache(Path.Combine(root, "media.db"), protector));
+            await SaveSessionAsync(google, protector);
+            await google.DiscoverAsync();
+            await google.GetChatsAsync();
+            await Until(() => media.HeldImages.Count > 0, "the photo missed while closed");
+            await google.StopAsync();
+            Check(readIds.SequenceEqual(["missed"]), "only the photo after the archive's boundary was downloaded: " + string.Join(",", readIds));
+            Console.WriteLine("PASS A photo missed while the server was closed is downloaded by the catch-up, and one from before is not");
         }
         finally
         {

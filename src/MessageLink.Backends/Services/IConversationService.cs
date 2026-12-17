@@ -127,6 +127,9 @@ internal interface IMediaService
     /// (ConversationService.ImageKey).</summary>
     Task<byte[]> ReadImageAsync(MessageAttachment attachment, bool inline, IMediaShelf shelf, CancellationToken cancellationToken)
         => ReadImageAsync(attachment, cancellationToken, inline);
+    /// <summary>The same picture written as it arrives, for a service whose downloads are shared
+    /// (ConversationService.Lane); nothing else is asked for it.</summary>
+    Task CopyImageToAsync(MessageAttachment attachment, bool inline, Stream destination, CancellationToken cancellationToken) => throw new NotSupportedException();
     /// <summary>The whole video a still is made from (VideoStills), read as playing it reads it.</summary>
     async Task<byte[]> ReadVideoAsync(MessageAttachment video, IMediaShelf shelf, CancellationToken cancellationToken)
     {
@@ -146,8 +149,8 @@ internal interface IMediaService
 /// video still.</summary>
 internal interface IMediaShelf
 {
-    /// <summary>From the disk cache when it holds <paramref name="key"/>, otherwise fetched and then kept. A null key
-    /// is fetched each time.</summary>
-    Task<byte[]> KeptAsync(string? key, Func<CancellationToken, Task<byte[]>> fetch, CancellationToken cancellationToken);
+    /// <summary>The attachment from the disk cache when it holds <paramref name="key"/>, otherwise downloaded once for
+    /// everyone who wants it now (MediaDownloads) and kept as <paramref name="keep"/> says.</summary>
+    Task<byte[]> KeptAsync(string key, MessageAttachment attachment, MediaFetch fetch, CancellationToken cancellationToken, MediaKeep keep = MediaKeep.Always);
     void NoteProviderStill(MessageAttachment video);
 }

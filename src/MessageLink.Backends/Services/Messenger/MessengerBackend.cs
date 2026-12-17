@@ -857,6 +857,14 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
         return id.Length == 0 ? null : "messenger-image:" + id;
     }
 
+    // As many at once as the helper itself downloads, for each account: photos and files, and link cards' pictures. One
+    // still waiting here has asked Facebook nothing, so it costs no request when its reader leaves.
+    internal static MediaLane MediaLaneOf(MessageAttachment attachment)
+    {
+        var card = MessengerModels.IsGeneratedLinkPicture(attachment);
+        return new(ServiceTags.Messenger, AccountNamespace.KeyOf(attachment.Id ?? attachment.SourceUrl ?? ""), card ? 2 : 4, card);
+    }
+
     // Where a GIF's clip may be kept on disk, by the same stable id as its photo would be.
     internal static string ClipCacheKey(MessageAttachment attachment) => "messenger-clip:" + MessengerModels.NativeMedia(attachment);
 
@@ -870,14 +878,43 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     public Task CopyToAsync(MessageAttachment attachment, Stream destination, CancellationToken cancellationToken = default)
         => ReadMediaAsync(attachment, destination, false, cancellationToken);
 
+    public Task CopyImageToAsync(MessageAttachment attachment, bool inline, Stream destination, CancellationToken cancellationToken)
+        => ReadMediaAsync(ImageSource(attachment, inline), destination, false, cancellationToken);
+
+    // Saving a photo, or playing a video, shares its download with everyone else who wants it, and finds the photo its
+    // viewer kept. A video or a file is kept only when it finished after its readers left, so coming back plays it
+    // without downloading it again: kept whenever it is played, videos would push the photos out of the cache.
+    public async Task CopyToAsync(MessageAttachment attachment, Stream destination, IMediaShelf shelf, CancellationToken cancellationToken)
+    {
+        if (attachment.Id is null)
+        {
+            await CopyToAsync(attachment, destination, cancellationToken);
+            return;
+        }
+        var photo = attachment.Type == "img";
+        var bytes = await shelf.KeptAsync(photo && ImageCacheKey(attachment, false) is { } kept ? kept : "messenger-file:" + MessengerModels.NativeMedia(attachment),
+            attachment, (into, token) => CopyToAsync(attachment, into, token), cancellationToken, photo ? MediaKeep.Always : MediaKeep.OnceLeft);
+        await destination.WriteAsync(bytes, cancellationToken);
+    }
+
     private async Task ReadMediaAsync(MessageAttachment attachment, Stream destination, bool prefetch, CancellationToken cancellationToken)
     {
         if (!IsConnected || helper is not { } started)
             throw NotConnected();
         var id = Models.NativeMedia(attachment);
         var avatar = attachment.Id is null;
+        // An address that has run out costs a request for the conversation's history to renew, so the helper first says
+        // so, and is asked to only while somebody waits.
+        var holdRenewal = true;
         await HelperMediaTransfer.ReadAsync(MediaRules, (method, parameters, token) => started.CallAsync(method, parameters, token),
-            offset => new { id, offset, avatar, prefetch }, destination, cancellationToken);
+            offset => new { id, offset, avatar, prefetch, holdRenewal = holdRenewal && offset == 0 }, destination, cancellationToken,
+            (failure, _) =>
+            {
+                if (failure is not InvalidOperationException { Message: "media_expired" }) return Task.FromResult(false);
+                (destination as MediaSink)?.EndIfLeft();
+                holdRenewal = false;
+                return Task.FromResult(true);
+            });
     }
 
     // Text messages. A send whose outcome the helper could not confirm is reported as unknown, never retried: the
