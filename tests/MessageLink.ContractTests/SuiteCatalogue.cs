@@ -382,6 +382,7 @@ internal static class SuiteCatalogue
         Of(HermesRepeatChecks.RunAsync, 0.1),
         Of(HermesClientChecks.Run, 0.1),
         Of(HermesMarkdownChecks.Run, 0.1),
+        Of(HermesRevealChecks.Run, 0.1),
         Of(HermesReportChecks.RunAsync, 10.8),
         Of(HermesTurnReportChecks.RunAsync, 3.0),
         Of(HermesTurnChecks.Run, 0.1),
