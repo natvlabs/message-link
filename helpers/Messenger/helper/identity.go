@@ -28,6 +28,8 @@ type savedThread struct {
 	// The mute Messenger reports (thread.muteUntil). Left out when there is none, so a row written before it existed
 	// digests the same and is not rewritten for it.
 	MuteUntil int64 `json:",omitempty"`
+	// thread.joined, left out for the same reason.
+	Joined bool `json:",omitempty"`
 }
 
 // How long an apply has to take before it is worth a line of its own. Every socket batch comes through here, so this
@@ -53,27 +55,7 @@ func (a *adapter) applyTable(ctx context.Context, tbl *table.LSTable) *changes {
 		}
 	}()
 	if tbl != nil {
-		active := map[int64]bool{}
-		for rawKey := range activeThreadRows(tbl) {
-			key := rawKey
-			if mapped, ok := a.chats.threadForJID(rawKey); ok {
-				key = mapped
-			}
-			active[key] = true
-		}
-		removed := map[int64]bool{}
-		for _, rawKey := range deletedThreadKeys(tbl) {
-			key := rawKey
-			if mapped, ok := a.chats.threadForJID(rawKey); ok {
-				key = mapped
-			}
-			if active[key] {
-				continue
-			}
-			if removed[key] {
-				continue
-			}
-			removed[key] = true
+		for _, key := range a.chats.deletedConversations(tbl) {
 			a.forgetChatLocked(ctx, key)
 			a.noteThreadDeletion(key)
 			id := strconv.FormatInt(key, 10)
@@ -306,7 +288,7 @@ func (m *messageStore) saveIdentityChecked(ctx context.Context, s *store) (writt
 	purged, remapped := map[int64]int64{}, map[int64]bool{}
 	for key, t := range s.threads {
 		data, e := json.Marshal(savedThread{key, t.name, t.picture, t.folder, t.snippet, t.kind, t.participants,
-			t.lastActivity, t.readAt, t.anchorAt, t.anchorID, t.cannotReply, t.deleted, t.unresolved, t.deletedAt, t.previewOutgoing, t.muteUntil})
+			t.lastActivity, t.readAt, t.anchorAt, t.anchorID, t.cannotReply, t.deleted, t.unresolved, t.deletedAt, t.previewOutgoing, t.muteUntil, t.joined})
 		if e != nil {
 			return
 		}
@@ -385,6 +367,10 @@ func (m *messageStore) saveIdentityChecked(ctx context.Context, s *store) (writt
 		}
 		changed, _ := result.RowsAffected()
 		if jid == key || changed == 0 {
+			continue
+		}
+		// An ordinary conversation kept apart from the encrypted one (store.apply) keeps its stored messages too.
+		if held := s.threads[jid]; held != nil && !held.encrypted() {
 			continue
 		}
 		// Move every persisted part of a message that arrived before its pairing. Updating body alone would leave
@@ -499,6 +485,7 @@ func (m *messageStore) restoreIdentity(ctx context.Context, s *store) {
 		current.cannotReply, current.deleted, current.unresolved, current.deletedAt = t.CannotReply, t.Deleted, t.Unresolved, t.DeletedAt
 		current.previewOutgoing = t.PreviewOutgoing
 		current.muteUntil = t.MuteUntil
+		current.joined = t.Joined
 	}
 	rows.Close()
 	rows, err = m.db.QueryContext(ctx, `SELECT id, name, picture FROM thread_contact`)
