@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,8 +27,8 @@ type cardTemplate struct {
 
 const sendTextChoice bloks.BloksFunctionID = "bk.action.xs.SendTextMessageCTA"
 
-// A layout this cannot read is no card, never a crash: upstream's decoder dereferences what Facebook sends (a null
-// variable entry panics), and a panic here would end login or drop a whole socket batch.
+// A layout this cannot read is no card, never a crash: upstream's decoder dereferences what Facebook sends, and a panic
+// here would end login or drop a whole socket batch.
 func parseCardTemplate(dataclass string) (card cardTemplate, ok bool) {
 	defer func() {
 		if recover() != nil {
@@ -48,8 +49,15 @@ func readCardTemplate(dataclass string) (cardTemplate, bool) {
 		} `json:"content"`
 	}
 	var bundle bloks.BloksBundle
-	if json.Unmarshal([]byte(dataclass), &outer) != nil || outer.Content.CustomTemplateData == nil ||
-		json.Unmarshal([]byte(outer.Content.CustomTemplateData.Payload), &bundle) != nil {
+	if json.Unmarshal([]byte(dataclass), &outer) != nil || outer.Content.CustomTemplateData == nil {
+		return card, false
+	}
+	payload := []byte(outer.Content.CustomTemplateData.Payload)
+	if hasNullEntry(payload) {
+		logf("share template unreadable")
+		return card, false
+	}
+	if json.Unmarshal(payload, &bundle) != nil {
 		return card, false
 	}
 	card.parts = layoutShape(&bundle)
@@ -84,6 +92,25 @@ func readCardTemplate(dataclass string) (cardTemplate, bool) {
 		card.picture = ""
 	}
 	return card, len(card.lines) > 0 || len(card.choices) > 0 || card.picture != ""
+}
+
+// Whether a list whose every entry upstream's decoder dereferences holds a null. Refused before the decoder sees it:
+// on Windows, Go can end the whole helper for a nil dereference on some processors, recovered or not.
+func hasNullEntry(payload []byte) bool {
+	var bundle struct {
+		Layout struct {
+			Payload struct {
+				Variables []*json.RawMessage `json:"data"`
+				Embedded  []*json.RawMessage `json:"embedded_payloads"`
+				Values    []*json.RawMessage `json:"values"`
+			} `json:"bloks_payload"`
+		} `json:"layout"`
+	}
+	if json.Unmarshal(payload, &bundle) != nil {
+		return false // Nor can the decoder read it.
+	}
+	lists := bundle.Layout.Payload
+	return slices.Contains(slices.Concat(lists.Variables, lists.Embedded, lists.Values), nil)
 }
 
 func onClickCall(comp *bloks.BloksTreeComponent, fn bloks.BloksFunctionID) *bloks.BloksScriptFuncall {

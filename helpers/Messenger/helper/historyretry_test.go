@@ -20,7 +20,7 @@ func historyMarked(a *adapter, key int64) bool {
 // A first fetch that failed leaves a conversation that holds messages to be asked again. A mark set before the
 // fetch would make every later open answer from memory, with only the message the list had named, until a restart.
 func TestFailedFirstHistoryFetchIsTriedAgain(t *testing.T) {
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	defer a.stop()
 	a.chats.get(5).kind = table.ONE_TO_ONE
 	a.chats.addEncrypted(5, "newest", 1, "synthetic", "", 1000)
@@ -43,7 +43,7 @@ func TestFailedFirstHistoryFetchIsTriedAgain(t *testing.T) {
 // A conversation with nothing held keeps its wait after a failed fetch. The chat list asks about every such
 // conversation after each change, and a failure that took the mark away sent one fetch per conversation each time.
 func TestFailedFetchOfAnEmptyConversationWaitsBeforeAskingAgain(t *testing.T) {
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	defer a.stop()
 	thread := a.chats.get(5)
 	thread.kind = table.ONE_TO_ONE
@@ -66,7 +66,7 @@ func TestFailedFetchOfAnEmptyConversationWaitsBeforeAskingAgain(t *testing.T) {
 
 // One cancelled before Facebook answered is not taken as having been asked either.
 func TestCancelledHistoryFetchIsTriedAgain(t *testing.T) {
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	defer a.stop()
 	a.chats.get(5).kind = table.ONE_TO_ONE
 	a.chats.addEncrypted(5, "newest", 1, "synthetic", "", 1000)
@@ -83,7 +83,7 @@ func TestCancelledHistoryFetchIsTriedAgain(t *testing.T) {
 
 // But one Facebook already answered keeps its mark when the caller goes away afterwards: it was asked.
 func TestAnsweredHistoryFetchKeepsItsMarkWhenCancelled(t *testing.T) {
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	defer a.stop()
 	a.chats.get(5).kind = table.ONE_TO_ONE
 	a.chats.addEncrypted(5, "newest", 1, "synthetic", "", 1000)
@@ -101,7 +101,7 @@ func TestAnsweredHistoryFetchKeepsItsMarkWhenCancelled(t *testing.T) {
 // A failed fetch of a conversation with nothing held waits under a mark of its own. As the asked mark, it turned into
 // "fetched" the moment a live message arrived, and every later open answered from memory with that message alone.
 func TestFailedEmptyFetchIsTriedAgainOnceAMessageArrives(t *testing.T) {
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	defer a.stop()
 	thread := a.chats.get(5)
 	thread.kind = table.ONE_TO_ONE

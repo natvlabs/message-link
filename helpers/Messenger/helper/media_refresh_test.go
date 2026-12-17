@@ -33,7 +33,7 @@ func videoMediaRows(source string) *table.LSTable {
 
 func expiredVideoFixture(t *testing.T, status int) (*adapter, *atomic.Int32) {
 	t.Helper()
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	t.Cleanup(a.stop)
 	a.client = messagix.NewClient(&cookies.Cookies{Platform: types.Facebook}, zerolog.Nop(), &messagix.Config{})
 	requests := &atomic.Int32{}
