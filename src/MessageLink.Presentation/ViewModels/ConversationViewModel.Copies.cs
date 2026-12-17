@@ -143,7 +143,7 @@ public sealed partial class ConversationViewModel
     {
         var id = ActiveChatId!;
         var version = generation;
-        if (!IsMerged && events.Any(e => e.Kind == RealtimeKind.ChatDeleted && (e.ChatId == id || e.Ids?.Contains(id) == true))) { Deselect(); ForgetSends(id); return; }
+        if (ClosedByDeletion(id, events)) return;
         var relevant = events.Where(e => HistoryEvents.Names(e).Any(ContainsChat)).ToArray();
         if (relevant.Length == 0)
         {

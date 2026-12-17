@@ -95,13 +95,29 @@ func (a *adapter) startEncrypted(ctx context.Context, restore bool) string {
 		logf("e2ee device store failed")
 		return "e2ee_store_failed"
 	}
-	// The pool on e2ee.db is closed on every way out except a socket that opened. A later attempt opens its own, and
-	// an abandoned one would otherwise stay open on the same file for the rest of the process.
+	// Every way out except a socket that opened, a panic included, puts things back to how they stood before the call,
+	// conversations included: left secure, they offered a composer whose every send, reaction and read then failed with
+	// e2ee_off, and a client left in use would answer the next start as connected. The pool on e2ee.db is closed last. A
+	// later attempt opens its own, and an abandoned one would otherwise stay open on the same file for the rest of the
+	// process.
+	var crypto *encrypted
 	connected := false
 	defer func() {
-		if !connected {
-			_ = devices.Close()
+		if connected {
+			return
 		}
+		defer func() { _ = devices.Close() }()
+		if crypto == nil {
+			return
+		}
+		crypto.client.RemoveEventHandlers()
+		a.mu.Lock()
+		if a.crypto == crypto {
+			a.crypto = nil
+		}
+		a.mu.Unlock()
+		a.chats.setSecure(false)
+		a.announceEncrypted()
 	}()
 	if self == 0 {
 		return "unknown_account"
@@ -195,7 +211,7 @@ func (a *adapter) startEncrypted(ctx context.Context, restore bool) string {
 	// its conversations — the helper restores the whole store at login.
 	a.mu.Lock()
 	kept := a.kept
-	crypto := &encrypted{devices: devices, client: client, device: device, messages: kept, jid: *device.ID}
+	crypto = &encrypted{devices: devices, client: client, device: device, messages: kept, jid: *device.ID}
 	a.crypto = crypto
 	a.deviceID = device.ID.Device
 	a.mu.Unlock()
@@ -207,17 +223,8 @@ func (a *adapter) startEncrypted(ctx context.Context, restore bool) string {
 	client.AddEventHandler(func(raw any) { a.encryptedEvent(crypto, raw) })
 	if err := client.Connect(); err != nil {
 		// Connect retries network failures on its own and returns only what retrying cannot fix: a refused upgrade, a
-		// failed handshake, a deleted device. Back to how things stood before the call, conversations included: left
-		// secure, they offered a composer whose every send, reaction and read then failed with e2ee_off. The client's
-		// device now belongs to a closed pool; the next attempt sets a fresh one before it does anything else.
-		client.RemoveEventHandlers()
-		a.mu.Lock()
-		if a.crypto == crypto {
-			a.crypto = nil
-		}
-		a.mu.Unlock()
-		a.chats.setSecure(false)
-		a.announceEncrypted()
+		// failed handshake, a deleted device. The client's device now belongs to a closed pool; the next attempt sets a
+		// fresh one before it does anything else.
 		logf("e2ee socket would not open")
 		return "e2ee_failed"
 	}

@@ -17,6 +17,8 @@ public sealed partial class InboxState
     {
         if (merges is null || !merges.Combined(row.Id)) return test(row);
         foreach (var member in merges.Sources(row)) if (test(member)) return true;
+        // And a linked call the list has no row for, which UnreadCountFor counts under its own service.
+        foreach (var call in merges.UnlistedCalls(row.Id)) if (test(call.Summary())) return true;
         return false;
     }
 

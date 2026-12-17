@@ -216,13 +216,7 @@ func (a *adapter) sendGroupChange(ctx context.Context, kind string, key int64, t
 		return nil, outcome
 	}
 	logRows("group "+kind+" reply", reply, a.applyTable(ctx, reply))
-	settle()
-	a.state.Lock()
-	a.mu.Lock()
-	kept := a.kept
-	a.mu.Unlock()
-	kept.saveIdentity(ctx, a.chats)
-	a.state.Unlock()
+	a.changeIdentity(ctx, settle)
 	// The conversation is redrawn wherever it is shown, as for any change Facebook sends over the socket.
 	if a.out != nil {
 		a.out.write(response{Event: "changed", Result: &changes{Chats: []string{strconv.FormatInt(key, 10)}}})

@@ -152,9 +152,8 @@ public sealed class ActivityStream(IMessagePeek peek, IAccessTokenStore tokens, 
     private Place PlaceOf(string chatId, Dictionary<string, Place>? places = null)
     {
         if (places?.TryGetValue(chatId, out var known) == true) return known;
-        var display = merges?.DisplayId(chatId) ?? chatId;
-        var group = display != chatId ? merges?.Find(display) : null;
-        var place = new Place(display, group?.Title, group is null ? null : MergedConversations.MutedAt(group, time.GetUtcNow()), group?.Archived);
+        var shown = merges?.SettingsOver(chatId, time.GetUtcNow());
+        var place = new Place(merges?.DisplayId(chatId) ?? chatId, shown?.Title, shown?.Muted, shown?.Archived);
         if (places is not null) places[chatId] = place;
         return place;
     }

@@ -13,7 +13,7 @@ internal static class HistoryWindowChecks
 
     public static async Task RunAsync()
     {
-        await EarlierSendsKeepWindowAsync();
+        foreach (var linked in new[] { false, true }) await EarlierSendsKeepWindowAsync(linked);
         await KeptEndsInsideHistoryAsync();
         await KeptEndsBeforeHistoryAsync();
         await CloseNeighboursAsync();
@@ -37,13 +37,16 @@ internal static class HistoryWindowChecks
 
     // A send made before the search result was opened goes on changing (a held send going, a refusal, its echo). The
     // window's rows never hold it, and no change reads as a new send and takes the reader to the newest messages. A
-    // send made from the window still does.
-    private static async Task EarlierSendsKeepWindowAsync()
+    // send made from the window still does. The same for a conversation showing linked Voice calls.
+    private static async Task EarlierSendsKeepWindowAsync(bool linked)
     {
         var deep = new DeepReader();
+        var store = new MemoryState(); var state = new PrivateState(store, new FakeTokens("synthetic-profile"));
+        var merges = new MergedConversations(state);
+        if (linked) await VoiceLinked.LinkAsync(store, state, merges, deep.Chat = VoiceLinked.Text(T0), VoiceLinked.Call(T0));
         var sender = new Sender();
         using var outbox = new Outbox(sender, []);
-        using var conversation = new ConversationViewModel(deep, new(), windows: new KeptWindows(deep, 1499));
+        using var conversation = new ConversationViewModel(deep, new(), windows: new KeptWindows(deep, 1499), merges: merges);
         conversation.AttachOutbox(outbox);
         await conversation.OpenAsync(deep.Chat);
         _ = outbox.SendAsync(deep.Chat.Id, "stays sending");
@@ -61,7 +64,7 @@ internal static class HistoryWindowChecks
         _ = outbox.SendAsync(deep.Chat.Id, "from the window");
         await Until(() => !conversation.IsInWindow);
         Check(leaving == 1 && conversation.Messages.Any(row => row.Message.Text == "from the window"));
-        Console.WriteLine("PASS A window stays through changes to sends made before it opened, and a send from it goes back to the newest messages");
+        Console.WriteLine($"PASS A window{(linked ? " of a conversation showing linked Voice calls" : "")} stays through changes to sends made before it opened, and a send from it goes back to the newest messages");
     }
 
     // What is kept here ends 11 messages into the loaded history (an archive behind the service): the window reads
@@ -105,7 +108,7 @@ internal static class HistoryWindowChecks
     // A conversation of 1,500 messages served fifty at a time, newest first.
     private sealed class DeepReader : IChatReader
     {
-        public ChatSummary Chat { get; } = new("messenger:window", "messenger:me", "Deep", "Messenger", "single", null, 0, false, false, false, false, null, null, [],
+        public ChatSummary Chat { get; set; } = new("messenger:window", "messenger:me", "Deep", "Messenger", "single", null, 0, false, false, false, false, null, null, [],
             null, null, ChatCapabilities.Unknown, [], 0);
         public ChatMessage At(int index) => new("messenger:d" + index, Chat.Id, "person", "Friend", T0.AddMinutes(index), index.ToString("D5"),
             "Hello synthetic", "text", false, false, false, null, null, [], [], new("SUCCESS", null, null, null, new Dictionary<string, bool?>()));

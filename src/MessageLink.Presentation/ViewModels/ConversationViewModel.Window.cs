@@ -203,8 +203,7 @@ public sealed partial class ConversationViewModel
     // newest messages, away from a search result just opened. Only a send made from the window does.
     private HashSet<string> SendsUnderWay()
     {
-        var targets = IsMerged ? CurrentChat?.MemberChatIds ?? [] : ActiveChatId is null ? [] : new[] { ActiveChatId };
-        return targets.SelectMany(id => outbox?.ForChat(id) ?? []).Select(item => item.LocalId).ToHashSet(StringComparer.Ordinal);
+        return OpenSources.SelectMany(id => outbox?.ForChat(id) ?? []).Select(item => item.LocalId).ToHashSet(StringComparer.Ordinal);
     }
     // Whether a send waiting in the outbox has not been drawn yet: a new one, which the conversation goes to its end for.
     private bool IsNewSend(OutgoingMessage item) =>
