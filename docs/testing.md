@@ -21,8 +21,8 @@ figures were measured on 0.1.514.
   inside, then decodes real, damaged and hostile samples. Run by the server image's build, which fails with it.
 - **Hooks** (`.githooks`): pre-commit and commit-msg refuse dashes, private words and malformed messages; pre-push
   refuses a push to `main` without a harness pass for its tree.
-- **Continuous integration** (`.github/workflows`): pull requests and merge groups report four required checks.
-  A full run checks locked restore, read-only Go module builds and the SDK pin. The Windows job builds all five
+- **GitHub Actions** (`.github/workflows`): the Checks workflow runs on manual dispatch only.
+  It checks locked restore, read-only Go module builds and the SDK pin. The Windows job builds all five
   helpers and runs the full contract suite with Python.
   The server image workflow runs the install and Hermes self-tests.
 
@@ -68,8 +68,8 @@ throwaway Hermes test profile named in `MESSAGES_HERMES_LIVE_*`.
 (`--only Instagram,Receipt`). `StandaloneChecks` always runs, and its checks match by their own names.
 
 **How to run it.** `dotnet run --project tests/MessageLink.ContractTests --no-build -- --only <words>`. It ends
-`ONLY <n> checks passed in <matched>` and fails when nothing matched. `tools\Release.ps1 -Suites` runs the same for a
-release that changes only the Windows app's look.
+`ONLY <n> checks passed in <matched>` and fails when nothing matched.
+`tools\Release.ps1 -Suites <words> -NoPackage` also builds the solution first.
 
 **What it leaves out.** Everything else. It records no pass for the pre-push hook, except through `Release.ps1 -Suites`.
 
@@ -89,11 +89,11 @@ scratch records under `.local\notification-store-check` in the folder it is run 
 **What it catches.** What only a running window shows: layout, scrolling, frame timing, focus, the tray and the
 session's end. `docs/probes.md` lists each probe's area and how to run it.
 
-**How to run it.** `tools\Run-Probes.ps1` for history, merged and message; `tools\Probe-Shell.ps1`, `Probe-Tray.ps1`
+**How to run it.** `tools\Run-Probes.ps1` for history, merged, message and navigation; `tools\Probe-Shell.ps1`, `Probe-Tray.ps1`
 and `Probe-SessionEnd.ps1` for the rest.
 
 - Probes on a stale build pass quietly and skip newer sections, so check `MessageLink.dll`'s time, not the exe's.
-  `Run-Probes.ps1` and `Release.ps1` refuse an old build. Rebuild with `--no-incremental`.
+  `Run-Probes.ps1` refuses an old build. Rebuild with `--no-incremental`.
 - Failures that move between runs usually mean someone is using the PC (`app.log` shows activity).
 - The merged probe registers its own synthetic avatar and attachment services. Light-theme oddities where code reads
   `Application.Current.Resources` are probe artifacts.
@@ -143,31 +143,34 @@ Turn the hooks on once per clone with `git config core.hooksPath .githooks`.
 **What it leaves out.** Merges on GitHub run no local hook, and `--no-verify` skips them. A local pass marker
 can also come from selected suites.
 
-### What ran on GitHub
+### Optional GitHub checks
 
-Check `plan` in the Checks workflow for the proposed commit, tree and mode. All four required jobs check the
-decision. A failed or missing plan blocks the merge. A green job alone does not tell you which work ran.
+Use **Actions > Checks > Run workflow** for an optional independent run on a selected ref. The Windows
+job prints the commit, tree and harness result. Image builds and security scans have separate triggers.
+Review the full diff of an outside contribution before building it. Use a disposable machine without
+accounts or secrets for that build.
 
-- **full** builds and tests the proposed merge. Check the Windows job for the tested tree and full harness result.
-- **docs** checks the diff for whitespace errors and conflict markers on both the PR and the queue. Only ordinary
-  guides qualify. The protocol, security policy, notices, shipped help and mixed changes still get full checks.
-- **reuse** links to the PR run that covered the queue's tree. Only a complete successful attempt less than a day
-  old from this repository qualifies. The PR, base, head, checked-out tree, workflow and required steps must match.
-  Missing evidence, a different tree or a partial retry means a fresh full run.
+### Dependency updates
 
-Recheck the decision if the base or head changes. The queue checks the merge before it lands, so Checks has no
-push trigger on main. Image builds and Scorecard have their own triggers.
-Run `node --test .github/scripts/checks.test.js` to check the decisions locally.
+Check affected dependencies locally before merging. For NuGet, run
+`dotnet restore MessageLink.slnx --locked-mode -p:Platform=x64`. For Go, follow the `go-modules` job in
+[Checks](../.github/workflows/checks.yml) to verify modules and build read-only for each target,
+including dependents. For SDK changes, compare every SDK image version in the server Dockerfile
+with `global.json`. Record the results on the PR.
 
 ## Policy
 
-- **Which change runs what.** Ordinary prose can skip local app tests. A change only under `android/` runs
-  `android\Build.ps1` and `android\Test-Protocol.ps1`. A helper change runs that helper's `Build.ps1`.
-  Everything else runs the `--only`
-  suites it touches while working. A window change also runs the probes for its area, once per batch; server,
-  protocol, storage and helper changes run no probes.
-- **When the full harness runs.** Before merging code changes into `main` and before a Windows release. A change to the
-  Windows app's look alone needs only its own suites (`Release.ps1 -Suites`).
+- **While working**, run the affected suites with `--only`. Rebuild each changed helper with its
+  `Build.ps1`. For Android changes run `android\Build.ps1` and `android\Test-Protocol.ps1`.
+  For window changes run the affected native probes once per approved batch on invented data.
+- **Before merging**, run the full local contract harness with Python once on the final code against
+  current `main`. Record the tested revision, results and any gaps in the pull request. Reviewers check
+  that the results cover the proposed merge. GitHub does not enforce a local pass.
+- **Reuse a pass** when the inputs are unchanged. Check the diff if either branch moves. Changes to
+  code, dependencies, build inputs or tests need a pass on the combined changes. Ordinary prose and
+  a version bump alone need no new app run. Check links and examples in guides. Shipped help is an
+  input to `HelpGuideChecks`. Android-only changes use the Android checks above.
+- **After merging**, do not repeat the suite or probes for landing or packaging.
 - **A bug fix starts with a failing test.** Write the check that goes red on the bug, then fix it.
 - **Checks drive a module through its interface.** A check asserts what a caller or a person sees, never the text of
   the source. Repository-wide rules such as phone number checks are the exception. A change that
@@ -181,8 +184,7 @@ Run `node --test .github/scripts/checks.test.js` to check the decisions locally.
 - **SLOW at 5 s.** A check that takes over 5 s fails the run with `SLOW`. Set the timer the check waits on short
   (`Quick.cs`, or the timer's property in the check) instead of raising the budget.
 - **Flaky checks.** Timed harness checks can fail under heavy load, which is why a run stays alone. Probes fail with
-  the displays asleep, the mouse moving, over Remote Desktop, or behind other windows. Continue past a known probe
-  flake with `-KnownProbeFailure`, which matches the FAIL line's text or the part's name, and report it. Run a probe
-  once per batch, and keep a failed run's output instead of rerunning it.
+  the displays asleep, the mouse moving, over Remote Desktop, or behind other windows. Keep the output and
+  report failures instead of repeating a batch.
 - **No live-account tests.** AGENTS.md, "Live-account safety", is the rule. A case only a real account shows is
   reported as untested.

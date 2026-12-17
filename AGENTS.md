@@ -79,7 +79,8 @@ dotnet build MessageLink.slnx -p:Platform=x64
 ```
 
 After a successful build, [require Python](docs/development.md#building-and-checking) for full coverage.
-Choose the run that matches the [test policy](docs/testing.md#policy) for your change.
+Use focused checks while working. Follow the [test policy](docs/testing.md#policy) to check the final code
+once locally and report the result in the pull request. Reuse it when the inputs are unchanged.
 
 ```powershell
 dotnet run --project tests/MessageLink.ContractTests --no-build                # full, parallel
@@ -122,7 +123,7 @@ Prioritize live-account safety, then privacy, then performance and stability, th
 ## Working in this repo
 
 - Keep unrelated changes separate. Fold review fixes into their change before pushing. Each finished change
-  reaches `main` through a pull request as one commit. A merge does not authorize a release.
+  reaches `main` by squash-merging a reviewed pull request. A merge does not authorize a release.
 - Write a command of at most 72 characters as the subject, naming the user impact where possible.
   After a blank line, explain why and which checks passed in fewer than 1,000 characters. Omit test history
   and internal details. Avoid em and en dashes in commit messages and added Markdown.

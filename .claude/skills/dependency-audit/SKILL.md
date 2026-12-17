@@ -30,9 +30,7 @@ One Markdown file in the scratchpad, one section per open pull request and per o
   helper, the tests, or CI only;
 - the upstream release notes or commits between the two versions, read and summarized in a few lines, every security
   advisory named;
-- `gh pr checks`: the `Checks` workflow's `locked-restore`, `go-modules` and `sdk-pin` jobs fail the mechanical breaks
-  (a lock file another project needs, a Go module that no longer builds read-only, an SDK image apart from
-  `global.json`); name a red job and its message;
+- local results under [Dependency updates](../../../docs/testing.md#dependency-updates). Flag missing evidence.
 - overlap: other pull requests touching the same files or needing to land together.
 
 Facts only, no verdicts: the reviewers judge them. Done: every open pull request and watch item has a section with its
@@ -69,15 +67,16 @@ Short: the table, the splits, the two lists, each line plain.
 
 "Landing now", then in the owner's reply turn whatever the owner names, each through AGENTS.md "Build and test":
 
-- In a worktree off `origin/main` (AGENTS.local.md says which), merge each pull request's branch with `--no-ff`, so
-  GitHub marks it merged.
-- Finish what the pull request left: every lock file the package reaches
+- Review each proposed change against current `origin/main`, including earlier changes that landed.
+- Commit fixes on the PR branch for every lock file the package reaches
   (`dotnet restore MessageLink.slnx --force-evaluate -p:Platform=x64`), and every Go module that builds over another
   through a `replace` (`helpers/Tailnet/pc` over `android/tailnet`).
+- Run the applicable local dependency checks in docs/testing.md before landing.
 - The checks the change needs: `android\Build.ps1` and `android\Test-Protocol.ps1` for `android/` alone. Otherwise
   each changed helper's `Build.ps1`, the solution build, `tools\New-ThirdPartyNotices.ps1` (commit the file when it
-  changes) and the full harness, pushing only inside an `if` on its `ALL <n> checks passed` line. A push that builds
-  the server image: report that run's `image` job; `latest` moves only at a release (`docs/release.md`).
+  changes) and the full harness. Confirm its `ALL <n> checks passed` line.
+- Push the checked fixes to the PR branch. Squash only that reviewed and approved revision. If the merge builds
+  the server image, report its `image` job; `latest` moves only at a release (`docs/release.md`).
 - A watch item taken: a vendored copy records its synced commit in its `NATIVE_MESSAGES_PATCH.md`; a Go toolchain move
   changes every go.mod's `go` line, the Dockerfile's Go stages (tag and digest) and the build PC's toolchain.
 - A pull request not landing: close it with its one-line reason. A reason that stays true becomes an `ignore` in
