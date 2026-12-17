@@ -134,11 +134,15 @@ public sealed class WebSocketFrameChannel : IFrameChannel
         _ = Task.Run(() => CloseAsync(status));
     }
 
+    /// <summary>How long a close waits for what is being written and for the other end's answer before the connection is
+    /// dropped. The harness shortens it.</summary>
+    public static TimeSpan CloseGrace { get; set; } = TimeSpan.FromSeconds(3);
+
     private async Task CloseAsync(WebSocketCloseStatus status)
     {
         try
         {
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            using var limit = new CancellationTokenSource(CloseGrace);
             // After what a sender already queued, never in the middle of a message.
             await sending.WaitAsync(limit.Token).ConfigureAwait(false);
             try

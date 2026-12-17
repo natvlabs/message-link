@@ -710,12 +710,19 @@ internal static class ProtocolEventChecks
         var source = new Source();
         using var log = new EventLog(source);
         var (peer, server) = await HeldMidFrameAsync(source, log);
-        using (peer)
+        var grace = WebSocketFrameChannel.CloseGrace;
+        WebSocketFrameChannel.CloseGrace = TimeSpan.FromMilliseconds(200);
+        try
         {
             // As the server ends a device's connection; the client still reads nothing.
             server.Close();
             await Within(peer.Serving, "the connection's server ending");
             Check(log.SubscriberCount == 0, "a closed connection left its feed behind");
+        }
+        finally
+        {
+            WebSocketFrameChannel.CloseGrace = grace;
+            peer.Dispose();
         }
         Console.WriteLine("PASS A connection closed while an event is being written to a client that never reads ends its feed and its server");
     }
