@@ -3,7 +3,8 @@ namespace MessageLink.App.Services.Helpers;
 // Fixed cross-boundary vocabulary: known provider refusals must not become generic, uncertain transport failures.
 // Every entry is a string literal in one of this app's own helpers, never upstream text. A code missing here reaches
 // the app as "Helper request failed.", so any branch that matches it is dead, as Instagram's first-message
-// prompt (chat_not_started) and Google's lost-pairing handling (pairing_lost) would be.
+// prompt (chat_not_started) and Google's lost-pairing handling (pairing_lost) would be. A contract check reads each
+// helper's source and fails for one missing here.
 //
 // The second column is what a mutation (HelperMethods) answered with the code did (HelperOutcome). Yes: nothing, because
 // every helper that answers it does so before anything reaches the service, or for a refusal the service gave that
@@ -54,6 +55,14 @@ internal static class HelperErrorCodes
         ["search_failed"] = No,
         ["e2ee_failed"] = No,
         ["e2ee_register_failed"] = No,
+        // Facebook didn't answer the registration in time, so this computer may be registered after all (e2ee.go).
+        ["e2ee_register_timeout"] = No,
+        // A reconnect found no device keys here and registered nothing (e2ee.go). Encrypted conversations go off until
+        // a new sign-in.
+        ["device_missing"] = No,
+        // This account's folder says its device now lives on another machine, so nothing was asked of Facebook (main.go,
+        // e2ee.go).
+        ["moved_away"] = No,
         ["e2ee_store_failed"] = No,
         ["existing_device_required"] = No,
         ["no_storage"] = No,
@@ -77,6 +86,10 @@ internal static class HelperErrorCodes
         ["connection_closed"] = Yes,
         ["network_unavailable"] = Yes,
         ["unexpected_response"] = Yes,
+        // The phone refused to drop this computer, or didn't answer in time and may have (unpair.go). The pairing is
+        // forgotten here either way.
+        ["unpair_failed"] = No,
+        ["unpair_timeout"] = No,
         ["contacts_failed"] = No,
         ["read_failed"] = No,
         ["typing_failed"] = No,
@@ -93,6 +106,8 @@ internal static class HelperErrorCodes
         // archive are retried by libgv and may have landed first (send.go, delete.go, folders.go).
         ["auth_required"] = YesExcept("ui.markRead", "ui.updateChat"),
         ["voice_unavailable"] = No,
+        // Voice answered a read of one conversation with none (main.go ui.chat).
+        ["not_found"] = No,
         // Refusals: the service, or the helper's own look at what it holds, said no before anything changed
         // (Messenger send.go, react.go, mutate.go, updatechat.go, deletechat.go, directory.go; Google Messages
         // deletemessage.go, read_errors.go; Google Voice send.go, delete.go).
@@ -131,6 +146,13 @@ internal static class HelperErrorCodes
         ["change_rejected"] = Yes,
         ["not_allowed"] = Yes,
         ["change_uncertain"] = No,
+        // Messenger's diagnostics tool only (media.go checkMedia, receiptprobe.go): no app or server asks for these.
+        ["ambiguous_media"] = No,
+        ["test_chat_not_unique_encrypted_dm"] = No,
+        ["test_scope_changed_or_expired"] = No,
+        ["test_receipt_already_attempted"] = No,
+        ["test_sender_does_not_match_dm"] = No,
+        ["test_original_device_unavailable"] = No,
         // Instagram (readonly.go, chats.go, send.go, sendmedia.go, startchat.go, main.go). Its network and session codes
         // come from one mapping of whatever the send returned (readonly.go failureCode), so they are unknown; a first
         // message's invalid_response comes only from the lookup before it.
