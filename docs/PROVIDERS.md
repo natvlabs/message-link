@@ -557,7 +557,9 @@ messagix, which has no Instagram endpoint map.
   client can show them at once. The server's background reads come out of the hourly budget only while half of the
   budget is left for arrivals.
 - Photos and videos sent together are downloaded only once their conversation is opened. The Windows app prepares a
-  photo or a video's thumbnail sent alone as it arrives (`ProviderMedia.MixedWaitsForOpening`).
+  photo or a video's thumbnail sent alone as it arrives (`ProviderMedia.MixedWaitsForOpening`). Windows app v0.1.534
+  and earlier doesn't know this rule. Joined to a newer server, it prepares these photos and thumbnails as they arrive,
+  one at a time, as it does single photos. It never prepares a whole video.
 - One photo or video download runs beside the helper's other calls, so a send or another conversation does not wait for
   it. There is never a second one. A download carries the account's cookies and headers, so several at once would change
   what Instagram sees. Reads of the same file share its download, and nothing is downloaded before it is asked for.
