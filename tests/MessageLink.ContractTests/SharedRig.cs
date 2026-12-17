@@ -247,12 +247,16 @@ internal static class SharedRig
         /// <summary>A client of <paramref name="server"/> behind a door of its own (<paramref name="startCut"/>: cut
         /// from the start, so its stores load and change before any connection, and Mend lets the first one
         /// come).</summary>
+        /// <param name="feedAfterSync">The feed subscribes only once the connection's own sync is done. A first feed
+        /// opens with a resync, which asks for a sync too; beside each other the two are one sync or two, and the second
+        /// can come at any later moment. In this order they are always two, so a check that counts syncs first waits for
+        /// both (<see cref="SyncedAsync"/>).</param>
         public TestClient(TestServer server, string folder, bool startCut = false, string localKey = LocalKey, ClientLayout? layout = null,
             IMessageSender? sender = null, IServerIdentity? identity = null, IChatReader? chats = null, TimeProvider? clock = null, SavedPhotos? photos = null,
             PrivateReading? reading = null, bool drawsReadHere = false, TimeSpan? readHereDelay = null, bool adapter = false,
-            Func<ReplicatedStateStore, IPrivateStateStore>? wrap = null, IStateProtector? protector = null)
+            Func<ReplicatedStateStore, IPrivateStateStore>? wrap = null, IStateProtector? protector = null, bool feedAfterSync = false)
             : this(new Door(server.Connect, startCut), folder, localKey, layout, sender, identity, chats, clock, photos, reading, drawsReadHere, readHereDelay,
-                adapter ? Adapted : wrap, protector: protector) { }
+                adapter ? Adapted : wrap, protector: protector, feedAfterSync: feedAfterSync) { }
 
         private static IPrivateStateStore Adapted(ReplicatedStateStore replica) => new ReplicaAdapter(replica);
 
@@ -266,7 +270,8 @@ internal static class SharedRig
 
         private TestClient(Door door, string folder, string localKey, ClientLayout? layout, IMessageSender? sender, IServerIdentity? identity, IChatReader? chats,
             TimeProvider? clock, SavedPhotos? photos, PrivateReading? reading, bool drawsReadHere, TimeSpan? readHereDelay, Func<ReplicatedStateStore, IPrivateStateStore>? wrap,
-            int protocol = ProtocolVersion.Current, Func<IScheduledCommands, IScheduledCommands>? commands = null, IStateProtector? protector = null)
+            int protocol = ProtocolVersion.Current, Func<IScheduledCommands, IScheduledCommands>? commands = null, IStateProtector? protector = null,
+            bool feedAfterSync = false)
         {
             this.door = door;
             FilesFolder = folder;
@@ -316,8 +321,18 @@ internal static class SharedRig
             // Made at once, as every client of a server makes it at its start.
             _ = Composed.Replica;
             // The port set's feed, held as the window holds it: the subscription that brings another device's commits.
-            feed = Composed.Ports.Events.RunAsync((_, _) => Task.CompletedTask, feedStop.Token);
+            feed = FeedAsync(feedAfterSync);
             lifetimes = ports.CaughtUp is IDisposable caughtUp ? [ownIdentity, caughtUp] : [ownIdentity];
+        }
+
+        private async Task FeedAsync(bool afterSync)
+        {
+            if (afterSync)
+            {
+                await Client.ConnectAsync(feedStop.Token);
+                await SyncedAsync();
+            }
+            await Composed.Ports.Events.RunAsync((_, _) => Task.CompletedTask, feedStop.Token);
         }
 
         public ReplicatedStateStore Replica => Composed.Replica!;

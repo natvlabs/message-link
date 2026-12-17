@@ -129,8 +129,8 @@ internal static class ProtocolSharedStateChecks
         /// frames.</summary>
         private readonly List<SharedChange> frames = [];
 
-        public Device(TestServer host, string folder, string localKey = LocalKey, string? carryFrom = null)
-            : base(host, folder, localKey: localKey, layout: new ClientLayout(Path.Combine(folder, ReplicatedStateStore.FileName), carryFrom,
+        public Device(TestServer host, string folder, string localKey = LocalKey, string? carryFrom = null, bool feedAfterSync = false)
+            : base(host, folder, localKey: localKey, feedAfterSync: feedAfterSync, layout: new ClientLayout(Path.Combine(folder, ReplicatedStateStore.FileName), carryFrom,
                 Path.Combine(folder, "ChatPreferences-v1"), Path.Combine(folder, "ContactNames-v1"), Path.Combine(folder, "identity.protected")))
         {
             Client.SharedChanged += (_, change) =>
@@ -437,10 +437,10 @@ internal static class ProtocolSharedStateChecks
     {
         using var root = new Folder();
         using var host = NewHost();
-        using var a = new Device(host, root.Sub("a"));
-        using var b = new Device(host, root.Sub("b"));
-        await a.SyncedAsync();
-        await b.SyncedAsync();
+        using var a = new Device(host, root.Sub("a"), feedAfterSync: true);
+        using var b = new Device(host, root.Sub("b"), feedAfterSync: true);
+        await a.SyncedAsync(2);
+        await b.SyncedAsync(2);
         Check(a.Lines.Has("^shared pending n=0$") && a.Lines.Has("^shared sync reset=true rows=0 ms=\\d+$"));
         var syncs = host.Served.Count(ProtocolMethods.StateSync);
 
