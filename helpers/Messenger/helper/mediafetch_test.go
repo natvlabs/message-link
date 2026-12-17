@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +21,8 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
+
+	"messagelink.local/webfetch"
 )
 
 // A body of any length that is made as it is read, counting what was taken from it.
@@ -137,7 +137,7 @@ func mediaWireFixture(t *testing.T) (*adapter, *mediaWire) {
 	a.client.GetHTTP().SetConfigs(configs)
 	wire := &mediaWire{}
 	a.client.GetHTTP().HTTP = &http.Client{Transport: wire}
-	a.anonymousMedia = newAnonymousMedia(wire)
+	a.anonymousMedia = webfetch.MediaClient(wire)
 	return a, wire
 }
 
@@ -236,7 +236,7 @@ func TestMediaSessionStaysOnMeta(t *testing.T) {
 // address that is not public.
 func TestAnonymousMediaRedirectsAreHeldToTheSameRules(t *testing.T) {
 	_, wire := mediaWireFixture(t)
-	client := newAnonymousMedia(wire)
+	client := webfetch.MediaClient(wire)
 	for _, path := range []string{"/inward", "/downgrade", "/loop"} {
 		if _, _, unsigned, err := fetchMedia(context.Background(), nil, client, "https://example.invalid"+path); err == nil || !unsigned {
 			t.Fatalf("%s: a redirect was followed where it should not be", path)
@@ -252,34 +252,29 @@ func TestAnonymousMediaRedirectsAreHeldToTheSameRules(t *testing.T) {
 	}
 }
 
-// A host off Meta that is not a public address is never dialled: by name it fails the URL check, and a name that
-// resolves to a private address fails the dial guard, which checks the address actually dialled.
-func TestAnonymousMediaNeverDialsPrivateAddresses(t *testing.T) {
-	var lookups, dials atomic.Int32
-	lookup := func(context.Context, string, string) ([]netip.Addr, error) {
-		lookups.Add(1)
-		return []netip.Addr{netip.MustParseAddr("10.0.0.7")}, nil
-	}
-	dial := func(context.Context, string, string) (net.Conn, error) {
-		dials.Add(1)
-		return nil, errors.New("synthetic dial")
-	}
-	client := newAnonymousMedia(&http.Transport{DialContext: previewPublicDial(lookup, noHostNetworks, dial)})
-	for _, address := range []string{"https://intranet.example.invalid/x", "https://10.0.0.7/x", "https://169.254.169.254/latest/meta-data",
-		"https://100.64.0.1/x", "https://[::1]/x", "https://127.0.0.1/x", "https://0.0.0.0/x", "https://224.0.0.1/x", "https://localhost/x",
-		"https://printer.local/x", "https://user@example.invalid/x"} {
+// Stands in for the guarded network, which finds that a public-looking name leads to a private address.
+type inwardWire struct{ asked []string }
+
+func (w *inwardWire) RoundTrip(r *http.Request) (*http.Response, error) {
+	w.asked = append(w.asked, r.URL.Host)
+	return nil, webfetch.ErrDestination
+}
+
+// An address off Meta is asked for only when it is public, on https's own port and without credentials, and one the
+// network refuses counts as refused too, so nothing asks for it again.
+func TestAnonymousMediaAsksOnlyPublicAddresses(t *testing.T) {
+	wire := &inwardWire{}
+	client := webfetch.MediaClient(wire)
+	for _, address := range []string{"https://intranet.example.invalid/x", "https://example.invalid:8443/x", "https://example.invalid:22/x",
+		"https://10.0.0.7/x", "https://169.254.169.254/latest/meta-data", "https://[::1]/x", "https://localhost/x", "https://printer.local/x",
+		"https://user@example.invalid/x", "http://example.invalid/x"} {
 		_, _, _, err := fetchMedia(context.Background(), nil, client, address)
 		if mediaRefusal(err) != "address" {
-			t.Fatalf("%s: not refused as an address: %v", address, err)
+			t.Fatalf("%s: not refused: %v", address, err)
 		}
 	}
-	if dials.Load() != 0 || lookups.Load() != 1 {
-		t.Fatalf("a private destination was dialled (%d dials, %d lookups)", dials.Load(), lookups.Load())
-	}
-	// The one the helper uses: no jar, no proxy, and its own dialler.
-	if transport, ok := anonymousMedia.Transport.(*http.Transport); !ok || anonymousMedia.Jar != nil || transport.Proxy != nil ||
-		transport.DialContext == nil || anonymousMedia.Timeout == 0 {
-		t.Fatal("the anonymous client is not the guarded one")
+	if len(wire.asked) != 1 || wire.asked[0] != "intranet.example.invalid" {
+		t.Fatalf("a refused address reached the network: %v", wire.asked)
 	}
 }
 

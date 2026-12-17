@@ -8,11 +8,13 @@ import (
 	"testing"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix"
+
+	"messagelink.local/webfetch/linkpreview"
 )
 
 func TestLinkPreviewExpiredImageRefreshesOnceThenKeepsLink(t *testing.T) {
 	var requests atomic.Int32
-	a, events := previewAdapter(t, func(context.Context, string) (*linkPreviewResult, error) {
+	a, events := previewAdapter(t, func(context.Context, string) (*linkpreview.Preview, error) {
 		requests.Add(1)
 		return fixturePreview(), nil
 	})
@@ -22,9 +24,9 @@ func TestLinkPreviewExpiredImageRefreshesOnceThenKeepsLink(t *testing.T) {
 	awaitPreviewSignal(t, events.changed)
 	first := a.chats.history(7, 0)[0].Media[0].ID
 	a.client = &messagix.Client{}
-	previous := publicPreviewFetcher
-	t.Cleanup(func() { publicPreviewFetcher = previous })
-	publicPreviewFetcher = newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
+	previous := previews
+	t.Cleanup(func() { previews = previous })
+	previews = linkpreview.New(previewTestTransport(func(req *http.Request) (*http.Response, error) {
 		if req.URL.String() != "https://example.test/cover.jpg" {
 			t.Fatal("unexpected image address")
 		}

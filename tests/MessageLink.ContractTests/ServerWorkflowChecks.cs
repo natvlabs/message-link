@@ -151,7 +151,8 @@ internal static class ServerWorkflowChecks
     // The image workflow runs only for pushes its paths filter names. A file compiled into the Linux server from
     // outside the folders the filter lists (RunMarker.cs from the app, ServerPorts.cs from the Windows server, the
     // Google helper transport from its spike) would change the image without building it. Every project in the server's
-    // graph, and every file one of them compiles or embeds from elsewhere, must match the filter.
+    // graph, every file one of them compiles or embeds from elsewhere, and every folder a helper is built from must
+    // match the filter.
     private static void ImageFilterCoversEveryInput()
     {
         var root = RepositoryRoot();
@@ -187,12 +188,25 @@ internal static class ServerWorkflowChecks
                 }
             }
         }
+        // The helpers are built from their own folder and each of this repository's that their go.mod names.
+        var helperFolders = 0;
+        foreach (var provider in new[] { "GoogleMessages", "Messenger", "GoogleVoice", "Instagram" })
+        {
+            var folder = Path.Combine(root, "helpers", provider, "helper");
+            var replaced = Regex.Matches(File.ReadAllText(Path.Combine(folder, "go.mod")), @"=>\s+(\.\./\S+)").Select(match => Path.GetFullPath(Path.Combine(folder, match.Groups[1].Value)));
+            foreach (var input in replaced.Prepend(folder))
+            {
+                helperFolders++;
+                if (!Covered(Relative(root, Path.Combine(input, "any.go")))) missing.Add(Relative(root, input) + "/");
+            }
+        }
+        Check(helperFolders > 4, $"the helpers' local modules were not read: {helperFolders} folders");
         Check(seen.Count >= 8 && inputs >= 3, $"the Linux server's project graph was not read: {seen.Count} projects, {inputs} linked inputs");
         Check(missing.Count == 0, "the image workflow's paths filter misses what the Linux server is built from: " + string.Join(", ", missing));
         // The matcher itself: one that matched everything would pass the check above whatever the filter said.
         Check(!Covered("README.md") && !Covered("tools/Release.ps1") && !Covered("helpers/Instagram/README.md"),
             "the paths matcher is wrong, or the filter takes in what the image is not built from");
-        Console.WriteLine($"PASS The image workflow's paths filter covers all {seen.Count} projects of the Linux server and the {inputs} files they compile from elsewhere");
+        Console.WriteLine($"PASS The image workflow's paths filter covers all {seen.Count} projects of the Linux server and the {inputs} files they compile from elsewhere, and the helpers' {helperFolders} source folders");
     }
 
     // The upstream watch counts a commit relevant when it touches the code the helpers use OR the upstream module's
