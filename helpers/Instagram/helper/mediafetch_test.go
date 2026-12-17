@@ -4,11 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -17,6 +14,8 @@ import (
 	"time"
 
 	"go.mau.fi/mautrix-meta/pkg/instameow"
+
+	"messagelink.local/webfetch"
 )
 
 // A body of any length that is made as it is read, counting what was taken from it.
@@ -123,7 +122,7 @@ func mediaWireFixture(t *testing.T) (*readOnlyAdapter, *mediaWire) {
 	wire := &mediaWire{}
 	client.GetHTTP().SetTransportOverride(wire)
 	a.client, a.jar, a.media = client, jar, newMediaStore()
-	a.anonymousMedia = newAnonymousMedia(wire)
+	a.anonymousMedia = webfetch.MediaClient(wire)
 	return a, wire
 }
 
@@ -205,7 +204,7 @@ func TestMediaSessionStaysOnMeta(t *testing.T) {
 // address that is not public.
 func TestAnonymousMediaRedirectsAreHeldToTheSameRules(t *testing.T) {
 	_, wire := mediaWireFixture(t)
-	client := newAnonymousMedia(wire)
+	client := webfetch.MediaClient(wire)
 	for _, path := range []string{"/inward", "/downgrade", "/loop"} {
 		if _, _, unsigned, err := fetchMedia(context.Background(), mediaSession{}, client, "https://example.invalid"+path); err == nil || !unsigned {
 			t.Fatalf("%s: a redirect was followed where it should not be", path)
@@ -221,34 +220,29 @@ func TestAnonymousMediaRedirectsAreHeldToTheSameRules(t *testing.T) {
 	}
 }
 
-// A host off Meta that is not a public address is never dialled: by name it fails the URL check, and a name that
-// resolves to a private address fails the dial guard, which checks the address actually dialled.
-func TestAnonymousMediaNeverDialsPrivateAddresses(t *testing.T) {
-	var lookups, dials atomic.Int32
-	lookup := func(context.Context, string, string) ([]netip.Addr, error) {
-		lookups.Add(1)
-		return []netip.Addr{netip.MustParseAddr("93.184.215.14"), netip.MustParseAddr("10.0.0.7")}, nil
-	}
-	dial := func(context.Context, string, string) (net.Conn, error) {
-		dials.Add(1)
-		return nil, errors.New("synthetic dial")
-	}
-	client := newAnonymousMedia(&http.Transport{DialContext: publicMediaDial(lookup, func() []netip.Prefix { return nil }, dial)})
-	for _, address := range []string{"https://intranet.example.invalid/x", "https://10.0.0.7/x", "https://169.254.169.254/latest/meta-data",
-		"https://100.64.0.1/x", "https://[::1]/x", "https://127.0.0.1/x", "https://0.0.0.0/x", "https://224.0.0.1/x", "https://[fe80::1]/x",
-		"https://[fc00::1]/x", "https://localhost/x", "https://printer.local/x", "https://user@example.invalid/x"} {
+// Stands in for the guarded network, which finds that a public-looking name leads to a private address.
+type inwardWire struct{ asked []string }
+
+func (w *inwardWire) RoundTrip(r *http.Request) (*http.Response, error) {
+	w.asked = append(w.asked, r.URL.Host)
+	return nil, webfetch.ErrDestination
+}
+
+// An address off Meta is asked for only when it is public, on https's own port and without credentials, and one the
+// network refuses counts as refused too, so nothing asks for it again.
+func TestAnonymousMediaAsksOnlyPublicAddresses(t *testing.T) {
+	wire := &inwardWire{}
+	client := webfetch.MediaClient(wire)
+	for _, address := range []string{"https://intranet.example.invalid/x", "https://example.invalid:8443/x", "https://example.invalid:22/x",
+		"https://10.0.0.7/x", "https://169.254.169.254/latest/meta-data", "https://[::1]/x", "https://localhost/x", "https://printer.local/x",
+		"https://user@example.invalid/x", "http://example.invalid/x"} {
 		_, _, _, err := fetchMedia(context.Background(), mediaSession{}, client, address)
 		if !refusedMedia(err) {
 			t.Fatalf("%s: not refused: %v", address, err)
 		}
 	}
-	if dials.Load() != 0 || lookups.Load() != 1 {
-		t.Fatalf("a private destination was dialled (%d dials, %d lookups)", dials.Load(), lookups.Load())
-	}
-	// The one the helper uses: no jar, no proxy, and its own dialler.
-	if transport, ok := anonymousMedia.Transport.(*http.Transport); !ok || anonymousMedia.Jar != nil || transport.Proxy != nil ||
-		transport.DialContext == nil || anonymousMedia.Timeout == 0 {
-		t.Fatal("the anonymous client is not the guarded one")
+	if len(wire.asked) != 1 || wire.asked[0] != "intranet.example.invalid" {
+		t.Fatalf("a refused address reached the network: %v", wire.asked)
 	}
 }
 
@@ -306,34 +300,5 @@ func TestIdleDownloadsAreLetGo(t *testing.T) {
 	store.sweep()
 	if len(store.items) != 0 || store.sweeping {
 		t.Fatalf("the sweep left %d idle downloads held", len(store.items))
-	}
-}
-
-// An address on one of this computer's own networks is refused like a private one: on a global IPv6 network the
-// router, a NAS or a printer has a public-looking address in the same /64.
-func TestAnonymousMediaNeverDialsTheComputersOwnNetwork(t *testing.T) {
-	dials := 0
-	lookup := func(context.Context, string, string) ([]netip.Addr, error) {
-		return []netip.Addr{netip.MustParseAddr("2600:1f18:1:2::1")}, nil
-	}
-	dial := func(context.Context, string, string) (net.Conn, error) {
-		dials++
-		return nil, errors.New("synthetic dial")
-	}
-	local := func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("2600:1f18:1:2::/64")} }
-	guarded := publicMediaDial(lookup, local, dial)
-	for _, address := range []string{"lan.example.invalid:443", "[2600:1f18:1:2::7]:443"} {
-		if _, err := guarded(context.Background(), "tcp", address); !errors.Is(err, errMediaDestination) {
-			t.Fatalf("%s: an address on this computer's network was not refused: %v", address, err)
-		}
-	}
-	if dials != 0 {
-		t.Fatalf("an address on this computer's network was dialled %d times", dials)
-	}
-	// A /128 interface address still refuses its /64, as the Messenger helper's check does.
-	_, wide, _ := net.ParseCIDR("2600:1f18:1:2::5/128")
-	wide.IP = net.ParseIP("2600:1f18:1:2::5")
-	if prefixes := hostNetworkPrefixes([]net.Addr{wide}); !onHostNetwork(netip.MustParseAddr("2600:1f18:1:2::1"), prefixes) {
-		t.Fatalf("a /128 interface address did not cover its /64: %v", prefixes)
 	}
 }

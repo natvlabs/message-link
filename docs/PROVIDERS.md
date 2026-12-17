@@ -17,7 +17,8 @@ measurements, failed approaches, project decisions and open questions. The limit
   read began (`MediaAnswers`). Messenger's answer can also mean an expired address that is being fetched again. Google
   Voice's answer is final.
 - Google Messages carries no link preview, and Messenger's encrypted shares often carry none. Both helpers build preview
-  cards from the linked page, fetched anonymously (`linkpreview_fetch.go` in each helper).
+  cards from the linked page, fetched anonymously (`helpers/webfetch/linkpreview`). A page is read up to its first 1 MiB: a YouTube watch page
+  measured about 1.4 MB, with its picture named near 770 KB.
 
 ## Google Messages
 

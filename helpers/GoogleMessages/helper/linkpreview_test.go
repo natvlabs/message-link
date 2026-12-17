@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
+
+	"messagelink.local/webfetch/linkpreview"
 )
 
 func textMessage(id, text string) *gmproto.Message {
@@ -55,9 +57,9 @@ func TestPreviewIsAttachedToTheMessageItWasAskedFor(t *testing.T) {
 	a := &adapter{out: &output{encoder: json.NewEncoder(discardWriter{})}}
 	a.messageRefs = map[string]*gmproto.Message{"m1": textMessage("m1", "read this https://example.com/a")}
 	done := make(chan struct{}, 1)
-	a.previewJobs = newPreviewJobs(a, context.Background(), func(context.Context, string) (*linkPreviewResult, error) {
+	a.previewJobs = newPreviewJobs(a, context.Background(), func(context.Context, string) (*linkpreview.Preview, error) {
 		defer func() { done <- struct{}{} }()
-		return &linkPreviewResult{title: "An article", imageURL: "https://example.com/cover.jpg", width: 800, height: 400}, nil
+		return &linkpreview.Preview{Title: "An article", ImageURL: "https://example.com/cover.jpg", Width: 800, Height: 400}, nil
 	})
 	ask(t, a, []string{"m1"})
 	waitFor(t, done)
@@ -100,7 +102,7 @@ func TestAPageWithNoPictureIsNotAskedAgain(t *testing.T) {
 	a := &adapter{out: &output{encoder: json.NewEncoder(discardWriter{})}}
 	a.messageRefs = map[string]*gmproto.Message{"m1": textMessage("m1", "https://example.com/empty")}
 	asked := make(chan struct{}, 8)
-	a.previewJobs = newPreviewJobs(a, context.Background(), func(context.Context, string) (*linkPreviewResult, error) {
+	a.previewJobs = newPreviewJobs(a, context.Background(), func(context.Context, string) (*linkpreview.Preview, error) {
 		asked <- struct{}{}
 		return nil, errors.New("no picture")
 	})
@@ -122,7 +124,7 @@ func TestAPageWithNoPictureIsNotAskedAgain(t *testing.T) {
 func TestOnlyKnownMessagesAreAskedAbout(t *testing.T) {
 	a := &adapter{out: &output{encoder: json.NewEncoder(discardWriter{})}}
 	a.messageRefs = map[string]*gmproto.Message{}
-	a.previewJobs = newPreviewJobs(a, context.Background(), func(context.Context, string) (*linkPreviewResult, error) {
+	a.previewJobs = newPreviewJobs(a, context.Background(), func(context.Context, string) (*linkpreview.Preview, error) {
 		t.Fatal("a website was requested for a message that was never shown")
 		return nil, nil
 	})
