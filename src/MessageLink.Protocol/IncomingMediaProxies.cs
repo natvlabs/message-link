@@ -8,9 +8,14 @@ namespace MessageLink.Protocol;
 /// comes back. One request per call and never repeated here; a call that fails is the caller's ordinary failure (the
 /// prefetch tries nothing again, and the conversation reads the picture itself when it is drawn).
 /// </summary>
-public sealed class MediaPrepareProxy(ProtocolClient client) : IMediaPreparer
+/// <param name="stills">A picture this client makes and keeps itself (the still of a video, for a server on the network),
+/// answered here and never asked of the host; null for any other.</param>
+public sealed class MediaPrepareProxy(ProtocolClient client, Func<MessageAttachment, CancellationToken, Task<long?>?>? stills = null) : IMediaPreparer
 {
-    public async Task<long?> PrepareImageAsync(MessageAttachment picture, CancellationToken cancellationToken = default) =>
+    public Task<long?> PrepareImageAsync(MessageAttachment picture, CancellationToken cancellationToken = default) =>
+        stills?.Invoke(picture, cancellationToken) ?? PrepareOnHostAsync(picture, cancellationToken);
+
+    private async Task<long?> PrepareOnHostAsync(MessageAttachment picture, CancellationToken cancellationToken) =>
         (await client.CallAsync<MediaPrepareParams, MediaPrepared>(ProtocolMethods.MediaPrepare, new(picture), cancellationToken).ConfigureAwait(false)).Bytes;
 
     public async Task<bool> PrepareClipAsync(MessageAttachment clip, long limit, CancellationToken cancellationToken = default) =>

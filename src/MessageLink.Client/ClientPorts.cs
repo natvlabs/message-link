@@ -1,4 +1,5 @@
 using MessageLink.Core.Backend;
+using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Protocol;
 
@@ -91,9 +92,11 @@ internal sealed record ClientPorts
     /// (<paramref name="state"/>). The host makes the three that carry its own choices: the messaging proxy (its log,
     /// and the copies it reads back), the media proxy (with its own media extras: drafted pictures, and stills for a
     /// server on the network) and the identity (where it remembers the last one). No proxy takes a real object:
-    /// everything a port is asked crosses as a method or is read from the pushed state.
+    /// everything a port is asked crosses as a method or is read from the pushed state. <paramref name="stills"/> prepares
+    /// the stills this client makes itself, as <paramref name="media"/> reads them.
     /// </summary>
-    public static ClientPorts Over(ProtocolClient client, ServerStateCache state, MessagingProxy messaging, MediaProxy media, StateIdentity identity)
+    public static ClientPorts Over(ProtocolClient client, ServerStateCache state, MessagingProxy messaging, MediaProxy media, StateIdentity identity,
+        Func<MessageAttachment, CancellationToken, Task<long?>?>? stills = null)
     {
         var directory = new DirectoryProxy(client, state);
         return new ClientPorts
@@ -109,7 +112,7 @@ internal sealed record ClientPorts
             Snoozes = new SnoozeProxy(client),
             Contacts = directory, Groups = directory, GroupManagement = directory,
             MediaReader = media, Attachments = media,
-            MediaPreparer = new MediaPrepareProxy(client), IncomingCards = new IncomingCardsProxy(client), CaughtUp = new CaughtUpProxy(state),
+            MediaPreparer = new MediaPrepareProxy(client, stills), IncomingCards = new IncomingCardsProxy(client), CaughtUp = new CaughtUpProxy(state),
             // The account ports read their snapshots from the pushed state and send their actions over the wire as
             // journaled mutations.
             Accounts = new ChatBackendProxy(client),

@@ -10,8 +10,9 @@ namespace MessageLink.App.Services;
 // those bytes in memory (IVideoFrameExtractor), and that frame is kept in the protected media cache under its own key,
 // so it is made once.
 //
-// Asked only by a tile that is on screen, and by nothing that sweeps ahead (MediaRouter.PrepareImageAsync does not come
-// here). Concurrent asks for one video share one download and one extraction.
+// Asked by a tile that is on screen (ReadAsync), and ahead of one for the videos StillsAhead chooses (PrepareAsync).
+// Concurrent asks for one video share one download and one extraction, and different videos are made one after another, so
+// a conversation full of them does not crowd out its photos. One already made is handed over without waiting its turn.
 //
 // Whom a frame is kept for is the caller's to say. On a server it is the Google profile, as for every entry of the media
 // cache. A client of a server makes its own frames (ClientVideoStills) and keeps them in a cache of its own under the
@@ -29,7 +30,7 @@ internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.St
     // trying it again each time its tile scrolls into view would decode a clip the platform cannot play, over and over.
     private static readonly TimeSpan GaveUpFor = TimeSpan.FromMinutes(10);
     private readonly Action<string> write = log ?? MessageLink.App.Services.AppLog.Write;
-    private readonly SemaphoreSlim extraction = new(1);
+    private readonly SemaphoreSlim turns = new(1), extraction = new(1);
     private readonly object gate = new();
     private readonly Dictionary<string, Flight> flights = [];
     private readonly Dictionary<string, DateTimeOffset> gaveUp = [];
@@ -38,13 +39,34 @@ internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.St
     private sealed class Flight
     {
         public readonly CancellationTokenSource Cancellation = new();
-        public Task<byte[]> Task = null!;
+        public Task<Made> Task = null!;
         public int Users;
+    }
+
+    private readonly record struct Made(byte[] Frame, long VideoBytes);
+
+    /// <summary>How long a video being made keeps the next one waiting. One slower than this, or stuck, goes on beside
+    /// it.</summary>
+    internal TimeSpan TurnLimit { get; init; } = TimeSpan.FromSeconds(30);
+
+    // Passes the turn on once: when the video is done, or when it has had it for TurnLimit.
+    private sealed class Turn : IDisposable
+    {
+        private readonly SemaphoreSlim turns;
+        private readonly Timer limit;
+        private int passed;
+        public Turn(SemaphoreSlim turns, TimeSpan longest) { this.turns = turns; limit = new(_ => Pass(), null, longest, Timeout.InfiniteTimeSpan); }
+        private void Pass() { if (Interlocked.Exchange(ref passed, 1) == 0) turns.Release(); }
+        public void Dispose() { limit.Dispose(); Pass(); }
     }
 
     /// <summary>The key a video's kept frame has in the media cache: apart from the video's own bytes and from a
     /// provider's thumbnail.</summary>
     internal static string FrameKey(MessageAttachment video) => video.Id + ":frame";
+
+    // Kept in its place for a video that was downloaded and gave none, so it is not downloaded ahead again at every launch.
+    // Only PrepareAsync heeds it: a tile on screen tries again, and may succeed once Windows has the codec.
+    private static string NoFrameKey(MessageAttachment video) => video.Id + ":no-frame";
 
     /// <summary>
     /// The still the provider itself sent was used. One line per video and session, so the log says how often a network
@@ -61,12 +83,31 @@ internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.St
     internal async Task<byte[]> ReadAsync(MessageAttachment video, Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken cancellationToken)
     {
         var profile = await profileOf(cancellationToken);
-        var key = FrameKey(video);
-        if (profile is not null && await disk.ReadAsync(profile, key, cancellationToken, renewFor: Kept) is { } saved)
+        if (profile is not null && await disk.ReadAsync(profile, FrameKey(video), cancellationToken, renewFor: Kept) is { } saved)
         {
             Tell(video, "frame", 0, 0, once: true);
             return saved;
         }
+        return (await JoinAsync(video, profile, readVideo, cancellationToken)).Frame;
+    }
+
+    /// <summary>
+    /// Makes and keeps the still without handing it over. How many bytes of video it took; 0 when it was already kept; null
+    /// when there is nowhere to keep it, as the next ask would only make it again, or when the video gave no frame before,
+    /// at this launch or an earlier one. Throws as <see cref="ReadAsync"/> does.
+    /// </summary>
+    internal async Task<long?> PrepareAsync(MessageAttachment video, Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken cancellationToken)
+    {
+        if (await profileOf(cancellationToken) is not { } profile) return null;
+        if (await disk.HoldsAsync(profile, FrameKey(video), cancellationToken)) return 0;
+        if (await disk.HoldsAsync(profile, NoFrameKey(video), cancellationToken)) return null;
+        return (await JoinAsync(video, profile, readVideo, cancellationToken)).VideoBytes;
+    }
+
+    // The making of this video's still, started here or already under way; one nobody waits for any more is cancelled.
+    private async Task<Made> JoinAsync(MessageAttachment video, string? profile, Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken cancellationToken)
+    {
+        var key = FrameKey(video);
         var flightKey = (profile ?? "") + "\n" + key;
         Flight flight;
         lock (gate)
@@ -102,9 +143,11 @@ internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.St
         finally { flight.Cancellation.Dispose(); }
     }
 
-    private async Task<byte[]> MakeAsync(MessageAttachment video, string? profile, string key, string flightKey,
+    private async Task<Made> MakeAsync(MessageAttachment video, string? profile, string key, string flightKey,
         Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken token)
     {
+        await turns.WaitAsync(token);
+        using var turn = new Turn(turns, TurnLimit);
         var began = System.Diagnostics.Stopwatch.GetTimestamp();
         long videoBytes = 0;
         byte[]? frame = null;
@@ -133,21 +176,26 @@ internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.St
             // A clip that was downloaded and gave no frame is not tried again for a while. One the provider could not
             // produce is asked about again, since "unavailable" also means a message not yet handed out to the helper.
             if (tried)
+            {
                 lock (gate)
                 {
                     if (gaveUp.Count >= 512) gaveUp.Clear();
                     gaveUp[flightKey] = DateTimeOffset.UtcNow + GaveUpFor;
                 }
+                if (profile is not null) await KeepAsync(profile, NoFrameKey(video), [0]);
+            }
             Tell(video, "none", System.Diagnostics.Stopwatch.GetElapsedTime(began), videoBytes, once: !tried);
             throw Unavailable();
         }
-        if (profile is not null)
-        {
-            try { await disk.WriteAsync(profile, key, frame, Kept, CancellationToken.None); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { /* Only the next launch makes it again. */ }
-        }
+        if (profile is not null) await KeepAsync(profile, key, frame);
         Tell(video, "frame", System.Diagnostics.Stopwatch.GetElapsedTime(began), videoBytes, once: false);
-        return frame;
+        return new(frame, videoBytes);
+    }
+
+    private async Task KeepAsync(string profile, string key, byte[] kept)
+    {
+        try { await disk.WriteAsync(profile, key, kept, Kept, CancellationToken.None); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { /* Only the next launch makes it again. */ }
     }
 
     // What a read says when the video is not there to be had, as against failing for a moment.

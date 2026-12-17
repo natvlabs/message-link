@@ -32,7 +32,8 @@ public partial class App
             log: AppLog.Write,
             skipChat: chat => InstagramIdentity.OwnsAny(chat.Id),
             skipPhoto: InstagramIdentity.OwnsMedia,
-            hasStill: attachment => ProviderMedia.IsVideoStill(attachment.SourceUrl));
+            hasStill: attachment => ProviderMedia.IsVideoStill(attachment.SourceUrl),
+            stills: StillsFor(preparer));
         var settle = ProgressIndicator.QuietRemaining(ProgressIndicator.StartupQuiet) + RecentPhotosSettle;
         _ = Task.Run(() => warmer.RunAsync(settle, snoozeLifetime.Token));
     }

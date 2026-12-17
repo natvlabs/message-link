@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using MessageLink.App.Services;
+using MessageLink.App.Services.Messenger;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
@@ -56,7 +57,77 @@ internal static partial class ProtocolMediaChecks
         await ClientStillUnchangedAsync();
         await ClientStillSharedAsync();
         await ClientStillGivesUpAsync();
+        await StillAheadOverNetworkAsync();
+        await StillAheadOnThisPcAsync();
         ClientStillWiring();
+    }
+
+    private static ProtocolSeams SeamsOver(LoopbackProtocol protocol, ClientVideoStills? stills = null) =>
+        ProtocolSeams.Over(protocol.Client, new ServerStateCache(), new CopyingProtector(), new PrivateReading(), stills: stills);
+
+    // A client of a server on the network, as the window builds it, makes the still ahead itself: the clip crosses once, the
+    // host is asked to prepare nothing, and the tile that opens later finds the still made.
+    private static async Task StillAheadOverNetworkAsync()
+    {
+        using var world = new StillsWorld();
+        using var rig = new Rig();
+        using var seams = SeamsOver(rig.Protocol, world.Stills());
+        var video = VideoOf("google-media:CLIP-AHEAD");
+        rig.Fake.Files[video.Id!] = Bytes(Chunk + 5, 68);
+        Check(await Within(seams.Ports.MediaPreparer.PrepareImageAsync(video)) == Chunk + 5 && world.Extractions == 1, "made ahead, from the whole clip");
+        var reads = rig.Protocol.Calls.Count(ProtocolMethods.MediaRead);
+        Check(await Within(seams.Ports.MediaPreparer.PrepareImageAsync(video)) == 0, "already kept");
+        Check((await Within(seams.Ports.MediaReader.ReadImageAsync(video, inline: true))).SequenceEqual(StillFrame), "the tile draws it");
+        Check(rig.Protocol.Calls.Count(ProtocolMethods.MediaRead) == reads && world.Extractions == 1 && rig.Protocol.Calls.Count(ProtocolMethods.MediaPrepare) == 0,
+            "neither downloaded nor made again, and the host not asked to prepare it");
+        Console.WriteLine("PASS A client of a server on the network makes a video's still ahead itself, once, and the tile draws the one it kept");
+    }
+
+    // The PC's own server makes the still, asked as the window asks it: once, whether ahead or for a tile, and photos are
+    // read while more videos than a connection reads at once are waiting for theirs.
+    private static async Task StillAheadOnThisPcAsync()
+    {
+        await using var idle = new TestKit.IdleBackends();
+        using var world = new StillsWorld();
+        // The server's cache already holds the videos and the photo, so nothing is asked of a service.
+        var disk = new MediaDiskCache(Path.Combine(idle.Root, "server-media"), new XorProtector());
+        var tokens = new FakeTokens("synthetic");
+        var profile = (await NotificationIdentity.ProfileAsync(tokens))!;
+        var media = new MessageLink.App.Services.GoogleMessages.GoogleMediaBackend(idle.Google, tokens, disk);
+        var owners = new ConversationOwners(idle.Google, media, idle.Messenger, idle.Voice, idle.Instagram, null, _ => { });
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var extractor = new HeldExtractor(release.Task);
+        var router = new MediaRouter(owners, tokens, disk, frames: extractor);
+        using var protocol = ProtocolRig.Start(new ProtocolServices(Media: router, MediaPreparer: router), "0.0.0-test");
+        using var seams = SeamsOver(protocol);
+        var videos = Enumerable.Range(0, ProtocolDispatcher.MaxMediaFetches + 2).Select(index => VideoOf("google-media:LOCAL-" + index)).ToArray();
+        foreach (var video in videos) await disk.WriteAsync(profile, video.Id!, Bytes(50, 69), TimeSpan.FromDays(1));
+        var photo = AttachmentOf("google-media:LOCAL-PHOTO");
+        await disk.WriteAsync(profile, photo.Id!, Bytes(30, 70), TimeSpan.FromDays(1));
+
+        var ahead = seams.Ports.MediaPreparer.PrepareImageAsync(videos[0]);
+        var tiles = videos.Select(video => seams.Ports.MediaReader.ReadImageAsync(video, inline: true)).ToArray();
+        await Within(extractor.Entered.Task);
+        Check((await Within(seams.Ports.MediaReader.ReadImageAsync(photo, inline: true))).SequenceEqual(Bytes(30, 70)), "a photo is read while every video waits");
+        Check(!ahead.IsCompleted && tiles.All(tile => !tile.IsCompleted), "the stills were still being made");
+        release.SetResult();
+        Check(await Within(ahead) == 50 && (await Within(Task.WhenAll(tiles))).All(still => still.SequenceEqual(StillFrame)), "each tile has its still");
+        Check(extractor.Extractions == videos.Length, "each made once, by whichever asked first: " + extractor.Extractions);
+        Check(await Within(seams.Ports.MediaPreparer.PrepareImageAsync(videos[1])) == 0 && extractor.Extractions == videos.Length, "one already kept costs nothing");
+        Console.WriteLine("PASS The server on this PC makes each video's still once, ahead or for its tile, and photos are read while the stills are being made");
+    }
+
+    private sealed class HeldExtractor(Task release) : IVideoFrameExtractor
+    {
+        public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Extractions;
+        public async Task<byte[]?> ExtractJpegAsync(byte[] video, string mimeType, int longEdge, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Extractions);
+            Entered.TrySetResult();
+            await release.WaitAsync(cancellationToken);
+            return StillFrame;
+        }
     }
 
     // A media proxy over the rig with the world's stills, as ProtocolSeams.Over builds a server's client's.
@@ -186,17 +257,12 @@ internal static partial class ProtocolMediaChecks
         Check(createLocal.Contains("var stills = remote ? ClientVideoStills.Create(provider.GetService<IVideoFrameExtractor>(), protector, serverId, AppLog.Write) : null;", StringComparison.Ordinal)
             && createLocal.Contains("stills: stills);", StringComparison.Ordinal) && !createLocal.Contains("MediaDiskCache>", StringComparison.Ordinal),
             "a client of a server on the network is not built with its own stills, or one on this PC is");
-        Check(Code("src", "MessageLink.App", "Services", "ProtocolSeams.cs").Contains("stills: stills is null ? null : stills.Answer", StringComparison.Ordinal), "ProtocolSeams.Over hands the stills to the media proxy");
         // The tile's path reaches it: VideoStillTile is given App.MediaReader, which with a server is the seams'
         // MediaProxy, and asks it inline.
         Check(Code("src", "MessageLink.App", "Views", "MessageBubble.xaml.cs").Contains("new VideoStillTile(App.Ports.MediaReader, attachment, play)", StringComparison.Ordinal)
             && Code("src", "MessageLink.App", "Views", "VideoStillTile.cs").Contains("AttachmentPreviews.For(reader).LoadAsync(video, token)", StringComparison.Ordinal)
             && Code("src", "MessageLink.App", "Views", "AttachmentPreviews.cs").Contains("reader.ReadImageAsync(attachment, token, inline: true)", StringComparison.Ordinal)
-            && Code("src", "MessageLink.App", "Services", "ClientPortRegistrations.cs").Contains("ServiceDescriptor.Singleton<IMediaReader>(sp => Ports(sp).MediaReader)", StringComparison.Ordinal)
-            // That reader is the media proxy ProtocolSeams.Over built with the stills, handed to the port set as it is.
-            && Code("src", "MessageLink.App", "Services", "ProtocolSeams.cs").Contains("ClientPorts.Over(client, state, messaging, media, identity)", StringComparison.Ordinal)
-            && Code("src", "MessageLink.Client", "ClientPorts.cs").Contains("MediaReader = media, Attachments = media,", StringComparison.Ordinal)
-            && !Code("src", "MessageLink.Client", "ClientPorts.cs").Contains("new MediaProxy(", StringComparison.Ordinal),
+            && Code("src", "MessageLink.App", "Services", "ClientPortRegistrations.cs").Contains("ServiceDescriptor.Singleton<IMediaReader>(sp => Ports(sp).MediaReader)", StringComparison.Ordinal),
             "the video tile no longer reaches the proxy's inline read");
         Console.WriteLine("PASS The client's frames live in Server\\video-stills.db, never media.db; CreateLocal builds them for a server's client, and the video tile reads through them");
     }

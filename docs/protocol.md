@@ -1053,7 +1053,8 @@ and could refresh the page on failure.
 | `total` | integer | yes | The whole item's size in bytes. |
 
 `media.prepare` warms the server's cache with a picture or a GIF clip before the conversation opens. Nothing it fetches
-comes back; a client reads the picture with `media.read`.
+comes back; a client reads the picture with `media.read`. For a video that came with no still, a server that can decode
+video makes one and keeps it; `bytes` is then the video's size.
 
 | MediaPrepareParams | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1063,7 +1064,7 @@ comes back; a client reads the picture with `media.read`.
 | MediaPrepared | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `fetched` | boolean | yes | Something was downloaded. |
-| `bytes` | integer | no | A picture's size; 0 when it was already held. Absent for a clip. |
+| `bytes` | integer | no | A picture's size; 0 when it was already held. Absent for a clip and for a picture not warmed. |
 
 | RequestCardParams | Type | Required | Meaning |
 | --- | --- | --- | --- |

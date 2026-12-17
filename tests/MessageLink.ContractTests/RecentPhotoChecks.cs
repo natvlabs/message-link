@@ -15,6 +15,8 @@ internal static class RecentPhotoChecks
         await BoundsAsync();
         await BudgetAsync();
         await OnceAndFreshInstallAsync();
+        VideoSizes();
+        await VideosAsync();
     }
 
     // The most recently active conversations, leaving out archived, spam, merged rows and what the caller skips (Instagram);
@@ -136,6 +138,61 @@ internal static class RecentPhotoChecks
         Check(asked.SequenceEqual(["a-fail", "a-ok", "a-new"]) && second is { Number: 3, Photos: 1, Fetched: 1 });
         Check(RecentPhotos.PassDelays.Length == 3 && RecentPhotos.PassDelays[0] == TimeSpan.Zero);
         Console.WriteLine("PASS Recent photos: each picture is tried once a launch, and a fresh install's later passes prepare rows as they arrive");
+    }
+
+    private const long Megabyte = 1024 * 1024;
+    private static MessageAttachment Video(string id, long? size, string? still = null) => new(id + ".mp4", "video", "video/mp4", size, false, false, false, id, still);
+
+    // The limit is on what would be downloaded: Google sends a still as a file of its own, so its video's size says nothing.
+    // Messenger and Instagram name theirs as they name the video, and are asked for no more than before.
+    private static void VideoSizes()
+    {
+        Func<MessageAttachment, bool> hasStill = video => ProviderMedia.IsVideoStill(video.SourceUrl);
+        string[] Chosen(params MessageAttachment[] media) =>
+            [.. RecentPhotos.Newest([Message("m", Now, media)], 10, 8 * Megabyte, hasStill, makesStill: new StillsAhead((_, _) => Task.FromResult<long?>(1), () => false).Wants).Select(photo => photo.Id!)];
+        Check(Chosen(Video("google-media:large", 60 * Megabyte, "google-preview:large"), Video("messenger-media:large", 9 * Megabyte, "messenger-media:still"),
+            Video("messenger-media:small", Megabyte, "messenger-media:still"), Video("instagram-media:large", 9 * Megabyte, "instagram-media:still"),
+            Photo("google-media:photo") with { Size = 9 * Megabyte }).SequenceEqual(["google-media:large", "messenger-media:small"]));
+        Check(Chosen(Video("google-media:ahead", 20 * Megabyte), Video("google-media:over", 26 * Megabyte), Video("google-media:unknown", null),
+            Video("messenger-media:none", Megabyte)).SequenceEqual(["google-media:ahead"]));
+        // A conversation's newest pictures decide which videos are made, but a video never takes a photo's place.
+        ChatMessage[] mixed = [Message("new", Now, Video("google-media:v1", Megabyte), Photo("p1"), Video("google-media:v2", Megabyte), Video("google-media:v3", Megabyte)),
+            Message("old", Now.AddMinutes(-1), Photo("p2"), Photo("p3"), Photo("p4"))];
+        Check(RecentPhotos.Newest(mixed, 3, 8 * Megabyte, hasStill, makesStill: ProviderMedia.DerivesVideoStill).Select(photo => photo.Id)
+            .SequenceEqual(["google-media:v1", "p1", "google-media:v2", "p2", "p3"]));
+        Console.WriteLine("PASS Recent photos: a large video's own thumbnail is prepared whatever the video's size, and a video without one within 25 MB; Messenger and Instagram as before");
+    }
+
+    // Stills to make come after every photo, spend the same budget, and cost it nothing when already kept. On a metered
+    // connection there are none, and none takes a photo's place.
+    private static async Task VideosAsync()
+    {
+        var chats = Enumerable.Range(0, 3).Select(index => Chat("c" + index, Now.AddMinutes(-index))).ToList();
+        var asked = new List<string>();
+        bool metered = false, fails = false;
+        Task<long?> Prepare(MessageAttachment photo, CancellationToken _)
+        {
+            asked.Add(photo.Id!);
+            if (fails && photo.Type == "video") throw new InvalidOperationException("media_unavailable");
+            return Task.FromResult<long?>(photo.Id == "google-media:c0" ? 0 : photo.Type == "video" ? 20 * Megabyte : Megabyte);
+        }
+        RecentPhotos Warmer() => new(
+            _ => Task.FromResult<IReadOnlyList<ChatSummary>>(chats),
+            (chat, _) => Task.FromResult<IReadOnlyList<ChatMessage>>([Message(chat.Id + "-m", Now, Video("google-media:" + chat.Id, 20 * Megabyte), Photo(chat.Id + "-p"))]),
+            Prepare, limits: new(PerConversation: 1, PaceSeconds: 0), stills: new StillsAhead(Prepare, () => metered));
+        var pass = await Warmer().RunPassAsync(CancellationToken.None);
+        // 3 MB of photos and 20 MB of c1's video leave too little of the 40 MB for c2's.
+        Check(asked.SequenceEqual(["c0-p", "c1-p", "c2-p", "google-media:c0", "google-media:c1"]) && pass is { Held: 1, Fetched: 4, Skipped: 1 });
+        asked.Clear();
+        // A video that gave no still was downloaded all the same: one leaves too little for the next.
+        fails = true;
+        pass = await Warmer().RunPassAsync(CancellationToken.None);
+        Check(asked.SequenceEqual(["c0-p", "c1-p", "c2-p", "google-media:c0"]) && pass is { Fetched: 3, Failed: 1, Skipped: 2, Bytes: 23 * Megabyte });
+        asked.Clear();
+        metered = true;
+        await Warmer().RunPassAsync(CancellationToken.None);
+        Check(asked.SequenceEqual(["c0-p", "c1-p", "c2-p"]));
+        Console.WriteLine("PASS Recent photos: stills made from videos come after the photos and within the launch budget, and none on a metered connection");
     }
 
     private static ChatSummary Chat(string id, DateTimeOffset at) => new(id, "account", "Synthetic", "Network", "single", at, 0,
