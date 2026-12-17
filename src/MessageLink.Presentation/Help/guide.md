@@ -614,6 +614,7 @@ Message Link shows Windows notifications while it's running, including from the 
 - **Never** for muted, archived or spam conversations, services you switched off, your own messages, edits, or messages that arrived more than 10 minutes before the PC reconnected.
 - A conversation you asked to **Remind me later** stays quiet, then gives one reminder at that time.
 - **Remind me about unread messages** (off by default) repeats a notification every 15 minutes until the conversation is read, muted or snoozed, for up to a day, and stays quiet while you're using Message Link or away.
+  When you combine Google Voice calls and voicemail with Google Messages, only unread texts count toward a text reminder. An unread call or voicemail won't keep a text reminder going.
 
 ### Pausing {#pausing-notifications}
 
