@@ -6,9 +6,13 @@ import com.natvlabs.messagelink.protocol.ChatMessage
 import com.natvlabs.messagelink.protocol.MediaChunk
 import com.natvlabs.messagelink.protocol.MediaReadParams
 import com.natvlabs.messagelink.protocol.MessageAttachment
+import com.natvlabs.messagelink.protocol.WireJson
+import kotlinx.serialization.Serializable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
@@ -34,7 +38,7 @@ class MessagePicturesTest {
     @After fun clean() { cache.deleteRecursively() }
 
     /** media.read as the server answers it: only Messenger and Instagram hand over the smaller copy a photo names, or a video's still; every other read is the file. */
-    private inner class Server(private val file: ByteArray = whole, private val makesStills: Boolean = false) : MediaRead {
+    private inner class Server(private val file: ByteArray = whole, val makesStills: Boolean = false) : MediaRead {
         val asked = ArrayList<MediaReadParams>()
         /** How many times something was read from its beginning. */
         val reads get() = asked.filter { it.offset == 0L }
@@ -57,8 +61,12 @@ class MessagePicturesTest {
     }
 
     /** The screens' pictures over [server], as after the app starts: nothing in memory, the folders as they were left. */
-    private fun started(server: MediaRead, pixels: OwnPixels = OwnPixels(server)): MessagePictures {
+    private fun started(
+        server: MediaRead, pixels: OwnPixels = OwnPixels(server),
+        capability: MutableStateFlow<Boolean?> = MutableStateFlow((server as? Server)?.makesStills == true),
+    ): MessagePictures {
         val source = object : PictureSource {
+            override val makesVideoStills = capability
             override fun ownPicture(picture: Picture) = pixels.own(picture)
             override suspend fun picture(picture: Picture, inline: Boolean) = pixels.picture(picture, inline)
             override suspend fun download(media: Picture, into: File, save: Boolean) = pixels.download(media, into, save)
@@ -263,6 +271,39 @@ class MessagePicturesTest {
         assertEquals(0, server.asked.size)
     }
 
+    @Serializable private data class Example(val ask: Boolean, val video: MessageAttachment)
+
+    @Test fun thePhoneAndWindowsAskForTheSameVideoStills() {
+        val examples = javaClass.getResourceAsStream("/video-stills.json")!!.bufferedReader().use { it.readText() }
+        for ((ask, attachment) in WireJson.decodeFromString<List<Example>>(examples))
+            assertEquals(attachment.id, ask, Picture(attachment.id!!, attachment).stillFromServer)
+    }
+
+    @Test fun theFirstTileWaitsForTheServersChoiceBeforeDownloading() = runBlocking {
+        val server = Server(makesStills = true)
+        val capability = MutableStateFlow<Boolean?>(null)
+        val pictures = started(server, capability = capability)
+        val tile = async { pictures.picture(video("google-media:opening"), inline = true) }
+        withTimeout(5_000) { capability.subscriptionCount.first { it > 0 } }
+        assertTrue(server.asked.isEmpty())
+        capability.value = true
+        assertArrayEquals(small, tile.await())
+        assertEquals(listOf(true to false), server.reads.map { it.inline to it.save })
+    }
+
+    @Test fun aMissingServerStillKeepsThePhonesDownloadLimits() = runBlocking {
+        val server = Server()
+        val pictures = started(server, capability = MutableStateFlow(true))
+        metered = true
+        assertNull(pictures.picture(video("google-media:metered"), inline = true))
+        metered = false
+        assertNull(pictures.picture(video("google-media:large", size = (8L shl 20) + 1), inline = true))
+        assertNull(pictures.picture(video("google-media:unknown", size = null), inline = true))
+        assertTrue(server.reads.size == 3 && server.reads.all { it.inline && !it.save })
+        assertArrayEquals(FRAME, pictures.picture(video("google-media:small", size = 8L shl 20), inline = true))
+        assertEquals(listOf(false, true), server.reads.takeLast(2).map { it.save })
+    }
+
     @Test fun aGoogleVideoSentWithoutAStillShowsTheOneTheServerMakes() = runBlocking {
         metered = true
         for (clip in listOf(video("google-media:v", size = 90L shl 20), video("gvoice-media:v", size = null))) {
@@ -280,11 +321,11 @@ class MessagePicturesTest {
     @Test fun aServerThatMakesNoStillsLeavesTheVideoToThePhone() = runBlocking {
         val server = Server()
         assertArrayEquals(FRAME, started(server).picture(video("google-media:v"), inline = true))
-        assertEquals("asked for a still, then read as the video", listOf(false, true), server.reads.map { it.save })
-        // Voice's answer is the video itself: given up after its first part.
+        assertEquals("no inline request to an older server", listOf(true), server.reads.map { it.save })
+        // Voice would answer with the video itself.
         val voice = Server(ByteArray(3 * OwnPixels.MEDIA_CHUNK) { 1 })
         assertNull(started(voice).picture(video("gvoice-media:v", size = null), inline = true))
-        assertEquals(1, voice.asked.size)
+        assertEquals(0, voice.asked.size)
     }
 
     @Test fun aDownloadBegunAgainAtOnceIsNotLostToTheOneGivenUp() = runBlocking {

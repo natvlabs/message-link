@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using MessageLink.App.Services;
 using MessageLink.App.Services.Messenger;
@@ -8,8 +9,7 @@ using MessageLink.Protocol;
 using MessageLink.Storage;
 using static ProtocolTransportChecks;
 
-// A client of a Message Link Server makes the still of a video whose network sent none: a Linux server has no frame
-// extractor and decodes nothing, so the client reads the clip whole the way playing it does (media.read with save),
+// When the server cannot make a still, the client reads the clip whole the way playing it does (media.read with save),
 // makes the frame with its own extractor through VideoStills, and keeps it in a cache of its own, never this PC's
 // media.db. The extractor here is a fake; the Windows one needs a player.
 internal static partial class ProtocolMediaChecks
@@ -53,6 +53,8 @@ internal static partial class ProtocolMediaChecks
 
     private static async Task ClientVideoStillsAsync()
     {
+        await BeforeFirstStateAsync();
+        await ServerStillAsync();
         await ClientStillMadeOnceAsync();
         await ClientStillUnchangedAsync();
         await ClientStillSharedAsync();
@@ -60,6 +62,54 @@ internal static partial class ProtocolMediaChecks
         await StillAheadOverNetworkAsync();
         await StillAheadOnThisPcAsync();
         ClientStillWiring();
+    }
+
+    private static async Task BeforeFirstStateAsync()
+    {
+        using var world = new StillsWorld();
+        using var rig = new Rig();
+        using var seams = SeamsOver(rig.Protocol, world.Stills());
+        var video = VideoOf("google-media:opening");
+        rig.Fake.Images[video.Id + ":inline"] = StillFrame;
+        rig.Fake.Files[video.Id!] = Bytes(10, 68);
+        var first = seams.Ports.MediaReader.ReadImageAsync(video, inline: true);
+        var ahead = seams.Ports.MediaPreparer.PrepareImageAsync(video);
+        seams.State.Apply(HarnessServer.StateFor("test") with { Limits = new ServerLimits(MakesVideoStills: true) });
+        Check((await Within(first)).SequenceEqual(StillFrame) && rig.Fake.CallsOf("copy") == 0, "the first tile waits for the capability");
+        // This fake has no preparation port. Both the tile and look-ahead should have asked for one.
+        await Catch(() => ahead);
+        Check(rig.Protocol.Calls.Count(ProtocolMethods.MediaPrepare) == 2, "look-ahead also waits for the capability");
+    }
+
+    private static async Task ServerStillAsync()
+    {
+        using var world = new StillsWorld();
+        using var rig = new Rig();
+        using var seams = SeamsOver(rig.Protocol, world.Stills());
+        seams.State.Apply(HarnessServer.StateFor("test") with { Limits = new ServerLimits(MakesVideoStills: true) });
+        var path = Path.Combine(RepositoryRoot(), "android", "app", "src", "test", "resources", "video-stills.json");
+        using var examples = JsonDocument.Parse(File.ReadAllText(path));
+        foreach (var example in examples.RootElement.EnumerateArray())
+        {
+            var video = example.GetProperty("video").Deserialize<MessageAttachment>(ProtocolJson.Options)!;
+            var ask = example.GetProperty("ask").GetBoolean();
+            Check(ProviderMedia.DerivesVideoStill(video) == ask, "server thumbnail eligibility " + video.Id);
+            if (!ask) continue;
+            rig.Fake.Images[video.Id + ":inline"] = StillFrame;
+            rig.Fake.Files[video.Id!] = Bytes(10, 68);
+            Check((await Within(seams.Ports.MediaReader.ReadImageAsync(video, inline: true))).SequenceEqual(StillFrame), "server still");
+        }
+        Check(world.Extractions == 0 && rig.Fake.CallsOf("copy") == 0 && rig.Fake.CallsOf("read") == 3, "only the stills cross the connection");
+
+        var missing = VideoOf("google-media:missing") with { Size = 90L << 20 };
+        var failure = await Catch(() => seams.Ports.MediaReader.ReadImageAsync(missing, inline: true));
+        Check(failure is not null && rig.Fake.CallsOf("copy") == 0, "a missing server still never starts a full download");
+        seams.State.Apply(HarnessServer.StateFor("test"));
+        var small = VideoOf("google-media:small");
+        rig.Fake.Files[small.Id!] = Bytes(10, 68);
+        await Within(seams.Ports.MediaReader.ReadImageAsync(small, inline: true));
+        Check(world.Extractions == 1 && rig.Fake.CallsOf("copy") == 1, "a server that stops making stills leaves them to the client");
+        Console.WriteLine("PASS Windows reads only server thumbnails when offered and makes its own after reconnecting to an older server");
     }
 
     private static ProtocolSeams SeamsOver(LoopbackProtocol protocol, ClientVideoStills? stills = null) =>
@@ -72,11 +122,13 @@ internal static partial class ProtocolMediaChecks
         using var world = new StillsWorld();
         using var rig = new Rig();
         using var seams = SeamsOver(rig.Protocol, world.Stills());
+        seams.State.Apply(HarnessServer.StateFor("test"));
         var video = VideoOf("google-media:CLIP-AHEAD");
         rig.Fake.Files[video.Id!] = Bytes(Chunk + 5, 68);
         Check(await Within(seams.Ports.MediaPreparer.PrepareImageAsync(video)) == Chunk + 5 && world.Extractions == 1, "made ahead, from the whole clip");
         var reads = rig.Protocol.Calls.Count(ProtocolMethods.MediaRead);
-        Check(await Within(seams.Ports.MediaPreparer.PrepareImageAsync(video)) == 0, "already kept");
+        seams.State.Apply(HarnessServer.StateFor("test") with { Limits = new ServerLimits(MakesVideoStills: true) });
+        Check(await Within(seams.Ports.MediaPreparer.PrepareImageAsync(video)) == 0, "already kept before the server upgrade");
         Check((await Within(seams.Ports.MediaReader.ReadImageAsync(video, inline: true))).SequenceEqual(StillFrame), "the tile draws it");
         Check(rig.Protocol.Calls.Count(ProtocolMethods.MediaRead) == reads && world.Extractions == 1 && rig.Protocol.Calls.Count(ProtocolMethods.MediaPrepare) == 0,
             "neither downloaded nor made again, and the host not asked to prepare it");
@@ -115,6 +167,10 @@ internal static partial class ProtocolMediaChecks
         Check(await Within(ahead) == 50 && (await Within(Task.WhenAll(tiles))).All(still => still.SequenceEqual(StillFrame)), "each tile has its still");
         Check(extractor.Extractions == videos.Length, "each made once, however many asked: " + extractor.Extractions);
         Check(await Within(seams.Ports.MediaPreparer.PrepareImageAsync(videos[1])) == 0 && extractor.Extractions == videos.Length, "one already kept costs nothing");
+        using var remote = SeamsOver(protocol, world.Stills());
+        remote.State.Apply(HarnessServer.StateFor("test") with { Limits = new ServerLimits(MakesVideoStills: true) });
+        Check(await Within(remote.Ports.MediaPreparer.PrepareImageAsync(videos[0])) == 0 && world.Extractions == 0,
+            "a remote client prepares on the server and finds the frame it kept");
         Console.WriteLine("PASS The server on this PC makes each video's still once, ahead or for its tile, and photos are read while the stills are being made");
     }
 
@@ -131,15 +187,19 @@ internal static partial class ProtocolMediaChecks
         }
     }
 
-    // A media proxy over the rig with the world's stills, as ProtocolSeams.Over builds a server's client's.
-    private static MediaProxy StillsProxy(Rig rig, StillsWorld world, string serverId = "server-a") =>
-        new(rig.Protocol.Client, new ServerStateCache(), stills: world.Stills(serverId).Answer);
+    private static ProtocolSeams OlderServer(Rig rig, StillsWorld world, string serverId = "server-a")
+    {
+        var seams = SeamsOver(rig.Protocol, world.Stills(serverId));
+        seams.State.Apply(HarnessServer.StateFor("test"));
+        return seams;
+    }
 
     private static async Task ClientStillMadeOnceAsync()
     {
         using var world = new StillsWorld();
         using var rig = new Rig();
-        var proxy = StillsProxy(rig, world);
+        using var seams = OlderServer(rig, world);
+        var proxy = seams.Ports.MediaReader;
         int Reads() => rig.Protocol.Calls.Count(ProtocolMethods.MediaRead);
 
         // Made once: the clip crosses once by the save path (two chunks), one frame is made from exactly its bytes, and
@@ -155,11 +215,11 @@ internal static partial class ProtocolMediaChecks
         // From the new cache: no media.read and no extraction, in this session or the next.
         var second = await Within(proxy.ReadImageAsync(video, inline: true));
         Check(second.SequenceEqual(StillFrame) && Reads() == 2 && rig.Fake.CallsOf("copy") == 1 && world.Extractions == 1, "a second read is the cache's: no media.read, no extraction");
-        var later = StillsProxy(rig, world);
-        Check((await Within(later.ReadImageAsync(video, inline: true))).SequenceEqual(StillFrame) && Reads() == 2 && world.Extractions == 1, "a later session finds it on disk");
+        using var later = OlderServer(rig, world);
+        Check((await Within(later.Ports.MediaReader.ReadImageAsync(video, inline: true))).SequenceEqual(StillFrame) && Reads() == 2 && world.Extractions == 1, "a later session finds it on disk");
         // Another server's frames are not this one's: the same cache file under another pin makes its own.
-        var other = StillsProxy(rig, world, "server-b");
-        Check((await Within(other.ReadImageAsync(video, inline: true))).SequenceEqual(StillFrame) && world.Extractions == 2, "kept per server");
+        using var other = OlderServer(rig, world, "server-b");
+        Check((await Within(other.Ports.MediaReader.ReadImageAsync(video, inline: true))).SequenceEqual(StillFrame) && world.Extractions == 2, "kept per server");
         Check(world.Log.Count(line => line.StartsWith("media video still provider=google source=frame ", StringComparison.Ordinal)) >= 2
             && world.Log.All(line => Regex.IsMatch(line, @"^media video still provider=google source=(frame|none) ms=\d+ video_kb=\d+$")), "VideoStills' line, in its fixed format, with no id");
         Console.WriteLine("PASS A client's inline read of a video with no still copies the clip once by the save path, extracts once, and serves the next read from its own cache with no media.read");
@@ -169,7 +229,8 @@ internal static partial class ProtocolMediaChecks
     {
         using var world = new StillsWorld();
         using var rig = new Rig();
-        var proxy = StillsProxy(rig, world);
+        using var seams = OlderServer(rig, world);
+        var proxy = seams.Ports.MediaReader;
         var video = VideoOf("google-media:CLIP-ONE");
         rig.Fake.Files[video.Id!] = Bytes(100, 61);
 
@@ -194,7 +255,8 @@ internal static partial class ProtocolMediaChecks
     {
         using var world = new StillsWorld();
         using var rig = new Rig();
-        var proxy = StillsProxy(rig, world);
+        using var seams = OlderServer(rig, world);
+        var proxy = seams.Ports.MediaReader;
         int Reads() => rig.Protocol.Calls.Count(ProtocolMethods.MediaRead);
 
         // Tiles that ask together share one transfer and one extraction.
@@ -220,7 +282,8 @@ internal static partial class ProtocolMediaChecks
     {
         using var world = new StillsWorld();
         using var rig = new Rig();
-        var proxy = StillsProxy(rig, world);
+        using var seams = OlderServer(rig, world);
+        var proxy = seams.Ports.MediaReader;
         int Reads() => rig.Protocol.Calls.Count(ProtocolMethods.MediaRead);
 
         // A clip that gives no frame is not read and decoded again every time its tile is drawn: unavailable, said

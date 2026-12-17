@@ -25,9 +25,7 @@ internal sealed partial class ProtocolSeams
                 relaunchForRestore: App.RelaunchForServerRestore, packageClosing: WindowsStoreUpdates.PackageClosing);
         // The replica of a server on the network is filed under the certificate this client pins, so pairing with another server starts another replica.
         var serverId = remote ? ReplicatedStateStore.ServerIdOf(settings!.Fingerprint) : ReplicatedStateStore.LocalServer;
-        // The server decodes no video (a Linux one cannot), so a still made from a clip is this client's, kept in a cache of its own and never
-        // in this PC's media.db (ClientVideoStills).
-        // Only for a server on the network: the server on this PC makes its stills itself, and asking it for the clip would copy it once more for nothing.
+        // A remote server may lack a decoder. Keep any frames made here apart from this PC's media.db.
         var stills = remote ? ClientVideoStills.Create(provider.GetService<IVideoFrameExtractor>(), protector, serverId, AppLog.Write) : null;
         return Over(link.Client, link.State, protector, provider.GetRequiredService<PrivateReading>(), link: link, serverId: serverId, stills: stills);
     }

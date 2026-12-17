@@ -431,6 +431,8 @@ class LiveInbox(
     private fun outgoingHeld(chatId: String): Set<String> =
         (threadCopy.messagesOf(chatId).orEmpty() +listOfNotNull(summaries[chatId]?.preview)).filter { it.isOutgoing }.takeLast(KNOWN_OUTGOING).mapTo(HashSet()) { it.id }
 
+    override val makesVideoStills = MutableStateFlow<Boolean?>(null)
+
     /** The phone's own pixels for what it sends, and the pictures read from the server (OwnPixels). */
     private val pixels = OwnPixels({ session.read(Methods.MediaRead, paramsOf(it), MediaChunk.serializer()) }, log)
 
@@ -791,6 +793,7 @@ class LiveInbox(
                 keepsScheduledFiles.value = firesScheduled.value &&
                     ((session.status.value as? Link.Connected)?.version ?: 0) >= com.natvlabs.messagelink.protocol.SCHEDULED_FILES
                 keepsRepeats.value = state.limits?.repeats == true
+                makesVideoStills.value = state.limits?.makesVideoStills == true
                 firstMessageLimit = state.limits?.maxFirstMessageLength ?: 0
                 typingNotes.canSend = state.typing?.canSend == true
                 // A merge's pin is passed over while the server says its service waits on sign-in (AccountHealths), and held again once it connects.

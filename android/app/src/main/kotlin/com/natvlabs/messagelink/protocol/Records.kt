@@ -279,7 +279,7 @@ data class TypingState(val canReceive: Boolean = false, val canSend: Boolean = f
  * repeating prompts in Hermes threads (repeats.*, protocol 31). Absent is false.
  */
 @Serializable
-data class HostLimits(val firesScheduled: Boolean = false, val maxFirstMessageLength: Int = 0, val repeats: Boolean = false)
+data class HostLimits(val firesScheduled: Boolean = false, val maxFirstMessageLength: Int = 0, val repeats: Boolean = false, val makesVideoStills: Boolean = false)
 
 @Serializable
 data class SharedRow(val key: String = "", val rev: Long = 0, val value: JsonElement? = null, val deleted: Boolean = false, val size: Int = 0) {

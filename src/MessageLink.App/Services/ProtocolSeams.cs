@@ -1,6 +1,7 @@
 using MessageLink.Client;
 using MessageLink.Core.Backend;
 using MessageLink.Core.Services;
+using MessageLink.Core.Messaging;
 using MessageLink.Presentation.Services;
 using MessageLink.Protocol;
 
@@ -62,26 +63,25 @@ internal sealed partial class ProtocolSeams : IDisposable
         LocalLink? link = null, string? serverId = null, ClientVideoStills? stills = null)
     {
         var messaging = new MessagingProxy(client, state, log: AppLog.Write);
-        // A picture the window itself drafted is the client's own (DraftMediaStore), so it answers for that before the server is asked. So is a
-        // still made from a video, given a client that makes them (a network server's: CreateLocal); the server on this PC makes its own.
+        var host = new MediaPrepareProxy(client);
         var media = new MediaProxy(client, state, attachment => DraftMediaStore.TryRead(attachment.SourceUrl, out _),
-            draftBytes: attachment => DraftMediaStore.TryRead(attachment.SourceUrl, out var bytes) ? bytes : null, stills: stills is null ? (video, _, token) => ReadServerStill(client, video, token) : stills.Answer);
+            draftBytes: attachment => DraftMediaStore.TryRead(attachment.SourceUrl, out var bytes) ? bytes : null,
+            stills: (video, read, token) => ProviderMedia.DerivesVideoStill(video) ? ReadStillAsync(video, read, token) : null);
         // The first frame draws from this PC's memory of the last identity, never from the server's first state.
         var identity = new StateIdentity(state, new LastKnownIdentity(ClientLayout.WindowIdentity(AppPaths.DataRoot), protector), AppLog.Write);
         return new ProtocolSeams(client, link, state, messaging, ClientPorts.Over(client, state, messaging, media, identity,
-            stills is null ? null : (video, token) => stills.Prepare(video, attempt => media.ReadWholeAsync(video, attempt), token)), identity,
+            (video, token) => stills is not null && ProviderMedia.DerivesVideoStill(video)
+                ? stills.PrepareAsync(video, state, host, attempt => media.ReadWholeAsync(video, attempt), token) : null), identity,
             // What the server acts on and only this client knows, stated to it (client.state): once now, and whenever one of the four changes.
             new ClientStateWiring(client, reading)) { ServerId = serverId ?? ReplicatedStateStore.LocalServer, StillsCache = stills?.Cache };
-    }
 
-    // A still the server on this PC makes. It is asked to make it first (media.prepare), since a media.read that waits for a whole video holds one of the few
-    // places this connection's photos are read in; the read then finds the still made. When none could be made, the read says why.
-    private static Task<byte[]>? ReadServerStill(ProtocolClient client, MessageLink.Core.Messaging.MessageAttachment video, CancellationToken token)
-    {
-        return ProviderMedia.DerivesVideoStill(video) ? ReadAsync() : null;
-        async Task<byte[]> ReadAsync()
+        async Task<byte[]> ReadStillAsync(MessageAttachment video, Func<CancellationToken, Task<byte[]>> read, CancellationToken token)
         {
-            try { await new MediaPrepareProxy(client).PrepareImageAsync(video, token).ConfigureAwait(false); }
+            if (stills is not null && await stills.ReadAsync(video, state, read, token).ConfigureAwait(false) is { } frame) return frame;
+
+            // Prepare first so waiting for a whole video doesn't occupy one of the connection's photo slots.
+            // If preparation fails, the inline read reports why. Never retry it as a whole video.
+            try { await host.PrepareImageAsync(video, token).ConfigureAwait(false); }
             catch (Exception) when (!token.IsCancellationRequested) { }
             return await MediaTransfer.ReadAsync(client, video, inline: true, token).ConfigureAwait(false);
         }

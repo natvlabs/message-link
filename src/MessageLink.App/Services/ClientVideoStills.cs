@@ -1,12 +1,13 @@
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
+using MessageLink.Protocol;
 
 namespace MessageLink.App.Services;
 
 /// <summary>
-/// The still behind a video's play button, made by a client of a Message Link Server. A Linux server has no frame extractor and
-/// decodes nothing, so for a video whose network sent no still (<see cref="ProviderMedia.DerivesVideoStill"/>) this
+/// The still behind a video's play button, made by a client of a Message Link Server. When a remote server
+/// cannot make stills and the service sent none (<see cref="ProviderMedia.DerivesVideoStill"/>), this
 /// client reads the clip whole as playing it does (one transfer: the server keeps it, and play finds it there) and makes the frame itself,
 /// with <see cref="VideoStills"/> as in process: one download and one extraction per video however many tiles ask, a clip that gave none
 /// left alone for a while, and the same log line.
@@ -25,6 +26,23 @@ internal sealed class ClientVideoStills(IVideoFrameExtractor extractor, MessageL
 
     private readonly VideoStills stills = new(extractor, cache, _ => Task.FromResult<string?>(serverId), log);
 
+    // A kept chat can open before the first state. Unknown is not a reason to start downloading the video.
+    private static async Task<bool> UseServerAsync(ServerStateCache state, CancellationToken token)
+    {
+        if (!state.HasState)
+        {
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Changed(object? sender, ServerState snapshot) => ready.TrySetResult();
+            state.StateChanged += Changed;
+            try
+            {
+                if (!state.HasState) await ready.Task.WaitAsync(token).ConfigureAwait(false);
+            }
+            finally { state.StateChanged -= Changed; }
+        }
+        return state.Limits.MakesVideoStills;
+    }
+
     /// <summary>The cache the frames are kept in, for Settings' Clear pictures, which empties it with media.db.</summary>
     internal MessageLink.Storage.MediaDiskCache Cache { get; } = cache;
 
@@ -42,17 +60,23 @@ internal sealed class ClientVideoStills(IVideoFrameExtractor extractor, MessageL
     public static ClientVideoStills? Create(IVideoFrameExtractor? extractor, IStateProtector protector, string serverId, Action<string>? log = null) =>
         extractor is null ? null : new(extractor, new MessageLink.Storage.MediaDiskCache(CachePath(), protector, Capacity), serverId, log);
 
-    /// <summary>
-    /// The still for <paramref name="attachment"/> when it is a video this client makes one for, from the clip <paramref name="readVideo"/> reads;
-    /// null for anything else, which the server answers.
-    /// </summary>
-    public Task<byte[]>? Answer(MessageAttachment attachment, Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken cancellationToken) =>
-        ProviderMedia.DerivesVideoStill(attachment) ? stills.ReadAsync(attachment, readVideo, cancellationToken) : null;
+    /// <summary>The client's frame, or null to ask the server for one.</summary>
+    internal async Task<byte[]?> ReadAsync(MessageAttachment video, ServerStateCache state,
+        Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken token)
+    {
+        // After a server upgrade a frame already made here may be the only remaining copy.
+        if ((!state.HasState || state.Limits.MakesVideoStills) &&
+            await Cache.ReadAsync(serverId, VideoStills.FrameKey(video), token).ConfigureAwait(false) is { } kept) return kept;
+        return await UseServerAsync(state, token).ConfigureAwait(false)
+            ? null : await stills.ReadAsync(video, readVideo, token).ConfigureAwait(false);
+    }
 
-    /// <summary>
-    /// Makes and keeps that still ahead of the tile that will draw it: the clip's bytes read, 0 when it was already kept. Null for anything else,
-    /// which the server prepares.
-    /// </summary>
-    public Task<long?>? Prepare(MessageAttachment attachment, Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken cancellationToken) =>
-        ProviderMedia.DerivesVideoStill(attachment) ? stills.PrepareAsync(attachment, readVideo, cancellationToken) : null;
+    internal async Task<long?> PrepareAsync(MessageAttachment video, ServerStateCache state, IMediaPreparer host,
+        Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken token)
+    {
+        if (await UseServerAsync(state, token).ConfigureAwait(false))
+            return await Cache.HoldsAsync(serverId, VideoStills.FrameKey(video), token).ConfigureAwait(false)
+                ? 0 : await host.PrepareImageAsync(video, token).ConfigureAwait(false);
+        return await stills.PrepareAsync(video, readVideo, token).ConfigureAwait(false);
+    }
 }

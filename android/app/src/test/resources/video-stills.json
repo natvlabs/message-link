@@ -1,0 +1,11 @@
+[
+  { "ask": true, "video": { "id": "google-media:v", "type": "video", "size": 94371840 } },
+  { "ask": true, "video": { "id": "gvoice-media:v", "type": "video" } },
+  { "ask": true, "video": { "id": "google-media:file", "type": "file", "mimeType": "video/3gpp" } },
+  { "ask": false, "video": { "id": "google-media:preview", "type": "video", "sourceUrl": "google-preview:v" } },
+  { "ask": false, "video": { "id": "google-media:loop", "type": "video", "isGif": true } },
+  { "ask": false, "video": { "id": "google-media:photo", "type": "img", "mimeType": "image/jpeg" } },
+  { "ask": false, "video": { "id": "messenger-media:v", "type": "video" } },
+  { "ask": false, "video": { "id": "instagram-media:v", "type": "video" } },
+  { "ask": false, "video": { "id": "hermes-media:v", "type": "video" } }
+]

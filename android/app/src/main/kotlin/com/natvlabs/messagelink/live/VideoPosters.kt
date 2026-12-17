@@ -5,6 +5,9 @@ import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
 import com.natvlabs.messagelink.model.Picture
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -31,10 +34,11 @@ class VideoPosters internal constructor(
 
     /** [thumbnail] gives the still the phone or the service has, null for none; [made] has the server make one from the video, null when it can't; [original] downloads the video. */
     suspend fun read(
-        picture: Picture, onScreen: Boolean, thumbnail: suspend () -> ByteArray?, made: suspend () -> ByteArray? = { null }, original: suspend () -> File?,
+        picture: Picture, onScreen: Boolean, thumbnail: suspend () -> ByteArray?,
+        serverStills: StateFlow<Boolean?>? = null, made: suspend () -> ByteArray? = { null }, original: suspend () -> File?,
     ): ByteArray? = withContext(Dispatchers.IO) {
         val began = System.nanoTime()
-        val found = find(picture, onScreen, thumbnail, made, original)
+        val found = find(picture, onScreen, thumbnail, serverStills, made, original)
         if (found != null || onScreen) log("video thumbnail from=${found?.from ?: "none"} bytes=${found?.still?.size ?: 0} " +
             "video_bytes=${found?.downloaded ?: 0} waited_ms=${(System.nanoTime() - began) / 1_000_000}")
         found?.still
@@ -43,7 +47,8 @@ class VideoPosters internal constructor(
     private class Found(val from: String, val still: ByteArray, val downloaded: Long = 0)
 
     private suspend fun find(
-        picture: Picture, onScreen: Boolean, thumbnail: suspend () -> ByteArray?, made: suspend () -> ByteArray?, original: suspend () -> File?,
+        picture: Picture, onScreen: Boolean, thumbnail: suspend () -> ByteArray?,
+        serverStills: StateFlow<Boolean?>?, made: suspend () -> ByteArray?, original: suspend () -> File?,
     ): Found? {
         val key = picture.key + "#video-poster"
         pictures.read(key)?.takeIf(isStill)?.let { return Found("kept", it) }
@@ -52,8 +57,10 @@ class VideoPosters internal constructor(
         // No clip to make one from where the still is all there is.
         if (!onScreen || picture.attachment.stillOnly) return null
         return frames.of(key) {
+            // A kept conversation can open before the first state. Wait without occupying a download or picture slot.
+            val ask = picture.stillFromServer && serverStills?.filterNotNull()?.first() == true
             downloading.withPermit {
-                made()?.takeIf(isStill)?.let { pictures.write(key, it); return@withPermit Found("server", it) }
+                if (ask) made()?.takeIf(isStill)?.let { pictures.write(key, it); return@withPermit Found("server", it) }
                 if ((picture.attachment.size ?: 0) !in 1..MOST) return@withPermit null
                 // Asked once its turn comes: the phone may have left Wi-Fi while it waited.
                 val video = if (metered()) null else original()
