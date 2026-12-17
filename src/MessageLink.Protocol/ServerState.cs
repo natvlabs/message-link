@@ -102,12 +102,15 @@ public static class AccountHealthWords
 /// <param name="ChromeOutOfDate">The Chrome this host signs Google Messages in through (protocol 14) is older than the
 /// server's image was meant to keep it (21 days since the image was built), so the client says in Settings that the
 /// server should be reinstalled. False (a host from before the flag, or one with no such Chrome) says nothing.</param>
+/// <param name="MakesVideoStills">This server makes the still for a video whose service sent none, so reading the
+/// video's picture returns a frame of it. False (a host from before the flag, or one that can't) means a client that can
+/// makes its own.</param>
 public sealed record ServerLimits(bool HasLocalActionOptions = false, int MaxFirstMessageLength = 0, int GroupNameMaximum = 0, int AddMaximum = 0, int BatchItemLimit = 0,
     bool GoogleAbsent = false, bool VoiceAbsent = false, bool InstagramAbsent = false, bool UnarchivesChats = false, bool FiresScheduled = false,
     bool ChromeOutOfDate = false,
     // Protocol 31: this server keeps and fires repeating sends (repeats.*), Hermes threads only. False: none are
     // offered.
-    bool Repeats = false);
+    bool Repeats = false, bool MakesVideoStills = false);
 
 /// <summary>Typing, in aggregate: the flags <c>ITypingService.CanReceive</c> and <c>CanSend</c> answer, which
 /// <see cref="TypingProxy"/> reads.</summary>

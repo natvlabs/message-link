@@ -10,7 +10,7 @@ public sealed record ServerStatePorts(IProviderConnectionState Connections, IMes
     ITypingService? Typing = null, IServerIdentity? Identity = null,
     bool GoogleAbsent = false, bool VoiceAbsent = false, bool InstagramAbsent = false, bool UnarchivesChats = false, bool FiresScheduled = false,
     Func<bool>? ChromeOutOfDate = null, Func<IReadOnlyList<string>>? AdditionalScopes = null,
-    IHermesAccount? Hermes = null, bool Repeats = false);
+    IHermesAccount? Hermes = null, bool Repeats = false, bool MakesVideoStills = false);
 
 /// <summary>
 /// Reads a <see cref="ServerState"/> from the real ports. It asks the ports themselves, not a copy of their rules, so
@@ -37,7 +37,7 @@ public sealed class ServerStateBuilder(ServerStatePorts ports, int batchItemLimi
         return new ServerState(scopes, accounts.Messenger?.State ?? new(false, false, false, MessengerEncryption.Unknown), accounts.Instagram?.State ?? new(false, false, null, null),
             accounts.Google?.State ?? new(false, false, false, false, null, null, false), [.. accounts.Voice?.Accounts ?? []], keys,
             new ServerLimits(ports.Actions.HasLocalActionOptions, ports.FirstMessage.MaxFirstMessageLength, ports.Groups.GroupNameMaximum, ports.Groups.AddMaximum, batchItemLimit,
-                ports.GoogleAbsent, ports.VoiceAbsent, ports.InstagramAbsent, ports.UnarchivesChats, ports.FiresScheduled, ports.ChromeOutOfDate?.Invoke() == true, ports.Repeats),
+                ports.GoogleAbsent, ports.VoiceAbsent, ports.InstagramAbsent, ports.UnarchivesChats, ports.FiresScheduled, ports.ChromeOutOfDate?.Invoke() == true, ports.Repeats, ports.MakesVideoStills),
             new TypingState(ports.Typing?.CanReceive ?? false, ports.Typing?.CanSend ?? false), new AccountRevisions(), Identity(), ports.Hermes?.State);
     }
 

@@ -17,6 +17,8 @@ figures were measured on 0.1.514.
   accounts. A fixture for the Android tests, `mlink` and the server page, not a suite of its own.
 - **Go helper tests**: 766 test functions (Messenger 423, Google Messages 150, Instagram 105, Google Voice 59,
   the tailnet door and PC node 29), run by each helper's `Build.ps1`.
+- **Video decoder** (`docker/messages-server/video-still/tests`): attacks the Linux server's decoder isolation from
+  inside, then decodes real, damaged and hostile samples. Run by the server image's build, which fails with it.
 - **Hooks** (`.githooks`): pre-commit and commit-msg refuse dashes, private words and malformed messages; pre-push
   refuses a push to `main` without a harness pass for its tree.
 - **Continuous integration** (`.github/workflows`): locked restore, read-only Go module builds and the SDK

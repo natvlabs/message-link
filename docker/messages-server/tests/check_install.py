@@ -773,7 +773,7 @@ PUBLISH_SCRIPT = ROOT / 'docker/messages-server/release/publish-linux.sh'
 INSTALL_FILES = ['install.sh', 'uninstall.sh', 'update.sh', 'messages-server.service', 'messages-server-update.service',
                  'messages-server-update.timer', 'google.conf', 'README.md']
 EXECUTABLE = {'messages-server', 'mlink', 'messenger-helper', 'instagram-helper', 'gmessages-helper', 'gvoice-helper',
-              'messages-tailnet', 'install.sh', 'uninstall.sh', 'update.sh', 'createdump'}
+              'messages-tailnet', 'messages-video-still', 'install.sh', 'uninstall.sh', 'update.sh', 'createdump'}
 PACKAGE_IMAGE = 'ghcr.io/example/messages-server@' + NIGHTLY
 COMMIT_TIME = 1762934400
 LONG_MODULE = 'github.com/example-organization/a-rather-long-module-name-for-the-door/v2@v2.13.0-20261101000000-0123456789ab'
@@ -944,7 +944,7 @@ class LinuxPackageChecks(unittest.TestCase):
         app = folder / 'app'
         files = {
             'messages-server': 0o700, 'mlink': 0o755, 'messenger-helper': 0o755, 'instagram-helper': 0o755, 'gmessages-helper': 0o755,
-            'gvoice-helper': 0o755, 'messages-tailnet': 0o755, 'createdump': 0o755, 'libSkiaSharp.so': 0o755, 'messages-server.dll': 0o600,
+            'gvoice-helper': 0o755, 'messages-tailnet': 0o755, 'messages-video-still': 0o755, 'createdump': 0o755, 'libSkiaSharp.so': 0o755, 'messages-server.dll': 0o600,
             'Zeta.dll': 0o664, 'alpha.dll': 0o644, 'messages-server.deps.json': 0o644,
             'licenses/THIRD_PARTY_NOTICES.md': 0o644, 'licenses/SMBLibrary/NOTICE.txt': 0o644, 'licenses/tailnet/go/LICENSE': 0o644,
             'licenses/tailnet/' + LONG_MODULE + '/LICENSE': 0o444,

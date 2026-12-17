@@ -160,7 +160,7 @@ internal static class ServerComposition
                 // Asked each time the state is built, of the Chrome itself, whether or not the sign-in in it is offered.
                 ChromeOutOfDate: () => remoteSignIn.Messages?.BrowserOutOfDate == true || platform.BrowserOutOfDate?.Invoke() == true,
                 AdditionalScopes: () => accounts.Added.Select(account => account.Scope.ToString()).ToArray(),
-                Hermes: parts.Hermes, Repeats: parts.Repeats),
+                Hermes: parts.Hermes, Repeats: parts.Repeats, MakesVideoStills: platform.VideoFrames is not null),
                 AttachmentBatchRules.ItemLimit).Build,
             platform.Version, log)
         { CaughtUp = new BackendCaughtUp(accounts), Tailnet = tailnet };

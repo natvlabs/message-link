@@ -303,6 +303,7 @@ internal static class SuiteCatalogue
         Of(MediaTileRandomChecks.RunAsync, 0.5),
         Of(HelperRestartPictureChecks.RunAsync, 1.3),
         Of(VideoStillChecks.RunAsync, 0.5),
+        Of(ConfinedVideoChecks.RunAsync, 4.0),
         Of(SessionEndChecks.RunAsync, 0.1),
         Of(StoreUpdateChecks.RunAsync, 0.8),
         Of(LeaveChecks.RunAsync, 0.1),

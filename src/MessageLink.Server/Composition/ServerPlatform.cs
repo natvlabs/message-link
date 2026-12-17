@@ -34,8 +34,8 @@ internal sealed record ServerPlatform(IStateProtector Protector, IPhotoReencoder
     ServerAdminHost Admin, ServerFeeds Feeds, RestoreOnce Restores, IChatSnoozeFiles Snoozes, IServerLogs Logs, string Version, Func<string?> BackupFolder,
     Action<string> Log)
 {
-    /// <summary>The still for a video that came without one; none (Linux) leaves its play button, as the backends
-    /// allow.</summary>
+    /// <summary>The still for a video that came without one; null where the host can't make one, which leaves the video
+    /// its play button. The state says which (<see cref="ServerLimits.MakesVideoStills"/>).</summary>
     public IVideoFrameExtractor? VideoFrames { get; init; }
 
     // What only the Linux image has. Null on Windows.

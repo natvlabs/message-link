@@ -80,6 +80,47 @@ RUN go test ./... \
       if [ "$found" != 1 ]; then echo "Tailnet door: no licence file in $module" >&2; exit 1; fi; \
     done
 
+# ---- Video stills (C): messages-video-still, which makes the picture shown for a video that arrived without one. -----------------------------------
+# It decodes files strangers send, so it gives up everything but its two pipes and its memory before it reads one (video-still/confine.c), and has
+# FFmpeg linked in, static, with one container format, four video formats and JPEG: no network, file or thread code. It is static so that the Linux
+# package, which is this image's /app, runs it on any distribution. FFmpeg's releases are watched by .github/scripts/upstream-watch.js: to move to a
+# newer one, check the archive's signature (https://ffmpeg.org/download.html), then change both values. FFmpeg alone makes the first layers, so a
+# change to our own files doesn't build it again.
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS video-still
+ARG FFMPEG_VERSION=9.1
+ARG FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+RUN apk add --no-cache build-base linux-headers nasm xz python3 libjpeg-turbo-utils
+WORKDIR /build
+RUN set -eu; \
+    archive="ffmpeg-$FFMPEG_VERSION.tar.xz"; \
+    wget -q "https://ffmpeg.org/releases/$archive"; \
+    echo "$FFMPEG_SHA256  $archive" | sha256sum -c; \
+    tar -xJf "$archive"; \
+    cd "ffmpeg-$FFMPEG_VERSION"; \
+    ./configure --prefix=/ffmpeg --disable-everything --disable-autodetect --disable-programs --disable-doc --disable-network --disable-pthreads \
+      --disable-avdevice --disable-avfilter --disable-swresample --disable-debug --enable-static --disable-shared --enable-pic \
+      --enable-demuxer=mov --enable-decoder=h264,hevc,h263,mpeg4 --enable-encoder=mjpeg \
+      --extra-cflags="-fstack-protector-strong -ffunction-sections -fdata-sections"; \
+    grep -q 'FFMPEG_LICENSE "LGPL version 2.1 or later"' config.h; \
+    make -j"$(nproc)" install; \
+    mkdir -p /out/licenses; \
+    cp COPYING.LGPLv2.1 LICENSE.md "../$archive" /out/licenses/; \
+    cd ..; rm -rf "ffmpeg-$FFMPEG_VERSION"
+COPY docker/messages-server/video-still/ /source/
+WORKDIR /source
+RUN set -eu; \
+    flags="-O2 -std=gnu17 -Wall -Wextra -Werror -fstack-protector-strong -fPIE"; \
+    gcc $flags -c confine.c -o /build/confine.o; \
+    gcc $flags -I/ffmpeg/include -c video-still.c -o /build/video-still.o; \
+    gcc -static-pie -s -Wl,--gc-sections -Wl,-z,relro,-z,now,-z,noexecstack -o /out/messages-video-still /build/video-still.o /build/confine.o \
+      -L/ffmpeg/lib -lavformat -lavcodec -lswscale -lavutil -lm; \
+    gcc $flags -static-pie -o /build/escape tests/escape.c /build/confine.o; \
+    cp NOTICE.txt MUSL_LICENSE.txt video-still.c confine.c confine.h /out/licenses/
+# As an ordinary user with no capability, which is what the server runs it as: the isolation is attacked from inside, then the program is given real,
+# damaged and hostile videos. A build whose isolation doesn't hold ends here.
+USER nobody
+RUN echo secret > /tmp/secret && SERVER_SECRET=kept /build/escape /tmp/secret && python3 tests/check.py /out/messages-video-still
+
 # ---- Server (.NET), self-contained: the Debian base below has no .NET of its own. ---------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS server
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
@@ -196,6 +237,9 @@ COPY --from=messenger-helper /out/messenger-helper /app/messenger-helper
 COPY --from=instagram-helper /out/instagram-helper /app/instagram-helper
 COPY --from=gmessages-helper /out/gmessages-helper /app/gmessages-helper
 COPY --from=gvoice-helper /out/gvoice-helper /app/gvoice-helper
+# The video still program, with FFmpeg's and musl's licenses and the exact source it is made from.
+COPY --from=video-still /out/messages-video-still /app/messages-video-still
+COPY --from=video-still /out/licenses/ /app/licenses/FFmpeg/
 # The tailnet door (MESSAGES_TAILNET=1) and the licences of what it links.
 COPY --from=tailnet-door /out/messages-tailnet /app/messages-tailnet
 COPY --from=tailnet-door /out/licenses/ /app/licenses/tailnet/
@@ -237,6 +281,14 @@ ENV MESSAGES_CHANNEL=$MESSAGES_CHANNEL \
 VOLUME ["/data", "/keys"]
 EXPOSE 8787/tcp
 USER $PUID:$PGID
+# The server and its decoder as they ship, together: started on an empty folder with no account, the server has to say it makes stills.
+RUN set -eu; \
+    mkdir -m 700 /tmp/try /tmp/try/data /tmp/try/keys; \
+    MESSAGES_DATA=/tmp/try/data MESSAGES_KEYS=/tmp/try/keys HOME=/tmp/try/data /app/messages-server > /tmp/try/log 2>&1 & server=$!; \
+    for second in $(seq 60); do if grep -q 'server video_stills ' /tmp/try/log; then break; fi; sleep 1; done; \
+    kill -KILL "$server" || true; wait "$server" || true; \
+    grep -q 'server video_stills on' /tmp/try/log || { echo "Message Link Server build: the server does not use its video decoder." >&2; cat /tmp/try/log >&2; exit 1; }; \
+    rm -rf /tmp/try
 
 HEALTHCHECK --interval=60s --timeout=5s --start-period=120s --retries=3 \
   CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8787"]

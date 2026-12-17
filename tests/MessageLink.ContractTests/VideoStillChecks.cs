@@ -112,6 +112,23 @@ internal static class VideoStillChecks
             world.Stills.ReadAsync(other, world.Read([2]), CancellationToken.None));
         Check(world.Reads == 3 && world.Extractions == 3, "each video its own");
         Console.WriteLine("PASS Concurrent requests for one video share a single download and a single extraction");
+        // Decoding costs the server up to half a gigabyte, so however many videos are asked for, one is decoded at a
+        // time.
+        int decoding = 0, most = 0;
+        using var busy = new World
+        {
+            Extracts = _ =>
+            {
+                most = Math.Max(most, Interlocked.Increment(ref decoding));
+                Thread.Sleep(20);
+                Interlocked.Decrement(ref decoding);
+                return Frame;
+            },
+        };
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(at =>
+            busy.Stills.ReadAsync(Google with { Id = "google-media:" + at }, busy.Read([1], () => Task.Delay(10)), CancellationToken.None)));
+        Check(busy.Extractions == 4 && most == 1, "one video is decoded at a time, not " + most);
+        Console.WriteLine("PASS Different videos asked for together are decoded one at a time");
     }
 
     private static async Task FailuresAsync()

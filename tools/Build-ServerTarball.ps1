@@ -6,7 +6,8 @@
 # On the host: tar -xzf messages-server-<version>-linux-x64.tar.gz && sudo ./messages-server-<version>-linux-x64/install.sh [--google]
 #
 # Google Messages and Google Voice run only beside the server's own Google Chrome, which install.sh --google installs from Google's repository; without
-# it their helpers sit unused. docker\messages-server\proxmox\install-proxmox.sh installs this package in a Proxmox container.
+# it their helpers sit unused. The program that makes video stills (messages-video-still) is built only with Docker, so a server from this package
+# makes none. docker\messages-server\proxmox\install-proxmox.sh installs this package in a Proxmox container.
 #
 #   pwsh -NoProfile -File tools\Build-ServerTarball.ps1
 #

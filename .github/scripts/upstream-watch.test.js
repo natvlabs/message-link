@@ -83,4 +83,32 @@ const core = { info: () => {}, error: () => {}, setFailed: () => {} };
   const body = `- ${forged}\n\nText.\n\n<!-- upstream-watch repo=${w.repo} head=${BUMP} release=v1 relevant=${BUMP.slice(0, 12)} -->\n`;
   assert.strictEqual(watch.readMarker(body, w.repo)?.release, 'v1', 'a marker inside the body was read instead of the last line');
   console.log('PASS upstream-watch: a commit subject cannot pose as the marker or add a link');
+
+  // FFmpeg's releases, against the version the image's Dockerfile really pins.
+  const ffmpeg = watch.RELEASES[0];
+  const pinned = require('fs').readFileSync(ffmpeg.file, 'utf8').match(ffmpeg.pin)[1];
+  const [major, minor, patch] = pinned.split('.').map(Number);
+  const fix = `${major}.${minor}.${(patch ?? 0) + 1}`;
+  const next = `${major}.${minor + 10}`;
+  const releases = async (tags, issues) => {
+    const made = [];
+    const github = fakeGitHub(made);
+    github.rest.git = { listMatchingRefs: async () => ({ data: tags.map(t => ({ ref: `refs/tags/${t}` })) }) };
+    await watch.checkRelease(github, context, core, ffmpeg, issues);
+    return made;
+  };
+  const older = [`n${major - 1}.9`, `n${pinned}`, `n${major + 1}.0-dev`, `n${major + 1}.0-rc1`];
+  assert.deepStrictEqual(await releases(older, []), [], 'the pinned release, an older one or a candidate opened an issue');
+  const opened = (await releases([...older, `n${next}`], [])).find(c => c.name === 'create');
+  assert.ok(opened?.args.title.includes(next) && opened.args.title.includes(pinned), 'a newer release opened no issue');
+  // The next run, with a fix for the pinned line out after the newer line began: it is told, once.
+  const standing = { number: 8, body: opened.args.body };
+  const told = await releases([...older, `n${next}`, `n${fix}`], [standing]);
+  assert.ok(told.some(c => c.name === 'comment' && c.args.body.includes(fix) && !c.args.body.includes(next)), 'a fix for the pinned line was not told');
+  assert.ok(!told.some(c => c.name === 'create'), 'a second issue was opened');
+  const quiet = await releases([...older, `n${next}`], [standing]);
+  assert.ok(!quiet.some(c => c.name === 'comment'), 'nothing new was told again');
+  assert.ok((await releases(older, [standing])).some(c => c.name === 'update' && c.args.state === 'closed'), 'the issue stayed open with the newest release pinned');
+  await assert.rejects(releases([`v${pinned}`], []), /no tag for the pinned/, 'tags under another name read as nothing newer');
+  console.log('PASS upstream-watch: a newer FFmpeg release opens one issue, each later one is told once, and it closes when the pin catches up');
 })().catch(e => { console.error('FAIL upstream-watch: ' + e.message); process.exit(1); });
