@@ -1,83 +1,131 @@
-using System.Threading.Channels;
 using MessageLink.App.Services.Helpers;
 using MessageLink.Core.Messaging;
 
 namespace MessageLink.App.Services.GoogleMessages;
 
-// Bounded, deduplicated background cache warmer for live full-size Google Messages images. Runs one download at a time
-// so foreground media slots stay open, binds each warm to the helper that reported the arrival (never reconnecting,
-// reading through a replacement helper, or running media_relearn), never blocks Receive, and stops with the backend.
+// Downloads full-size photos before anyone opens their conversation: the ones that arrive, the ones this account sent
+// from any of its devices, and the ones a catch-up brings after a reconnect. One at a time, so foreground downloads keep
+// their places, and only from the helper that reported the photo: never reconnecting, never through a replacement
+// helper, never learning an old photo again. What has just arrived goes before what was caught up, newest first, and a
+// catch-up may download only so much, however long the account was away.
 internal sealed partial class GoogleMediaBackend
 {
-    private const int LiveWarmCapacity = 32, LiveWarmDedupLimit = 256;
-    private readonly Channel<(HelperConnection Helper, MessageAttachment Attachment)> liveWarmQueue =
-        Channel.CreateBounded<(HelperConnection Helper, MessageAttachment Attachment)>(
-            new BoundedChannelOptions(LiveWarmCapacity) { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
-    private readonly object liveWarmGate = new();
-    private readonly HashSet<string> liveWarmSeen = new(StringComparer.Ordinal);
-    private readonly Queue<string> liveWarmOrder = new();
-    private int liveWarmStarted;
+    private const int LiveWarmCapacity = 32, WarmDedupLimit = 256;
+    /// <summary>The most photos a catch-up downloads in each <see cref="CaughtUpWindow"/>, and the most that wait. The
+    /// rest are downloaded when their conversation draws them.</summary>
+    internal const int CaughtUpWarms = 24;
+    internal static readonly TimeSpan CaughtUpWindow = TimeSpan.FromMinutes(15);
+    // How often a photo a connecting helper reported looks whether the connect is over.
+    private static readonly TimeSpan ConnectPoll = TimeSpan.FromMilliseconds(250);
 
-    internal TimeSpan LiveWarmTimeout { get; set; } = TimeSpan.FromSeconds(15);
+    private sealed record Warm(HelperConnection Reporter, MessageAttachment Attachment, DateTimeOffset At, bool Live);
+    private readonly object warmGate = new();
+    private readonly Queue<Warm> liveWarms = [];
+    private readonly List<Warm> caughtUpWarms = [];
+    private readonly HashSet<string> warmSeen = new(StringComparer.Ordinal);
+    private readonly Queue<string> warmOrder = [];
+    private readonly Queue<DateTimeOffset> caughtUpDownloads = [];
+    private bool warming;
 
-    private void EnqueueLiveWarm(HelperConnection reporter, MessageAttachment attachment)
+    internal TimeSpan WarmTimeout { get; set; } = TimeSpan.FromSeconds(15);
+    /// <summary>Whether anything offered is still to be downloaded or passed over.</summary>
+    internal bool IsWarming { get { lock (warmGate) return warming; } }
+    internal TimeProvider WarmClock { get; set; } = TimeProvider.System;
+
+    private void EnqueueWarm(HelperConnection reporter, MessageAttachment attachment, DateTimeOffset at, bool live)
     {
-        if (backend.LiveWarmToken.IsCancellationRequested || string.IsNullOrEmpty(attachment.Id)) return;
-        lock (liveWarmGate)
+        if (backend.MediaLifetime.IsCancellationRequested || !CanSave(attachment)) return;
+        lock (warmGate)
         {
-            if (!liveWarmSeen.Add(attachment.Id)) return;
-            liveWarmOrder.Enqueue(attachment.Id);
-            while (liveWarmOrder.Count > LiveWarmDedupLimit) liveWarmSeen.Remove(liveWarmOrder.Dequeue());
+            if (!warmSeen.Add(attachment.Id!)) return;
+            warmOrder.Enqueue(attachment.Id!);
+            while (warmOrder.Count > WarmDedupLimit) warmSeen.Remove(warmOrder.Dequeue());
+            var warm = new Warm(reporter, attachment, at, live);
+            if (live) liveWarms.Enqueue(warm); else caughtUpWarms.Add(warm);
+            if (liveWarms.Count > LiveWarmCapacity) Forget(liveWarms.Dequeue());
+            if (caughtUpWarms.Count > CaughtUpWarms) Forget(TakeCaughtUp(newest: false));
+            if (warming) return;
+            warming = true;
         }
-        liveWarmQueue.Writer.TryWrite((reporter, attachment));
-        if (Interlocked.CompareExchange(ref liveWarmStarted, 1, 0) == 0)
-            _ = Task.Run(() => RunLiveWarmAsync(backend.LiveWarmToken));
+        _ = Task.Run(() => RunWarmsAsync(backend.MediaLifetime));
     }
 
-    private async Task RunLiveWarmAsync(CancellationToken stop)
+    private Warm? NextWarm()
     {
-        try
+        lock (warmGate)
         {
-            await foreach (var (reporter, attachment) in liveWarmQueue.Reader.ReadAllAsync(stop))
+            if (liveWarms.TryDequeue(out var arrived)) return arrived;
+            if (caughtUpWarms.Count > 0) return TakeCaughtUp(newest: true);
+            warming = false;
+            return null;
+        }
+    }
+
+    private Warm TakeCaughtUp(bool newest)
+    {
+        var warm = newest ? caughtUpWarms.MaxBy(static waiting => waiting.At)! : caughtUpWarms.MinBy(static waiting => waiting.At)!;
+        caughtUpWarms.Remove(warm);
+        return warm;
+    }
+
+    // One that was dropped with nothing asked may be offered again.
+    private void Forget(Warm warm) { lock (warmGate) warmSeen.Remove(warm.Attachment.Id!); }
+
+    private async Task RunWarmsAsync(CancellationToken stop)
+    {
+        while (NextWarm() is { } warm)
+        {
+            try
             {
-                if (!backend.IsCurrentReady(reporter)) continue;
+                if (!await ReadyAsync(warm.Reporter, stop)) { Forget(warm); continue; }
                 using var attempt = CancellationTokenSource.CreateLinkedTokenSource(stop);
-                attempt.CancelAfter(LiveWarmTimeout);
-                try { await WarmImageAsync(reporter, attachment, attempt.Token); }
-                catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
-                catch (Exception) { } // Best-effort cache warm; foreground reads keep their normal path.
+                attempt.CancelAfter(WarmTimeout);
+                if (!await WarmAsync(warm, attempt.Token)) Forget(warm);
             }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+            catch (Exception) { } // Best effort: whoever opens the conversation reads it as always.
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
     }
 
-    private async Task WarmImageAsync(HelperConnection expected, MessageAttachment attachment, CancellationToken cancellationToken)
+    // A helper reports what it caught up while it is still connecting, so its photos wait for that connect; one that
+    // is down or replaced takes its photos with it.
+    private async Task<bool> ReadyAsync(HelperConnection reporter, CancellationToken stop)
     {
-        if (!backend.IsCurrentReady(expected) || !CanSave(attachment)) return;
-        var at = await MessageLink.Presentation.Services.ProfileEpochs.ReadAsync(tokens, cancellationToken);
-        if (at.Profile is not { } profile) return;
-        var id = attachment.Id!;
-        var key = profile + "\n" + id;
-        lock (imageLock) if (images.TryGetValue(key, out var hit) && hit.Length > 0) return;
-        if (await disk.ReadAsync(profile, id, cancellationToken, renewFor: TimeSpan.FromDays(30)) is { Length: > 0 }) return;
-        await downloadSlots.WaitAsync(cancellationToken);
-        try
+        while (backend.Helper.IsCurrent(reporter))
         {
-            if (!backend.IsCurrentReady(expected)) return;
-            lock (imageLock) if (images.TryGetValue(key, out var cached) && cached.Length > 0) return;
-            using var data = new MemoryStream();
-            var native = attachment with
-            {
-                Id = backend.Slot.Ids.Native(id),
-                SourceUrl = backend.Slot.Ids.NativeMediaValue(attachment.SourceUrl),
-            };
-            await DownloadAsync(native, data, (parameters, t) => backend.WarmMediaCallAsync(expected, parameters, t),
-                static _ => Task.FromResult(false), cancellationToken, thumbnail: false);
-            var bytes = data.ToArray();
-            if (!backend.IsCurrentReady(expected) || !await at.StillAsync(cancellationToken)) return;
-            RememberImage(key, bytes);
-            await SaveCacheAsync(profile, id, bytes, TimeSpan.FromDays(30), cancellationToken);
+            // Asked first: a connect makes its helper ready before it ends.
+            var connecting = backend.Helper.Entered;
+            if (backend.IsCurrentReady(reporter)) return true;
+            if (!connecting) return false;
+            await Task.Delay(ConnectPoll, stop);
         }
-        finally { downloadSlots.Release(); }
+        return false;
+    }
+
+    // False when it was left alone with nothing asked.
+    private async Task<bool> WarmAsync(Warm warm, CancellationToken cancellationToken)
+    {
+        var at = await MessageLink.Presentation.Services.ProfileEpochs.ReadAsync(tokens, cancellationToken);
+        if (at.Profile is not { } profile) return false;
+        var native = warm.Attachment with { Id = backend.Slot.Ids.Native(warm.Attachment.Id!), SourceUrl = backend.Slot.Ids.NativeMediaValue(warm.Attachment.SourceUrl) };
+        var item = Item(warm.Attachment, true, (into, token) => DownloadAsync(native, into,
+            (parameters, t) => backend.WarmMediaCallAsync(warm.Reporter, parameters, t), static _ => Task.FromResult(false), token));
+        if (RecallImage(profile + "\n" + item.Key) is not null || await disk.HoldsAsync(profile, item.Key, cancellationToken)) return true;
+        if (!warm.Live && !TakeCaughtUpDownload()) return false;
+        var (bytes, downloaded) = await shared.ReadAsync(at, item, MediaAsk.Ahead(), cancellationToken);
+        if (downloaded) RememberImage(profile + "\n" + item.Key, bytes);
+        return true;
+    }
+
+    private bool TakeCaughtUpDownload()
+    {
+        lock (warmGate)
+        {
+            var now = WarmClock.GetUtcNow();
+            while (caughtUpDownloads.TryPeek(out var first) && now - first >= CaughtUpWindow) caughtUpDownloads.Dequeue();
+            if (caughtUpDownloads.Count >= CaughtUpWarms) return false;
+            caughtUpDownloads.Enqueue(now);
+            return true;
+        }
     }
 }

@@ -8,7 +8,10 @@ namespace MessageLink.App.Services.GoogleMessages;
 internal static class GoogleCaughtUp
 {
     public static string[] Named(string native, IEnumerable<GoogleMessage> page, DateTimeOffset? after) =>
-        [.. page.Where(message => message.ChatId == native && (after is not { } at || message.At > at) &&
+        [.. After(page, after).Where(message => message.ChatId == native &&
                 (message.Media is { Length: > 0 } || message.Text?.Contains("http", StringComparison.OrdinalIgnoreCase) == true))
             .Select(message => GoogleModels.Qualify(message.Id))];
+
+    public static IEnumerable<GoogleMessage> After(IEnumerable<GoogleMessage> page, DateTimeOffset? after) =>
+        page.Where(message => after is not { } at || message.At > at);
 }

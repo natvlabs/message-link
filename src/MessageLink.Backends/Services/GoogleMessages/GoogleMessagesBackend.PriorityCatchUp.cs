@@ -100,7 +100,10 @@ internal sealed partial class GoogleMessagesBackend
         {
             var (list, next) = await PriorityPageAsync(chat.Id, cursor);
             boundaryAt ??= list.FirstOrDefault(message => message.Id == boundary)?.At;
-            NameCaughtUp(chat.Id, list, since ?? boundaryAt);
+            var after = since ?? boundaryAt;
+            NameCaughtUp(chat.Id, list, after);
+            if (helper is { } reporter)
+                foreach (var message in GoogleCaughtUp.After(list, after)) OfferImages(reporter, message, live: false);
             var progress = GoogleCrawlProgress.CatchUp(state, chat.At, list.Select(message => message.Id).ToArray(), cursor, next);
             state = progress.State;
             archive.SetCrawlState(profile, state);

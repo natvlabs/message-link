@@ -42,8 +42,9 @@ asynchronously without blocking preview reads (merging any returned full-size me
 late reply never overwrites a move or deletion, and logging `fullsize outcome= ms=`), serves inline `MediaData` directly
 without taking a download slot, prefetches Stage 2B thumbnails and Stage 3 originals under the attachment's media id
 while leaving foreground download headroom, and waits up to 5 s in `mediaRead` so ordinary downloads return on their
-first read instead of sleeping 500 ms between polls. When a live `INCOMING_COMPLETE` full-size image reaches the server,
+first read instead of sleeping 500 ms between polls. When the full-size photo of a finished message reaches the server,
 `GoogleMediaBackend` warms its memory and disk caches in the background from the reporting helper (never reconnecting or
-re-learning) so later reads hit cache immediately.
+re-learning) so later reads hit cache immediately. That covers photos that arrive, photos sent from another device, and
+the newest 24 in 15 minutes of those a catch-up brings after a reconnect or a restart.
 
 `AttachmentIdentity.SameMediaOrUpgrade` keeps the tile when the full-size media ID changes the hash. Rebuilding it made the picture blink.

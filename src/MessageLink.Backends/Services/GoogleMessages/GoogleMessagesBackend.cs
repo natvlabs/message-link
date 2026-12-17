@@ -21,10 +21,12 @@ internal sealed partial class GoogleMessagesBackend(GoogleArchive archive, [Micr
     internal int HeldMessages => messages.Count;
     private readonly Channel<RealtimeEvent> realtime = Channel.CreateBounded<RealtimeEvent>(256);
     private readonly GoogleFeedOutlet feedOutlet = new();
-    private readonly CancellationTokenSource liveWarmLifetime = new();
-    private Action<HelperConnection, MessageAttachment>? warmLiveImage;
-    internal CancellationToken LiveWarmToken => liveWarmLifetime.Token;
-    internal void AttachLiveImageWarmer(Action<HelperConnection, MessageAttachment> warm) => warmLiveImage = warm;
+    private readonly CancellationTokenSource mediaLifetime = new();
+    private Action<HelperConnection, MessageAttachment, DateTimeOffset, bool>? warmImage;
+    internal CancellationToken MediaLifetime => mediaLifetime.Token;
+    /// <summary>Told each full-size photo worth downloading ahead: the helper that reported it, when its message was
+    /// sent, and whether it has just arrived rather than been caught up.</summary>
+    internal void AttachImageWarmer(Action<HelperConnection, MessageAttachment, DateTimeOffset, bool> warm) => warmImage = warm;
     internal bool IsCurrentReady(HelperConnection expected) => ReferenceEquals(Helper.ReadyHelper, expected);
     private TypingChannel? typingChannel;
     private object? typingChannelLock;
@@ -324,7 +326,7 @@ internal sealed partial class GoogleMessagesBackend(GoogleArchive archive, [Micr
                 if(isNew && kind=="message" && GoogleModels.EndsTyping(m,owner,DateTimeOffset.UtcNow,out var typist)) Typing.Ended(Models.Qualify(m.ChatId),typist);
                 if(isNew) HoldIfUnsettled(m);
                 ReinstateIfReal(m);
-                if(kind=="message") OfferLiveImages(reporter, m);
+                OfferImages(reporter, m, live: kind=="message");
                 var additions = kind == "message" && before is not null && owner is not null && m.Reactions is { Length: > 0 }
                     ? ReactionAddition.Between(Models.Map(before, owner), Models.Map(m, owner)) : null;
                 ArrivalHold.Deliver(m.ChatId,new(RealtimeKind.MessageChanged,Models.Qualify(m.ChatId),[Models.Qualify(m.Id)],isNew && kind=="message",DateTimeOffset.UtcNow, ReactionAdds: additions));
@@ -335,11 +337,11 @@ internal sealed partial class GoogleMessagesBackend(GoogleArchive archive, [Micr
         }
         catch (Exception) { GoogleMessagesLog.Write("event=invalid action=resync"); Publish(new(RealtimeKind.ResyncRequired)); }
     }
-    // Live full-size incoming images are offered to GoogleMediaBackend so the server warms its memory and disk caches
-    // from the helper's prefetched download before a client opens the conversation.
-    private void OfferLiveImages(HelperConnection reporter, GoogleMessage m)
+    // Full-size photos of finished messages, received or sent from any device, are offered to GoogleMediaBackend so
+    // the server has them before a client opens the conversation. An unfinished one's media is still to change.
+    private void OfferImages(HelperConnection reporter, GoogleMessage m, bool live)
     {
-        if (warmLiveImage is not { } warm || m.Status != "INCOMING_COMPLETE" || GoogleModels.IsPixelPlaceholder(m) || m.Media is not { Length: > 0 } media) return;
+        if (warmImage is not { } warm || !IsFinished(m) || GoogleModels.IsPixelPlaceholder(m) || m.Media is not { Length: > 0 } media) return;
         foreach (var item in media)
         {
             if (string.IsNullOrEmpty(item.Id) || !item.FullSize || item.Link is not null ||
@@ -347,7 +349,7 @@ internal sealed partial class GoogleMessagesBackend(GoogleArchive archive, [Micr
                 !item.Mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) continue;
             var attachment = new MessageAttachment(item.Name, "img", item.Mime, item.Size, false, item.Mime == "image/gif", false,
                 "google-media:" + item.Id, item.Thumbnail ? "google-preview:" + item.Id : null, item.Width, item.Height, null);
-            warm(reporter, Slot.Ids.Map(attachment));
+            warm(reporter, Slot.Ids.Map(attachment), m.At, live);
         }
     }
     public async Task<BackendInfo> DiscoverAsync(CancellationToken cancellationToken=default) { ClearPause(); await ConnectAsync(cancellationToken); return new("Google Messages","Direct",true); }
@@ -577,7 +579,7 @@ internal sealed partial class GoogleMessagesBackend(GoogleArchive archive, [Micr
     }
     public async Task StopAsync()
     {
-        try { liveWarmLifetime.Cancel(); } catch (ObjectDisposedException) { }
+        try { mediaLifetime.Cancel(); } catch (ObjectDisposedException) { }
         Helper.CloseForGood();
         // A connect holds the lock for its whole attempt, up to three helper calls of minutes each; waited out, it
         // would make every quit during a reconnect run past the shutdown bound and have its helper killed without a
@@ -607,7 +609,7 @@ internal sealed partial class GoogleMessagesBackend(GoogleArchive archive, [Micr
     }
     public void Dispose()
     {
-        try { liveWarmLifetime.Cancel(); } catch (ObjectDisposedException) { }
+        try { mediaLifetime.Cancel(); } catch (ObjectDisposedException) { }
         Helper.MarkDown();
     }
 }

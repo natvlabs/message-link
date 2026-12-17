@@ -2,10 +2,12 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using MessageLink.App.Services;
 using MessageLink.App.Services.GoogleMessages;
 using MessageLink.Core.Backend;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
+using MessageLink.Presentation.Services;
 using MessageLink.Storage;
 
 // A Google photo or video stays openable after the helper forgot its reference (a restart, or its map's clear-out): the
@@ -20,6 +22,7 @@ internal static class GoogleMediaRelearnChecks
         await SavedSourceAsync();
         await RelearnAsksOnlyWithARecordAsync();
         await DownloadRelearnsOnceAsync();
+        await NobodyWaitingIsNotRelearnedAsync();
         await DownloadRefusesAChangedSizeAsync();
     }
 
@@ -177,6 +180,28 @@ internal static class GoogleMediaRelearnChecks
             (_, _) => Task.FromResult(empty), _ => Task.FromResult(false), CancellationToken.None));
         Check(failure is BackendException { Failure: BackendFailure.Unavailable });
         Console.WriteLine("PASS A forgotten Google photo or video is re-learned once and read again; nothing else re-learns");
+    }
+
+    // Re-learning asks the phone for a page of the conversation, so it waits for somebody who wants the file.
+    private static async Task NobodyWaitingIsNotRelearnedAsync()
+    {
+        using var scratch = new ScratchFolder();
+        var downloads = MediaDownloads.Of(new MediaDiskCache(scratch.PathOf("media.db"), new SavingProtector()));
+        var attachment = new MessageAttachment("a.jpg", "img", "image/jpeg", 3, false, false, false, "google-media:old");
+        var (asked, answer) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var relearns = 0;
+        var item = new MediaItem(attachment.Id!, new(ServiceTags.GoogleMessages, null, 4), "photo", (into, token) => GoogleMediaBackend.DownloadAsync(attachment, into,
+            async (_, _) => { asked.TrySetResult(); await answer.Task; throw new InvalidOperationException("media_unavailable"); },
+            _ => { relearns++; return Task.FromResult(true); }, token));
+        using var leaving = new CancellationTokenSource();
+        var reading = downloads.ReadAsync(await ProfileEpochs.ReadAsync(new FakeTokens("relearn"), default), item, MediaAsk.Person, leaving.Token);
+        await Within(asked.Task);
+        leaving.Cancel();
+        Check(await Catch(() => reading) is OperationCanceledException);
+        answer.TrySetResult();
+        await Until(() => downloads.InProgress == 0, "the download ending");
+        Check(relearns == 0);
+        Console.WriteLine("PASS The phone is not asked to find an old Google photo again once nobody waits for it");
     }
 
     // A file whose size changes partway would be stitched together from two downloads, so it is refused, as every

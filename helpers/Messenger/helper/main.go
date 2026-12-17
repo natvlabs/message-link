@@ -68,6 +68,8 @@ type adapter struct {
 	socketLive     atomic.Bool
 	mediaMu        sync.Mutex
 	mediaRefreshes map[string]time.Time
+	// Addresses Facebook refused to a read that asked not to renew them, by media id, for the read that then does.
+	mediaExpired map[string]string
 	// What lookups of sent messages that have no row have spent, by Facebook's id for the message (sentrow.go).
 	sentLooks      map[string]*sentLook
 	downloadSlots  [3]chan struct{}
