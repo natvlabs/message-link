@@ -98,6 +98,9 @@ type viewChat struct {
 	// Messenger has not said, as for Unread.
 	ReadAt int64 `json:"readAt,omitempty"`
 	Group  bool  `json:"group"`
+	// The person New chat opens this conversation for, by Facebook id; left out where it would open another one, or where
+	// the helper has to be asked (directchat.go).
+	DirectWith string `json:"directWith,omitempty"`
 	// A Marketplace buyer and seller's chat, by Facebook's own thread kind.
 	Marketplace bool   `json:"marketplace,omitempty"`
 	Archived    bool   `json:"archived"`

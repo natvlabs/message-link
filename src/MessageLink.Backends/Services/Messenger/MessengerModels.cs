@@ -24,7 +24,10 @@ internal sealed record MessengerChat(string Id, string Title, MessengerPerson[] 
     // Appended.
     string? PreviewSender = null, string? PreviewName = null,
     // A Marketplace buyer and seller's chat, by Facebook's own thread kind. Appended.
-    bool Marketplace = false);
+    bool Marketplace = false,
+    // The person New chat opens this conversation for, by Facebook id: the helper chooses, as it holds every conversation
+    // with them and this list only the newest. None where it would open another or has to be asked. Appended.
+    string? DirectWith = null);
 internal sealed record MessengerMedia(string Id, string? Name, string? Mime, long Size, double Width, double Height, bool Video,
     string? Preview = null, bool Animated = false, string? Link = null, bool Play = false, string? Description = null, string? Caption = null,
     string? ActionTitle = null);

@@ -332,6 +332,34 @@ and needs a registered device.
 ### Decisions
 
 - Encrypted conversations turn on automatically once after a new sign-in, and are never retried.
+- Facebook can hold several conversations with one person: an ordinary one, the encrypted one it moved to, and an empty
+  one started beside them. The helper chooses which one New chat opens (`directchat.go`), and the list carries the
+  choice to the server (`directWith`). One that can be written to comes first, then one with history, then the most
+  recently active. Choosing never hides, joins or deletes anything. When the only conversation takes no messages, it is
+  opened to be read and no other is started.
+  - New chat used to ask Facebook for another conversation while the encrypted connection was down, and when a
+    conversation came without participant rows. Between two conversations it took either one. Each case is reproduced
+    only with invented rows.
+  - Two states still ask Facebook although a conversation is held to read: an encrypted one whose address Facebook never
+    named, with nothing else to write in; and a closed one beside an encrypted one deleted here. Only the encrypted
+    create is sent. A successful answer starts the deleted one again. After one attempt that failed or left the address
+    unnamed, the conversation held is opened to be read, and Facebook isn't asked again until the helper restarts or
+    another address arrives. That Facebook answers with the address of a conversation it already has is unverified here.
+  - An older encrypted conversation doesn't count as held when its replacement was deleted or hasn't been described yet,
+    so both creates are sent.
+  - Upstream sends the encrypted create alone to learn a missing address too (`fetchHybridThreadKey`). It takes the
+    address from `thread_fbid` in the follow-up task and asks again after a failure. This helper runs that task but
+    takes an address only from a pairing row.
+  - After the encrypted conversation is deleted, Facebook can still answer with its own copy of the ordinary one. When
+    the deletion here took messages of the ordinary one, which a pairing had joined into it (`cutOrdinary`), that copy
+    counts as having no history. Otherwise it is the history New chat looks for. Deletions from before this was recorded
+    count as having taken none.
+  - New chat itself pairs an address only with the conversation numbered by it, until Facebook names another. Pairing it
+    with one that has its own number would be unsafe: the address is also the number of the ordinary conversation, so a
+    deletion of that one would follow the pairing.
+  - helper.log says what was chosen and from how many: `start direct existing chat= encrypted= standing= history=
+    among= unnamed= asked=`. `start direct unanswered code= held=` says Facebook named nowhere to write. The `start
+    ordinary reply rows` and `start encrypted reply rows` lines appear only when Facebook was asked.
 - Meta AI tagging is not built. Encrypted invocation needs tokens whose origin is unknown, and it isn't worth the
   protocol risk.
 - Only a reconnect from a saved session may claim a database from before account directories existed, so no account

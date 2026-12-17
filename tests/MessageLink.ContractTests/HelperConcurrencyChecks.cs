@@ -191,6 +191,7 @@ internal static class HelperConcurrencyChecks
         [
             "Messenger device_gone", // The encrypted connection's state (encryptedstate.go).
             "Messenger unarchive_thread", // A task's name (updatechat.go).
+            "Messenger e2ee_cutover", // How the folders of a conversation moved to encryption begin (directchat.go).
             "Instagram input_failed", // Said of the input itself, with no request to answer (dispatch.go).
         ];
         const string word = "\"([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\"";

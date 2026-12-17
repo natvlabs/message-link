@@ -54,7 +54,7 @@ import (
 //	 "contacts":  [{"id", "name", "picture"}],
 //	 "threads":   [{"key", "name", "picture", "folder", "snippet", "kind", "participants": [ids], "activity",
 //	               "readAt", "anchorAt", "anchorId", "cannotReply", "deleted", "unresolved", "deletedAt",
-//	               "previewOutgoing", "muteUntil", "joined"}],
+//	               "previewOutgoing", "muteUntil", "joined", "cutOrdinary"}],
 //	 "mappings":  [{"jid", "thread"}],
 //	 "deletions": [{"id", "thread", "at"}],
 //	 "messages":  [{"id", "thread", "sender", "body", "reply", "at", "encrypted", "aiUpdatedAt", "editedAt", "edits", "cardText",
@@ -188,6 +188,7 @@ type backupThread struct {
 	PreviewOutgoing bool     `json:"previewOutgoing,omitempty"`
 	MuteUntil       int64    `json:"muteUntil,omitempty"`
 	Joined          bool     `json:"joined,omitempty"`
+	CutOrdinary     int64    `json:"cutOrdinary,omitempty"`
 }
 
 type backupMapping struct {
@@ -846,7 +847,7 @@ func threadForBackup(saved savedThread) backupThread {
 	return backupThread{Key: saved.Key, Name: saved.Name, Picture: saved.Picture, Folder: saved.Folder, Snippet: saved.Snippet,
 		Kind: int64(saved.Kind), Participants: people, Activity: saved.Activity, ReadAt: saved.ReadAt, AnchorAt: saved.AnchorAt,
 		AnchorID: saved.AnchorID, CannotReply: saved.CannotReply, Deleted: saved.Deleted, Unresolved: saved.Unresolved,
-		DeletedAt: saved.DeletedAt, PreviewOutgoing: saved.PreviewOutgoing, MuteUntil: saved.MuteUntil, Joined: saved.Joined}
+		DeletedAt: saved.DeletedAt, PreviewOutgoing: saved.PreviewOutgoing, MuteUntil: saved.MuteUntil, Joined: saved.Joined, CutOrdinary: saved.CutOrdinary}
 }
 
 // Messages not taken back, each with its files, share, attachments and reactions, so a page carries them together
@@ -1666,6 +1667,7 @@ func (s *store) adoptBackupIdentity(page *backupPageIn, result *backupImportResu
 			current.previewOutgoing = saved.PreviewOutgoing
 			current.muteUntil = saved.MuteUntil
 			current.joined = saved.Joined
+			current.cutOrdinary = saved.CutOrdinary
 			sections.Threads.Added++
 			if !saved.Deleted {
 				shown.chat(saved.Key)
@@ -1675,6 +1677,7 @@ func (s *store) adoptBackupIdentity(page *backupPageIn, result *backupImportResu
 		sections.Threads.Skipped++
 		// One deleted here takes back nothing from before that, so nothing joins it.
 		current.joined = current.joined || saved.Joined && current.deletedAt == 0
+		current.cutOrdinary = max(current.cutOrdinary, saved.CutOrdinary)
 		// Deleted later than this computer knew: what the deletion covered goes here as well.
 		if saved.DeletedAt > current.deletedAt {
 			current.deletedAt = saved.DeletedAt
@@ -1719,6 +1722,7 @@ func (s *store) cutBefore(key int64, cutoff int64) []string {
 		if held.timestamp > cutoff {
 			continue
 		}
+		s.get(key).cutLocked(held, cutoff)
 		for _, item := range s.attached[id] {
 			delete(s.media, item.id)
 			delete(s.files, item.id)
