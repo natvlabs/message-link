@@ -51,7 +51,7 @@ require (
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	golang.zx2c4.com/wireguard/windows v1.0.1 // indirect
 	gvisor.dev/gvisor v0.0.0-20261117040555-0303b2605d5e // indirect
-	tailscale.com v1.106.4 // indirect
+	tailscale.com v1.106.7 // indirect
 )
 
 replace messagelink.local/messages-android-tailnet => ../../../android/tailnet
