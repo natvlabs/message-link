@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using MessageLink.Presentation.Services;
 
 namespace MessageLink.App.Views;
 
@@ -34,8 +35,8 @@ public sealed partial class MessageBubble
         private static readonly TimeSpan FadeLength = TimeSpan.FromMilliseconds(220);
         // How far behind the arrivals the reveal runs, learned from the time between changes, and its bounds.
         private const double LeadShortest = 0.12, LeadLongest = 0.6, LeadFirst = 0.3;
-        // How quickly the speed eases to a new one, and the bubble to a new line.
-        private const double SpeedEase = 0.3, HeightEase = 0.07;
+        // How quickly the speed eases to a new one.
+        private const double SpeedEase = 0.3;
         // The slowest the last words of a change come out, in characters a second, so the end of one never crawls.
         private const double SlowestRate = 40;
 
@@ -95,8 +96,9 @@ public sealed partial class MessageBubble
             begun.Clear();
             foreach (var (start, at) in stillFading) begun[start] = at;
             Hold();
+            // Restore the fades now. Move the bubble at most once per rendering frame.
+            UpdateWords(Stopwatch.GetTimestamp());
             if (!subscribed) { CompositionTarget.Rendering += Frame; subscribed = true; }
-            Frame(null, null);
         }
 
         private void Hold()
@@ -116,12 +118,9 @@ public sealed partial class MessageBubble
             position = Math.Min(end, position + rate * seconds);
         }
 
-        private void Frame(object? sender, object? args)
+        private void UpdateWords(long now)
         {
-            var now = Stopwatch.GetTimestamp();
-            var seconds = Math.Min(0.1, Stopwatch.GetElapsedTime(lastFrame, now).TotalSeconds);
             Advance(now);
-            frames++;
             while (next < pieces.Count && pieces[next].Start <= position) begun[pieces[next++].Start] = now;
             for (var i = fadingFrom; i < next; i++)
             {
@@ -132,12 +131,18 @@ public sealed partial class MessageBubble
                 else piece.Brush.Opacity = shown;
             }
             while (fadingFrom < next && !begun.ContainsKey(pieces[fadingFrom].Start)) fadingFrom++;
+        }
 
+        private void Frame(object? sender, object? args)
+        {
+            var now = Stopwatch.GetTimestamp();
+            var seconds = Math.Min(0.1, Stopwatch.GetElapsedTime(lastFrame, now).TotalSeconds);
+            UpdateWords(now);
+            frames++;
             var natural = Natural();
             var caughtUp = position >= end && next == pieces.Count;
             var target = caughtUp ? natural : next > 0 && LineBottom(pieces[next - 1]) is { } bottom ? Math.Min(natural, bottom) : height;
-            var step = (target - height) * (1 - Math.Exp(-seconds / HeightEase));
-            var grown = Math.Abs(target - height) < 0.5 ? target : height + step;
+            if (HermesRevealHeight.Next(height, target, seconds, body.Children.Count > 0) is not { } grown) return;
             if (Math.Abs(grown - height) > 0.01)
             {
                 largestStep = Math.Max(largestStep, Math.Abs(grown - height));
