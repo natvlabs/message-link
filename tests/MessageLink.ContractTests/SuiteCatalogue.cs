@@ -173,6 +173,7 @@ internal static class SuiteCatalogue
         Of(WholeHistoryChecks.RunAsync, 4.2),
         Of(ThreadRevisionChecks.Run, 0.1),
         Of(WholeHistoryChecks.IndexAsync, 0.1),
+        Of(WholeHistoryChecks.AnnouncedBeforeWrittenAsync, 0.5),
         Of(WholeHistoryChecks.TimestampsAsync, 0.2),
         Of(WholeHistoryChecks.ClientAsync, 1.6),
         Of(WholeHistoryChecks.ClientOlderRaceAsync, 0.1),
