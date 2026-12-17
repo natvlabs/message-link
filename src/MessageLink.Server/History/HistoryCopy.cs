@@ -226,7 +226,7 @@ internal sealed class HistoryCopy
     }
 
     /// <summary>A message an event's read is bringing right now, waited for (at most
-    /// <see cref="HistoryTimings.ResolveWait"/>); null when none is on its way.</summary>
+    /// <see cref="HistoryTimings.ResolveWait"/>), or brought and not written yet; null when none is on its way.</summary>
     public async Task<ChatMessage?> PendingAsync(string chatId, string messageId, CancellationToken cancellationToken)
     {
         if (!resolving.TryGetValue(Key(chatId, messageId), out var pending)) return null;
@@ -238,9 +238,9 @@ internal sealed class HistoryCopy
     // copy takes messages only from pages and the events' own reads.
     public async Task<ChatMessage> ResolveAsync(string chatId, string messageId, CancellationToken cancellationToken)
     {
-        // The event that named it is being read for the copy: wait for that read rather than read the service twice or
-        // answer the copy from before it, but never long (a push is waiting behind this): past ResolveWait the service
-        // is asked itself.
+        // The event that named it is being read for the copy, or was and is not written yet: answer from that read
+        // rather than read the service twice or answer the copy from before it. Only the read is waited for, never the
+        // write, and never long (a push is waiting behind this): past ResolveWait the service is asked itself.
         if (resolving.TryGetValue(Key(chatId, messageId), out var pending))
         {
             try
@@ -273,16 +273,19 @@ internal sealed class HistoryCopy
     /// <summary>
     /// Reads the named messages from the service at once, together, and writes them in the conversation's own order.
     /// The reads are not held behind anything (a push waits on them through <see cref="ResolveAsync"/>, whose wait is
-    /// in place before the event goes on); only the writes wait their turn.
+    /// in place before the event goes on); only the writes wait their turn. What a read brought answers a resolve until
+    /// the copy holds it: the copy's own row is older than the event until then.
     /// </summary>
     public void ReadInto(HeldChat chat, IReadOnlyList<string> ids, HistoryReason reason)
     {
         var reads = ids.Select(id => (Key: Key(chat.ChatId, id), Read: ReadWholeAsync(chat.ChatId, id))).ToArray();
         foreach (var (key, read) in reads) resolving[key] = read;
         var all = Task.WhenAll(reads.Select(entry => entry.Read));
+        // One that brought nothing has no write to stand for: left until its turn, it would send every resolve to the
+        // service.
         _ = all.ContinueWith(_ =>
         {
-            foreach (var (key, read) in reads) resolving.TryRemove(new KeyValuePair<string, Task<ChatMessage?>>(key, read));
+            foreach (var (key, read) in reads) if (read is not { IsCompletedSuccessfully: true, Result: not null }) LetGo(key, read);
         }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
         Chain(chat, async () =>
         {
@@ -304,7 +307,18 @@ internal sealed class HistoryCopy
                 log($"history read failed chat={Tag(chat.ChatId)} error={failure.GetType().Name}");
                 Suspect(chat);
             }
+            finally { foreach (var (key, read) in reads) LetGo(key, read); }
         });
+    }
+
+    // Only the read it was made for: a newer one of the same message keeps its place.
+    private void LetGo(string key, Task<ChatMessage?> read) => resolving.TryRemove(new KeyValuePair<string, Task<ChatMessage?>>(key, read));
+
+    // Deleted since: what its read brings is never going to be held, so it answers nobody once the read has ended.
+    private void LetGoOnceRead(string key)
+    {
+        if (resolving.TryGetValue(key, out var read))
+            _ = read.ContinueWith(_ => LetGo(key, read), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     public void Suspect(HeldChat chat)
@@ -362,6 +376,7 @@ internal sealed class HistoryCopy
     public bool Removed(string chatId, IReadOnlyList<string> ids)
     {
         if (Whole(chatId) is not { } chat) return false;
+        foreach (var id in ids) LetGoOnceRead(Key(chatId, id));
         Chain(chat, () => RemoveAsync(chat, ids));
         return true;
     }
@@ -386,6 +401,7 @@ internal sealed class HistoryCopy
             {
                 if (due?.Invoke() == false) continue;
                 chat.Forgotten = true;
+                foreach (var key in resolving.Keys.Where(key => key.StartsWith(Key(id, ""), StringComparison.Ordinal))) LetGoOnceRead(key);
                 forgotten += await db.ForgetAsync([id], CancellationToken.None).ConfigureAwait(false);
                 held.TryRemove(new KeyValuePair<string, HeldChat>(id, chat));
             }
