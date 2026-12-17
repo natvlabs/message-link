@@ -41,7 +41,9 @@ internal sealed record InstagramReaction(string Key, string Sender);
 // Audio, Duration (ms), Gif, Sticker and Mime are appended: a voice message, a GIF — a silent looping clip when Mime is
 // video/mp4, an animated picture when it is image/webp — and a sticker. See the helper's mapVoice and mapAnimated.
 internal sealed record InstagramMedia(string Id, string? Preview = null, bool Video = false, double Width = 0, double Height = 0, bool Play = false,
-    bool Audio = false, long Duration = 0, bool Gif = false, bool Sticker = false, string? Mime = null);
+    bool Audio = false, long Duration = 0, bool Gif = false, bool Sticker = false, string? Mime = null,
+    // A video Instagram gave no clip for: its id is its still.
+    bool StillOnly = false);
 internal sealed record InstagramMessage(string Id, string ChatId, string Sender, string? Name, string? Text,
     long At, bool Outgoing, string? ReplyTo = null, InstagramReaction[]? Reactions = null, long EditedAt = 0,
     string? Kind = null, string? Title = null, string? Link = null, string? Snippet = null,
@@ -294,7 +296,7 @@ internal sealed class InstagramIdentity(string accountKey, AccountNamespace? slo
             item.Width == 0 ? null : item.Width, item.Height == 0 ? null : item.Height,
             // A share becomes a card that opens the reel or post: its picture, its title and its host, following
             // one link. A photograph is just a photograph.
-            Link: Shared(message) ? message.Link : null, Play: Plays(message, item));
+            Link: Shared(message) ? message.Link : null, Play: Plays(message, item), StillOnly: item.StillOnly);
     }
 
     // The helper marks every share's still as standing for something that plays, but only a reel is known to. A post

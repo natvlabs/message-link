@@ -47,16 +47,16 @@ class VideoClipTest {
         val context = object : android.content.ContextWrapper(instrumentation.targetContext) { override fun getCacheDir() = folder }
         val media = com.natvlabs.messagelink.live.MediaFiles(context)
         val pictures = com.natvlabs.messagelink.live.PictureFiles(context)
-        val posters = com.natvlabs.messagelink.live.VideoPosters(media, pictures)
+        val posters = com.natvlabs.messagelink.live.VideoPosters(media, pictures, metered = { false })
         val picture = com.natvlabs.messagelink.model.Picture("sample-video-${folder.name}",
-            com.natvlabs.messagelink.protocol.MessageAttachment(type = "video", mimeType = "video/mp4", id = "sample-video"))
+            com.natvlabs.messagelink.protocol.MessageAttachment(type = "video", mimeType = "video/mp4", id = "sample-video", size = clip.length()))
         val reads = AtomicInteger()
         val thumbnails = AtomicInteger()
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity -> activity.setContent {
                 MaterialTheme {
                     CompositionLocalProvider(com.natvlabs.messagelink.ui.common.LocalPictures provides { _: com.natvlabs.messagelink.model.Picture, _: Boolean ->
-                        posters.read(picture, thumbnail = { thumbnails.incrementAndGet(); null }, original = {
+                        posters.read(picture, onScreen = true, thumbnail = { thumbnails.incrementAndGet(); null }, original = {
                             reads.incrementAndGet()
                             media.fileOf(picture, true).also { clip.copyTo(it, overwrite = true) }
                         })
@@ -73,8 +73,8 @@ class VideoClipTest {
             assertEquals(1, thumbnails.get())
         }
         media.forget()
-        val again = com.natvlabs.messagelink.live.VideoPosters(com.natvlabs.messagelink.live.MediaFiles(context), com.natvlabs.messagelink.live.PictureFiles(context))
-        val kept = again.read(picture, thumbnail = { error("The cached frame must need no server") }, original = { error("The original was evicted") })!!
+        val again = com.natvlabs.messagelink.live.VideoPosters(com.natvlabs.messagelink.live.MediaFiles(context), com.natvlabs.messagelink.live.PictureFiles(context), metered = { true })
+        val kept = again.read(picture, onScreen = false, thumbnail = { error("The cached frame must need no server") }, original = { error("The original was evicted") })!!
         assertNotNull(android.graphics.BitmapFactory.decodeByteArray(kept, 0, kept.size)?.also { it.recycle() })
         pictures.forget(); folder.delete(); clip.delete()
         Unit
@@ -93,7 +93,7 @@ class VideoClipTest {
         val pictures = com.natvlabs.messagelink.live.PictureFiles(context)
         val picture = com.natvlabs.messagelink.model.Picture("already-played", com.natvlabs.messagelink.protocol.MessageAttachment(type = "video", mimeType = "video/mp4"))
         clip.copyTo(media.fileOf(picture, true), overwrite = true)
-        val poster = com.natvlabs.messagelink.live.VideoPosters(media, pictures).read(picture,
+        val poster = com.natvlabs.messagelink.live.VideoPosters(media, pictures, metered = { true }).read(picture, onScreen = false,
             thumbnail = { error("The playable original is already on the phone") }, original = { error("Do not download it twice") })
         assertNotNull(poster)
         media.forget(); pictures.forget(); folder.delete(); clip.delete()

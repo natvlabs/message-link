@@ -968,7 +968,7 @@ private fun Clip(
     androidx.compose.runtime.key(picture.key) {
         // Playing, the clip keeps the still's place and card corners.
         val frame = Modifier.leaning(lean).graphicsLayer { shape = RoundedCornerShape(ViewerCorner * card()); clip = true }
-        VideoClip(active, body.aspect, read = { store.mediaFile(picture, save = true) }, onTap = onTap, frame = frame, controls = controls) {
+        VideoClip(active, body.aspect, read = { store.originalOf(picture) }, onTap = onTap, frame = frame, controls = controls) {
             Zoomable(body, lean, card, active, first, onTap, onZoomed, onEdge)
         }
     }
@@ -978,7 +978,7 @@ private fun Clip(
 // additions; the words say how it went.
 private suspend fun save(store: InboxStore, message: Message, body: Body.Photo): String {
     val picture = body.picture ?: return "This can't be saved."
-    val file = store.mediaFile(picture, save = true) ?: return "Couldn't save this. Try again when Message Link Server is connected."
+    val file = store.originalOf(picture) ?: return "Couldn't save this. Try again when Message Link Server is connected."
     val context: Context = store.getApplication()
     val type = picture.attachment.mimeType ?: if (body.video) "video/mp4" else "image/jpeg"
     val video = type.startsWith("video/")
@@ -1006,7 +1006,7 @@ private suspend fun save(store: InboxStore, message: Message, body: Body.Photo):
 // conversations to pick from. Null when it went, otherwise why not.
 private suspend fun forward(store: InboxStore, body: Body.Photo, onForwarding: () -> Unit): String? {
     val picture = body.picture ?: return "This can't be forwarded."
-    val file = store.mediaFile(picture, save = true) ?: return "Couldn't forward this. Try again when Message Link Server is connected."
+    val file = store.originalOf(picture) ?: return "Couldn't forward this. Try again when Message Link Server is connected."
     val context: Context = store.getApplication()
     onForwarding()
     store.receiveShare(body.caption.orEmpty(), listOf(FileProvider.getUriForFile(context, context.packageName + ".files", file)))
@@ -1017,7 +1017,7 @@ private suspend fun forward(store: InboxStore, body: Body.Photo, onForwarding: (
 // why not. Android 13 and later say that something was copied themselves.
 private suspend fun copyImage(store: InboxStore, body: Body.Photo): String? {
     val picture = body.picture ?: return "This can't be copied."
-    val file = store.mediaFile(picture, save = true) ?: return "Couldn't copy this. Try again when Message Link Server is connected."
+    val file = store.originalOf(picture) ?: return "Couldn't copy this. Try again when Message Link Server is connected."
     val context: Context = store.getApplication()
     val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
     context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newUri(context.contentResolver, "Photo", uri))
@@ -1027,7 +1027,7 @@ private suspend fun copyImage(store: InboxStore, body: Body.Photo): String? {
 // Handed to another app through Android's share sheet, from the app's own cache (FileProvider); null when it went, otherwise why not.
 private suspend fun share(store: InboxStore, body: Body.Photo): String? {
     val picture = body.picture ?: return "This can't be shared."
-    val file = store.mediaFile(picture, save = true) ?: return "Couldn't share this. Try again when Message Link Server is connected."
+    val file = store.originalOf(picture) ?: return "Couldn't share this. Try again when Message Link Server is connected."
     val context: Context = store.getApplication()
     val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
     val send = Intent(Intent.ACTION_SEND).apply {

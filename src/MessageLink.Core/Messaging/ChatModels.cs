@@ -152,7 +152,13 @@ public sealed record MessageAttachment(string? Name, string Type, string? MimeTy
     double? DurationSeconds = null,
     // What the service's button on a shared card says ("View listing"), in its words. The card itself is what opens.
     // Appended.
-    string? ActionTitle = null);
+    string? ActionTitle = null,
+    // A video whose only file is its still: its service gave no clip (Messenger and Instagram can do this), so Id
+    // reads the picture and there is nothing to play. Said here rather than by naming Id as SourceUrl too, which every
+    // Windows app already released draws, and fetches as the message arrives. Appended, and
+    // written only when true, so no other message's bytes change.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool StillOnly = false);
 public static class AttachmentAvailability
 {
     /// <summary>

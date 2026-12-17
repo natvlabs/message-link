@@ -164,7 +164,7 @@ object PushCatchUp {
                             val head = cache.readHead() ?: return@read
                             if (head.profile != kept?.profile) return@read
                             PushPictures.recentLinks(head.copy(shared = replica.serverSnapshot()), ahead, cache::readConversation, target, connection.version) { image ->
-                                if (!away() || pictures.has(image.id!! + "#inline")) false else LinkPictures.attempt(image.id) {
+                                if (!away() || pictures.has(com.natvlabs.messagelink.model.Picture(image.id!!, image))) false else LinkPictures.attempt(image.id) {
                                     // Opening the app hands the inbox to the screens, but the same phone can still use the finished picture.
                                     PushPictures.keep(connection, pictures, listOf(image), ::sameServer) > 0
                                 }

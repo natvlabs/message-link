@@ -161,3 +161,38 @@ func TestRealtimeDeltasAreCountedByKind(t *testing.T) {
 		t.Fatal("a message body reached the snapshot")
 	}
 }
+
+// A video Instagram gives no clip address for has its still as its only file. The app is told so: without it, asking for
+// a still could bring a whole clip.
+func TestAVideoWithNoClipSaysItsFileIsItsStill(t *testing.T) {
+	video := func(attachment slidetypes.Attachment) uiMedia {
+		attachment.AttachmentFBID = "fbid-v"
+		items := mapMedia(&slidetypes.MessageContentVideo{Videos: []*slidetypes.Attachment{&attachment}}, "msg-v", newMediaStore())
+		if len(items) != 1 || items[0].ID != "fbid-v" || !items[0].Video {
+			t.Fatalf("the video was not mapped: %+v", items)
+		}
+		return items[0]
+	}
+	for name, still := range map[string]slidetypes.Attachment{
+		"preview":          {PreviewCDNURL: "https://cdn.example/still.jpg"},
+		"preview fallback": {PreviewCDNFallbackURL: "https://cdn.example/still.jpg"},
+	} {
+		// No Preview: the same picture under a second name would be fetched twice.
+		if got := video(still); !got.StillOnly || got.Preview != "" {
+			t.Errorf("%s: the still was not named as the only file: %+v", name, got)
+		}
+	}
+	for name, clip := range map[string]slidetypes.Attachment{
+		"clip":               {AttachmentCDNURL: "https://cdn.example/clip.mp4"},
+		"clip and still":     {AttachmentCDNURL: "https://cdn.example/clip.mp4", PreviewCDNURL: "https://cdn.example/still.jpg"},
+		"fallback and still": {AttachmentCDNFallbackURL: "https://cdn.example/clip.mp4", PreviewCDNURL: "https://cdn.example/still.jpg"},
+	} {
+		if video(clip).StillOnly {
+			t.Errorf("%s: a clip was called a still", name)
+		}
+	}
+	photo := mapMedia(&slidetypes.MessageContentImage{Attachments: []*slidetypes.Attachment{{AttachmentFBID: "p", PreviewCDNURL: "https://cdn.example/p.jpg"}}}, "msg-p", newMediaStore())
+	if len(photo) == 1 && photo[0].StillOnly {
+		t.Error("a photo was called a video's still")
+	}
+}

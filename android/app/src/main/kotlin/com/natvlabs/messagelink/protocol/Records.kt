@@ -1,5 +1,7 @@
 package com.natvlabs.messagelink.protocol
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -116,6 +118,10 @@ data class MessageAttachment(
     val caption: String? = null,
     val durationSeconds: Double? = null,
     val actionTitle: String? = null,
+    /** A video whose only file is its still: its service gave no clip, so [id] reads the picture. Written only when true, as the PC writes it. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val stillOnly: Boolean = false,
 ) {
     /** The file was deleted from the server's file store (a Hermes file deleted on the server's page): its name stays, with nothing to fetch it by. */
     val isDeleted get() = availability == DELETED

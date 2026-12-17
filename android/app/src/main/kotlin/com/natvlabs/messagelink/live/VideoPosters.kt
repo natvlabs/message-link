@@ -1,42 +1,70 @@
 package com.natvlabs.messagelink.live
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
 import com.natvlabs.messagelink.model.Picture
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
-import kotlin.coroutines.coroutineContext
 
-/** Google can hand out a playable video without a readable still. Keep a real frame, not the MP4 in the image cache. */
-class VideoPosters(private val media: MediaFiles, private val pictures: PictureFiles) {
-    // A missing service thumbnail can require the original. One such download/decoder at a time, separate from normal image reads.
-    private val frames = Semaphore(1)
+/**
+ * A video's still for its tile and the viewer, kept once made: from the video when it was played on this phone, else the one its service names. Without
+ * either, and only for a tile on screen, the one the server makes; failing that the whole video is downloaded for a frame, at most [MOST] bytes and on a
+ * network that is not metered. Otherwise the tile shows its play button alone.
+ */
+class VideoPosters internal constructor(
+    private val media: MediaFiles, private val pictures: PictureFiles, private val metered: () -> Boolean,
+    private val frameOf: (File) -> ByteArray? = VideoFrames::of, private val isStill: (ByteArray) -> Boolean = ::isPicture,
+    private val log: (String) -> Unit = { android.util.Log.i("MessageLink", it) },
+) {
+    // What takes a whole video, one at a time: the server making a still from one, and a download with the frame made from it. A still its service names never
+    // waits behind either.
+    private val downloading = Semaphore(1)
+    // The tile, the viewer and the look-ahead can ask for the same still at once. A video is downloaded apart from a still that is only read, so what is
+    // read ahead never downloads one and a tile never takes the look-ahead's "none" for its answer.
+    private val thumbnails = SharedReads<ByteArray>()
+    private val frames = SharedReads<Found>()
 
-    suspend fun read(picture: Picture, thumbnail: suspend () -> ByteArray?, original: suspend () -> File?): ByteArray? = withContext(Dispatchers.IO) {
-        // Both the bubble and viewer use the same bounded still; opening the viewer must not fetch the original twice.
+    /** [thumbnail] gives the still the phone or the service has, null for none; [made] has the server make one from the video, null when it can't; [original] downloads the video. */
+    suspend fun read(
+        picture: Picture, onScreen: Boolean, thumbnail: suspend () -> ByteArray?, made: suspend () -> ByteArray? = { null }, original: suspend () -> File?,
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        val began = System.nanoTime()
+        val found = find(picture, onScreen, thumbnail, made, original)
+        if (found != null || onScreen) log("video thumbnail from=${found?.from ?: "none"} bytes=${found?.still?.size ?: 0} " +
+            "video_bytes=${found?.downloaded ?: 0} waited_ms=${(System.nanoTime() - began) / 1_000_000}")
+        found?.still
+    }
+
+    private class Found(val from: String, val still: ByteArray, val downloaded: Long = 0)
+
+    private suspend fun find(
+        picture: Picture, onScreen: Boolean, thumbnail: suspend () -> ByteArray?, made: suspend () -> ByteArray?, original: suspend () -> File?,
+    ): Found? {
         val key = picture.key + "#video-poster"
-        pictures.read(key)?.takeIf(::isStill)?.let { return@withContext it }
-        frames.withPermit {
-            pictures.read(key)?.takeIf(::isStill)?.let { return@withPermit it }
-            // Already played on this phone: no need to ask the service for its missing thumbnail again.
-            val kept = media.fileOf(picture, save = true).takeIf { it.length() > 0 }
-            val bytes = kept?.let(VideoFrames::of)
-                ?: thumbnail()?.takeIf(::isStill)
-                ?: original()?.let(VideoFrames::of)
-            coroutineContext.ensureActive()
-            bytes?.also { pictures.write(key, it) }
+        pictures.read(key)?.takeIf(isStill)?.let { return Found("kept", it) }
+        media.fileOf(picture, save = true).takeIf { it.length() > 0 }?.let(frameOf)?.let { pictures.write(key, it); return Found("played", it) }
+        thumbnails.of(key) { thumbnail()?.takeIf(isStill)?.also { pictures.write(key, it) } }?.let { return Found("thumbnail", it) }
+        // No clip to make one from where the still is all there is.
+        if (!onScreen || picture.attachment.stillOnly) return null
+        return frames.of(key) {
+            downloading.withPermit {
+                made()?.takeIf(isStill)?.let { pictures.write(key, it); return@withPermit Found("server", it) }
+                if ((picture.attachment.size ?: 0) !in 1..MOST) return@withPermit null
+                // Asked once its turn comes: the phone may have left Wi-Fi while it waited.
+                val video = if (metered()) null else original()
+                video?.let(frameOf)?.let { pictures.write(key, it); Found("video", it, video.length()) }
+            }
         }
     }
 
-    private fun isStill(bytes: ByteArray): Boolean = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        .also { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }.outWidth > 0
+    private companion object {
+        const val MOST = 8L shl 20
+    }
 }
 
 /** A bounded, upright JPEG from a clip, off the UI thread at every caller. No copy of the whole decoded video is held. */

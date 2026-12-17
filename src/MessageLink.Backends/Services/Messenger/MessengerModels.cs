@@ -30,7 +30,9 @@ internal sealed record MessengerChat(string Id, string Title, MessengerPerson[] 
     string? DirectWith = null);
 internal sealed record MessengerMedia(string Id, string? Name, string? Mime, long Size, double Width, double Height, bool Video,
     string? Preview = null, bool Animated = false, string? Link = null, bool Play = false, string? Description = null, string? Caption = null,
-    string? ActionTitle = null);
+    string? ActionTitle = null,
+    // A video Facebook gave no clip for: its id is its still. Appended.
+    bool StillOnly = false);
 internal sealed record MessengerMessage(string Id, string ChatId, string Sender, string? Name, string Text, DateTimeOffset At,
     bool Outgoing, bool Deleted, string? ReplyTo = null, long Status = 0, MessengerMedia[]? Media = null,
     MessengerReaction[]? Reactions = null,
@@ -199,7 +201,7 @@ internal static class MessengerModels
             // A shared reel or post: a picture of it, and where it leads when opened.
             Link: string.IsNullOrEmpty(item.Link) ? null : item.Link, Play: item.Play,
             Description: string.IsNullOrWhiteSpace(item.Description) ? null : item.Description, Caption: item.Caption,
-            ActionTitle: string.IsNullOrWhiteSpace(item.ActionTitle) ? null : item.ActionTitle)).ToArray();
+            ActionTitle: string.IsNullOrWhiteSpace(item.ActionTitle) ? null : item.ActionTitle, StillOnly: item.StillOnly)).ToArray();
         return new(Qualify(message.Id), Qualify(message.ChatId), Person(message.Sender), message.Name, message.At,
             // Facebook's own lines ("Jay is waiting for your response.") run across the conversation, as Messenger
             // draws them, rather than in the sender's bubble.

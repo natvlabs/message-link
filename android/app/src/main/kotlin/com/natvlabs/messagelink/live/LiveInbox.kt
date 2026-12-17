@@ -168,7 +168,7 @@ class LiveInbox(
     private val prepareLink: (suspend (LiveInbox, Picture) -> Boolean)? = null,
     /** Whether the server sends this phone its hourly heartbeat (protocol 36), as each connection's registration finds: the phone keeps a deadline on it (ServerWatch). */
     private val heartbeats: (Boolean) -> Unit = {},
-) {
+) : PictureSource {
     private val job = SupervisorJob(parent.coroutineContext[Job])
     // Something this did not expect is written down by its kind and the rest goes on, rather than taking the app with it.
     private val failures = CoroutineExceptionHandler { _, e -> log("live failed type=${e.javaClass.simpleName}") }
@@ -2477,18 +2477,18 @@ class LiveInbox(
     // ---- Pictures ----
 
     /** A picture this phone sent, drawn from its own bytes until the server's copy is drawn. */
-    fun ownPicture(picture: Picture): ByteArray? = pixels.own(picture)
+    override fun ownPicture(picture: Picture): ByteArray? = pixels.own(picture)
 
-    /** A message's picture from the server, a chunk at a time ([inline]: the smaller copy a conversation draws). Null when it cannot be read now. */
+    /** A message's picture, from the phone's memory or the server, a chunk at a time (OwnPixels.picture). Null when it cannot be read now. */
     // Off the main thread whoever asks: each chunk is JSON and Base64 to unpack.
-    suspend fun picture(picture: Picture, inline: Boolean): ByteArray? = withContext(Dispatchers.IO) {
+    override suspend fun picture(picture: Picture, inline: Boolean): ByteArray? = withContext(Dispatchers.IO) {
         // A photo chosen on a device is its shared row's, not the server's media (AvatarRows).
         if (AvatarRows.isRowSource(picture.key)) AvatarRows.keyOfSource(picture.key).takeIf { SharedKeys.Avatar.holds(it) }?.let { AvatarRows.bytesOf(replica[it]) }
         else pixels.picture(picture, inline)
     }
 
     /** A message's file into [into] (OwnPixels.download). False when it could not be read whole; nothing partial is left behind. */
-    suspend fun download(media: Picture, into: java.io.File, save: Boolean): Boolean = pixels.download(media, into, save)
+    override suspend fun download(media: Picture, into: java.io.File, save: Boolean): Boolean = pixels.download(media, into, save)
 
     // ---- What the screens draw ----
 

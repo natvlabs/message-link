@@ -42,7 +42,7 @@ class OwnPixelsTest {
 
     /** A sent photo's copy, its key renamed as Google's upload settles, keeps the phone's sharp pixels under each key and never reads as a preview. */
     @Test
-    fun aKeyRenamedAsTheUploadSettlesStaysSharp() {
+    fun aKeyRenamedAsTheUploadSettlesStaysSharp() = runBlocking {
         val pixels = OwnPixels(Media(emptyMap()))
         pixels.hold("local:1", photo)
         pixels.matched(send("local:1", photo), OutboxMatch("local:1", copy("m1", img("k1"))))
@@ -51,7 +51,7 @@ class OwnPixelsTest {
         val renamed = pixels.dressed(copy("m1", img("k2")))
         assertNull("the second key is drawn from the phone too", renamed.attachments.single().availability)
         assertArrayEquals(photo.bytes, pixels.bytesOf("k2"))
-        assertArrayEquals(photo.bytes, pixels.bytesOf("k2#inline"))
+        for (inline in listOf(true, false)) assertArrayEquals(photo.bytes, pixels.picture(Picture("k2", renamed.attachments.single()), inline))
     }
 
     /**
@@ -112,12 +112,12 @@ class OwnPixelsTest {
         assertNull(pixels.dressed(copy("m1", img("k1-renamed"))).attachments.single().availability)
     }
 
-    /** At most [OwnPixels.SENT_KEYS] keys are remembered as the phone's own: past that, the oldest reads as the service says again. */
+    /** A photo is the phone's own only while its pixels are kept: past the cache's bound, the oldest reads as the service says again. */
     @Test
-    fun theKeysDrawnFromThePhoneAreCapped() {
+    fun aPhotoWhosePixelsAreGoneIsWhatTheServiceSays() {
         val pixels = OwnPixels(Media(emptyMap()))
-        val file = OutgoingFile("a.jpg", "image/jpeg", ByteArray(1))
-        for (i in 0..OwnPixels.SENT_KEYS) { pixels.hold("s$i", file); pixels.release("s$i", file) }
+        val file = OutgoingFile("a.jpg", "image/jpeg", ByteArray((OwnPixels.PICTURE_CACHE_BYTES / 6).toInt()))
+        for (i in 0..6) { pixels.hold("s$i", file); pixels.release("s$i", file) }
         assertEquals("preview", pixels.dressed(copy("x", img("s0"))).attachments.single().availability)
         assertNull(pixels.dressed(copy("y", img("s1"))).attachments.single().availability)
     }
@@ -167,11 +167,22 @@ class OwnPixelsTest {
         assertEquals(3, media.asked.size)
     }
 
-    /** The caps that keep the phone's pixels in bounds: eight recent sends, five hundred keys, a picture cache of 48 MiB keeping nothing over a sixth of it. */
+    /** A scheduled photo drawn or opened here goes back to the composer (Edit) from those bytes, not from another read. */
+    @Test
+    fun aScheduledPhotoDrawnHereIsEditedFromItsBytes() = runBlocking {
+        val bytes = ByteArray(16) { it.toByte() }
+        val id = com.natvlabs.messagelink.protocol.ScheduledFiles.idOf("row", 0)
+        for (inline in listOf(true, false)) {
+            val pixels = OwnPixels(Media(mapOf(id to bytes)))
+            pixels.picture(Picture(id, img(id, preview = false)), inline)
+            assertArrayEquals(bytes, pixels.bytesOf(id))
+        }
+    }
+
+    /** The caps that keep the phone's pixels in bounds: eight recent sends, a picture cache of 48 MiB keeping nothing over a sixth of it. */
     @Test
     fun theCapsAreTheOnesFixedUnder() {
         assertEquals(8, OwnPixels.RECENT_SENDS)
-        assertEquals(500, OwnPixels.SENT_KEYS)
         assertEquals(48L shl 20, OwnPixels.PICTURE_CACHE_BYTES)
     }
 
@@ -204,7 +215,7 @@ class OwnPixelsTest {
         try {
             val into = java.io.File(dir, "f.bin")
             assertFalse(OwnPixels(Media(mapOf("f" to bytes), total = { OwnPixels.MEDIA_LIMIT + 1 })).download(Picture("f", img("f")), into, save = true))
-            assertFalse(into.exists() || java.io.File(into.path + ".part").exists())
+            assertFalse(into.exists() || into.absoluteFile.parentFile!!.list()!!.any { it.endsWith(".part") })
         } finally { dir.deleteRecursively() }
     }
 
@@ -218,7 +229,7 @@ class OwnPixelsTest {
         try {
             val into = java.io.File(dir, "f.bin")
             assertFalse(OwnPixels(failing).download(Picture("f", img("f")), into, save = true))
-            assertFalse(into.exists() || java.io.File(into.path + ".part").exists())
+            assertFalse(into.exists() || into.absoluteFile.parentFile!!.list()!!.any { it.endsWith(".part") })
         } finally { dir.deleteRecursively() }
     }
 
@@ -237,7 +248,7 @@ class OwnPixelsTest {
             assertArrayEquals(bytes, into.readBytes())
             val short = java.io.File(dir, "short.bin")
             assertFalse(OwnPixels(Media(mapOf("f" to bytes), total = { 64 })).download(Picture("f", img("f")), short, save = true))
-            assertFalse(short.exists() || java.io.File(short.path + ".part").exists())
+            assertFalse(short.exists() || short.absoluteFile.parentFile!!.list()!!.any { it.endsWith(".part") })
         } finally { dir.deleteRecursively() }
     }
 }
