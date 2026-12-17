@@ -77,6 +77,9 @@ internal sealed class AttachmentPreviews(IMediaReader reader) : IPictureSource<B
     public bool TryGet(MessageAttachment attachment, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out BitmapImage bitmap) =>
         TryGet(attachment, Full, out bitmap);
     public void Put(MessageAttachment attachment, BitmapImage bitmap) => Put(attachment, Full, bitmap);
+    // The sharpest copy held, whichever tile it was decoded for: each is the whole picture, cropped only as its tile draws it.
+    internal BitmapImage? Sharpest(MessageAttachment attachment) => !Identified(attachment) ? null :
+        images.Where(key => key == Identity(attachment, key.Box)).MaxBy(bitmap => (long)bitmap.DecodePixelWidth * bitmap.DecodePixelHeight);
     public Task<BitmapImage> LoadAsync(MessageAttachment attachment, CancellationToken token) => LoadAsync(attachment, Full, token);
 
     // The pictures drawn in a tile of this size: decoded at twice it, or the full preview when that is no larger.

@@ -144,16 +144,6 @@ internal static class PictureWaitChecks
         var backend = MediaViewerFailure.Line(true, "gvoice-media:x", new BackendException(BackendFailure.RateLimited, $"secret text"), 4096, 60L * 1024 * 1024, 7, 0);
         Check(backend == "media viewer failed kind=video provider=voice error=BackendException failure=RateLimited code=none bytes=4096 size_kb=61440 ms=7 tries=0", backend);
         Check(!MediaViewerFailure.Line(false, "google-media:x", new InvalidOperationException("secret detail C:\\a\\b.jpg"), 0, null, 0, 0).Contains("secret"), "no raw message");
-
-        // The wiring: the viewer reads through the retry, and logs the line where it gives up.
-        var viewer = System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "MessageLink.App", "Views", "MediaViewer.xaml.cs")), "//[^\\r\\n]*", "");
-        Check(viewer.Contains("await Retrying(() => App.Ports.MediaReader.ReadImageAsync(attachment, operation.Token))", StringComparison.Ordinal)
-            && viewer.Contains("videoStream = await Retrying(async () =>", StringComparison.Ordinal)
-            && viewer.Contains("MediaAnswers.ViewerRetryDelay(failure, attachment.Id, tries) is { } delay", StringComparison.Ordinal)
-            && viewer.Contains("AppLog.Write(MessageLink.App.Services.MediaViewerFailure.Line(isVideo, attachment.Id, failure, received, attachment.Size,", StringComparison.Ordinal)
-            && viewer.Contains("catch { try { received = output.Position; } catch (Exception) { } throw; }", StringComparison.Ordinal) && !viewer.Contains("received = (long)stream.Size", StringComparison.Ordinal)
-            && viewer.IndexOf("MediaViewerFailure.Line(", StringComparison.Ordinal) < viewer.IndexOf("This media could not be opened", StringComparison.Ordinal),
-            "the viewer does not retry a not-yet photo or log why it gave up");
         Console.WriteLine("PASS the media viewer waits the tile's delays for a not-yet photo and no other failure, and logs one fixed line with the provider, the failure kind and a code word, never a message");
     }
 

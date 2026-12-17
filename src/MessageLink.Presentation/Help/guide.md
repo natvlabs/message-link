@@ -381,7 +381,8 @@ Message Link never sends anything twice on its own.
 - It opens in its own window, growing out of the photo you clicked.
 - **Zoom** up to 8× with the slider or the mouse wheel, and drag to pan when zoomed.
 - <kbd>Left</kbd>/<kbd>Right</kbd> move through the conversation's photos, loading earlier ones at the start. <kbd>F11</kbd> or a double-click goes full screen; <kbd>Esc</kbd> closes.
-- **Download** saves the original. Videos start playing when opened, with normal controls. The controls fade after three seconds without moving the mouse.
+- **Download** saves the original. The controls fade after three seconds without moving the mouse.
+- A video shows its thumbnail and how much of it has downloaded, then starts playing with normal controls.
 - Older Messenger attachments may take a moment to reopen.
 - Looking at a photo never marks a conversation read.
 

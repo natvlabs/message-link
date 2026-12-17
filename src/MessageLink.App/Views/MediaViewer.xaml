@@ -8,9 +8,11 @@
  <Grid x:Name="Surface" Background="Black">
   <ScrollViewer x:Name="PhotoScroll" ZoomMode="Enabled" MinZoomFactor="1" MaxZoomFactor="8" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled" VerticalScrollMode="Enabled" SizeChanged="PhotoScroll_SizeChanged"
                 PointerPressed="PhotoScroll_PointerPressed" PointerMoved="PhotoScroll_PointerMoved" PointerReleased="PhotoScroll_PointerReleased" PointerCanceled="PhotoScroll_PointerCanceled" PointerCaptureLost="PhotoScroll_PointerCaptureLost">
-   <Grid x:Name="PhotoFrame"><Image x:Name="Photo" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="Expanded image"/></Grid>
+   <Grid x:Name="PhotoFrame"><Image x:Name="Photo" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" AutomationProperties.Name="Expanded image"/>
+    <!-- The conversation's decoded copy, fading away over the original that replaces it. -->
+    <Image x:Name="SoftPhoto" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw"/></Grid>
   </ScrollViewer>
-  <MediaPlayerElement x:Name="Video" AreTransportControlsEnabled="True" AutoPlay="True" Visibility="Collapsed"/>
+  <MediaPlayerElement x:Name="Video" AreTransportControlsEnabled="False" AutoPlay="True" Visibility="Collapsed"/>
   <!-- The conversation thumbnail, grown into the photo's own placement while the full-size copy decodes. It spans
        the surface and is fit uniformly, so it lands exactly where Photo sits and can simply fade away. -->
   <Image x:Name="OpenTransitionPhoto" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed"/>

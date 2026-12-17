@@ -8,6 +8,8 @@ namespace MessageLink.Core.Services;
 public sealed record AttachmentFile(string Name, string MimeType, long Length, Func<CancellationToken, Task<Stream>> OpenRead,
     bool IsVoiceNote = false, double? DurationSeconds = null);
 public sealed record AttachmentCaptionSupport(bool Supported, int? MaxLength);
+// How much of a file has come, of how much.
+public readonly record struct CopyProgress(long Received, long Total);
 public interface IAttachmentBackend
 {
     Task<SendPermission> GetPermissionAsync(string chatId, CancellationToken cancellationToken = default);
@@ -16,6 +18,9 @@ public interface IAttachmentBackend
     Task<SendReceipt> SendAsync(string chatId, AttachmentFile file, CancellationToken cancellationToken = default, string? caption = null);
     bool CanSave(MessageAttachment attachment);
     Task CopyToAsync(MessageAttachment attachment, Stream destination, CancellationToken cancellationToken = default);
+    // The same copy, saying how far it has got after each part written. A port that only has the file whole says nothing.
+    Task CopyToAsync(MessageAttachment attachment, Stream destination, IProgress<CopyProgress> progress, CancellationToken cancellationToken = default) =>
+        CopyToAsync(attachment, destination, cancellationToken);
 }
 
 // Some providers can put several selected photos into one native message. Keep this separate from the one-file

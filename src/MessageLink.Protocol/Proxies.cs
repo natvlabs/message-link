@@ -361,10 +361,15 @@ public sealed class MediaProxy(ProtocolClient client, ServerStateCache state, Fu
     public bool CanSave(MessageAttachment attachment) =>
         savedLocally?.Invoke(attachment) == true || state.CanSave(attachment) || (!state.IsLost && played.Holds(attachment));
 
-    public async Task CopyToAsync(MessageAttachment attachment, Stream destination, CancellationToken cancellationToken = default)
+    public Task CopyToAsync(MessageAttachment attachment, Stream destination, CancellationToken cancellationToken = default) =>
+        CopyOutAsync(attachment, destination, null, cancellationToken);
+    public Task CopyToAsync(MessageAttachment attachment, Stream destination, IProgress<CopyProgress> progress, CancellationToken cancellationToken = default) =>
+        CopyOutAsync(attachment, destination, progress, cancellationToken);
+
+    private async Task CopyOutAsync(MessageAttachment attachment, Stream destination, IProgress<CopyProgress>? progress, CancellationToken cancellationToken)
     {
         if (draftBytes?.Invoke(attachment) is { } draft) { await WriteDraftAsync(draft, destination, cancellationToken).ConfigureAwait(false); return; }
-        try { await MediaTransfer.CopyAsync(client, attachment, destination, cancellationToken).ConfigureAwait(false); }
+        try { await MediaTransfer.CopyAsync(client, attachment, destination, cancellationToken, progress).ConfigureAwait(false); }
         // A clip the host answers it cannot give (its copy let go, or never written) stops saving from that copy: its
         // Save is offered by what plays. Only the host's own answer, and not one to wait out: a destination that fills
         // up, a lost connection or a provider still connecting say nothing of the host's copy.

@@ -103,6 +103,18 @@ public static class PhotoOpenTransition
         return new(Between(plan.Start, plan.Landing), Between(picture, plan.Landing));
     }
 
+    // The size whose proportions the window takes for a decoded copy of a photo: the size the provider reported when the copy could be that
+    // photo scaled down and cut to whole pixels, so the window already fits the original when it comes; otherwise the copy's own.
+    public static (uint Width, uint Height) ShapeOf(double? width, double? height, int copyWidth, int copyHeight)
+    {
+        if (width is >= 1 and <= uint.MaxValue && height is >= 1 and <= uint.MaxValue && copyWidth > 0 && copyHeight > 0)
+        {
+            var aspect = width.Value / height.Value;
+            if (aspect >= copyWidth / (copyHeight + 1d) && aspect <= (copyWidth + 1d) / copyHeight) return ((uint)Math.Round(width.Value), (uint)Math.Round(height.Value));
+        }
+        return ((uint)Math.Max(1, copyWidth), (uint)Math.Max(1, copyHeight));
+    }
+
     // The aspect the viewer opens at: the attachment's own dimensions when the provider reported them, and otherwise
     // the same letterboxed reservation the inline tile used, so the thumbnail and the photo agree.
     public static double Aspect(double? width, double? height)

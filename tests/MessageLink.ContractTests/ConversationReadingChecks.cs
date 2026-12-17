@@ -58,6 +58,10 @@ internal static class ConversationReadingChecks
         var limited = new DecodedImageCache<string, object>(100000, 2);
         limited.Put("a", new(), 1, 1); limited.Put("b", new(), 1, 1); limited.Put("c", new(), 1, 1);
         Check(limited.Count == 2 && limited.Bytes == 8 && !limited.TryGet("a", out _));
+        // Looking over what is held is not a use: "b" is still the next to go.
+        Check(limited.Where(key => key != "c").Count() == 1 && !limited.Where(key => key == "a").Any());
+        limited.Put("d", new(), 1, 1);
+        Check(!limited.TryGet("b", out _) && limited.TryGet("c", out _));
         Console.WriteLine("PASS Decoded media cache reuses images, evicts least-recent entries and bounds decoded bytes and entry count");
         return Task.CompletedTask;
     }
