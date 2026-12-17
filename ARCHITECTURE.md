@@ -210,12 +210,23 @@ no log provider, so nothing a peer sends reaches a log. Enforced by `DoorAdmissi
 ### MessageLink.Server.Windows and MessageLink.Server.Linux
 
 The two hosts. Windows adds the named pipe, the tray, sign-in windows and package watching. Linux adds Chrome for
-Google sign-in, the tailnet door and SkiaSharp photo work. Both compose `MessageLink.Server` and
-`MessageLink.Server.Network`. Each run supplies only its doors, its log, the thread its Google keepers run on
-(`IServerKeepers`) and how long its stop waits for a backup.
+Google sign-in, the tailnet door, SkiaSharp photo work and the still for a video that came without one. Both compose
+`MessageLink.Server` and `MessageLink.Server.Network`. Each run supplies only its doors, its log, the thread its
+Google keepers run on (`IServerKeepers`) and how long its stop waits for a backup.
 
 **Invariant:** behavior that both servers serve lives in `MessageLink.Server`, and a host adds only platform pieces.
 Not enforced: take care. `WindowsServerChecks` and `LinuxServerChecks` cover each host's own part.
+
+On Linux a video is decoded by `messages-video-still` (`docker/messages-server/video-still`), a small C program with
+FFmpeg linked in, one process a video. It holds no file, no environment and no network: a seccomp filter it sets on
+itself ends it at any system call but the few that read its input, write its output and manage its memory, and limits
+bound its memory and time. That works in a container with Docker's defaults, where the server has no capability and no
+second user to run the decoder as.
+
+**Invariant:** no video reaches a decoder that hasn't confined itself. The program reads nothing before it has, and the
+server (`ConfinedVideoFrameExtractor`) sends nothing before it says so; where it can't, the server makes no stills.
+Enforced by the image's build, which attacks the isolation from inside (`video-still/tests`), and by
+`ConfinedVideoChecks`.
 
 ### MessageLink.Windows
 

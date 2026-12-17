@@ -1,7 +1,7 @@
 name: Upstream watch
 
-# Opens or updates one issue per pinned helper library when upstream commits touch the code the helper uses. The logic and
-# how it notifies are in .github/scripts/upstream-watch.js.
+# Opens or updates one issue per pinned helper library when upstream commits touch the code the helper uses, and one while
+# a newer FFmpeg than the server image's is out. The logic and how it notifies are in .github/scripts/upstream-watch.js.
 on:
   schedule:
     - cron: '37 12 * * *'
@@ -31,6 +31,7 @@ jobs:
             helpers/Messenger/helper/go.mod
             helpers/Instagram/helper/go.mod
             helpers/GoogleVoice/helper/go.mod
+            docker/messages-server/Dockerfile
           sparse-checkout-cone-mode: false
       # Offline: a stand-in for GitHub, so a script that would miss or close what it should report fails before it runs.
       - name: Offline watch checks

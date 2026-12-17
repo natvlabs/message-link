@@ -491,6 +491,9 @@ Change them in `install.env` or the environment with `MESSAGES_MEMORY` (such as 
 cap processor use, set `MESSAGES_CPUS` (such as `2`). It is not set by default, because the script can't know how many
 cores the server has. The compose file and the Unraid templates carry the same values.
 
+Making the still for a video that came without one takes up to 512 MB more besides the video itself, for at most 20 seconds and one video at a
+time. If memory runs out, the kernel ends that program first.
+
 The server also limits each paired device:
 
 - at most 4 connections open at once; a new one closes the device's oldest;
@@ -692,7 +695,9 @@ cosign verify ghcr.io/natvlabs/messages-server:latest \
 Each build reuses the cached helpers and locked .NET dependencies, installs the runtime packages again and sets a new
 `CHROME_REFRESH`, so it fetches the newest stable Chrome. The weekly schedule therefore refreshes Chrome and the base
 image's own packages (`apt-get upgrade` in both runtime stages). It does not move the pinned base-image digests or the
-.NET and Go versions; those need source changes, and Dependabot opens a pull request when one moves.
+.NET and Go versions; those need source changes, and Dependabot opens a pull request when one moves. Nor does it move
+FFmpeg, which is linked into the program that makes video stills: the upstream watch opens an issue when a newer
+release is out (`docs/development.md`, Helpers).
 
 The workflow keeps only the newest three images and deletes older ones with their signatures, which needs the Admin
 role from step 1.

@@ -565,7 +565,7 @@ internal static class ProtocolStateChecks
         // The JSON of one state, with synthetic values: this is what travels.
         var json = JsonSerializer.Serialize(Sample(messenger: true), ProtocolJson.Options);
         Check(json.StartsWith("{\"scopes\":[{\"scope\":\"google-direct:\",\"connected\":false,\"configured\":true,\"needsSignInOnly\":false,\"holdsPartialCopies\":false,\"windowReads\":\"perChat\",\"canSave\":true,\"drawsPhotosAtOnce\":true,\"waitsOnSignIn\":false}", StringComparison.Ordinal), json[..200]);
-        Check(json.Contains("\"limits\":{\"hasLocalActionOptions\":true,\"maxFirstMessageLength\":1000,\"groupNameMaximum\":100,\"addMaximum\":20,\"batchItemLimit\":10,\"googleAbsent\":false,\"voiceAbsent\":false,\"instagramAbsent\":false,\"unarchivesChats\":false,\"firesScheduled\":false,\"chromeOutOfDate\":false,\"repeats\":false}", StringComparison.Ordinal)
+        Check(json.Contains("\"limits\":{\"hasLocalActionOptions\":true,\"maxFirstMessageLength\":1000,\"groupNameMaximum\":100,\"addMaximum\":20,\"batchItemLimit\":10,\"googleAbsent\":false,\"voiceAbsent\":false,\"instagramAbsent\":false,\"unarchivesChats\":false,\"firesScheduled\":false,\"chromeOutOfDate\":false,\"repeats\":false,\"makesVideoStills\":false}", StringComparison.Ordinal)
             && json.Contains("\"revisions\":{\"messenger\":0,\"instagram\":0,\"google\":0,\"voice\":0}", StringComparison.Ordinal) && json.Contains("\"typing\":{\"canReceive\":true,\"canSend\":true}", StringComparison.Ordinal));
         var back = JsonSerializer.Deserialize<ServerState>(json, ProtocolJson.Options)!;
         Check(JsonSerializer.Serialize(back, ProtocolJson.Options) == json && back.Scopes[0].WindowReads == WindowReads.PerChat && back.Voice[0].Number == "+15550100");

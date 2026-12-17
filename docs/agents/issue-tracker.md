@@ -36,7 +36,7 @@ repository has no triage labels. An issue that is turned down is closed as not p
 | `tooling`         | The project's own tools.                                                                      |
 | `ready-for-agent` | Agreed, with a brief, and built once the maintainer approves.                                 |
 | `deferred`        | Waiting on a named event, such as a build reaching a server or a release. The body names it.  |
-| `upstream`        | A pinned helper library has new upstream commits. `upstream-watch.yml` files and closes these. |
+| `upstream`        | A pinned helper library has new upstream commits, or FFmpeg a newer release than the server image's. `upstream-watch.yml` files and closes these. |
 | `go-watch`        | A new Go release or a govulncheck finding the helpers reach. `go-watch.yml` files and closes it. |
 
 A `ready-for-agent` issue's brief states the current and the desired behavior, the acceptance criteria and what is out

@@ -520,14 +520,15 @@ internal static class ServerCompositionChecks
             Check(FeedsAre(windows, ProviderScopes.Google, ProviderScopes.Messenger, ProviderScopes.VoicePrefix, ProviderScopes.Instagram, ProviderScopes.Hermes),
                 "the PC's feed: " + string.Join(",", windows.FeedScopes));
             Check((await windows.Admin.StatusAsync()) is { Channel: "windows", Revision: null } && windows.Host.Version == Scratch.Version && Holds(w.KeptHistory!, typeof(MessengerSealedCells))
-                && windows.Host.StatePublisher.Latest?.State.Limits is { GoogleAbsent: false, VoiceAbsent: false, InstagramAbsent: false, ChromeOutOfDate: false }
+                && windows.Host.StatePublisher.Latest?.State.Limits is { GoogleAbsent: false, VoiceAbsent: false, InstagramAbsent: false, ChromeOutOfDate: false, MakesVideoStills: true }
                 && w.RemoteSignIn is null && w.MetaRemoteSignIn is null && windows.Restores.Owns(RestoreOnce.Google) && windows.Restores.Owns(RestoreOnce.Voice)
                 && windows.Services.GetService<IVideoFrameExtractor>() is not null && Holds(w.Logs!, ServerLogs.Paths(scratch.Windows).Values.First()), "the PC's parts");
             var l = linux.Host.Services;
             Check(FeedsAre(linux, ProviderScopes.Messenger, ProviderScopes.Instagram, ProviderScopes.Hermes), "the Linux feed: " + string.Join(",", linux.FeedScopes));
-            Check(Holds(l.KeptHistory!, typeof(HelperKeyFileCells)) && linux.Host.StatePublisher.Latest?.State.Limits is { GoogleAbsent: true, ChromeOutOfDate: false }
+            Check(Holds(l.KeptHistory!, typeof(HelperKeyFileCells)) && linux.Host.StatePublisher.Latest?.State.Limits is { GoogleAbsent: true, ChromeOutOfDate: false, MakesVideoStills: false }
                 && l.RemoteSignIn is null && linux.Restores.Owns(RestoreOnce.Messenger) && linux.Restores.Owns(RestoreOnce.Instagram) && !linux.Restores.Owns(RestoreOnce.Google)
                 && linux.Services.GetRequiredService<IPhotoReencoder>() is SkiaPhotoReencoder && linux.Services.GetRequiredService<IGoogleBrowser>() is UnavailableGoogleBrowser
+                // No decoder is beside this harness, so this server makes no stills and says so.
                 && linux.Services.GetService<IVideoFrameExtractor>() is null
                 && Holds(linux.Shared, typeof(SealedChatSnoozeStore))
                 && Holds(l.Logs!, LinuxServerLogs.Paths(scratch.Linux, scratch.Keys!.HelperFolder).Values.First()), "the Linux parts");

@@ -244,7 +244,7 @@ mkdir -p "$app.new"
 chown -R root:root "$app.new"
 chmod -R u=rwX,go=rX "$app.new"
 chmod 0755 "$app.new/messages-server" "$app.new/messenger-helper" "$app.new/instagram-helper" "$app.new/messages-tailnet" "$app.new/update.sh"
-for helper in gmessages-helper gvoice-helper mlink; do
+for helper in gmessages-helper gvoice-helper messages-video-still mlink; do
     if [ -e "$app.new/$helper" ]; then chmod 0755 "$app.new/$helper"; fi
 done
 # What the nightly update last installed, kept across an install by hand.

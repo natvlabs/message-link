@@ -186,6 +186,13 @@ scratch folder first, or they lock the build. Redirected stdin runs mlink in pla
   `MessageLinkServer.exe`, run in the images with `MESSAGES_TAILNET=1`) and the PC's `tailnet-helper.exe`, a thin
   program over `android/tailnet`. `Build-Linux.ps1` tests the Linux door. The PC's tailnet state is a device identity:
   never copy it or put it in a backup.
+- `docker/messages-server/video-still` is the Linux server's video decoder, in C, built and tested only by the image's
+  `video-still` stage: `docker build -f docker/messages-server/Dockerfile --target video-still .` takes about 2 min. It
+  allows itself a fixed list of system calls (`confine.c`), so a new FFmpeg, musl or compiler that needs another one
+  ends with signal 31 (SIGSYS) in `tests/check.py`. Find the call and judge whether it reaches anything outside the
+  process before allowing it. FFmpeg's threads, and the HDR conversion that starts them, can't work there.
+- Moving FFmpeg: check the new archive's signature with the key on FFmpeg's download page, then change
+  `FFMPEG_VERSION` and `FFMPEG_SHA256` in the Dockerfile together.
 
 ## Read-only Messenger tools
 
