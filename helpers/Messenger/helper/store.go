@@ -38,6 +38,9 @@ type thread struct {
 	// Deletion removes history, not identity. The cutoff also rejects delayed/replayed pre-deletion messages.
 	deletedAt int64
 	deleted   bool
+	// The ordinary conversation with the same person was joined into this encrypted one, so a deletion that names it
+	// can't be told from this one's (deletionMeansLocked). Until this one is deleted.
+	joined bool
 	// An encrypted message can precede all metadata. Keep it, but wait for identity before showing a nameless row.
 	unresolved bool
 	// How this account muted the conversation in Messenger, on whatever device it did: 0 not muted, -1 until turned off,
@@ -763,6 +766,7 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 	for _, row := range tbl.LSUpdateThreadAuthorityAndMappingWithOTIDFromJID {
 		hybridRows = append(hybridRows, &table.LSVerifyHybridThreadExists{ThreadKey: row.ThreadKey, ThreadJID: row.ThreadJID})
 	}
+	gone := removedThreadKeys(tbl)
 	for _, row := range hybridRows {
 		if row.ThreadJID == 0 || row.ThreadKey == 0 {
 			continue
@@ -794,8 +798,14 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 		touch(row.ThreadKey)
 		// Messages the encrypted connection delivered before this pairing was known are held under the number they
 		// arrived with. Now that the two are known to be the same conversation, they belong together.
-		if stray, ok := s.messages[row.ThreadJID]; ok && row.ThreadJID != row.ThreadKey {
-			if orphan := s.threads[row.ThreadJID]; orphan != nil {
+		// An ordinary conversation joins it too, unless this one was deleted before or these rows delete it: the deletion
+		// would then reach the messages of both, so the two stay apart. Rows that pair the ordinary one and delete it can
+		// be Facebook replacing it with this one, so its messages still move here, the only place they are kept.
+		orphan := s.threads[row.ThreadJID]
+		apart := orphan != nil && !orphan.encrypted() && (current.deletedAt > 0 || gone[row.ThreadKey])
+		if stray, ok := s.messages[row.ThreadJID]; ok && row.ThreadJID != row.ThreadKey && !apart {
+			current.joined = current.joined || orphan == nil || !orphan.encrypted()
+			if orphan != nil {
 				current.unresolved = current.unresolved || orphan.unresolved
 				if current.name == "" {
 					current.name = orphan.name
@@ -2323,6 +2333,11 @@ func (s *store) jidForThread(key int64) (int64, bool) {
 	return 0, false
 }
 
+// Whether its messages travel on the encrypted connection.
+func (t *thread) encrypted() bool {
+	return t.kind == table.ENCRYPTED_OVER_WA_ONE_TO_ONE || t.kind == table.ENCRYPTED_OVER_WA_GROUP
+}
+
 // Whether this conversation is one Facebook has moved to end-to-end encryption, and whether it is a group.
 // What kind of conversation this is, and whether that kind means its messages travel on the encrypted connection. For
 // the log: a conversation whose pictures never arrive is a different question depending on which connection carries it.
@@ -2333,7 +2348,7 @@ func (s *store) kindOf(key int64) (int64, bool) {
 	if !ok {
 		return -1, false
 	}
-	return int64(current.kind), current.kind == table.ENCRYPTED_OVER_WA_ONE_TO_ONE || current.kind == table.ENCRYPTED_OVER_WA_GROUP
+	return int64(current.kind), current.encrypted()
 }
 
 // Whether Facebook has said this account can no longer write in the conversation (cannotReply, as the list's readOnly reads it).

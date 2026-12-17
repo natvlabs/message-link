@@ -357,7 +357,9 @@ func (m *messageStore) rememberAttachmentsOn(ctx context.Context, on execer, thr
 		_, err = on.ExecContext(ctx,
 			`INSERT INTO message_attachment (id, message, thread, name, mime, size, width, height, video, animated, source, preview, playable, previewSource, link, description, actionTitle)
 			 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM deleted_message WHERE id = ?)
-			 ON CONFLICT(id) DO UPDATE SET source = excluded.source, preview = excluded.preview,
+			 ON CONFLICT(id) DO UPDATE SET
+			   thread = CASE WHEN message_attachment.message = excluded.message THEN excluded.thread ELSE message_attachment.thread END,
+			   source = excluded.source, preview = excluded.preview,
 			   playable = excluded.playable, previewSource = excluded.previewSource, link = excluded.link, description = excluded.description, actionTitle = excluded.actionTitle`,
 			item.id, messageID, thread, sealed[0], sealed[1], item.size, item.width, item.height,
 			item.video, item.animated, sealed[2], sealed[3], sealed[4], sealed[5], sealed[6], sealed[7], sealed[8], messageID)
