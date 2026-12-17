@@ -119,7 +119,7 @@ internal static class ConfinedVideoChecks
         using var world = new World("good") { Next = "hangs" };
         using var gone = new CancellationTokenSource();
         var asked = world.ExtractAsync(new byte[16], gone.Token);
-        while (world.Received != 16) await Task.Delay(5);
+        while (world.Received != 16 && !asked.IsCompleted) await Task.Delay(5);
         using (gone.Token.Register(() => { world.EndLast(); Task.WaitAny(asked, Task.Delay(3000)); })) gone.Cancel();
         try { await asked; throw new InvalidOperationException("Confined video assertion failed: a decoder ended for nobody was an answer: " + world.Said); } catch (OperationCanceledException) { }
         Check(world.AllEnded && world.Log.Count == 1, "a decoder that ended as its caller left was logged: " + world.Said);
