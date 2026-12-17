@@ -3,10 +3,16 @@
  * capability, no second user to switch to and often no user namespaces, so it is built only from what every process may
  * do to itself: a seccomp filter and resource limits. Neither can be undone once set.
  *
- * The filter names the few system calls decoding needs and the kernel ends the process at any other. There is no call
- * left that opens a file, makes a socket, starts a program, or reaches another process, so the data folder, the server's
- * environment and the network are out of reach whatever the decoder is tricked into running. Descriptors the process
- * was started with are no way out either: it may read 0 and write 1 alone.
+ * The filter names the few system calls decoding needs and the kernel ends the process at any other, but for two it lets
+ * past every filter. There is no call left that opens a file, makes a socket, starts a program, or reaches another
+ * process, so the data folder, the server's environment and the network are out of reach whatever the decoder is tricked
+ * into running. Descriptors the process was started with are no way out either: it may read 0 and write 1 alone.
+ *
+ * The two are uretprobe (335) and uprobe (336), which newer kernels have for their own probes and don't filter
+ * (seccomp_is_const_allow in kernel/seccomp.c). The kernel refuses both unless they are made from the address of a page it
+ * maps for a probe, and it maps one only into a process that someone with the right to trace the host is probing or has
+ * probed. Made from there, they run that person's probe and change this process's own registers and stack, nothing else.
+ * tests/escape.c checks the refusal.
  */
 #define _GNU_SOURCE
 #include "confine.h"
