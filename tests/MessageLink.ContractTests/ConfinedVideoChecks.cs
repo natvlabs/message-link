@@ -20,6 +20,7 @@ internal static class ConfinedVideoChecks
         await PictureAsync();
         await FailuresAsync();
         await LeavingAsync();
+        await LeavingAsItEndsAsync();
     }
 
     private static void Command()
@@ -111,6 +112,20 @@ internal static class ConfinedVideoChecks
         Console.WriteLine("PASS Leaving ends the decoder at once and is no failure");
     }
 
+    // The decoder is seen to end before the wait for it hears that nobody is waiting: a callback added after the
+    // extractor's own runs first, so the decoder is gone by the time the extractor is told.
+    private static async Task LeavingAsItEndsAsync()
+    {
+        using var world = new World("good") { Next = "hangs" };
+        using var gone = new CancellationTokenSource();
+        var asked = world.ExtractAsync(new byte[16], gone.Token);
+        while (world.Received != 16) await Task.Delay(5);
+        using (gone.Token.Register(() => { world.EndLast(); Task.WaitAny(asked, Task.Delay(3000)); })) gone.Cancel();
+        try { await asked; throw new InvalidOperationException("Confined video assertion failed: a decoder ended for nobody was an answer: " + world.Said); } catch (OperationCanceledException) { }
+        Check(world.AllEnded && world.Log.Count == 1, "a decoder that ended as its caller left was logged: " + world.Said);
+        Console.WriteLine("PASS A decoder that ends as its caller leaves is no failure either");
+    }
+
     // One extractor over stand-in decoders, each a process of its own.
     private sealed class World : IDisposable
     {
@@ -130,7 +145,20 @@ internal static class ConfinedVideoChecks
         public List<string> Log { get; } = [];
         public string Said => string.Join("|", Log);
         public int Started { get { lock (processes) return processes.Count; } }
-        public long Received => File.Exists(received) ? long.Parse(File.ReadAllText(received)) : 0;
+        // 0 too before the decoder has written it, which reading it here never stops it doing.
+        public long Received
+        {
+            get
+            {
+                try
+                {
+                    using var file = new StreamReader(new FileStream(received, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+                    return long.TryParse(file.ReadToEnd(), out var count) ? count : 0;
+                }
+                catch (IOException) { return 0; }
+            }
+        }
+        public void EndLast() { lock (processes) processes[^1].Kill(); }
         // The extractor lets go of its Process; the operating system says whether one is left. Its pipes are closed too:
         // Process leaves them to the garbage collector.
         public bool AllEnded { get { lock (processes) return processes.All(process => process.WaitForExit(2000)) && pipes.All(pipe => !pipe.CanRead && !pipe.CanWrite); } }

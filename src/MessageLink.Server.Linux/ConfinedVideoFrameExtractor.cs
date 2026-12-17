@@ -101,6 +101,12 @@ internal sealed class ConfinedVideoFrameExtractor : IVideoFrameExtractor
                 process.StandardInput.Close();
                 if (picture is null && confined) { End(process); return (null, true, "output"); }
                 await process.WaitForExitAsync(bound.Token).ConfigureAwait(false);
+                // One ended from here can be seen to end before the token is: how it ended then says nothing of the video.
+                if (process.ExitCode != 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (bound.IsCancellationRequested) return (null, confined, "timeout");
+                }
                 return process.ExitCode switch
                 {
                     0 when picture is [0xFF, 0xD8, 0xFF, ..] => (picture, true, "picture"),
