@@ -54,7 +54,7 @@ import (
 //	 "contacts":  [{"id", "name", "picture"}],
 //	 "threads":   [{"key", "name", "picture", "folder", "snippet", "kind", "participants": [ids], "activity",
 //	               "readAt", "anchorAt", "anchorId", "cannotReply", "deleted", "unresolved", "deletedAt",
-//	               "previewOutgoing", "muteUntil"}],
+//	               "previewOutgoing", "muteUntil", "joined"}],
 //	 "mappings":  [{"jid", "thread"}],
 //	 "deletions": [{"id", "thread", "at"}],
 //	 "messages":  [{"id", "thread", "sender", "body", "reply", "at", "encrypted", "aiUpdatedAt", "editedAt", "edits", "cardText",
@@ -187,6 +187,7 @@ type backupThread struct {
 	DeletedAt       int64    `json:"deletedAt,omitempty"`
 	PreviewOutgoing bool     `json:"previewOutgoing,omitempty"`
 	MuteUntil       int64    `json:"muteUntil,omitempty"`
+	Joined          bool     `json:"joined,omitempty"`
 }
 
 type backupMapping struct {
@@ -845,7 +846,7 @@ func threadForBackup(saved savedThread) backupThread {
 	return backupThread{Key: saved.Key, Name: saved.Name, Picture: saved.Picture, Folder: saved.Folder, Snippet: saved.Snippet,
 		Kind: int64(saved.Kind), Participants: people, Activity: saved.Activity, ReadAt: saved.ReadAt, AnchorAt: saved.AnchorAt,
 		AnchorID: saved.AnchorID, CannotReply: saved.CannotReply, Deleted: saved.Deleted, Unresolved: saved.Unresolved,
-		DeletedAt: saved.DeletedAt, PreviewOutgoing: saved.PreviewOutgoing, MuteUntil: saved.MuteUntil}
+		DeletedAt: saved.DeletedAt, PreviewOutgoing: saved.PreviewOutgoing, MuteUntil: saved.MuteUntil, Joined: saved.Joined}
 }
 
 // Messages not taken back, each with its files, share, attachments and reactions, so a page carries them together
@@ -1174,7 +1175,7 @@ func (a *adapter) importPage(ctx context.Context, kept *messageStore, page *back
 			sections.Deletions.Refused++
 			continue
 		}
-		key := a.chats.canonicalThread(deletion.Thread)
+		key := a.chats.canonicalThread(deletion.Thread, true)
 		written, err := tx.ExecContext(ctx, `INSERT INTO deleted_message (id, thread, at) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING`,
 			deletion.ID, key, deletion.At)
 		if err != nil {
@@ -1416,7 +1417,7 @@ func (a *adapter) importMessage(ctx context.Context, tx *sql.Tx, plan *importPla
 		refuse()
 		return nil
 	}
-	plan.key = a.chats.canonicalThread(m.Thread)
+	plan.key = a.chats.canonicalThread(m.Thread, m.Encrypted)
 	if plan.state == planInsert {
 		if cutoff := a.chats.cutoffOf(plan.key); (cutoff > 0 && m.At <= cutoff) || a.chats.isRevoked(m.ID) {
 			plan.state = planRefused
@@ -1643,6 +1644,10 @@ func (s *store) adoptBackupIdentity(page *backupPageIn, result *backupImportResu
 		}
 		// An address this computer already pairs with another conversation is not a conversation of its own here.
 		if mapped, ok := s.hybrid[saved.Key]; ok && mapped != saved.Key {
+			// The messages of an ordinary one go into that other one (canonicalThread), as a pairing would join them.
+			if paired := s.threads[mapped]; paired != nil && paired.deletedAt == 0 && table.ThreadType(saved.Kind) == table.ONE_TO_ONE {
+				paired.joined = true
+			}
 			sections.Threads.Skipped++
 			continue
 		}
@@ -1660,6 +1665,7 @@ func (s *store) adoptBackupIdentity(page *backupPageIn, result *backupImportResu
 			current.cannotReply, current.deleted, current.unresolved, current.deletedAt = saved.CannotReply, saved.Deleted, saved.Unresolved, saved.DeletedAt
 			current.previewOutgoing = saved.PreviewOutgoing
 			current.muteUntil = saved.MuteUntil
+			current.joined = saved.Joined
 			sections.Threads.Added++
 			if !saved.Deleted {
 				shown.chat(saved.Key)
@@ -1667,6 +1673,8 @@ func (s *store) adoptBackupIdentity(page *backupPageIn, result *backupImportResu
 			continue
 		}
 		sections.Threads.Skipped++
+		// One deleted here takes back nothing from before that, so nothing joins it.
+		current.joined = current.joined || saved.Joined && current.deletedAt == 0
 		// Deleted later than this computer knew: what the deletion covered goes here as well.
 		if saved.DeletedAt > current.deletedAt {
 			current.deletedAt = saved.DeletedAt
@@ -1748,10 +1756,15 @@ func (s *store) forgetDeleted(id string) (int64, bool) {
 }
 
 // The conversation a stored row belongs to here: a backup may name an encrypted address this computer has since
-// paired with its conversation.
-func (s *store) canonicalThread(key int64) int64 {
+// paired with its conversation. An ordinary conversation held under that number keeps its own, and its own deletion
+// cutoff with them; what came over the encrypted connection is never its own, and a record of a message taken back, which
+// doesn't say, counts as that.
+func (s *store) canonicalThread(key int64, encrypted bool) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if held := s.threads[key]; held != nil && !held.encrypted() && !encrypted {
+		return key
+	}
 	if mapped, ok := s.hybrid[key]; ok && mapped != 0 {
 		return mapped
 	}
