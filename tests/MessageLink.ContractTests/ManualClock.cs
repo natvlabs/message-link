@@ -49,6 +49,11 @@ internal sealed class ManualClock(DateTimeOffset start, TimeZoneInfo? zone = nul
     // How many timers are waiting to fire: a check that a cancelled or disposed wait left nothing behind.
     public int Pending { get { lock (gate) return timers.Count; } }
 
+    public bool HasTimerDueIn(TimeSpan delay)
+    {
+        lock (gate) return timers.Any(timer => timer.Due == now + delay);
+    }
+
     // How many timers have been made, so a check can wait for a continuation on another thread to set its timer.
     public int Created { get { lock (gate) return created; } }
 
