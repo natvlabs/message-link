@@ -235,16 +235,24 @@ internal static class ProtocolSharedDraftChecks
         await b.ReadyAsync();
         const string chat = "google-direct:typing";
         var onA = a.Composer();
-        var onB = b.Composer();
+        // B has saved this draft once, so the interval between its puts holds back what it types next until the check
+        // saves it. With only the 400 ms pause, a slow PC could save B's words before A's change came: they then go over
+        // A's with nothing to tell B.
+        var onB = b.Composer(TimeSpan.FromMinutes(10));
         await onB.SelectAsync(chat);
         await onA.SelectAsync(chat);
-        // B is typing; A's change arrives meanwhile (A saves at once; B's own save is 400 ms behind its typing).
+        onB.Text = "B starts";
+        await onB.FlushDraftAsync(chat);
+        await b.SettledAsync("B's first save");
+        await Until(() => a.Lines.Count("^drafts remote applied=1 kept=0$") >= 1, "A's untouched box taking it");
+        // B is typing; A's change arrives meanwhile.
         onB.Text = "B is typing this";
         onA.Text = "A's words";
         await onA.FlushDraftAsync(chat);
         await Until(() => b.Lines.Count("^drafts remote applied=0 kept=1$") >= 1, "B's composer told, and keeping its words");
         Check(onB.Text == "B is typing this", "A's draft replaced the words B is typing: " + onB.Text);
         // B's own next save simply overwrites it on the server.
+        await onB.FlushDraftAsync(chat);
         await HostHoldsAsync(host, chat, "B is typing this", "B's save over A's");
         // A's box was changed here as well, so it keeps A's words too: whoever typed last in a box has the box.
         await Until(() => a.Lines.Count("^drafts remote applied=0 kept=1$") >= 1, "A told");
