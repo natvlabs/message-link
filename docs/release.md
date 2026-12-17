@@ -263,10 +263,13 @@ VE, and the website guide offers it first.
    whose programs are running, hence step 1).
 5. Update what the code cannot say, and nothing else: `docs/PROVIDERS.md`, `docs/research/` and the in-app guide
    (`src/MessageLink.Presentation/Help/guide.md`) where the change made them wrong.
-6. Open a focused pull request to `main`. Before merging, verify that all four required jobs in `checks.yml` passed
-   against the current `main`. Never push directly to `main`. If the branch changes after packaging, including an
-   update from `main`, repeat steps 1 to 4 with the chosen version and applicable probes. Rerun the checks and
-   verify the packages match the revision to be merged before requesting approval.
+6. Open a focused pull request to `main`. Wait for the merge queue to empty and bring the release branch up to date.
+   If the branch changes after packaging, including an update from `main`, repeat steps 1 to 4 with the chosen
+   version and applicable probes. Before requesting approval, verify that the packages match the proposed merge
+   against current `main` and that all four jobs in `checks.yml` passed. Queue the approved release alone. The
+   queue runs all four checks again. Keep other pull requests out until the release merges and any server image
+   build it triggers has started. Never push directly to `main`.
 7. After separate release approval, tag the merged commit on `main` with `git tag v<version> <merged-commit>`
    and push the tag with `git push origin v<version>`. Settings > About's "View source" opens this tag.
-8. Release the Linux server: `tools\Publish-ServerRelease.ps1` ("Releasing the server", above).
+8. Fetch `main` and release the Linux server with `tools\Publish-ServerRelease.ps1 -Commit <merged-commit>`
+   ("Releasing the server", above). Later changes may already be on `main`.

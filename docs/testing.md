@@ -20,7 +20,8 @@ figures were measured on 0.1.514.
 - **Hooks** (`.githooks`): pre-commit and commit-msg refuse dashes, private words and malformed messages; pre-push
   refuses a push to `main` without a harness pass for its tree.
 - **Continuous integration** (`.github/workflows`): locked restore, read-only Go module builds and the SDK
-  pin on main and pull requests. The Windows job builds all five helpers and runs the full contract suite with Python.
+  pin on main, pull requests and merge groups. The Windows job builds all five helpers and runs the full contract
+  suite with Python.
   The server image workflow runs the install and Hermes self-tests.
 
 ## Contract harness
