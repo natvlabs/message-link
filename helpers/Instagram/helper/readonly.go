@@ -99,6 +99,9 @@ type readOnlyAdapter struct {
 	done       chan struct{}
 	chats      *chatStore
 	media      *mediaStore
+	// Ends the session's downloads, which run beside the queue (dispatch.go). Made by the first, closed by close().
+	downloads    context.Context
+	endDownloads context.CancelFunc
 	// The client for media off Meta's hosts, which carries no session (mediafetch.go); nil but in tests.
 	anonymousMedia *http.Client
 	// Whether this process may change the account at all. The diagnostics run with it false, so they cannot mutate
@@ -508,6 +511,10 @@ func (a *readOnlyAdapter) close() {
 	if a.realtimeQuit != nil {
 		close(a.realtimeQuit)
 		a.realtimeQuit = nil
+	}
+	if a.endDownloads != nil {
+		a.endDownloads()
+		a.downloads, a.endDownloads = nil, nil
 	}
 	stop, client, done := a.stop, a.client, a.done
 	a.mu.Unlock()

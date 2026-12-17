@@ -162,12 +162,43 @@ func (s *mediaStore) keep(item *mediaItem) {
 // names a person's picture and a group's, and nothing else — a message's pictures and previews are named only when
 // that conversation is read, and search results only by a search. Forcing a list re-read for those paged the whole
 // inbox again, about a dozen requests, for an answer it could never contain. Nor is a read that was abandoned or ran
-// out of time evidence that an address expired.
+// out of time evidence that an address expired, and one refused here would only be named the same again.
 func listRefreshes(id string, err error) bool {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if refusedMedia(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
 	return strings.HasPrefix(id, "avatar:")
+}
+
+// A failed avatar makes the list stale unless it was read since the avatar was asked for: that read brought whatever
+// newer address there is, and reading it again for each avatar that was already waiting would ask Instagram for more
+// than one list.
+func (s *chatStore) staleSince(asked time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.loadedAt.After(asked) {
+		s.loadedAt = time.Time{}
+	}
+}
+
+// What ends when the session does, and with it every download made for it. Called in the queue, as close is.
+func (a *readOnlyAdapter) downloadLife() context.Context {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.downloads == nil {
+		a.downloads, a.endDownloads = context.WithCancel(context.Background())
+	}
+	return a.downloads
+}
+
+// The chunk at an offset of a finished download.
+func (m *mediaItem) chunk(offset int) (any, string) {
+	if offset > len(m.data) {
+		return nil, "invalid_params"
+	}
+	end := min(offset+mediaChunk, len(m.data))
+	// A byte slice marshals as base64, matching what the app already expects from the other helpers.
+	return map[string]any{"total": len(m.data), "next": end, "mime": m.mime, "data": m.data[offset:end]}, ""
 }
 
 // Downloads through the session so the request looks like the one the account's own client would make.
@@ -175,7 +206,9 @@ type mediaClient interface {
 	GetHTTP() *httpclient.HTTPClient
 }
 
-func (a *readOnlyAdapter) mediaRead(ctx context.Context, raw json.RawMessage) (any, string) {
+// A chunk of a picture already held is answered in its turn. Anything else is left as a download to run beside the queue,
+// with all it needs of the session taken here.
+func (a *readOnlyAdapter) mediaRead(_ context.Context, raw json.RawMessage) (any, string) {
 	client, code := a.readClientFor()
 	if code != "" {
 		return nil, code
@@ -194,53 +227,54 @@ func (a *readOnlyAdapter) mediaRead(ctx context.Context, raw json.RawMessage) (a
 	store := a.media
 	a.mu.Unlock()
 	// An id this helper never handed out resolves to nothing. The app cannot name an address of its own.
-	source, known := store.address(p.ID)
-	if !known || source == "" {
+	if _, known := store.address(p.ID); !known {
 		return nil, "media_unavailable"
 	}
-	held := store.cached(p.ID)
-	if held == nil {
-		session, ok := client.(mediaClient)
-		if !ok || session.GetHTTP() == nil {
-			return nil, "unsupported"
+	if held := store.cached(p.ID); held != nil {
+		return held.chunk(p.Offset)
+	}
+	session, ok := client.(mediaClient)
+	if !ok || session.GetHTTP() == nil {
+		return nil, "unsupported"
+	}
+	signed, life, asked := signMedia(session.GetHTTP()), a.downloadLife(), time.Now()
+	anonymous := a.anonymousMedia
+	if anonymous == nil {
+		anonymous = anonymousMedia
+	}
+	return download(func(ctx context.Context) (any, string) {
+		ctx, stop := context.WithCancel(ctx)
+		defer stop()
+		defer context.AfterFunc(life, stop)()
+		// The session ended while this one waited.
+		if life.Err() != nil {
+			return nil, "request_cancelled"
 		}
-		anonymous := a.anonymousMedia
-		if anonymous == nil {
-			anonymous = anonymousMedia
+		// The download before this one may have been of the same picture.
+		if held := store.cached(p.ID); held != nil {
+			return held.chunk(p.Offset)
 		}
-		resp, body, _, err := fetchMedia(ctx, session.GetHTTP(), anonymous, source)
+		source, _ := store.address(p.ID)
+		resp, body, _, err := fetchMedia(ctx, signed, anonymous, source)
 		failed := err != nil || resp == nil || resp.StatusCode != http.StatusOK || len(body) == 0
 		// Only a Meta address is a request of Instagram's to count: anything else was refused or fetched elsewhere.
 		if sessionMedia(source) {
 			a.requests.note(ctx, &a.requests.media, failed)
 		}
-		if refusedMedia(err) {
-			return nil, "media_unavailable"
-		}
 		if failed {
+			// Given up on by the app or ended with the session, which says nothing about the picture.
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return nil, "request_cancelled"
+			}
 			// Instagram's urls expire, so a stored one outlives its usefulness. A fresh address comes only from
 			// reading again whatever named the picture, so that is made stale rather than the download retried here.
 			if ctx.Err() == nil && listRefreshes(p.ID, err) {
-				a.chats.stale()
+				a.chats.staleSince(asked)
 			}
 			return nil, "media_unavailable"
 		}
-		mime := ""
-		if kind := resp.Header.Get("Content-Type"); kind != "" {
-			mime = kind
-		}
-		held = &mediaItem{id: p.ID, mime: mime, data: body}
+		held := &mediaItem{id: p.ID, mime: resp.Header.Get("Content-Type"), data: body}
 		store.keep(held)
-	}
-	if p.Offset > len(held.data) {
-		return nil, "invalid_params"
-	}
-	end := p.Offset + mediaChunk
-	if end > len(held.data) {
-		end = len(held.data)
-	}
-	// A byte slice marshals as base64, matching what the app already expects from the other helpers.
-	return map[string]any{
-		"total": len(held.data), "next": end, "mime": held.mime, "data": held.data[p.Offset:end],
-	}, ""
+		return held.chunk(p.Offset)
+	}), ""
 }

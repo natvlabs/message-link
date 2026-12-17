@@ -129,7 +129,11 @@ func mediaWireFixture(t *testing.T) (*readOnlyAdapter, *mediaWire) {
 
 func readMedia(a *readOnlyAdapter, id string) (any, string) {
 	params, _ := json.Marshal(map[string]string{"id": id})
-	return a.mediaRead(context.Background(), params)
+	result, code := a.mediaRead(context.Background(), params)
+	if rest, ok := result.(download); ok {
+		return rest(context.Background())
+	}
+	return result, code
 }
 
 func TestMetaMediaHosts(t *testing.T) {
@@ -203,7 +207,7 @@ func TestAnonymousMediaRedirectsAreHeldToTheSameRules(t *testing.T) {
 	_, wire := mediaWireFixture(t)
 	client := newAnonymousMedia(wire)
 	for _, path := range []string{"/inward", "/downgrade", "/loop"} {
-		if _, _, unsigned, err := fetchMedia(context.Background(), nil, client, "https://example.invalid"+path); err == nil || !unsigned {
+		if _, _, unsigned, err := fetchMedia(context.Background(), mediaSession{}, client, "https://example.invalid"+path); err == nil || !unsigned {
 			t.Fatalf("%s: a redirect was followed where it should not be", path)
 		}
 	}
@@ -233,7 +237,7 @@ func TestAnonymousMediaNeverDialsPrivateAddresses(t *testing.T) {
 	for _, address := range []string{"https://intranet.example.invalid/x", "https://10.0.0.7/x", "https://169.254.169.254/latest/meta-data",
 		"https://100.64.0.1/x", "https://[::1]/x", "https://127.0.0.1/x", "https://0.0.0.0/x", "https://224.0.0.1/x", "https://[fe80::1]/x",
 		"https://[fc00::1]/x", "https://localhost/x", "https://printer.local/x", "https://user@example.invalid/x"} {
-		_, _, _, err := fetchMedia(context.Background(), nil, client, address)
+		_, _, _, err := fetchMedia(context.Background(), mediaSession{}, client, address)
 		if !refusedMedia(err) {
 			t.Fatalf("%s: not refused: %v", address, err)
 		}
