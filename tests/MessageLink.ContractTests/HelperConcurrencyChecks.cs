@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using MessageLink.App.Services.Helpers;
 
@@ -93,6 +94,7 @@ internal static class HelperConcurrencyChecks
         await UserActionsPassReadsAsync(token);
         await GroupChangesCountAsync(token);
         MethodTableMatchesHelpers();
+        ErrorCodesMatchHelpers();
     }
 
     // Edit, unsend and batch photos are mutations, so they never wait behind a history crawl's reads. Called as the
@@ -178,6 +180,34 @@ internal static class HelperConcurrencyChecks
         foreach (var method in HelperMethods.HelperQueuedOnly)
             Check(!HelperMethods.IsMutation(method), $"{method} is both a mutation and queued-only");
         Console.WriteLine("PASS The transport's method table counts every send each helper queues with its sends");
+    }
+
+    // Every word a helper's source returns last, gives a variable called code, or writes as an answer's Error is in
+    // HelperErrorCodes, or the app is told "Helper request failed." and whatever compares the code never runs. A word that
+    // answers no request is named here with what it is, so a new one has to be put in one place or the other.
+    private static void ErrorCodesMatchHelpers()
+    {
+        string[] notCodes =
+        [
+            "Messenger device_gone", // The encrypted connection's state (encryptedstate.go).
+            "Messenger unarchive_thread", // A task's name (updatechat.go).
+            "Instagram input_failed", // Said of the input itself, with no request to answer (dispatch.go).
+        ];
+        const string word = "\"([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\"";
+        var written = new Regex($@"\breturn (?:.*, )?{word}(?=$| \}}|\))|\bcode(?:, \w+)* :?= (?:.*, )?{word}|\bError(?:: | = ){word}", RegexOptions.Multiline);
+        var unlisted = new List<string>();
+        foreach (var helper in new[] { "GoogleMessages", "Messenger", "GoogleVoice", "Instagram" })
+        {
+            var codes = Directory.GetFiles(Path.Combine(RepositoryRoot(), "helpers", helper, "helper"), "*.go")
+                .Where(file => !file.EndsWith("_test.go", StringComparison.Ordinal))
+                .SelectMany(file => written.Matches(Regex.Replace(File.ReadAllText(file).ReplaceLineEndings("\n"), @"(^|\s)//.*", "")))
+                .Select(match => match.Groups.Cast<Group>().Skip(1).First(group => group.Success).Value).ToHashSet(StringComparer.Ordinal);
+            Check(codes.Contains("request_cancelled") && codes.Count > 10, $"{helper}'s error codes were not read");
+            unlisted.AddRange(codes.Where(code => !HelperErrorCodes.IsKnown(code)).Select(code => $"{helper} {code}"));
+        }
+        Check(unlisted.Order().SequenceEqual(notCodes.Order()),
+            "not in HelperErrorCodes: " + string.Join(", ", unlisted.Except(notCodes)) + "; no longer written: " + string.Join(", ", notCodes.Except(unlisted)));
+        Console.WriteLine("PASS Every error code a helper can answer a request with is one the app knows");
     }
 
     private static void Reply(HelperRequests requests, JsonElement frame, string result) => requests.Accept(JsonSerializer.SerializeToElement(new { id = frame.GetProperty("id").GetInt32(), result }));
