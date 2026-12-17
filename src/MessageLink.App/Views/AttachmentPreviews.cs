@@ -25,7 +25,7 @@ internal sealed class AttachmentPreviews(IMediaReader reader) : IPictureSource<B
         public int Users;
     }
     private static readonly ConditionalWeakTable<IMediaReader, AttachmentPreviews> caches = new();
-    private static readonly SemaphoreSlim reads = new(4);
+    private static readonly PictureReads reads = new(4);
     internal static AttachmentPreviews For(IMediaReader reader) => caches.GetValue(reader, static media => new(media));
     // Decoded pixels kept for tiles to draw again without a read, a decode or a fade. 48 entries and 24 MiB would hold
     // about eleven full-size previews (840 x 640 x 4 bytes each), fewer than the rows a conversation keeps realised
@@ -154,10 +154,8 @@ internal sealed class AttachmentPreviews(IMediaReader reader) : IPictureSource<B
         try { await flight.Task; } catch { }
         finally { flight.Cancellation.Dispose(); }
     }
-    private async Task<BitmapImage> DecodeAsync(MessageAttachment attachment, Box box, int version, CancellationToken token)
-    {
-        await reads.WaitAsync(token);
-        try
+    private Task<BitmapImage> DecodeAsync(MessageAttachment attachment, Box box, int version, CancellationToken token) =>
+        reads.RunAsync(attachment, async () =>
         {
             var bytes = await reader.ReadImageAsync(attachment, token, inline: true);
             token.ThrowIfCancellationRequested();
@@ -192,9 +190,7 @@ internal sealed class AttachmentPreviews(IMediaReader reader) : IPictureSource<B
             if (version != generation) throw new OperationCanceledException("Media account changed.");
             Put(attachment, box, bitmap);
             return bitmap;
-        }
-        finally { reads.Release(); }
-    }
+        }, token);
 
     // What Google shows of a photo the phone has not finished fetching is a thumbnail a few dozen pixels across, so
     // heavily compressed that each 8-pixel block is close to one colour. Stretched over the photo's tile it drew a grid of

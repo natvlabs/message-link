@@ -53,7 +53,8 @@ internal sealed class MediaRouter(ConversationOwners owners,
     // play is pressed, and the frame is kept apart from it (VideoStills). Only for the tile that is drawing: not for a
     // copy that is opened.
     private Task<byte[]> ReadDerivedStillAsync(MessageAttachment video, CancellationToken cancellationToken) =>
-        stills!.ReadAsync(video, token => owners.OfMedia(video).ReadVideoAsync(video, shelf, token), cancellationToken);
+        stills!.ReadAsync(video, VideoOf(video), cancellationToken);
+    private Func<CancellationToken, Task<byte[]>> VideoOf(MessageAttachment video) => token => owners.OfMedia(video).ReadVideoAsync(video, shelf, token);
 
     // How long a picture, clip or recording is kept on disk, and how far each read pushes that out again
     // (MediaDiskCache: renewed at most once a day), so one somebody keeps looking at is not fetched again thirty days
@@ -118,13 +119,14 @@ internal sealed class MediaRouter(ConversationOwners owners,
     /// A picture already in a conversation, put in the media cache ahead of its opening (RecentPhotos): the smaller
     /// copy a conversation draws, read exactly as drawing it reads it. How many bytes were downloaded; 0 when the cache
     /// already holds it, so nothing was asked; null for a picture not warmed here: Instagram's (every request is the
-    /// user's real account), one sent from this PC, and any whose copy the cache does not keep.
+    /// user's real account), one sent from this PC, and any whose copy the cache does not keep. For a video that has no
+    /// still of its own, its frame is made and kept; null where none can be made.
     /// </summary>
     public async Task<long?> PrepareImageAsync(MessageAttachment picture, CancellationToken cancellationToken = default)
     {
-        // Nor a video that has no still of its own: its frame costs the whole video, which only a tile that is drawing
-        // asks for.
-        if (DraftMediaStore.TryRead(picture.SourceUrl, out _) || ProviderMedia.DerivesVideoStill(picture)) return null;
+        if (DraftMediaStore.TryRead(picture.SourceUrl, out _)) return null;
+        if (ProviderMedia.DerivesVideoStill(picture))
+            return stills is null ? null : await stills.PrepareAsync(picture, VideoOf(picture), cancellationToken);
         // The key each service's read keeps the picture under (WarmKey); none for a service that is not warmed.
         var key = owners.MediaOwner(picture).WarmKey(picture);
         if (string.IsNullOrEmpty(key) ||

@@ -325,7 +325,7 @@ public sealed class MediaProxy(ProtocolClient client, ServerStateCache state, Fu
 
     // The whole file the way playing it reads it (media.read with save), so the host fetches and keeps it once, and
     // play finds it there.
-    private async Task<byte[]> ReadWholeAsync(MessageAttachment attachment, CancellationToken cancellationToken)
+    public async Task<byte[]> ReadWholeAsync(MessageAttachment attachment, CancellationToken cancellationToken)
     {
         using var memory = new MemoryStream();
         await MediaTransfer.CopyAsync(client, attachment, memory, cancellationToken).ConfigureAwait(false);

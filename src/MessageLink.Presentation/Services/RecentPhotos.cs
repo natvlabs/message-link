@@ -15,8 +15,10 @@ namespace MessageLink.Presentation.Services;
 /// <para>Bounded every way: <see cref="Limits.Conversations"/> conversations, <see cref="Limits.PerConversation"/> photos
 /// each, <see cref="Limits.Budget"/> bytes downloaded in all for the launch, one at a time with a pause after each
 /// download, and each attempt given up after <see cref="Limits.Attempt"/>. A picture is tried once per launch whatever
-/// happened. On a fresh install the first pass finds little (no copies kept yet), so two more passes follow, a few minutes
-/// apart, while fewer conversations than asked for had any rows; the budget is shared by all three.</para>
+/// happened. Stills made from videos (<see cref="StillsAhead"/>, which says which videos and how long each may take)
+/// come after every photo of their pass and spend the same budget. On a fresh install the first pass finds little (no
+/// copies kept yet), so two more passes follow, a few minutes apart, while fewer conversations than asked for had any
+/// rows; the budget is shared by all three.</para>
 /// <para>The caller leaves out what must not be fetched in the background at all (skip): Instagram, whose every request is
 /// the user's real account and whose background budget is already spent on catch-up reads.</para>
 /// </remarks>
@@ -25,7 +27,8 @@ public sealed class RecentPhotos(
     Func<ChatSummary, CancellationToken, Task<IReadOnlyList<ChatMessage>>> rows,
     Func<MessageAttachment, CancellationToken, Task<long?>> prepare,
     Action<string>? log = null, TimeProvider? clock = null, RecentPhotos.Limits? limits = null,
-    Func<ChatSummary, bool>? skipChat = null, Func<MessageAttachment, bool>? skipPhoto = null, Func<MessageAttachment, bool>? hasStill = null)
+    Func<ChatSummary, bool>? skipChat = null, Func<MessageAttachment, bool>? skipPhoto = null, Func<MessageAttachment, bool>? hasStill = null,
+    StillsAhead? stills = null)
 {
     public sealed record Limits(int Conversations = 8, int PerConversation = 3, long Budget = 40L * 1024 * 1024,
         long ItemLimit = 8L * 1024 * 1024, double PaceSeconds = 1.5, double AttemptSeconds = 15)
@@ -65,26 +68,30 @@ public sealed class RecentPhotos(
 
     /// <summary>
     /// A conversation's newest pictures, newest message first: what its opening draws at the bottom of the screen. The same
-    /// pictures IncomingPhotos prepares (a photo, a sticker, a card's picture, a video's still where its provider names one),
-    /// but only one already whole: never a Google photo the phone has not downloaded, and never one whose size is known to
-    /// be over <paramref name="itemLimit"/>.
+    /// pictures IncomingPhotos prepares (a photo, a sticker, a card's picture, a video's still where its provider names one
+    /// or <paramref name="makesStill"/> says to make it), but only one already whole: never a Google photo the phone has not
+    /// downloaded, and never one whose download is known to be over <paramref name="itemLimit"/>. A still to make has
+    /// StillsAhead's own limit, and is chosen when its video is among the newest <paramref name="limit"/> pictures, beside
+    /// that many photos rather than in place of one.
     /// </summary>
     public static IReadOnlyList<MessageAttachment> Newest(IEnumerable<ChatMessage> messages, int limit, long itemLimit,
-        Func<MessageAttachment, bool>? hasStill = null, Func<MessageAttachment, bool>? skip = null)
+        Func<MessageAttachment, bool>? hasStill = null, Func<MessageAttachment, bool>? skip = null, Func<MessageAttachment, bool>? makesStill = null)
     {
         var chosen = new List<MessageAttachment>();
+        var photos = 0;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var message in messages.Where(m => !m.IsDeleted && !m.IsHidden).OrderByDescending(m => m.Timestamp)
             .ThenByDescending(m => m.SortKey, StringComparer.Ordinal))
         {
             foreach (var photo in message.Attachments)
             {
-                if (chosen.Count >= limit) return chosen;
-                if (!IncomingPhotos.Eligible(photo, hasStill) || photo.Availability is not null || photo.Size > itemLimit ||
+                if (photos >= limit) return chosen;
+                var ready = IncomingPhotos.Eligible(photo, hasStill) && photo.Availability is null && !(ProviderMedia.AheadSize(photo) > itemLimit);
+                if (!ready && (chosen.Count >= limit || makesStill?.Invoke(photo) != true) ||
                     skip?.Invoke(photo) == true || !seen.Add(Identity(photo))) continue;
                 chosen.Add(photo);
+                if (ready) photos++;
             }
-            if (chosen.Count >= limit) break;
         }
         return chosen;
     }
@@ -126,33 +133,47 @@ public sealed class RecentPhotos(
             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
             catch (Exception) { continue; } // A copy that cannot be read is only a conversation not warmed.
             if (held.Count > 0) withRows++;
-            foreach (var photo in Newest(held, bounds.PerConversation, bounds.ItemLimit, hasStill, skipPhoto))
+            foreach (var photo in Newest(held, bounds.PerConversation, bounds.ItemLimit, hasStill, skipPhoto, stills is null ? null : stills.Wants))
                 if (tried.Add(Identity(photo))) picks.Add(photo);
         }
         int alreadyHeld = 0, fetched = 0, failed = 0, skipped = 0;
         var budgetSpent = Spent >= bounds.Budget;
-        foreach (var photo in picks)
+        foreach (var photo in picks.OrderBy(ProviderMedia.DerivesVideoStill))
         {
             if (Spent >= bounds.Budget) { budgetSpent = true; break; }
-            if (photo.Size is long size && size > bounds.Budget - Spent) { skipped++; continue; }
+            if (ProviderMedia.AheadSize(photo) is long size && size > bounds.Budget - Spent) { skipped++; continue; }
+            var fromVideo = ProviderMedia.DerivesVideoStill(photo);
             long? got;
-            using (var attempt = CancellationTokenSource.CreateLinkedTokenSource(token))
+            try { got = fromVideo ? await stills!.MakeAsync(photo, token) : await AttemptAsync(photo, token); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception)
             {
-                attempt.CancelAfter(bounds.Attempt);
-                try { got = await prepare(photo, attempt.Token); }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                catch (Exception) { failed++; continue; } // Tried once; opening the conversation asks again.
+                failed++; // Tried once; opening the conversation asks again.
+                if (fromVideo) await SpendAsync(photo.Size ?? 0, token); // Most likely downloaded all the same.
+                continue;
             }
             if (got is null) { skipped++; continue; }
             if (got.Value <= 0) { alreadyHeld++; continue; }
             fetched++;
-            Interlocked.Add(ref spent, got.Value);
-            // One download at a time, and a pause after each, so the conversation being read now always comes first.
-            await Task.Delay(bounds.Pace, time, token);
+            await SpendAsync(got.Value, token);
         }
         budgetSpent |= Spent >= bounds.Budget;
         var pass = new Pass(number, chats.Count, withRows, picks.Count, alreadyHeld, fetched, failed, skipped, Spent, budgetSpent);
         log?.Invoke(pass.LogLine(watch.ElapsedMilliseconds));
         return pass;
+    }
+
+    // One download at a time, and a pause after each, so the conversation being read now always comes first.
+    private async Task SpendAsync(long bytes, CancellationToken token)
+    {
+        Interlocked.Add(ref spent, bytes);
+        await Task.Delay(bounds.Pace, time, token);
+    }
+
+    private async Task<long?> AttemptAsync(MessageAttachment photo, CancellationToken token)
+    {
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
+        attempt.CancelAfter(bounds.Attempt);
+        return await prepare(photo, attempt.Token);
     }
 }

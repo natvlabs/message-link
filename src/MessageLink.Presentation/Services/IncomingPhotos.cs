@@ -12,7 +12,8 @@ namespace MessageLink.Presentation.Services;
 // up (OfferCaughtUp). A shared reel or post is prepared as a photo is: its card's picture is the tallest thing in its
 // conversation, and unprepared it is the one left to arrive after the conversation opens. Stickers and the still
 // drawn for a video are pictures like any other; a GIF clip's bytes are kept ahead on disk (prepareClip), bounded by the
-// caller, never decoded here and never a whole video.
+// caller, never decoded here. A video with no still has one made from it (stills, StillsAhead), which costs the whole
+// video: only once no photo is waiting, and beside the photos that arrive meanwhile.
 //
 // wantsCard decides, per provider, which messages are worth asking a card for (by default only a Facebook or Instagram
 // share, which is what Messenger's encrypted conversations need); requestCard is where the provider's own rules about
@@ -20,7 +21,7 @@ namespace MessageLink.Presentation.Services;
 public sealed class IncomingPhotos(IMessagePeek messages, Func<MessageAttachment, CancellationToken, Task> warm,
     TimeProvider? clock = null, int capacity = 64, Func<string, string, CancellationToken, Task>? requestCard = null,
     Func<ChatMessage, bool>? wantsCard = null, Func<MessageAttachment, bool>? hasStill = null,
-    Func<MessageAttachment, CancellationToken, Task>? prepareClip = null)
+    Func<MessageAttachment, CancellationToken, Task>? prepareClip = null, StillsAhead? stills = null)
 {
     private sealed record Work(string Chat, string Message, DateTimeOffset At, bool CaughtUp);
     private readonly TimeProvider time = clock ?? TimeProvider.System;
@@ -31,7 +32,7 @@ public sealed class IncomingPhotos(IMessagePeek messages, Func<MessageAttachment
     // What a catch-up named stays eligible for a while whatever its age, so its own event, and the later one that brings
     // a link's card, still prepare it. Bounded, oldest out first.
     private static readonly TimeSpan CaughtUpHold = TimeSpan.FromMinutes(30);
-    private const int CaughtUpLimit = 256, CardLimit = 256;
+    private const int CaughtUpLimit = 256, CardLimit = 256, VideoLimit = 64;
     private readonly object gate = new();
     private readonly Dictionary<string, DateTimeOffset> caughtUp = new(StringComparer.Ordinal);
     private readonly Queue<string> caughtOrder = new();
@@ -81,51 +82,88 @@ public sealed class IncomingPhotos(IMessagePeek messages, Func<MessageAttachment
 
     public async Task RunAsync(CancellationToken token)
     {
+        // Videos to make a still from, newest last, and the one being made.
+        var videos = new List<MessageAttachment>();
+        var making = Task.CompletedTask;
+        Task<bool>? arrival = null;
         try
         {
-            await foreach (var item in queue.Reader.ReadAllAsync(token))
+            while (true)
             {
-                try
+                while (queue.Reader.TryRead(out var item)) await PrepareAsync(item, videos, token);
+                if (making.IsCompleted && videos.Count > 0)
                 {
-                    if (time.GetUtcNow() - item.At > FreshWindow) continue;
-                    ChatMessage? message = null;
-                    foreach (var delay in PeekDelays)
-                    {
-                        if (delay > TimeSpan.Zero) await Task.Delay(delay, time, token);
-                        message = await messages.PeekAsync(item.Chat, item.Message, token);
-                        if (message is not null) break;
-                    }
-                    if (message is null || message.ChatId != item.Chat || message.Id != item.Message || message.IsDeleted || message.IsHidden ||
-                        message.Id.StartsWith("local:", StringComparison.Ordinal)) continue;
-                    // Outgoing also means sent from the phone: its canonical arrival needs the same card and picture
-                    // preparation as an incoming message. Only optimistic local rows lack a provider ID to ask for.
-                    if (!item.CaughtUp && time.GetUtcNow() - message.Timestamp > FreshWindow) continue;
-                    var prepared = false;
-                    foreach (var photo in message.Attachments)
-                    {
-                        // A GIF clip: its still is drawn under it as a picture, and its bytes are kept on disk ahead.
-                        var clip = IsClip(photo);
-                        var picture = clip ? ClipStill(photo) : Eligible(photo, hasStill) ? photo : null;
-                        if (picture is null && !(clip && prepareClip is not null)) continue;
-                        // Only a photo or a card stands in for the card a share's words would otherwise be asked for.
-                        prepared |= PhotoOrCard(photo);
-                        // A slow or unavailable provider must not hold the background queue forever. No download retry:
-                        // another metadata arrival or the ordinary visible loader can try again later.
-                        if (picture is { } drawn) await AttemptAsync(attempt => warm(drawn, attempt), token);
-                        if (clip && prepareClip is { } keep) await AttemptAsync(attempt => keep(photo, attempt), token);
-                    }
-                    if (!prepared && requestCard is not null && (wantsCard ?? WantsCard)(message) && FirstAsk(Key(item.Chat, item.Message)))
-                    {
-                        try { await requestCard(item.Chat, item.Message, token); }
-                        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                        catch (Exception) { } // The conversation asks for its cards again when it is drawn.
-                    }
+                    making = MakeStillAsync(videos[0], token);
+                    videos.RemoveAt(0);
                 }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                catch (Exception) { } // A missing local record cannot break synchronization or the next photo.
+                arrival ??= queue.Reader.WaitToReadAsync(token).AsTask();
+                if (!making.IsCompleted) await Task.WhenAny(arrival, making);
+                else if (videos.Count == 0) await arrival;
+                if (arrival.IsCompleted) { await arrival; arrival = null; }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        // Its wait ends with the token, whatever its download does.
+        try { await making; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    // Made and kept first, then drawn into the decoded pictures as any other picture is.
+    private async Task MakeStillAsync(MessageAttachment video, CancellationToken token)
+    {
+        try { if (await stills!.MakeAsync(video, token) is null) return; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception) { return; } // The video's tile asks again when it is drawn.
+        await AttemptAsync(attempt => warm(video, attempt), token);
+    }
+
+    private async Task PrepareAsync(Work item, List<MessageAttachment> videos, CancellationToken token)
+    {
+        try
+        {
+            if (time.GetUtcNow() - item.At > FreshWindow) return;
+            ChatMessage? message = null;
+            foreach (var delay in PeekDelays)
+            {
+                if (delay > TimeSpan.Zero) await Task.Delay(delay, time, token);
+                message = await messages.PeekAsync(item.Chat, item.Message, token);
+                if (message is not null) break;
+            }
+            if (message is null || message.ChatId != item.Chat || message.Id != item.Message || message.IsDeleted || message.IsHidden ||
+                message.Id.StartsWith("local:", StringComparison.Ordinal)) return;
+            // Outgoing also means sent from the phone: its canonical arrival needs the same card and picture
+            // preparation as an incoming message. Only optimistic local rows lack a provider ID to ask for.
+            if (!item.CaughtUp && time.GetUtcNow() - message.Timestamp > FreshWindow) return;
+            var prepared = false;
+            foreach (var photo in message.Attachments)
+            {
+                if (stills?.Wants(photo) == true)
+                {
+                    if (videos.Any(video => video.Id == photo.Id)) continue;
+                    if (videos.Count >= VideoLimit) videos.RemoveAt(0);
+                    videos.Add(photo);
+                    continue;
+                }
+                // A GIF clip: its still is drawn under it as a picture, and its bytes are kept on disk ahead.
+                var clip = IsClip(photo);
+                var picture = clip ? ClipStill(photo) : Eligible(photo, hasStill) ? photo : null;
+                if (picture is null && !(clip && prepareClip is not null)) continue;
+                // Only a photo or a card stands in for the card a share's words would otherwise be asked for.
+                prepared |= PhotoOrCard(photo);
+                // A slow or unavailable provider must not hold the background queue forever. No download retry:
+                // another metadata arrival or the ordinary visible loader can try again later.
+                if (picture is { } drawn) await AttemptAsync(attempt => warm(drawn, attempt), token);
+                if (clip && prepareClip is { } keep) await AttemptAsync(attempt => keep(photo, attempt), token);
+            }
+            if (!prepared && requestCard is not null && (wantsCard ?? WantsCard)(message) && FirstAsk(Key(item.Chat, item.Message)))
+            {
+                try { await requestCard(item.Chat, item.Message, token); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception) { } // The conversation asks for its cards again when it is drawn.
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception) { } // A missing local record cannot break synchronization or the next photo.
     }
 
     private static async Task AttemptAsync(Func<CancellationToken, Task> work, CancellationToken token)

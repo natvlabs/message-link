@@ -48,4 +48,11 @@ internal sealed class ClientVideoStills(IVideoFrameExtractor extractor, MessageL
     /// </summary>
     public Task<byte[]>? Answer(MessageAttachment attachment, Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken cancellationToken) =>
         ProviderMedia.DerivesVideoStill(attachment) ? stills.ReadAsync(attachment, readVideo, cancellationToken) : null;
+
+    /// <summary>
+    /// Makes and keeps that still ahead of the tile that will draw it: the clip's bytes read, 0 when it was already kept. Null for anything else,
+    /// which the server prepares.
+    /// </summary>
+    public Task<long?>? Prepare(MessageAttachment attachment, Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken cancellationToken) =>
+        ProviderMedia.DerivesVideoStill(attachment) ? stills.PrepareAsync(attachment, readVideo, cancellationToken) : null;
 }

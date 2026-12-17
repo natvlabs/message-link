@@ -412,7 +412,7 @@ internal static class ProtocolIncomingChecks
         // The catch-up feed is the server's own, built with the added accounts (below); one registered here had none.
         Check(!backends.Contains("AddSingleton<ICaughtUpFeed>(", StringComparison.Ordinal), "the backends register a catch-up feed without the added accounts");
         var seams = AppSource.Seams(root);
-        Check(seams.Contains("new MediaPrepareProxy(client)", StringComparison.Ordinal) && seams.Contains("new IncomingCardsProxy(client)", StringComparison.Ordinal)
+        Check(seams.Contains("new MediaPrepareProxy(client, stills)", StringComparison.Ordinal) && seams.Contains("new IncomingCardsProxy(client)", StringComparison.Ordinal)
             && seams.Contains("new CaughtUpProxy(state)", StringComparison.Ordinal),
             "the client's seams do not hand the 3.0b proxies the client and the cache");
         // The servers serve the preparer and the cards from their own router and requester, and announce catch-ups:
