@@ -196,9 +196,25 @@ and needs a registered device.
   parent alone. Messenger does not echo a move to the device that made it. Whether it reports an unarchive at all is
   unverified, so the app applies an acknowledged unarchive (`outcome=acknowledged`). Every arrival in a conversation
   carries a `moveThreadToInboxAndUpdateParent` row (`toInbox=1` in `helper.log`).
-- A delete could return no failure and no `LSDeleteThread` while the phone kept the chat. So nothing is removed here
-  until a matching `LSDeleteThread` arrives, and without one the outcome is unknown. A folder move's acknowledgment
-  proves no more than a delete's.
+- A delete could return no failure and no `LSDeleteThread` while the phone kept the chat. So a conversation with
+  messages here is removed only when a matching deletion arrives, and without one the outcome is unknown. A folder
+  move's acknowledgment proves no more than a delete's.
+  - On 0.1.534, an encrypted 1:1 chat already deleted on Messenger's website answered each later delete this way. An
+    encrypted conversation with no messages here is therefore removed once Messenger accepts the delete, since there is
+    nothing to lose (`delete chat= accepted confirmed=false empty=true`).
+- Deleting an encrypted 1:1 chat on another device sends no deletion row. Upstream found that it sends a metadata sync
+  notice to the account's conversation with itself on the encrypted connection (mautrix/meta#512).
+  - On 0.1.534, one application-data message arrived there after such a deletion, and no row did. That it was this notice
+    is likely, not confirmed.
+  - The notice names the other person's encrypted address. Only the encrypted conversation paired with that address is
+    removed, and only for a notice from this account's own device. It is never kept as a message.
+  - The schema gives its times no unit, and none has been seen. WhatsApp's message range counts seconds and its action
+    times milliseconds, so the helper reads either by size. It also never takes the deletion as later than the notice
+    was sent. Messages newer than the deletion stay.
+  - helper.log counts the actions by kind (`e2ee metadata sync`) and says what a deletion did and which units its times
+    had (`e2ee chat delete notice`). Archive, read and single-message actions are only counted.
+  - Builds before this kept each notice as a blank message in the conversation with oneself. Those stay: nothing stored
+    tells one from a message of a kind the helper can't read.
 - Encrypted messages and their transport records are delivered once, which is why the helper keeps `messages.db`.
   History from before the device was registered needs the account's encrypted-backup recovery material.
 - Messenger on the web does not show encrypted captions, which a recipient confirmed; the phone apps do. Upstream sets
