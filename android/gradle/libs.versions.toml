@@ -17,7 +17,7 @@ okhttp = "5.5.1"
 coroutines = "1.11.0"
 junit = "4.13.2"
 # Notifications: Firebase Cloud Messaging, set up at run time from the server's offer (no google-services plugin or file in the build).
-firebaseMessaging = "26.0.2"
+firebaseMessaging = "26.0.3"
 work = "2.12.0"
 # The composer's gallery panel: Android's photo picker embedded in the app, as Google Messages' (alpha02; its picker needs
 # Android 14 with SDK extension 15 on the phone, and the system picker stands in below that).

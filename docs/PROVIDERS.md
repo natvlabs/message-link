@@ -98,6 +98,9 @@ library, not a Google API.
 - The phone takes one web client and two tablets. This app pairs as a tablet and the server's Chrome as the second
   tablet, so a PC and the server can both be paired. The phone's pairing challenge lasts 5 minutes, so `pair.finish`
   gets 6.
+- Removing a pairing goes by how it was made: Google's relay revokes a QR pairing, and the phone is asked to drop a
+  Google-account one. Until upstream `203ca86` libgm sent the phone the Google-account request for a QR pairing too. What
+  the phone did with it, and whether the relay's revoke clears the phone's Device pairing list, has not been seen here.
 - Leaving the Google Messages beta renumbered the phone's conversations, which made all state keyed by their ids stale.
 - The phone can answer a conversation lookup with no conversation in it. On 0.1.519, two conversations got that answer
   on every catch-up while every other one read normally. The helper reports it as `unknown_chat`, which the server
@@ -476,6 +479,9 @@ The helper pins libgv from `mautrix-gvoice` and runs one helper process per Voic
   3 s later, and the phone received it.
 - libgv retries a send on its own; the helper turns that off. libgv's realtime channel never ends without an error, so
   the helper counts failures only when they come in a row.
+- Google creating a realtime channel without naming its session is a failed try since upstream `3e4c119`, and the helper
+  waits its minute. Before, libgv crashed on it and took the helper down. A poll whose text is cut inside a character
+  between two reads is still misread; it is dropped whole and asked for again from the last event, so nothing is lost.
 - Phone approval at sign-in hands off through `accounts.youtube.com/accounts/SetSID`.
 - Google's two-hour limit on WebView2 sign-ins applies here too (see Google Messages). Voice refused a session two
   hours after its last recovery.
