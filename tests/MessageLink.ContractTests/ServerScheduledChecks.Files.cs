@@ -160,10 +160,10 @@ internal static partial class ServerScheduledChecks
         await Until(() => host.Provider.Sends == 1, "the first photo");
         // The next read of the key is the second photo's progress save: held there while the account changes.
         TaskCompletionSource? save = null;
-        host.LiveKey = () => { save ??= host.HoldKey(); return LocalKey; };
+        host.KeyRead = () => save ??= host.HoldKey();
         host.Provider.Hold = 0;
         await Until(() => save is not null && host.KeyHoldReached, "the second photo's progress save");
-        host.LiveKey = () => LocalKey;
+        host.KeyRead = null;
         host.Scopes = () => [new AccountScope("account", "messenger:" + NotificationIdentity.Hash("someone else"))];
         save!.SetResult();
         await Until(async () => (await host.RowsAsync()) is [{ State: ScheduledSendState.NotSent, Reason: ScheduledSendReason.Account, SentFiles: 1 }], "the rest to be held");
@@ -191,10 +191,10 @@ internal static partial class ServerScheduledChecks
         await host.MoveAsync(TimeSpan.FromMinutes(1));
         await Until(() => host.Provider.Sends == 1, "the first photo");
         TaskCompletionSource? save = null;
-        host.LiveKey = () => { save ??= host.HoldKey(); return LocalKey; };
+        host.KeyRead = () => save ??= host.HoldKey();
         host.Provider.Hold = 0;
         await Until(() => save is not null && host.KeyHoldReached, "the second photo's progress save");
-        host.LiveKey = () => LocalKey;
+        host.KeyRead = null;
         // The second photo (the words follow it on their own): saved as gone, and then the server stops at the account
         // check that follows the save.
         var account = new TaskCompletionSource();
@@ -230,12 +230,12 @@ internal static partial class ServerScheduledChecks
         // The first save that reads the key once the second photo was asked is the correction's: held there, never
         // kept.
         TaskCompletionSource? correction = null;
-        host.LiveKey = () => { if (host.Provider.Sends == 2) correction ??= host.HoldKey(); return LocalKey; };
+        host.KeyRead = () => { if (host.Provider.Sends == 2) correction ??= host.HoldKey(); };
         await host.MoveAsync(TimeSpan.FromMinutes(1));
         var piece = Regex.Escape(ServerScheduledSendsPieceId(created.Id!, 1, 1));
         await Until(() => correction is not null && host.KeyHoldReached
             && host.JournalBlob is { } blob && Regex.IsMatch(Encoding.UTF8.GetString(blob), $"\"id\":\"{piece}\",\"fp\":\"[0-9A-F]+\",\"state\":\"failed\""), "the refusal on disk and the correction held");
-        host.LiveKey = () => LocalKey;
+        host.KeyRead = null;
         await host.CrashAsync();
         await Until(async () => (await host.RowsAsync()) is [{ State: ScheduledSendState.NotSent, Reason: ScheduledSendReason.Refused, SentFiles: 1, TextSent: false, Asking: null }],
             "the refused photo to be still to go");
