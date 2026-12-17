@@ -1,4 +1,4 @@
-package main
+package linkpreview
 
 import (
 	"bytes"
@@ -21,13 +21,13 @@ const (
 	webpAnimation = "UklGRlIAAABXRUJQVlA4WAoAAAASAAAAAAAAAAAAQU5JTQYAAAD/////AABBTk1GJgAAAAAAAAAAAAAAAAAAAGQAAABWUDhMDQAAAC8AAAAQBxAREYiI/gcA"
 )
 
-func webpFetcher(t *testing.T, body []byte, accept *string) *previewFetcher {
+func webpFetcher(t *testing.T, body []byte, accept *string) *Fetcher {
 	t.Helper()
-	return newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
+	return New(testTransport(func(req *http.Request) (*http.Response, error) {
 		if accept != nil {
 			*accept = req.Header.Get("Accept")
 		}
-		return previewTestResponse(req, 200, "image/webp", string(body)), nil
+		return testResponse(req, 200, "image/webp", string(body)), nil
 	}))
 }
 
@@ -42,9 +42,9 @@ func webpSample(t *testing.T, encoded string) []byte {
 
 // A site that publishes its sharing picture only as WebP still gets a card with a picture: opaque WebP is handed on as JPEG,
 // WebP with transparency as PNG (JPEG would turn the transparent part black).
-func TestLinkPreviewPictureConvertsWebP(t *testing.T) {
+func TestPictureConvertsWebP(t *testing.T) {
 	var accept string
-	data, mime, err := webpFetcher(t, webpSample(t, webpLossy), &accept).picture(context.Background(), "https://images.example/cover.webp")
+	data, mime, err := webpFetcher(t, webpSample(t, webpLossy), &accept).Picture(context.Background(), "https://images.example/cover.webp")
 	if err != nil || mime != "image/jpeg" {
 		t.Fatalf("opaque WebP: mime=%q err=%v", mime, err)
 	}
@@ -55,7 +55,7 @@ func TestLinkPreviewPictureConvertsWebP(t *testing.T) {
 		t.Fatalf("the request should prefer JPEG and still accept WebP: %q", accept)
 	}
 
-	data, mime, err = webpFetcher(t, webpSample(t, webpAlpha), nil).picture(context.Background(), "https://images.example/cover.webp")
+	data, mime, err = webpFetcher(t, webpSample(t, webpAlpha), nil).Picture(context.Background(), "https://images.example/cover.webp")
 	if err != nil || mime != "image/png" {
 		t.Fatalf("WebP with transparency: mime=%q err=%v", mime, err)
 	}
@@ -68,9 +68,9 @@ func TestLinkPreviewPictureConvertsWebP(t *testing.T) {
 	}
 }
 
-// Animated WebP is not decoded, and a WebP claiming more than previewWebPPixelLimit is refused before any pixel is decoded.
-func TestLinkPreviewPictureRefusesAnimatedAndOversizedWebP(t *testing.T) {
-	if _, _, err := webpFetcher(t, webpSample(t, webpAnimation), nil).picture(context.Background(), "https://images.example/a.webp"); !errors.Is(err, errPreviewResponse) {
+// Animated WebP is not decoded, and a WebP claiming more than webpPixelLimit is refused before any pixel is decoded.
+func TestPictureRefusesAnimatedAndOversizedWebP(t *testing.T) {
+	if _, _, err := webpFetcher(t, webpSample(t, webpAnimation), nil).Picture(context.Background(), "https://images.example/a.webp"); !errors.Is(err, errResponse) {
 		t.Fatalf("animated WebP was accepted: %v", err)
 	}
 	// An extended (VP8X) header for a 5000 x 4000 canvas and nothing else: 20 million pixels, under the general 40 million
@@ -88,7 +88,7 @@ func TestLinkPreviewPictureRefusesAnimatedAndOversizedWebP(t *testing.T) {
 	if config, format, err := image.DecodeConfig(bytes.NewReader(riff)); err != nil || format != "webp" || config.Width != 5000 || config.Height != 4000 {
 		t.Fatalf("the oversized sample is not the header it means to be: %v %s %dx%d", err, format, config.Width, config.Height)
 	}
-	if _, _, err := webpFetcher(t, riff, nil).picture(context.Background(), "https://images.example/big.webp"); !errors.Is(err, errPreviewResponse) {
+	if _, _, err := webpFetcher(t, riff, nil).Picture(context.Background(), "https://images.example/big.webp"); !errors.Is(err, errResponse) {
 		t.Fatalf("a 20-megapixel WebP was decoded: %v", err)
 	}
 }

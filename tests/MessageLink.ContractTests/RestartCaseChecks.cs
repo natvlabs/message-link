@@ -25,6 +25,8 @@ internal static class RestartCaseChecks
         await MessengerStallBesideSendAsync();
         await HelpersListedByScopeAsync();
         await MessengerNeverTurnsOnEncryptedAsync();
+        await MessengerMissingDeviceKeysAsync();
+        await MessengerRegistrationUnansweredAsync();
         await GoogleOutOfDateHelperAsync();
         await ServerRestarterRoutesAsync();
         await KeeperRenewalRefusesRestartAsync();
@@ -289,6 +291,45 @@ internal static class RestartCaseChecks
         Console.WriteLine("PASS Messenger's launch, restore, recovery and restart never turn encrypted conversations on");
     }
 
+    // Encrypted conversations were on and this computer's device keys are gone: the reconnect asks once, for the device
+    // it had and never for a new one, says the keys are missing, and is not asked again by a restart. Only the next new
+    // sign-in registers a device, once.
+    private static async Task MessengerMissingDeviceKeysAsync()
+    {
+        await using var rig = new MessengerRig();
+        Directory.CreateDirectory(rig.Root);
+        await rig.BuildAsync();
+        await rig.SaveAsync();
+        var marker = Path.Combine(Path.GetDirectoryName(rig.Messenger.SessionFile)!, "encrypted.on");
+        await File.WriteAllTextAsync(marker, "on");
+        rig.Refuse("ui.encrypted", "device_missing");
+        await rig.ReachAsync(State.Connected);
+        Check(rig.Messenger.IsConnected && rig.EncryptedAsked.SequenceEqual(["restore"]), string.Join(",", rig.EncryptedAsked));
+        Check(!File.Exists(marker) && rig.Messenger.EncryptedState == MessengerEncryption.DeviceMissing, $"on={File.Exists(marker)} state={rig.Messenger.EncryptedState}");
+        Check((await Within(rig.Messenger.DescribeAsync())).EndsWith(MessengerEncryptedStatus.DeviceMissing, StringComparison.Ordinal));
+        Check(await Within(rig.Target.RestartAsync(force: false)) is null);
+        Check(rig.EncryptedAsked.Count == 1 && rig.Messenger.EncryptedState == MessengerEncryption.DeviceMissing, string.Join(",", rig.EncryptedAsked));
+        rig.Accept("ui.encrypted");
+        Check(await Within(rig.Messenger.EnableEncryptedAfterSignInAsync()) is null);
+        Check(rig.EncryptedAsked.SequenceEqual(["restore", "register"]) && File.Exists(marker), string.Join(",", rig.EncryptedAsked));
+        Console.WriteLine("PASS Messenger says its encrypted-device keys are missing, never registers a device for it, and a new sign-in does once");
+    }
+
+    // A registration Facebook didn't answer in time may have happened: the person is told so, nothing asks again, and
+    // encrypted conversations are not left on.
+    private static async Task MessengerRegistrationUnansweredAsync()
+    {
+        await using var rig = new MessengerRig();
+        Directory.CreateDirectory(rig.Root);
+        await rig.BuildAsync();
+        await rig.ReachAsync(State.Connected);
+        rig.Refuse("ui.encrypted", "e2ee_register_timeout");
+        var said = await Within(rig.Messenger.EnableEncryptedAfterSignInAsync());
+        Check(said == MessengerEncryptedAuto.NoAnswer, said);
+        Check(rig.EncryptedAsked.SequenceEqual(["register"]) && !rig.Messenger.EncryptionEnabled, string.Join(",", rig.EncryptedAsked));
+        Console.WriteLine("PASS Messenger says a registration Facebook didn't answer may have gone through, and doesn't ask again");
+    }
+
     // A Google Messages helper of another protocol is refused in the plain words for an out-of-date part, by a connect
     // and by a Restart.
     private static async Task GoogleOutOfDateHelperAsync()
@@ -482,7 +523,9 @@ internal static class RestartCaseChecks
         public bool Exited(int helper) => Helpers.Started[helper].HasExited;
         public void Kill(int helper) => Helpers.Started[helper].Kill();
         public void Emit(int helper, string kind) => Helpers.Started[helper].Emit(kind, new { });
-        public void Refuse() => refusals[SignInMethod] = RefusedCode;
+        public void Refuse() => Refuse(SignInMethod, RefusedCode);
+        public void Refuse(string method, string code) => refusals[method] = code;
+        public void Accept(string method) => refusals.TryRemove(method, out _);
 
         // The next call of this method waits until released; the task ends once it is waiting.
         public (Task Held, TaskCompletionSource Release) Hold(string method)
@@ -614,6 +657,8 @@ internal static class RestartCaseChecks
         public MessengerBackend Messenger { get; private set; } = null!;
         // The conversations each helper lists.
         public string[] Chats { get; init; } = [];
+        // How each helper was asked for the encrypted connection: the device it had, or a new one.
+        public ConcurrentQueue<string> EncryptedAsked { get; } = new();
         public override IHelperRestartTarget Target => Messenger.Helper;
         public override string Scope => ServiceTags.Messenger.Prefix;
         public override AccountHealth Health => Messenger.Health;
@@ -626,15 +671,22 @@ internal static class RestartCaseChecks
 
         public override Task BuildAsync()
         {
-            helpers = new FakeHelper((method, _, token) => AnswerAsync(method, token, name => name switch
+            helpers = new FakeHelper((method, parameters, token) =>
+            {
+                if (method == "ui.encrypted")
+                    EncryptedAsked.Enqueue(parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("restore", out var restore) && restore.GetBoolean() ? "restore" : "register");
+                return AnswerAsync(method, token, Answer);
+            });
+            Messenger = new MessengerBackend(protector, new ProviderAccountSlot(null, Root)) { Helper = { Launcher = helpers } };
+            return Task.CompletedTask;
+
+            object? Answer(string method) => method switch
             {
                 "hello" => new { protocol = 4 },
                 "session" => new { cookies = new { c_user = "1" } },
                 "ui.chats" => Chats.Select(id => new { id, title = "Synthetic", participants = Array.Empty<object>(), preview = "", at = DateTimeOffset.UnixEpoch }).ToArray(),
                 _ => new { },
-            }));
-            Messenger = new MessengerBackend(protector, new ProviderAccountSlot(null, Root)) { Helper = { Launcher = helpers } };
-            return Task.CompletedTask;
+            };
         }
 
         public override async Task SaveAsync()

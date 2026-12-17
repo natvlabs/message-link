@@ -17,7 +17,8 @@ measurements, failed approaches, project decisions and open questions. The limit
   read began (`MediaAnswers`). Messenger's answer can also mean an expired address that is being fetched again. Google
   Voice's answer is final.
 - Google Messages carries no link preview, and Messenger's encrypted shares often carry none. Both helpers build preview
-  cards from the linked page, fetched anonymously (`linkpreview_fetch.go` in each helper).
+  cards from the linked page, fetched anonymously (`helpers/webfetch/linkpreview`). A page is read up to its first 1 MiB: a YouTube watch page
+  measured about 1.4 MB, with its picture named near 770 KB.
 
 ## Google Messages
 
@@ -196,9 +197,40 @@ and needs a registered device.
   parent alone. Messenger does not echo a move to the device that made it. Whether it reports an unarchive at all is
   unverified, so the app applies an acknowledged unarchive (`outcome=acknowledged`). Every arrival in a conversation
   carries a `moveThreadToInboxAndUpdateParent` row (`toInbox=1` in `helper.log`).
-- A delete could return no failure and no `LSDeleteThread` while the phone kept the chat. So nothing is removed here
-  until a matching `LSDeleteThread` arrives, and without one the outcome is unknown. A folder move's acknowledgment
-  proves no more than a delete's.
+- A delete could return no failure and no `LSDeleteThread` while the phone kept the chat. So a conversation with
+  messages here is removed only when a matching deletion arrives, and without one the outcome is unknown. A folder
+  move's acknowledgment proves no more than a delete's.
+  - On 0.1.534, an encrypted 1:1 chat already deleted on Messenger's website answered each later delete this way. An
+    encrypted conversation with no messages here is therefore removed once Messenger accepts the delete, since there is
+    nothing to lose (`delete chat= accepted confirmed=false empty=true`).
+- An ordinary 1:1 conversation's number is the other person's id, which is also their address on the encrypted
+  connection. So a deletion row naming that number can mean either of two conversations with one person
+  (`deletionMeansLocked`, shown with invented rows only).
+  - An ordinary conversation held under the number is the one meant, also once it is deleted. The encrypted one paired
+    with the number is meant only when no ordinary one is held.
+  - Nothing is removed when it can't be told: the kind of conversation under the number is unknown, or a pairing has
+    already moved the ordinary one's messages into the encrypted one (`chat deletion ambiguous number= chat= kept`).
+  - Facebook repeats the pairing on every connect, and it joins the ordinary conversation into the encrypted one. Then
+    deleting the encrypted one takes the joined messages too. The two stay apart when the encrypted one was deleted
+    before, or when the batch with the pairing deletes it: the deletion used to erase both histories.
+  - A batch that pairs the ordinary conversation and deletes it keeps its messages in the encrypted one, unless that one
+    was deleted before and the two are apart. It can be Facebook replacing it, and upstream takes it so too
+    (`activeThreads` in `handlemeta.go`). Whether Facebook sends such a batch is unknown here.
+  - A backup taken before the two were joined leaves a deleted ordinary conversation's messages out. One taken after
+    holds them in the encrypted one and puts them back there.
+- Deleting an encrypted 1:1 chat on another device sends no deletion row. Upstream found that it sends a metadata sync
+  notice to the account's conversation with itself on the encrypted connection (mautrix/meta#512).
+  - On 0.1.534, one application-data message arrived there after such a deletion, and no row did. That it was this notice
+    is likely, not confirmed.
+  - The notice names the other person's encrypted address. Only the encrypted conversation paired with that address is
+    removed, and only for a notice from this account's own device. It is never kept as a message.
+  - The schema gives its times no unit, and none has been seen. WhatsApp's message range counts seconds and its action
+    times milliseconds, so the helper reads either by size. It also never takes the deletion as later than the notice
+    was sent. Messages newer than the deletion stay.
+  - helper.log counts the actions by kind (`e2ee metadata sync`) and says what a deletion did and which units its times
+    had (`e2ee chat delete notice`). Archive, read and single-message actions are only counted.
+  - Builds before this kept each notice as a blank message in the conversation with oneself. Those stay: nothing stored
+    tells one from a message of a kind the helper can't read.
 - Encrypted messages and their transport records are delivered once, which is why the helper keeps `messages.db`.
   History from before the device was registered needs the account's encrypted-backup recovery material.
 - Messenger on the web does not show encrypted captions, which a recipient confirmed; the phone apps do. Upstream sets

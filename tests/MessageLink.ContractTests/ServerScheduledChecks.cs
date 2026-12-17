@@ -250,12 +250,19 @@ internal static partial class ServerScheduledChecks
         public int KeyFailures;
         private TaskCompletionSource? keyHold;
         private int keyReads;
-        /// <summary>How many times the key has been read, and the number of the read that fails (0: none).</summary>
+        /// <summary>How many times the schedule has read the key, and the number of its read that fails (0: none).
+        /// The server reads the key elsewhere too, at moments no check controls (the calls linked to Google Messages, a
+        /// moment after it starts): those are not counted, failed or held here, or one could take the place of the read
+        /// a check means.</summary>
         public int KeyReads => Volatile.Read(ref keyReads);
         public volatile int FailKeyRead;
-        /// <summary>Pauses the next read of the key until the returned source is completed.</summary>
+        /// <summary>Runs at each of the schedule's reads of the key, once it is past any hold.</summary>
+        public volatile Action? KeyRead;
+        /// <summary>Pauses the schedule's next read of the key until the returned source is completed, or fails it with
+        /// the source's exception.</summary>
         public TaskCompletionSource HoldKey() { var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); keyHold = hold; return hold; }
-        /// <summary>No hold is armed: one armed has been reached by a read of the key, which now waits on it.</summary>
+        /// <summary>No hold is armed: one armed has been reached by the schedule's read of the key, which now waits on
+        /// it.</summary>
         public bool KeyHoldReached => Volatile.Read(ref keyHold) is null;
         private TaskCompletionSource? keysHeld;
         /// <summary>Pauses every read of the key, whoever makes it, until the returned source is completed.</summary>
@@ -276,16 +283,22 @@ internal static partial class ServerScheduledChecks
             if (!schedules) server.Serve = services => services with { Scheduled = null };
         }
 
-        // The server's identity: its scopes and live key as the check sets them, every read of the key counted and open to
-        // a failure or a pause, the only way to stop the server at a point inside one of its steps.
+        // The server's identity: its scopes and live key as the check sets them, every read of the key by the schedule
+        // counted and open to a failure or a pause, the only way to stop the server at a point inside one of its steps.
         private sealed class Identity(Host host) : IServerIdentity
         {
             public bool GooglePaired => true;
             public async Task<ServerIdentity> ReadAsync(CancellationToken cancellationToken = default)
             {
+                // The schedule does all its work on one thread of its own (ServerSerialContext).
+                var bySchedule = Thread.CurrentThread.Name == "Messages scheduled sends";
                 if (Volatile.Read(ref host.keysHeld) is { } all) await all.Task;
-                if (Interlocked.Exchange(ref host.keyHold, null) is { } hold) await hold.Task;
-                if (Interlocked.Increment(ref host.keyReads) == host.FailKeyRead) throw new IOException("The key could not be read.");
+                if (bySchedule)
+                {
+                    if (Interlocked.Exchange(ref host.keyHold, null) is { } hold) await hold.Task;
+                    if (Interlocked.Increment(ref host.keyReads) == host.FailKeyRead) throw new IOException("The key could not be read.");
+                    host.KeyRead?.Invoke();
+                }
                 if (Interlocked.Decrement(ref host.KeyFailures) >= 0) throw new IOException("The key could not be read.");
                 return new ServerIdentity(true, host.LiveKey(), host.Scopes());
             }
@@ -953,16 +966,15 @@ internal static partial class ServerScheduledChecks
         // The cancel reads the key for the row's rev, then for its save: the save's read is held, then fails, so the
         // message is out of the list while the send-now comes and back once the cancel ends.
         TaskCompletionSource? save = null;
-        host.FailKeyRead = host.KeyReads + 2;
-        host.LiveKey = () => { save ??= host.HoldKey(); return LocalKey; };
+        host.KeyRead = () => save ??= host.HoldKey();
         var cancel = host.CancelNowAsync(created.Id!);
         await Until(() => save is not null && host.KeyHoldReached, "the cancel's save");
-        host.LiveKey = () => LocalKey;
+        host.KeyRead = null;
         using var old = new ProtocolClient(host.Connect, "0.0.0-test", protocol: ProtocolVersion.Hermes - 1);
         var sendNow = old.MutateAsync<ScheduledCommandParams, ScheduledAnswer>(ProtocolMethods.ScheduledSendNow, new ScheduledCommandParams("sn-old-hermes", created.Id!, created.Rev));
         // Fixed: the older client's request is parked behind the held save with no signal that it got there.
         await Task.Delay(200);
-        save!.SetResult();
+        save!.SetException(new IOException("The key could not be read."));
         Check((await cancel).Status == ScheduledStatuses.Refused, "the cancel's save did not fail");
         var answer = await sendNow;
         await host.Scheduled.Idle;
@@ -1550,7 +1562,7 @@ internal static partial class ServerScheduledChecks
         using var host = new Host(keyFailures: int.MaxValue);
         await Until(() => host.Lines.Count("^scheduled start failed error=IOException retry_s=5$") == 1, "the first start to fail");
         Interlocked.Exchange(ref host.KeyFailures, 0);
-        // The retry, and only the retry, reads the key next: nothing else here asks for it.
+        // The retry, and only the retry, is the schedule's next read of the key.
         var reads = host.KeyReads;
         host.Clock.Advance(TimeSpan.FromSeconds(5));
         await Until(() => host.KeyReads > reads, "the second try");
@@ -2066,7 +2078,7 @@ internal static partial class ServerScheduledChecks
         await host.MoveAsync(TimeSpan.FromMinutes(1));
         await Until(() => host.Provider.Sends == 1, "the send");
         // The removal's save reads the key first, and fails there.
-        host.KeyFailures = 1;
+        host.FailKeyRead = host.KeyReads + 1;
         provider.SetResult();
         await Until(() => host.Lines.Count("^scheduled-send sent ") == 1, "the answer");
         await host.Scheduled.Idle;

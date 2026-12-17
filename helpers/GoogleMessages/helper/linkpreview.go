@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"messagelink.local/webfetch/linkpreview"
 )
 
 // Google Messages carries no preview of a link. RCS has a field for one and the phone does not fill it, so a link
@@ -22,6 +24,9 @@ import (
 // and never anything the user has not been shown. The request carries no Google session, no cookies and no referrer.
 
 const linkPreviewPrefix = "link-preview:"
+
+// Asks websites without the account's session.
+var previews = linkpreview.New(nil)
 
 var previewLinks = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `]+`)
 
@@ -53,7 +58,7 @@ func generatedLinkPreview(id string) bool { return strings.HasPrefix(id, linkPre
 type linkPreview struct {
 	link   string
 	text   string
-	result *linkPreviewResult
+	result *linkpreview.Preview
 }
 
 func previewID(messageID, link string) string {
@@ -66,7 +71,7 @@ type previewTarget struct {
 }
 
 type previewCached struct {
-	result  *linkPreviewResult
+	result  *linkpreview.Preview
 	expires time.Time
 }
 
@@ -74,14 +79,14 @@ type previewJobs struct {
 	mu        sync.Mutex
 	a         *adapter
 	ctx       context.Context
-	fetch     func(context.Context, string) (*linkPreviewResult, error)
+	fetch     func(context.Context, string) (*linkpreview.Preview, error)
 	queue     chan previewTarget
 	pending   map[string]bool
 	attempted map[string]time.Time
 	cache     map[string]previewCached
 }
 
-func newPreviewJobs(a *adapter, ctx context.Context, fetch func(context.Context, string) (*linkPreviewResult, error)) *previewJobs {
+func newPreviewJobs(a *adapter, ctx context.Context, fetch func(context.Context, string) (*linkpreview.Preview, error)) *previewJobs {
 	jobs := &previewJobs{a: a, ctx: ctx, fetch: fetch, queue: make(chan previewTarget, 200),
 		pending: map[string]bool{}, attempted: map[string]time.Time{}, cache: map[string]previewCached{}}
 	for range 2 {
@@ -102,7 +107,7 @@ func (a *adapter) loadLinkPreviews(r request) (any, string) {
 	}
 	a.previewMu.Lock()
 	if a.previewJobs == nil {
-		a.previewJobs = newPreviewJobs(a, context.Background(), fetchLinkPreview)
+		a.previewJobs = newPreviewJobs(a, context.Background(), previews.Page)
 	}
 	jobs := a.previewJobs
 	a.previewMu.Unlock()
@@ -166,7 +171,7 @@ func (jobs *previewJobs) offer(target previewTarget) {
 
 // One request per address, however many messages carry it, with what it answered kept for a day. A page that gives
 // nothing is remembered for ten minutes so a conversation full of the same dead link asks once.
-func (jobs *previewJobs) result(link string) *linkPreviewResult {
+func (jobs *previewJobs) result(link string) *linkpreview.Preview {
 	jobs.mu.Lock()
 	cached, ok := jobs.cache[link]
 	jobs.mu.Unlock()
@@ -177,7 +182,7 @@ func (jobs *previewJobs) result(link string) *linkPreviewResult {
 	defer cancel()
 	result, err := jobs.fetch(ctx, link)
 	ttl := 24 * time.Hour
-	if err != nil || result == nil || result.imageURL == "" {
+	if err != nil || result == nil || result.ImageURL == "" {
 		result, ttl = nil, 10*time.Minute
 	}
 	jobs.mu.Lock()
@@ -246,14 +251,14 @@ func (a *adapter) previewMedia(messageID, text string) (viewMedia, bool) {
 	if !ok || current.text != text || current.result == nil {
 		return viewMedia{}, false
 	}
-	name := current.result.title
+	name := current.result.Title
 	if name == "" {
 		name = "Shared link"
 	}
 	return viewMedia{
 		ID: previewID(messageID, current.link), Name: name, Mime: "image/jpeg",
-		Width: current.result.width, Height: current.result.height,
-		FullSize: true, Link: current.link, Play: playableLink(current.link), Description: current.result.description,
+		Width: current.result.Width, Height: current.result.Height,
+		FullSize: true, Link: current.link, Play: playableLink(current.link), Description: current.result.Description,
 	}, true
 }
 
@@ -266,7 +271,7 @@ func (a *adapter) previewSource(id string) (string, bool) {
 	defer a.previewMu.Unlock()
 	for messageID, current := range a.previews {
 		if current.result != nil && previewID(messageID, current.link) == id {
-			return current.result.imageURL, true
+			return current.result.ImageURL, true
 		}
 	}
 	return "", false

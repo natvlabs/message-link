@@ -43,6 +43,9 @@ type encrypted struct {
 	jid waTypes.JID
 }
 
+// How a restore looks at e2ee.db; a test stands in a disk that does not answer.
+var statDevices = os.Stat
+
 // Registers this computer as one of the account's devices if it is not already, then connects. Returns the reason it
 // could not, as one of the helper's own codes.
 //
@@ -84,7 +87,14 @@ func (a *adapter) startEncrypted(ctx context.Context, restore bool) string {
 	}
 	if restore {
 		// sqlstore.New would create an empty e2ee.db (and its -wal/-shm) on the way to registering a new device.
-		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		// Only a file known to be gone is missing: the app turns encrypted conversations off for that, and one that could
+		// not be looked at this time is asked for again at the next start.
+		info, err := statDevices(path)
+		if err != nil && !os.IsNotExist(err) {
+			logf("e2ee device store could not be looked at")
+			return "e2ee_store_failed"
+		}
+		if err != nil || !info.Mode().IsRegular() {
 			logf("e2ee restore refused reason=device_missing")
 			return "device_missing"
 		}
@@ -335,6 +345,11 @@ func (a *adapter) applyEncrypted(evt *events.FBMessage) {
 	a.unreadable.readable(evt.Info.ID)
 	a.state.Lock()
 	defer a.state.Unlock()
+	// What another of the account's devices did, sent into the conversation with oneself. Never a message there.
+	if notice := evt.GetArmadillo().GetPayload().GetApplicationData().GetMetadataSync(); notice != nil {
+		a.applyMetadataSyncLocked(evt, notice)
+		return
+	}
 	jid, err := strconv.ParseInt(evt.Info.Chat.User, 10, 64)
 	if err != nil || evt.Info.ID == "" {
 		return
