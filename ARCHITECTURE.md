@@ -245,7 +245,13 @@ care, and test against the sample server.
 
 `helpers/GoogleMessages`, `helpers/Messenger`, `helpers/GoogleVoice` and `helpers/Instagram` each hold a pinned Go
 helper built on the mautrix bridges (mautrix-gmessages, mautrix-meta, mautrix-gvoice). `helpers/Tailnet` is the
-tailnet door. `third_party` holds vendored library copies. `docs/development.md` covers building them.
+tailnet door. `helpers/webfetch` is what the Google Messages, Messenger and Instagram helpers share for addresses that
+come from a message: which are public, the guarded connection, and the page behind a link preview. `third_party` holds
+vendored library copies. `docs/development.md` covers building them.
+
+**Invariant:** an address from a message that isn't on the service's own hosts is asked for only if it is public, and the
+request carries nothing of the account's. Enforced by `webfetch`'s tests; a helper that asks without it isn't caught.
+Take care.
 
 **Invariant:** the Instagram helper's `--read-only` mode can't change anything on the account. Enforced by
 `readonly_test.go`.

@@ -786,10 +786,22 @@ internal static class ProtocolTransportChecks
         hold.SetResult();
         Check((await Within(slow)).Id == "slow");
 
-        // Many at once, all answered with their own data.
-        wired.Fake.Enter = (_, _) => Task.CompletedTask;
-        var many = await Within(Task.WhenAll(Enumerable.Range(0, 200).Select(async i => (await wired.Messaging.GetChatAsync("c" + i)).Id == "c" + i)));
-        Check(many.All(ok => ok));
+        // Many at once, all answered with their own data: each is held in the backend until all of them are there.
+        // Messenger's ids, since opening a Google chat also asks whether its archive can be read around a moment: two
+        // requests each, which is more than one connection may have waiting (ProtocolDispatcher.DefaultMaxRequestsInFlight).
+        const int together = 200;
+        var held = 0;
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        wired.Fake.Enter = async (_, _) =>
+        {
+            Interlocked.Increment(ref held);
+            await answer.Task;
+        };
+        var many = Enumerable.Range(0, together).Select(i => wired.Messaging.GetChatAsync(ProviderScopes.Messenger + i)).ToArray();
+        await Until(() => Volatile.Read(ref held) == together || many.Any(call => call.IsFaulted), "every call being in the backend at once");
+        answer.SetResult();
+        var answers = await Within(Task.WhenAll(many));
+        Check(answers.Select((chat, i) => chat.Id == ProviderScopes.Messenger + i).All(own => own) && held == together, "each of many calls gets its own answer, for one request");
         Console.WriteLine($"PASS Calls overlap in the backend ({overlapped.TotalMilliseconds:0} ms for two that wait for each other), a slow one blocks no other, and 200 at once each get their own answer");
     }
 

@@ -7,6 +7,7 @@ require (
 	github.com/rs/zerolog v1.35.1
 	go.mau.fi/mautrix-meta v0.2611.1-0.20261211114620-3cf90c98f5d0
 	go.mau.fi/util v0.11.2-0.20261208005826-acd4f4cf73e2
+	messagelink.local/webfetch v0.0.0
 )
 
 require (
@@ -49,3 +50,6 @@ replace github.com/imroc/req/v3 => github.com/beeper/req/v3 v3.0.0-2026111202063
 
 // Same pinned source as Messenger; Instagram uses pkg/instameow.
 replace go.mau.fi/mautrix-meta => ../../../third_party/mautrix-meta
+
+// The helpers' shared web fetcher.
+replace messagelink.local/webfetch => ../../webfetch

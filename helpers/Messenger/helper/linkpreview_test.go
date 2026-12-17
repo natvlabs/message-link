@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,20 @@ import (
 
 	"go.mau.fi/mautrix-meta/pkg/messagix"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
+
+	"messagelink.local/webfetch/linkpreview"
 )
+
+type previewTestTransport func(*http.Request) (*http.Response, error)
+
+func (f previewTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func previewTestResponse(req *http.Request, status int, mime, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status, Header: http.Header{"Content-Type": {mime}},
+		Body: io.NopCloser(strings.NewReader(body)), Request: req,
+	}
+}
 
 // The writer is an observable completion boundary: preview change events are emitted
 // after attachment and persistence, so asynchronous assertions need no fixed delay.
@@ -42,7 +56,7 @@ func awaitPreviewSignal(t *testing.T, signal <-chan struct{}) {
 	}
 }
 
-func previewAdapter(t *testing.T, fetch func(context.Context, string) (*linkPreviewResult, error)) (*adapter, *previewEvents) {
+func previewAdapter(t *testing.T, fetch func(context.Context, string) (*linkpreview.Preview, error)) (*adapter, *previewEvents) {
 	t.Helper()
 	events := &previewEvents{changed: make(chan struct{}, 32)}
 	a := newAdapter(&output{encoder: json.NewEncoder(events)})
@@ -54,8 +68,8 @@ func previewAdapter(t *testing.T, fetch func(context.Context, string) (*linkPrev
 	return a, events
 }
 
-func fixturePreview() *linkPreviewResult {
-	return &linkPreviewResult{title: "Synthetic reel", imageURL: "https://example.test/cover.jpg", width: 180, height: 320}
+func fixturePreview() *linkpreview.Preview {
+	return &linkpreview.Preview{Title: "Synthetic reel", ImageURL: "https://example.test/cover.jpg", Width: 180, Height: 320}
 }
 
 func TestLinkPreviewURLExtraction(t *testing.T) {
@@ -76,7 +90,7 @@ func TestLinkPreviewURLExtraction(t *testing.T) {
 func TestLinkPreviewExplicitRequestReturnsBeforeFetchAndDeduplicates(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32
-	a, events := previewAdapter(t, func(ctx context.Context, _ string) (*linkPreviewResult, error) {
+	a, events := previewAdapter(t, func(ctx context.Context, _ string) (*linkpreview.Preview, error) {
 		if calls.Add(1) == 1 {
 			close(entered)
 		}
@@ -123,7 +137,7 @@ func TestLinkPreviewSameURLCoalescesAcrossMessages(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var first sync.Once
 	var calls atomic.Int32
-	a, events := previewAdapter(t, func(ctx context.Context, _ string) (*linkPreviewResult, error) {
+	a, events := previewAdapter(t, func(ctx context.Context, _ string) (*linkpreview.Preview, error) {
 		calls.Add(1)
 		first.Do(func() { close(entered) })
 		select {
@@ -153,9 +167,9 @@ func TestLinkPreviewSameURLCoalescesAcrossMessages(t *testing.T) {
 
 func TestLinkPreviewWithoutPictureKeepsTextAndSuppressesRepeatedFetch(t *testing.T) {
 	var calls atomic.Int32
-	a, events := previewAdapter(t, func(context.Context, string) (*linkPreviewResult, error) {
+	a, events := previewAdapter(t, func(context.Context, string) (*linkpreview.Preview, error) {
 		calls.Add(1)
-		return &linkPreviewResult{title: "Synthetic page without an image"}, nil
+		return &linkpreview.Preview{Title: "Synthetic page without an image"}, nil
 	})
 	const original = "https://example.test/reel"
 	a.chats.addEncrypted(7, "synthetic-message", 4, original, "", 1700)
@@ -188,7 +202,7 @@ func TestLinkPreviewWithoutPictureKeepsTextAndSuppressesRepeatedFetch(t *testing
 
 func TestLinkPreviewCancellationStopsPendingFetch(t *testing.T) {
 	entered := make(chan struct{})
-	a, events := previewAdapter(t, func(ctx context.Context, _ string) (*linkPreviewResult, error) {
+	a, events := previewAdapter(t, func(ctx context.Context, _ string) (*linkpreview.Preview, error) {
 		close(entered)
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -247,7 +261,7 @@ func TestLinkPreviewFetchCompletionRechecksMessage(t *testing.T) {
 	for _, mutate := range []string{"delete", "edit", "native card"} {
 		t.Run(mutate, func(t *testing.T) {
 			entered, release := make(chan struct{}), make(chan struct{})
-			a, events := previewAdapter(t, func(ctx context.Context, _ string) (*linkPreviewResult, error) {
+			a, events := previewAdapter(t, func(ctx context.Context, _ string) (*linkpreview.Preview, error) {
 				close(entered)
 				select {
 				case <-release:
@@ -297,7 +311,7 @@ func TestLinkPreviewQueuedMessageIsRecheckedBeforeFetch(t *testing.T) {
 		t.Run(mutate, func(t *testing.T) {
 			entered, release := make(chan struct{}, 2), make(chan struct{})
 			var calls atomic.Int32
-			a, _ := previewAdapter(t, func(ctx context.Context, address string) (*linkPreviewResult, error) {
+			a, _ := previewAdapter(t, func(ctx context.Context, address string) (*linkpreview.Preview, error) {
 				calls.Add(1)
 				if address != "https://example.test/queued" {
 					entered <- struct{}{}
@@ -353,10 +367,10 @@ func TestLinkPreviewMediaReadUsesIsolatedImageFetcher(t *testing.T) {
 			name = "failed public image cannot fall back to session"
 		}
 		t.Run(name, func(t *testing.T) {
-			previous := publicPreviewFetcher
-			t.Cleanup(func() { publicPreviewFetcher = previous })
+			previous := previews
+			t.Cleanup(func() { previews = previous })
 			var requests int
-			publicPreviewFetcher = newPreviewFetcher(previewTestTransport(func(req *http.Request) (*http.Response, error) {
+			previews = linkpreview.New(previewTestTransport(func(req *http.Request) (*http.Response, error) {
 				requests++
 				for _, header := range []string{"Cookie", "Authorization", "Proxy-Authorization", "Referer"} {
 					if req.Header.Get(header) != "" {
@@ -473,7 +487,7 @@ func TestLinkPreviewPersistsSourceAndLinkAcrossSQLiteReopen(t *testing.T) {
 	if err := kept.rememberChecked(ctx, 7, "synthetic-message", 4, original, "", 1700); err != nil {
 		t.Fatal(err)
 	}
-	a, events := previewAdapter(t, func(context.Context, string) (*linkPreviewResult, error) {
+	a, events := previewAdapter(t, func(context.Context, string) (*linkpreview.Preview, error) {
 		return fixturePreview(), nil
 	})
 	a.kept = kept
@@ -500,7 +514,7 @@ func TestLinkPreviewPersistsSourceAndLinkAcrossSQLiteReopen(t *testing.T) {
 	if media.Link != original || media.Width != 180 || media.Height != 320 || media.Name != "Synthetic reel" || !strings.HasPrefix(media.ID, "link-preview:") {
 		t.Fatal("preview metadata or explicit unauthenticated fetch identity was lost")
 	}
-	if source, _, ok := back.mediaSource(media.ID); !ok || source != fixturePreview().imageURL {
+	if source, _, ok := back.mediaSource(media.ID); !ok || source != fixturePreview().ImageURL {
 		t.Fatal("restored thumbnail no longer resolves to its public image source")
 	}
 }
@@ -546,7 +560,7 @@ func TestLinkPreviewsAreNotQueuedByRestoreOrHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
-	a, _ := previewAdapter(t, func(context.Context, string) (*linkPreviewResult, error) {
+	a, _ := previewAdapter(t, func(context.Context, string) (*linkpreview.Preview, error) {
 		calls.Add(1)
 		return fixturePreview(), nil
 	})
@@ -625,7 +639,7 @@ func TestLinkPreviewServiceCardWithAnotherAddressIsTheCard(t *testing.T) {
 
 	// The worker's own request is refused before anything is fetched.
 	var calls atomic.Int32
-	a, _ := previewAdapter(t, func(context.Context, string) (*linkPreviewResult, error) {
+	a, _ := previewAdapter(t, func(context.Context, string) (*linkpreview.Preview, error) {
 		calls.Add(1)
 		return fixturePreview(), nil
 	})
