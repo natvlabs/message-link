@@ -1,14 +1,30 @@
 # Pinned Google Messages library source
 
-This is `pkg/libgm` of `go.mau.fi/mautrix-gmessages v0.2611.1-0.20261214134003-58cb85221698` (upstream `main` at
-`58cb852`, 2026-12-14, 50 commits after the `v0.2611.0` tag), with that module's `go.mod`, `go.sum`, `LICENSE` and
+This is `pkg/libgm` of `go.mau.fi/mautrix-gmessages v0.2612.1-0.20261216190219-203ca862b12d` (upstream `main` at
+`203ca86`, 2026-12-16, 4 commits after the `v0.2612.0` tag), with that module's `go.mod`, `go.sum`, `LICENSE` and
 `LICENSE.exceptions`, exported from the upstream repository at that commit. It remains AGPL-3.0. The bridge's
 `pkg/connector` is left out because the helper does not import it. The helper's `go.mod` requires that version and
 replaces the module with this directory so fresh clones build the same patched source.
 
-Synced 2026-12-15 (before that 2026-12-10 at `1b5df46`, 2026-12-08 at `b5d7fea`, 2026-12-04 at `fd59202`, 2026-12-02 at `c213afe`, 2026-12-01
-at `5c40ab9`, 2026-11-29 at `5dee805`, 2026-11-26 at `6d8ba56`, and 2026-11-22 at `ed5dc19`). The 2026-12-15 sync
-took five commits. Its `go.mod` is unchanged. What reaches the helper:
+Synced 2026-12-17 (before that 2026-12-15 at `58cb852`, 2026-12-10 at `1b5df46`, 2026-12-08 at `b5d7fea`, 2026-12-04 at `fd59202`, 2026-12-02 at `c213afe`, 2026-12-01
+at `5c40ab9`, 2026-11-29 at `5dee805`, 2026-11-26 at `6d8ba56`, and 2026-11-22 at `ed5dc19`). The 2026-12-17 sync
+took five commits, two of them in `pkg/libgm`. None adds an action or changes how often one is posted. What reaches
+the helper:
+
+- `203ca86` (#208) makes `Unpair` ask Google's relay to revoke a QR pairing (`RevokeRelayPairing`). `HasCookies` is
+  true for every pairing without a Google account, so before this every QR pairing, with cookies or without, sent the
+  phone the Google-account request with an empty pairing id instead. A Google-account pairing still asks the phone, once.
+  The revoke is not a phone action, so it keeps upstream's three posts after a 5xx. The same commit stops writing answers
+  to the trace log, which the helper never turned on, and drops `PairSuccessful.QRData`, which it never read.
+- `a447e8d` (#206) makes `DownloadMedia` also return the decrypted size, which the helper ignores: it counts the bytes it
+  reads. When Google gives a length, the first three bytes are now read and checked before `DownloadMedia` returns, so a
+  damaged file fails there and not at the first read. A chunk size too small to hold data is refused. One negative size
+  used to panic and end the helper.
+
+Its `go.mod` moved `go.mau.fi/util` to v0.12.0 (nothing in a package libgm imports), `golang.org/x/crypto` to v0.62.0
+and `x/exp` to c46b427, which the helper now requires.
+
+The 2026-12-15 sync took five commits. Its `go.mod` is unchanged. What reached the helper:
 
 - `ce5b0a3` (#196) posts `GET_UPDATES` one at a time. The phone sends updates to the session registered last, and the
   connect, the catch-up after a gap and the helper's `retrySetActive` could each have one in flight, so an older one
@@ -131,4 +147,4 @@ upstream gains equivalents. Check any action upstream added against the list abo
 helper's `go.mod` require line, its hello `library` string (`main.go`, `main_test.go`) and the mautrix-gmessages
 paragraph in `THIRD_PARTY_NOTICES.md`.
 
-Source: https://github.com/mautrix/gmessages/tree/58cb85221698
+Source: https://github.com/mautrix/gmessages/tree/203ca862b12d

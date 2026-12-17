@@ -230,7 +230,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 	case "ui.sendPermission", "ui.sendText", "ui.sendMedia":
 		return a.sendCall(ctx, r)
 	case "hello":
-		return map[string]any{"protocol": 7, "library": "mautrix-gmessages v0.2611.1-0.20261214134003-58cb85221698", "paired": a.client != nil && a.client.AuthData.Browser != nil, "sendEnabled": true}, ""
+		return map[string]any{"protocol": 7, "library": "mautrix-gmessages v0.2612.1-0.20261216190219-203ca862b12d", "paired": a.client != nil && a.client.AuthData.Browser != nil, "sendEnabled": true}, ""
 	case "pair.start":
 		if a.client != nil {
 			return nil, "session_already_started"
