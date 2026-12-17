@@ -56,7 +56,9 @@ fun MovingPicture(picture: Picture, modifier: Modifier = Modifier) {
 private fun MovingImage(picture: Picture) {
     val load = LocalPictures.current ?: return
     var drawable by remember(picture.key) { mutableStateOf<AnimatedImageDrawable?>(null) }
-    LaunchedEffect(picture.key) {
+    // Asked again when its availability changes: a GIF the phone was still downloading arrives under the same id.
+    LaunchedEffect(picture.key, picture.attachment.availability) {
+        if (picture.nothingToRead) return@LaunchedEffect
         val bytes = load(picture, false) ?: run { android.util.Log.i("MessageLink", "gif moving=no kind=image read=none"); return@LaunchedEffect }
         val decoded = withContext(Dispatchers.Default) {
             runCatching {
@@ -88,7 +90,11 @@ private fun MovingImage(picture: Picture) {
 private fun LoopingClip(picture: Picture) {
     val files = LocalMediaFiles.current ?: return
     var path by remember(picture.key) { mutableStateOf<String?>(null) }
-    LaunchedEffect(picture.key) { path = files(picture)?.path; if (path == null) android.util.Log.i("MessageLink", "gif moving=no kind=clip read=none") }
+    LaunchedEffect(picture.key, picture.attachment.availability) {
+        if (picture.nothingToRead) return@LaunchedEffect
+        path = files(picture)?.path
+        if (path == null) android.util.Log.i("MessageLink", "gif moving=no kind=clip read=none")
+    }
     // Shown once its first frame is drawn: before that a TextureView is black over the still.
     var rendering by remember(picture.key) { mutableStateOf(false) }
     val from = path ?: return

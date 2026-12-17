@@ -8,6 +8,8 @@ import com.natvlabs.messagelink.live.PushTarget
 import com.natvlabs.messagelink.live.Remembered
 import com.natvlabs.messagelink.live.wordOf
 import com.natvlabs.messagelink.live.serviceOf
+import com.natvlabs.messagelink.live.isPicture
+import com.natvlabs.messagelink.model.Picture
 import com.natvlabs.messagelink.model.Service
 import com.natvlabs.messagelink.protocol.Connection
 import com.natvlabs.messagelink.protocol.HistoryFeedResult
@@ -20,7 +22,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * The photos a push's catch-up brought, read into the phone's picture store (PictureFiles, under the key InboxStore.picture reads) while the catch-up's
+ * The photos a push's catch-up brought, read into the phone's picture store (PictureFiles, as the copy MessagePictures reads) while the catch-up's
  * connection is open. Opened later, the conversation draws them at once rather than as a grey tile until a new connection is made, which can take
  * seconds (a 7 s reconnect left a photo grey for 3 s).
  *
@@ -38,7 +40,7 @@ internal object PushPictures {
             .flatMap { it.messages.asSequence() }
             .filter { !it.isOutgoing && !it.isDeleted }
             .flatMap { it.attachments.asSequence() }
-            // A preview Google holds while its phone fetches the whole photo is never kept (InboxStore.picture), so it is not read ahead either.
+            // A preview Google holds while its phone fetches the whole photo is never kept (PictureFiles), so it is not read ahead either.
             .filter { it.type == "img" && it.id != null && it.link == null && it.availability == null && it.mimeType?.startsWith("video/") != true }
             .distinctBy { it.id }
             .take(MOST)
@@ -60,15 +62,12 @@ internal object PushPictures {
     suspend fun keep(connection: Connection, files: PictureFiles, photos: List<MessageAttachment>, current: () -> Boolean = { true }): Int {
         var kept = 0
         for (photo in photos) {
-            val key = photo.id!! + "#inline"
-            if (files.has(key)) continue
+            val picture = Picture(photo.id!!, photo)
+            if (files.has(picture)) continue
             // Each bounded: one the server stalls is left to the conversation rather than holding up the catch-up and the photos after it.
             val bytes = try { withTimeoutOrNull(PICTURE_MS) { read(connection, photo) } } catch (e: CancellationException) { throw e } catch (e: Exception) { null } ?: continue
-            // Bytes that are no picture (an error page, a cut-off read) are not kept, as InboxStore.picture does not keep them.
-            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth <= 0 || !current()) continue
-            files.write(key, bytes)
+            if (!isPicture(bytes) || !current()) continue
+            files.write(picture, inline = true, bytes)
             kept++
         }
         return kept

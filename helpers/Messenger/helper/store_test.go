@@ -166,6 +166,60 @@ func TestStoreClassifiesAttachmentsByTypeNotPlayableUrl(t *testing.T) {
 	}
 }
 
+// A video Facebook gives no clip address for has its still as its only file. The app is told so, for a message kept from
+// before as for a new one, and no longer once the clip comes.
+func TestStoreSaysWhenAVideosOnlyFileIsItsStill(t *testing.T) {
+	s := newStore()
+	video := func(id string, row table.LSInsertBlobAttachment) *table.LSInsertBlobAttachment {
+		row.ThreadKey, row.MessageId, row.AttachmentFbid = 4, "m1", id
+		row.AttachmentType, row.AttachmentMimeType = table.AttachmentTypeVideo, "video/mp4"
+		return &row
+	}
+	s.apply(&table.LSTable{
+		LSUpsertMessage: []*table.LSUpsertMessage{{ThreadKey: 4, MessageId: "m1", TimestampMs: 10}},
+		LSInsertBlobAttachment: []*table.LSInsertBlobAttachment{
+			video("still", table.LSInsertBlobAttachment{PreviewUrl: "https://example.test/still.jpg"}),
+			video("fallback", table.LSInsertBlobAttachment{PreviewUrlFallback: "https://example.test/fallback.jpg"}),
+			video("clip", table.LSInsertBlobAttachment{PlayableUrl: "https://example.test/clip.mp4"}),
+			video("both", table.LSInsertBlobAttachment{PlayableUrl: "https://example.test/both.mp4", PreviewUrl: "https://example.test/both.jpg"}),
+			{ThreadKey: 4, MessageId: "m1", AttachmentFbid: "photo", AttachmentType: table.AttachmentTypeImage, PreviewUrl: "https://example.test/photo.jpg"},
+		},
+	})
+	// An encrypted video names no address at all: its file is the clip.
+	s.attachSecure(4, "m1", 10, &attachment{id: "secure", mime: "video/mp4", video: true}, &secureMedia{kind: "video"})
+	want := map[string]bool{"still": true, "fallback": true, "clip": false, "both": false, "photo": false, "secure": false}
+	check := func(when string, s *store) {
+		t.Helper()
+		media := s.history(4, 0)[0].Media
+		for _, item := range media {
+			if item.StillOnly != want[item.ID] {
+				t.Errorf("%s: %s said %v", when, item.ID, item.StillOnly)
+			}
+			// No Preview: the same picture under a second name would be fetched twice.
+			if item.StillOnly && item.Preview != "" {
+				t.Errorf("%s: %s has its still twice: %q", when, item.ID, item.Preview)
+			}
+		}
+		if len(media) != len(want) {
+			t.Errorf("%s: %d of %d attachments", when, len(media), len(want))
+		}
+	}
+	check("new", s)
+
+	kept := newStore()
+	kept.apply(&table.LSTable{LSUpsertMessage: []*table.LSUpsertMessage{{ThreadKey: 4, MessageId: "m1", TimestampMs: 10}}})
+	items, previews := s.attachmentsOf("m1")
+	for _, item := range items {
+		kept.restoreAttachment("m1", item, previews[item.preview])
+	}
+	check("kept", kept)
+
+	s.apply(&table.LSTable{LSInsertBlobAttachment: []*table.LSInsertBlobAttachment{
+		video("still", table.LSInsertBlobAttachment{PlayableUrl: "https://example.test/late.mp4", PreviewUrl: "https://example.test/still.jpg"})}})
+	want["still"] = false
+	check("clip came", s)
+}
+
 func TestStoreMarksGifsFromTheAutoplayFlag(t *testing.T) {
 	s := newStore()
 	s.apply(&table.LSTable{

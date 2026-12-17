@@ -738,6 +738,14 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                         val picture = photo.picture ?: continue
                         val space = tiles?.get(index)?.let { androidx.compose.ui.unit.IntSize(it.width, it.height) }
                             ?: com.natvlabs.messagelink.ui.common.photoSpace(width, photo.aspect)
+                        if (picture.isVideo) {
+                            // Read apart from the tile's own read, which may download the video for its still where this never does.
+                            if (DecodedPictures.covering(picture, true, space) == null) {
+                                val still = store.aheadStill(picture) ?: continue
+                                DecodedPictures.prepare(picture, inline = true, { _, _ -> still }, want = space)
+                            }
+                            continue
+                        }
                         DecodedPictures.prepare(picture, inline = true, load, want = space)
                     }
                 }

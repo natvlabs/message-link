@@ -16,9 +16,28 @@ class MediaFiles(context: Context) {
 
     /** Where [media] is kept, with its own ending or the one its type names, so a player or another app knows what it holds. Its folder may not exist yet. */
     fun fileOf(media: Picture, save: Boolean): File {
-        val key = MessageDigest.getInstance("SHA-256").digest((media.key + if (save) "\nsave" else "").toByteArray())
+        // A photo saved while its service has only a preview of it is not the photo (Picture.copyName).
+        val preview = media.attachment.type == "img" && media.attachment.availability != null
+        // Nor is a video's still its clip, which comes under the same id once the service has it.
+        val partly = if (preview) "\npreview" else if (media.attachment.stillOnly) "\nstill" else ""
+        val key = MessageDigest.getInstance("SHA-256").digest((media.key + (if (save) "\nsave" else "") + partly).toByteArray())
             .joinToString("") { "%02x".format(it) }
         return File(File(folder, key), nameOf(media))
+    }
+
+    /** Keeps [bytes] as [media]'s original; null when the phone could not write them. */
+    fun write(media: Picture, bytes: ByteArray): File? {
+        val file = fileOf(media, save = true)
+        val partial = partialOf(file)
+        return try {
+            file.parentFile?.mkdirs()
+            partial.writeBytes(bytes)
+            file.takeIf { partial.renameTo(it) }?.also { trim() }
+        } catch (e: java.io.IOException) {
+            null
+        } finally {
+            partial.delete()
+        }
     }
 
     /** Keeps the folder under its limit, the least recently used first, with each file's folder going once it is empty. */
@@ -33,6 +52,9 @@ class MediaFiles(context: Context) {
 
     companion object {
         private const val LIMIT_BYTES = 512L shl 20
+
+        /** What [file] is written to until it is whole. One of its own each time: a read given up may still be closing its file when the next one begins. */
+        internal fun partialOf(file: File) = File(file.absoluteFile.parentFile, "${java.util.UUID.randomUUID()}.part")
 
         internal fun trim(folder: File, limit: Long) {
             // A file straight in the folder (named by its hash alone, with no folder of its own) is one nothing reads.
