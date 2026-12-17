@@ -335,6 +335,11 @@ func (a *adapter) applyEncrypted(evt *events.FBMessage) {
 	a.unreadable.readable(evt.Info.ID)
 	a.state.Lock()
 	defer a.state.Unlock()
+	// What another of the account's devices did, sent into the conversation with oneself. Never a message there.
+	if notice := evt.GetArmadillo().GetPayload().GetApplicationData().GetMetadataSync(); notice != nil {
+		a.applyMetadataSyncLocked(evt, notice)
+		return
+	}
 	jid, err := strconv.ParseInt(evt.Info.Chat.User, 10, 64)
 	if err != nil || evt.Info.ID == "" {
 		return
