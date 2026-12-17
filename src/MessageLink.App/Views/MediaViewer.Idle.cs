@@ -12,7 +12,7 @@ public sealed partial class MediaViewer
 
     private void InitializeIdleControls()
     {
-        Loaded += (_, _) => { idleTimer.Tick += IdleControls_Tick; if (current is not null) RevealControls(); };
+        Loaded += (_, _) => { idleTimer.Tick += IdleControls_Tick; if (Asked is not null) RevealControls(); };
         Unloaded += (_, _) => { idleTimer.Stop(); idleTimer.Tick -= IdleControls_Tick; pointerOnControls = false; };
         AddHandler(PointerMovedEvent, new PointerEventHandler((_, args) =>
         {
@@ -78,12 +78,12 @@ public sealed partial class MediaViewer
     {
         SetControlsHidden(false);
         idleTimer.Stop();
-        if (current is not null && IsLoaded) idleTimer.Start();
+        if (Asked is not null && IsLoaded) idleTimer.Start();
     }
 
     private void IdleControls_Tick(object? sender, object args)
     {
-        if (current is null) { idleTimer.Stop(); return; }
+        if (Asked is null) { idleTimer.Stop(); return; }
         // Programmatic focus on Close should not pin the toolbar open; keyboard use should.
         var keyboardFocus = FocusManager.GetFocusedElement(XamlRoot) as Control;
         if (pointerOnControls || keyboardFocus?.FocusState == FocusState.Keyboard ||
