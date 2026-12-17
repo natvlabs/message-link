@@ -497,11 +497,13 @@ public sealed partial class MessageBubble : UserControl
             VideosKeepTheirControls(message.Attachments))
         {
             mediaMessage = message;
-            var images = message.Attachments.Where(a => a.Type == "img" || a.MimeType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true).ToArray();
-            var controls = Images.Children.OfType<AttachmentImage>().ToArray();
-            foreach (var collage in Images.Children.OfType<PhotoCollage>()) collage.Update(images.Where(a => a.Link is null).ToArray());
-            if (Images.Children.OfType<PhotoCollage>().Any()) images = images.Where(a => a.Link is not null).ToArray();
-            for (var i = 0; i < Math.Min(images.Length, controls.Length); i++) controls[i].UpdateAttachment(images[i]);
+            // The same attachments stack the same way, so each photo or set is at the place the rebuild gave it.
+            var pictures = BubbleMedia.Pictures(message.Attachments);
+            for (var i = 0; i < Math.Min(pictures.Length, Images.Children.Count); i++)
+            {
+                if (Images.Children[i] is PhotoCollage collage) collage.Update(pictures[i]);
+                else if (Images.Children[i] is AttachmentImage image) image.UpdateAttachment(pictures[i][0]);
+            }
             // A recording refreshed from Google (a voicemail's file name, its media type) replaces the cached one in place.
             var recordings = BubbleMedia.Recordings(message.Attachments);
             var players = AttachmentActions.Children.OfType<AudioAttachment>().ToArray();
@@ -521,14 +523,12 @@ public sealed partial class MessageBubble : UserControl
         Images.Children.Clear();
         AttachmentActions.Children.Clear();
         if (DataContext is not MessageItemViewModel { Message.IsDeleted: false, Message.IsHidden: false } item) return;
-        var photos = item.Message.Attachments.Where(PhotoPresentation.IsPhoto).Where(a => a.Link is null).ToArray();
-        if (photos.Length > 1) Images.Children.Add(new PhotoCollage(App.Ports.MediaReader, photos, item.IsOutgoing));
-        foreach (var attachment in item.Message.Attachments.Where(PhotoPresentation.IsPhoto).Where(a => a.Link is not null || photos.Length == 1))
-            Images.Children.Add(new AttachmentImage(App.Ports.MediaReader, attachment, isOutgoing: item.IsOutgoing));
-        foreach (var attachment in BubbleMedia.Clips(item.Message.Attachments))
-            Images.Children.Add(new AnimatedAttachment(attachment));
-        foreach (var attachment in BubbleMedia.Videos(item.Message.Attachments))
+        foreach (var pictures in BubbleMedia.Pictures(item.Message.Attachments))
         {
+            if (pictures.Length > 1) { Images.Children.Add(new PhotoCollage(App.Ports.MediaReader, pictures, item.IsOutgoing)); continue; }
+            var attachment = pictures[0];
+            if (PhotoPresentation.IsPhoto(attachment)) { Images.Children.Add(new AttachmentImage(App.Ports.MediaReader, attachment, isOutgoing: item.IsOutgoing)); continue; }
+            if (attachment.IsGif) { Images.Children.Add(new AnimatedAttachment(attachment)); continue; }
             // A still to show behind the play button, from any network that supplies one. Which prefixes name a still
             // is declared once in ProviderMedia; a provider missing from that table draws an empty button here.
             if (MessageLink.Presentation.Services.ProviderMedia.IsVideoStill(attachment.SourceUrl))

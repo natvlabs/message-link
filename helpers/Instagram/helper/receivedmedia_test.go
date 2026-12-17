@@ -101,6 +101,87 @@ func TestGifsAndStickersFollowUpstreamsChoice(t *testing.T) {
 	}
 }
 
+// A conversation holding one message whose content is this JSON, as the app reads it.
+func readMixed(t *testing.T, content string) (uiMessage, *mediaStore) {
+	t.Helper()
+	a, client := chatFixture()
+	a.media = newMediaStore()
+	message := said("mix", "direct", 456, "", 3000)
+	message.IGDSnippet = "Someone sent attachments."
+	if err := json.Unmarshal([]byte(content), &message.Content); err != nil {
+		t.Fatal(err)
+	}
+	client.details["direct"].SlideMessages = &slidetypes.SlideMessages{Edges: []slidetypes.Node[*slidetypes.Message]{{Node: message}}}
+	result, code := a.uiMessages(context.Background(), json.RawMessage(`{"chatId":"direct"}`))
+	if code != "" {
+		t.Fatal(code)
+	}
+	page := result.(uiMessagePage)
+	if len(page.Messages) != 1 {
+		t.Fatalf("expected one message, got %d", len(page.Messages))
+	}
+	return page.Messages[0], a.media
+}
+
+// Photos and videos sent together come in one list, each naming its own kind.
+func TestPhotosAndVideosSentTogetherAreEachShownInOrder(t *testing.T) {
+	message, store := readMixed(t, `{"__typename":"SlideMessageMultiMediaContent","ordered_photo_video_attachments":[
+		{"attachment_fbid":"photo-1","attachment_type":2,"attachment_cdn_url":"https://cdn.example/1.jpg","preview_cdn_url":"https://cdn.example/1s.jpg","preview_width":640,"preview_height":480},
+		{"attachment_fbid":"clip-1","attachment_type":4,"attachment_cdn_url":"https://cdn.example/2.mp4","preview_cdn_url":"https://cdn.example/2s.jpg","preview_width":360,"preview_height":640},
+		{"attachment_fbid":"photo-2","attachment_type":2,"attachment_cdn_url":"https://cdn.example/3.jpg","preview_cdn_url":"https://cdn.example/3s.jpg"}]}`)
+	if message.Kind != "media" || message.Partial || len(message.Media) != 3 {
+		t.Fatalf("expected three items and nothing left out: %+v", message)
+	}
+	for index, want := range []struct {
+		id, full, preview string
+		video             bool
+	}{
+		{"photo-1", "https://cdn.example/1.jpg", "https://cdn.example/1s.jpg", false},
+		{"clip-1", "https://cdn.example/2.mp4", "https://cdn.example/2s.jpg", true},
+		{"photo-2", "https://cdn.example/3.jpg", "https://cdn.example/3s.jpg", false},
+	} {
+		item := message.Media[index]
+		if item.ID != want.id || item.Video != want.video || item.Play != want.video {
+			t.Fatalf("item %d is wrong: %+v", index, item)
+		}
+		// Opening a photo and playing a video ask for the whole file; the conversation draws the smaller copy.
+		if full, _ := store.address(item.ID); full != want.full {
+			t.Fatalf("item %d opens %q", index, full)
+		}
+		if preview, _ := store.address(item.Preview); preview != want.preview {
+			t.Fatalf("item %d draws %q", index, preview)
+		}
+	}
+	if clip := message.Media[1]; clip.Width != 360 || clip.Height != 640 {
+		t.Fatalf("a video's shape was not carried: %+v", clip)
+	}
+}
+
+// An item that can't be shown is left out and said to be, so the app keeps the message's words beside the rest.
+func TestAMixedMessageSaysWhenAnItemIsLeftOut(t *testing.T) {
+	const photo = `{"attachment_fbid":"photo-1","attachment_type":2,"attachment_cdn_url":"https://cdn.example/1.jpg"}`
+	for _, test := range []struct {
+		name, items string
+		shown       int
+	}{
+		{"a kind not known", photo + `,{"attachment_fbid":"other","attachment_type":99,"attachment_cdn_url":"https://cdn.example/other"}`, 1},
+		{"no kind at all", `{"attachment_fbid":"other","attachment_cdn_url":"https://cdn.example/other"},` + photo, 1},
+		{"no address", photo + `,{"attachment_fbid":"other","attachment_type":4}`, 1},
+		{"nothing known", `{"attachment_fbid":"other","attachment_type":99,"attachment_cdn_url":"https://cdn.example/other"}`, 0},
+	} {
+		message, store := readMixed(t, `{"__typename":"SlideMessageMultiMediaContent","ordered_photo_video_attachments":[`+test.items+`]}`)
+		if len(message.Media) != test.shown || !message.Partial || message.Snippet == "" {
+			t.Fatalf("%s: %+v", test.name, message)
+		}
+		if test.shown == 1 && message.Media[0].ID != "photo-1" {
+			t.Fatalf("%s: the photo was not the one shown", test.name)
+		}
+		if _, known := store.address("other"); known {
+			t.Fatalf("%s: an item that isn't shown can be downloaded", test.name)
+		}
+	}
+}
+
 // A share whose primary preview is missing still has a picture: the fallback address, the one Instagram's own client
 // would use.
 func TestAShareFallsBackToItsPreviewsFallbackAddress(t *testing.T) {

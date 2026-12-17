@@ -470,6 +470,9 @@ messagix, which has no Instagram endpoint map.
   thread id. Naming the group is a second call.
 - A file carries no caption. Some accounts cannot upload video through the web API. Upstream falls back to the Android
   API for those, which is not built here.
+- Photos and videos sent together are one message, and each item names its kind in `attachment_type`. Instagram's web
+  client writes 2 for a photo and 4 for a video. No real one has been seen here, so an item with any other value is left
+  out and the message keeps its words.
 - Replying to a message request accepts it. The helper has no accept call.
 - No realtime delta shape has been verified, because stage 3's observation windows were quiet. So the list poll is the
   source of new messages, and deltas are counted, never applied. Nothing that arrived while the app was closed is
@@ -509,6 +512,8 @@ messagix, which has no Instagram endpoint map.
   risk without making anything more durable. The server's whole history does keep them, sealed on the server, so every
   client can show them at once. The server's background reads come out of the hourly budget only while half of the
   budget is left for arrivals.
+- Photos and videos sent together are downloaded only once their conversation is opened. The Windows app prepares a
+  photo or a video's thumbnail sent alone as it arrives (`ProviderMedia.MixedWaitsForOpening`).
 - Spam and requests are never marked read, so no sender learns they were seen. Requests are not read at all, because
   paging them was most of the first list's cost.
 - Voice recording is not offered. Nothing has been sent that way, there is no approved test target, and unknown

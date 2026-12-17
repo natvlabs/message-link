@@ -67,18 +67,23 @@ public sealed class ConsoleLineFormatter(MergedConversations? merges = null, Tim
 
     /// <summary>
     /// A message's words as the chat list's preview has them (MessageRow.PreviewText and RowSummary), but
-    /// with a text's own newlines kept and nothing cut off: the console wraps rather than shortens.
+    /// with a text's own newlines kept and nothing cut off: the console wraps rather than shortens. Files of different
+    /// kinds sent together ("Photo, Video, Photo") are each named, since the console draws none of them; after the words,
+    /// where an Instagram message of photos and videos keeps them because not all of it can be shown.
     /// </summary>
     public static string Words(ChatMessage message)
     {
         if (AgentApprovals.IsRequest(message)) return ApprovalWords(message.Approval!);
         if (message.IsDeleted || message.IsHidden) return MessageRow.PreviewText(message);
         var readable = MetaAiMessages.Text(message);
-        if (string.IsNullOrWhiteSpace(readable)) return MessageRow.PreviewText(message);
+        var files = message.Attachments.Select(MessageRow.MediaLabel).ToArray();
+        if (string.IsNullOrWhiteSpace(readable))
+            return files.Distinct(StringComparer.Ordinal).Count() > 1 ? string.Join(", ", files) : MessageRow.PreviewText(message);
         var text = MessageText.PlainText(readable).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Trim();
         if (text.Length == 0) return MessageRow.PreviewText(message);
         // A caption keeps its words; a file deleted under it still says so.
         var words = RowSummary.Format(false, text);
+        if (message.Type == "media" && files.Length > 0) return $"{words} ({string.Join(", ", files)})";
         return message.Attachments.Any(AttachmentAvailability.IsDeleted) ? words + " (File deleted)" : words;
     }
 

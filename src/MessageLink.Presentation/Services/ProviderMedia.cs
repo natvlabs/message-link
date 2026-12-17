@@ -29,7 +29,11 @@ public sealed record ProviderMedia(
     bool RecordingsWaitForPlay = false,
     // Whether a still is made from the video itself when the provider sends none (VideoStills). Google Messages often sends
     // no thumbnail for a video and Google Voice never does; Messenger and Instagram name theirs in the attachment.
-    bool StillFromVideo = false)
+    bool StillFromVideo = false,
+    // Whether photos and videos sent together in one message are left alone until their conversation is opened, rather
+    // than prepared as the message arrives (IncomingPhotos). Instagram's are, for the same reason its recordings wait:
+    // one message can hold many, and every download is a request of the user's real account.
+    bool MixedWaitsForOpening = false)
 {
     public static readonly IReadOnlyList<ProviderMedia> All =
     [
@@ -37,7 +41,7 @@ public sealed record ProviderMedia(
         new("messenger", "messenger-media:", "messenger-media:", AvatarsKeepTheirId: true, AvatarNeedsItsId: false),
         new("voice", "gvoice-media:", null, AvatarsKeepTheirId: true, AvatarNeedsItsId: true, StillFromVideo: true),
         new("instagram", "instagram-media:", "instagram-media:", AvatarsKeepTheirId: true, AvatarNeedsItsId: false,
-            RecordingsWaitForPlay: true),
+            RecordingsWaitForPlay: true, MixedWaitsForOpening: true),
     ];
 
     private static bool Starts(string? value, string prefix) =>
@@ -58,6 +62,11 @@ public sealed record ProviderMedia(
 
     // Whether a recording from this source is left alone until it is played.
     public static bool RecordingWaitsForPlay(string? mediaId) => For(mediaId) is { RecordingsWaitForPlay: true };
+
+    // Whether nothing of this message is fetched before its conversation is opened. "media" is the type of a message of
+    // photos and videos together; a photo or a video sent alone has its own.
+    public static bool WaitsForOpening(MessageAttachment attachment, string? messageType) =>
+        messageType == "media" && For(attachment.Id) is { MixedWaitsForOpening: true };
 
     // Whether this source names a still that can be drawn behind a video's play button.
     public static bool IsVideoStill(string? source) =>

@@ -103,6 +103,7 @@ public sealed class IncomingPhotos(IMessagePeek messages, Func<MessageAttachment
                     var prepared = false;
                     foreach (var photo in message.Attachments)
                     {
+                        if (ProviderMedia.WaitsForOpening(photo, message.Type)) continue;
                         // A GIF clip: its still is drawn under it as a picture, and its bytes are kept on disk ahead.
                         var clip = IsClip(photo);
                         var picture = clip ? ClipStill(photo) : Eligible(photo, hasStill) ? photo : null;

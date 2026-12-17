@@ -223,24 +223,25 @@ fun messageOf(message: ChatMessage, chat: ChatSummary?, displayId: String = mess
     )
 }
 
-/** Joins a photo's place in its album to the album's id: the second and later photos of one message are drawn under ids of their own. */
+/** Joins an item's place in its album to the album's id: the second and later photos and videos of one message are drawn under ids of their own. */
 const val ALBUM_PART = "\u001Fphoto"
 
 /**
- * A message carrying several photos (a Messenger album) as one message per photo, which the thread draws as one collage (photoRuns), as the PC's
- * PhotoCollage draws one: drawn whole, an album shows its first photo alone. The words, anything it answers and its reactions stay with the first photo,
- * under the message's own id. Anything else comes back as it is.
+ * A message carrying several photos and videos (a Messenger album, Instagram's photos and videos sent together) as one message per item, in order. The
+ * thread draws photos side by side as one collage and a video on its own (photoRuns), as the PC's bubble does: drawn whole, it would show its first item
+ * alone. The words, anything it answers and its reactions stay with the first item, under the message's own id, and who has read it goes with the last,
+ * where the message ends. Anything else comes back as it is.
  */
 fun albumOf(message: ChatMessage, shown: Message): List<Message> {
     val first = shown.body as? Body.Photo ?: return listOf(shown)
-    val photos = message.attachments
-    if (photos.size < 2 || message.isDeleted || photos.any { it.type != "img" || it.id == null || it.link != null }) return listOf(shown)
-    return photos.mapIndexed { i, photo ->
-        if (i == 0) shown
+    val items = message.attachments
+    if (items.size < 2 || message.isDeleted || items.any { it.type != "img" && it.type != "video" || it.id == null || it.link != null }) return listOf(shown)
+    return items.mapIndexed { i, item ->
+        if (i == 0) shown.copy(readBy = emptyList())
         else shown.copy(
             id = shown.id + ALBUM_PART + i,
-            body = Body.Photo(0, null, aspect = aspectOf(photo), picture = Picture(photo.id!!, photo)),
-            reactions = emptyList(), replyTo = null,
+            body = Body.Photo(0, null, aspect = aspectOf(item), picture = Picture(item.id!!, item), video = item.type == "video"),
+            reactions = emptyList(), replyTo = null, readBy = if (i == items.lastIndex) shown.readBy else emptyList(),
         )
     }
 }

@@ -191,6 +191,13 @@ internal static partial class ChatConsoleChecks
         var photo = Msg("m5", "messenger:alex", null) with { Attachments = [new MessageAttachment("a.jpg", "img", "image/jpeg", 10, false, false, false)] };
         Check(L(E(ActivityKind.Message, "messenger:alex", "Alex", message: photo)).Body == "Alex: " + MessageRow.PreviewText(photo) &&
             MessageRow.PreviewText(photo) == "Photo");
+        // Photos and videos sent together are named one by one, in order; several of one kind stay one word.
+        MessageAttachment picture = photo.Attachments[0], clip = picture with { Id = "clip", Type = "video", MimeType = null };
+        Check(L(E(ActivityKind.Message, "messenger:alex", "Alex", message: photo with { Attachments = [picture, clip, picture] })).Body == "Alex: Photo, Video, Photo" &&
+            L(E(ActivityKind.Message, "messenger:alex", "Alex", message: photo with { Attachments = [picture, picture] })).Body == "Alex: Photo");
+        // Where one of them can't be shown, the service's words are kept and what can be is named after them.
+        Check(L(E(ActivityKind.Message, "instagram:alex", "Alex", message: photo with { Type = "media", Text = "Alex sent attachments.", Attachments = [picture, clip] })).Body ==
+            "Alex: Alex sent attachments. (Photo, Video)");
         var voice = Msg("m6", "messenger:alex", null) with { Attachments = [new MessageAttachment(null, "audio", "audio/ogg", 10, true, false, false)] };
         Check(L(E(ActivityKind.Message, "messenger:alex", "Alex", message: voice)).Body == "Alex: Voice message");
         Check(L(E(ActivityKind.Message, "messenger:alex", "Alex Smith", source: ActivitySource.Generic)).Body == "Alex Smith: new message · /msgs \"Alex Smith\" to read");
