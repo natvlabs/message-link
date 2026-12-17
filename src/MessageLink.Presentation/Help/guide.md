@@ -264,7 +264,9 @@ Pins, mutes, labels, reminders, unread marks and the names and photos you give c
 
 - **Archive** moves a conversation out of your inbox. On Google Messages, Messenger and Google Voice it archives on the service too. Instagram can't be archived from outside its own app, so Message Link hides it **in Message Link only**, and merged conversations are archived in Message Link only.
 - An archived conversation, merged ones too, returns to your inbox when a new message arrives, even while Message Link is closed.
+- On Android, typing a name in **New chat** or **Send to** also finds archived conversations. They're listed after the others and marked **Archived**.
 - A conversation deleted in a service's own app leaves the list too: at once on Google Messages and Messenger, and within about an hour on Google Voice and Instagram when it had recent messages. Its saved messages stay on your Message Link Server.
+- When your list shows both an ordinary and an encrypted Messenger conversation with a person, deleting one keeps the other.
 - If Messenger doesn't confirm a deletion you make in Message Link, the conversation stays and a notice says so. An encrypted conversation with no messages in Message Link is removed anyway, and comes back when a new message arrives.
 - **Spam** holds Google Messages' Spam & blocked folder, Google Voice's spam and Instagram's filtered chats. Spam never notifies and never counts as unread.
 - **Block and report spam…** blocks a Google Messages number on your phone, reports it to Google and moves the chat to Spam. Google Messages has no way to mark spam without blocking. Group chats can't be blocked from Message Link, and the other services have no "mark as spam" here.
@@ -380,7 +382,8 @@ Message Link never sends anything twice on its own.
 - It opens in its own window, growing out of the photo you clicked.
 - **Zoom** up to 8× with the slider or the mouse wheel, and drag to pan when zoomed.
 - <kbd>Left</kbd>/<kbd>Right</kbd> move through the conversation's photos, loading earlier ones at the start. <kbd>F11</kbd> or a double-click goes full screen; <kbd>Esc</kbd> closes.
-- **Download** saves the original. Videos start playing when opened, with normal controls. The controls fade after three seconds without moving the mouse.
+- **Download** saves the original. The controls fade after three seconds without moving the mouse.
+- A video shows its thumbnail and how much of it has downloaded, then starts playing with normal controls.
 - Older Messenger attachments may take a moment to reopen.
 - Looking at a photo never marks a conversation read.
 
@@ -398,7 +401,7 @@ Saved files are marked as coming from the internet, as a browser marks a downloa
 - On Android, **+** → **Contact** sends one of your phone's contacts as a card: its name, numbers, email, company, address, website and photo, never its notes. Android 17 shares only the contact you pick; earlier versions ask once for access to your contacts. Google Voice sends photos only.
 - **Files** show their type and a **Download** button. A program or shortcut always shows as one, whatever type the sender gave it. A file the service sent without a name of its own shows its type instead, such as **ZIP file**, and saves as **Attachment** with that ending.
 - **Links** become a preview with a picture and description, unless you turn off *Link previews*.
-  In Google Messages, a Google Maps preview can show the place name from the link. Update your server to see place names in new previews.
+  In Google Messages and Messenger, a Google Maps preview can show the place name from the link. Update your server to see place names in new previews.
   Previews of recent links are ready when you open a conversation, including links you send from your phone. None are fetched for a conversation in Spam.
   On Android, Message Link can download pictures already attached to Google Messages and Messenger links before you open a recent conversation or scroll to the link. It uses Wi-Fi or mobile data and can save these pictures in the app's cache during background sync, even when the app is closed. Update your server to load pictures ahead for previews that Message Link creates for Messenger. With an older server, these pictures load when you scroll to them.
 - Fetching a preview tells the link's site that the message was opened, and from where. So a link from someone you don't know shows without a preview, and nothing is fetched. Someone counts as known when they're a saved contact on your phone (Google Messages) or you've written in that conversation; once you write there, their links get previews. With [private reading](#private-reading) on for a service, every link there shows without a preview, except your own. The exception is a Facebook or Instagram post shared in Messenger, whose preview comes from Meta when the message arrives.

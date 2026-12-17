@@ -174,9 +174,9 @@ internal static class ProtocolSharedListChecks
         using var root = new Folder();
         using var host = new TestServer();
         using var a = new TestClient(host, root.Sub("a"));
-        using var b = new TestClient(host, root.Sub("b"));
+        using var b = new TestClient(host, root.Sub("b"), feedAfterSync: true);
         await a.SyncedAsync();
-        await b.SyncedAsync();
+        await b.SyncedAsync(2);
         using var window = new Window(b, List);
         await window.OpenAsync();
         var named = await window.RowAsync("messenger:named");

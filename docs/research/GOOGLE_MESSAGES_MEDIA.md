@@ -34,6 +34,8 @@ Receiving one photo: the message first arrives while the phone is still download
 dimensions), then about a second later with its real dimensions and an inline preview or thumbnail, then in full
 under new ids about 2.5 s after it arrived. One tile takes all stages without a futile read during `downloading`
 (`media resized in place`, `media preview softened`, `media preview upgraded in place`, `media upgraded in place`).
+The inline preview comes under the id the photo was `downloading` under, since the id is made of the media and thumbnail
+ids and both are still empty. A client therefore reads again when the availability changes, not only the id.
 Messenger's photos show at once by comparison, because its attachments come with dimensions and a CDN preview the
 helper fetches directly.
 
@@ -42,8 +44,9 @@ asynchronously without blocking preview reads (merging any returned full-size me
 late reply never overwrites a move or deletion, and logging `fullsize outcome= ms=`), serves inline `MediaData` directly
 without taking a download slot, prefetches Stage 2B thumbnails and Stage 3 originals under the attachment's media id
 while leaving foreground download headroom, and waits up to 5 s in `mediaRead` so ordinary downloads return on their
-first read instead of sleeping 500 ms between polls. When a live `INCOMING_COMPLETE` full-size image reaches the server,
+first read instead of sleeping 500 ms between polls. When the full-size photo of a finished message reaches the server,
 `GoogleMediaBackend` warms its memory and disk caches in the background from the reporting helper (never reconnecting or
-re-learning) so later reads hit cache immediately.
+re-learning) so later reads hit cache immediately. That covers photos that arrive, photos sent from another device, and
+the newest 24 in 15 minutes of those a catch-up brings after a reconnect or a restart.
 
 `AttachmentIdentity.SameMediaOrUpgrade` keeps the tile when the full-size media ID changes the hash. Rebuilding it made the picture blink.

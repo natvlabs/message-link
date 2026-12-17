@@ -41,6 +41,8 @@ internal static class IncomingPhotoChecks
 
         await StillsAndClipsAsync();
         await InstagramMixedAsync();
+        await StillsMadeAheadAsync();
+        await StuckVideoAsync();
         await CardsPerProviderAsync();
         await PhoneLinkAsync();
 
@@ -221,6 +223,104 @@ internal static class IncomingPhotoChecks
         }
         Check(warmed.SequenceEqual(["instagram-media:alone"]) && peek.Calls.SequenceEqual([rows[1].Id, rows[0].Id, rows[2].Id]));
         Console.WriteLine("PASS Instagram photos and videos sent together wait for their conversation to be opened; its photo alone is prepared as it arrives");
+    }
+
+    private const long Megabyte = 1024 * 1024;
+    private static MessageAttachment Video(string id, long? size = 4 * Megabyte, string? still = null) =>
+        new("Synthetic", "video", "video/mp4", size, false, false, false, id, still, 640, 360);
+
+    // A video its network sent no still for has one made and drawn ahead: only within the size limit and off a metered
+    // connection, one at a time, once no photo is waiting, and without holding up a photo that arrives meanwhile.
+    private static async Task StillsMadeAheadAsync()
+    {
+        var metered = false;
+        var only = new StillsAhead((_, _) => Task.FromResult<long?>(1), () => metered);
+        Check(only.Wants(Video("google-media:a")) && only.Wants(Video("google-media:a", StillsAhead.VideoLimit)) &&
+            StillsAhead.VideoLimit == 25 * Megabyte);
+        foreach (var other in new[] { Video("google-media:a", StillsAhead.VideoLimit + 1), Video("google-media:a", null), Video("google-media:a", 0),
+            Video("google-media:a", still: "google-preview:a"), Video("google-media:a") with { IsGif = true }, Video("google-media:a") with { Availability = "downloading" },
+            // Google Voice gives no size for what it sends, so none of its videos is made ahead.
+            Video("gvoice-media:a|b", null), Video("messenger-media:a"), Video("instagram-media:a"), Photo("google-media:a") })
+            Check(!only.Wants(other) && await only.MakeAsync(other, CancellationToken.None) is null);
+        metered = true;
+        Check(!only.Wants(Video("google-media:a")) && await only.MakeAsync(Video("google-media:a"), CancellationToken.None) is null);
+
+        // One at a time whoever asks: what arrives and the recent conversations share it.
+        var held = new TaskCompletionSource<long?>();
+        var asked = 0;
+        var shared = new StillsAhead((_, _) => { asked++; return held.Task; }, () => false);
+        var both = new[] { shared.MakeAsync(Video("google-media:a"), CancellationToken.None), shared.MakeAsync(Video("google-media:b"), CancellationToken.None) };
+        Check(asked == 1);
+        held.SetResult(1);
+        await Within(Task.WhenAll(both));
+        Check(asked == 2);
+
+        var peek = new Peek();
+        peek.Rows["videos"] = Message("videos", Video("google-media:one"), Video("google-media:two"), Video("google-media:big", 26 * Megabyte),
+            Video("google-media:unknown", null), Video("instagram-media:three"), Video("messenger-media:four"));
+        peek.Rows["photo"] = Message("photo", Photo("waiting"));
+        peek.Rows["late"] = Message("late", Photo("late"));
+        var events = new List<string>();
+        void Note(string what) { lock (events) events.Add(what); }
+        TaskCompletionSource first = new(TaskCreationOptions.RunContinuationsAsynchronously), release = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            late = new(TaskCreationOptions.RunContinuationsAsynchronously), done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int running = 0, most = 0;
+        var stills = new StillsAhead(async (video, _) =>
+        {
+            most = Math.Max(most, Interlocked.Increment(ref running));
+            Note("make " + video.Id);
+            if (video.Id == "google-media:one") { first.TrySetResult(); await release.Task; }
+            Interlocked.Decrement(ref running);
+            return 1;
+        }, () => false);
+        var photos = new IncomingPhotos(peek, (photo, _) =>
+        {
+            Note("draw " + photo.Id);
+            if (photo.Id == "late") late.TrySetResult();
+            if (photo.Id == "google-media:two") done.TrySetResult();
+            return Task.CompletedTask;
+        }, stills: stills);
+        // The videos' message twice: each is still made once.
+        photos.Offer(Batch(Changed("videos"), Changed("videos"), Changed("photo")));
+        using (var lifetime = new CancellationTokenSource())
+        {
+            var run = photos.RunAsync(lifetime.Token);
+            await Within(first.Task);
+            photos.Offer(Batch(Changed("late")));
+            await Within(late.Task);
+            release.SetResult();
+            await Within(done.Task); lifetime.Cancel(); await run;
+        }
+        Check(most == 1 && events.SequenceEqual(["draw waiting", "make google-media:one", "draw late", "draw google-media:one", "make google-media:two", "draw google-media:two"]));
+        Console.WriteLine("PASS an arriving video with no still has one made ahead, one at a time, after the waiting photos and beside later ones; never over 25 MB, of unknown size, on a metered connection, or for Instagram or Messenger");
+    }
+
+    // A video whose download never ends, whatever it is told, is given up and the next one is made; one that fails is
+    // only left for its tile. Quitting does not wait for a stuck one.
+    private static async Task StuckVideoAsync()
+    {
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var peek = new Peek();
+        peek.Rows["videos"] = Message("videos", Video("google-media:stuck"), Video("google-media:fails"), Video("google-media:next"), Video("google-media:stuck-too"));
+        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously), last = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var drawn = new List<string>();
+        var stills = new StillsAhead((video, _) =>
+        {
+            if (video.Id == "google-media:stuck") entered.TrySetResult();
+            if (video.Id == "google-media:stuck-too") last.TrySetResult();
+            return video.Id!.Contains("stuck") ? new TaskCompletionSource<long?>().Task
+                : video.Id == "google-media:fails" ? Task.FromException<long?>(new IOException("Synthetic failure")) : Task.FromResult<long?>(1);
+        }, () => false, clock);
+        var photos = new IncomingPhotos(peek, (photo, _) => { drawn.Add(photo.Id!); return Task.CompletedTask; }, stills: stills);
+        photos.Offer(Batch(Changed("videos")));
+        using var lifetime = new CancellationTokenSource();
+        var run = photos.RunAsync(lifetime.Token);
+        await Within(entered.Task);
+        clock.Advance(StillsAhead.Attempt);
+        await Within(last.Task);
+        lifetime.Cancel(); await Within(run);
+        Check(drawn.SequenceEqual(["google-media:next"]));
+        Console.WriteLine("PASS a video whose download never ends is given up after its time, so the next video's still is made, and quitting does not wait for one");
     }
 
     // Which messages a card is asked for is the caller's decision per provider: by default only a Facebook or Instagram

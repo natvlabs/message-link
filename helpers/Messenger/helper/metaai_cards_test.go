@@ -15,7 +15,7 @@ func TestMetaAITextOnlyCardUpdatesAndSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	a.kept = kept
 	a.chats.setSelf(1)
 	apply := func(tbl *table.LSTable) { a.keepMessages(ctx, a.chats.apply(tbl)) }

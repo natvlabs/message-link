@@ -91,6 +91,7 @@ internal static class MessengerFixChecks
         await RestartRefusesSendsAsync();
         await UnreadyHelperRefusesSendsAsync();
         await SavedListBesideConnectAsync();
+        await NewChatOpensTheChosenAsync();
     }
 
     // A conversation is asked for before Messenger has connected, so the list saved last time is read. The read is held
@@ -135,6 +136,54 @@ internal static class MessengerFixChecks
 
     private static string Row(string id, string title) =>
         $$"""[{"id":"{{id}}","title":"{{title}}","participants":[],"preview":"","at":"2026-01-01T00:00:00Z","unread":false,"group":false}]""";
+
+    // New chat with somebody Messenger holds two conversations with: the archived one with the history, which the helper
+    // chose, and an empty one that is newer and so comes first in the list. The chosen one opens without the helper being
+    // asked to start anything. With no choice in the list the helper is asked, and its answer is the person's one
+    // conversation from then on. The helper is a stand-in.
+    private static async Task NewChatOpensTheChosenAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "messages-messenger-newchat-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var protector = new XorProtector();
+            var rows = "";
+            var starts = 0;
+            var helpers = new FakeHelper((method, _, _) =>
+            {
+                if (method == "ui.startDirect") starts++;
+                return Task.FromResult<object?>(method switch
+                {
+                    "hello" => new { protocol = 4 },
+                    "session" => new { cookies = new { c_user = "1" } },
+                    "ui.chats" => System.Text.Json.JsonDocument.Parse("[" + rows + "]").RootElement,
+                    "ui.startDirect" => System.Text.Json.JsonDocument.Parse(Direct("600", "2026-01-03", false, "200")).RootElement,
+                    _ => new { },
+                });
+            });
+            rows = Direct("700", "2026-01-02", false, null) + "," + Direct("200", "2026-01-01", true, "200");
+            using var messenger = new MessengerBackend(protector, new MessageLink.App.Services.ProviderAccountSlot(null, root)) { Helper = { Launcher = helpers } };
+            Check(await Within(messenger.ConnectAsync(new() { ["c_user"] = "1" })) == 2);
+            var account = (await Within(messenger.GetChatsAsync())).Items[0].AccountId;
+            ContactPerson Person(string id) => new(account, id, "Alex", null, null, null, false, false);
+            // Found by the id search answers with and by the one a conversation's member carries.
+            foreach (var id in new[] { "200", "fb:200" })
+                Check(messenger.FindDirectChat(Person(id)) is { Id: "messenger:200", IsArchived: true }
+                    && (await Within(messenger.StartDirectAsync(Person(id), false))).Id == "messenger:200");
+            Check(starts == 0 && messenger.FindDirectChat(Person("")) is null && messenger.FindDirectChat(Person("201")) is null);
+
+            rows = Direct("700", "2026-01-02", false, null) + "," + Direct("200", "2026-01-01", true, null);
+            await Within(messenger.GetChatsAsync());
+            Check(messenger.FindDirectChat(Person("200")) is null);
+            Check((await Within(messenger.StartDirectAsync(Person("200"), false))).Id == "messenger:600" && starts == 1);
+            Check(messenger.FindDirectChat(Person("200"))?.Id == "messenger:600");
+        }
+        finally { try { Directory.Delete(root, true); } catch (IOException) { } }
+        Console.WriteLine("PASS Messenger's New chat opens the conversation the helper chose, never a newer empty one beside it");
+    }
+
+    private static string Direct(string id, string day, bool archived, string? with) =>
+        $$"""{"id":"{{id}}","title":"Alex","participants":[{"id":"200","name":"Alex","self":false,"nativeId":"200"},{"id":"1","name":"Me","self":true,"nativeId":"1"}],"preview":"","at":"{{day}}T00:00:00Z","unread":false,"group":false,"archived":{{(archived ? "true" : "false")}}{{(with is null ? "" : $",\"directWith\":\"{with}\"")}}}""";
 
     // Typing is not available as soon as a helper is put in place, before its login: like Instagram's, it waits for
     // the connection. The helper is a stand-in that never answers.

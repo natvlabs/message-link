@@ -166,6 +166,9 @@ scratch folder first, or they lock the build. Redirected stdin runs mlink in pla
   `go mod tidy` on the Messenger helper (its module file is untidy on purpose; tidy moves a dozen modules): add the
   require line by hand, or `go get .`. Then `go mod verify`, `go test`, and the helper's `Build.ps1`. The server image
   builds the helpers with `GOOS=linux CGO_ENABLED=0 GOFLAGS=-mod=readonly`, so cross-build that way too.
+- `helpers\webfetch` is a module of this repository that three helpers build over through a `replace`, and their
+  `Build.ps1` runs its tests. It names the oldest library versions it builds with and needs raising only when it uses
+  something newer: each helper's own `go.mod` decides what ships.
 - Moving an upstream pin: clone upstream with `core.autocrlf false`, `diff -r --strip-trailing-cr` the vendored copy
   against the old pin to recover our patch, replace the copy from `git archive <new>` and reapply it with `patch`, bump
   the go.mod require and its `imroc/req => beeper/req` replace to upstream's. Then the Linux cross-build, `go vet ./...`,
@@ -183,6 +186,13 @@ scratch folder first, or they lock the build. Redirected stdin runs mlink in pla
   `MessageLinkServer.exe`, run in the images with `MESSAGES_TAILNET=1`) and the PC's `tailnet-helper.exe`, a thin
   program over `android/tailnet`. `Build-Linux.ps1` tests the Linux door. The PC's tailnet state is a device identity:
   never copy it or put it in a backup.
+- `docker/messages-server/video-still` is the Linux server's video decoder, in C, built and tested only by the image's
+  `video-still` stage: `docker build -f docker/messages-server/Dockerfile --target video-still .` takes about 2 min. It
+  allows itself a fixed list of system calls (`confine.c`), so a new FFmpeg, musl or compiler that needs another one
+  ends with signal 31 (SIGSYS) in `tests/check.py`. Find the call and judge whether it reaches anything outside the
+  process before allowing it. FFmpeg's threads, and the HDR conversion that starts them, can't work there.
+- Moving FFmpeg: check the new archive's signature with the key on FFmpeg's download page, then change
+  `FFMPEG_VERSION` and `FFMPEG_SHA256` in the Dockerfile together.
 
 ## Read-only Messenger tools
 

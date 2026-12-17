@@ -1047,13 +1047,21 @@ attached picture alone. A failed preload leaves the message and card intact and 
 read keeps its own retry even during a preload. Below 40, skip the preload entirely. An older server ignores the flag
 and could refresh the page on failure.
 
+A read with `inline: true` of a Google Messages or Google Voice video that came without a still (its `sourceUrl` names
+none) asks for a frame of the video. Where `makesVideoStills` is true the answer is a JPEG, upright, its longer side at
+most 960 pixels. The server fetches the whole video for the first such read and keeps the frame, so a later read is
+quick. A video no frame can be made from is answered as unavailable media, and the server doesn't try it again for 10
+minutes. Where `makesVideoStills` is false or absent, a client that can play
+the video makes its own.
+
 | MediaChunk | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `data` | string | yes | Up to `count` bytes, base64. |
 | `total` | integer | yes | The whole item's size in bytes. |
 
 `media.prepare` warms the server's cache with a picture or a GIF clip before the conversation opens. Nothing it fetches
-comes back; a client reads the picture with `media.read`.
+comes back; a client reads the picture with `media.read`. For a video that came with no still, a server that can decode
+video makes one and keeps it; `bytes` is then the video's size.
 
 | MediaPrepareParams | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1063,7 +1071,7 @@ comes back; a client reads the picture with `media.read`.
 | MediaPrepared | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `fetched` | boolean | yes | Something was downloaded. |
-| `bytes` | integer | no | A picture's size; 0 when it was already held. Absent for a clip. |
+| `bytes` | integer | no | A picture's size; 0 when it was already held. Absent for a clip and for a picture not warmed. |
 
 | RequestCardParams | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1944,7 +1952,9 @@ account's key and a colon.
 ServerLimits holds only optional fields, where zero and false are the careful answers: `hasLocalActionOptions`,
 `maxFirstMessageLength`, `groupNameMaximum`, `addMaximum`, `batchItemLimit`, `googleAbsent`, `voiceAbsent`,
 `instagramAbsent` (the server runs no such service), `unarchivesChats`, `firesScheduled` (the server serves
-`scheduled.*`), `chromeOutOfDate` and `repeats` (the server serves `repeats.*`).
+`scheduled.*`), `chromeOutOfDate`, `repeats` (the server serves `repeats.*`) and `makesVideoStills` (the server makes
+the still for a video its service sent without one; see [`media.read`](#files-and-media)). A server from before that field makes
+them only on Windows, and can't say so: its absence means "not known".
 
 #### AccountSignal
 

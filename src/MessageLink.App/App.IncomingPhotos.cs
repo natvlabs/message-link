@@ -17,6 +17,23 @@ public partial class App
     // ever shown.
     private const long PreparedClipLimit = 8L * 1024 * 1024;
 
+    // Stills made from videos ahead, one at a time for both IncomingPhotos and RecentPhotos.
+    private StillsAhead? stillsAhead;
+
+    private StillsAhead StillsFor(IMediaPreparer preparer) => stillsAhead ??= new(preparer.PrepareImageAsync, OnMeteredConnection);
+
+    // Whether Windows says this connection is charged by use or capped. One it can't describe isn't called metered.
+    private static bool OnMeteredConnection()
+    {
+        try
+        {
+            return Windows.Networking.Connectivity.NetworkInformation.GetInternetConnectionProfile()?.GetConnectionCost() is { } cost &&
+                (cost.NetworkCostType is Windows.Networking.Connectivity.NetworkCostType.Fixed or Windows.Networking.Connectivity.NetworkCostType.Variable ||
+                    cost.Roaming || cost.OverDataLimit);
+        }
+        catch (Exception) { return false; }
+    }
+
     private void StartIncomingPhotos(ServiceProvider provider)
     {
         if (provider.GetService<IMessagePeek>() is not { } peek || provider.GetService<IUiDispatcher>() is not { } ui ||
@@ -54,7 +71,8 @@ public partial class App
                 if (await preparer.PrepareClipAsync(clip, PreparedClipLimit, token))
                     AppLog.Write($"media prepared kind=clip provider={ProviderMedia.DiagnosticFor(clip.Id)} " +
                         $"ms={(long)System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds}");
-            });
+            },
+            stills: preparer is null ? null : StillsFor(preparer));
         // What came while the app was closed: Instagram's and Google's catch-ups read it, Messenger delivers it as it
         // connects (and announces it, so it is only named here). Each is also the helper handing those messages out, which
         // a picture waiting for exactly that hears (MediaNews). What the server's feed announces, and its helpers' sessions

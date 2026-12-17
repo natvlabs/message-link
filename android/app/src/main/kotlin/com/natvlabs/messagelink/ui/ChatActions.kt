@@ -522,7 +522,7 @@ private fun MergePage(store: InboxStore, chat: Chat, refused: Set<String>, back:
                     ListItem(
                         onClick = { if (checked) chosen.remove(other.id) else chosen.add(other.id) },
                         enabled = checked || chosen.size < room,
-                        supportingContent = { Text(listOfNotNull(option.reason, other.services.joinToString(" · ") { it.title }, "Archived".takeIf { other.archived }).joinToString(" · ")) },
+                        supportingContent = { Text(listOfNotNull(option.reason, com.natvlabs.messagelink.live.ConversationTargets.detail(other)).joinToString(" · ")) },
                         trailingContent = { Checkbox(checked = checked, onCheckedChange = null) },
                         colors = SheetRowColours(),
                         modifier = Modifier.testTag("merge.option.${other.id}"),

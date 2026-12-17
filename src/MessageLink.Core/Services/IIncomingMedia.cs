@@ -13,7 +13,8 @@ public interface IMediaPreparer
     /// <summary>
     /// The smaller copy a conversation draws of a picture already in a conversation. How many bytes were downloaded; 0
     /// when the cache already held it; null for a picture not warmed this way (Instagram's, one sent from this PC, any
-    /// whose copy the cache does not keep).
+    /// whose copy the cache does not keep). For a video that came with no still, one is made from it and kept, where that
+    /// can be done, and the bytes are the whole video's.
     /// </summary>
     Task<long?> PrepareImageAsync(MessageAttachment picture, CancellationToken cancellationToken = default);
 

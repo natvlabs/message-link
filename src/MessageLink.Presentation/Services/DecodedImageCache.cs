@@ -18,6 +18,9 @@ public sealed class DecodedImageCache<TKey, TImage>(long maximumBytes, int maxim
         return true;
     }
 
+    // The images held under the keys that match, without counting as a use of them.
+    public IEnumerable<TImage> Where(Func<TKey, bool> matches) => entries.Where(entry => matches(entry.Key)).Select(entry => entry.Value.Image);
+
     public void Put(TKey key, TImage image, int pixelWidth, int pixelHeight)
     {
         if (entries.Remove(key, out var prior)) { recency.Remove(prior.Node); Bytes -= prior.Bytes; }

@@ -173,7 +173,7 @@ func viewOfStore(s *store) backupView {
 		Reactions: map[string]map[int64]string{}}
 	for key, t := range s.threads {
 		view.Threads[key] = savedThread{key, t.name, t.picture, t.folder, t.snippet, t.kind, t.participants, t.lastActivity,
-			t.readAt, t.anchorAt, t.anchorID, t.cannotReply, t.deleted, t.unresolved, t.deletedAt, t.previewOutgoing, t.muteUntil}
+			t.readAt, t.anchorAt, t.anchorID, t.cannotReply, t.deleted, t.unresolved, t.deletedAt, t.previewOutgoing, t.muteUntil, t.joined, t.cutOrdinary}
 	}
 	for id, name := range s.contacts {
 		view.Contacts[id] = name
@@ -736,7 +736,7 @@ func TestBackupMethodsAreLocalAndNeedASignedInStore(t *testing.T) {
 
 func TestBackupFormatCarriesEveryRetainedThreadField(t *testing.T) {
 	// A field added to the retained identity and not to the backup would be silently lost in every restore.
-	if fields := reflect.TypeOf(savedThread{}).NumField(); fields != 17 {
+	if fields := reflect.TypeOf(savedThread{}).NumField(); fields != 19 {
 		t.Fatalf("savedThread has %d fields; carry the new one in backupThread, then update this count", fields)
 	}
 	if escapedSize([]byte(`a"<`)) != 13 || escapedSize([]byte(string(rune(0xE9)))) != 6 || escapedSize([]byte(string(rune(0x1F600)))) != 12 {

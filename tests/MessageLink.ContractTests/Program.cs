@@ -3,6 +3,8 @@ if (LifecycleProbeChecks.IsChild(args)) return await LifecycleProbeChecks.RunChi
 // Started as a stand-in browser by the Linux launcher (FakeChromium), or asked for the real-browser smoke run
 // (ChromiumSmoke); neither runs the checks.
 if (FakeChromium.IsChild(args)) return await FakeChromium.RunChildAsync(args);
+// Started as the Linux server's video decoder (ConfinedVideoChecks).
+if (ConfinedVideoChecks.IsChild(args)) return await ConfinedVideoChecks.RunChildAsync(args);
 // The backup file's Argon2id at its least, so the many backups the checks write and open don't each spend 64 MiB and
 // three passes (BackupChecks derives once at the real cost).
 MessageLink.App.Services.Backup.BackupFile.Kdf = new(8, 1, 1);

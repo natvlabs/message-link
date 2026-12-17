@@ -89,9 +89,10 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
             // never started a timer or linked to another holds nothing.
             foreach (var (id, source) in running)
                 if (outliving.ContainsKey(id)) source.CancelAfter(OutlivingGrace); else source.Cancel();
-            await EndFeedAsync().ConfigureAwait(false);
-            // What this connection stated stops counting (ServerClientState), and so does its version.
+            // What this connection stated stops counting (ServerClientState), and so does its version. Before the feed, which
+            // may wait for a write under way to end with the connection.
             EndClientState();
+            await EndFeedAsync().ConfigureAwait(false);
             // The media this connection was reading: left to its wake, the bytes stay up to 30 s after the close, and
             // each reconnect makes another.
             readCache.Dispose();
@@ -176,12 +177,20 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
             while (await typing.ReadAsync(cancellationToken).ConfigureAwait(false) is { } update)
             {
                 if (!Compatible()) return;
-                await channel.SendAsync(Frames.Serialize(new EventFrame(0, epoch, EventKinds.Typing, ProtocolJson.ToElement(update))), cancellationToken).ConfigureAwait(false);
+                await SendOfFeedAsync(new EventFrame(0, epoch, EventKinds.Typing, ProtocolJson.ToElement(update)), cancellationToken).ConfigureAwait(false);
             }
         }
         // A connection that cannot be written to has nobody to tell; its own close ends the dispatcher.
         catch (Exception) { }
         finally { typing.Dispose(); }
+    }
+
+    // A feed ends between its frames, never inside one: a write given up half way ends the connection (WebSocketFrameChannel),
+    // and with it every call on it. One the client never reads ends with the connection.
+    private async Task SendOfFeedAsync(EventFrame frame, CancellationToken ended)
+    {
+        ended.ThrowIfCancellationRequested();
+        await channel.SendAsync(Frames.Serialize(frame), CancellationToken.None).ConfigureAwait(false);
     }
 
     private async Task PumpAsync(EventSubscription subscription, Task begin, FeedPosition sent, CancellationToken cancellationToken)
@@ -209,7 +218,7 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
                         : item.Shared is { } shared ? ProtocolJson.ToElement(SharedFor(shared))
                         : ProtocolJson.ToElement(item.Event!));
                 if (!Compatible()) return;
-                await channel.SendAsync(Frames.Serialize(frame), cancellationToken).ConfigureAwait(false);
+                await SendOfFeedAsync(frame, cancellationToken).ConfigureAwait(false);
                 // Only now is the frame in the channel ahead of whatever is written next, which is what an answer that
                 // waits for it needs.
                 sent.Advance(item.Seq);

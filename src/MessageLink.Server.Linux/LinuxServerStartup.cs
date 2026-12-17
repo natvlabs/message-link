@@ -62,6 +62,8 @@ internal static partial class LinuxServerStartup
             // client, and nothing but the fixed-format logs.
             new ServerLogFiles(LinuxServerLogs.Paths(root, keys.HelperFolder)), version, () => backups, log)
         {
+            // Asked of the decoder itself each time a server is composed: whether it is here, and can confine itself.
+            VideoFrames = ConfinedVideoFrameExtractor.Create(MessageLink.App.Services.Helpers.HelperExecutables.PathFor(ConfinedVideoFrameExtractor.Executable), log),
             // Google's backend is left out of the real restarter, which then answers its scope not_started; the wrapper
             // answers it first.
             Unavailable = backends => withGoogle is null

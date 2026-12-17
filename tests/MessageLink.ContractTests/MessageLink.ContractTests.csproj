@@ -123,6 +123,7 @@
     <Compile Include="../../src/MessageLink.Server.Linux/GoogleBrowser/Chrome/*.cs" LinkBase="Linux/GoogleBrowser/Chrome" />
     <Compile Include="../../src/MessageLink.Server.Linux/SealedChatSnoozeStore.cs" Link="Linux/SealedChatSnoozeStore.cs" />
     <Compile Include="../../src/MessageLink.Server.Linux/SkiaPhotoReencoder.cs" Link="Linux/SkiaPhotoReencoder.cs" />
+    <Compile Include="../../src/MessageLink.Server.Linux/ConfinedVideoFrameExtractor.cs" Link="Linux/ConfinedVideoFrameExtractor.cs" />
     <Compile Include="../../src/MessageLink.Server.Linux/TailnetDoor.cs" Link="Linux/TailnetDoor.cs" />
     <Compile Include="../../src/MessageLink.Server.Linux/TailnetSwitch.cs" Link="Linux/TailnetSwitch.cs" />
     <Compile Include="../../src/MessageLink.Server.Linux/TailnetChoice.cs" Link="Linux/TailnetChoice.cs" />

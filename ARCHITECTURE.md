@@ -175,6 +175,11 @@ before the send, a cancellation included, reported as never begun. Each service 
 meaning of an empty file (`HelperMediaRules`). Enforced by `HelperMediaTransferChecks`; that no backend stages around
 it is not enforced: take care.
 
+**Invariant:** a Google Messages, Messenger or Google Voice download in progress belongs to `MediaDownloads`, not to
+whoever asked for it: one download for everyone who wants the item, answered before it is saved, kept apart by account
+profile, and finished after its last reader leaves only within a set time and size. Instagram has no `Lane`, so each
+read stays its reader's own. Enforced by `MediaDownloadChecks`.
+
 **Invariant:** directory searches are paced in the backend for every caller, not only the window. Enforced by
 `PacedDirectorySearch` and its checks in `NewChatDirectoryChecks` and `InstagramGuardChecks`.
 
@@ -210,12 +215,23 @@ no log provider, so nothing a peer sends reaches a log. Enforced by `DoorAdmissi
 ### MessageLink.Server.Windows and MessageLink.Server.Linux
 
 The two hosts. Windows adds the named pipe, the tray, sign-in windows and package watching. Linux adds Chrome for
-Google sign-in, the tailnet door and SkiaSharp photo work. Both compose `MessageLink.Server` and
-`MessageLink.Server.Network`. Each run supplies only its doors, its log, the thread its Google keepers run on
-(`IServerKeepers`) and how long its stop waits for a backup.
+Google sign-in, the tailnet door, SkiaSharp photo work and the still for a video that came without one. Both compose
+`MessageLink.Server` and `MessageLink.Server.Network`. Each run supplies only its doors, its log, the thread its
+Google keepers run on (`IServerKeepers`) and how long its stop waits for a backup.
 
 **Invariant:** behavior that both servers serve lives in `MessageLink.Server`, and a host adds only platform pieces.
 Not enforced: take care. `WindowsServerChecks` and `LinuxServerChecks` cover each host's own part.
+
+On Linux a video is decoded by `messages-video-still` (`docker/messages-server/video-still`), a small C program with
+FFmpeg linked in, one process a video. It holds no file, no environment and no network: a seccomp filter it sets on
+itself ends it at any system call but the few that read its input, write its output and manage its memory, and limits
+bound its memory and time. That works in a container with Docker's defaults, where the server has no capability and no
+second user to run the decoder as.
+
+**Invariant:** no video reaches a decoder that hasn't confined itself. The program reads nothing before it has, and the
+server (`ConfinedVideoFrameExtractor`) sends nothing before it says so; where it can't, the server makes no stills.
+Enforced by the image's build, which attacks the isolation from inside (`video-still/tests`), and by
+`ConfinedVideoChecks`.
 
 ### MessageLink.Windows
 
@@ -245,7 +261,13 @@ care, and test against the sample server.
 
 `helpers/GoogleMessages`, `helpers/Messenger`, `helpers/GoogleVoice` and `helpers/Instagram` each hold a pinned Go
 helper built on the mautrix bridges (mautrix-gmessages, mautrix-meta, mautrix-gvoice). `helpers/Tailnet` is the
-tailnet door. `third_party` holds vendored library copies. `docs/development.md` covers building them.
+tailnet door. `helpers/webfetch` is what the Google Messages, Messenger and Instagram helpers share for addresses that
+come from a message: which are public, the guarded connection, and the page behind a link preview. `third_party` holds
+vendored library copies. `docs/development.md` covers building them.
+
+**Invariant:** an address from a message that isn't on the service's own hosts is asked for only if it is public, and the
+request carries nothing of the account's. Enforced by `webfetch`'s tests; a helper that asks without it isn't caught.
+Take care.
 
 **Invariant:** the Instagram helper's `--read-only` mode can't change anything on the account. Enforced by
 `readonly_test.go`.
@@ -329,7 +351,8 @@ owner, chosen in this order:
    client must work the rule out itself: `account-health.json`, `thread-copy-cases.json`, `send-answers.json`,
    `shown-unread-cases.json`, `inbox-order-cases.json`, `inbox-view-cases.json`, `row-summary-cases.json`,
    `merge-suggestion-cases.json`, `settlement-cases.json`, `conversation-preferences-cases.json`,
-   `merged-row-cases.json`, `merge-read-cases.json`, `receipt-cases.json`, `conversation-offers-cases.json`.
+   `merged-row-cases.json`, `merge-read-cases.json`, `receipt-cases.json`, `conversation-offers-cases.json`,
+   `photo-preview-cases.json`.
 3. One client, when only that client shows it.
 
 A comment saying a rule works "as the PC does" is not an owner.

@@ -43,8 +43,26 @@ type sideCall func(context.Context, request) (any, string)
 // How long a call beside the queue may take. Opening the typing socket alone may wait five seconds.
 const sideBudget = 6 * time.Second
 
+// The rest of a call, answered beside the queue: one photo or video download. A call returns one once it has had its
+// turn, in which it did everything that reads the session or depends on what came before it, so a send or another
+// conversation never waits out a download and a download never reads what they are changing. One runs at a time, in the
+// order their calls had their turns: several at once would ask more of Instagram than the queue ever did.
+type download func(context.Context) (any, string)
+
+// Runs a call beside the queue. A panic is answered like any other failure, and ends nothing else: the session belongs
+// to the queue.
+func contained(ctx context.Context, call func(context.Context) (any, string)) (result any, code string) {
+	defer func() {
+		if recover() != nil {
+			result, code = nil, "internal_error"
+		}
+	}()
+	return call(ctx)
+}
+
 type job struct {
 	r        request
+	run      func(context.Context) (any, string)
 	ctx      context.Context
 	cancel   context.CancelFunc
 	mutation bool
@@ -52,23 +70,23 @@ type job struct {
 }
 
 // Calls execute one at a time and in the order they arrived, so a.op and every ordering the app relies on hold, but
-// the pipe is read while one runs. A read the app has stopped waiting for — it
-// sends {"cancel":id} for exactly those — is aborted if it is running and never started if it is queued, instead of
-// still asking Instagram and holding the conversation actually on screen behind it; and the end of input is seen at
+// the pipe is read while one runs, and one download may run beside them (download). A read the app has stopped waiting
+// for (it sends {"cancel":id} for exactly those) is aborted if it is running and never started if it is queued, instead
+// of still asking Instagram and holding the conversation actually on screen behind it; and the end of input is seen at
 // once, instead of after up to two minutes of whatever was running. Every request still gets exactly one reply.
-// cancelled, when set, counts each request answered request_cancelled, however it came to be.
+// cancelled, when set, counts each request answered request_cancelled, however it came to be, from either queue.
 func dispatch(in io.Reader, out *output, call func(context.Context, request) (any, string), side map[string]sideCall, cancelled func()) error {
 	root, stop := context.WithCancel(context.Background())
 	defer stop()
 	var closing atomic.Bool
-	var failed error
+	var failed atomic.Pointer[error]
 	var pending sync.Map // request ID -> *job, until its reply is written
-	work := make(chan *job, 256)
-	finished := make(chan struct{})
-	go func() {
+	work, downloads := make(chan *job, 256), make(chan *job, 256)
+	// Both queues answer each of their jobs once, in order. Only a job in work leaves a download for the other.
+	serve := func(jobs <-chan *job, finished chan<- struct{}) {
 		defer close(finished)
-		for j := range work {
-			if failed != nil {
+		for j := range jobs {
+			if failed.Load() != nil {
 				pending.Delete(j.r.ID) // The app is gone; draining only keeps the reader from blocking.
 				continue
 			}
@@ -78,9 +96,14 @@ func dispatch(in io.Reader, out *output, call func(context.Context, request) (an
 					reply.Error = "request_cancelled"
 				} else {
 					ctx, cancel := context.WithTimeout(j.ctx, callBudget)
-					reply.Result, reply.Error = call(ctx, j.r)
+					reply.Result, reply.Error = j.run(ctx)
 					cancel()
 				}
+			}
+			if rest, ok := reply.Result.(download); ok {
+				j.run = func(ctx context.Context) (any, string) { return contained(ctx, rest) }
+				downloads <- j
+				continue
 			}
 			j.cancel()
 			pending.Delete(j.r.ID)
@@ -88,11 +111,14 @@ func dispatch(in io.Reader, out *output, call func(context.Context, request) (an
 				cancelled()
 			}
 			if err := out.write(reply); err != nil {
-				failed = err
+				failed.CompareAndSwap(nil, &err)
 				stop()
 			}
 		}
-	}()
+	}
+	worked, downloaded := make(chan struct{}), make(chan struct{})
+	go serve(work, worked)
+	go serve(downloads, downloaded)
 	beside := newSideQueue(out)
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 4096), 1024*1024)
@@ -121,6 +147,7 @@ func dispatch(in io.Reader, out *output, call func(context.Context, request) (an
 			j.refusal = "unknown_method"
 		}
 		j.r, j.mutation = r, mutationMethod(r.Method)
+		j.run = func(ctx context.Context) (any, string) { return call(ctx, r) }
 		parent := root
 		if j.mutation {
 			parent = context.Background() // Never cut off once started; see mutationMethod.
@@ -136,10 +163,12 @@ func dispatch(in io.Reader, out *output, call func(context.Context, request) (an
 	closing.Store(true)
 	stop()
 	close(work)
-	<-finished
+	<-worked
+	close(downloads)
+	<-downloaded
 	beside.close()
-	if failed != nil {
-		return failed
+	if err := failed.Load(); err != nil {
+		return *err
 	}
 	if scanner.Err() != nil {
 		if err := out.write(response{Error: "input_failed"}); err != nil {
@@ -213,14 +242,7 @@ func (q *sideQueue) drain() {
 		delete(q.waiting, key)
 		q.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), sideBudget)
-		result, code := func() (result any, code string) {
-			defer func() {
-				if recover() != nil {
-					result, code = nil, "internal_error"
-				}
-			}()
-			return item.handler(ctx, item.r)
-		}()
+		result, code := contained(ctx, func(ctx context.Context) (any, string) { return item.handler(ctx, item.r) })
 		cancel()
 		_ = q.out.write(response{ID: item.r.ID, Result: result, Error: code})
 	}

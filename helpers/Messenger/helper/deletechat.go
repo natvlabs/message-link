@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"time"
 
@@ -55,7 +56,7 @@ func (a *adapter) deleteChat(ctx context.Context, r request) (any, string) {
 	}
 	touched := a.applyTable(ctx, tbl)
 	logRows("delete reply", tbl, touched)
-	if !a.confirmedThreadDeletion(tbl, key) && !waitForThreadDeletion(ctx, confirmed, deletionWait) {
+	if !a.chats.confirmedThreadDeletion(tbl, key) && !waitForThreadDeletion(ctx, confirmed, deletionWait) {
 		// An empty task acknowledgement only proves that Meta received the request. Treating it as deletion would
 		// wipe the local copy even when the phone still retained the chat. The matching socket event is authoritative,
 		// but may arrive just before or shortly after this otherwise-empty reply. With no messages here there is
@@ -110,36 +111,62 @@ func waitForThreadDeletion(ctx context.Context, confirmed <-chan struct{}, timeo
 	}
 }
 
-func confirmedThreadDeletion(tbl *table.LSTable, key int64) bool {
-	return confirmedThreadDeletionMapped(tbl, key, func(raw int64) int64 { return raw })
+// Whether these rows report this conversation deleted.
+func (s *store) confirmedThreadDeletion(tbl *table.LSTable, key int64) bool {
+	return slices.Contains(s.deletedConversations(tbl), key)
 }
 
-func (a *adapter) confirmedThreadDeletion(tbl *table.LSTable, key int64) bool {
-	return confirmedThreadDeletionMapped(tbl, key, func(raw int64) int64 {
-		if mapped, ok := a.chats.threadForJID(raw); ok {
-			return mapped
-		}
-		return raw
-	})
-}
-
-func confirmedThreadDeletionMapped(tbl *table.LSTable, key int64, canonical func(int64) int64) bool {
-	if tbl == nil {
-		return false
-	}
+// The conversations these rows report deleted, each once. One the same rows also describe was replaced, not removed.
+func (s *store) deletedConversations(tbl *table.LSTable) []int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	active := map[int64]bool{}
-	for raw := range activeThreadRows(tbl) {
-		active[canonical(raw)] = true
+	for number := range activeThreadRows(tbl) {
+		key, known := s.deletionMeansLocked(number)
+		if !known {
+			key = s.hybrid[number]
+		}
+		active[key] = true
 	}
-	if active[key] {
-		return false
-	}
-	for _, deleted := range deletedThreadKeys(tbl) {
-		if canonical(deleted) == key {
-			return true
+	var deleted []int64
+	for _, number := range deletedThreadKeys(tbl) {
+		key, known := s.deletionMeansLocked(number)
+		if !known {
+			logf("chat deletion ambiguous number=%s chat=%s kept", tag(number), tag(s.hybrid[number]))
+			continue
+		}
+		if !active[key] && !slices.Contains(deleted, key) {
+			deleted = append(deleted, key)
 		}
 	}
-	return false
+	return deleted
+}
+
+// Which conversation a row that gives this number means; false when it can't be told, and then nothing may be removed.
+//
+// An ordinary one-to-one's number is the other person's id, which is also their address on the encrypted connection. So
+// with a pairing, one number can mean two conversations. The one held under it as an ordinary conversation is meant
+// first, also once it is deleted. A pairing can have joined it into the encrypted one since (store.apply), where what it
+// held can't be told from what a deletion of that one would take. One joined before that was noted is known by its
+// messages. A deletion on the encrypted connection names the address and never means the ordinary one
+// (encryptedThreadAt). Call with the lock held.
+func (s *store) deletionMeansLocked(number int64) (int64, bool) {
+	paired := s.hybrid[number]
+	if paired == 0 || paired == number {
+		return number, true
+	}
+	if held := s.threads[number]; held != nil && !held.encrypted() {
+		return number, held.kind != table.UNKNOWN_THREAD_TYPE
+	}
+	if current := s.threads[paired]; current != nil && current.joined {
+		return 0, false
+	}
+	for _, held := range s.messages[paired] {
+		if !held.encrypted && !held.notice {
+			return 0, false
+		}
+	}
+	return paired, true
 }
 
 // Messenger uses deletePartialThread when a person deletes a chat for themselves. Older clients and some sync paths
@@ -181,6 +208,15 @@ func activeThreadRows(tbl *table.LSTable) map[int64]bool {
 		active[row.ThreadKey] = true
 	}
 	return active
+}
+
+// The numbers these rows report deleted without describing them again, as the rows give them (deletionMeansLocked).
+func removedThreadKeys(tbl *table.LSTable) map[int64]bool {
+	gone, active := map[int64]bool{}, activeThreadRows(tbl)
+	for _, number := range deletedThreadKeys(tbl) {
+		gone[number] = !active[number]
+	}
+	return gone
 }
 
 // Hide the conversation, remove its history from memory/disk, retain identity, and tell the app.
@@ -308,7 +344,9 @@ func (s *store) forgetThreadThrough(key, through int64) (count int, dropped []st
 // The whole conversation, deleted at through (Unix ms). Call with the lock held. Returns how many messages were dropped.
 func (s *store) forgetThreadLocked(key, through int64) int {
 	thread := s.messages[key]
-	for id := range thread {
+	current := s.get(key)
+	for id, held := range thread {
+		current.cutLocked(held, through)
 		for _, item := range s.attached[id] {
 			delete(s.media, item.id)
 			delete(s.files, item.id)
@@ -318,9 +356,8 @@ func (s *store) forgetThreadLocked(key, through int64) int {
 	}
 	delete(s.messages, key)
 	s.staleLocked(key)
-	current := s.get(key)
 	current.deletedAt = max(current.deletedAt, through)
-	current.deleted = true
+	current.deleted, current.joined = true, false
 	current.snippet, current.lastActivity, current.readAt = "", 0, 0
 	current.previewOutgoing = false
 	current.folder = ""
@@ -341,6 +378,13 @@ func (s *store) forgetThreadLocked(key, through int64) int {
 		}
 	}
 	return len(thread)
+}
+
+// Notes a message a deletion takes out of the conversation, and how far that deletion reached. Call with the lock held.
+func (t *thread) cutLocked(held *message, through int64) {
+	if !held.encrypted && !held.notice {
+		t.cutOrdinary = max(t.cutOrdinary, through)
+	}
 }
 
 // Everything written down for the conversation. Returns the number of stored messages removed.

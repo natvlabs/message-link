@@ -26,7 +26,7 @@ internal sealed class MediaRouter(ConversationOwners owners,
     {
         if (DraftMediaStore.TryRead(attachment.SourceUrl, out var draft)) return draft;
         if (!inline && kept is not null && await kept.ReadAsync(attachment, cancellationToken) is { } original) return original;
-        try { return await ReadProviderImageAsync(attachment, cancellationToken, inline); }
+        try { return await ReadProviderImageAsync(attachment, cancellationToken, inline, MediaAsk.Person); }
         catch (Exception failure) when (failure is not OperationCanceledException && kept is not null)
         {
             if (await kept.ReadAsync(attachment, cancellationToken) is { } standIn) return standIn;
@@ -37,32 +37,49 @@ internal sealed class MediaRouter(ConversationOwners owners,
     public Task<byte[]> PrefetchLinkImageAsync(MessageAttachment attachment, CancellationToken cancellationToken)
     {
         if (!MessengerModels.IsGeneratedLinkPicture(attachment)) throw new NotSupportedException();
-        return KeptAsync(owners.MediaOwner(attachment).ImageKey(attachment, true),
-            token => owners.OfMedia(attachment) is MessengerBackend messenger
-                ? messenger.PrefetchLinkImageAsync(attachment, token) : throw new NotSupportedException(), cancellationToken);
+        return SharedAsync(owners.MediaOwner(attachment).ImageKey(attachment, true)!, LaneOf(attachment), attachment, true,
+            async (into, token) => await into.WriteAsync(owners.OfMedia(attachment) is MessengerBackend messenger
+                ? await messenger.PrefetchLinkImageAsync(attachment, token) : throw new NotSupportedException(), token), MediaAsk.Ahead(), cancellationToken);
     }
 
-    private Task<byte[]> ReadProviderImageAsync(MessageAttachment attachment, CancellationToken cancellationToken, bool inline)
-        => DraftMediaStore.TryRead(attachment.SourceUrl, out var bytes) ? Task.FromResult(bytes)
-            : inline && stills is not null && ProviderMedia.DerivesVideoStill(attachment) ? ReadDerivedStillAsync(attachment, cancellationToken)
-            : KeptAsync(owners.MediaOwner(attachment).ImageKey(attachment, inline),
-                token => owners.OfMedia(attachment).ReadImageAsync(attachment, inline, shelf, token), cancellationToken);
+    // Prepared ahead (PrepareImageAsync) unless the caller says a person asked. Google Messages' backend shares its own
+    // downloads and counts every read that reaches it as a person's.
+    private Task<byte[]> ReadProviderImageAsync(MessageAttachment attachment, CancellationToken cancellationToken, bool inline, MediaAsk? ask = null)
+    {
+        if (DraftMediaStore.TryRead(attachment.SourceUrl, out var bytes)) return Task.FromResult(bytes);
+        if (inline && stills is not null && ProviderMedia.DerivesVideoStill(attachment)) return ReadDerivedStillAsync(attachment, cancellationToken);
+        var service = owners.MediaOwner(attachment);
+        var key = service.ImageKey(attachment, inline);
+        return key is not null && service.Lane(attachment) is { } lane
+            ? SharedAsync(key, lane, attachment, true, (into, token) => owners.OfMedia(attachment).CopyImageToAsync(attachment, inline, into, token), ask ?? MediaAsk.Ahead(), cancellationToken)
+            : OwnAsync(key, token => owners.OfMedia(attachment).ReadImageAsync(attachment, inline, shelf, token), cancellationToken);
+    }
 
     // A video whose network sent no still (Google Messages often sends none; Google Voice never does) shows a frame
     // made from the video itself. The video is read the way playing it reads it, so it is in the provider's cache when
     // play is pressed, and the frame is kept apart from it (VideoStills). Only for the tile that is drawing: not for a
     // copy that is opened.
     private Task<byte[]> ReadDerivedStillAsync(MessageAttachment video, CancellationToken cancellationToken) =>
-        stills!.ReadAsync(video, token => owners.OfMedia(video).ReadVideoAsync(video, shelf, token), cancellationToken);
+        stills!.ReadAsync(video, VideoOf(video), cancellationToken);
+    private Func<CancellationToken, Task<byte[]>> VideoOf(MessageAttachment video) => token => owners.OfMedia(video).ReadVideoAsync(video, shelf, token);
 
     // How long a picture, clip or recording is kept on disk, and how far each read pushes that out again
     // (MediaDiskCache: renewed at most once a day), so one somebody keeps looking at is not fetched again thirty days
     // after it was saved.
     private static readonly TimeSpan Kept = TimeSpan.FromDays(30);
 
-    // From the disk cache when it holds the bytes, otherwise from the provider and then kept. A failed write costs only
-    // the next launch's copy: the picture still draws and the clip still plays.
-    private async Task<byte[]> KeptAsync(string? key, Func<CancellationToken, Task<byte[]>> fetch, CancellationToken cancellationToken)
+    // From the disk cache, or downloaded once for everyone who wants it now (MediaDownloads): Messenger's and Voice's.
+    private async Task<byte[]> SharedAsync(string key, MediaLane lane, MessageAttachment attachment, bool picture, MediaFetch fetch, MediaAsk ask,
+        CancellationToken cancellationToken, MediaKeep keep = MediaKeep.Always)
+    {
+        var at = await MessageLink.Presentation.Services.ProfileEpochs.ReadAsync(tokens, cancellationToken);
+        return (await MediaDownloads.Of(disk).ReadAsync(at, new(key, lane, MediaItem.KindOf(attachment, picture), fetch, keep), ask, cancellationToken)).Bytes;
+    }
+
+    // The reader's own read, for a service whose downloads are not shared: from the disk cache when it holds the bytes,
+    // otherwise from the provider and then kept. A failed write costs only the next launch's copy: the picture still
+    // draws and the clip still plays.
+    private async Task<byte[]> OwnAsync(string? key, Func<CancellationToken, Task<byte[]>> fetch, CancellationToken cancellationToken)
     {
         var profile = key is null ? null : await MessageLink.Presentation.Services.NotificationIdentity.ProfileAsync(tokens, cancellationToken);
         if (profile is not null && await disk.ReadAsync(profile, key!, cancellationToken, renewFor: Kept) is { } saved) return saved;
@@ -75,11 +92,14 @@ internal sealed class MediaRouter(ConversationOwners owners,
         return bytes;
     }
 
+    private MediaLane LaneOf(MessageAttachment attachment) => owners.MediaOwner(attachment).Lane(attachment) ?? throw new NotSupportedException();
+
     // What a service is lent for reading (IMediaShelf): the cache above, and the note of a still its provider sent.
     private IMediaShelf shelf => field ??= new Shelf(this);
     private sealed class Shelf(MediaRouter router) : IMediaShelf
     {
-        public Task<byte[]> KeptAsync(string? key, Func<CancellationToken, Task<byte[]>> fetch, CancellationToken cancellationToken) => router.KeptAsync(key, fetch, cancellationToken);
+        public Task<byte[]> KeptAsync(string key, MessageAttachment attachment, MediaFetch fetch, CancellationToken cancellationToken, MediaKeep keep) =>
+            router.SharedAsync(key, router.LaneOf(attachment), attachment, false, fetch, MediaAsk.Person, cancellationToken, keep);
         public void NoteProviderStill(MessageAttachment video) => router.stills?.NoteProvider(video);
     }
 
@@ -90,13 +110,16 @@ internal sealed class MediaRouter(ConversationOwners owners,
     private string? ClipKey(MessageAttachment attachment) =>
         MessageLink.Presentation.Services.IncomingPhotos.IsClip(attachment) ? owners.MediaOwner(attachment).ClipKey(attachment) : null;
 
-    private Task<byte[]> ReadClipAsync(MessageAttachment attachment, string key, CancellationToken cancellationToken, long limit = long.MaxValue) =>
-        KeptAsync(key, async token =>
-        {
-            using var memory = new CappedStream(limit);
-            await owners.OfMedia(attachment).CopyToAsync(attachment, memory, shelf, token);
-            return memory.ToArray();
-        }, cancellationToken);
+    private Task<byte[]> ReadClipAsync(MessageAttachment attachment, string key, CancellationToken cancellationToken, long? aheadLimit = null) =>
+        owners.MediaOwner(attachment).Lane(attachment) is { } lane
+            ? SharedAsync(key, lane, attachment, false, (into, token) => owners.OfMedia(attachment).CopyToAsync(attachment, into, token),
+                aheadLimit is { } most ? MediaAsk.Ahead(most) : MediaAsk.Person, cancellationToken)
+            : OwnAsync(key, async token =>
+            {
+                using var memory = new CappedStream(aheadLimit ?? long.MaxValue);
+                await owners.OfMedia(attachment).CopyToAsync(attachment, memory, shelf, token);
+                return memory.ToArray();
+            }, cancellationToken);
 
     /// <summary>
     /// A GIF clip's bytes kept on disk ahead of its conversation opening (IncomingPhotos), so it plays at once, before
@@ -118,13 +141,14 @@ internal sealed class MediaRouter(ConversationOwners owners,
     /// A picture already in a conversation, put in the media cache ahead of its opening (RecentPhotos): the smaller
     /// copy a conversation draws, read exactly as drawing it reads it. How many bytes were downloaded; 0 when the cache
     /// already holds it, so nothing was asked; null for a picture not warmed here: Instagram's (every request is the
-    /// user's real account), one sent from this PC, and any whose copy the cache does not keep.
+    /// user's real account), one sent from this PC, and any whose copy the cache does not keep. For a video that has no
+    /// still of its own, its frame is made and kept; null where none can be made.
     /// </summary>
     public async Task<long?> PrepareImageAsync(MessageAttachment picture, CancellationToken cancellationToken = default)
     {
-        // Nor a video that has no still of its own: its frame costs the whole video, which only a tile that is drawing
-        // asks for.
-        if (DraftMediaStore.TryRead(picture.SourceUrl, out _) || ProviderMedia.DerivesVideoStill(picture)) return null;
+        if (DraftMediaStore.TryRead(picture.SourceUrl, out _)) return null;
+        if (ProviderMedia.DerivesVideoStill(picture))
+            return stills is null ? null : await stills.PrepareAsync(picture, VideoOf(picture), cancellationToken);
         // The key each service's read keeps the picture under (WarmKey); none for a service that is not warmed.
         var key = owners.MediaOwner(picture).WarmKey(picture);
         if (string.IsNullOrEmpty(key) ||

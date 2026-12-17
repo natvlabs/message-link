@@ -46,7 +46,7 @@ func TestActivatedDeletedDirectSurvivesRestart(t *testing.T) {
 	a.kept.saveIdentity(context.Background(), a.chats)
 	restartIdentityAdapter(t, a)
 	a.chats.setSecure(true)
-	chat, found := a.chats.directChat(200)
+	chat, found := a.chats.openDirect(200, 0)
 	if !found || chat.ReadOnly || a.chats.threads[200].deleted || a.chats.threads[200].deletedAt != 123 || a.chats.hybrid[200] != 200 {
 		t.Fatalf("restarted direct was not active and writable: %+v", chat)
 	}
@@ -74,7 +74,7 @@ func TestDirectCreationAndExistingLookup(t *testing.T) {
 	s.get(200).deletedAt = 123
 	s.get(200).cannotReply = true
 	key := s.activateDirect(200, 500)
-	chat, found := s.directChat(200)
+	chat, found := s.openDirect(200, 0)
 	if key != 200 || !found || chat.ID != "200" || chat.Title != "Alex" || chat.Group || !chat.Encrypted || chat.ReadOnly || len(chat.Participants) != 2 {
 		t.Fatalf("unexpected direct chat: %+v", chat)
 	}
@@ -110,7 +110,7 @@ func TestLatePairingReplacesDirectStandIn(t *testing.T) {
 			if len(touched.ChatsDeleted) != 1 || touched.ChatsDeleted[0] != strconv.FormatInt(standIn, 10) {
 				t.Fatalf("the app was not told the stand-in is gone: %v", touched.ChatsDeleted)
 			}
-			chat, found := s.directChat(200)
+			chat, found := s.openDirect(200, 0)
 			if !found || chat.ID != "700" || chat.ReadOnly || s.threads[700].lastActivity != 500 {
 				t.Fatalf("the real thread did not take the stand-in's place: %+v", chat)
 			}
@@ -135,7 +135,7 @@ func TestRepeatedPairingRemovesSavedStandIn(t *testing.T) {
 	if _, ok := s.chatByKey(standIn); ok || len(touched.ChatsDeleted) != 1 {
 		t.Fatalf("the saved stand-in was kept: %v", touched.ChatsDeleted)
 	}
-	if chat, found := s.directChat(200); !found || chat.ID != "700" {
+	if chat, found := s.openDirect(200, 0); !found || chat.ID != "700" {
 		t.Fatalf("the real thread was lost: %+v", chat)
 	}
 }
@@ -165,7 +165,7 @@ func TestDirectActivationUsesAuthoritativeHybridThread(t *testing.T) {
 	if key := s.activateDirect(200, 500); key != 700 {
 		t.Fatalf("activated temporary key %d instead of provider thread", key)
 	}
-	chat, found := s.directChat(200)
+	chat, found := s.openDirect(200, 0)
 	if !found || chat.ID != "700" || chat.ReadOnly || s.hybrid[200] != 700 {
 		t.Fatalf("authoritative direct was not writable: %+v", chat)
 	}

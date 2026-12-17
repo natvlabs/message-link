@@ -2,6 +2,9 @@
 // touch the code the helper uses are ahead of the pin. The pin is the go.mod require line: for the copies in third_party it is
 // the version they were copied from (their NATIVE_MESSAGES_PATCH.md), so moving a pin means updating that line too.
 //
+// What the server's image builds from a release archive has no module to compare, so its releases are watched instead
+// (RELEASES): one issue stays open while a newer version than the pinned one exists.
+//
 // Notifications: the issue is assigned to the repository owner, so GitHub notifies them (email, if their settings
 // allow) when it opens, and again on each comment. A comment is made only when new commits touch the code the helper uses or
 // upstream tags a new release; commits elsewhere (the Matrix bridge layer, which the helper does not run) update the body quietly.
@@ -22,6 +25,16 @@ const WATCHED = [
   {
     repo: 'mautrix/gvoice', module: 'go.mau.fi/mautrix-gvoice', name: 'Google Voice',
     goMods: ['helpers/GoogleVoice/helper/go.mod'], paths: ['pkg/libgv'],
+  },
+];
+const RELEASES = [
+  {
+    repo: 'FFmpeg/FFmpeg', name: 'FFmpeg', tags: 'tags/n', tag: /^refs\/tags\/n(\d+(?:\.\d+)+)$/,
+    file: 'docker/messages-server/Dockerfile', pin: /^ARG FFMPEG_VERSION=(\d+(?:\.\d+)+)\r?$/m,
+    use: 'It decodes videos strangers send, for the Linux server\'s video stills, so a release with security fixes is taken promptly: ' +
+      '[security fixes by version](https://ffmpeg.org/security.html).',
+    move: 'change `FFMPEG_VERSION` and `FFMPEG_SHA256` together, after checking the archive\'s signature ' +
+      '([downloads](https://ffmpeg.org/download.html)). The image\'s build attacks the isolation and decodes the samples again.',
   },
 ];
 // The upstream module's own dependency files. A commit that only bumps a library the watched code calls (whatsmeow, req)
@@ -215,14 +228,68 @@ async function check(github, context, core, w, openIssues) {
   }
 }
 
+// By number, part by part: 9.10 is after 9.9, and 9.1.1 after 9.1.
+function compareVersions(a, b) {
+  const [x, y] = [a, b].map(v => v.split('.').map(Number));
+  for (let at = 0; at < Math.max(x.length, y.length); at++) {
+    const difference = (x[at] ?? 0) - (y[at] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+// Every release newer than the pin is named, not only the newest: a fix for the pinned line can come after a newer line began.
+async function checkRelease(github, context, core, w, openIssues) {
+  const [owner, repo] = w.repo.split('/');
+  const pinned = fs.readFileSync(w.file, 'utf8').match(w.pin)?.[1];
+  if (!pinned) throw new Error(`${w.file} names no version of ${w.name}`);
+  const refs = await github.paginate(github.rest.git.listMatchingRefs, { owner, repo, ref: w.tags, per_page: 100 });
+  const versions = refs.map(r => r.ref.match(w.tag)?.[1]).filter(Boolean);
+  // A renamed tag would otherwise read as "nothing newer", for good.
+  if (!versions.includes(pinned)) throw new Error(`${w.repo} has no tag for the pinned ${pinned}`);
+  const newer = versions.filter(v => compareVersions(v, pinned) > 0).sort(compareVersions).reverse();
+  const existing = openIssues.find(i => readMarker(i.body, w.repo));
+  core.info(`${w.repo}: pin ${pinned}, ${newer.length} newer`);
+
+  if (newer.length === 0) {
+    if (!existing) return;
+    await github.rest.issues.createComment({ ...context.repo, issue_number: existing.number, body: `${w.name} ${pinned} is the newest release. Closing.` });
+    await github.rest.issues.update({ ...context.repo, issue_number: existing.number, state: 'closed' });
+    return;
+  }
+
+  const title = `Upstream ${w.repo}: ${newer[0]} is out, the server's image has ${pinned}`;
+  const body = [
+    `- **Pin:** ${w.name} ${pinned} in \`${w.file}\``,
+    `- **Newer:** ${newer.join(', ')}`,
+    '',
+    w.use,
+    '',
+    `To move: ${w.move}`,
+    '',
+    'This issue closes by itself once the pin is the newest release. Updated daily by `.github/workflows/upstream-watch.yml`.',
+    '',
+    marker(w.repo, { head: '', release: newer[0], relevant: newer }),
+  ].join('\n');
+  if (!existing) {
+    const { data: created } = await github.rest.issues.create({ ...context.repo, title, body, labels: [LABEL], assignees: [context.repo.owner] });
+    core.info(`${w.repo}: opened #${created.number}`);
+    return;
+  }
+  const told = readMarker(existing.body, w.repo).relevant;
+  const fresh = newer.filter(v => !told.has(v));
+  await github.rest.issues.update({ ...context.repo, issue_number: existing.number, title, body });
+  if (fresh.length > 0) await github.rest.issues.createComment({ ...context.repo, issue_number: existing.number, body: `${w.name} released ${fresh.join(', ')}.` });
+}
+
 module.exports = async ({ github, context, core }) => {
   await ensureLabel(github, context.repo.owner, context.repo.repo);
   const openIssues = await github.paginate(github.rest.issues.listForRepo,
     { ...context.repo, state: 'open', labels: LABEL, per_page: 100 });
   let failed = 0;
-  for (const w of WATCHED) {
+  for (const [w, look] of [...WATCHED.map(w => [w, check]), ...RELEASES.map(w => [w, checkRelease])]) {
     try {
-      await check(github, context, core, w, openIssues);
+      await look(github, context, core, w, openIssues);
     } catch (e) {
       failed++;
       core.error(`${w.repo}: ${e.message}`);
@@ -232,4 +299,4 @@ module.exports = async ({ github, context, core }) => {
   if (failed > 0) core.setFailed(`${failed} upstream check(s) failed`);
 };
 // For upstream-watch.test.js, which runs them against a stand-in for GitHub.
-Object.assign(module.exports, { WATCHED, check, moduleChanges, watchedPaths, commitLine, readMarker });
+Object.assign(module.exports, { WATCHED, RELEASES, check, checkRelease, moduleChanges, watchedPaths, commitLine, readMarker });

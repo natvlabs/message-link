@@ -1270,6 +1270,8 @@ internal static class ProtocolReadingChecks
             // A video's still is made by the client of a server that decodes no video, from the clip the proxy reads
             // for it (ClientVideoStills).
             typeof(Func<MessageAttachment, Func<CancellationToken, Task<byte[]>>, CancellationToken, Task<byte[]>>),
+            // And the same still made ahead, which the prepare proxy then does not ask that server for.
+            typeof(Func<MessageAttachment, CancellationToken, Task<long?>>),
             // The client's copies of the server's whole history write a line of counts now and then (protocol 24,
             // ThreadCopies).
             typeof(Action<string>) };

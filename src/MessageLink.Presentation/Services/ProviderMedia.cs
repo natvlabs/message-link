@@ -76,5 +76,12 @@ public sealed record ProviderMedia(
     // them from the video. A GIF delivered as a clip loops by itself and has no use for one.
     public static bool DerivesVideoStill(MessageAttachment video) =>
         !video.IsGif && !IsVideoStill(video.SourceUrl) && For(video.Id) is { StillFromVideo: true } &&
-        (video.Type == "video" || video.MimeType?.StartsWith("video/", StringComparison.OrdinalIgnoreCase) == true);
+        BubbleMedia.IsVideo(video);
+
+    // How much preparing this picture ahead would download, where that is known: not the video's size when its provider
+    // sends the still as a file of its own (Google), whose size nobody gives. A provider that names its stills as it names
+    // its media keeps the video's size here, so no more is asked of Messenger and Instagram than before.
+    public static long? AheadSize(MessageAttachment picture) =>
+        BubbleMedia.IsVideo(picture) && For(picture.Id) is { StillPrefix: { } still } provider && still != provider.MediaPrefix && Starts(picture.SourceUrl, still)
+            ? null : picture.Size;
 }

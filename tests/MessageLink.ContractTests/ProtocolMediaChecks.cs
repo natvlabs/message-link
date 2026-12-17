@@ -1169,7 +1169,11 @@ internal static partial class ProtocolMediaChecks
         var sink = new RecordingStream(writes);
         await Within(rig.Proxy.CopyToAsync(AttachmentOf("big"), sink));
         Check(writes.Count == 5 && writes.All(w => w == Chunk), "a copy is written chunk by chunk: " + string.Join(",", writes));
-        Console.WriteLine("PASS A copy is written to the destination one chunk at a time");
+        // And asked to, it says after each how much has come, of how much.
+        var told = new List<CopyProgress>();
+        await Within(((IAttachmentBackend)rig.Proxy).CopyToAsync(AttachmentOf("big"), new RecordingStream([]), new Told(told.Add)));
+        Check(told.SequenceEqual(Enumerable.Range(1, 5).Select(chunk => new CopyProgress(chunk * Chunk, 5 * Chunk))), "progress: " + string.Join(",", told));
+        Console.WriteLine("PASS A copy is written to the destination one chunk at a time, and says how much has come of how much");
 
         // A copy does not need an image, nor an image a copy: the two are asked for under their own port.
         rig.Fake.Images["only-image"] = Bytes(10, 35);
@@ -1178,6 +1182,8 @@ internal static partial class ProtocolMediaChecks
         Check(await Catch(() => rig.Proxy.ReadImageAsync(AttachmentOf("only-file"))) is BackendException { Failure: BackendFailure.Unavailable });
         Console.WriteLine("PASS A read and a copy of the same attachment are different questions to the host");
     }
+
+    private sealed class Told(Action<CopyProgress> told) : IProgress<CopyProgress> { public void Report(CopyProgress value) => told(value); }
 
     private sealed class RecordingStream(List<int> writes) : Stream
     {

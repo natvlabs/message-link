@@ -30,6 +30,10 @@ internal static class ProtocolEventChecks
         await WireRulesAsync();
         await WireResumeAsync();
         await WireSlowConnectionAsync();
+        // Over a real connection only: in this process a write never waits.
+        if (HarnessIsolation.Passes.Tag is not null) await WireEndsMidFrameAsync();
+        // Once, over the connection that has no keep-alive to end it.
+        if (HarnessIsolation.Passes.Tag == "[over a pipe]") await WireClosesMidFrameAsync();
         await ProxyDeliversAsync();
         await ProxyBackpressureAsync();
         await ProxyResumeAsync();
@@ -359,6 +363,7 @@ internal static class ProtocolEventChecks
         private readonly IFrameChannel wire;
         public ProtocolDispatcher Dispatcher { get; }
         public List<string> Log { get; } = [];
+        public Task Serving { get; }
 
         public Peer(EventLog? log, Func<IFrameChannel, IFrameChannel>? wrap = null)
         {
@@ -366,7 +371,7 @@ internal static class ProtocolEventChecks
             var (client, server) = ProtocolRig.CreatePair();
             wire = client;
             Dispatcher = new ProtocolDispatcher(wrap is null ? server : wrap(server), new ProtocolServices(Events: log), "9.9.9", log: line => { lock (Log) Log.Add(line); });
-            _ = Dispatcher.Start();
+            Serving = Dispatcher.Start();
         }
 
         public Task SendAsync(Frame frame) => wire.SendAsync(Frames.Serialize(frame)).AsTask();
@@ -631,6 +636,95 @@ internal static class ProtocolEventChecks
         Check(frames.Skip(lastResync + 1).All(frame => frame.Kind == EventKinds.Realtime && frame.Seq > frames[lastResync].Seq), "an event older than the resync followed it");
         Check(frames.Count <= 8, "the stalled connection's backlog was not bounded: " + frames.Count);
         Console.WriteLine($"PASS A connection that stops reading is handed a resync and the newest events when it resumes, while the host and the other connection never wait ({frames.Count} frames instead of 40)");
+    }
+
+    // The server's end of a connection, counting the writes begun and finished.
+    private sealed class Counted(IFrameChannel inner) : IFrameChannel
+    {
+        private int begun, finished;
+        public ChannelReader<string> Incoming => inner.Incoming;
+        public async ValueTask SendAsync(string frame, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref begun);
+            await inner.SendAsync(frame, cancellationToken);
+            Interlocked.Increment(ref finished);
+        }
+        public void Close() => inner.Close();
+
+        // A write is under way and none has finished for a while: the connection takes no more. Nothing signals that.
+        public async Task StalledAsync()
+        {
+            var last = -1;
+            var still = Stopwatch.StartNew();
+            await Until(() =>
+            {
+                var now = Volatile.Read(ref finished);
+                if (now != last || Volatile.Read(ref begun) == now) { last = now; still.Restart(); }
+                return still.Elapsed > TimeSpan.FromMilliseconds(300);
+            }, "the server being held in a write");
+        }
+    }
+
+    // A connection whose feed is held in the write of an event: far more is sent than a connection nobody reads takes in
+    // (its messages waiting to be read, then the socket's own buffers).
+    private const int HeldEvents = 200;
+    private static async Task<(Peer Peer, Counted Server)> HeldMidFrameAsync(Source source, EventLog log)
+    {
+        Counted? server = null;
+        var peer = new Peer(log, wire => server = new Counted(wire));
+        await peer.HelloAsync();
+        await peer.AskAsync("s1", ProtocolMethods.EventsSubscribe);
+        Check((await peer.NextEventAsync()).Kind == EventKinds.Resync);
+        await Until(() => log.SourceRuns == 1);
+        var large = new string('x', 60_000);
+        await source.Emit(Enumerable.Range(1, HeldEvents).Select(n => Full(n) with { Ids = [large] }));
+        await server!.StalledAsync();
+        return (peer, server);
+    }
+
+    // Half a message may be on the wire, so a feed that ends there finishes it: given up, it would end the connection.
+    private static async Task WireEndsMidFrameAsync()
+    {
+        var source = new Source();
+        using var log = new EventLog(source);
+        var (peer, _) = await HeldMidFrameAsync(source, log);
+        using (peer)
+        {
+            await peer.SendAsync($"{{\"t\":\"req\",\"id\":\"u1\",\"method\":\"{ProtocolMethods.EventsUnsubscribe}\"}}");
+            await Until(() => log.SubscriberCount == 0, "the server taking the unsubscribe");
+            // What was written arrives whole and in order, then the answer, and nothing of the feed after it.
+            var seen = 0L;
+            Frame frame;
+            while ((frame = await peer.NextAsync()) is EventFrame change) Check(change.Seq == ++seen, "an event was lost or repeated");
+            Check(frame is ResponseFrame { Id: "u1", Error: null }, "the unsubscribe was not answered");
+            Check(seen < HeldEvents, "the feed sent everything it held before it ended");
+            // The connection goes on.
+            var again = await peer.AskAsync("s2", ProtocolMethods.EventsSubscribe, $"{{\"since\":{HeldEvents},\"epoch\":\"{log.Epoch}\"}}");
+            Check(again.ResultAs<EventsSubscribed>() is { Resync: false, Head: HeldEvents }, "the connection did not take the next subscription");
+        }
+        Console.WriteLine("PASS A feed that ends while an event is being written finishes that frame, sends no more, answers, and leaves the connection open for the next feed");
+    }
+
+    private static async Task WireClosesMidFrameAsync()
+    {
+        var source = new Source();
+        using var log = new EventLog(source);
+        var (peer, server) = await HeldMidFrameAsync(source, log);
+        var grace = WebSocketFrameChannel.CloseGrace;
+        WebSocketFrameChannel.CloseGrace = TimeSpan.FromMilliseconds(200);
+        try
+        {
+            // As the server ends a device's connection; the client still reads nothing.
+            server.Close();
+            await Within(peer.Serving, "the connection's server ending");
+            Check(log.SubscriberCount == 0, "a closed connection left its feed behind");
+        }
+        finally
+        {
+            WebSocketFrameChannel.CloseGrace = grace;
+            peer.Dispose();
+        }
+        Console.WriteLine("PASS A connection closed while an event is being written to a client that never reads ends its feed and its server");
     }
 
     // ---- The client's feed ----

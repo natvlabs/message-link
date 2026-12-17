@@ -72,6 +72,14 @@ internal static class PhotoOpenChecks
         Check(PhotoOpenTransition.Plan(thumbnail, viewer, 1.25, double.NaN, false) is null);
         Console.WriteLine("PASS Off-window thumbnails retain growth while degenerate placements decline it");
 
+        // A decoded copy gives the window the photo's own shape, so the original that replaces it moves nothing: 840 x 629 is a 4032 x 3024
+        // photo cut to whole pixels, and 3000 x 100 comes down to 840 x 28. A photo reported before its turn, or not at all, goes by its copy.
+        Check(PhotoOpenTransition.ShapeOf(4032, 3024, 840, 629) == (4032u, 3024u) && PhotoOpenTransition.ShapeOf(4032, 3024, 840, 630) == (4032u, 3024u));
+        Check(PhotoOpenTransition.ShapeOf(3000, 100, 840, 28) == (3000u, 100u));
+        Check(PhotoOpenTransition.ShapeOf(4032, 3024, 480, 640) == (480u, 640u) && PhotoOpenTransition.ShapeOf(4032, 3024, 840, 620) == (840u, 620u));
+        Check(PhotoOpenTransition.ShapeOf(null, 3024, 840, 630) == (840u, 630u) && PhotoOpenTransition.ShapeOf(double.NaN, 0, 0, 0) == (1u, 1u));
+        Console.WriteLine("PASS A decoded copy shapes the window as the photo itself will");
+
         // The aspect the window opens at matches the tile's own reservation whenever the provider gave no dimensions,
         // so the thumbnail and the photo agree about their shape.
         Check(Close(PhotoOpenTransition.Aspect(1600, 800), 2));

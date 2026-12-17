@@ -146,6 +146,9 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 		Offset   int    `json:"offset"`
 		Avatar   bool   `json:"avatar"`
 		Prefetch bool   `json:"prefetch"`
+		// Answer media_expired when the address has run out, rather than asking Facebook for a new one: the server asks
+		// again without this when somebody still wants the file.
+		HoldRenewal bool `json:"holdRenewal"`
 	}
 	if json.Unmarshal(r.Params, &p) != nil || p.ID == "" || p.Offset < 0 {
 		return nil, "invalid_input"
@@ -194,7 +197,7 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 	}
 	if held == nil && generatedLinkPreview(p.ID) {
 		// External preview images must never inherit Facebook cookies/headers, including after a failed fetch.
-		body, kind, err := fetchPreviewImage(ctx, source)
+		body, kind, err := previews.Picture(ctx, source)
 		if err != nil {
 			logf("link preview image id=%s fetched=false", tagOf(p.ID))
 			// Only an on-screen read may remove the card and revisit its page.
@@ -211,10 +214,24 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 		if anonymous == nil {
 			anonymous = anonymousMedia
 		}
-		resp, body, unsigned, err := fetchMedia(ctx, a.client.GetHTTP(), anonymous, source)
-		// A saved Facebook address can expire while the message and video still exist. Renew the exact message and
-		// retry this read once, rather than making the person leave the viewer and page back to it again.
-		if resp != nil && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone) && ctx.Err() == nil {
+		var resp *http.Response
+		var body []byte
+		var unsigned bool
+		var err error
+		// The address a held read was just refused is not asked for a second time.
+		expired := !p.HoldRenewal && a.takeExpired(p.ID) == source
+		if !expired {
+			resp, body, unsigned, err = fetchMedia(ctx, a.client.GetHTTP(), anonymous, source)
+			expired = resp != nil && (resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone)
+		}
+		if expired && ctx.Err() == nil {
+			if p.HoldRenewal {
+				a.noteExpired(p.ID, source)
+				logf("media id=%s expired status=%d renewal=held", tagOf(p.ID), resp.StatusCode)
+				return nil, "media_expired"
+			}
+			// A saved Facebook address can expire while the message and video still exist. Renew the exact message and
+			// retry this read once, rather than making the person leave the viewer and page back to it again.
 			if fresh, renewed := a.refreshMediaSource(ctx, p.ID, source); renewed {
 				resp, body, unsigned, err = fetchMedia(ctx, a.client.GetHTTP(), anonymous, fresh)
 			}
@@ -258,6 +275,23 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 	}
 	// A byte slice marshals as base64, matching what the app expects from the other helper.
 	return map[string]any{"total": len(data), "next": end, "mime": held.mime, "data": data[p.Offset:end]}, ""
+}
+
+func (a *adapter) noteExpired(id, source string) {
+	a.mediaMu.Lock()
+	defer a.mediaMu.Unlock()
+	if a.mediaExpired == nil {
+		a.mediaExpired = map[string]string{}
+	}
+	a.mediaExpired[id] = source
+}
+
+func (a *adapter) takeExpired(id string) string {
+	a.mediaMu.Lock()
+	defer a.mediaMu.Unlock()
+	source := a.mediaExpired[id]
+	delete(a.mediaExpired, id)
+	return source
 }
 
 // One read-only anchored request, paced per attachment and serialized with its conversation's history reads.

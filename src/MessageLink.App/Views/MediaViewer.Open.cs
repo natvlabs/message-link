@@ -79,7 +79,7 @@ public sealed partial class MediaViewer
             if (transitionLifetime != operation) return;
             openGrowing = false;
             ReleaseControlsAfterOpen();
-            if (loading is not null && photoDownloading) { Status.Text = "Loading media…"; Status.Visibility = Visibility.Visible; }
+            DrawWords();
         }
         catch (OperationCanceledException) { }
         catch (Exception)
@@ -184,6 +184,7 @@ public sealed partial class MediaViewer
                 if (ReferenceEquals(OpenTransitionPhoto.Source, source)) HideOpenTransition();
             }));
         }
+        DrawWords();
         TransitionHidden?.Invoke(false);
         OpeningEnded?.Invoke();
     }

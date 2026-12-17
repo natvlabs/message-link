@@ -25,7 +25,7 @@ internal sealed class AttachmentPreviews(IMediaReader reader) : IPictureSource<B
         public int Users;
     }
     private static readonly ConditionalWeakTable<IMediaReader, AttachmentPreviews> caches = new();
-    private static readonly SemaphoreSlim reads = new(4);
+    private static readonly PictureReads reads = new(4);
     internal static AttachmentPreviews For(IMediaReader reader) => caches.GetValue(reader, static media => new(media));
     // Decoded pixels kept for tiles to draw again without a read, a decode or a fade. 48 entries and 24 MiB would hold
     // about eleven full-size previews (840 x 640 x 4 bytes each), fewer than the rows a conversation keeps realised
@@ -77,6 +77,9 @@ internal sealed class AttachmentPreviews(IMediaReader reader) : IPictureSource<B
     public bool TryGet(MessageAttachment attachment, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out BitmapImage bitmap) =>
         TryGet(attachment, Full, out bitmap);
     public void Put(MessageAttachment attachment, BitmapImage bitmap) => Put(attachment, Full, bitmap);
+    // The sharpest copy held, whichever tile it was decoded for: each is the whole picture, cropped only as its tile draws it.
+    internal BitmapImage? Sharpest(MessageAttachment attachment) => !Identified(attachment) ? null :
+        images.Where(key => key == Identity(attachment, key.Box)).MaxBy(bitmap => (long)bitmap.DecodePixelWidth * bitmap.DecodePixelHeight);
     public Task<BitmapImage> LoadAsync(MessageAttachment attachment, CancellationToken token) => LoadAsync(attachment, Full, token);
 
     // The pictures drawn in a tile of this size: decoded at twice it, or the full preview when that is no larger.
@@ -154,10 +157,8 @@ internal sealed class AttachmentPreviews(IMediaReader reader) : IPictureSource<B
         try { await flight.Task; } catch { }
         finally { flight.Cancellation.Dispose(); }
     }
-    private async Task<BitmapImage> DecodeAsync(MessageAttachment attachment, Box box, int version, CancellationToken token)
-    {
-        await reads.WaitAsync(token);
-        try
+    private Task<BitmapImage> DecodeAsync(MessageAttachment attachment, Box box, int version, CancellationToken token) =>
+        reads.RunAsync(attachment, async () =>
         {
             var bytes = await reader.ReadImageAsync(attachment, token, inline: true);
             token.ThrowIfCancellationRequested();
@@ -173,7 +174,7 @@ internal sealed class AttachmentPreviews(IMediaReader reader) : IPictureSource<B
             var (width, height) = (decoder.OrientedPixelWidth, decoder.OrientedPixelHeight);
             var scale = PictureSizing.DecodeScale(width, height, box.Width, box.Height, box.Cover, Full.Width, Full.Height);
             BitmapImage? bitmap = null;
-            if (Softens(attachment, decoder))
+            if (PictureSizing.Softens(attachment.Availability, decoder.PixelWidth, decoder.PixelHeight))
             {
                 try { bitmap = await SoftenAsync(attachment, decoder); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { } // Drawn as it came.
@@ -192,17 +193,11 @@ internal sealed class AttachmentPreviews(IMediaReader reader) : IPictureSource<B
             if (version != generation) throw new OperationCanceledException("Media account changed.");
             Put(attachment, box, bitmap);
             return bitmap;
-        }
-        finally { reads.Release(); }
-    }
+        }, token);
 
-    // What Google shows of a photo the phone has not finished fetching is a thumbnail a few dozen pixels across, so
-    // heavily compressed that each 8-pixel block is close to one colour. Stretched over the photo's tile it drew a grid of
-    // hard-edged squares. Softened, it reads as the photo coming into focus, and the full picture
-    // fades in over it. Only while the full size is known to be on its way: a small picture someone sent stays sharp.
+    // A tiny preview (PictureSizing.Softens) is so heavily compressed that each 8-pixel block is close to one colour.
+    // Softened, it reads as the photo coming into focus, and the full picture fades in over it.
     private const int SoftenedSide = 64;
-    private static bool Softens(MessageAttachment attachment, BitmapDecoder decoder) =>
-        attachment.Availability is "preview" or "downloading" && Math.Max(decoder.PixelWidth, decoder.PixelHeight) <= 160;
 
     private static async Task<BitmapImage> SoftenAsync(MessageAttachment attachment, BitmapDecoder decoder)
     {

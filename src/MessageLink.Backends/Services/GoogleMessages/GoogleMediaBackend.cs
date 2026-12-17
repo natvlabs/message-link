@@ -10,13 +10,15 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
     private readonly GoogleMessagesBackend backend;
     private readonly IAccessTokenStore tokens;
     private readonly MessageLink.Storage.MediaDiskCache disk;
+    private readonly MediaDownloads shared;
 
     public GoogleMediaBackend(GoogleMessagesBackend backend, [Microsoft.Extensions.DependencyInjection.FromKeyedServices(BackendServices.ServerTokensKey)] IAccessTokenStore tokens, MessageLink.Storage.MediaDiskCache disk)
     {
         this.backend = backend;
         this.tokens = tokens;
         this.disk = disk;
-        backend.AttachLiveImageWarmer(EnqueueLiveWarm);
+        shared = MediaDownloads.Of(disk);
+        backend.AttachImageWarmer(EnqueueWarm);
     }
     private const int Limit = 50 * 1024 * 1024;
     // What may be received and opened: the largest Google Messages sends, and the helper's own downloadLimit, so a
@@ -27,11 +29,12 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
     // would fail on it from then on, so an empty answer is "not yet" and the next read asks Google again.
     private static readonly HelperMediaRules Rules = new(256 * 1024, DownloadLimit, Limit, EmptyMedia.NotYet, TimeSpan.FromSeconds(135));
     private readonly HelperMediaTransfer transfers = new(Rules);
-    private readonly SemaphoreSlim downloadSlots = new(4);
-    private readonly SemaphoreSlim previewDownloadSlots = new(2);
-    private readonly Dictionary<string, byte[]> images = [];
+    // The photos read most recently, oldest first. It is kept beside the disk cache for previews, which are never on
+    // disk: without it each repaint of one would ask the phone again.
+    private readonly OrderedDictionary<string, byte[]> images = [];
+    private long imageBytes;
     private readonly object imageLock = new();
-    internal (int Count, long Bytes) HeldImages { get { lock (imageLock) return (images.Count, images.Values.Sum(v => (long)v.Length)); } }
+    internal (int Count, long Bytes) HeldImages { get { lock (imageLock) return (images.Count, imageBytes); } }
     private static async Task VerifyAsync(MessageLink.Presentation.Services.ProfileEpoch at, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -57,66 +60,65 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
         if(attachment.SourceUrl?.StartsWith("google-avatar:",StringComparison.Ordinal)==true)
             return await ReadAvatarAsync(backend.Slot.Ids.Native(attachment.SourceUrl)[14..],cancellationToken);
         var at = await MessageLink.Presentation.Services.ProfileEpochs.ReadAsync(tokens, cancellationToken);
-        var profile = at.Profile;
-        if (profile is null || !CanSave(attachment)) throw new BackendException(BackendFailure.Unavailable,$"This attachment isn't available right now.");
-        var id = (attachment.Id ?? "") + (attachment.Type == "video" ? ":thumbnail" : "");
-        var key = profile + "\n" + id;
-        lock (imageLock) if (images.TryGetValue(key, out var hit) && hit.Length > 0) return hit;
-        // Disk hits must not queue behind an unrelated phone download or upload.
-        // Preview-only photos are never served from disk: reaching the helper lets it ask the phone for the full size.
-        var preview = attachment.Availability == "preview";
-        // Read again pushes its thirty days out, so a picture still being looked at is not fetched from the phone
-        // again. An empty copy is a miss: the cache can hold one from a download that answered with nothing.
-        if (!preview && await disk.ReadAsync(profile, id, cancellationToken, renewFor: TimeSpan.FromDays(30)) is { Length: > 0 } saved)
-        { await VerifyAsync(at,cancellationToken); return saved; }
-        var queued = DateTimeOffset.UtcNow;
-        var readSlots = attachment.Id?.StartsWith("google-media:link-preview:", StringComparison.Ordinal) == true ? previewDownloadSlots : downloadSlots;
-        await readSlots.WaitAsync(cancellationToken);
-        try
+        if (at.Profile is null || !CanSave(attachment)) throw new BackendException(BackendFailure.Unavailable,$"This attachment isn't available right now.");
+        var still = attachment.Type == "video";
+        var item = Item(attachment, true, async (into, token) =>
         {
-            lock (imageLock) if(images.TryGetValue(key,out var cached) && cached.Length > 0) return cached;
-            var started = DateTimeOffset.UtcNow;
-            using var data=new MemoryStream();
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
             TimeSpan ready;
-            try { ready = await DownloadAsync(attachment,data,cancellationToken,attachment.Type=="video"); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { RecordDownloadFailure(DateTimeOffset.UtcNow - queued, ex); throw; }
-            RecordDownload(started - queued, ready, DateTimeOffset.UtcNow - started);
-            var bytes=data.ToArray();
-            if (!await at.StillAsync(cancellationToken)) throw new OperationCanceledException();
-            RememberImage(key, bytes);
-            if (!preview) await SaveCacheAsync(profile,id,bytes,TimeSpan.FromDays(30),cancellationToken);
-            return bytes;
+            try { ready = await DownloadAsync(attachment, into, token, still); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { RecordDownloadFailure(into.Queued + System.Diagnostics.Stopwatch.GetElapsedTime(started), ex); throw; }
+            RecordDownload(into.Queued, ready, System.Diagnostics.Stopwatch.GetElapsedTime(started));
+        });
+        var key = at.Profile + "\n" + item.Key;
+        // Someone still holding the preview's message is given the whole photo when it is here.
+        var whole = item.Keep == MediaKeep.Never ? RecallImage(at.Profile + "\n" + attachment.Id) : null;
+        if ((whole ?? RecallImage(key)) is { } hit) { shared.NoteMemory(item, MediaAsk.Person, hit.Length); return hit; }
+        var (bytes, downloaded) = await shared.ReadAsync(at, item, MediaAsk.Person, cancellationToken);
+        if (downloaded) RememberImage(key, bytes);
+        return bytes;
+    }
+    // A photo, a video's still or a whole file as the downloads know it. A preview is another thing from the photo it
+    // stands for: it is never kept on disk nor answered from it, and nobody asking for the photo is given it, so
+    // reaching the helper lets it ask the phone for the full size.
+    private MediaItem Item(MessageAttachment attachment, bool picture, MediaFetch fetch)
+    {
+        var preview = attachment.Availability == "preview";
+        var card = attachment.Id!.StartsWith("google-media:link-preview:", StringComparison.Ordinal);
+        return new(attachment.Id + (picture && attachment.Type == "video" ? ":thumbnail" : "") + (preview ? ":preview" : ""),
+            new(ServiceTags.GoogleMessages, backend.Slot.Key, card ? 2 : 4, card), MediaItem.KindOf(attachment, picture), fetch,
+            preview ? MediaKeep.Never : MediaKeep.Always, backend.MediaLifetime);
+    }
+    private byte[]? RecallImage(string key)
+    {
+        lock (imageLock)
+        {
+            if (!images.Remove(key, out var held)) return null;
+            images.Add(key, held);
+            return held;
         }
-        finally {readSlots.Release();}
     }
     private void RememberImage(string key, byte[] bytes)
     {
         lock (imageLock)
         {
-            while (images.Count > 0 && (images.Count >= 128 || images.Values.Sum(v => (long)v.Length) + bytes.Length > 128L * 1024 * 1024))
-                images.Remove(images.Keys.First());
-            images[key] = bytes;
+            if (images.Remove(key, out var before)) imageBytes -= before.Length;
+            while (images.Count > 0 && (images.Count >= 128 || imageBytes + bytes.Length > 128L * 1024 * 1024))
+            {
+                imageBytes -= images.GetAt(0).Value.Length;
+                images.RemoveAt(0);
+            }
+            images.Add(key, bytes);
+            imageBytes += bytes.Length;
         }
     }
     public async Task CopyToAsync(MessageAttachment attachment,Stream destination,CancellationToken cancellationToken=default)
     {
+        // Refused by the download itself, in its own words.
+        if (!CanSave(attachment)) { await DownloadAsync(attachment, destination, cancellationToken); return; }
         var at = await MessageLink.Presentation.Services.ProfileEpochs.ReadAsync(tokens, cancellationToken);
-        var profile = at.Profile;
-        if (profile is not null && CanSave(attachment) && await disk.ReadAsync(profile, attachment.Id!, cancellationToken, renewFor: TimeSpan.FromDays(30)) is { Length: > 0 } cached)
-        { await VerifyAsync(at,cancellationToken); await destination.WriteAsync(cached,cancellationToken); return; }
-        var readSlots = attachment.Id?.StartsWith("google-media:link-preview:", StringComparison.Ordinal) == true ? previewDownloadSlots : downloadSlots;
-        await readSlots.WaitAsync(cancellationToken);
-        try
-        {
-            using var data = new MemoryStream();
-            await DownloadAsync(attachment,data,cancellationToken);
-            var bytes = data.ToArray();
-            if (profile is not null) await VerifyAsync(at,cancellationToken);
-            await destination.WriteAsync(bytes,cancellationToken);
-            if (profile is not null && await at.StillAsync(cancellationToken))
-                await SaveCacheAsync(profile,attachment.Id!,bytes,TimeSpan.FromDays(30),cancellationToken);
-        }
-        finally {readSlots.Release();}
+        var answer = await shared.ReadAsync(at, Item(attachment, false, (into, token) => DownloadAsync(attachment, into, token)), MediaAsk.Person, cancellationToken);
+        await destination.WriteAsync(answer.Bytes, cancellationToken);
     }
     // Returns how long the helper took to have the file ready (before the first chunk).
     private Task<TimeSpan> DownloadAsync(MessageAttachment attachment,Stream destination,CancellationToken token,bool thumbnail=false)
@@ -129,9 +131,14 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
         // The helper holds an attachment's reference only from handing its message out in this run, so after a
         // restart or its map's clear-out an old photo or video answers media_unavailable (a video sent before the
         // server existed). It is re-learned once from the saved message it came from, then read once more; a second
-        // miss, or one with nothing saved, is the answer.
+        // miss, or one with nothing saved, is the answer. The phone is not asked for one nobody waits for any more.
         return await HelperMediaTransfer.ReadAsync(Rules,(_,parameters,t)=>read(parameters,t),offset=>new {id,offset,thumbnail},destination,token,
-            (failure,t)=>failure is InvalidOperationException { Message: "media_unavailable" } ? relearn(t) : Task.FromResult(false));
+            (failure,t)=>
+            {
+                if (failure is not InvalidOperationException { Message: "media_unavailable" }) return Task.FromResult(false);
+                (destination as MediaSink)?.EndIfLeft();
+                return relearn(t);
+            });
     }
     public async Task<SendReceipt> SendAsync(string chatId,AttachmentFile file,CancellationToken cancellationToken=default,string? caption=null)
     {

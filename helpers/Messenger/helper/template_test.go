@@ -75,7 +75,7 @@ func TestCardTemplatesDrawAndSurviveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	a.kept = kept
 	a.chats.setSelf(1)
 	a.keepMessages(ctx, a.chats.apply(&table.LSTable{
@@ -197,17 +197,19 @@ func TestCardTemplateReachesAppAfterLoginAndNamesThePreview(t *testing.T) {
 
 // Malformed and hostile layouts, each as it would go wrong.
 func TestCardTemplateReviewFindings(t *testing.T) {
-	// A null variable entry panicked inside upstream's decoder; it is no card, not a crash.
 	if _, ok := parseCardTemplate(syntheticTemplate(t, `null}, "data": [null], "x": {`)); ok {
 		t.Fatal("a broken layout must not read as a card")
 	}
-	broken, err := json.Marshal(map[string]any{"content": map[string]any{"custom_template_data": map[string]any{
-		"payload": `{"layout":{"bloks_payload":{"data":[null]}}}`}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := parseCardTemplate(string(broken)); ok {
-		t.Fatal("a layout with a null variable must not read as a card")
+	// A null entry in a list panicked inside upstream's decoder; it is no card, not a crash.
+	for _, list := range []string{"data", "embedded_payloads", "values"} {
+		// Beside a tree that reads as a card on its own.
+		layout := syntheticQuestion + `, "` + list + `": `
+		if _, ok := parseCardTemplate(syntheticTemplate(t, layout+`[]`)); !ok {
+			t.Fatalf("a layout with no %s must read as a card", list)
+		}
+		if _, ok := parseCardTemplate(syntheticTemplate(t, layout+`[null]`)); ok {
+			t.Fatalf("a layout with a null in its %s must not read as a card", list)
+		}
 	}
 	// Words and choices come back exactly, separators and all, and the first build's form still reads.
 	for _, sample := range []struct {
@@ -258,7 +260,7 @@ func TestCardTemplateClearedWordsStayCleared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := newAdapter(&output{})
+	a := newAdapter(silentOutput())
 	a.kept = kept
 	a.chats.setSelf(1)
 	card := func(tree string) *table.LSTable {

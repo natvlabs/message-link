@@ -49,7 +49,7 @@ internal sealed partial class MessengerBackend : IContactBackend, IDirectChatLoo
         if (contact.AccountId != Models.Account) return null;
         // Somebody picked from a conversation carries the "fb:" form; search answers with Facebook's own id.
         var id = MessengerGroupChanges.NativePerson(contact.Id);
-        var found = chats.FirstOrDefault(chat => !chat.Group && !chat.ReadOnly && chat.Participants.Any(person => person.Id == id && !person.Self));
+        var found = id.Length == 0 ? null : chats.FirstOrDefault(chat => chat.DirectWith == id);
         return found is null ? null : Models.Map(found);
     }
 

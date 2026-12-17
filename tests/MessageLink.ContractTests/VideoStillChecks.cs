@@ -27,6 +27,9 @@ internal static class VideoStillChecks
         await SharedAsync();
         await FailuresAsync();
         await LeavingAsync();
+        await PreparedAsync();
+        await TurnsAsync();
+        await PhotoPlacesAsync();
     }
 
     private static void Who()
@@ -109,6 +112,23 @@ internal static class VideoStillChecks
             world.Stills.ReadAsync(other, world.Read([2]), CancellationToken.None));
         Check(world.Reads == 3 && world.Extractions == 3, "each video its own");
         Console.WriteLine("PASS Concurrent requests for one video share a single download and a single extraction");
+        // Decoding costs the server up to half a gigabyte, so however many videos are asked for, one is decoded at a
+        // time.
+        int decoding = 0, most = 0;
+        using var busy = new World
+        {
+            Extracts = _ =>
+            {
+                most = Math.Max(most, Interlocked.Increment(ref decoding));
+                Thread.Sleep(20);
+                Interlocked.Decrement(ref decoding);
+                return Frame;
+            },
+        };
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(at =>
+            busy.Stills.ReadAsync(Google with { Id = "google-media:" + at }, busy.Read([1], () => Task.Delay(10)), CancellationToken.None)));
+        Check(busy.Extractions == 4 && most == 1, "one video is decoded at a time, not " + most);
+        Console.WriteLine("PASS Different videos asked for together are decoded one at a time");
     }
 
     private static async Task FailuresAsync()
@@ -181,7 +201,80 @@ internal static class VideoStillChecks
         Console.WriteLine("PASS The last tile to stop waiting cancels the download, and nothing is logged or made");
     }
 
-    private static async Task ExpectUnavailableAsync(Func<Task<byte[]>> ask)
+    // Made ahead, a still is kept for the tile that draws it: neither is made again, and the bytes it took are said once.
+    private static async Task PreparedAsync()
+    {
+        using var world = new World();
+        Check(await world.Stills.PrepareAsync(Google, world.Read([1, 2, 3]), CancellationToken.None) == 3, "the video's bytes");
+        Check(await world.Stills.PrepareAsync(Google, world.Read([1, 2, 3]), CancellationToken.None) == 0, "already kept");
+        Check((await world.Stills.ReadAsync(Google, world.Read([1, 2, 3]), CancellationToken.None)).SequenceEqual(Frame) && world.Reads == 1 && world.Extractions == 1, "one download, one extraction");
+        // With no profile to keep it under it would only be made again when drawn, so it is not made ahead.
+        var nowhere = new VideoStills(new NoExtractor(), world.Disk, _ => Task.FromResult<string?>(null), world.Log.Add);
+        Check(await nowhere.PrepareAsync(Google, world.Read([1]), CancellationToken.None) is null && world.Reads == 1, "nothing downloaded for a still that can't be kept");
+        // A clip that gives no frame is remembered across launches: not downloaded ahead again, though a tile on screen still may.
+        using (var broken = new World(world.Disk) { Extracts = _ => null })
+        {
+            var clip = Google with { Id = "google-media:NO-FRAME" };
+            await ExpectUnavailableAsync(() => broken.Stills.PrepareAsync(clip, broken.Read([1]), CancellationToken.None));
+            using var relaunched = new World(world.Disk);
+            Check(await relaunched.Stills.PrepareAsync(clip, relaunched.Read([1]), CancellationToken.None) is null && relaunched.Reads == 0, "not downloaded ahead at the next launch");
+            Check((await relaunched.Stills.ReadAsync(clip, relaunched.Read([1]), CancellationToken.None)).SequenceEqual(Frame), "its tile may still make it");
+            Check(await relaunched.Stills.PrepareAsync(clip, relaunched.Read([1]), CancellationToken.None) == 0, "and then it is kept");
+        }
+        Console.WriteLine("PASS A still made ahead is kept and drawn without being made again, and is not made where it can't be kept");
+    }
+
+    // Different videos are made one after another. One already made never waits behind them, and one that is stuck keeps
+    // the next waiting only for its turn's limit.
+    private static async Task TurnsAsync()
+    {
+        using var world = new World();
+        MessageAttachment made = Google with { Id = "google-media:MADE" }, slow = Google with { Id = "google-media:SLOW" }, next = Google with { Id = "google-media:NEXT" };
+        await world.Stills.ReadAsync(made, world.Read([1]), CancellationToken.None);
+        TaskCompletionSource started = new(), release = new();
+        var first = world.Stills.ReadAsync(slow, world.Read([2], async () => { started.TrySetResult(); await release.Task; }), CancellationToken.None);
+        await started.Task;
+        var second = world.Stills.ReadAsync(next, world.Read([3]), CancellationToken.None);
+        Check((await world.Stills.ReadAsync(made, world.Read([1]), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5))).SequenceEqual(Frame), "a still already made");
+        Check(world.Reads == 2 && !second.IsCompleted, "the next video is not downloaded beside the first");
+        release.SetResult();
+        await Task.WhenAll(first, second);
+        Check(world.Reads == 3 && world.Extractions == 3, "each made in its turn");
+
+        using var stuck = new World(turn: TimeSpan.FromMilliseconds(50));
+        using var gone = new CancellationTokenSource();
+        var never = stuck.Stills.ReadAsync(slow, _ => new TaskCompletionSource<byte[]>().Task, gone.Token);
+        Check((await stuck.Stills.ReadAsync(next, stuck.Read([3]), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5))).SequenceEqual(Frame) && !never.IsCompleted, "the next goes on beside a stuck one");
+        gone.Cancel();
+        Console.WriteLine("PASS Stills are made one video at a time; one already made is handed over at once, and a stuck video does not keep the next from being made");
+    }
+
+    // Photos keep all their places while a still is being made, and a still gets on while photos have them all.
+    private static async Task PhotoPlacesAsync()
+    {
+        var photo = new MessageAttachment("photo", "img", "image/jpeg", 10, false, false, false, "google-media:PHOTO");
+        var reads = new PictureReads(2);
+        TaskCompletionSource<int> video = new(), held = new();
+        var still = reads.RunAsync(Google, () => video.Task, CancellationToken.None);
+        var stillToo = reads.RunAsync(Google, () => video.Task, CancellationToken.None);
+        var started = 0;
+        Task<int> Photo(Task<int> read) => reads.RunAsync(photo, () => { started++; return read; }, CancellationToken.None);
+        Check(await Photo(Task.FromResult(1)).WaitAsync(TimeSpan.FromSeconds(5)) == 1 && !still.IsCompleted && !stillToo.IsCompleted, "a photo loads while two stills are being made");
+        var photos = Enumerable.Range(0, 3).Select(_ => Photo(held.Task)).ToArray();
+        Check(started == 3, "the photos' places are still limited");
+        Check(await reads.RunAsync(Google, () => Task.FromResult(2), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)) == 2, "a still waits for no photo");
+        held.SetResult(0); video.SetResult(0);
+        await Task.WhenAll(photos);
+        Check(started == 4, "the last photo took the place given back");
+        Console.WriteLine("PASS Photos load while stills are being made from videos, which take none of the photos' places");
+    }
+
+    private sealed class NoExtractor : IVideoFrameExtractor
+    {
+        public Task<byte[]?> ExtractJpegAsync(byte[] video, string mimeType, int longEdge, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
+    }
+
+    private static async Task ExpectUnavailableAsync(Func<Task> ask)
     {
         try { await ask(); throw new InvalidOperationException("Video still assertion failed: expected no still"); }
         catch (InvalidOperationException ex) when (ex.Message == "media_unavailable") { }
@@ -201,14 +294,14 @@ internal static class VideoStillChecks
         public Func<byte[], byte[]?> Extracts { get; init; } = _ => Frame;
         private readonly bool owns;
 
-        public World(MediaDiskCache? shared = null)
+        public World(MediaDiskCache? shared = null, TimeSpan? turn = null)
         {
             owns = shared is null;
             directory = Path.Combine(Path.GetTempPath(), "MessageLink-video-still-" + Guid.NewGuid().ToString("N"));
             if (owns) Directory.CreateDirectory(directory);
             Disk = shared ?? new MediaDiskCache(Path.Combine(directory, "media.db"), new CopyingProtector(), 8 * 1024 * 1024);
             Profile = MessageLink.Presentation.Services.NotificationIdentity.ProfileAsync(new FakeTokens("synthetic-account")).GetAwaiter().GetResult()!;
-            Stills = new VideoStills(new Extractor(this), Disk, new FakeTokens("synthetic-account"), Log.Add);
+            Stills = new VideoStills(new Extractor(this), Disk, new FakeTokens("synthetic-account"), Log.Add) { TurnLimit = turn ?? TimeSpan.FromSeconds(30) };
         }
 
         public Func<CancellationToken, Task<byte[]>> Read(byte[] video, Func<Task>? wait = null) => async _ =>

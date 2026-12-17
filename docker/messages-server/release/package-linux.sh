@@ -12,7 +12,7 @@
 #     does.
 #
 # The programs are the image's own /app, not a rebuild, so a stable package holds exactly what ran as that nightly: the
-# server published self-contained, mlink, the four helpers, the tailnet door and the licences. The image's install folder
+# server published self-contained, mlink, the four helpers, the tailnet door, the video still program and the licenses. The image's install folder
 # (what install-unraid.sh copies out of a stopped container) is left out. The install files come from a checkout of the
 # image's commit. The archive is laid out as tools/Build-ServerTarball.ps1 lays it out: one top folder, every entry
 # root:root, the programs and scripts 0755 and the rest 0644, one modification time (the commit's), name order, and gzip
@@ -66,8 +66,9 @@ proxmox="$source/docker/messages-server/proxmox/install-proxmox.sh"
 [ -f "$proxmox" ] || fail "the checkout has no docker/messages-server/proxmox/install-proxmox.sh."
 
 # The programs and scripts; nothing else is executable (as in Build-ServerTarball.ps1).
-executable=(messages-server mlink messenger-helper instagram-helper gmessages-helper gvoice-helper messages-tailnet install.sh uninstall.sh update.sh createdump)
-# What every package must hold: install-proxmox.sh requires install.sh, messages-server, messages-tailnet and gmessages-helper.
+executable=(messages-server mlink messenger-helper instagram-helper gmessages-helper gvoice-helper messages-tailnet messages-video-still install.sh uninstall.sh update.sh createdump)
+# What every package must hold: install-proxmox.sh requires install.sh, messages-server, messages-tailnet and gmessages-helper. Not
+# messages-video-still, which images before it don't have and the server runs without.
 required=(messages-server mlink messenger-helper instagram-helper gmessages-helper gvoice-helper messages-tailnet
           install.sh uninstall.sh update.sh messages-server.service messages-server-update.service messages-server-update.timer
           google.conf README.md chrome-policy.json licenses/THIRD_PARTY_NOTICES.md)

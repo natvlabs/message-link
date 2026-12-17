@@ -1,9 +1,12 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using MessageLink.App.Services.Hermes;
 using MessageLink.Core.Services;
+using MessageLink.Protocol;
 using MessageLink.Server.Network;
 
 // Files from Hermes: POST /v1/reports/files puts a file into the token's thread as a report with an attachment, kept
@@ -388,60 +391,99 @@ internal static partial class HermesReportChecks
         door.Host.FilePace = SlowPace;
         var token = await rig.Backend.IssueReportTokenAsync("mltest");
         var other = await rig.Backend.IssueReportTokenAsync("default");
-        using var stop = new CancellationTokenSource();
-        using var slow = door.Pinned();
-        slow.Timeout = Timeout.InfiniteTimeSpan;
-        var trickle = new Trickle(stop.Token);
-        var sending = door.PostAsync(token, trickle, via: slow, path: FilesPath);
-        await Within(trickle.Started.Task);
+        await using var slow = await Trickle.StartAsync(door, token);
         Check((await Other()).Status == HttpStatusCode.ServiceUnavailable, "while it holds the place, another profile's file waits: 503");
         // A megabyte at once would buy 16 s of trickling if the rate were an average since the start.
         await Until(async () => (await Other()).Delivered, "another profile's file taken");
         Check(door.AllLogs().Contains("hermes report outcome=refused reason=too_slow", StringComparison.Ordinal), "the slow upload refused as too slow");
-        // Ended by the server, before the sender gives up: with 400 too_slow, or, as this client still sending sees it
-        // on Windows, the connection closed under it.
-        try
-        {
-            var told = await Within(sending);
-            Check(told.Error(HttpStatusCode.BadRequest, "too_slow"), "the slow upload told why: " + told);
-        }
-        catch (HttpRequestException) { }
-        Check(!stop.IsCancellationRequested);
-        stop.Cancel();
+        // Ended by the server, while the sender is still sending: with 400 too_slow, or the connection closed under it.
+        var told = await Within(slow.Answer);
+        Check(told is null || told.Error(HttpStatusCode.BadRequest, "too_slow"), "the slow upload told why: " + told);
         Check(rig.Backend.Threads.ListFiles().Single().Name == "other.bin", "nothing kept of the slow one");
         Console.WriteLine("PASS Hermes files: an upload that falls below the minimum rate, even after a fast start, is refused 400 too_slow within the grace, and another profile's file is taken");
 
         Task<Answer> Other() => door.PostAsync(other, Upload([5, 6, 7], "other.bin", "application/octet-stream"), path: FilesPath);
     }
 
-    // A file's body that sends a megabyte at once, then a kilobyte every 50 ms until stopped.
-    private sealed class Trickle : HttpContent
+    // An upload that sends a megabyte at once, then a kilobyte every 50 ms until disposed. It is written straight onto
+    // the connection so its answer can be read while it is still sending. HttpClient reads none before its body is
+    // sent, and the server, having answered, may go on reading what a refused sender still sends for 5 s (Kestrel's
+    // drain, when the grace ran out between two reads) before it closes the connection.
+    private sealed class Trickle : IAsyncDisposable
     {
-        private readonly CancellationToken stop;
-        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TcpClient tcp = new();
+        private readonly CancellationTokenSource stop = new();
+        private SslStream connection = null!;
+        private Task sending = Task.CompletedTask;
 
-        public Trickle(CancellationToken stop)
+        /// <summary>What the server said, or null when it closed the connection without an answer arriving.</summary>
+        public Task<Answer?> Answer { get; private set; } = null!;
+
+        /// <summary>Starts the upload, and returns once its first megabyte is sent.</summary>
+        public static async Task<Trickle> StartAsync(Door door, string token)
         {
-            this.stop = stop;
-            Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=slow");
+            var upload = new Trickle();
+            await Within(upload.tcp.ConnectAsync(IPAddress.Loopback, door.Host.Port));
+            upload.connection = new SslStream(upload.tcp.GetStream(), false, (_, certificate, _, _) => certificate is not null && NetworkEndpoint.Fingerprint(certificate) == door.Host.Fingerprint);
+            await Within(upload.connection.AuthenticateAsClientAsync("127.0.0.1"));
+            await Within(upload.SendAsync(Encoding.ASCII.GetBytes($"POST {FilesPath} HTTP/1.1\r\nHost: 127.0.0.1:{door.Host.Port}\r\nAuthorization: Bearer {token}\r\n"
+                + $"Content-Type: multipart/form-data; boundary=slow\r\nContent-Length: {50 << 20}\r\n\r\n"
+                + "--slow\r\nContent-Disposition: form-data; name=\"file\"; filename=\"slow.bin\"\r\n\r\n")));
+            await Within(upload.SendAsync(new byte[1 << 20]));
+            upload.sending = upload.TrickleAsync();
+            upload.Answer = upload.ReadAsync();
+            return upload;
         }
 
-        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        private async Task SendAsync(byte[] bytes)
         {
-            await stream.WriteAsync(Encoding.ASCII.GetBytes("--slow\r\nContent-Disposition: form-data; name=\"file\"; filename=\"slow.bin\"\r\n\r\n"), stop);
-            await stream.WriteAsync(new byte[1 << 20], stop);
-            await stream.FlushAsync(stop);
-            Started.TrySetResult();
+            await connection.WriteAsync(bytes, stop.Token);
+            await connection.FlushAsync(stop.Token);
+        }
+
+        private async Task TrickleAsync()
+        {
             var piece = new byte[1024];
-            while (true)
+            try
             {
-                await Task.Delay(50, stop);
-                await stream.WriteAsync(piece, stop);
-                await stream.FlushAsync(stop);
+                while (true)
+                {
+                    await Task.Delay(50, stop.Token);
+                    await SendAsync(piece);
+                }
             }
+            catch (Exception ended) when (ended is IOException or OperationCanceledException) { }
         }
 
-        protected override bool TryComputeLength(out long length) { length = 50 << 20; return true; }
+        private async Task<Answer?> ReadAsync()
+        {
+            using var reader = new StreamReader(connection, Encoding.ASCII, leaveOpen: true);
+            try
+            {
+                if (await reader.ReadLineAsync(stop.Token) is not { } status) return null;
+                var (length, type) = (0, (string?)null);
+                string? header;
+                while ((header = await reader.ReadLineAsync(stop.Token)) is { Length: > 0 })
+                {
+                    var (name, value) = (header[..header.IndexOf(':')], header[(header.IndexOf(':') + 1)..].Trim());
+                    if (name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) length = int.Parse(value);
+                    if (name.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)) type = value;
+                }
+                if (header is null) return null;
+                var body = new char[length];
+                return await reader.ReadBlockAsync(body, stop.Token) == length ? new((HttpStatusCode)int.Parse(status.Split(' ')[1]), new(body), null, type) : null;
+            }
+            catch (IOException) { return null; }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await stop.CancelAsync();
+            await sending;
+            await connection.DisposeAsync();
+            tcp.Dispose();
+            stop.Dispose();
+        }
     }
 
     private static async Task FileIdempotencyAsync()

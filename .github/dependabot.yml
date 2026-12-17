@@ -32,6 +32,13 @@ updates:
   - package-ecosystem: gomod
     directory: /helpers/GoogleMessages/helper
     schedule: { interval: weekly }
+    # The web page and picture parsers are helpers/webfetch's, so they are indirect here, and Dependabot proposes only
+    # direct modules unless told. webfetch isn't watched itself: raising its minimum alone would stop every helper
+    # that has an older one from building.
+    allow:
+      - dependency-type: direct
+      - dependency-name: golang.org/x/net
+      - dependency-name: golang.org/x/image
   - package-ecosystem: gomod
     directory: /helpers/GoogleVoice/helper
     schedule: { interval: weekly }

@@ -43,6 +43,9 @@ RestartPreventExitStatus=2 3
 MemoryMax=2G
 MemorySwapMax=0
 TasksMax=1024
+# As in the container, a program of the server's that the kernel ends for want of memory (the one that makes video stills
+# goes first) ends alone. systemd would otherwise stop the server with it.
+OOMPolicy=continue
 
 # The container's isolation, as far as a service can have it: no privileges, no capabilities, nothing of the system
 # writable but its own folder. Not MemoryDenyWriteExecute: .NET compiles code at run time.

@@ -17,7 +17,8 @@ measurements, failed approaches, project decisions and open questions. The limit
   read began (`MediaAnswers`). Messenger's answer can also mean an expired address that is being fetched again. Google
   Voice's answer is final.
 - Google Messages carries no link preview, and Messenger's encrypted shares often carry none. Both helpers build preview
-  cards from the linked page, fetched anonymously (`linkpreview_fetch.go` in each helper).
+  cards from the linked page, fetched anonymously (`helpers/webfetch/linkpreview`). A page is read up to its first 1 MiB: a YouTube watch page
+  measured about 1.4 MB, with its picture named near 770 KB.
 
 ## Google Messages
 
@@ -202,6 +203,21 @@ and needs a registered device.
   - On 0.1.534, an encrypted 1:1 chat already deleted on Messenger's website answered each later delete this way. An
     encrypted conversation with no messages here is therefore removed once Messenger accepts the delete, since there is
     nothing to lose (`delete chat= accepted confirmed=false empty=true`).
+- An ordinary 1:1 conversation's number is the other person's id, which is also their address on the encrypted
+  connection. So a deletion row naming that number can mean either of two conversations with one person
+  (`deletionMeansLocked`, shown with invented rows only).
+  - An ordinary conversation held under the number is the one meant, also once it is deleted. The encrypted one paired
+    with the number is meant only when no ordinary one is held.
+  - Nothing is removed when it can't be told: the kind of conversation under the number is unknown, or a pairing has
+    already moved the ordinary one's messages into the encrypted one (`chat deletion ambiguous number= chat= kept`).
+  - Facebook repeats the pairing on every connect, and it joins the ordinary conversation into the encrypted one. Then
+    deleting the encrypted one takes the joined messages too. The two stay apart when the encrypted one was deleted
+    before, or when the batch with the pairing deletes it: the deletion used to erase both histories.
+  - A batch that pairs the ordinary conversation and deletes it keeps its messages in the encrypted one, unless that one
+    was deleted before and the two are apart. It can be Facebook replacing it, and upstream takes it so too
+    (`activeThreads` in `handlemeta.go`). Whether Facebook sends such a batch is unknown here.
+  - A backup taken before the two were joined leaves a deleted ordinary conversation's messages out. One taken after
+    holds them in the encrypted one and puts them back there.
 - Deleting an encrypted 1:1 chat on another device sends no deletion row. Upstream found that it sends a metadata sync
   notice to the account's conversation with itself on the encrypted connection (mautrix/meta#512).
   - On 0.1.534, one application-data message arrived there after such a deletion, and no row did. That it was this notice
@@ -316,6 +332,34 @@ and needs a registered device.
 ### Decisions
 
 - Encrypted conversations turn on automatically once after a new sign-in, and are never retried.
+- Facebook can hold several conversations with one person: an ordinary one, the encrypted one it moved to, and an empty
+  one started beside them. The helper chooses which one New chat opens (`directchat.go`), and the list carries the
+  choice to the server (`directWith`). One that can be written to comes first, then one with history, then the most
+  recently active. Choosing never hides, joins or deletes anything. When the only conversation takes no messages, it is
+  opened to be read and no other is started.
+  - New chat used to ask Facebook for another conversation while the encrypted connection was down, and when a
+    conversation came without participant rows. Between two conversations it took either one. Each case is reproduced
+    only with invented rows.
+  - Two states still ask Facebook although a conversation is held to read: an encrypted one whose address Facebook never
+    named, with nothing else to write in; and a closed one beside an encrypted one deleted here. Only the encrypted
+    create is sent. A successful answer starts the deleted one again. After one attempt that failed or left the address
+    unnamed, the conversation held is opened to be read, and Facebook isn't asked again until the helper restarts or
+    another address arrives. That Facebook answers with the address of a conversation it already has is unverified here.
+  - An older encrypted conversation doesn't count as held when its replacement was deleted or hasn't been described yet,
+    so both creates are sent.
+  - Upstream sends the encrypted create alone to learn a missing address too (`fetchHybridThreadKey`). It takes the
+    address from `thread_fbid` in the follow-up task and asks again after a failure. This helper runs that task but
+    takes an address only from a pairing row.
+  - After the encrypted conversation is deleted, Facebook can still answer with its own copy of the ordinary one. When
+    the deletion here took messages of the ordinary one, which a pairing had joined into it (`cutOrdinary`), that copy
+    counts as having no history. Otherwise it is the history New chat looks for. Deletions from before this was recorded
+    count as having taken none.
+  - New chat itself pairs an address only with the conversation numbered by it, until Facebook names another. Pairing it
+    with one that has its own number would be unsafe: the address is also the number of the ordinary conversation, so a
+    deletion of that one would follow the pairing.
+  - helper.log says what was chosen and from how many: `start direct existing chat= encrypted= standing= history=
+    among= unnamed= asked=`. `start direct unanswered code= held=` says Facebook named nowhere to write. The `start
+    ordinary reply rows` and `start encrypted reply rows` lines appear only when Facebook was asked.
 - Meta AI tagging is not built. Encrypted invocation needs tokens whose origin is unknown, and it isn't worth the
   protocol risk.
 - Only a reconnect from a saved session may claim a database from before account directories existed, so no account
@@ -514,6 +558,11 @@ messagix, which has no Instagram endpoint map.
   budget is left for arrivals.
 - Photos and videos sent together are downloaded only once their conversation is opened. The Windows app prepares a
   photo or a video's thumbnail sent alone as it arrives (`ProviderMedia.MixedWaitsForOpening`).
+- One photo or video download runs beside the helper's other calls, so a send or another conversation does not wait for
+  it. There is never a second one. A download carries the account's cookies and headers, so several at once would change
+  what Instagram sees. Reads of the same file share its download, and nothing is downloaded before it is asked for.
+- The session headers are copied while the read has its turn in the queue and used for every attempt. Upstream replaces
+  the page settings they are built from during a send or a read (`ReloadIndex`), with no lock.
 - Spam and requests are never marked read, so no sender learns they were seen. Requests are not read at all, because
   paging them was most of the first list's cost.
 - Voice recording is not offered. Nothing has been sent that way, there is no approved test target, and unknown

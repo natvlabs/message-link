@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
@@ -33,21 +34,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.natvlabs.messagelink.InboxStore
+import com.natvlabs.messagelink.live.ConversationTargets
 import com.natvlabs.messagelink.ui.common.ChatAvatar
 import com.natvlabs.messagelink.ui.theme.Grid
 
 /**
- * Sharing into Message Link: which conversation it goes to, newest first, with a search; what was shared then waits in that conversation's composer until
+ * Sharing into Message Link: which conversation it goes to (ConversationTargets), with a search; what was shared then waits in that conversation's composer until
  * Send. Nothing is sent from here.
  */
 @Composable
 fun ShareSheet(store: InboxStore, shared: InboxStore.Shared, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     var query by remember { mutableStateOf("") }
     val sheet = MaterialTheme.colorScheme.surfaceContainerLow
-    val words = query.trim()
-    // Never a Hermes thread: nothing shared or forwarded reaches Hermes, so a share never hands what came from elsewhere to an assistant.
-    val chats = store.chats.filter { !it.archived && !it.hermes && it.members.any { member -> member.blocked == null } && (words.isEmpty() || it.title.contains(words, true)) }
-        .sortedByDescending { it.lastActivity ?: java.time.Instant.MAX }
+    val chats = ConversationTargets.toShare(store.chats, query)
+    val list = rememberLazyListState()
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = sheet, sheetState = rememberWholeSheetState()) {
         Text("Send to", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = Grid.margin + 8.dp))
         Text(
@@ -64,7 +64,10 @@ fun ShareSheet(store: InboxStore, shared: InboxStore.Shared, onPick: (String) ->
                 Box(Modifier.weight(1f)) {
                     if (query.isEmpty()) Text("Search conversations", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                     BasicTextField(
-                        value = query, onValueChange = { query = it }, singleLine = true,
+                        value = query, singleLine = true,
+                        // Back to the top: the list would otherwise hold on to the row it was showing, an archived one included, with the active matches
+                        // a shorter name brings back out of sight above it.
+                        onValueChange = { query = it; list.requestScrollToItem(0) },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), modifier = Modifier.fillMaxWidth().testTag("share.search"),
                     )
@@ -72,7 +75,7 @@ fun ShareSheet(store: InboxStore, shared: InboxStore.Shared, onPick: (String) ->
             }
         }
         Spacer(Modifier.height(8.dp))
-        LazyColumn(Modifier.padding(bottom = 16.dp).imePadding()) {
+        LazyColumn(Modifier.padding(bottom = 16.dp).imePadding(), state = list) {
             items(chats, key = { it.id }) { chat ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -82,7 +85,7 @@ fun ShareSheet(store: InboxStore, shared: InboxStore.Shared, onPick: (String) ->
                     Spacer(Modifier.width(Grid.textStart - Grid.margin - Grid.avatar))
                     Column(Modifier.weight(1f)) {
                         Text(chat.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(chat.services.joinToString(" · ") { it.title }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(ConversationTargets.detail(chat), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
