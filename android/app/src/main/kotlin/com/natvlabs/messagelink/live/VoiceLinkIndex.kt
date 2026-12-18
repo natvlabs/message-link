@@ -28,6 +28,19 @@ data class VoiceLinkIndex(
     val unread: List<VoiceReadPoint> = emptyList(),
 ) {
     companion object {
+        private val digests = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
+        private const val HASH_CACHE_LIMIT = 4_096
+        private val phoneHashes = object : LinkedHashMap<String, String>(256, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > HASH_CACHE_LIMIT
+        }
+
+        internal fun callerHash(number: String): String {
+            synchronized(phoneHashes) { phoneHashes[number] }?.let { return it }
+            val hashed = Hex.upper(digests.get()!!.digest(number.toByteArray(Charsets.UTF_8)))
+            synchronized(phoneHashes) { phoneHashes[number] = hashed }
+            return hashed
+        }
+
         fun decode(value: JsonElement): VoiceLinkIndex {
             if (value !is JsonPrimitive) return RowJson.decodeFromJsonElement(serializer(), value)
             val plain = ByteArrayOutputStream()
@@ -44,6 +57,7 @@ data class VoiceLinkIndex(
         }
     }
 
+    internal val enabledSet by lazy { enabled.toHashSet() }
     private val callers by lazy { targets.entries.associate { it.value to it.key } }
     private val byConversation by lazy { unread.groupBy { it.owner } }
     fun points(id: String) = byConversation[id].orEmpty()
@@ -51,27 +65,35 @@ data class VoiceLinkIndex(
 
     fun groups(chats: Map<String, ChatSummary>, manual: List<MergeRow>): List<MergeRow> {
         if (enabled.isEmpty() || targets.isEmpty()) return emptyList()
-        val taken = manual.flatMap { it.members }
-        val held = taken.mapTo(HashSet()) { it.id }
+        val held = HashSet<String>()
+        val takenVoice = HashSet<MergeEdits.VoicePersonKey>()
+        for (merge in manual) {
+            for (member in merge.members) {
+                held += member.id
+                MergeEdits.voicePersonKey(member)?.let { takenVoice += it }
+            }
+        }
         val byOwner = LinkedHashMap<String, MutableList<String>>()
-        val digest = MessageDigest.getInstance("SHA-256")
         for (call in chats.values) {
             if (!call.isCallHistory || call.network != "Google Voice" || call.type != "single" || call.isSpam ||
-                call.memberChatIds.isNotEmpty() || call.preview?.isOutgoing != false ||
-                call.preview.isHidden || call.preview.isDeleted || call.preview.id.isEmpty() ||
-                call.preview.callKind !in listOf("missed", "voicemail") || call.id in held) continue
+                call.memberChatIds.isNotEmpty()) continue
+            val preview = call.preview ?: continue
+            if (preview.isOutgoing || preview.isHidden || preview.isDeleted || preview.id.isEmpty()) continue
+            val kind = preview.callKind
+            if (kind != "missed" && kind != "voicemail") continue
+            if (call.id in held) continue
             val account = call.accountId
-            if (!account.startsWith("gvoice:") || account.removePrefix("gvoice:") !in enabled ||
+            if (!account.startsWith("gvoice:") || account.removePrefix("gvoice:") !in enabledSet ||
                 !call.id.startsWith("$account:") || call.id.startsWith("$account:t.")) continue
             val person = call.participants.singleOrNull { it.isSelf != true } ?: continue
             val number = person.phone ?: continue
             if (!number.startsWith("+") || person.id != "$account:person:$number") continue
-            val owner = targets[Hex.upper(digest.digest(number.toByteArray()))] ?: continue
-            if (owner !in held && taken.none { MergeEdits.sameVoicePerson(it, call) })
+            val owner = targets[callerHash(number)] ?: continue
+            if (owner !in held && (takenVoice.isEmpty() || MergeEdits.VoicePersonKey(account, listOf(person.id)) !in takenVoice))
                 byOwner.getOrPut(owner) { mutableListOf() }.add(call.id)
         }
         for (point in unread) if (point.chat !in chats && point.chat !in held && point.owner !in held &&
-            point.owner in callers && point.chat.split(':').getOrNull(1) in enabled)
+            point.owner in callers && point.chat.split(':').getOrNull(1) in enabledSet)
             if (point.owner !in byOwner) byOwner[point.owner] = mutableListOf()
         return byOwner.mapNotNull { (id, calls) ->
             val text = chats[id]?.takeIf { it.network == "Google Messages" && it.type == "single" && !it.isSpam && !it.isReadOnly } ?: return@mapNotNull null

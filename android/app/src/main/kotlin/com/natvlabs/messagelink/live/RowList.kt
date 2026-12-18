@@ -20,6 +20,12 @@ internal class RowList private constructor(private val rows: LinkedHashMap<Strin
 
     // Counts the row changes made outside the list read, so a page read before a row changed never puts the older row back.
     private var tick = 0L
+    /** Incremented on every row mutation, so callers caching derived views know when any summary changed. */
+    var dataVersion: Long = 0L
+        private set
+    /** Incremented only when rows are added, removed, or change a field that affects merge membership/topology. */
+    var topologyVersion: Long = 0L
+        private set
     private val touched = HashMap<String, Long>()
     /** Conversations whose read failed (a connection that went): read again at the next catch-up, and kept with the list until then. */
     private val owed = LinkedHashSet<String>()
@@ -49,7 +55,14 @@ internal class RowList private constructor(private val rows: LinkedHashMap<Strin
 
     /** [id]'s row changed here (a send, a deletion, an event): [row] as it is now, null for gone, which owes no read. Newer than any page read before it. */
     fun changedHere(id: String, row: ChatSummary?) {
-        if (row == null) { rows.remove(id); owed -= id } else rows[id] = row
+        if (row == null) {
+            if (rows.remove(id) != null) { dataVersion++; topologyVersion++ }
+            owed -= id
+        } else {
+            val previous = rows.put(id, row)
+            dataVersion++
+            if (previous == null || !sameMergeShape(previous, row)) topologyVersion++
+        }
         touched[id] = ++tick
     }
 
@@ -76,7 +89,9 @@ internal class RowList private constructor(private val rows: LinkedHashMap<Strin
         val skipped = ArrayList<String>()
         for (row in answer.rows) {
             if (changedSince(row.id, version)) { skipped += row.id; continue }
-            rows[row.id] = row
+            val previous = rows.put(row.id, row)
+            dataVersion++
+            if (previous == null || !sameMergeShape(previous, row)) topologyVersion++
             owed -= row.id
         }
         for (id in answer.removedRows) if (!changedSince(id, version)) gone(id, left)
@@ -146,11 +161,18 @@ internal class RowList private constructor(private val rows: LinkedHashMap<Strin
      */
     fun recall(kept: Remembered, whole: Boolean): Boolean {
         if (listedOnce) return false
+        var changed = false
         if (whole) {
-            rows.keys.removeAll { it !in touched }
+            if (rows.keys.removeAll { it !in touched }) changed = true
             revision = kept.listRevision
         }
-        kept.chats.forEach { if (it.id !in rows && it.id !in touched) rows[it.id] = it }
+        kept.chats.forEach {
+            if (it.id !in rows && it.id !in touched) {
+                rows[it.id] = it
+                changed = true
+            }
+        }
+        if (changed) { dataVersion++; topologyVersion++ }
         return true
     }
 
@@ -178,5 +200,25 @@ internal class RowList private constructor(private val rows: LinkedHashMap<Strin
     private fun gone(id: String, left: (String) -> Unit) {
         changedHere(id, null)
         left(id)
+    }
+
+    private companion object {
+        // Every field of ChatSummary that MergedConversation / VoiceLinkIndex reads to decide merge membership and topology.
+        fun sameMergeShape(a: ChatSummary, b: ChatSummary): Boolean {
+            if (a === b) return true
+            if (a.id != b.id || a.network != b.network || a.accountId != b.accountId || a.type != b.type ||
+                a.isSpam != b.isSpam || a.isReadOnly != b.isReadOnly || a.isCallHistory != b.isCallHistory ||
+                a.title != b.title || a.memberChatIds != b.memberChatIds || a.participants != b.participants) return false
+            if (a.network == "Google Voice") {
+                val pa = a.preview
+                val pb = b.preview
+                if (pa !== pb) {
+                    if (pa == null || pb == null) return false
+                    if (pa.isOutgoing != pb.isOutgoing || pa.isHidden != pb.isHidden || pa.isDeleted != pb.isDeleted ||
+                        pa.id.isEmpty() != pb.id.isEmpty() || pa.callKind != pb.callKind) return false
+                }
+            }
+            return true
+        }
     }
 }

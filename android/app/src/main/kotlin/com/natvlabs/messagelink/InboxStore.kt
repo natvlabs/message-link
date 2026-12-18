@@ -128,6 +128,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         openAsked = android.os.SystemClock.uptimeMillis()
         openListed = chats.isNotEmpty()
         openVia = via
+        live?.warm(chatId)
     }
 
     /**
@@ -753,6 +754,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         this.saved = com.natvlabs.messagelink.model.SavedList()
         watch(inbox)
         inbox.start()
+        openRequest?.let { inbox.warm(it) }
     }
 
     // What the screens draw, from [inbox] as it changes (the joined server's or the demo's).

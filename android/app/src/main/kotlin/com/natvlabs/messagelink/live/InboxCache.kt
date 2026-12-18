@@ -647,11 +647,14 @@ class InboxCache(context: Context, private val server: SavedServer) : InboxMemor
 
     private fun openText(from: File, part: String): String? = try {
         val bytes = from.readBytes()
-        val cipher = Cipher.getInstance(TRANSFORMATION).apply {
-            init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV_LENGTH))
-            updateAAD(bound(part))
+        val plain = cachedKey.withKey { secret ->
+            val cipher = Cipher.getInstance(TRANSFORMATION).apply {
+                init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, bytes, 0, IV_LENGTH))
+                updateAAD(bound(part))
+            }
+            cipher.doFinal(bytes, IV_LENGTH, bytes.size - IV_LENGTH)
         }
-        GZIPInputStream(cipher.doFinal(bytes, IV_LENGTH, bytes.size - IV_LENGTH).inputStream()).use { it.readBytes() }.decodeToString()
+        GZIPInputStream(plain.inputStream()).use { it.readBytes() }.decodeToString()
     } catch (e: Exception) {
         null
     }
@@ -661,13 +664,15 @@ class InboxCache(context: Context, private val server: SavedServer) : InboxMemor
         fun lap() = (System.nanoTime() - clock) / 1_000_000
         val bytes = from.readBytes()
         val read = lap()
-        val secret = key()
-        val keyed = lap()
-        val cipher = Cipher.getInstance(TRANSFORMATION).apply {
-            init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, bytes, 0, IV_LENGTH))
-            updateAAD(bound(part))
+        var keyed = read
+        val plain = cachedKey.withKey { secret ->
+            keyed = lap()
+            val cipher = Cipher.getInstance(TRANSFORMATION).apply {
+                init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, bytes, 0, IV_LENGTH))
+                updateAAD(bound(part))
+            }
+            cipher.doFinal(bytes, IV_LENGTH, bytes.size - IV_LENGTH)
         }
-        val plain = cipher.doFinal(bytes, IV_LENGTH, bytes.size - IV_LENGTH)
         val opened = lap()
         // The whole copy unzipped as it is decoded: as one text a 15,000-row copy was tens of megabytes on top of the rows it made, and the process ran
         // out of memory reading it (15,000 sample rows held 35 MB less). The head stays one text: it is small, the splash waits on it, and a cold
@@ -692,18 +697,20 @@ class InboxCache(context: Context, private val server: SavedServer) : InboxMemor
         sealPlain(to, part, ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(text.toByteArray()) } }.toByteArray())
 
     private fun sealPlain(to: File, part: String, plain: ByteArray) {
-        val cipher = Cipher.getInstance(TRANSFORMATION).apply {
-            init(Cipher.ENCRYPT_MODE, key())
-            updateAAD(bound(part))
+        val sealed = cachedKey.withKey { secret ->
+            val cipher = Cipher.getInstance(TRANSFORMATION).apply {
+                init(Cipher.ENCRYPT_MODE, secret)
+                updateAAD(bound(part))
+            }
+            cipher.iv + cipher.doFinal(plain)
         }
-        val sealed = cipher.iv + cipher.doFinal(plain)
         replace(to) { it.write(sealed) }
     }
 
     // A stand-in's files, sealed a piece at a time (SealedPieces).
     private fun pieces(part: String) = SealedPieces(
-        sealer = { Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key()) } },
-        opener = { iv -> Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv)) } },
+        sealer = { cachedKey.withKey { secret -> Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, secret) } } },
+        opener = { iv -> cachedKey.withKey { secret -> Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(128, iv)) } } },
         bound = bound(part),
     )
 
@@ -742,20 +749,6 @@ class InboxCache(context: Context, private val server: SavedServer) : InboxMemor
     // Bound to the joined device, and to which of the two it is, so neither can stand in for the other.
     private fun bound(part: String) = "messages-inbox-cache-v1|$part|${server.deviceId}|${hex(server.pin).lowercase()}".toByteArray()
 
-    private fun key(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build(),
-            )
-        }.generateKey()
-    }
-
     private companion object {
         /** One writer at a time across the process: the screens' inbox and a push each have an InboxCache of their own. */
         val LOCK = Any()
@@ -766,6 +759,57 @@ class InboxCache(context: Context, private val server: SavedServer) : InboxMemor
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_LENGTH = 12
         const val STREAM_BUFFER = 64 * 1024
+
+        val cachedKey = KeyHandle(::loadKey)
+
+        private fun loadKey(): SecretKey {
+            val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+            return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+                init(
+                    KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256)
+                        .build(),
+                )
+            }.generateKey()
+        }
+    }
+}
+
+/**
+ * Caches a keystore [SecretKey] handle across repeated reads (a merge's members) to avoid redundant binder round-trips,
+ * reloading once if the handle becomes invalid.
+ */
+internal class KeyHandle(private val load: () -> SecretKey) {
+    @Volatile private var cached: SecretKey? = null
+
+    fun get(): SecretKey = cached ?: synchronized(this) { cached ?: load().also { cached = it } }
+
+    fun clear(expected: SecretKey? = null) {
+        synchronized(this) {
+            if (expected == null || cached === expected) cached = null
+        }
+    }
+
+    fun <T> withKey(use: (SecretKey) -> T): T {
+        val first = get()
+        return try {
+            use(first)
+        } catch (e: Exception) {
+            if (!isKeyFailure(e)) throw e
+            clear(first)
+            use(get())
+        }
+    }
+
+    private companion object {
+        fun isKeyFailure(e: Throwable): Boolean = generateSequence(e) { it.cause }.any {
+            it is java.security.KeyStoreException ||
+                it is java.security.InvalidKeyException ||
+                it is java.security.UnrecoverableKeyException
+        }
     }
 }
 

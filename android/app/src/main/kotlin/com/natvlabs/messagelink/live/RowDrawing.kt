@@ -82,6 +82,76 @@ internal class RowDrawing {
 
     private val steps = Receipts.Steps()
 
+    private class MergeCache(
+        val view: SharedView,
+        val summaries: RowList?,
+        val topologyVersion: Long,
+        var dataVersion: Long,
+        var merges: List<MergedConversation>,
+        val byListId: HashMap<String, MergedConversation>,
+        val listIdByMember: HashMap<String, String>,
+    ) {
+        fun forListId(listId: String, current: Map<String, ChatSummary>, currentDataVersion: Long): MergedConversation? {
+            val cached = byListId[listId] ?: return null
+            if (summaries != null && dataVersion == currentDataVersion) return cached
+            val fresh = cached.refreshed(current)
+            if (fresh !== cached) byListId[listId] = fresh
+            return fresh
+        }
+
+        fun allMerges(current: Map<String, ChatSummary>, currentDataVersion: Long): List<MergedConversation> {
+            if (summaries != null && dataVersion == currentDataVersion) return merges
+            val next = ArrayList<MergedConversation>(merges.size)
+            val seen = HashSet<String>(merges.size * 2)
+            for (group in merges) {
+                val fresh = group.refreshed(current)
+                next.add(fresh)
+                if (seen.add(fresh.id)) byListId[fresh.id] = fresh
+            }
+            merges = next
+            dataVersion = currentDataVersion
+            return next
+        }
+    }
+
+    private var mergeCache: MergeCache? = null
+
+    private fun resolveTopology(view: SharedView, summaries: Map<String, ChatSummary>): MergeCache {
+        val list = summaries as? RowList
+        val cached = mergeCache
+        if (list != null && cached != null && cached.view === view && cached.summaries === list && cached.topologyVersion == list.topologyVersion) {
+            return cached
+        }
+        val merges = MergedConversation.all(view, summaries)
+        val byListId = HashMap<String, MergedConversation>(merges.size * 2)
+        val listIdByMember = HashMap<String, String>(merges.size * 4)
+        for (group in merges) {
+            byListId.putIfAbsent(group.id, group)
+            for (memberId in group.ids) listIdByMember.putIfAbsent(memberId, group.id)
+        }
+        val built = MergeCache(
+            view = view,
+            summaries = list,
+            topologyVersion = list?.topologyVersion ?: 0L,
+            dataVersion = list?.dataVersion ?: 0L,
+            merges = merges,
+            byListId = byListId,
+            listIdByMember = listIdByMember,
+        )
+        if (list != null) mergeCache = built
+        return built
+    }
+
+    /** The merge the list shows as [id], reusing the cached topology when [view] and [summaries] allow. */
+    internal fun merged(id: String, view: SharedView, summaries: Map<String, ChatSummary>): MergedConversation? {
+        val list = summaries as? RowList
+        return resolveTopology(view, summaries).forListId(id, summaries, list?.dataVersion ?: -1L)
+    }
+
+    /** The id the list shows [id] under (its merge's id, or [id] itself), reusing the cached topology. */
+    internal fun listIdOf(id: String, view: SharedView, summaries: Map<String, ChatSummary>): String =
+        resolveTopology(view, summaries).listIdByMember[id] ?: id
+
     /** One publishing's drawing: the shared rows as they are now, and what follows from them for the whole list. */
     fun frame(snapshot: Snapshot, parts: Parts): Frame = Frame(snapshot, parts)
 
@@ -89,20 +159,22 @@ internal class RowDrawing {
         val view = snapshot.view
         private val summaries = snapshot.summaries
         val effects = Effects()
-        val merges = MergedConversation.all(view, summaries)
-        val merged = merges.flatMap { it.ids }.toSet()
-        private val labelsById = view.labels.labels.associateBy { it.id }
-        private val order = view.pinnedOrder
+        private val topology = resolveTopology(view, summaries)
+        private val dataVersion = (summaries as? RowList)?.dataVersion ?: -1L
+        val merges: List<MergedConversation> by lazy { topology.allMerges(summaries, dataVersion) }
+        val merged: Set<String> get() = topology.listIdByMember.keys
+        private val labelsById = view.labelsById
+        private val pinnedRank = view.pinnedRank
 
         /** The id the list shows a provider conversation (or a merge) under. */
-        fun listIdOf(id: String) = if (id in merged) merges.first { id in it.ids }.id else id
+        fun listIdOf(id: String) = topology.listIdByMember[id] ?: id
 
         /** Every row: the merges, then each conversation in no merge. */
         fun all(): List<Chat> = merges.mapNotNull(::merge) + summaries.values.filter { it.id !in merged }.mapNotNull(::chat)
 
         /** The row the list shows as [listId]; null when it shows none. */
         fun row(listId: String): Chat? {
-            merges.firstOrNull { it.id == listId }?.let { return merge(it) }
+            topology.forListId(listId, summaries, dataVersion)?.let { return merge(it) }
             return summaries[listId]?.takeIf { listId !in merged }?.let(::chat)
         }
 
@@ -164,7 +236,7 @@ internal class RowDrawing {
                 draftReply = draft.reply,
                 messages = messages,
                 sendNotes = parts.notes(ids, view),
-                pinRank = order.indexOf(merge.id).takeIf { it >= 0 } ?: Int.MAX_VALUE,
+                pinRank = pinnedRank[merge.id] ?: Int.MAX_VALUE,
                 offers = ConversationActions.offers(merge.id),
                 threadLeavesOut = copy.drawn.leftOut,
                 loaded = copy.drawn.loaded,
@@ -227,7 +299,7 @@ internal class RowDrawing {
                 messages = messages,
                 sendNotes = parts.notes(listOf(chat.id), view),
                 spam = chat.isSpam,
-                pinRank = order.indexOf(chat.id).takeIf { it >= 0 } ?: Int.MAX_VALUE,
+                pinRank = pinnedRank[chat.id] ?: Int.MAX_VALUE,
                 offers = ConversationActions.offers(chat),
                 // Worked out here, once for the whole list (a merge picker asking for each row would be seconds of work).
                 canMerge = MergeEdits.canMerge(chat),
@@ -272,7 +344,8 @@ internal class RowDrawing {
                 // An album's photos each drawn as a tile of one collage; anything asked of a tile (a reaction, a reply) goes to the album's message.
                 albumOf(shaped, one).also { parts -> parts.drop(1).forEach { effects.shownAs[it.id] = message.id } }
             }
-            val waiting = parts.pending().filter { it.chatId in ids }.flatMap { send ->
+            val pending = parts.pending()
+            val waiting = if (pending.isEmpty()) emptyList() else pending.filter { it.chatId in ids }.flatMap { send ->
                 val chat = byId[send.chatId] ?: return@flatMap emptyList()
                 val message = ChatMessage(send.localId, send.chatId, chat.accountId, null, send.at, "", send.text.ifEmpty { null }, "text", isOutgoing = true, replyToId = send.replyTo,
                     transport = chat.expectedTransport,
@@ -303,10 +376,13 @@ internal class RowDrawing {
 
         // The kept messages of the conversations [ids], from the server's rows and the stand-ins still waiting for theirs.
         private fun kept(ids: List<String>, byId: Map<String, ChatSummary>): List<Message> {
-            val rows = view.scheduled.map { it.second }.filter { it.chatId in ids }
+            val allScheduled = view.scheduled
+            val rows = if (allScheduled.isEmpty()) emptyList() else allScheduled.mapNotNull { (_, row) -> row.takeIf { it.chatId in ids } }
+            val standIns = parts.scheduled(ids, rows)
+            if (rows.isEmpty() && standIns.isEmpty()) return emptyList()
             // What is left to go: a message sent part of the way shows only the files and words that did not.
             val drawn = rows.mapNotNull { row -> kept(row.id, row.chatId, row.textLeft, row.due, row.replyToId, row.status, byId[row.chatId], row.filesLeft) }
-            val asked = parts.scheduled(ids, rows).mapNotNull { s -> kept(s.rowId, s.chatId, s.text, s.due, s.replyTo, s.shown, byId[s.chatId], s.drawnFiles) }
+            val asked = standIns.mapNotNull { s -> kept(s.rowId, s.chatId, s.text, s.due, s.replyTo, s.shown, byId[s.chatId], s.drawnFiles) }
             return (drawn + asked).sortedBy { it.scheduledFor }
         }
 

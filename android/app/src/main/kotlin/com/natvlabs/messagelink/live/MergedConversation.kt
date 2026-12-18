@@ -64,21 +64,61 @@ class MergedConversation private constructor(
     /** Each member [toRead] reaches with the message [reader] reads it up to ([upTo]); [copyOf] gives the messages kept of a member, null for none. */
     fun reads(reader: Reader, copyOf: (String) -> List<ChatMessage>?): List<Read> = toRead.map { Read(it, upTo(it, copyOf(it.id), reader)) }
 
+    /**
+     * Same merge topology with each held member's current [ChatSummary] from [chats], returning this instance unchanged when no member object changed.
+     */
+    internal fun refreshed(chats: Map<String, ChatSummary>): MergedConversation {
+        var changed = false
+        val nextMembers = ArrayList<ChatSummary>(members.size)
+        for (member in members) {
+            val fresh = if (member.id in held) chats[member.id] ?: member else member
+            if (fresh !== member) changed = true
+            nextMembers.add(fresh)
+        }
+        if (!changed) return this
+        val nextMerge = if (merge.voiceCalls != null && nextMembers.isNotEmpty() && merge.members.size == 1 && merge.members[0].id == nextMembers[0].id) {
+            merge.copy(title = nextMembers[0].title, members = listOf(nextMembers[0]))
+        } else merge
+        return MergedConversation(nextMerge, nextMembers, held, rows, unlisted)
+    }
+
     companion object {
+        private class IndexedVoice(val order: Int, val chat: ChatSummary)
+
         /** [merge] over [chats], the rows the device holds by id. */
-        fun of(merge: MergeRow, chats: Map<String, ChatSummary>, rows: Rows = Rows.Whole): MergedConversation {
-            val members = displayMembers(merge, chats)
+        fun of(merge: MergeRow, chats: Map<String, ChatSummary>, rows: Rows = Rows.Whole): MergedConversation =
+            of(merge, chats, rows, voiceIndex = null)
+
+        private fun of(
+            merge: MergeRow,
+            chats: Map<String, ChatSummary>,
+            rows: Rows,
+            voiceIndex: Map<MergeEdits.VoicePersonKey, List<IndexedVoice>>?,
+        ): MergedConversation {
+            val members = displayMembers(merge, chats, voiceIndex)
             return MergedConversation(merge, members, members.mapNotNullTo(HashSet()) { member -> member.id.takeIf { it in chats } }, rows)
         }
 
         /** Every merge [view] holds, over [chats]. */
-        fun all(view: SharedView, chats: Map<String, ChatSummary>, rows: Rows = Rows.Whole): List<MergedConversation> =
-            view.merges.map { of(it, chats, rows) } + view.links.groups(chats, view.merges).map { group ->
-                val members = displayMembers(group, chats)
-                val older = view.links.points(group.id).filter { it.chat !in chats &&
-                    it.chat.split(':').getOrNull(1) in view.links.enabled && view.merges.none { m -> m.members.any { c -> c.id == it.chat } } }
+        fun all(view: SharedView, chats: Map<String, ChatSummary>, rows: Rows = Rows.Whole): List<MergedConversation> {
+            val manualMerges = view.merges
+            val voiceIndex = if (manualMerges.any { m -> m.members.any { (chats[it.id] ?: it).network == "Google Voice" } }) {
+                buildVoiceIndex(chats)
+            } else null
+            val manual = manualMerges.map { of(it, chats, rows, voiceIndex) }
+            val links = view.links
+            val autoGroups = links.groups(chats, manualMerges)
+            if (autoGroups.isEmpty()) return manual
+            val manualIds = manualMerges.flatMapTo(HashSet()) { m -> m.members.map { it.id } }
+            val enabled = links.enabledSet
+            val auto = autoGroups.map { group ->
+                val members = displayMembers(group, chats, voiceIndex = null)
+                val older = links.points(group.id).filter { it.chat !in chats &&
+                    it.chat.split(':').getOrNull(1) in enabled && it.chat !in manualIds }
                 MergedConversation(group, members, members.mapTo(HashSet()) { it.id }, rows, older.map { it.row() })
             }
+            return manual + auto
+        }
 
         /** The merge [chatId] names, or the first that shows it among its members; null when it is in none. */
         fun holding(chatId: String, view: SharedView, chats: Map<String, ChatSummary>, rows: Rows = Rows.Whole): MergedConversation? {
@@ -107,12 +147,28 @@ class MergedConversation private constructor(
 
         private const val LOCAL = "local:"
 
+        private fun buildVoiceIndex(chats: Map<String, ChatSummary>): Map<MergeEdits.VoicePersonKey, List<IndexedVoice>> {
+            val index = HashMap<MergeEdits.VoicePersonKey, MutableList<IndexedVoice>>()
+            var order = 0
+            for (candidate in chats.values) {
+                val pos = order++
+                if (candidate.isSpam) continue
+                val key = MergeEdits.voicePersonKey(candidate) ?: continue
+                index.getOrPut(key) { ArrayList() }.add(IndexedVoice(pos, candidate))
+            }
+            return index
+        }
+
         /**
          * A merge's members as the PC's MergedConversations.Members has them: its named members, then every known one-to-one Google Voice conversation
          * of those same people (Voice keeps each call record as a conversation of its own). Only for showing and reading: the merge's row names its
          * members alone, and the folded ones are never written into it.
          */
-        private fun displayMembers(merge: MergeRow, chats: Map<String, ChatSummary>): List<ChatSummary> {
+        private fun displayMembers(
+            merge: MergeRow,
+            chats: Map<String, ChatSummary>,
+            voiceIndex: Map<MergeEdits.VoicePersonKey, List<IndexedVoice>>?,
+        ): List<ChatSummary> {
             val direct = merge.members.map { chats[it.id] ?: it.copy(unreadCount = 0, isMarkedUnread = false) }
             merge.voiceCalls?.let { calls ->
                 return direct + calls.mapNotNull(chats::get).filter {
@@ -124,7 +180,21 @@ class MergedConversation private constructor(
             if (voice.isEmpty()) return direct.distinctBy { it.id }
             val all = LinkedHashMap<String, ChatSummary>()
             direct.forEach { all[it.id] = it }
-            for (candidate in chats.values) if (voice.any { MergeEdits.sameVoicePerson(it, candidate) }) all.putIfAbsent(candidate.id, candidate)
+            if (voiceIndex != null) {
+                val keys = voice.mapNotNullTo(LinkedHashSet()) { MergeEdits.voicePersonKey(it) }
+                when (keys.size) {
+                    0 -> {}
+                    1 -> voiceIndex[keys.first()]?.forEach { all.putIfAbsent(it.chat.id, it.chat) }
+                    else -> {
+                        val matched = ArrayList<IndexedVoice>()
+                        for (key in keys) voiceIndex[key]?.let { matched.addAll(it) }
+                        matched.sortBy { it.order }
+                        for (item in matched) all.putIfAbsent(item.chat.id, item.chat)
+                    }
+                }
+            } else {
+                for (candidate in chats.values) if (voice.any { MergeEdits.sameVoicePerson(it, candidate) }) all.putIfAbsent(candidate.id, candidate)
+            }
             return all.values.toList()
         }
     }

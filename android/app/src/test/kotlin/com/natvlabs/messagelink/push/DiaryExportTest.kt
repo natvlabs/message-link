@@ -1,5 +1,6 @@
 package com.natvlabs.messagelink.push
 
+import com.natvlabs.messagelink.live.ThreadLines
 import com.natvlabs.messagelink.protocol.Opening
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,6 +12,25 @@ class DiaryExportTest {
     private val at = "11-17 07:42:05.318 "
 
     @Test fun theAppsOwnLinesGo() {
+        val threadChange = ThreadLines.line(
+            ThreadLines.Change(
+                rows = "10>14", newest = "stand_in>real", landed = 4, gone = 0,
+                sender = "none>person", side = "in>out", route = "Messenger>GoogleMessages",
+                statusMoved = 1, readersMoved = 0, reactionsChanged = 0, changedOther = 0,
+                lead = "Messenger>GoogleMessages", fresh = "no>yes",
+            ),
+            why = "open_page", service = "merged", sinceOpenMs = 142,
+        )
+        val threadChangeWithKinds = ThreadLines.line(
+            ThreadLines.Change(
+                rows = "10>10", newest = "same", landed = 0, gone = 0,
+                sender = "same", side = "same", route = "same",
+                statusMoved = 0, readersMoved = 0, reactionsChanged = 0, changedOther = 2,
+                lead = "same", fresh = "no>yes", otherKinds = "body:1/time:1",
+            ),
+            why = "open_page", service = "GoogleMessages", sinceOpenMs = 88,
+        )
+        val sourceChange = ThreadLines.sourceLine("open_kept", mapOf("snippet>held" to 3, "summary>held" to 1))
         val lines = listOf(
             "live subscribed resync=false",
             "live event kind=messages.new seq=4182",
@@ -37,8 +57,15 @@ class DiaryExportTest {
             Opening.line("connected", "attempt=2 took_ms=7012 tailnet_ms=812 running_ms=3 find_ms=402 door_ms=1 socket_ms=5310 hello_ms=890"),
             "contacts outcome=failed type=SecurityException via=push",
             "process started",
+            threadChange,
+            threadChangeWithKinds,
+            sourceChange,
         )
         for (line in lines) assertTrue(line, DiaryExport.keeps(at + line))
+        assertEquals(
+            listOf(at + threadChange, at + threadChangeWithKinds, at + sourceChange, "diary export kept=3 dropped=0"),
+            DiaryExport.filter(listOf(at + threadChange, at + threadChangeWithKinds, at + sourceChange)),
+        )
     }
 
     @Test fun anythingElseStays() {
@@ -62,6 +89,8 @@ class DiaryExportTest {
     @Test fun phoneShapedValuesAreBlanked() {
         assertEquals(at + "push number=-", DiaryExport.clean(at + "push number=5555550123"))
         assertEquals(at + "push from=- kind=message", DiaryExport.clean(at + "push from=+15555550123 kind=message"))
+        assertEquals(at + "push from=- kind=message", DiaryExport.clean(at + "push from=none>+15555550123 kind=message"))
+        assertEquals(at + "push from=- kind=message", DiaryExport.clean(at + "push from=none>5555550123 kind=message"))
         assertEquals(at + "catch-up began seq=- waited_ms=812", DiaryExport.clean(at + "catch-up began seq=1794962604523 waited_ms=812"))
         assertEquals(at + "live subscribed resync=false", DiaryExport.clean(at + "live subscribed resync=false"))
     }

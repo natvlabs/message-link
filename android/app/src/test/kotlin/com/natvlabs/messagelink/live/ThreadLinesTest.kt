@@ -92,6 +92,13 @@ class ThreadLinesTest {
         assertEquals(1, resent.changedOther)
         assertEquals("sender:1", resent.otherKinds)
         assertEquals("same", resent.sender)
+        // Multiple changed_other kinds join with "/" so DiaryExport keeps the line.
+        val multi = ThreadLines.compare(words, chat(listOf(older.copy(sender = other), newest.copy(body = Body.Text("Updated")))))!!
+        assertEquals(2, multi.changedOther)
+        assertEquals("body:1/sender:1", multi.otherKinds)
+        val multiLine = ThreadLines.line(multi, "open_page", "GoogleMessages", 50)
+        assertTrue(multiLine, multiLine.endsWith(" changed_kinds=body:1/sender:1"))
+        assertTrue(multiLine, com.natvlabs.messagelink.push.DiaryExport.keeps("11-17 07:42:05.318 " + multiLine))
         // A receipt is counted as one, and as nothing else.
         val sent = m("m3", 6, sender = null, outgoing = true, status = Status.Sent)
         val receipt = ThreadLines.compare(chat(listOf(older, sent)), chat(listOf(older, sent.copy(status = Status.Delivered))))!!

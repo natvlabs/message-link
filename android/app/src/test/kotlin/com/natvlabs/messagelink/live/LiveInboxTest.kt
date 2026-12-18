@@ -2686,4 +2686,162 @@ class LiveInboxTest {
         again.until("its rows, built for it") { list -> again.openRows?.let { it.row === list.single { c -> c.id == "messenger:tommy" } && it.rows.isNotEmpty() } == true }
         again.close()
     }
+
+    /**
+     * Pre-warming from a notification tap resolves a merge member to its merge, recalls its cached copies into memory without marking read,
+     * and leaves nothing for open() to read from disk.
+     */
+    @Test
+    fun warmPreloadsCachedMergeWithoutMarkingRead() = runBlocking {
+        val saved = joined()
+        val memory = Kept()
+        val first = LiveInbox(scope, saved, "0.1-test", memory) {}
+        first.start()
+        val becca = first.until("Becca's merge") { list -> list.any { it.title == "Becca" && it.merged } }.single { it.title == "Becca" }.id
+        first.open(becca)
+        first.until("Becca loaded") { list -> list.single { it.id == becca }.loaded }
+        withTimeout(10_000) { while (memory.conversations["google-direct:becca"]?.revision == null) delay(20) }
+        first.close(becca)
+        first.setForeground(false).join()
+        first.stop()
+        first.close()
+
+        say("google-direct:becca Unread while away")
+        delay(300)
+
+        val logs = Collections.synchronizedList(mutableListOf<String>())
+        val reads = Collections.synchronizedList(mutableListOf<String>())
+        val again = LiveInbox(scope, saved, "0.1-test", memory, logs::add, readOnPhone = { id, _ -> reads += id })
+        again.start()
+        again.until("Becca unread in list") { list -> list.firstOrNull { it.id == becca }?.let { it.unread > 0 && !it.loaded } == true }
+        // Warm by a provider member id: resolves to Becca's merge, loads cached copies, does NOT open or mark read.
+        again.warm("google-direct:becca").join()
+        val warmed = again.until("Becca warmed") { list -> list.single { it.id == becca }.loaded }.single { it.id == becca }
+        assertTrue("warm must not mark read early", warmed.unread > 0)
+        assertTrue("warm must not trigger readOnPhone", reads.isEmpty())
+        assertTrue("warm must not mark read on server", unreadOnServer(saved, "google-direct:becca") > 0)
+        said(logs, "warm logged") { it.startsWith("live conversations warmed ") }
+
+        // Opening now finds members already held in memory and skips disk recall.
+        again.open(becca)
+        withTimeout(10_000) { while (becca !in reads) delay(20) }
+        assertFalse("open should not recall from disk again", logs.toList().any { it.startsWith("live conversations kept ") })
+        again.close()
+    }
+
+    /**
+     * Opening an unread cached conversation coalesces early read into the open_kept publish (never flashing loaded+unread)
+     * and skips open_permissions when send permissions did not change.
+     */
+    @Test
+    fun openingCoalescesEarlyReadAndSkipsUnchangedPermissions() = runBlocking {
+        val saved = joined()
+        val memory = Kept()
+        val first = LiveInbox(scope, saved, "0.1-test", memory) {}
+        first.start()
+        first.until("the inbox") { list -> list.any { it.id == "messenger:tommy" } }
+        first.open("messenger:tommy")
+        first.until("Tommy loaded") { list -> list.single { it.id == "messenger:tommy" }.loaded }
+        withTimeout(10_000) { while (memory.conversations["messenger:tommy"]?.revision == null) delay(20) }
+        first.close("messenger:tommy")
+        first.setForeground(false).join()
+        first.stop()
+        first.close()
+
+        say("messenger:tommy Unread before reopen")
+        delay(300)
+
+        val logs = Collections.synchronizedList(mutableListOf<String>())
+        val again = LiveInbox(scope, saved, "0.1-test", memory, logs::add)
+        again.start()
+        again.until("Tommy unread and not yet loaded") { list ->
+            list.firstOrNull { it.id == "messenger:tommy" }?.let { it.unread > 0 && !it.loaded } == true
+        }
+        val states = Collections.synchronizedList(mutableListOf<Pair<Boolean, Int>>())
+        val collector = launch(Dispatchers.Default) {
+            again.chats.collect { list ->
+                list.firstOrNull { it.id == "messenger:tommy" }?.let { states += (it.loaded to it.unread) }
+            }
+        }
+        try {
+            again.open("messenger:tommy")
+            again.until("Tommy fresh and read") { list -> list.single { it.id == "messenger:tommy" }.let { it.loaded && it.fresh && it.unread == 0 } }
+            // Wait for opening() to finish permissions() too.
+            delay(300)
+        } finally {
+            collector.cancel()
+        }
+        // Once loaded, unread is already 0 (coalesced with open_kept).
+        assertFalse("loaded row flashed unread before open_read_early: $states", states.toList().any { (loaded, unread) -> loaded && unread > 0 })
+        again.keep()
+        delay(200)
+        val perfOne = logs.toList().filter { it.startsWith("perf publish_one ") }.joinToString("\n")
+        assertTrue("open_kept published: $perfOne", perfOne.contains("open_kept:"))
+        assertFalse("open_read_early coalesced into open_kept: $perfOne", perfOne.contains("open_read_early:"))
+        assertFalse("open_permissions skipped when blocked unchanged: $perfOne", perfOne.contains("open_permissions:"))
+        again.close()
+    }
+
+    /** Timer check does nothing when no row has an expired snooze, mute or typing state, and redraws only due rows when one expires. */
+    @Test
+    fun timerCheckSkipsPublishWhenNothingExpiredAndLiftsDueSnooze() = runBlocking {
+        val logs = Collections.synchronizedList(mutableListOf<String>())
+        val inbox = LiveInbox(scope, joined(), "0.1-test", log = logs::add)
+        inbox.start()
+        inbox.until("the inbox") { list -> list.any { it.id == "messenger:tommy" } }
+        inbox.keep()
+        delay(200)
+        val mark = logs.size
+
+        // Nothing snoozed, muted or typing: timer check must not publish at all.
+        inbox.checkTimerExpired().join()
+        inbox.keep()
+        delay(200)
+        val afterIdle = logs.toList().drop(mark)
+        assertFalse("idle timer check published: $afterIdle", afterIdle.any { it.contains("timer:") })
+
+        // Snooze Tommy briefly, then verify timer check lifts it via publish_one (not a full publish).
+        inbox.snooze("messenger:tommy", java.time.Instant.now().plusMillis(300))
+        inbox.until("Tommy snoozed") { list -> list.single { it.id == "messenger:tommy" }.snoozed }
+        inbox.keep()
+        delay(450)
+        val beforeDue = logs.size
+        inbox.checkTimerExpired().join()
+        inbox.until("Tommy unsnoozed by timer") { list -> !list.single { it.id == "messenger:tommy" }.snoozed }
+        inbox.keep()
+        delay(200)
+        val afterDue = logs.toList().drop(beforeDue)
+        assertTrue("due timer check used publish_one: $afterDue", afterDue.any { it.startsWith("perf publish_one ") && it.contains("timer:") })
+        assertFalse("due timer check did not run full publish: $afterDue", afterDue.any { it.startsWith("perf publish ") && it.contains("timer:") })
+        inbox.close()
+    }
+
+    /** Reconnect syncs an open merge across a real disconnect, and skips redundant reconnect syncs for members already synced on the current connection. */
+    @Test
+    fun reconnectSyncsOpenMergeAfterDropAndSkipsWhenAlreadySyncedOnSameConnection() = runBlocking {
+        val saved = joined()
+        val relay = Relay(port)
+        val logs = Collections.synchronizedList(mutableListOf<String>())
+        val inbox = through(relay, saved, log = logs::add)
+        try {
+            inbox.start()
+            val becca = inbox.until("Becca's merge") { list -> list.any { it.title == "Becca" && it.merged } }.single { it.title == "Becca" }.id
+            inbox.open(becca)
+            inbox.until("Becca loaded and fresh") { list -> list.single { it.id == becca }.let { it.loaded && it.fresh } }
+            delay(300)
+            // Already synced on this connection; reconnect sync should not have fired redundantly for Becca.
+            assertFalse("no redundant reconnect sync before drop", logs.toList().any { it.contains("via=reconnect") })
+
+            // Real disconnect + reconnect: syncedThisConnection is cleared so Becca's open merge members sync in parallel.
+            logs.clear()
+            relay.drop()
+            inbox.reconnected()
+            said(logs, "reconnect synced Becca's members") { it.contains("via=reconnect") }
+            inbox.until("Becca fresh after reconnect") { list -> list.single { it.id == becca }.let { it.loaded && it.fresh } }
+        } finally {
+            inbox.close()
+            relay.close()
+        }
+        Unit
+    }
 }

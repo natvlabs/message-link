@@ -2,6 +2,7 @@ package com.natvlabs.messagelink.protocol
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 import java.security.MessageDigest
 
@@ -30,8 +31,12 @@ class SharedKeysTest {
             assertEquals(made(profile, SharedKeys.Draft.category, id), SharedKeys.Draft.keyOf(profile, id))
         }
         assertNotEquals(SharedKeys.Draft.keyOf(profile, "messenger:sam"), SharedKeys.Draft.keyOf(profile + "\nowner:x", "messenger:sam"))
-        // Past what is kept, keys are still right.
-        repeat(3_000) { assertEquals(made("p", SharedKeys.Snooze.category, "chat$it"), SharedKeys.keyOf("p", SharedKeys.Snooze.category, "chat$it")) }
-        assertEquals(made("p", SharedKeys.Snooze.category, "chat1"), SharedKeys.keyOf("p", SharedKeys.Snooze.category, "chat1"))
+        // A large inbox (~5,000 conversations) stays memoized without LRU eviction.
+        val first = SharedKeys.keyOf("p-large", SharedKeys.ChatPreference.category, "chat0")
+        repeat(5_000) { SharedKeys.keyOf("p-large", SharedKeys.ChatPreference.category, "chat$it") }
+        assertSame(first, SharedKeys.keyOf("p-large", SharedKeys.ChatPreference.category, "chat0"))
+        // Past what is kept (> 16,000), keys are still right.
+        repeat(16_100) { SharedKeys.keyOf("p-evict", SharedKeys.Snooze.category, "chat$it") }
+        assertEquals(made("p-evict", SharedKeys.Snooze.category, "chat1"), SharedKeys.keyOf("p-evict", SharedKeys.Snooze.category, "chat1"))
     }
 }
