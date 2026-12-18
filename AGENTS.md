@@ -6,8 +6,8 @@ This optional, gitignored guide takes precedence where it is more specific.
 
 ## Read first
 
-- Check [CONTRIBUTING.md](CONTRIBUTING.md) and search GitHub issues, including those closed as not planned,
-  before proposing work. Report security problems privately through [SECURITY.md](SECURITY.md).
+- Search GitHub issues, including those closed as not planned, before proposing work. Report security problems
+  privately through [SECURITY.md](SECURITY.md).
 - Use the [glossary](docs/GLOSSARY.md). Read the relevant [provider notes](docs/PROVIDERS.md) and
   [research](docs/research/) for your area.
 - Read the relevant guide for [development](docs/development.md), [Android](docs/android.md),
@@ -68,8 +68,8 @@ Target a device in every `adb` command (`adb -s emulator-5554` or `adb -e`).
 
 ## Build and test
 
-Start with the [test policy](docs/testing.md#policy). Some [focused checks](docs/testing.md#--only-runs)
-can build just the contract project and its dependencies, even in a fresh checkout.
+Some [focused checks](docs/testing.md#--only-runs) can build just the contract project and its dependencies,
+even in a fresh checkout.
 
 For a full Windows build, follow the [Windows build](README.md#build) for prerequisites and all five helpers.
 Rebuild each changed helper (Instagram shown below). To stop development copies, use
@@ -81,9 +81,9 @@ powershell -NoProfile -File helpers\Instagram\Build.ps1
 dotnet build MessageLink.slnx -p:Platform=x64
 ```
 
-After a successful build, [require Python](docs/development.md#building-and-checking) for full coverage.
-Use focused checks while working. Follow the [test policy](docs/testing.md#policy) to check the final code
-once locally and report the result in the pull request. Reuse it when the inputs are unchanged.
+Use focused checks while working. Choose the final checks by risk under the [test policy](docs/testing.md#policy)
+and report them in the pull request. A full run needs a successful build and
+[Python](docs/development.md#building-and-checking).
 
 ```powershell
 dotnet run --project tests/MessageLink.ContractTests --no-build                # full, parallel
@@ -109,7 +109,7 @@ and `MESSAGES_*`.
   in the person's terms.
   Use American spelling and "Learn more" links. Omit slogans, reassurance and filler.
   List Google Messages, Messenger, Google Voice, Instagram and Hermes in that order.
-- Update the [F1 guide](src/MessageLink.Presentation/Help/guide.md) for every visible change.
+- Update the [F1 guide](src/MessageLink.Presentation/Help/guide.md) when behavior or instructions change.
   `HelpGuideChecks` checks shortcuts against the guide and terminal commands against `mlink`'s `/help`.
 
 ## Code design
@@ -126,7 +126,7 @@ Prioritize live-account safety, then privacy, then performance and stability, th
 ## Working in this repo
 
 - Keep unrelated changes separate. Fold review fixes into their change before pushing. Each finished change
-  reaches `main` by squash-merging a reviewed pull request. A merge does not authorize a release.
+  reaches `main` by squash-merging its pull request. A merge does not authorize a release.
 - Write a command of at most 72 characters as the subject, naming the user impact where possible.
   After a blank line, explain why and which checks passed in fewer than 1,000 characters. Omit test history
   and internal details. Avoid em and en dashes in commit messages and added Markdown.

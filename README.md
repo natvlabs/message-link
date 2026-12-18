@@ -110,8 +110,7 @@ This public repository starts from a single snapshot of the private development 
 
 Message Link is licensed under the GNU Affero General Public License, version 3 or later ([`LICENSE`](LICENSE)). The
 helpers derive from the AGPL-licensed mautrix bridges; third-party licenses are in
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). [`CONTRIBUTING.md`](CONTRIBUTING.md) covers contributions, and
-[`SECURITY.md`](SECURITY.md) covers security reports.
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). [`CONTRIBUTING.md`](CONTRIBUTING.md) covers contributions.
 
 Message Link is an independent project. It is not affiliated with or endorsed by Google, Meta, Nous Research or any
 other service it connects to; their names and logos belong to their owners ([`TRADEMARKS.md`](TRADEMARKS.md)).
