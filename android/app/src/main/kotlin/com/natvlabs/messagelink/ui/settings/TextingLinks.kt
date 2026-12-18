@@ -39,9 +39,15 @@ internal object TextingLinks {
     }
 
     /** Android's Open with for the learned form, with no number: picking this app there opens nothing (MainActivity.shared). */
-    fun offer(context: Context) {
+    fun offer(context: Context): Boolean {
         val (action, scheme) = learned(context) ?: (Intent.ACTION_SENDTO to "smsto")
-        runCatching { context.startActivity(Intent(action, Uri.parse("$scheme:"))) }
+        return runCatching { context.startActivity(Intent(action, Uri.parse("$scheme:"))) }.isSuccess
+    }
+
+    fun defaults(context: Context, current: String): Boolean {
+        val app = Uri.fromParts("package", current, null)
+        return runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, app)) }
+            .recoverCatching { context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app)) }.isSuccess
     }
 
     /**

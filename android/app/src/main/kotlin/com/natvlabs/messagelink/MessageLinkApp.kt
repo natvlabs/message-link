@@ -235,7 +235,11 @@ fun MessageLinkApp() {
                 asked.edit().putBoolean("notifications-asked", true).apply()
             }
             val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-            LaunchedEffect(store.pushOn) {
+            if (store.mode is Mode.Live) {
+                com.natvlabs.messagelink.ui.settings.TextLinkSetup(store.textLinkSetup, store::finishTextLinkSetup)
+            }
+            LaunchedEffect(store.pushOn, store.textLinkSetup) {
+                if (store.textLinkSetup) return@LaunchedEffect
                 // Below Android 13 there is no permission to ask: notifications are on unless the person turned them off.
                 if (!store.pushOn || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return@LaunchedEffect
                 lifecycle.currentStateFlow.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) }

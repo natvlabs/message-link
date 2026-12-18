@@ -636,7 +636,7 @@ Message Link shows Windows notifications while it's running, including from the 
 
 ### When your server goes quiet {#server-quiet}
 
-On Android, Message Link's notifications come from your Message Link Server. When the phone hears nothing from it for three hours and can't reach it, it shows **Message Link can't reach your server**. Tap it to open each installed service app's own notification settings, and turn them on until the server is back. When the phone can reach the server again, a second notification tells you, and opens the same list so you can turn them off. The same list is in the phone's **Settings → Services' own notifications**; **Server status** there turns the notice off.
+On Android, Message Link's notifications come from your Message Link Server. When the phone hears nothing from it for three hours and can't reach it, it shows **Message Link can't reach your server**. Tap it to open each installed service app's own notification settings, and turn them on until the server is back. When the phone can reach the server again, a second notification tells you, and opens the same list so you can turn them off. On your phone, open **Settings → Other messaging apps** for the same list. Turn off **Server connection alerts** to stop these notices.
 
 ## 14. Privacy {#privacy}
 
@@ -895,6 +895,8 @@ On **Connections**, the server's card shows which network carries the connection
 #### Joining a phone
 
 On your phone, choose **I have a server**, then **Scan your server's code**. On the server's page, choose **Add a device**, then **Phone…**, and scan the code it shows. Check the server the phone names and choose **Join**. Opening a link alone never joins. Scan only a code from your own server's page. The code includes the server's port; if the phone asks for an update, update Message Link and scan a new code.
+
+After you first join, you can open text links from Phone and Contacts in Message Link. If another app opens them, choose **Open settings**, clear its defaults and return. Tap **Choose app**, then **Message Link** and **Always** if offered. This leaves your default SMS app unchanged. You can also choose **Skip** and set this up later under **Settings → Messaging defaults → Open text message links**.
 
 #### The server's page
 
