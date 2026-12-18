@@ -16,6 +16,21 @@ class RouteLooksTest {
 
     private fun RouteLooks.waits(route: MergedRoute?, wholeFrom: Instant? = null, canLook: Boolean = true) = wait("merged:pat", route, wholeFrom, canLook)
 
+    @Test fun aProvisionalRangeHoldsAnInferredRouteButKeepsAChoiceOrPinFallback() {
+        val looks = RouteLooks()
+        fun waiting(route: MergedRoute) = looks.wait("merged:pat", route, minute(1), canLook = true, provisional = true)
+        assertEquals(RouteWait.Looking, waiting(answered))
+        assertNull(waiting(answered.copy(waitingPin = "google:pat")))
+        assertNull(waiting(guess.copy(waitingPin = "messenger:pat")))
+        assertNull(waiting(answered.copy(basis = MergedRouteBasis.Chosen)))
+        assertNull(waiting(answered.copy(basis = MergedRouteBasis.Pinned)))
+        looks.ended("merged:pat", looks.began("merged:pat"), RouteLooks.Outcome.Unsettled)
+        assertEquals(RouteWait.Unchecked, waiting(answered))
+        assertNull(looks.waits(answered, minute(1)))
+        looks.ended("merged:pat", looks.began("merged:pat"), RouteLooks.Outcome.Settled)
+        assertEquals(RouteWait.Unchecked, waiting(answered))
+    }
+
     @Test fun aGuessWaitsUntilTheVisitsLookBackEnds() {
         val looks = RouteLooks()
         assertEquals("opened, nothing looked yet: waiting from the first frame", RouteWait.Looking, looks.waits(guess))

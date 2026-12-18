@@ -934,48 +934,14 @@ class LiveInbox(
         remember()
     }
 
-    /**
-     * The list's newest [ThreadCopy.KEEP_AHEAD] conversations kept on the phone before they are opened, so any of them opens drawn whole at once rather than
-     * with its newest line alone until the connection and its page come. After a list read in front (CatchUp runs one at a time), those with no copy here
-     * are read one at a time, newest first, from what the server already holds (history.sync held only, protocol 34): the server reads no service for any
-     * of them, so it is never asked of a server below 34. Never Instagram's (its reads are budgeted), nor a call record's, whose preview is its whole history.
-     */
+    // Keep the walk on the connection whose protocol we checked. An ordinary read can retry on a different server version.
     private suspend fun keepAhead() {
         if (!foreground) return
-        val version = (session.status.value as? Link.Connected)?.version ?: return
-        if (version < com.natvlabs.messagelink.protocol.HELD_SYNC) return
-        val wanted = summaries.values.asSequence()
-            .filter { chat -> serviceOf(chat.id).let { it != null && !it.readsBudgeted } && !MergeEdits.isCall(chat) }
-            .sortedByDescending { it.lastActivity ?: Instant.EPOCH }
-            .take(ThreadCopy.KEEP_AHEAD).map { it.id }.toList()
-        val missing = threadCopy.notKept(wanted)
-        val recent = wanted.filter(LinkPictures::supports).take(LinkPictures.CHATS)
-        // Start as soon as the newest copies are available, without waiting for all 200 conversations.
-        val lastRecent = missing.indexOfLast { it in recent }
-        if (lastRecent < 0) prepareRecentLinks(recent)
-        if (missing.isEmpty()) return
-        val clock = System.nanoTime()
-        var kept = 0
-        var refused = 0
-        for ((index, id) in missing.withIndex()) {
-            if (!foreground || !connected) break
-            val result = try {
-                session.read(Methods.HistorySync, paramsOf(HistorySyncParams(id, null, heldOnly = true)), HistorySyncResult.serializer())
-            } catch (e: ServerRefused) {
-                // Not held by the server yet: kept when it is, or opened.
-                refused++; null
-            } catch (e: java.io.IOException) {
-                break
-            } catch (e: kotlinx.serialization.SerializationException) {
-                refused++; null
-            }
-            if (result != null && threadCopy.readAhead(id, null, result)) kept++
-            if (index == lastRecent) prepareRecentLinks(recent)
-            if (result == null) continue
-            // One at a time, so the screens' own reads never wait behind a run of these.
-            delay(KEEP_AHEAD_PACE_MS)
-        }
-        log("live kept ahead wanted=${wanted.size} missing=${missing.size} kept=$kept refused=$refused ms=${(System.nanoTime() - clock) / 1_000_000}")
+        val on = session.openNow() ?: return
+        KeepAhead.run(on.version, KeepAhead.wanted(published.value, summaries), threadCopy, { request ->
+            session.askOnce(on, Methods.HistorySync, paramsOf(request)) { foreground }
+                ?.let { WireJson.decodeFromJsonElement(HistorySyncResult.serializer(), it) }
+        }, ::prepareRecentLinks, log)
     }
 
     private var preparingLinks: Job? = null
@@ -1110,7 +1076,7 @@ class LiveInbox(
     // The conversation on screen is synced now (in parallel across its members), skipping members already being read by an opening or already
     // synced on this connection; the others held wait until they are next opened, rather than one after another at every connection (the PC's
     // MarkAllNeedRead). Only what changed while the connection was away is read. A member on screen not held yet (its page never came: opened
-    // while the server was away) is read now too, as its thread draws nothing until it is (ThreadCopy.draw).
+    // while the server was away) is read now too, even if the merge could already draw its recent messages.
     private suspend fun readOpenConversations() {
         val open = visible
         val looking = open?.let { membersOf(it) }?.toSet().orEmpty()
@@ -1362,7 +1328,7 @@ class LiveInbox(
         val members = membersOf(id)
         val foldedCalls = if (isMerge(id) || members.size > 1) members.filter { callPreview(it) != null }.toSet() else emptySet()
         foldedCalls.forEach { threadCopy.forget(it) }
-        threadCopy.visit(members)
+        threadCopy.visit(members.filterNot { it in foldedCalls })
         trimHeld()
         // The members read below, marked before a copy kept on the phone is drawn.
         val reading = threadCopy.toRead(members, foldedCalls)
@@ -1373,7 +1339,6 @@ class LiveInbox(
         val kept = if (notHeld.isEmpty()) null else threadCopy.recallKept(notHeld)
         if (kept != null) {
             if (kept.isNotEmpty()) log("live conversations kept count=${kept.size} unrevised=${kept.count { it.revision == null }}")
-            // Its thread draws nothing until the sync comes (ThreadCopy.draw).
             if (kept.size < notHeld.size) log("live conversations not kept count=${notHeld.size - kept.size}")
         }
         // Read on this phone the moment it is opened, rather than bold for the seconds the connection and page take. Only here: the service is
@@ -1392,7 +1357,11 @@ class LiveInbox(
             // What is held is asked only for what changed since its revision, and one not held for its newest. Nothing is guessed: the copy is whole from
             // its newest down to its oldest once the answer is in.
             // What the thread shows while its page is on the way, for the diary: 1 in a long conversation is the newest message alone.
-            val drew = published.value.firstOrNull { it.id == id }?.let { row -> ThreadCopy.thread(row).messages.count { it.scheduledFor == null } } ?: 0
+            val row = published.value.firstOrNull { it.id == id }
+            val drew = row?.let { ThreadCopy.thread(it).messages.count { message -> message.scheduledFor == null } } ?: 0
+            if (row?.merged == true && unheld(id).isNotEmpty()) {
+                log("live merge cache display=${if (row.loaded) "partial" else "waiting"} drew=$drew")
+            }
             val synced = try { readPages(loads) } finally { threadCopy.endReading(reading) }
             for ((member, result) in synced) took(member, result)
             opened.page = if (synced.none { it.second != null }) ThreadCopy.PAGE_FAILED else ThreadCopy.PAGE_CAME
@@ -1437,6 +1406,8 @@ class LiveInbox(
     // their previews.
     private fun unheld(id: String) = membersOf(id).filter { !threadCopy.holds(it) && !((isMerge(id) || id != it) && callPreview(it) != null) }
 
+    private fun missingPages(id: String) = isMerge(id) && unheld(id).isNotEmpty()
+
     fun close(id: String) = scope.launch {
         if (gate.close(id)) lookingChanged()
         routeLooks.left(id)
@@ -1477,7 +1448,7 @@ class LiveInbox(
             read = { member, oldest ->
                 session.read(Methods.HistoryOlder, paramsOf(HistoryOlderParams(member, oldest.timestamp, oldest.sortKey, oldest.id)), HistoryOlderResult.serializer())
             },
-            drew = { publish(listOf(id), "older") }, onlyIf = onlyIf)
+            drew = { publish(listOf(id), "older") }, onlyIf = { onlyIf() && !missingPages(id) })
     }
 
     // At a new subscription: the conversation on screen whose older page failed is read again, once for this connection.
@@ -2194,6 +2165,7 @@ class LiveInbox(
 
     /** What a message offers (ConversationActions.messageOffers): reply, and which reactions can be added or taken away. Null when it cannot be asked now. */
     suspend fun actionOptions(id: String, messageId: String): MessageActionOptions? = withContext(confined) {
+        if (missingPages(id)) return@withContext null
         val real = realOf(messageId)
         val chatId = membersOf(id).firstOrNull { member -> heldMessages(member).any { it.id == real } } ?: return@withContext null
         actions.messageOffers(chatId, real)
@@ -2207,6 +2179,7 @@ class LiveInbox(
      * tap) takes it away or does nothing: a second tap on a row still showing, answered with options read after the first removal went, would add it back.
      */
     fun react(id: String, messageId: String, emoji: String, removeOnly: Boolean = false) = scope.launch {
+        if (missingPages(id)) return@launch
         val real = realOf(messageId)
         val chatId = membersOf(id).firstOrNull { member -> heldMessages(member).any { it.id == real } } ?: return@launch
         val options = actions.reactionOffers(chatId, real) ?: return@launch
@@ -2599,15 +2572,15 @@ class LiveInbox(
 
     // What the rows are drawn from beside the snapshot: the modules that hold the thread copies, the sends, the drafts, typing and reads.
     private val rowParts = object : RowDrawing.Parts {
-        override fun copy(chats: List<ChatSummary>, merge: Boolean): RowDrawing.Copy {
+        override fun copy(chats: List<ChatSummary>, merge: MergedConversation?): RowDrawing.Copy {
             val drawn = threadCopy.draw(chats, merge, connected, ::callPreview)
             return RowDrawing.Copy(drawn, lifecycle.take(drawn.messages, aliases, MATCH_WINDOW))
         }
         override fun pending() = pending
         override fun dressed(message: ChatMessage) = pixels.dressed(message)
         override fun route(merge: MergeRow, routes: List<ChatSummary>) = routeOf(merge, routes)
-        override fun routeWait(mergeId: String, route: MergedRoute?, members: List<String>) = routeLooks.wait(mergeId, route,
-            threadCopy.readBackTo(members, { callPreview(it) != null }, { summaries[it]?.preview }), canLook = reachable)
+        override fun routeWait(mergeId: String, route: MergedRoute?, members: List<String>, provisional: Boolean) = routeLooks.wait(mergeId, route,
+            threadCopy.readBackTo(members, { callPreview(it) != null }, { summaries[it]?.preview }), canLook = reachable, provisional = provisional)
         override fun draft(id: String, view: SharedView, members: List<String>) = drafts.shown(id, view, members)
         override fun typers(chats: List<ChatSummary>, now: Instant) = typingNotes.shown(chats, now)
         override fun shown(chat: ChatSummary, view: SharedView) = reads.shown(chat, view)
@@ -2983,8 +2956,6 @@ class LiveInbox(
         const val UNCONFIRMED_AFTER_MS = 120_000L
         /** How many copies held are compared with the server's at most ([compareCopies]); CatchUp says how often. */
         const val CHECK_COPIES = 64
-        /** The pause between the list's conversations read ahead of opening ([keepAhead]). */
-        const val KEEP_AHEAD_PACE_MS = 150L
         const val NOT_READY = "Message Link is still reading your server. Try again in a moment."
         const val CANNOT_MERGE = "These conversations can't be merged."
         const val COULD_NOT_DELETE = "Couldn't delete this message. Try again when Message Link Server is connected."

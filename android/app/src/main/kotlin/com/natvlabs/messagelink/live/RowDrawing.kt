@@ -36,14 +36,14 @@ internal class RowDrawing {
          * The messages of [chats] as their thread copies draw them (ThreadCopy.draw), with the copies of sends on their way taken in (Sends.take).
          * Taking them in is the sends' own business: a send whose copy has come is let go there.
          */
-        fun copy(chats: List<ChatSummary>, merge: Boolean): Copy
+        fun copy(chats: List<ChatSummary>, merge: MergedConversation?): Copy
         /** The sends still on their way, as they stand once [copy] took their copies in. */
         fun pending(): List<PendingSend>
         /** A message as its picture is drawn here (OwnPixels.dressed). */
         fun dressed(message: ChatMessage): ChatMessage
         /** Where merge [merge] sends through, of [routes] (MergedRoute.of), and how long its picker waits on looking further back (RouteLooks). */
         fun route(merge: MergeRow, routes: List<ChatSummary>): MergedRoute?
-        fun routeWait(mergeId: String, route: MergedRoute?, members: List<String>): com.natvlabs.messagelink.model.RouteWait?
+        fun routeWait(mergeId: String, route: MergedRoute?, members: List<String>, provisional: Boolean): com.natvlabs.messagelink.model.RouteWait?
         fun draft(id: String, view: SharedView, members: List<String>): ShownDraft
         fun typers(chats: List<ChatSummary>, now: Instant): List<Typing.Typer>
         /** [chat]'s unread as the list shows it, with this phone's reads not yet told (ReadState). */
@@ -189,7 +189,7 @@ internal class RowDrawing {
             val merge = merged.merge
             val members = merged.members.map { NameRows.named(it, view) }
             val ids = members.map { it.id }
-            val copy = parts.copy(members, merge = true)
+            val copy = parts.copy(members, merged)
             val messages = messages(ids, members, copy)
             if (messages.isEmpty()) return null
             // Call records and read-only conversations are never a route; with nothing else, the members are listed and none takes a message.
@@ -245,7 +245,7 @@ internal class RowDrawing {
                 olderAvailable = copy.drawn.olderAvailable,
                 pinnedRoute = merge.pinnedRoute?.chatId,
                 route = route,
-                routeWait = parts.routeWait(merge.id, route, ids),
+                routeWait = parts.routeWait(merge.id, route, ids, copy.drawn.provisional),
                 pinnedAt = merge.pinnedRoute?.pinnedAt,
                 sourceChatIds = if (merge.voiceCalls != null) merged.toRead.map { it.id } else ids,
                 searchNames = members.flatMap { listOf(it.title) + MergeSuggestions.others(it).flatMap { p -> listOfNotNull(p.displayName, p.username) } }.distinct(),
@@ -260,7 +260,7 @@ internal class RowDrawing {
             // Named on any device (NameRows): the title, and the people's names above what they write.
             val chat = NameRows.named(source, view)
             val member = memberFor(chat) ?: return null
-            val copy = parts.copy(listOf(chat), merge = false)
+            val copy = parts.copy(listOf(chat), merge = null)
             val messages = messages(listOf(chat.id), listOf(chat), copy)
             // A Hermes profile's thread is listed before anything is said in it: it is where the person starts.
             if (messages.isEmpty() && chat.id !in snapshot.started && !isHermes(chat.id)) return null

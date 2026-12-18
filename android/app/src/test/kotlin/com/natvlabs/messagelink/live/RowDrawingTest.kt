@@ -31,13 +31,13 @@ class RowDrawingTest {
 
     // Every other module's part: each conversation's thread is its [copies] (else its preview), nothing pending, nothing drafted or typed.
     private class Parts(val copies: Map<String, List<ChatMessage>> = emptyMap(), val pending: List<PendingSend> = emptyList()) : RowDrawing.Parts {
-        override fun copy(chats: List<ChatSummary>, merge: Boolean) = RowDrawing.Copy(
+        override fun copy(chats: List<ChatSummary>, merge: MergedConversation?) = RowDrawing.Copy(
             ThreadCopy.Drawn(chats.flatMap { copies[it.id] ?: listOfNotNull(it.preview) }, emptySet(), loaded = true, fresh = true, olderAvailable = false),
             OutboxMatches(emptyList(), emptyMap(), emptySet()))
         override fun pending() = pending
         override fun dressed(message: ChatMessage) = message
         override fun route(merge: MergeRow, routes: List<ChatSummary>): MergedRoute? = null
-        override fun routeWait(mergeId: String, route: MergedRoute?, members: List<String>): com.natvlabs.messagelink.model.RouteWait? = null
+        override fun routeWait(mergeId: String, route: MergedRoute?, members: List<String>, provisional: Boolean): com.natvlabs.messagelink.model.RouteWait? = null
         override fun draft(id: String, view: SharedView, members: List<String>) = ShownDraft(null, null)
         override fun typers(chats: List<ChatSummary>, now: Instant) = emptyList<Typing.Typer>()
         override fun shown(chat: ChatSummary, view: SharedView) = ShownUnread.of(chat, false, null)

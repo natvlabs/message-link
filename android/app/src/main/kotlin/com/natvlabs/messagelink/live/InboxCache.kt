@@ -236,8 +236,9 @@ interface InboxMemory {
     /** A conversation's messages as last drawn, so opening it again draws them at once while the server's newest page is read (the PC's ConversationCache). */
     fun readConversation(chatId: String): KeptConversation? = null
     fun writeConversation(chatId: String, kept: KeptConversation) {}
-    /** Whether a copy of [chatId] is kept, without reading it (the list's walk ahead, ThreadCopy.notKept). */
-    fun keepsConversation(chatId: String): Boolean = false
+    /** Which histories to fill for the current inbox, without opening any of them. */
+    fun missingConversations(ids: List<String>): List<String> = ids
+    fun openedConversations(ids: List<String>) {}
 
     companion object {
         /** About two screens of rows, for the moment the app opens; the rest follow from the whole copy. */
@@ -412,7 +413,7 @@ class InboxCache(context: Context, private val server: SavedServer) : InboxMemor
             if (all.chats.none { it.id in ids }) return
             // Written as a new copy: the old one's mark and pushed rows go.
             write(all.copy(chats = all.chats.filter { it.id !in ids }, copy = null, pushed = emptyList()))
-            ids.forEach { conversationFile(it).delete() }
+            ids.forEach { histories.file(it).delete() }
         }
     }
 
@@ -430,9 +431,9 @@ class InboxCache(context: Context, private val server: SavedServer) : InboxMemor
         conversations.listFiles()?.forEach { it.delete() }
     }
 
-    // Each opened conversation's messages (and the list's newest, kept ahead of opening), sealed as the list is and bound to its conversation, the
-    // newest [KEPT_CONVERSATIONS] of them.
+    // Each conversation's messages, sealed as the list is and bound to its conversation.
     private val conversations = File(context.noBackupFilesDir, "conversations").apply { mkdirs() }
+    private val histories = ConversationFiles(conversations, ::oneWay)
 
     /** What a push's catch-up reads [chatId] from with no screens alive (PushCatchUp's read ahead): the cached copy's revision, null for its newest. */
     override fun aheadSince(chatId: String): String? = readConversation(chatId)?.takeIf { it.messages.isNotEmpty() }?.revision
@@ -444,26 +445,25 @@ class InboxCache(context: Context, private val server: SavedServer) : InboxMemor
         true
     }
 
-    override fun keepsConversation(chatId: String): Boolean = conversationFile(chatId).isFile
+    override fun missingConversations(ids: List<String>) = synchronized(LOCK) { histories.missing(ids) }
+    override fun openedConversations(ids: List<String>) = synchronized(LOCK) { histories.opened(ids) }
 
     override fun readConversation(chatId: String): KeptConversation? {
-        val file = conversationFile(chatId)
+        val file = histories.file(chatId)
         if (!file.isFile) return null
         return openText(file, "conversation|$chatId")?.let { runCatching { WireJson.decodeFromString(KeptConversation.serializer(), it).current() }.getOrNull() }
     }
 
     override fun writeConversation(chatId: String, kept: KeptConversation) {
         synchronized(LOCK) {
-            sealText(conversationFile(chatId), "conversation|$chatId", WireJson.encodeToString(KeptConversation.serializer(), kept.copy(shape = keptShape)))
-            val files = conversations.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") } ?: return
-            if (files.size > KEPT_CONVERSATIONS) files.sortedByDescending { it.lastModified() }.drop(KEPT_CONVERSATIONS).forEach { it.delete() }
+            histories.write(chatId) { file ->
+                sealText(file, "conversation|$chatId", WireJson.encodeToString(KeptConversation.serializer(), kept.copy(shape = keptShape)))
+            }
         }
         KeptChanges.changed()
     }
 
     // A one-way name: the folder says nothing of who is in it.
-    private fun conversationFile(chatId: String) = File(conversations, oneWay(chatId))
-
     private fun oneWay(text: String) = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
     // Unconfirmed shared writes, sealed as the list is: a draft or a pin made offline survives the app being swiped away.
@@ -753,9 +753,6 @@ class InboxCache(context: Context, private val server: SavedServer) : InboxMemor
         /** One writer at a time across the process: the screens' inbox and a push each have an InboxCache of their own. */
         val LOCK = Any()
         const val ALIAS = "messages.inbox.cache"
-        // More than the PC keeps (SqlitePrivateStateStore trims its copies to the newest 64): the list keeps its newest ThreadCopy.KEEP_AHEAD ahead of
-        // opening them, with room beside them for older ones opened, so writing the newest never pushes out another of the newest.
-        const val KEPT_CONVERSATIONS = 300
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_LENGTH = 12
         const val STREAM_BUFFER = 64 * 1024
