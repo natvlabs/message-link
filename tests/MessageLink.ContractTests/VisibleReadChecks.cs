@@ -223,6 +223,59 @@ internal static class VisibleReadChecks
         var read = Chat("google-direct:pat", "Google Messages", 30);
         var voice = Chat("messenger:pat", "Messenger", 20, unread: 2);
         var insta = Chat("instagram:pat", "Instagram", 10, unread: 1);
+        await using (var f = await Fixture.OpenMergedAsync([read, insta]))
+        {
+            await f.Read.ScheduleAsync();
+            Check(f.Chats.Inbox.UnreadChatCount == 0);
+            // The list still has the copy from before the marker landed.
+            await f.Chats.RefreshCommand.ExecuteAsync(null);
+            await f.Read.ScheduleAsync();
+            Check(f.Reads.Marks.Count(m => m.Chat == insta.Id) == 1);
+            Check(f.Chats.Inbox.UnreadChatCount == 0);
+        }
+        Console.WriteLine("PASS A stale list during read grace does not repeat a merged Instagram read");
+
+        await using (var f = await Fixture.OpenMergedAsync([read, insta]))
+        {
+            // History has the newest message while the list still names the preceding one.
+            f.Reader.Chats = [read, Chat(insta.Id, "Instagram", 11, unread: 1) with { Preview = Said(insta.Id, "prior", 11) }];
+            await f.Chats.RefreshCommand.ExecuteAsync(null);
+            await f.Read.ScheduleAsync();
+            Check(f.Chats.Inbox.UnreadChatCount == 0);
+            f.Reader.Chats = [read, insta];
+            await f.Chats.RefreshCommand.ExecuteAsync(null);
+            Check(f.Chats.Inbox.UnreadChatCount == 0);
+            await f.Read.ScheduleAsync();
+            Check(f.Reads.Marks.Count(m => m.Chat == insta.Id) == 1);
+
+            var newer = Chat(insta.Id, "Instagram", 9, unread: 1) with { Preview = Said(insta.Id, "next", 9) };
+            f.Reader.Chats = [read, newer];
+            await f.Chats.RefreshCommand.ExecuteAsync(null);
+            Check(f.Chats.Inbox.UnreadChats.Single().Id == f.DisplayId);
+        }
+        Console.WriteLine("PASS A merged read covers the displayed message as the list catches up and leaves a newer arrival unread");
+
+        using (var ui = new UiThread())
+            await ui.InvokeAsync(async () =>
+            {
+                var grace = InboxState.ReadTrustGrace;
+                InboxState.ReadTrustGrace = TimeSpan.FromMilliseconds(150);
+                try
+                {
+                    await using var f = await Fixture.OpenMergedAsync([read, insta]);
+                    await f.Read.ScheduleAsync();
+                    await Until(() => f.Chats.Inbox.UnreadChatCount != 0);
+                    f.Reads.Throw.Add(insta.Id);
+                    await f.Read.ScheduleAsync();
+                    Check(f.Reads.Marks.Count(m => m.Chat == insta.Id) == 2 && f.Chats.Inbox.UnreadChatCount == 1);
+                    f.Reads.Throw.Clear();
+                    await f.Read.ScheduleAsync();
+                    Check(f.Reads.Marks.Count(m => m.Chat == insta.Id) == 3 && f.Chats.Inbox.UnreadChatCount == 0);
+                }
+                finally { InboxState.ReadTrustGrace = grace; }
+            });
+        Console.WriteLine("PASS An unread merged member after grace can be read again, and a failed marker stays unread");
+
         await using (var f = await Fixture.OpenMergedAsync([read, voice, insta], markedUnread: true))
         {
             Check(f.Chats.Inbox.UnreadChats.Single().UnreadCount == 3);
