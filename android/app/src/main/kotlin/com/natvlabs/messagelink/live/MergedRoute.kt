@@ -61,9 +61,10 @@ data class MergedRoute(
      * from the previews, or where the person last wrote found below [wholeFrom], behind which another member's unread stretch may hold a newer one. A
      * choice older than what is read is not: the PC keeps sending by it while it looks. Not while a pin waits on its service.
      */
-    fun guessed(wholeFrom: Instant?): Boolean {
+    fun guessed(wholeFrom: Instant?, provisional: Boolean = false): Boolean {
         if (waitingPin != null) return false
-        return fromPreviews || basis == MergedRouteBasis.Answered && heard != null && wholeFrom != null && heard.timestamp.isBefore(wholeFrom)
+        // A provisional display is safe to read, but its incoming messages cannot confirm the last service used.
+        return fromPreviews || basis == MergedRouteBasis.Answered && (provisional || heard != null && wholeFrom != null && heard.timestamp.isBefore(wholeFrom))
     }
 
     companion object {

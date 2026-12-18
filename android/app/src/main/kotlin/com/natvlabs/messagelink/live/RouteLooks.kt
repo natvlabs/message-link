@@ -37,11 +37,11 @@ class RouteLooks {
      * every member is read); else looking until this visit's look-back ends, and unchecked when it ended without settling or cannot run yet ([canLook]
      * false: the server not reachable). A merge no visit has looked at waits as looking: its screen's opening is what looks.
      */
-    fun wait(mergeId: String, route: MergedRoute?, wholeFrom: java.time.Instant?, canLook: Boolean): RouteWait? {
-        if (route == null || !route.guessed(wholeFrom)) return null
+    fun wait(mergeId: String, route: MergedRoute?, wholeFrom: java.time.Instant?, canLook: Boolean, provisional: Boolean = false): RouteWait? {
+        if (route == null || !route.guessed(wholeFrom, provisional)) return null
         return when (looks[mergeId]?.outcome) {
             null -> if (canLook) RouteWait.Looking else RouteWait.Unchecked
-            Outcome.Settled -> null
+            Outcome.Settled -> if (provisional) RouteWait.Unchecked else null
             Outcome.Unsettled, Outcome.Interrupted -> RouteWait.Unchecked
         }
     }

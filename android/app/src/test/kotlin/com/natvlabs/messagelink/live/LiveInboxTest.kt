@@ -288,7 +288,7 @@ class LiveInboxTest {
         val conversations = java.util.concurrent.ConcurrentHashMap<String, KeptConversation>()
         override fun readConversation(chatId: String) = conversations[chatId]
         override fun writeConversation(chatId: String, kept: KeptConversation) { conversations[chatId] = kept }
-        override fun keepsConversation(chatId: String) = conversations.containsKey(chatId)
+        override fun missingConversations(ids: List<String>) = ids.filterNot(conversations::containsKey)
         @Volatile var sends: List<KeptSend> = emptyList()
         /** Holds a write of the sends until it is released, as a slow disk would. */
         @Volatile var slowSends: java.util.concurrent.CountDownLatch? = null
@@ -341,29 +341,40 @@ class LiveInboxTest {
     }
 
     /**
-     * The list's newest conversations are kept ahead of opening them, from what the server holds (protocol 34), never Instagram's; the next list read finds
+     * The list's newest conversations are kept ahead of opening them, from what the server holds (protocol 34), including Instagram's; the next list read finds
      * them kept and reads none again.
      */
     @Test
     fun theListsNewestConversationsAreKeptBeforeTheyAreOpened() = runBlocking {
         val saved = joined()
+        // The sample server, like a real server, does not walk Instagram. A previous visit left this merge on the server alone.
+        val previous = LiveInbox(scope, saved, "0.1-test")
+        previous.start()
+        val merge = previous.until("the merge") { list -> list.any { it.merged && it.title == "Becca" } }.single { it.title == "Becca" }
+        withTimeout(10_000) { previous.open(merge.id).join() }
+        previous.close()
         val memory = Kept()
         val logs = Collections.synchronizedList(mutableListOf<String>())
         val inbox = LiveInbox(scope, saved, "0.1-test", memory, logs::add)
         inbox.start()
         val line = said(logs, "the walk ahead") { it.startsWith("live kept ahead ") }
-        val kept = Regex("kept=(\\d+)").find(line)!!.groupValues[1].toInt()
+        fun keptCount(report: String) = Regex("kept=(\\d+)").find(report)!!.groupValues[1].toInt()
+        val kept = keptCount(line)
         assertTrue("some kept: $line", kept > 0)
-        assertEquals(line, kept, memory.conversations.size)
-        assertTrue(memory.conversations.keys.none { it.startsWith("instagram:") })
+        withTimeout(5000) { while (memory.conversations.size < kept) delay(20) }
+        val first = memory.conversations.keys.toSet()
+        assertEquals(line, kept, first.size)
+        assertTrue(line, memory.conversations.keys.containsAll(listOf("google-direct:becca", "instagram:sample:chat:becca")))
         assertTrue(memory.conversations.values.all { it.revision != null && it.messages.isNotEmpty() })
         inbox.close()
         val againLogs = Collections.synchronizedList(mutableListOf<String>())
         val again = LiveInbox(scope, saved, "0.1-test", memory, againLogs::add)
         again.start()
-        said(againLogs, "the next list read") { it.startsWith("live list feed ") }
-        delay(500)
-        assertTrue("nothing read again: ${againLogs.filter { it.startsWith("live kept ahead") }}", againLogs.none { it.startsWith("live kept ahead") && !it.contains("kept=0") })
+        // The sample server starts filling more histories after two seconds. Each copy kept on this pass must be new to the phone.
+        val next = said(againLogs, "the second walk") { it.startsWith("live kept ahead ") }
+        val added = keptCount(next)
+        withTimeout(5000) { while (memory.conversations.size < first.size + added) delay(20) }
+        assertEquals(next, added, (memory.conversations.keys - first).size)
         again.close()
     }
 
@@ -563,6 +574,46 @@ class LiveInboxTest {
         // A flag the service reports is not a mark as unread (ConversationPreferences): no service sends one.
         assertEquals(0, offline.unread(markedThere))
         assertTrue(folded.id in live)
+    }
+
+    @Test
+    fun aQuietMergeShowsItsContinuousRangeBeforeConnecting() = runBlocking {
+        val saved = joined()
+        server!!.destroy()
+        server!!.waitFor(5, TimeUnit.SECONDS)
+        val id = "merged:quiet"
+        val profile = com.natvlabs.messagelink.protocol.SharedKeys.profileOf("quiet-space")!!
+        val key = com.natvlabs.messagelink.protocol.SharedKeys.Merges.keyOf(profile)
+        val memory = Kept()
+        val rows = (1..5).map { n ->
+            val member = "messenger:quiet-$n"
+            val messages = (if (n <= 2) 10..38 else 1..1).map { i ->
+                com.natvlabs.messagelink.protocol.ChatMessage(id = "m$n-$i", chatId = member, text = "Synthetic",
+                    timestamp = java.time.Instant.ofEpochSecond(i * 60L))
+            }
+            if (n <= 2) memory.conversations[member] = KeptConversation(messages, hasMore = true, revision = "e.1")
+            com.natvlabs.messagelink.protocol.ChatSummary(id = member, network = "Messenger", title = "Synthetic",
+                preview = messages.last(), lastActivity = messages.last().timestamp)
+        }
+        memory.kept = Remembered(rows, shared = mapOf(key to MergeEdits.create(null, id, "Quiet", rows.map(MergeEdits::snapshot))), profile = profile)
+        val logs = Collections.synchronizedList(mutableListOf<String>())
+        val inbox = LiveInbox(scope, saved, "0.1-test", memory, logs::add)
+        inbox.start()
+        inbox.until("five members") { it.singleOrNull()?.sourceChatIds?.size == 5 }
+        val opening = inbox.open(id)
+        val display = said(logs, "the cached draw") { it.startsWith("live merge cache ") }
+        val thread = ThreadCopy.thread(inbox.chats.value.single())
+        assertEquals(58, thread.messages.size)
+        assertFalse(thread.fresh || thread.olderAvailable || opening.isCompleted)
+        assertEquals("live merge cache display=partial drew=58", display)
+        assertNull(thread.sendRoute)
+        withTimeout(2000) {
+            assertNull(inbox.actionOptions(id, thread.messages.last().id))
+            inbox.loadOlder(id).join()
+            inbox.markRead(id).join()
+        }
+        assertTrue(logs.toList().any { it.startsWith("live read held back reason=stale") })
+        inbox.close()
     }
 
     @Test

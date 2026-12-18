@@ -542,6 +542,8 @@ Turning on this setting doesn’t mark anything as read. Opening the conversatio
 
 When the same person is on several services, you can merge your one-to-one conversations with them into one history in Message Link. Nothing changes on the services, and you can unmerge any time.
 
+On Android, you may see recent messages saved on your phone while Message Link connects. Newer messages may still arrive. If the saved history could have gaps, the conversation waits for the server.
+
 - **Merge with another conversation…** in the conversation menu opens **Merge conversations**: give it a name if you like, then pick from **Suggested** and **All conversations** (search with "Find a conversation"). Matching Google Voice calls and voicemail are included. Up to eight conversations can be merged. If the phone numbers differ, Message Link warns you to merge only if they're the same person.
 - The same dialog also lists your **Merged conversations**. Choose one to add this chat to it; the merged conversation keeps its name and settings. A merged conversation is found by any of its conversations' names.
 - One timeline shows everything in order, each message tagged with its service. **Show one service** in the header filters it to one, on this PC only.

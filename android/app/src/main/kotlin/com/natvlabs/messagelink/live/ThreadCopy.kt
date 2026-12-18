@@ -17,6 +17,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
 
 /**
  * The phone's copies of its conversations (docs/GLOSSARY.md): the thread copy held in memory while a conversation is drawn, and the cached copy saved on the phone
@@ -171,7 +172,7 @@ internal class ThreadCopy(
         }
         stale -= member
         // The server's copy now: what a push put in ahead of it is in its place, or the gap before it is filled.
-        pushedAhead.remove(member)
+        if (pushedAhead.remove(member) != null) written.remove(member)
         keep(member)
     }
 
@@ -404,7 +405,13 @@ internal class ThreadCopy(
     fun sinceOpened(listId: String): Long = openings[listId]?.let { clock() - it.at } ?: -1
 
     /** [members] are on screen: the last to be let go. */
-    fun visit(members: List<String>) { for (member in members) { heldOrder.remove(member); heldOrder.add(member) } }
+    fun visit(members: List<String>) {
+        for (member in members) { heldOrder.remove(member); heldOrder.add(member) }
+        if (store != null && members.isNotEmpty()) scope.launch(io) {
+            try { store.openedConversations(members) }
+            catch (e: SecurityException) { log("live conversation visit failed") }
+        }
+    }
 
     /**
      * Closed copies past the [HELD_CLOSED] opened most recently go from memory, each kept on the phone first and read back from there when opened again, as
@@ -470,6 +477,7 @@ internal class ThreadCopy(
             val sorted = copy.messages.sortedWith(WholeHistory.order)
             held[member] = Held(sorted, copy.oldestCursor, copy.hasMore, trimmed = copy.trimmed, revision = copy.revision)
             written[member] = sorted
+            writtenRevision[member] = copy.revision
             markAhead(member, copy.ahead)
             stale += member
         }
@@ -484,7 +492,7 @@ internal class ThreadCopy(
      * pages.
      *
      * The open thread's one rule: it draws whole, never its newest first with the rest filling in above. One with no copy here draws
-     * nothing of the server's until its page comes (not loaded: [thread]), never the list's newest message alone; so does a merge with any member not held,
+     * nothing of the server's until its page comes (not loaded: [thread]), never the list's newest message alone; so does a merge missing part of its range,
      * or, while [connected], one being read that stops short of its newest ([readBackTo] would hold the merge back to that newest, and the page then fill
      * in above it). One whose copy is behind draws that copy, and while [connected] leaves out what it has newer than the copy
      * (the row's newer line, a message a push put in past it): the page brings those at the bottom with what came before them, as new arrivals. Not
@@ -497,9 +505,11 @@ internal class ThreadCopy(
         val failed: Boolean = false,
         /** How far back a merge's [messages] are drawn, as each member's copy reaches back its own way; null for all of them. */
         val from: java.time.Instant? = null,
+        /** The visible range is continuous, but some members have no copy here yet. */
+        val provisional: Boolean = false,
     )
 
-    fun draw(chats: List<ChatSummary>, merge: Boolean, connected: Boolean, callPreview: (String) -> ChatMessage?): Drawn {
+    fun draw(chats: List<ChatSummary>, merge: MergedConversation?, connected: Boolean, callPreview: (String) -> ChatMessage?): Drawn {
         // Whether the thread waits for its page: connected, and not drawn while it was not.
         val waits = connected && chats.none { it.id in drawnAway }
         var leftOut: HashSet<String>? = null
@@ -514,12 +524,44 @@ internal class ThreadCopy(
             drawn
         }
         // A merge's call record is whole in its preview.
-        val loaded = chats.all { it.id in held || merge && MergeEdits.isCall(it) && it.preview != null } &&
-            !(merge && waits && chats.any { short(it.id, it.preview) })
-        val lines = if (merge) chats.associate { it.id to it.preview } else emptyMap()
-        val from = wholeFrom(lines.keys.toList(), { callPreview(it) != null }, lines::get) { id, newest -> waits && short(id, newest) }
-        return Drawn(messages, leftOut.orEmpty(), loaded, chats.none { it.id in stale }, chats.any { held[it.id]?.hasMore == true },
-            failed = connected && chats.any { it.id in failed && it.id !in opening }, from = from)
+        val complete = chats.all { it.id in held || merge != null && MergeEdits.isCall(it) && it.preview != null }
+        val early = if (!complete && merge != null) cachedRange(merge) else null
+        val loaded = early != null || complete && !(merge != null && waits && chats.any { short(it.id, it.preview) })
+        val lines = if (merge != null) chats.associate { it.id to it.preview } else emptyMap()
+        val from = early ?: wholeFrom(lines.keys.toList(), { callPreview(it) != null }, lines::get) { id, newest -> waits && short(id, newest) }
+        return Drawn(messages, leftOut.orEmpty(), loaded, complete && chats.none { it.id in stale }, complete && chats.any { held[it.id]?.hasMore == true },
+            failed = connected && chats.any { it.id in failed && it.id !in opening }, from = from, provisional = early != null)
+    }
+
+    // Only a real page can bound the range. A missing member's inbox line can prove it falls outside that range, never shorten it.
+    private fun cachedRange(merge: MergedConversation): Instant? {
+        val edge = Pages.readBackTo(merge.members.mapNotNull { chat ->
+            if (MergeEdits.isCall(chat)) null else held[chat.id]?.let { it.messages to it.hasMore }
+        }) ?: return null
+        for (chat in merge.members) {
+            val id = chat.id
+            val line = chat.preview
+            val copy = held[id]
+            when {
+                MergeEdits.isCall(chat) -> if (line == null || !merge.holds(id)) return null
+                copy == null -> if (!merge.holds(id) || !quietBefore(chat, edge)) return null
+                else -> {
+                    val last = copy.messages.lastOrNull() ?: return null
+                    if (id in pushedAhead || StandIns.isStandIn(copy.messages.first().id) || StandIns.isStandIn(last.id) ||
+                        line != null && WholeHistory.order.compare(line, last) > 0 ||
+                        chat.lastActivity?.isAfter(last.timestamp) == true) return null
+                }
+            }
+        }
+        return edge
+    }
+
+    private fun quietBefore(chat: ChatSummary, edge: Instant): Boolean {
+        val line = chat.preview ?: return false
+        val activity = chat.lastActivity ?: return false
+        return chat.unreadCount == 0 && !chat.isMarkedUnread && line.chatId == chat.id &&
+            line.id.isNotBlank() && !line.id.startsWith(LOCAL_SEND) && !StandIns.isStandIn(line.id) && !line.isHidden && !line.isDeleted &&
+            line.timestamp > Instant.EPOCH && line.timestamp < edge && activity > Instant.EPOCH && activity < edge
     }
 
     // A held copy behind the server (stale until it is synced) has the row's newer last message after what it holds, or the new unread count would
@@ -569,8 +611,8 @@ internal class ThreadCopy(
     /** Of [members], those with no copy held here, on its way to the phone or kept there: what the list's walk ahead reads (LiveInbox.keepAhead). */
     suspend fun notKept(members: List<String>): List<String> {
         val store = store ?: return emptyList()
-        val candidates = members.filter { it !in held && !keptLatest.containsKey(it) }
-        return withContext(io) { candidates.filter { !store.keepsConversation(it) } }
+        val missing = withContext(io) { store.missingConversations(members) }
+        return missing.filter { it !in held && !keptLatest.containsKey(it) }
     }
 
     /** The newest cached copy of [member]: the one on its way to the phone, else the one there; null without one. */
@@ -602,8 +644,6 @@ internal class ThreadCopy(
     companion object {
         /** A conversation's newest messages kept on the phone; the rest are read again from the server. */
         const val KEPT_MESSAGES = 1000
-        /** The list's newest conversations kept on the phone before they are opened, so any of them opens whole at once. */
-        const val KEEP_AHEAD = 200
         /**
          * Closed copies held in memory beside the open one; the rest are read back from the phone's copy when opened. A held copy of 1000 messages took
          * 0.39 MB on the emulator (8 held 3.1 MB, 24 held 9.3 MB), so the last 24 opened reopen with nothing to read from the phone's storage.
