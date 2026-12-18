@@ -153,7 +153,8 @@ public sealed partial class InboxState
         // Reading it is also the answer a snooze was waiting to give, so the reminder is no longer owed.
         ClearSnooze(chatId);
         var index = loaded.FindIndex(c => c.Id == chatId);
-        if (index < 0 || activityAtRead is null || loaded[index].LastActivity != activityAtRead) return 0;
+        // History can already show the message the list is still catching up to.
+        if (index < 0 || !ShownUnread.Covers(loaded[index].LastActivity, activityAtRead)) return 0;
         if (localReads.TryGetValue(chatId, out var existing) && existing.Confirmed && existing.Boundary == activityAtRead) return 0;
         var attempt = ++localReadAttempt;
         localReads[chatId] = new(activityAtRead, attempt, false);
@@ -179,7 +180,7 @@ public sealed partial class InboxState
             return;
         }
         // A newer activity event may have arrived while the bounded read marker was submitted.
-        if (index < 0 || activityAtRead is null || loaded[index].LastActivity != activityAtRead) return;
+        if (index < 0 || activityAtRead is null || !ShownUnread.Covers(loaded[index].LastActivity, activityAtRead)) return;
         if (attempt != 0 && (!localReads.TryGetValue(chatId, out var pending) || pending.Attempt != attempt)) return;
         var kept = ++localReadAttempt;
         localReads[chatId] = new(activityAtRead, kept, true);

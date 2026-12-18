@@ -59,7 +59,7 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
     private bool readAgain;
     private string? acknowledged;
     private long acknowledgedAt;
-    private readonly HashSet<string> mergedAcknowledgements = [];
+    private readonly Dictionary<string, (DateTimeOffset? Boundary, long At)> mergedAcknowledgements = [];
 
     /// <summary>How long a read waits after the conversation is in view before it is told. Settable for the offline checks.</summary>
     public TimeSpan Settle { get; init; } = TimeSpan.FromMilliseconds(500);
@@ -299,16 +299,18 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
                 foreach (var message in targets)
                 {
                     var source = chats.AllLoadedChats.FirstOrDefault(c => c.Id == message.ChatId);
-                    var boundary = source is null && message.CallKind is "missed" or "voicemail" ? message.Timestamp :
-                        source?.LastActivity <= message.Timestamp ? source?.LastActivity : null;
+                    // History may already show a message the list has yet to name. Cover it, never later activity.
+                    var unlistedCall = source is null && message.CallKind is "missed" or "voicemail";
+                    DateTimeOffset? boundary = unlistedCall || source?.LastActivity <= message.Timestamp ? message.Timestamp : null;
                     // Read privately, nothing else will ever record this read: the service is not told, so it never says read. Its
                     // newest activity can be newer than its newest shown message (a reaction, an edit, a hidden placeholder), and
                     // then the read is taken through that activity rather than lost.
                     if (boundary is null && source?.LastActivity is { } newer && ports.PrivateReading()?.IsOn(message.ChatId) == true) boundary = newer;
-                    // A read the service took and then lost (Messenger after the server's nightly restart) shows unread again. Known
-                    // only while the list agrees: otherwise a run that remembers telling Messenger once never tells it again, and the
-                    // conversation stays bold for days.
-                    var isKnown = !unreadNow.Contains(message.ChatId) && mergedAcknowledgements.Contains(profile + "\n" + MessageIdentity.Key(message));
+                    // The list can still have the unread copy from before this marker landed. Trust the same message
+                    // at the same activity only through its original grace, then let a lost read be told again.
+                    var isKnown = mergedAcknowledgements.TryGetValue(profile + "\n" + MessageIdentity.Key(message), out var previous)
+                        && (!unreadNow.Contains(message.ChatId) || boundary is not null && previous.Boundary == boundary
+                            && clock.GetElapsedTime(previous.At) < InboxState.ReadTrustGrace);
                     bool allowed;
                     // One unavailable account (Google's check reads its chat) cannot stop the others being read: it counts as failed and
                     // is never shown read, as when its own read failed.
@@ -349,13 +351,15 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
                         {
                             await ports.Reads().MarkReadAsync(message.ChatId, message.Id, request.Token);
                             if (!await at.StillAsync(request.Token)) { stopped = "profile"; return; }
-                            mergedAcknowledgements.Add(profile + "\n" + MessageIdentity.Key(message));
-                            if (mergedAcknowledgements.Count > 2000) mergedAcknowledgements.Remove(mergedAcknowledgements.First());
+                            mergedAcknowledgements[profile + "\n" + MessageIdentity.Key(message)] = (boundary, clock.GetTimestamp());
+                            if (mergedAcknowledgements.Count > 2000) mergedAcknowledgements.Remove(mergedAcknowledgements.Keys.First());
                             marked++; told.Add(message.ChatId);
                         }
                         else known++;
-                        chats.ApplyAcknowledgedRead(message.ChatId, boundary, attempt,
-                            linkedCall: message.CallKind is "missed" or "voicemail" && ports.Merges().Find(displayId)?.VoiceCalls is not null);
+                        // A known marker with no pending change must not restart its grace.
+                        var linkedCall = message.CallKind is "missed" or "voicemail" && ports.Merges().Find(displayId)?.VoiceCalls is not null;
+                        if (!isKnown || attempt != 0 || linkedCall)
+                            chats.ApplyAcknowledgedRead(message.ChatId, boundary, attempt, linkedCall);
                         anyRead = true;
                         pending[i] = pending[i] with { Attempt = 0 };
                     }
