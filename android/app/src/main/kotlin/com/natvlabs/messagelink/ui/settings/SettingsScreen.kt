@@ -138,7 +138,7 @@ fun SettingsScreen(store: InboxStore, onBack: () -> Unit, onServices: () -> Unit
                 }
                 if (watched) {
                     var watching by remember { mutableStateOf(com.natvlabs.messagelink.push.ServerWatch.enabled(context)) }
-                    SwitchRow(1, rows, "Server connection alerts", "Get notified when your server disconnects or reconnects", watching,
+                    SwitchRow(1, rows, "Server connection alerts", "Get notified if your server is unreachable after 3 hours without contact and when it reconnects", watching,
                         { watching = it; com.natvlabs.messagelink.push.ServerWatch.setEnabled(context, it) }, tag = "settings.serverStatus") { Icon(Symbols.Dns, null) }
                     SettingRow(2, rows, Symbols.Forum, "Other messaging apps", "Manage notifications for your other messaging apps",
                         tag = "settings.serviceNotifications", onClick = onServices)
@@ -209,9 +209,7 @@ fun SettingsScreen(store: InboxStore, onBack: () -> Unit, onServices: () -> Unit
                         tag = "settings.texting") { TextingLinks.offer(context) }
                     else -> SettingRow(0, 1, Symbols.Dialpad, "Open text message links", appLabel(context, current),
                         tag = "settings.texting") {
-                        val app = android.net.Uri.fromParts("package", current, null)
-                        runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, app)) }
-                            .recoverCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app)) }
+                        TextingLinks.defaults(context, current)
                     }
                 }
             }
@@ -278,9 +276,8 @@ fun SettingsScreen(store: InboxStore, onBack: () -> Unit, onServices: () -> Unit
     )
     if (forgetting) AlertDialog(
         onDismissRequest = { forgetting = false },
-        title = { Text("Forget server?") },
-        text = { Text("This removes saved conversations, downloaded media and pending messages from this phone. " +
-            "You'll need approval to reconnect. This phone remains listed on the server until removed.") },
+        title = { Text(FORGET_SERVER_TITLE) },
+        text = { Text(FORGET_SERVER_BODY) },
         confirmButton = { TextButton(onClick = { forgetting = false; store.forget() }) { Text("Forget") } },
         dismissButton = { TextButton(onClick = { forgetting = false }) { Text("Cancel") } },
     )
@@ -373,9 +370,9 @@ private fun ColumnScope.ContactsFromPc(store: InboxStore) {
 /** What confirming Sign out of Tailscale does: sign out only, or sign out and open sign-in for another account. */
 private enum class SignOut { Only, ThenSignIn }
 
-/** Used only when the saved server will not open. */
-internal const val FORGET_SERVER_BODY = "This phone disconnects from the server. To use it again, ask to join and approve it on the Message Link server. " +
-    "It stays listed until you remove it on the server's page."
+internal const val FORGET_SERVER_TITLE = "Forget server?"
+internal const val FORGET_SERVER_BODY = "You may lose saved conversations, downloaded media and pending messages on this phone. " +
+    "You'll need approval to reconnect. This phone remains listed on the server until removed."
 
 /** Private reading's own page: what it does, then a switch for each service. Back returns to Settings. */
 @Composable
@@ -540,6 +537,51 @@ private fun Section(title: String?, rows: @Composable ColumnScope.() -> Unit) {
     else Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = Grid.margin + 16.dp, top = 20.dp, bottom = 8.dp))
     Column(Modifier.padding(horizontal = Grid.margin), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap), content = rows)
+}
+
+internal enum class LinkStep { Done, Choose, Defaults }
+
+internal fun textLinkStep(pending: Boolean, opener: String?, self: String) = when {
+    !pending || opener == self -> LinkStep.Done
+    opener == null -> LinkStep.Choose
+    else -> LinkStep.Defaults
+}
+
+@Composable
+internal fun TextLinkSetup(pending: Boolean, onDone: () -> Unit) {
+    if (!pending) return
+    val context = LocalContext.current
+    var opener by remember { mutableStateOf(TextingLinks.opener(context)) }
+    var failed by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        opener = TextingLinks.opener(context)
+        onPauseOrDispose { }
+    }
+    val current = opener
+    val step = textLinkStep(pending, current, context.packageName)
+    if (step == LinkStep.Done) {
+        androidx.compose.runtime.LaunchedEffect(Unit) { onDone() }
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Open text links in Message Link") },
+        text = {
+            Text("Open conversations from Phone, Contacts and other apps. Your default SMS app stays the same.\n\n" + when {
+                failed -> "Couldn't open Android settings. You can try again later in Settings under Messaging defaults."
+                current == null -> "Choose Message Link, then Always if Android offers it."
+                else -> "In ${appLabel(context, current)} settings, clear the default for text links, then come back here."
+            })
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                failed = if (current == null) !TextingLinks.offer(context) else !TextingLinks.defaults(context, current)
+            }, Modifier.testTag("textLinks.choose")) {
+                Text(if (step == LinkStep.Choose) "Choose app" else "Open settings")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDone, Modifier.testTag("textLinks.skip")) { Text("Skip") } },
+    )
 }
 
 // Google's app calls itself Messages too, so it is named in full here.

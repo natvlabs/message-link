@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.natvlabs.messagelink.InboxStore
 import com.natvlabs.messagelink.ui.settings.FORGET_SERVER_BODY
+import com.natvlabs.messagelink.ui.settings.FORGET_SERVER_TITLE
 import com.natvlabs.messagelink.ui.theme.Grid
 
 private object UnopenedWords {
@@ -78,10 +79,9 @@ fun UnopenedScreen(store: InboxStore, tries: Int) {
             }
         }
     }
-    // The same words as Settings' Forget this server.
     if (forgetting) AlertDialog(
         onDismissRequest = { forgetting = false },
-        title = { Text("Forget this server?") },
+        title = { Text(FORGET_SERVER_TITLE) },
         text = { Text(FORGET_SERVER_BODY) },
         confirmButton = { TextButton(onClick = { forgetting = false; store.forget() }) { Text("Forget") } },
         dismissButton = { TextButton(onClick = { forgetting = false }) { Text("Cancel") } },

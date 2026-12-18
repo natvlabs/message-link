@@ -361,6 +361,18 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
 
     /** Whether this phone ever joined a server: one that did (and forgot it) opens on joining again rather than on the welcome. */
     private fun joinedBefore() = firstRun.getBoolean("joined", false)
+    var textLinkSetup by mutableStateOf(false)
+        private set
+
+    fun finishTextLinkSetup() { textLinkSetup = false }
+
+    private fun finishJoin(server: ServerAddress) {
+        textLinkSetup = !joinedBefore()
+        markJoined()
+        if (server.tailnet) following?.cancel() else stopTailnet()
+        openSaved()
+    }
+
     private fun markJoined() {
         if (!joinedBefore()) firstRun.edit().putBoolean("joined", true).apply()
     }
@@ -447,9 +459,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
                 diary("join code outcome=joined via=$via")
                 joinStep = JoinStep.Address
                 joinCode = null
-                markJoined()
-                if (server.tailnet) following?.cancel() else stopTailnet()
-                openSaved()
+                finishJoin(server)
             } catch (e: Exception) {
                 joinStep = JoinStep.Address
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -641,8 +651,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
                 }
                 joinStep = JoinStep.Address
                 // Tailscale stays up for a server on the tailnet, whose connection now goes through it; one joined by address has no use for it.
-                if (server.tailnet) following?.cancel() else stopTailnet()
-                openSaved()
+                finishJoin(server)
             } catch (e: Exception) {
                 // Kept but never acknowledged: the server removes such a device, so its token would only be refused. Forgotten, and asked again.
                 if (kept) servers.forget()
@@ -678,6 +687,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
 
     /** Forgets the server; the phone asks to join again. The server keeps it listed until its owner removes it. */
     fun forget() {
+        finishTextLinkSetup()
         opening?.cancel()
         stopLive()
         stopTailnet()

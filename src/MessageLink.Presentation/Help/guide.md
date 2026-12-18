@@ -896,6 +896,8 @@ On **Connections**, the server's card shows which network carries the connection
 
 On your phone, choose **I have a server**, then **Scan your server's code**. On the server's page, choose **Add a device**, then **Phone…**, and scan the code it shows. Check the server the phone names and choose **Join**. Opening a link alone never joins. Scan only a code from your own server's page. The code includes the server's port; if the phone asks for an update, update Message Link and scan a new code.
 
+After you first join, you can open text links from Phone and Contacts in Message Link. If another app opens them, choose **Open settings**, clear its defaults and return. Tap **Choose app**, then **Message Link** and **Always** if offered. This leaves your default SMS app unchanged. You can also choose **Skip** and set this up later under **Settings → Messaging defaults → Open text message links**.
+
 #### The server's page
 
 You connect and remove accounts only on the server's page. **Settings → Connections** shows each account's status, and choosing one opens it on the page. Every device has the same rights, whichever joined first: each reads and sends, and managing the server takes the page's password. For how a sign-in looks, see [Signing in on the server](#server-sign-in).

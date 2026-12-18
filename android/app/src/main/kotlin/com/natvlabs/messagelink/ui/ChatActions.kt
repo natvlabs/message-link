@@ -378,7 +378,8 @@ private fun EditLabelPage(store: InboxStore, label: LabelChoice, back: () -> Uni
             title = { Text("Delete “${label.name}”?") },
             text = {
                 val count = if (wearing == 1) "1 conversation" else "$wearing conversations"
-                Text("This removes the label from $count on all devices. Conversations won't be deleted.")
+                Text(if (wearing == 0) "No conversations have this label."
+                    else "This removes the label from $count on all devices. Conversations won't be deleted.")
             },
             confirmButton = {
                 TextButton(
