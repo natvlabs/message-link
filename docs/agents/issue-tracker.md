@@ -4,7 +4,7 @@
 
 Track confirmed bugs, agreed features, refactors and follow-up work in GitHub issues. A tiny fix you can
 finish immediately, such as correcting a broken link, needs no new issue. Describe the problem, fix and
-verification in the pull request. Link any existing issue. The same review and merge requirements apply.
+verification in the pull request. Link any existing issue.
 
 Fix missed requirements and new regressions in the same pull request. For an independent finding,
 trace the caller and compare with the base before opening a separate issue. Explain how it can happen in real

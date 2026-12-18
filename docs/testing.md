@@ -172,16 +172,20 @@ with `global.json`. Record the results on the PR.
 
 ## Policy
 
-- **While working**, run the affected suites with `--only`. Rebuild each changed helper with its
+- **While changing behavior**, run the affected suites with `--only`. Rebuild each changed helper with its
   `Build.ps1`. For Android changes run `android\Build.ps1` and `android\Test-Protocol.ps1`.
-  For window changes run the affected native probes once per approved batch on invented data.
-- **Before merging**, run the full local contract harness with Python once on the final code against
-  current `main`. Record the tested revision, results and any gaps in the pull request. Reviewers check
-  that the results cover the proposed merge. GitHub does not enforce a local pass.
-- **Reuse a pass** when the inputs are unchanged. Check the diff if either branch moves. Changes to
-  code, dependencies, build inputs or tests need a pass on the combined changes. Ordinary prose and
-  a version bump alone need no new app run. Check links and examples in guides. Shipped help is an
-  input to `HelpGuideChecks`. Android-only changes use the Android checks above.
+  For changes to window behavior or uncertain layout effects, run affected native probes once per approved batch on invented data.
+- **Before merging**, check by risk. Record the tested revision, results and any gaps in the pull request.
+  GitHub does not enforce a local pass.
+  - An isolated cosmetic edit, such as one control's font weight, needs no tests or probes. XAML bindings, shared
+    styles and any change whose impact is uncertain are not cosmetic.
+  - A behavior change needs focused checks that show the new behavior.
+  - Shared, high-risk or uncertain changes need the full local contract harness with Python and the other
+    applicable checks above, once on the final code combined with current `main`.
+  - Ordinary prose and a version bump alone need no app run. Check links and examples in guides. Shipped help
+    is an input to `HelpGuideChecks`. Android-only changes use the Android checks above.
+- **Reuse a pass** when the inputs are unchanged. If either branch moves, check the diff and rerun the
+  checks the changed inputs need.
 - **After merging**, do not repeat the suite or probes for landing or packaging.
 - **A bug fix starts with a failing test.** Write the check that goes red on the bug, then fix it.
 - **Checks drive a module through its interface.** A check asserts what a caller or a person sees, never the text of
