@@ -36,26 +36,20 @@ function mainCheckout(dir) {
 
 function main() {
   const root = mainCheckout(sessionDir());
-  let guide;
-  try { guide = fs.readFileSync(path.join(root, "AGENTS.local.md"), "utf8"); } catch { return; }
   const file = path.join(root, "AGENTS.local.md");
-  const state = path.join(root, "private", "PROJECT_STATE.md");
+  let guide;
+  try { guide = fs.readFileSync(file, "utf8"); } catch { return; }
+  // Only the guide, for every agent: it says which private notes to read for which work, so they load when needed.
   const text =
-    `local-guide: the maintainer's local guide, ${file}, follows; with AGENTS.md, where more specific it wins. ` +
-    `Before any work, also read ${state}.\n\n${guide.trim()}`;
+    `local-guide: the maintainer's local guide, ${file}, follows; with AGENTS.md, where more specific it wins.\n\n` +
+    guide.trim();
   if (antigravity) {
-    // No cap here, so the notes the guide says to read always come along: an Antigravity agent that read them by
-    // pointer still missed their rules on the first pass.
-    const notes = ["working-style.md", "workflows.md"].map((name) => {
-      const file = path.join(root, "private", name);
-      try { return `\n\n--- ${file} ---\n\n${fs.readFileSync(file, "utf8").trim()}`; } catch { return ""; }
-    }).join("");
-    console.log(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text + notes } }] }));
+    console.log(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }));
   } else if (text.length > PLAIN_TEXT_LIMIT) {
     console.log(
       `local-guide: the maintainer's local guide is too large to load at session start (${text.length} characters ` +
-      `with this header; the limit is ${PLAIN_TEXT_LIMIT}). Read ${file} in full now, before anything else, then ` +
-      `${state}. Trim the guide so it loads again.`);
+      `with this header; the limit is ${PLAIN_TEXT_LIMIT}). Read ${file} in full now, before anything else. ` +
+      `Trim the guide so it loads again.`);
   } else {
     console.log(text);
   }
