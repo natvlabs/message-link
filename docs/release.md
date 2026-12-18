@@ -68,19 +68,13 @@ package before a real Store install (`installer\Build-StorePackage.ps1`, header)
 
 ## Release.ps1
 
-`tools\Release.ps1 -Bump` runs steps 1 to 4 of [After application changes](#after-application-changes) in order. It
-stops the app and helpers, bumps the version, rebuilds only stale helpers, builds, runs the harness and the probes
-named by `-Probes` (none by default), and builds the Store packages. It stops at the first failure and names the step.
+`tools\Release.ps1 -Bump` prepares Windows packages from locally verified code. It checks the protocol
+fixture, stops development copies, bumps the version, rebuilds stale helpers, builds the solution and
+runs `installer\Build-StorePackage.ps1 -StoreIdentityTest`. Helper rebuilds include their own Go checks.
+Packaging keeps its validation and signing steps. It runs neither the contract harness nor desktop probes.
 
-- `-KnownProbeFailure "photo send confirmation"` continues past a known flaky probe, named by text from its FAIL line.
-  Any other failure stops the release.
-- The harness doesn't run again when a full run with Python already passed on the commit being released and the
-  release changed only the version number, as after a landing. The release records that pass for the bumped tree.
-  The pull request still runs the full Windows job.
-- `-NoProbes -NoPackage` is a quick build-and-harness check, never a release.
-- `-Suites Bubble` runs only the named harness suites, for a release whose changes touch only the Windows app's look.
-
-Steps 5 to 7 (the docs, the pull request and the tag) are done by hand.
+Use `-Version <version>` to rebuild a chosen version. Use `-NoPackage` to build without packaging.
+Only an explicit `-Suites <words> -NoPackage` runs selected contract checks.
 
 ## Source offer
 
@@ -103,7 +97,7 @@ version while work went on.
 Every workflow runs on GitHub's hosted runners (`ubuntu-24.04`), which a public repository uses at no charge. The
 publishing workflows (image, promote, website, upstream watch) run only in `natvlabs/message-link`, on pushes to
 `main`, on schedules and from Run workflow. They never run on pull requests, so forks and the private archive build
-nothing. Pull requests run only `checks.yml`, which has no secrets. A BuildKit container on the runner builds the
+nothing. The separate Checks workflow runs only on request. A BuildKit container on the runner builds the
 image, and the Actions cache (`type=gha`) keeps its layers between builds. Packaging reads the image's files through a
 BuildKit container of its own (`package-linux.sh`).
 
@@ -256,19 +250,16 @@ VE, and the website guide offers it first.
 
 ## After application changes
 
-1. Stop Message Link and its helpers (`tools\Stop-MessageLink.ps1`) and bump the version.
-2. Build the affected helpers and the full solution, and run the full contract harness.
-3. Run the native probes the changes touch (`docs/probes.md`).
-4. Build the Store packages (`installer\Build-StorePackage.ps1 -StoreIdentityTest`; Windows cannot replace a package
-   whose programs are running, hence step 1).
-5. Update what the code cannot say, and nothing else: `docs/PROVIDERS.md`, `docs/research/` and the in-app guide
-   (`src/MessageLink.Presentation/Help/guide.md`) where the change made them wrong.
-6. Open a focused pull request to `main`. Wait for the merge queue to empty and bring the release branch up to date.
-   If the branch changes after packaging, including an update from `main`, repeat steps 1 to 4 with the chosen
-   version and applicable probes. Before requesting approval, verify that the packages match the proposed merge
-   against current `main` and that all four jobs in `checks.yml` passed. Queue the approved release alone. The
-   queue [verifies the tested tree](testing.md#what-ran-on-github). Keep other pull requests out until the release
-   merges and any server image build it triggers has started. Never push directly to `main`.
+1. Confirm that [local checks](testing.md#policy) cover the code on current `main`. Use the results
+   from the reviewed changes. A version bump alone needs no additional harness run or desktop probes.
+2. Start the release branch from that revision. Coordinate before stopping any development copies.
+3. Run [Release.ps1](#releaseps1) with `-Bump` or a chosen version.
+4. Verify the version, signatures, notices and hashes for the packages you intend to distribute.
+5. Review the provider notes, research and in-app guide. Update any that the changes made inaccurate.
+6. Open a focused pull request to `main` with the local results. Confirm the proposed merge still matches
+   the checked code and packaged inputs before approval. If inputs change, follow the test policy for
+   the changed code and rebuild affected packages with the chosen version. Squash-merge the approved
+   pull request directly. Confirm the merged tree matches before tagging. Never push directly to `main`.
 7. After separate release approval, tag the merged commit on `main` with `git tag v<version> <merged-commit>`
    and push the tag with `git push origin v<version>`. Settings > About's "View source" opens this tag.
 8. Fetch `main` and release the Linux server with `tools\Publish-ServerRelease.ps1 -Commit <merged-commit>`

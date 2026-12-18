@@ -1,7 +1,7 @@
 # Pull requests when something pinned here has a newer release, so a security fix in a base image, a Go module, a NuGet
 # package or a workflow action shows up as a pull request instead of waiting for an audit, by which time a runtime can be
 # several security releases behind. Nothing merges itself: the weekly dependency audit judges every pull request, and
-# each goes through the checks like any other change.
+# reviewers confirm the local dependency checks in docs/testing.md.
 version: 2
 updates:
   - package-ecosystem: docker
