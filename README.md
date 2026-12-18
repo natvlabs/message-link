@@ -9,12 +9,12 @@ Website: https://messagelink.natvlabs.com/ · [Downloads](https://messagelink.na
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/natvlabs/message-link/badge)](https://scorecard.dev/viewer/?uri=github.com/natvlabs/message-link)
 
 <p>
-  <img src="assets/badges/microsoft-store.svg" alt="Microsoft Store (coming soon)" height="44" align="middle">
+  <a href="https://apps.microsoft.com/detail/9MZ2X0ZWHD9H"><img src="assets/badges/microsoft-store.svg" alt="Get it from Microsoft Store" height="44" align="middle"></a>
   &nbsp;
   <img src="assets/badges/google-play.png" alt="Google Play (invite-only testing)" height="64" align="middle">
 </p>
 
-*Microsoft Store: coming soon · Google Play: invite-only testing · Message Link Server: available now for Docker, Linux and Proxmox.*
+*Microsoft Store: available now · Google Play: invite-only testing · Message Link Server: available now for Docker, Linux and Proxmox.*
 
 <p>
   <img src="assets/windows.png" alt="Message Link on Windows: the conversation list beside a merged conversation from three services." width="620">
@@ -28,7 +28,8 @@ Website: https://messagelink.natvlabs.com/ · [Downloads](https://messagelink.na
 - **Server:** [install it](docker/messages-server/README.md) on Unraid, Proxmox, Docker or Linux. The image is
   `ghcr.io/natvlabs/messages-server`, and signed Linux packages are on
   [Releases](https://github.com/natvlabs/message-link/releases).
-- **Windows and Android apps:** [Downloads](https://messagelink.natvlabs.com/downloads/).
+- **Windows app:** [Microsoft Store](https://apps.microsoft.com/detail/9MZ2X0ZWHD9H).
+- **Android app:** [Downloads](https://messagelink.natvlabs.com/downloads/).
 - **Help:** [the user guide](src/MessageLink.Presentation/Help/guide.md) covers every feature.
 - **Bugs:** [open an issue](https://github.com/natvlabs/message-link/issues/new/choose). Report security problems
   privately, as [`SECURITY.md`](SECURITY.md) describes.
