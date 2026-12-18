@@ -377,11 +377,8 @@ private fun EditLabelPage(store: InboxStore, label: LabelChoice, back: () -> Uni
             onDismissRequest = { deleting = false },
             title = { Text("Delete “${label.name}”?") },
             text = {
-                Text(when (wearing) {
-                    0 -> "No conversations have this label."
-                    1 -> "1 conversation will lose this label."
-                    else -> "$wearing conversations will lose this label."
-                })
+                val count = if (wearing == 1) "1 conversation" else "$wearing conversations"
+                Text("This removes the label from $count on all devices. Conversations won't be deleted.")
             },
             confirmButton = {
                 TextButton(
@@ -401,7 +398,7 @@ private fun nameTaken(labels: List<LabelChoice>, name: String, except: String?):
 
 @Composable
 private fun LabelName(name: String, onName: (String) -> Unit, taken: Boolean, tag: String) = OutlinedTextField(
-    value = name, onValueChange = { onName(it.take(LabelEdits.MAX_NAME)) }, label = { Text("Name") }, singleLine = true,
+    value = name, onValueChange = { onName(it.take(LabelEdits.MAX_NAME)) }, label = { Text("Label name") }, singleLine = true,
     isError = taken, supportingText = if (taken) ({ Text("A label with this name already exists.") }) else null,
     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words),
     modifier = Modifier.fillMaxWidth().padding(horizontal = Grid.margin * 1.5f).testTag(tag),

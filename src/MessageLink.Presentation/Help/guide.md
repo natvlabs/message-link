@@ -636,7 +636,7 @@ Message Link shows Windows notifications while it's running, including from the 
 
 ### When your server goes quiet {#server-quiet}
 
-On Android, Message Link's notifications come from your Message Link Server. When the phone hears nothing from it for three hours and can't reach it, it shows **Message Link can't reach your server**. Tap it to open each installed service app's own notification settings, and turn them on until the server is back. When the phone can reach the server again, a second notification tells you, and opens the same list so you can turn them off. The same list is in the phone's **Settings → Services' own notifications**; **Server status** there turns the notice off.
+On Android, Message Link's notifications come from your Message Link Server. When the phone hears nothing from it for three hours and can't reach it, it shows **Message Link can't reach your server**. Tap it to open each installed service app's own notification settings, and turn them on until the server is back. When the phone can reach the server again, a second notification tells you, and opens the same list so you can turn them off. On your phone, open **Settings → Other messaging apps** for the same list. Turn off **Server connection alerts** to stop these notices.
 
 ## 14. Privacy {#privacy}
 

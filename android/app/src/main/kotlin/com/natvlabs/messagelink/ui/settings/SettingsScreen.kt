@@ -60,7 +60,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.natvlabs.messagelink.InboxStore
@@ -86,6 +86,7 @@ fun SettingsScreen(store: InboxStore, onBack: () -> Unit, onServices: () -> Unit
     var managingLabels by remember { mutableStateOf(false) }
     // Null until the folders have been measured.
     var stored by remember { mutableStateOf<Long?>(null) }
+    var clearingMedia by remember { mutableStateOf(false) }
     LaunchedEffect(store) { stored = store.storedMedia() }
     // Mark old calls and voicemails read: asked, how many were asked about, how many have gone while it runs, and what Voice took when it is done.
     var askingCalls by remember { mutableStateOf(false) }
@@ -128,18 +129,18 @@ fun SettingsScreen(store: InboxStore, onBack: () -> Unit, onServices: () -> Unit
                 val watched = store.pushOn || com.natvlabs.messagelink.push.ServerWatch.watching(context)
                 val rows = if (watched) 3 else 1
                 when {
-                    store.pushOn && !allowed -> SettingRow(0, rows, Symbols.Notifications, "Notifications", "Off in Android's settings. Tap to turn them on", tag = "settings.notifications", onClick = androidSettings)
-                    store.pushOn -> SettingRow(0, rows, Symbols.Notifications, "Notifications", "On. Choose how they look and sound in Android's settings", tag = "settings.notifications", onClick = androidSettings)
-                    store.pushUnsupported -> SettingRow(0, rows, Symbols.Notifications, "Notifications", "This phone's secure storage can't hold the key notifications need")
+                    store.pushOn && !allowed -> SettingRow(0, rows, Symbols.Notifications, "Notifications", "Off in Android settings", tag = "settings.notifications", onClick = androidSettings)
+                    store.pushOn -> SettingRow(0, rows, Symbols.Notifications, "Notifications", "On", tag = "settings.notifications", onClick = androidSettings)
+                    store.pushUnsupported -> SettingRow(0, rows, Symbols.Notifications, "Notifications", "This phone can't securely store notification keys")
                     // The server sends pushes, but not to this package (a Play install where only the development copy was added to Firebase).
                     store.pushNoApp -> MissingAppRow(store.packageName)
-                    else -> SettingRow(0, rows, Symbols.Notifications, "Notifications", if (store.mode is Mode.Live) "Not set up on your Message Link Server yet" else "Not available with sample conversations")
+                    else -> SettingRow(0, rows, Symbols.Notifications, "Notifications", if (store.mode is Mode.Live) "Notifications aren't set up on your server" else "Unavailable in sample mode")
                 }
                 if (watched) {
                     var watching by remember { mutableStateOf(com.natvlabs.messagelink.push.ServerWatch.enabled(context)) }
-                    SwitchRow(1, rows, "Server status", "Tell me when Message Link can't reach your server", watching,
+                    SwitchRow(1, rows, "Server connection alerts", "Get notified when your server disconnects or reconnects", watching,
                         { watching = it; com.natvlabs.messagelink.push.ServerWatch.setEnabled(context, it) }, tag = "settings.serverStatus") { Icon(Symbols.Dns, null) }
-                    SettingRow(2, rows, Symbols.Forum, "Services' own notifications", "Turn them on in each service's app while your server can't be reached",
+                    SettingRow(2, rows, Symbols.Forum, "Other messaging apps", "Manage notifications for your other messaging apps",
                         tag = "settings.serviceNotifications", onClick = onServices)
                 }
             }
@@ -154,11 +155,11 @@ fun SettingsScreen(store: InboxStore, onBack: () -> Unit, onServices: () -> Unit
                 ThemeChoice(store.theme) { store.chooseTheme(it) }
                 Spacer(Modifier.height(8.dp))
                 // Each with an icon, so its words line up with every other row's: without one they start at the card's edge.
-                SwitchRow(0, 2, "Service icons", "Show the service's icon on each conversation's picture", store.serviceBadges, { store.showServiceBadges(it) }, tag = "settings.badges") {
+                SwitchRow(0, 2, "Show service icons", "Show which service each conversation uses", store.serviceBadges, { store.showServiceBadges(it) }, tag = "settings.badges") {
                     Icon(Symbols.AccountCircle, null)
                 }
                 // The PC's Delivery status as text, in its words.
-                SwitchRow(1, 2, "Delivery status as text", "Show Sent, Delivered and Read in words instead of icons", store.receiptsAsText,
+                SwitchRow(1, 2, "Show delivery status as text", "Use Sent, Delivered and Read instead of icons", store.receiptsAsText,
                     { store.showReceiptsAsText(it) }, tag = "settings.receipts") { Icon(Symbols.DoneAll, null) }
             }
 
@@ -168,9 +169,9 @@ fun SettingsScreen(store: InboxStore, onBack: () -> Unit, onServices: () -> Unit
                 val on = Service.entries.filter { it.privateReading && store.readsPrivately(it) }
                 val detail = when (on.size) {
                     0 -> "Off"
-                    Service.entries.count { it.privateReading } -> "On for every service"
-                    1 -> "On for ${on[0].title}"
-                    2 -> "On for ${on[0].title} and ${on[1].title}"
+                    Service.entries.count { it.privateReading } -> "On for all supported services"
+                    1 -> on[0].title
+                    2 -> "${on[0].title} and ${on[1].title}"
                     else -> "On for ${on.size} services"
                 }
                 SettingRow(0, 1, Symbols.LockOutline, "Private reading", detail, tag = "settings.reading") { readingPage = true }
@@ -179,7 +180,7 @@ fun SettingsScreen(store: InboxStore, onBack: () -> Unit, onServices: () -> Unit
             Section("Labels") {
                 // Shared with the PC: renamed, recolored or deleted here for every conversation that wears one, on every device.
                 val count = remember(managingLabels) { store.labels().size }
-                val detail = when (count) { 0 -> "None yet. Long-press a conversation to add one"; 1 -> "1 label"; else -> "$count labels" }
+                val detail = when (count) { 0 -> "Touch and hold a conversation to create a label"; 1 -> "1 label"; else -> "$count labels" }
                 SettingRow(0, 1, Symbols.Label, "Manage labels", detail, tag = "settings.labels",
                     onClick = if (count == 0) null else ({ managingLabels = true }))
             }
@@ -188,13 +189,13 @@ fun SettingsScreen(store: InboxStore, onBack: () -> Unit, onServices: () -> Unit
             // of them can show unread here alone; this tells Voice once. Shown while there are some, and while it runs and just after.
             val oldCalls by produceState(0, store.chats) { value = store.oldCallRecords() }
             if (oldCalls > 0 || markingCalls != null || callsMarked != null) Section("Google Voice") {
-                val detail = markingCalls?.let { (gone, asked) -> "Marking read… $gone of $asked" } ?: callsMarked
-                    ?: "$oldCalls calls and voicemails from before ${oldCallsBefore()} are unread"
-                SettingRow(0, 1, Symbols.Voicemail, "Mark old calls and voicemails read", detail, tag = "settings.oldCalls",
+                val detail = markingCalls?.let { (gone, asked) -> "Marking as read… $gone of $asked" } ?: callsMarked
+                    ?: oldCallsDetail(oldCalls)
+                SettingRow(0, 1, Symbols.Voicemail, "Mark older calls and voicemails as read", detail, tag = "settings.oldCalls",
                     onClick = if (markingCalls == null && oldCalls > 0) ({ callsAsked = oldCalls; askingCalls = true }) else null)
             }
 
-            Section("Texting from other apps") {
+            Section("Messaging defaults") {
                 // Android lets no app but the default SMS app claim these links, and that role stays Google Messages' (the server sends through it), so
                 // this only reads which app opens them and takes the person to the page that clears another app's "always", read again on coming back.
                 var opener by remember { mutableStateOf(TextingLinks.opener(context)) }
@@ -202,11 +203,11 @@ fun SettingsScreen(store: InboxStore, onBack: () -> Unit, onServices: () -> Unit
                 val current = opener
                 // What opens them, as a fact, with no steps in the row; a tap on another app's name goes straight to its Open by default page.
                 when {
-                    current == context.packageName -> SettingRow(0, 1, Symbols.Dialpad, "Texting from Phone and Contacts", "Opens in Message Link")
+                    current == context.packageName -> SettingRow(0, 1, Symbols.Dialpad, "Open text message links", "Message Link")
                     // A tap opens Android's own Open with, where Message Link and Always save the choice (TextingLinks).
-                    current == null -> SettingRow(0, 1, Symbols.Dialpad, "Texting from Phone and Contacts", "Android asks which app to use",
+                    current == null -> SettingRow(0, 1, Symbols.Dialpad, "Open text message links", "Ask every time",
                         tag = "settings.texting") { TextingLinks.offer(context) }
-                    else -> SettingRow(0, 1, Symbols.Dialpad, "Texting from Phone and Contacts", "Opens in ${appLabel(context, current)}",
+                    else -> SettingRow(0, 1, Symbols.Dialpad, "Open text message links", appLabel(context, current),
                         tag = "settings.texting") {
                         val app = android.net.Uri.fromParts("package", current, null)
                         runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, app)) }
@@ -220,31 +221,31 @@ fun SettingsScreen(store: InboxStore, onBack: () -> Unit, onServices: () -> Unit
                 SettingRow(0, 1, Symbols.DeleteSweep, "Clear downloaded media",
                     when {
                         size == null -> null
-                        size <= 0L -> "Nothing downloaded"
-                        else -> "${sizeWords(size)} of photos, videos, voice messages and files. They download again when you open them"
+                        size <= 0L -> "No downloaded media"
+                        else -> "${sizeWords(size)} on this device. Media downloads again when opened."
                     },
-                    tag = "settings.media") { scope.launch { store.clearStoredMedia(); stored = store.storedMedia() } }
+                    tag = "settings.media") { clearingMedia = true }
             }
 
             // How this phone reaches a server on its owner's Tailscale network: only for one reached that way.
             if (store.mode is Mode.Live && store.serverAddress?.tailnet == true) TailscaleSection(store,
                 onSignOut = { signingOut = SignOut.Only }, onOtherAccount = { signingOut = SignOut.ThenSignIn })
 
-            // Near the end, as Android apps keep signing out: Forget this server is not one to reach by accident.
-            Section("Message Link Server") {
+            // Near the end, as Android apps keep signing out: Forget server is not one to reach by accident.
+            Section("Server") {
                 val live = store.mode is Mode.Live
                 val status = when {
-                    store.link is Link.Connected -> if (store.serverAddress?.tailnet == true) "Connected through Tailscale" else "Connected"
-                    else -> "Not connected"
+                    store.link is Link.Connected -> if (store.serverAddress?.tailnet == true) "Connected via Tailscale" else "Connected"
+                    else -> "Disconnected"
                 }
                 // Under its heading the row is the connection itself, its address below, rather than the heading's words again.
                 val host = store.serverAddress?.host
                 SettingRow(0, 2, Symbols.Dns,
                     if (live) status else "Sample conversations",
-                    if (live) host?.takeIf { it.isNotEmpty() } else "Made-up people. Nothing you do here is sent",
+                    if (live) host?.takeIf { it.isNotEmpty() } else "Sample data only. Messages aren't sent.",
                     tag = "settings.server",
                 )
-                SettingRow(1, 2, Symbols.LinkOff, if (live) "Forget this server" else "Leave sample conversations", null, tag = "settings.forget") {
+                SettingRow(1, 2, Symbols.LinkOff, if (live) "Forget server" else "Exit sample mode", null, tag = "settings.forget") {
                     if (live) forgetting = true else { store.leaveSample(); onBack() }
                 }
             }
@@ -256,50 +257,65 @@ fun SettingsScreen(store: InboxStore, onBack: () -> Unit, onServices: () -> Unit
                 SettingRow(1, 3, Symbols.LockOutline, "Privacy policy", null, tag = "settings.privacy", trailing = Symbols.OpenInNew) {
                     com.natvlabs.messagelink.ui.common.WebPages.open(context, com.natvlabs.messagelink.Website.PRIVACY)
                 }
-                SettingRow(2, 3, Symbols.Share, "Share diagnostic log", "Send the app's connection log to help find a problem. It has times and counts, never messages or names.",
+                SettingRow(2, 3, Symbols.Share, "Share diagnostic log", "Share connection details for troubleshooting. Messages and names are excluded.",
                     tag = "settings.diary") { scope.launch { shareDiary(context) } }
             }
             Spacer(Modifier.height(16.dp))
         }
     }
     if (managingLabels) com.natvlabs.messagelink.ui.ManageLabelsSheet(store) { managingLabels = false }
+    if (clearingMedia) AlertDialog(
+        onDismissRequest = { clearingMedia = false },
+        title = { Text("Clear downloaded media?") },
+        text = { Text("This removes downloaded media from this device. Media downloads again when opened.") },
+        confirmButton = {
+            TextButton(onClick = {
+                clearingMedia = false
+                scope.launch { store.clearStoredMedia(); stored = store.storedMedia() }
+            }, Modifier.testTag("settings.media.confirm")) { Text("Clear") }
+        },
+        dismissButton = { TextButton(onClick = { clearingMedia = false }) { Text("Cancel") } },
+    )
     if (forgetting) AlertDialog(
         onDismissRequest = { forgetting = false },
-        title = { Text("Forget this server?") },
-        text = { Text(FORGET_SERVER_BODY) },
+        title = { Text("Forget server?") },
+        text = { Text("This removes saved conversations, downloaded media and pending messages from this phone. " +
+            "You'll need approval to reconnect. This phone remains listed on the server until removed.") },
         confirmButton = { TextButton(onClick = { forgetting = false; store.forget() }) { Text("Forget") } },
         dismissButton = { TextButton(onClick = { forgetting = false }) { Text("Cancel") } },
     )
-    // Use another account signs out first, so it asks the same question as Sign out, then opens sign-in.
     signingOut?.let { asked ->
+        val switching = asked == SignOut.ThenSignIn
         AlertDialog(
             onDismissRequest = { signingOut = null },
-            title = { Text("Sign out of Tailscale?") },
-            text = { Text("This phone leaves your Tailscale network and stops reaching your Message Link Server until you sign in again.") },
+            title = { Text(if (switching) "Switch Tailscale accounts?" else "Sign out of Tailscale?") },
+            text = {
+                Text(if (switching) "You'll sign out of your current Tailscale account before signing in with another account."
+                    else "You won't be able to connect to your server through Tailscale until you sign in again.")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     signingOut = null
-                    if (asked == SignOut.ThenSignIn) store.useAnotherTailscaleAccount() else store.signOutOfTailscale()
-                }, Modifier.testTag("settings.tailscale.signout.confirm")) { Text("Sign out") }
+                    if (switching) store.useAnotherTailscaleAccount() else store.signOutOfTailscale()
+                }, Modifier.testTag("settings.tailscale.signout.confirm")) { Text(if (switching) "Switch account" else "Sign out") }
             },
             dismissButton = { TextButton(onClick = { signingOut = null }) { Text("Cancel") } },
         )
     }
     if (askingCalls) AlertDialog(
         onDismissRequest = { askingCalls = false },
-        title = { Text("Mark $callsAsked old calls and voicemails read?") },
+        title = { Text(oldCallsQuestion(callsAsked)) },
         text = {
-            Text("Calls and voicemails from before ${oldCallsBefore()} will show as read everywhere, in the Google Voice app and on your PC too. " +
-                "The last week's stay unread. Texts aren't changed.")
+            Text("This updates Google Voice on all devices. All texts stay unchanged, as do calls and voicemails from the last 7 days.")
         },
         confirmButton = {
             TextButton(onClick = {
                 askingCalls = false
                 scope.launch {
                     val (taken, asked) = store.markOldCallRecordsRead().await()
-                    callsMarked = if (taken >= asked) "Marked $taken read" else "Marked $taken of $asked read. Google Voice didn't take the rest"
+                    callsMarked = oldCallsResult(taken, asked)
                 }
-            }, Modifier.testTag("settings.oldCalls.confirm")) { Text("Mark read") }
+            }, Modifier.testTag("settings.oldCalls.confirm")) { Text("Mark as read") }
         },
         dismissButton = { TextButton(onClick = { askingCalls = false }) { Text("Cancel") } },
     )
@@ -335,9 +351,9 @@ private fun ColumnScope.ContactsFromPc(store: InboxStore) {
     val account = store.contactsAccount
     val on = account != null
     val detail = when {
-        on && !allowed -> "Message Link can't reach your contacts. Allow it in Android's settings"
-        refused -> "Message Link needs your permission to save contacts"
-        else -> "Add people to your Google contacts from Message Link on your PC"
+        on && !allowed -> "Allow contacts access in Android settings"
+        refused -> "Contacts permission required"
+        else -> "Save new contacts to your Google Account"
     }
     SwitchRow(0, if (on) 2 else 1, "Save contacts from your PC", detail, on, { turnOn ->
         if (!turnOn) store.saveContactsFromPc(null)
@@ -345,19 +361,19 @@ private fun ColumnScope.ContactsFromPc(store: InboxStore) {
         else asking.launch(setting.permissions)
     }, tag = "settings.contacts") { Icon(Symbols.PersonAdd, null) }
     if (on) {
-        if (!allowed) SettingRow(1, 2, Symbols.AccountCircle, "Google account", account, tag = "settings.contacts.permission") {
+        if (!allowed) SettingRow(1, 2, Symbols.AccountCircle, "Google Account", account, tag = "settings.contacts.permission") {
             runCatching {
                 context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)))
             }
         }
-        else SettingRow(1, 2, Symbols.AccountCircle, "Google account", account, tag = "settings.contacts.account") { chooseAccount(always = true) }
+        else SettingRow(1, 2, Symbols.AccountCircle, "Google Account", account, tag = "settings.contacts.account") { chooseAccount(always = true) }
     }
 }
 
 /** What confirming Sign out of Tailscale does: sign out only, or sign out and open sign-in for another account. */
 private enum class SignOut { Only, ThenSignIn }
 
-/** Forget this server's dialog, in Settings and on the screen shown while the phone's saved server will not open. */
+/** Used only when the saved server will not open. */
 internal const val FORGET_SERVER_BODY = "This phone disconnects from the server. To use it again, ask to join and approve it on the Message Link server. " +
     "It stays listed until you remove it on the server's page."
 
@@ -381,8 +397,8 @@ private fun PrivateReadingPage(store: InboxStore, onBack: () -> Unit) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             Text(
-                "Read without the other person knowing. On the services you turn on, opening a conversation sends no read receipt and nobody sees you typing. " +
-                    "It still shows as read in Message Link. Your PC uses the same choices.",
+                "Choose which services hide read receipts and typing indicators. " +
+                    "Conversations still appear as read in Message Link. These settings also apply to your PC.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = Grid.margin + 16.dp, end = Grid.margin + 16.dp, top = 8.dp),
             )
@@ -416,7 +432,7 @@ fun ServiceNotificationsPage(onBack: () -> Unit) {
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text("Services' own notifications") },
+                title = { Text("Other messaging apps") },
                 navigationIcon = { IconButton(onClick = onBack, Modifier.testTag("settings.services.back")) { Icon(Symbols.ArrowBack, "Back") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = ground, scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 scrollBehavior = scroll,
@@ -425,8 +441,8 @@ fun ServiceNotificationsPage(onBack: () -> Unit) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             Text(
-                "Message Link's notifications come from your server. While it can't be reached, turn on notifications in each service's own app, " +
-                    "and turn them off again once it's back.",
+                "If your server is unavailable, you can turn on notifications for these apps. " +
+                    "Turn them off again when your server reconnects to avoid duplicate notifications.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = Grid.margin + 16.dp, end = Grid.margin + 16.dp, top = 8.dp),
             )
@@ -439,7 +455,6 @@ fun ServiceNotificationsPage(onBack: () -> Unit) {
                         colors = rowColours(),
                         modifier = Modifier.testTag("settings.services.${service.name}"),
                         leadingContent = { ServiceGlyph(service, MaterialTheme.colorScheme.onSurfaceVariant, size = 24.dp) },
-                        supportingContent = { Text("Open its notification settings") },
                         trailingContent = { Icon(Symbols.OpenInNew, null) },
                         verticalAlignment = Alignment.CenterVertically,
                     ) { Text(service.title) }
@@ -452,7 +467,7 @@ fun ServiceNotificationsPage(onBack: () -> Unit) {
 
 /**
  * This phone on the Tailscale network it reaches the server through: the account it signed in with, its machine name, whether it reaches the server directly or through
- * Tailscale's relays, when its key expires (with the machine's page in Tailscale's admin console, where expiry is turned off), and Use another account and
+ * Tailscale's relays, when its key expires (with the machine's page in Tailscale's admin console, where expiry is turned off), and Switch account and
  * Sign out. Read from the node's memory as Settings opens and every few seconds while it shows: the path changes as the phone moves between networks.
  */
 @Composable
@@ -468,26 +483,25 @@ private fun TailscaleSection(store: InboxStore, onSignOut: () -> Unit, onOtherAc
     Section("Tailscale") {
         SettingRow(0, 6, Symbols.AccountCircle, "Account", when {
             info == null -> "…"
-            info.signedOut -> "Signed out of your Tailscale network"
+            info.signedOut -> "Signed out"
             else -> info.user ?: "…"
         }, tag = "settings.tailscale.account")
-        SettingRow(1, 6, Symbols.Smartphone, "This phone's name", info?.name ?: "…", tag = "settings.tailscale.name")
-        SettingRow(2, 6, Symbols.Route, "Connection to your server", when (info?.path) {
-            "direct" -> "Direct (fastest)"
-            "relayed" -> "Through Tailscale's relay (slower)"
-            "none" -> "Not connected yet"
-            else -> "Not known yet"
+        SettingRow(1, 6, Symbols.Smartphone, "Device name", info?.name ?: "…", tag = "settings.tailscale.name")
+        SettingRow(2, 6, Symbols.Route, "Connection type", when (info?.path) {
+            "direct" -> "Direct"
+            "relayed" -> "Relayed"
+            "none" -> "Disconnected"
+            else -> "Unknown"
         }, tag = "settings.tailscale.path")
         val expires = info?.expires
         val machine = info?.address?.let { "https://login.tailscale.com/admin/machines/$it" }
-        SettingRow(3, 6, Symbols.VpnKey, "Stay signed in", when {
-            info?.expiryOff == true -> "Yes. Key expiry is off"
-            // Tapping opens the phone in Tailscale's admin console; the words are the console's own menu, Machine settings then Disable key expiry.
-            expires != null -> "Tailscale signs this phone out on ${expiryDate(expires)}. Tap, then choose Machine settings and Disable key expiry"
-            else -> "Not known yet"
+        SettingRow(3, 6, Symbols.VpnKey, "Key expiration", when {
+            info?.expiryOff == true -> "Never"
+            expires != null -> "Expires ${expiryDate(expires)}"
+            else -> "Unknown"
         }, tag = "settings.tailscale.expiry", onClick = machine?.let { { com.natvlabs.messagelink.ui.common.WebPages.open(context, it) } })
-        if (info?.signedOut == true) SettingRow(4, 6, Symbols.AccountCircle, "Sign in to Tailscale", null, tag = "settings.tailscale.signin") { store.signInAgain() }
-        else SettingRow(4, 6, Symbols.SwitchAccount, "Use another account", null, tag = "settings.tailscale.other", onClick = onOtherAccount)
+        if (info?.signedOut == true) SettingRow(4, 6, Symbols.AccountCircle, "Sign in", null, tag = "settings.tailscale.signin") { store.signInAgain() }
+        else SettingRow(4, 6, Symbols.SwitchAccount, "Switch account", null, tag = "settings.tailscale.other", onClick = onOtherAccount)
         SettingRow(5, 6, Symbols.Logout, "Sign out", null, tag = "settings.tailscale.signout", onClick = if (info?.signedOut == true) null else onSignOut)
     }
 }
@@ -576,8 +590,7 @@ private fun SwitchRow(
 }
 
 /**
- * Light, dark or as the phone is: three pills of one width, one choice at a time. Not Material's connected group: its chosen button turns round while
- * the others keep square inner corners, and Automatic comes out wider. Words only: with an icon each, Automatic doesn't fit a third of a phone's width.
+ * Give System default more room than Light and Dark and let it wrap at larger text sizes.
  */
 @Composable
 private fun ThemeChoice(theme: InboxStore.Theme, onChoose: (InboxStore.Theme) -> Unit) {
@@ -586,7 +599,7 @@ private fun ThemeChoice(theme: InboxStore.Theme, onChoose: (InboxStore.Theme) ->
     Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         InboxStore.Theme.entries.forEach { choice ->
             val words = when (choice) {
-                InboxStore.Theme.System -> "Automatic"
+                InboxStore.Theme.System -> "System default"
                 InboxStore.Theme.Light -> "Light"
                 InboxStore.Theme.Dark -> "Dark"
             }
@@ -597,9 +610,9 @@ private fun ThemeChoice(theme: InboxStore.Theme, onChoose: (InboxStore.Theme) ->
                 onCheckedChange = { if (theme != choice) { haptics.performHapticFeedback(HapticFeedbackType.SegmentTick); onChoose(choice) } },
                 shapes = pill,
                 contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier.weight(1f).semantics { role = Role.RadioButton }.testTag("settings.theme.${choice.name}"),
+                modifier = Modifier.weight(if (choice == InboxStore.Theme.System) 1.7f else 1f).semantics { role = Role.RadioButton }.testTag("settings.theme.${choice.name}"),
             ) {
-                Text(words, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(words, textAlign = TextAlign.Center)
             }
         }
     }
@@ -622,6 +635,9 @@ private suspend fun shareDiary(context: android.content.Context) {
     runCatching { context.startActivity(android.content.Intent.createChooser(send, "Share diagnostic log")) }
 }
 
-/** The day before which a call record counts as old (InboxStore.OLD_CALLS), as "Oct 19". */
-private fun oldCallsBefore(): String =
-    java.time.LocalDate.now().minusDays(7).format(java.time.format.DateTimeFormatter.ofPattern("MMM d", java.util.Locale.getDefault()))
+private fun callRecords(count: Int) = if (count == 1) "call or voicemail" else "calls and voicemails"
+
+internal fun oldCallsDetail(count: Int) = "$count unread ${callRecords(count)} older than 7 days"
+internal fun oldCallsQuestion(count: Int) = "Mark $count ${callRecords(count)} as read?"
+internal fun oldCallsResult(taken: Int, asked: Int) =
+    if (taken >= asked) "Marked $taken as read" else "Marked $taken of $asked as read. Couldn't update the remaining ${asked - taken}."
