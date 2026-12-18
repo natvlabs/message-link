@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -20,7 +19,7 @@ func identityAdapter(t *testing.T) (*adapter, *bytes.Buffer) {
 	t.Helper()
 	var wire bytes.Buffer
 	a := newAdapter(&output{encoder: json.NewEncoder(&wire)})
-	kept, err := openMessageStore(context.Background(), filepath.Join(t.TempDir(), "messages.db"))
+	kept, err := openMessageStore(context.Background(), freshKeptPath(t, t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}

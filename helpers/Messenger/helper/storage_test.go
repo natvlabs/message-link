@@ -6,8 +6,41 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
+
+// Creating the schema flushes the journal for each table and index. Save only the closed, empty
+// store, before any account claims it. Each adapter still opens a separate file with normal syncing.
+var emptyKeptStore = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "empty-kept-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "messages.db")
+	store, err := openMessageStore(context.Background(), path)
+	if err != nil {
+		return nil, err
+	}
+	if err := store.db.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+})
+
+func freshKeptPath(t *testing.T, dir string) string {
+	t.Helper()
+	data, err := emptyKeptStore()
+	backupMust(t, err)
+	path := filepath.Join(dir, "messages.db")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	backupMust(t, err)
+	_, err = file.Write(data)
+	backupMust(t, file.Close())
+	backupMust(t, err)
+	return path
+}
 
 func TestMessengerStorageUsesInstanceRootAndVerifiedAccount(t *testing.T) {
 	root := t.TempDir()
