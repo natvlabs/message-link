@@ -67,8 +67,20 @@ throwaway Hermes test profile named in `MESSAGES_HERMES_LIVE_*`.
 **What it catches.** The suites and top-level checks whose name holds one of the words, case ignored
 (`--only Instagram,Receipt`). `StandaloneChecks` always runs, and its checks match by their own names.
 
-**How to run it.** `dotnet run --project tests/MessageLink.ContractTests --no-build -- --only <words>`. It ends
-`ONLY <n> checks passed in <matched>` and fails when nothing matched.
+**How to run it.** If the selected checks need only the contract project and its dependencies, let
+`dotnet run` build them. For example, check the shipped F1 guide in a fresh checkout with the
+[pinned .NET SDK](../global.json) on Windows. No Go helper or app build is needed for this suite.
+
+```powershell
+dotnet run --project tests/MessageLink.ContractTests -- --only HelpGuideChecks
+```
+
+Check the exit code and the matched names in the `ONLY` result. The run fails if nothing matches.
+Use `--no-build` only after building the current inputs successfully.
+
+Build the [Windows solution](../README.md#build) first for checks that inspect other build outputs.
+For example, `CompositionFixtureChecks` needs the Debug app and `LinuxServerChecks` reads the Linux
+server assembly. A contract project build alone can leave those files missing or stale.
 `tools\Release.ps1 -Suites <words> -NoPackage` also builds the solution first.
 
 **What it leaves out.** Everything else. It records no pass for the pre-push hook, except through `Release.ps1 -Suites`.

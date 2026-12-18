@@ -68,7 +68,10 @@ Target a device in every `adb` command (`adb -s emulator-5554` or `adb -e`).
 
 ## Build and test
 
-For a fresh checkout, follow the [Windows build](README.md#build) for prerequisites and all five helpers.
+Start with the [test policy](docs/testing.md#policy). Some [focused checks](docs/testing.md#--only-runs)
+can build just the contract project and its dependencies, even in a fresh checkout.
+
+For a full Windows build, follow the [Windows build](README.md#build) for prerequisites and all five helpers.
 Rebuild each changed helper (Instagram shown below). To stop development copies, use
 `powershell -NoProfile -File tools\Stop-MessageLink.ps1` instead of `Stop-Process`. This can stop other worktrees'
 copies. Reserve `-Installed` for immediately before an install.
@@ -136,6 +139,5 @@ Document only what the code cannot show. Record service observations by version,
 decisions and their reasons, and safety rules. Follow [the decision guide](docs/agents/domain.md) instead of
 creating `docs/adr/`.
 
-Track bugs, features and follow-up work in [GitHub issues](docs/agents/issue-tracker.md). File review findings
-only when they meet the [review criteria](.claude/skills/build-issue/SKILL.md#3-review). Build the change or
-close the issue as not planned with a reason. Keep security reports private.
+Follow the [issue guide](docs/agents/issue-tracker.md#what-an-issue-is-for) to decide when the pull request
+is enough and which review findings need a separate issue. Keep security reports private.
