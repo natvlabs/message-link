@@ -49,7 +49,7 @@ object PhoneDiary {
 
 /**
  * The diary as it leaves the phone: every line is checked again here, so nothing but the fixed-format lines goes, whatever a caller wrote. A line is kept only
- * when it is the time, then one to [MAX_KINDS] lowercase kind words, then only `key=value` tokens whose values are letters, digits and `_ . : + - /`, at most
+ * when it is the time, then one to [MAX_KINDS] lowercase kind words, then only `key=value` tokens whose values are letters, digits and `_ . : + - / >`, at most
  * [MAX_VALUE] long. A value shaped like a phone number is blanked to `-` and its line kept, as an epoch time or a long sequence number has the same shape.
  * The rest is dropped and counted in the last line.
  */
@@ -60,11 +60,11 @@ internal object DiaryExport {
     private val stamp = Regex("""\d{2}-\d{2}""")
     private val clock = Regex("""\d{2}:\d{2}:\d{2}\.\d{3}""")
     private val kind = Regex("[a-z][a-z0-9_.-]*")
-    private val key = Regex("[a-z][a-z0-9_]*")
-    private val value = Regex("[A-Za-z0-9_.:+/-]{0,$MAX_VALUE}")
+    private val key = Regex("[a-z][a-z0-9_>]*")
+    private val value = Regex("[A-Za-z0-9_.:+/>-]{0,$MAX_VALUE}")
     // A phone number fits the characters: a value with a plus, or with ten digits or more in a row, is blanked. Epoch times and long sequence numbers look
     // the same, so the line stays with that value blanked rather than going.
-    private val phoneLike = Regex("""\+\d.*|.*\d{10,}.*""")
+    private val phoneLike = Regex(""".*\+\d.*|.*\d{10,}.*""")
 
     fun filter(lines: List<String>): List<String> {
         val kept = lines.mapNotNull(::clean)

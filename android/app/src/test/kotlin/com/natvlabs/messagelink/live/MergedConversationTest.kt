@@ -124,6 +124,44 @@ class MergedConversationTest {
         assertTrue(MergedConversation.all(SharedView(mapOf(key to row, SharedKeys.Merges.keyOf(profile) to changed), profile), chats).isEmpty())
     }
 
+    /** Voice person indexing preserves exact multiplicity, spam exclusion, and chats iteration order across multiple Voice members. */
+    @Test
+    fun voiceIndexingMatchesSameVoicePersonMultiplicityAndOrder() {
+        val profile = SharedKeys.profileOf("merged-voice-multiplicity")!!
+        val self = ChatParticipant("me", "Me", isSelf = true)
+        val pA = ChatParticipant("a", "A")
+        val pB = ChatParticipant("b", "B")
+
+        fun gv(id: String, participants: List<ChatParticipant>, spam: Boolean = false) = chat(id).copy(
+            network = "Google Voice", accountId = "gv:1", type = "single", participants = participants, isSpam = spam,
+        )
+
+        val vDup = gv("gv:1:t.dup", listOf(self, pA, pA))
+        val vPair = gv("gv:1:t.pair", listOf(self, pA, pB))
+        val vPairReversed = gv("gv:1:c.pair-rev", listOf(self, pB, pA))
+        val vDupCall = gv("gv:1:c.dup", listOf(self, pA, pA))
+        val vSpam = gv("gv:1:c.spam", listOf(self, pA, pA), spam = true)
+        val vEmpty = gv("gv:1:c.empty", listOf(self))
+
+        assertEquals(MergeEdits.voicePersonKey(vPair), MergeEdits.voicePersonKey(vPairReversed))
+        assertTrue(MergeEdits.voicePersonKey(vDup) != MergeEdits.voicePersonKey(vPair))
+        assertEquals(null, MergeEdits.voicePersonKey(vEmpty))
+
+        val row = MergeEdits.create(null, "merged:two", "Two", listOf(vDup, vPair).map(MergeEdits::snapshot))
+        val view = SharedView(mapOf(SharedKeys.Merges.keyOf(profile) to row), profile)
+        // Put vPairReversed before vDupCall in chats to verify iteration order is preserved when a merge has two Voice keys.
+        val chats = linkedMapOf(
+            vDup.id to vDup,
+            vPair.id to vPair,
+            vPairReversed.id to vPairReversed,
+            vSpam.id to vSpam,
+            vDupCall.id to vDupCall,
+            vEmpty.id to vEmpty,
+        )
+        val resolved = MergedConversation.all(view, chats).single()
+        assertEquals(listOf(vDup.id, vPair.id, vPairReversed.id, vDupCall.id), resolved.ids)
+    }
+
     private fun chat(id: String) = ChatSummary(id = id, title = id, network = "Google Messages", lastActivity = at,
         preview = ChatMessage(id = "$id-last", chatId = id, text = "Synthetic words", timestamp = at))
 

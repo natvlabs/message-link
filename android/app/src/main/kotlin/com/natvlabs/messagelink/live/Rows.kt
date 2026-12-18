@@ -161,7 +161,19 @@ object RepeatDays {
 
 /** What the shared rows say, read for one profile; [messengerScope] is the signed-in Messenger account's one-way scope (DraftOwners), null when unknown. */
 class SharedView(private val rows: Map<String, JsonElement>, private val profile: String?, private val messengerScope: String? = null) {
+    // Present row categories ("name", "chatpref", "snooze", "draft", "avatar-v2", ...), scanned once per view so absent categories skip hashing keys.
+    private val categories: Set<String> by lazy {
+        HashSet<String>().also { out ->
+            for (key in rows.keys) {
+                val colon = key.indexOf(':')
+                if (colon > 0) out += key.substring(0, colon)
+            }
+        }
+    }
+    private fun has(category: SharedCategory) = category.category in categories
+
     private fun <T> read(row: SharedCategory, serializer: KSerializer<T>): T? {
+        if (!has(row)) return null
         val key = row.keyOf(profile ?: return null)
         return rows[key]?.let { runCatching { RowJson.decodeFromJsonElement(serializer, it) }.getOrNull() }
     }
@@ -175,9 +187,16 @@ class SharedView(private val rows: Map<String, JsonElement>, private val profile
     }
 
     val labels: LabelBook by lazy { read(SharedKeys.Labels, LabelBook.serializer()) ?: LabelBook() }
+    internal val labelsById: Map<String, LabelRow> by lazy { labels.labels.associateBy { it.id } }
 
     /** Pinned conversations in the order the person put them, by the id the list shows. */
     val pinnedOrder: List<String> by lazy { read(SharedKeys.PinnedOrder, ListSerializer(String.serializer())) ?: emptyList() }
+    internal val pinnedRank: Map<String, Int> by lazy {
+        if (pinnedOrder.isEmpty()) emptyMap()
+        else HashMap<String, Int>(pinnedOrder.size * 2).also { out ->
+            pinnedOrder.forEachIndexed { index, id -> out.putIfAbsent(id, index) }
+        }
+    }
 
     /** Read on this or another device while the service could not be told (private reading), until the moment named. */
     val readHere: Map<String, Instant> by lazy {
@@ -197,9 +216,10 @@ class SharedView(private val rows: Map<String, JsonElement>, private val profile
      * conversation's is filed under its account as well (DraftOwners.FileUnder), so another Messenger account signed in later never shows it; while the
      * account is not known there is none to find.
      */
-    fun draftRow(chatId: String): DraftRow? = drafts.getOrPut(chatId) { Read(readDraft(chatId)) }.row
+    fun draftRow(chatId: String): DraftRow? = if (!hasDrafts) null else drafts.getOrPut(chatId) { Read(readDraft(chatId)) }.row
 
     private fun readDraft(chatId: String): DraftRow? {
+        if (!hasDrafts) return null
         val base = profile ?: return null
         val filed = if (chatId.startsWith("messenger:")) base + "\nowner:" + (messengerScope ?: return null) else base
         val value = rows[SharedKeys.Draft.keyOf(filed, chatId)] ?: return null
@@ -216,6 +236,7 @@ class SharedView(private val rows: Map<String, JsonElement>, private val profile
 
     /** A per-conversation setting ("Pinned", "Muted", "MarkedUnread", "Archived"): its row is keyed hash then setting, as the PC keys it. */
     fun preference(chatId: String, setting: String): PreferenceRow? {
+        if (!hasPreferences) return null
         val key = SharedKeys.chatPreferenceKey(profile ?: return null, chatId, setting)
         return rows[key]?.let { runCatching { RowJson.decodeFromJsonElement(PreferenceRow.serializer(), it) }.getOrNull() }
     }
@@ -223,6 +244,7 @@ class SharedView(private val rows: Map<String, JsonElement>, private val profile
 
     /** When "Remind me later" brings [chatId] back (SharedKeys.Snooze: {Version, Profile, ChatId, Until}); null when none is set. */
     fun snooze(chatId: String): Instant? {
+        if (!hasSnoozes) return null
         val key = SharedKeys.Snooze.keyOf(profile ?: return null, chatId)
         val row = rows[key] as? kotlinx.serialization.json.JsonObject ?: return null
         val until = (row["Until"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return null
@@ -232,6 +254,7 @@ class SharedView(private val rows: Map<String, JsonElement>, private val profile
     /** The messages the server keeps for later, each with its row's key: only a row under the key its own id gives it here (the PC's whole-list row and another profile's are not). */
     val scheduled: List<Pair<String, ScheduledRow>> by lazy {
         val base = profile ?: return@lazy emptyList()
+        if (!has(SharedKeys.Scheduled)) return@lazy emptyList()
         rows.entries.filter { SharedKeys.Scheduled.holds(it.key) }.mapNotNull { (key, value) ->
             val row = runCatching { RowJson.decodeFromJsonElement(ScheduledRow.serializer(), value) }.getOrNull() ?: return@mapNotNull null
             if (row.id.isEmpty() || row.chatId.isEmpty() || key != SharedKeys.Scheduled.keyOf(base, row.id)) null else key to row
@@ -241,6 +264,7 @@ class SharedView(private val rows: Map<String, JsonElement>, private val profile
     /** The server's repeating prompts, each with its row's key: only a row under the key its own id gives it here, as the scheduled ones are read. */
     val repeats: List<Pair<String, RepeatRow>> by lazy {
         val base = profile ?: return@lazy emptyList()
+        if (!has(SharedKeys.Repeat)) return@lazy emptyList()
         rows.entries.filter { SharedKeys.Repeat.holds(it.key) }.mapNotNull { (key, value) ->
             val row = runCatching { RowJson.decodeFromJsonElement(RepeatRow.serializer(), value) }.getOrNull() ?: return@mapNotNull null
             if (row.id.isEmpty() || row.chatId.isEmpty() || key != SharedKeys.Repeat.keyOf(base, row.id)) null else key to row
@@ -253,6 +277,7 @@ class SharedView(private val rows: Map<String, JsonElement>, private val profile
      */
     val unsettled: List<UnsettledRow> by lazy {
         val base = profile ?: return@lazy emptyList()
+        if (!has(SharedKeys.Refused)) return@lazy emptyList()
         rows.entries.filter { SharedKeys.Refused.holds(it.key) }.mapNotNull { (key, value) ->
             val row = runCatching { RowJson.decodeFromJsonElement(UnsettledRow.serializer(), value) }.getOrNull() ?: return@mapNotNull null
             if (row.operationId.isEmpty() || row.chatId.isEmpty() || key != SharedKeys.Refused.keyOf(base, row.operationId)) null else row
@@ -264,15 +289,24 @@ class SharedView(private val rows: Map<String, JsonElement>, private val profile
 
     /** The photo chosen for [id] (AvatarRows), on any device; null when none was. */
     fun avatar(id: String): AvatarRows.Choice? {
+        if (!hasAvatars) return null
         val key = AvatarRows.key(profile ?: return null, id)
         return AvatarRows.choiceOf(key, rows[key] ?: return null)
     }
 
     /** Whether any name was given (NameRows): without one, the list draws each conversation without looking any up. */
-    val hasNames: Boolean by lazy { rows.keys.any { SharedKeys.ContactName.holds(it) } }
+    val hasNames: Boolean get() = has(SharedKeys.ContactName)
+    /** Whether any per-conversation setting row is held. */
+    val hasPreferences: Boolean get() = has(SharedKeys.ChatPreference)
+    /** Whether any snooze row is held. */
+    val hasSnoozes: Boolean get() = has(SharedKeys.Snooze)
+    /** Whether any draft row is held. */
+    val hasDrafts: Boolean get() = has(SharedKeys.Draft)
+    /** Whether any custom photo row is held. */
+    val hasAvatars: Boolean get() = has(SharedKeys.Avatar)
 
     /** The name given to [id] (NameRows), on any device; null when none was. */
-    fun name(id: String): String? = NameRows.nameOf(rows[NameRows.key(profile ?: return null, id)])
+    fun name(id: String): String? = if (!hasNames) null else NameRows.nameOf(rows[NameRows.key(profile ?: return null, id)])
 
     /** The picture of the photo row [key]; null when it is gone or unreadable. */
     fun avatarBytes(key: String): ByteArray? = if (SharedKeys.Avatar.holds(key)) AvatarRows.bytesOf(rows[key]) else null

@@ -67,6 +67,32 @@ object MergeEdits {
 
     private const val VOICE = "Google Voice"
 
+    /**
+     * Canonical key for a one-to-one Google Voice conversation's other participants (with multiplicity), matching [sameVoicePerson].
+     * Null when [chat] is not a one-to-one Google Voice conversation with at least one other participant.
+     */
+    internal data class VoicePersonKey(val accountId: String, val others: List<String>)
+
+    internal fun voicePersonKey(chat: ChatSummary): VoicePersonKey? {
+        if (chat.network != VOICE || chat.type != "single") return null
+        var first: String? = null
+        var many: MutableList<String>? = null
+        for (person in chat.participants) {
+            if (person.isSelf == true) continue
+            if (first == null) first = person.id
+            else {
+                val list = many ?: ArrayList<String>(chat.participants.size).apply { add(first); many = this }
+                list.add(person.id)
+            }
+        }
+        val others = when {
+            many != null -> many.apply { sort() }
+            first != null -> listOf(first)
+            else -> return null
+        }
+        return VoicePersonKey(chat.accountId, others)
+    }
+
     fun isCall(chat: ChatSummary) = chat.isCallHistory || chat.network == VOICE && chat.preview?.callKind != null
 
     private fun sameOthers(member: List<ChatParticipant>, candidate: List<ChatParticipant>): Boolean {

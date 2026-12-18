@@ -78,12 +78,12 @@ object SharedKeys {
         return key
     }
 
-    // Keys by profile and category, then by id, the least recently asked going past [MEMO_IDS] (more than the list's 2,000 conversations).
+    // Keys by profile and category, then by id, the least recently asked going past [MEMO_IDS] (headroom for large inboxes without LRU thrashing).
     private class Memo : LinkedHashMap<String, String>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > MEMO_IDS
     }
     private val memos = HashMap<Pair<String, String>, Memo>()
-    private const val MEMO_IDS = 2_500
+    private const val MEMO_IDS = 16_000
     private const val MEMO_PROFILES = 24
 
     // One digest a thread: MessageDigest.getInstance looks its provider up every time.

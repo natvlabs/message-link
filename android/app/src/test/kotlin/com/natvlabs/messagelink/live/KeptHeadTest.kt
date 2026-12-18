@@ -126,4 +126,46 @@ class KeptHeadTest {
         val old = GZIPInputStream(text.inputStream()).use { WireJson.decodeFromStream(Remembered.serializer(), it) }
         assertEquals(big.chats, old.chats)
     }
+
+    /** KeyHandle caches the SecretKey handle across reads, reloads once on keystore/key errors, and leaves it cached on ciphertext errors. */
+    @Test
+    fun keyHandleCachesReloadsOnKeyErrorsAndIgnoresCipherErrors() {
+        var loads = 0
+        fun makeKey(): javax.crypto.SecretKey {
+            val n = (++loads).toByte()
+            return javax.crypto.spec.SecretKeySpec(ByteArray(32) { n }, "AES")
+        }
+        val handle = KeyHandle(::makeKey)
+
+        val k1 = handle.get()
+        assertSame(k1, handle.get())
+        assertEquals(1, loads)
+
+        // Key failure (InvalidKeyException, KeyStoreException, UnrecoverableKeyException, or wrapped cause) reloads once and retries.
+        for (failure in listOf(
+            java.security.InvalidKeyException("stale"),
+            java.security.KeyStoreException("binder"),
+            java.security.UnrecoverableKeyException("gone"),
+            RuntimeException("wrapped", java.security.InvalidKeyException("inner")),
+        )) {
+            val before = loads
+            var attempts = 0
+            val used = handle.withKey { secret ->
+                attempts++
+                if (attempts == 1) throw failure
+                secret
+            }
+            assertEquals(2, attempts)
+            assertEquals(before + 1, loads)
+            assertSame(used, handle.get())
+        }
+
+        // Unrelated exception (e.g. tampered ciphertext AEADBadTagException) is rethrown without clearing or reloading the key.
+        val beforeBadTag = loads
+        val thrown = runCatching {
+            handle.withKey { throw javax.crypto.AEADBadTagException("tampered") }
+        }.exceptionOrNull()
+        assertEquals(javax.crypto.AEADBadTagException::class.java, thrown?.javaClass)
+        assertEquals(beforeBadTag, loads)
+    }
 }

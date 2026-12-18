@@ -10,8 +10,10 @@ import com.natvlabs.messagelink.protocol.HistorySyncResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,6 +84,8 @@ internal class ThreadCopy(
     private val keptLatest = java.util.concurrent.ConcurrentHashMap<String, KeptConversation>()
     private val keptQueue = Channel<String>(Channel.UNLIMITED)
     private var keptWriter: Job? = null
+    // In-flight disk recalls by member id, so a pre-warm and an opening arriving mid-read share one disk read instead of decrypting twice.
+    private val recalling = HashMap<String, Deferred<KeptConversation?>>()
 
     // ---- What is held ----
 
@@ -442,11 +446,25 @@ internal class ThreadCopy(
 
     /**
      * The copies kept on the phone of [members] (none held), drawn at once as the PC draws its kept history, stale until their newest page is read. Every copy
-     * read is returned, also one held meanwhile (which is left as it is); null without a store.
+     * read is returned, also one held meanwhile (which is left as it is); null without a store. Reads run in parallel on [io].
      */
     suspend fun recallKept(members: List<String>): List<KeptConversation>? {
         if (store == null) return null
-        val kept = members.mapNotNull { member -> readKept(member)?.let { member to it } }
+        if (members.isEmpty()) return emptyList()
+        val reads = members.map { member ->
+            member to recalling.getOrPut(member) {
+                scope.async(io) {
+                    keptLatest[member] ?: runCatching { store.readConversation(member) }.getOrNull()
+                }
+            }
+        }
+        val kept = try {
+            reads.mapNotNull { (member, deferred) -> deferred.await()?.let { member to it } }
+        } finally {
+            for ((member, deferred) in reads) {
+                if (recalling[member] === deferred) recalling.remove(member)
+            }
+        }
         for ((member, copy) in kept) {
             if (member in held) continue
             val sorted = copy.messages.sortedWith(WholeHistory.order)

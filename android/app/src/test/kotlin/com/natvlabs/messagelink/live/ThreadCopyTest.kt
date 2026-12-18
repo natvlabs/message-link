@@ -11,6 +11,7 @@ import com.natvlabs.messagelink.protocol.HistoryOlderResult
 import com.natvlabs.messagelink.protocol.HistorySyncResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.time.Instant
@@ -837,5 +838,36 @@ class ThreadCopyTest {
         assertFalse(copies.readAhead("c", "e.1", HistorySyncResult("e.3", messages = listOf(m("b", 2)))))
         assertTrue(copies.readAhead("c", "e.2", HistorySyncResult("e.3", messages = listOf(m("b", 2)))))
         assertEquals(listOf("a", "b"), copies.messagesOf("c")!!.map { it.id })
+    }
+
+    /** Recalling multiple merge members runs their disk reads in parallel and deduplicates overlapping recalls of the same member. */
+    @Test
+    fun recallKeptReadsMembersInParallelAndDeduplicatesInFlightReads() = runBlocking {
+        val bothEntered = java.util.concurrent.CountDownLatch(2)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+        val store = object : InboxMemory {
+            override fun readHead(): Remembered? = null
+            override fun read(): Remembered? = null
+            override fun write(remembered: Remembered) {}
+            override fun forget() {}
+            override fun readConversation(chatId: String): KeptConversation {
+                calls.computeIfAbsent(chatId) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
+                bothEntered.countDown()
+                assertTrue("reads ran sequentially instead of in parallel", bothEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                return KeptConversation(listOf(m("$chatId-1", 1, chatId)), revision = "e.1")
+            }
+        }
+        val copies = ThreadCopy(store, this, {}, Dispatchers.IO) { now }
+        val first = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { copies.recallKept(listOf("a", "b")) }
+        assertTrue("both parallel reads started", bothEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val second = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { copies.recallKept(listOf("a", "b")) }
+        release.countDown()
+        assertEquals(2, first.await()!!.size)
+        assertEquals(2, second.await()!!.size)
+        assertEquals(1, calls["a"]!!.get())
+        assertEquals(1, calls["b"]!!.get())
+        assertTrue(copies.holds("a") && copies.holds("b"))
     }
 }

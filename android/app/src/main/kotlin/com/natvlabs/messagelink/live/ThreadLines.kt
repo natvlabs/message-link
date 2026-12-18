@@ -19,7 +19,7 @@ internal object ThreadLines {
     class Change(
         val rows: String, val newest: String, val landed: Int, val gone: Int, val sender: String?, val side: String?, val route: String?,
         val statusMoved: Int, val readersMoved: Int, val reactionsChanged: Int, val changedOther: Int, val lead: String, val fresh: String,
-        /** What changed in those messages, by part and count ("body:48,time:2"); empty when none did. */
+        /** What changed in those messages, by part and count ("body:48/time:2"); empty when none did. */
         val otherKinds: String = "",
     ) {
         /**
@@ -101,7 +101,7 @@ internal object ThreadLines {
         val side = if (!same) null else if (newestA!!.outgoing == newestB!!.outgoing) SAME else if (newestB.outgoing) "in>out" else "out>in"
         val route = if (!same) null else if (newestA!!.route == newestB!!.route) SAME else "${newestA.route?.name ?: NONE}>${newestB.route?.name ?: NONE}"
         val change = Change("${a.size}>${b.size}", newest, landed, gone, sender, side, route, statusMoved, readersMoved, reactionsChanged, changedOther, lead,
-            fresh, otherKinds.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).joinToString(",") { "${it.key}:${it.value}" })
+            fresh, otherKinds.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).joinToString("/") { "${it.key}:${it.value}" })
         // No newest on either side (only sends on their way, or nothing) has no sender, side or route to have changed.
         val nothing = a.size == b.size && newest == SAME && landed == 0 && gone == 0 && (sender ?: SAME) == SAME && (side ?: SAME) == SAME &&
             (route ?: SAME) == SAME &&
