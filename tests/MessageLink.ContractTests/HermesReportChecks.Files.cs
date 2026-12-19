@@ -362,19 +362,30 @@ internal static partial class HermesReportChecks
     private static async Task FilePartialAsync()
     {
         await using var rig = await Rig.StartAsync();
-        await using var door = await Door.StartAsync(rig);
+        await rig.Backend.ConfigureAsync("http://hermes.test:8642", [new("mltest", null), new("default", "key-default")]);
+        // Flushing the file part can finish before the report handler even sees the request.
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var door = await Door.StartAsync(rig, home: address =>
+        {
+            var home = ServerPage.FromHome(address);
+            entered.TrySetResult();
+            return home;
+        });
         var token = await rig.Backend.IssueReportTokenAsync("mltest");
+        var other = await rig.Backend.IssueReportTokenAsync("default");
         var before = (await rig.MessagesAsync()).Count;
+        var broken = new Broken(entered.Task);
         try
         {
-            await door.PostAsync(token, new Broken(), path: FilesPath);
+            await door.PostAsync(token, broken, path: FilesPath);
             Check(false, "a body that broke off was answered");
         }
-        catch (HttpRequestException) { }
-        await Until(() => door.AllLogs().Contains("hermes report outcome=refused reason=", StringComparison.Ordinal), "the server giving up on the body");
+        catch (HttpRequestException failure) when (failure.InnerException == broken.Cut) { }
+        await Until(() => door.AllLogs().Contains("hermes report outcome=refused reason=body", StringComparison.Ordinal), "the server giving up on the body");
         Check(Kept(rig).Length == 0 && rig.Backend.Threads.ListFiles().Count == 0 && (await rig.MessagesAsync()).Count == before, "a body that broke off keeps nothing");
-        Check((await door.PostAsync(token, Upload([7, 7, 7], "after.bin", "application/octet-stream"), path: FilesPath)).Delivered, "and the next file is taken");
-        Console.WriteLine("PASS Hermes files: an upload that breaks off keeps nothing, and the next is taken");
+        Check((await door.PostAsync(other, Upload([7, 7, 7], "after.bin", "application/octet-stream"), path: FilesPath)).Delivered, "another profile's file is taken");
+        Check(rig.Backend.Threads.ListFiles().Single() is { Profile: "default", Name: "after.bin" }, "only the other profile's file was kept");
+        Console.WriteLine("PASS Hermes files: an upload that breaks off keeps nothing, and another profile's file is taken");
     }
 
     // The minimum rate, shortened: 64 KB a second over each second. Trickle and the slow reader move about 20 KB a
@@ -540,12 +551,19 @@ internal static partial class HermesReportChecks
     // A form whose file part breaks off part way: the connection fails under it.
     private sealed class Broken : HttpContent
     {
-        public Broken() => Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=cut");
+        private readonly Task entered;
+        public IOException Cut { get; } = new("broken off");
+        public Broken(Task entered)
+        {
+            this.entered = entered;
+            Headers.ContentType = MediaTypeHeaderValue.Parse("multipart/form-data; boundary=cut");
+        }
         protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
         {
             await stream.WriteAsync(Encoding.ASCII.GetBytes("--cut\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n\r\n" + new string('a', 4096)));
             await stream.FlushAsync();
-            throw new IOException("broken off");
+            await Within(entered, "the report handler receiving the upload");
+            throw Cut;
         }
         protected override bool TryComputeLength(out long length) { length = 1 << 20; return true; }
     }
