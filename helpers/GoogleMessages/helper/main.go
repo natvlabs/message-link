@@ -67,6 +67,7 @@ type adapter struct {
 	downloads         sync.Mutex
 	lists             sync.Mutex
 	mediaMu           sync.Mutex
+	videoOffers       map[string]string
 	mediaRefs         map[string]*gmproto.MediaContent
 	fullSizeTargets   map[string]fullSizeTarget
 	fullSizeRequested map[fullSizeTarget]bool
@@ -180,6 +181,9 @@ func (a *adapter) publishMessage(e *libgm.WrappedMessage) {
 		kind = "messageUpdate"
 	}
 	v := a.viewMessage(e.Message)
+	if !e.IsOld {
+		a.offerVideos(e.Message, v.Media)
+	}
 	if a.out != nil {
 		a.out.write(response{Event: kind, Result: v})
 	}
@@ -209,6 +213,8 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 		return a.actionCall(ctx, r)
 	case "ui.updateChat":
 		return a.updateChatCall(ctx, r)
+	case "ui.videoAhead":
+		return a.videoAhead(ctx, r)
 	case "ui.mediaRead":
 		return a.mediaRead(ctx, r)
 	case "ui.mediaRelearn":

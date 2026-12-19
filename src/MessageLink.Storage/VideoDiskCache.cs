@@ -16,10 +16,12 @@ public sealed class VideoSession
 
 // A video is published and evicted as a unit. The server's protector authenticates each part independently,
 // including its owner, position, total length and the write it belongs to. SQLite holds no clear media or names.
-public sealed class VideoDiskCache(string path, IStateProtector protector, long capacity = 2L * 1024 * 1024 * 1024, TimeProvider? time = null)
+public sealed class VideoDiskCache(string path, IStateProtector protector, long capacity = 2L * 1024 * 1024 * 1024, TimeProvider? time = null,
+    Func<string, long?>? available = null)
 {
     private readonly TimeProvider clock = time ?? TimeProvider.System;
     private const int Chunk = 1024 * 1024, Limit = 100 * Chunk;
+    public const int AheadLimit = 25 * Chunk;
     private readonly SemaphoreSlim writes = new(1);
     private readonly SemaphoreSlim clears = new(1);
     private readonly Dictionary<string, VideoSession> sessions = [];
@@ -65,6 +67,50 @@ public sealed class VideoDiskCache(string path, IStateProtector protector, long 
         }
         catch { db.Dispose(); throw; }
     }
+
+    // One total for the server. Charge attempts before asking the helper, even if the
+    // connection drops or the server stops. Clearing cached media leaves the total alone.
+    public async Task<bool> ReserveAheadAsync(long bytes, CancellationToken token)
+    {
+        if (bytes is <= 0 or > AheadLimit) return false;
+        await writes.WaitAsync(token);
+        try
+        {
+            var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+            if ((available ?? FreeSpace)(folder) is not long free || free < 1024L * Chunk + bytes) return false;
+            using var db = Open(create: true);
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = """
+                PRAGMA synchronous=FULL;
+                CREATE TABLE IF NOT EXISTS video_budget(
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1), day INTEGER NOT NULL, used INTEGER NOT NULL);
+                """;
+            cmd.ExecuteNonQuery();
+            cmd.CommandText = """
+                INSERT INTO video_budget VALUES(1,$day,$bytes)
+                ON CONFLICT(singleton) DO UPDATE SET
+                    day=$day, used=CASE WHEN day<$day THEN $bytes ELSE used+$bytes END
+                WHERE day<$day OR (day=$day AND used BETWEEN 0 AND $limit-$bytes);
+                """;
+            cmd.Parameters.AddWithValue("$day", DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime).DayNumber);
+            cmd.Parameters.AddWithValue("$bytes", bytes);
+            cmd.Parameters.AddWithValue("$limit", 500 * Chunk);
+            token.ThrowIfCancellationRequested();
+            return cmd.ExecuteNonQuery() == 1;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SqliteException) { return false; }
+        finally { writes.Release(); }
+    }
+
+    // Ask about the cache folder itself, including a mounted volume below a drive root.
+    private static long? FreeSpace(string folder)
+    {
+        if (!OperatingSystem.IsWindows()) return new DriveInfo(folder).AvailableFreeSpace;
+        return GetDiskFreeSpaceExW(folder, out var bytes, out _, out _) ? bytes : null;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
+    private static extern bool GetDiskFreeSpaceExW(string path, out long available, out long total, out long free);
 
     private static byte[] Header(string id, string stamp, int total, int number) =>
         Encoding.ASCII.GetBytes(FormattableString.Invariant($"video-1/{id}/{stamp}/{total}/{number}/"));

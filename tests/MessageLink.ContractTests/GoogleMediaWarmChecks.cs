@@ -158,7 +158,7 @@ internal static class GoogleMediaWarmChecks
             }
 
             await google.StopAsync();
-            Console.WriteLine("PASS Full-size Google photos that arrive, are sent from another device or are caught up are downloaded ahead once each; previews, placeholders, deleted messages, videos and oversized files are not");
+            Console.WriteLine("PASS Full-size Google photos that arrive, are sent from another device or are caught up are downloaded ahead once each; previews, placeholders, deleted messages, unverified videos and oversized files are not");
         }
         finally
         {

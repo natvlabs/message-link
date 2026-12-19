@@ -81,6 +81,10 @@ library, not a Google API.
   format and download, and gives each qualifying download a fresh identifier. Missing or inconsistent evidence
   on any chunk leaves the video uncached. Earlier copies in the picture cache can play until expiry without renewal
   or promotion. A still remains a picture.
+- Only a live event can offer a Google Messages video for automatic download. The server waits for photos
+  across accounts, then takes one original at a time, up to 25 MB each. It skips unknown sizes and never
+  searches history for videos. See [video downloads](research/GOOGLE_MESSAGES_MEDIA.md#automatic-video-downloads)
+  for the limits and the helper checks.
 - `UploadMedia` fills no `Dimensions`. A preview's media id changes at full size. Google shows each photo of a set as
   its own message.
 - Sending a photo and its caption in one `SendMessageRequest`, as upstream does, twice left the text pending and sent no

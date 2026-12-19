@@ -43,12 +43,12 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
     public GoogleMessagesBackend Google => google;
     public MediaDownloads Downloads => MediaDownloads.Of(disk);
 
-    private MediaDownloadRig(string service, IStateProtector? sealing)
+    private MediaDownloadRig(string service, IStateProtector? sealing, MediaDiskCache? shared)
     {
         this.service = service;
-        disk = new(scratch.PathOf("media.db"), sealing ?? new CopyingProtector());
+        disk = shared ?? new(scratch.PathOf("media.db"), sealing ?? new CopyingProtector());
         Downloads.Log = Lines.Enqueue;
-        var slot = new ProviderAccountSlot(null, scratch.Root);
+        var slot = new ProviderAccountSlot(shared is null ? null : new string('b', 32), scratch.Root);
         google = new(new GoogleArchive(new MessageArchive(scratch.PathOf("archive.db"), protector)), Tokens,
             new PrivateState(new SqlitePrivateStateStore(scratch.PathOf("state.db"), protector), Tokens), protector, slot) { HistoryIndexingEnabled = false, ReconnectPause = TimeSpan.FromMinutes(5) };
         GoogleMedia = new(google, Tokens, disk);
@@ -58,7 +58,7 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
         {
             "hello" => new { protocol = service == "google" ? 7 : 2 },
             "session" => new { accountKey = InstagramAccount, seqID = 1 },
-            "ui.mediaRead" => await Helper.ReadAsync(parameters),
+            "ui.mediaRead" or "ui.videoAhead" => await Helper.ReadAsync(parameters),
             "ui.chatList" or "ui.chats" => Array.Empty<object>(),
             _ => new { },
         });
@@ -66,9 +66,9 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
         instagram.Helper.Launcher = helpers;
     }
 
-    public static async Task<MediaDownloadRig> StartAsync(string service, IStateProtector? sealing = null, IVideoFrameExtractor? frames = null)
+    public static async Task<MediaDownloadRig> StartAsync(string service, IStateProtector? sealing = null, IVideoFrameExtractor? frames = null, MediaDiskCache? shared = null)
     {
-        var rig = new MediaDownloadRig(service, sealing);
+        var rig = new MediaDownloadRig(service, sealing, shared);
         switch (service)
         {
             case "google":
@@ -126,6 +126,13 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
         id = "m-" + id, chatId = "c1", sender = "p1", text = "", at = DateTimeOffset.UtcNow, status = "INCOMING_COMPLETE",
         media = new[] { new { id, name = "a.jpg", mime = "image/jpeg", size = File.Length, width = 800, height = 600, thumbnail = false, fullSize = true } },
     });
+
+    public void ArriveVideo(string id, int size = 12, string? offer = "same-download", bool live = true) =>
+        helpers.Started[^1].Emit(live ? "message" : "messageUpdate", new
+        {
+            id = "m-" + id, chatId = "c1", sender = "p1", text = "", at = DateTimeOffset.UtcNow, status = "INCOMING_COMPLETE",
+            media = new[] { new { id, name = "a.mp4", mime = "video/mp4", size, fullSize = true, videoOffer = offer } },
+        });
 
     private string Id(string name) => service switch
     {
