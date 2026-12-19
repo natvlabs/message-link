@@ -24,6 +24,7 @@ internal static class ServerCompositionChecks
     {
         Layout();
         await ComposedAsync();
+        await CleanupDuringLoadAsync();
         await OneAssemblyAsync();
         await StopCheckAsync();
         await RestoreOrderAsync();
@@ -34,6 +35,43 @@ internal static class ServerCompositionChecks
         await PacedAsync();
         await SkippedRestoreAsync();
         await SignInPortsAsync();
+    }
+
+    // Pin a profile so the startup readers need shared.db even with no accounts. The creation line comes
+    // from inside the first transaction, while Windows still refuses to delete the file.
+    private static async Task CleanupDuringLoadAsync()
+    {
+        var root = Temporary();
+        var keysRoot = Temporary();
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        void Log(string line)
+        {
+            if (line != "shared store created") return;
+            opened.TrySetResult();
+            Check(release.Wait(Waits.Patience), "cleanup blocked the caller during a startup read");
+        }
+
+        var (keys, refusal) = LinuxServerKeys.Prepare(root, keysRoot, _ => { });
+        Check(keys is not null, "keys: " + refusal);
+        var store = new SharedStateStore(ServerLayout.Linux(root, keysRoot).Shared, new FileKeyStateProtector(keys!.StateKey));
+        Check(await store.Space.PinAsync(SharedRig.LocalKey, "import") == SpacePin.Pinned);
+        var composed = LinuxServerStartup.Compose(root, keys, Log);
+        Task? cleanup = null;
+        try
+        {
+            await Within(opened.Task);
+            cleanup = HarnessServer.DisposeComposedAsync(composed);
+            Check(!cleanup.IsCompleted, "cleanup finished while shared.db was open");
+        }
+        finally
+        {
+            release.Set();
+            await Within(cleanup ?? HarnessServer.DisposeComposedAsync(composed));
+            Directory.Delete(root, true);
+            Directory.Delete(keysRoot, true);
+        }
+        Console.WriteLine("PASS A scratch server finishes its startup reads before its folder is deleted");
     }
 
     // The start's restore paced by its ledger, once for both servers (ComposedServer.PacedRestoreAsync). Each way the
@@ -893,8 +931,7 @@ internal static class ServerCompositionChecks
             foreach (var composed in new[] { windows, linux })
             {
                 composed.EndRestores();
-                composed.Host.Dispose();
-                await composed.Services.DisposeAsync();
+                await HarnessServer.DisposeComposedAsync(composed);
             }
         }
 
@@ -902,8 +939,7 @@ internal static class ServerCompositionChecks
         {
             MessageLink.App.Services.Helpers.HelperConnection.Allowed = allowed;
             MessageLink.App.Services.Helpers.HelperConnection.AfterSpawn = afterSpawn;
-            foreach (var folder in new[] { Windows, Linux, KeysRoot })
-                try { Directory.Delete(folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            foreach (var folder in new[] { Windows, Linux, KeysRoot }) Directory.Delete(folder, true);
         }
     }
 

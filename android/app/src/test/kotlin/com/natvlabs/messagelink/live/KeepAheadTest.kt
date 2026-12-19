@@ -16,6 +16,14 @@ class KeepAheadTest {
     private fun row(id: String, time: Long, vararg members: String) =
         Chat(id, "Sample", emptyList(), emptyList(), messages = emptyList(), lastActivity = Instant.ofEpochSecond(time), sourceChatIds = members.toList())
 
+    @Test fun photosFollowTheEightNewestInboxRowsIncludingMergedMembers() {
+        val rows = listOf(row("messenger:old", 1).copy(pinned = true), row("messenger:spam", 20).copy(spam = true),
+            row("messenger:archive", 21).copy(archived = true), row("merged:1", 10, "google-direct:a", "instagram:b", "messenger:c")) +
+            (2..8).map { row("messenger:$it", it.toLong()) }
+        assertEquals(listOf(listOf("google-direct:a", "messenger:c")) + (8 downTo 2).map { listOf("messenger:$it") },
+            AheadPictures.recent(rows))
+    }
+
     @Test
     fun inboxOrderKeepsQuietMembersTogetherEvenAtTheLimit() {
         val pinned = row("merged:pin", 1, "messenger:p", "gvoice:call", "instagram:i").copy(pinned = true)

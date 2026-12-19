@@ -1,5 +1,9 @@
 package com.natvlabs.messagelink.push
 
+import com.natvlabs.messagelink.live.AheadPictures
+import com.natvlabs.messagelink.live.WholeHistory
+import com.natvlabs.messagelink.live.PictureReads
+import com.natvlabs.messagelink.live.tileName
 import com.natvlabs.messagelink.live.PictureFiles
 import com.natvlabs.messagelink.live.KeptConversation
 import com.natvlabs.messagelink.live.LinkPictures
@@ -10,7 +14,8 @@ import com.natvlabs.messagelink.live.wordOf
 import com.natvlabs.messagelink.live.serviceOf
 import com.natvlabs.messagelink.live.isPicture
 import com.natvlabs.messagelink.model.Picture
-import com.natvlabs.messagelink.model.Service
+import com.natvlabs.messagelink.protocol.ChatMessage
+import com.natvlabs.messagelink.protocol.ChatSummary
 import com.natvlabs.messagelink.protocol.Connection
 import com.natvlabs.messagelink.protocol.HistoryFeedResult
 import com.natvlabs.messagelink.protocol.MediaChunk
@@ -26,28 +31,62 @@ import kotlinx.coroutines.withTimeoutOrNull
  * connection is open. Opened later, the conversation draws them at once rather than as a grey tile until a new connection is made, which can take
  * seconds (a 7 s reconnect left a photo grey for 3 s).
  *
- * Only photos someone else sent, the smaller copy a conversation draws, a few a read. Never Instagram's: its background reads are budgeted.
+ * Only incoming photos and supplied thumbnails, using the copy a conversation draws. Never Instagram's: its background reads are budgeted.
  */
 internal object PushPictures {
     private const val MOST = 6
     private const val CHUNK = 1 shl 20
     private const val PICTURE_MS = 20_000L
 
-    /** The photos in [result] worth reading ahead, in order. */
-    fun wanted(result: HistoryFeedResult): List<MessageAttachment> =
-        result.changes.asSequence()
-            .filter { serviceOf(it.chatId).let { service -> service != null && service != Service.Instagram } }
-            .flatMap { it.messages.asSequence() }
-            .filter { !it.isOutgoing && !it.isDeleted }
-            .flatMap { it.attachments.asSequence() }
-            // A preview Google holds while its phone fetches the whole photo is never kept (PictureFiles), so it is not read ahead either.
-            .filter { it.type == "img" && it.id != null && it.link == null && it.availability == null && it.mimeType?.startsWith("video/") != true }
-            .distinctBy { it.id }
-            .take(MOST)
-            .toList()
+    /** One budget across all feed pages and the job's linger. A later edit or removal replaces the earlier candidate. */
+    class Batch(private val ahead: List<String>, rows: List<ChatSummary> = emptyList()) {
+        private val spam = rows.filter { it.isSpam }.mapTo(mutableSetOf()) { it.id }
+        private val pending = mutableMapOf<String, MutableMap<String, ChatMessage>>()
+        private val tried = mutableSetOf<String>()
+        private var first = true
+
+        suspend fun take(result: HistoryFeedResult, done: Boolean, sync: suspend (String) -> List<ChatMessage>?,
+            has: (Picture) -> Boolean, prepare: suspend (Picture) -> Unit) {
+            if (tried.size == MOST) return
+            if (result.reset) pending.clear()
+            for (row in result.rows) {
+                if (row.isSpam) spam.add(row.id) else spam.remove(row.id)
+            }
+            for (change in result.changes) {
+                val id = change.chatId
+                if (change.reset || change.truncated) pending.remove(id)
+                for (message in change.messages) {
+                    if (message.chatId != id) continue
+                    if (message.attachments.isEmpty() || message.isHidden || message.isDeleted) pending[id]?.remove(message.id)
+                    else pending.getOrPut(id) { mutableMapOf() }[message.id] = message
+                }
+                for (removed in change.removed) pending[id]?.remove(removed)
+            }
+            for (id in result.removedRows) pending.remove(id)
+            if (!done) return
+            if (first) {
+                first = false
+                // The just-synced copy also supplies photos when the feed cursor was already up to date.
+                for (id in ahead) sync(id)?.let { messages ->
+                    pending[id] = messages.filter { it.chatId == id }.associateByTo(mutableMapOf()) { it.id }
+                }
+            }
+            for (id in spam) pending.remove(id)
+            val newest = pending.values.asSequence().flatMap { it.values }
+                .sortedWith(compareByDescending<ChatMessage> { it.chatId in ahead }.then(WholeHistory.order.reversed()))
+            val wanted = AheadPictures.incoming(newest)
+                .filterNot { it.key in tried || has(it) }
+                .take(MOST - tried.size).toList()
+            pending.clear()
+            for (picture in wanted) {
+                tried += picture.key
+                prepare(picture)
+            }
+        }
+    }
 
     suspend fun recentLinks(head: Remembered, ahead: List<String>, copy: (String) -> KeptConversation?,
-        target: PushTarget? = null, version: Int = 0, prepare: suspend (MessageAttachment) -> Boolean) {
+        target: PushTarget? = null, version: Int = 0, prepare: suspend (Picture) -> Boolean) {
         val inbox = OfflineInbox(head)
         val ids = (ahead + head.chats.sortedByDescending { it.lastActivity }.map { it.id }).distinct()
             .filter { it !in head.owed && LinkPictures.supports(it) }
@@ -55,22 +94,20 @@ internal object PushPictures {
             val row = inbox.chat(id) ?: return@recent emptyList()
             val privateReading = inbox.readsPrivately(wordOf(serviceOf(id)!!))
             target?.linksWhileAway(id, privateReading, version) ?: LinkPictures.wanted(row, copy(id)?.messages.orEmpty(), privateReading, version = version)
-        }) { image -> LinkPictures.reading(image.id!!) { prepare(image) } }
+        }) { image ->
+            val picture = Picture(image.id!!, image)
+            PictureReads.reading(picture.tileName) { prepare(picture) }
+        }
     }
 
-    /** Reads each of [photos] the store does not hold yet; how many it kept. A photo that cannot be read is left to the conversation. */
-    suspend fun keep(connection: Connection, files: PictureFiles, photos: List<MessageAttachment>, current: () -> Boolean = { true }): Int {
-        var kept = 0
-        for (photo in photos) {
-            val picture = Picture(photo.id!!, photo)
-            if (files.has(picture)) continue
-            // Each bounded: one the server stalls is left to the conversation rather than holding up the catch-up and the photos after it.
-            val bytes = try { withTimeoutOrNull(PICTURE_MS) { read(connection, photo) } } catch (e: CancellationException) { throw e } catch (e: Exception) { null } ?: continue
-            if (!isPicture(bytes) || !current()) continue
-            files.write(picture, inline = true, bytes)
-            kept++
-        }
-        return kept
+    suspend fun keep(connection: Connection, files: PictureFiles, picture: Picture, current: () -> Boolean): Boolean {
+        if (!current() || files.has(picture)) return false
+        val bytes = try {
+            withTimeoutOrNull(PICTURE_MS) { read(connection, picture.attachment, current) }
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { null } ?: return false
+        if (!isPicture(bytes) || !current()) return false
+        files.write(picture.tileName, bytes, current)
+        return true
     }
 
     internal fun request(photo: MessageAttachment, offset: Long, version: Int): MediaReadParams? {
@@ -80,9 +117,10 @@ internal object PushPictures {
     }
 
     // Use one connection throughout. A retry after reconnect could reach an older server.
-    suspend fun read(connection: Connection, photo: MessageAttachment): ByteArray? {
+    suspend fun read(connection: Connection, photo: MessageAttachment, current: () -> Boolean): ByteArray? {
         val bytes = java.io.ByteArrayOutputStream()
         do {
+            if (!current()) return null
             val chunk = connection.call(Methods.MediaRead, paramsOf(request(photo, bytes.size().toLong(), connection.version) ?: return null), MediaChunk.serializer())
             val data = java.util.Base64.getDecoder().decode(chunk.data)
             if (data.isEmpty() || chunk.total !in 1..PictureFiles.MAX_PICTURE || bytes.size().toLong() + data.size > chunk.total) return null

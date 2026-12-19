@@ -80,6 +80,7 @@ internal sealed class ProtocolServer : IDisposable
     private readonly TypingHub typingHub;
     private readonly ServerSavedPhotos savedPhotos;
     private readonly ConversationHistory history;
+    private Task startupReads = Task.CompletedTask;
     internal ConversationHistory ConversationHistory => history;
     // The providers' catch-ups, which only the real server announces.
     private readonly BackendCaughtUp? caughtUp;
@@ -171,7 +172,7 @@ internal sealed class ProtocolServer : IDisposable
         // The records of sends that may not have gone, ordinary and scheduled, have this one writer.
         var unsettled = new ServerUnsettledSends(shared, core.Clock, log);
         unsettled.Watch(eventLog, history);
-        unsettled.Serve(journal);
+        var unsettledStart = unsettled.ServeAsync(journal);
         // Files on their way to a send spill under a per-run key (UploadCipher).
         var uploads = new UploadStore(folder: core.UploadFolder, log: log);
         // The reads the history can answer (pages, held messages, resolves, peeks, windows) and the changes it reads back
@@ -217,7 +218,7 @@ internal sealed class ProtocolServer : IDisposable
         // Loaded and started off this thread: a message found sending is carried as interrupted, one whose window
         // passed while the server was down is held, and the rest wait for their time. A start that fails is tried again
         // (ServerScheduledSends.StartWithRetryAsync); nothing is sent by a schedule that has not loaded.
-        _ = scheduled.StartWithRetryAsync();
+        server.startupReads = Task.WhenAll(unsettledStart, scheduled.StartWithRetryAsync());
         repeats?.Start();
         // The whole history is kept whether or not a client is connected: its store opens, and the providers' feed runs
         // from now on.
@@ -239,6 +240,11 @@ internal sealed class ProtocolServer : IDisposable
     /// <summary>Stops publishing state. A transport calls it before it closes its clients, and <see cref="Dispose"/>
     /// repeats it harmlessly.</summary>
     public void StopPublishing() => StatePublisher.Dispose();
+
+    // A scratch server's folder goes away while the process keeps running. Stop the timers and let
+    // their reads finish before Dispose closes the serial thread that resumes the schedule's load.
+    internal Task StopBackgroundReadsAsync() =>
+        Task.WhenAll(startupReads, Scheduled.StopAsync(), Repeats?.StopAsync() ?? Task.CompletedTask);
 
     public void Dispose()
     {

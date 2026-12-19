@@ -379,6 +379,35 @@ class LiveInboxTest {
     }
 
     @Test
+    fun recentPhotosArePreparedWithoutOpeningAndStopOnBackground() = runBlocking {
+        val memory = Kept()
+        val chatId = "google-direct:becca"
+        val photos = (1..4).map { n ->
+            val photo = com.natvlabs.messagelink.protocol.MessageAttachment(type = "img", id = "google-media:kept$n")
+            com.natvlabs.messagelink.protocol.ChatMessage(id = "kept$n", chatId = chatId, attachments = listOf(photo))
+        }
+        memory.writeConversation(chatId, KeptConversation(photos))
+        val prepared = kotlinx.coroutines.channels.Channel<String>(10)
+        val stopped = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val inbox = LiveInbox(scope, joined(), "0.1-test", memory, preparePicture = { _, picture ->
+            if (picture.key.startsWith("google-media:kept")) {
+                prepared.send(picture.key)
+                if (picture.key.endsWith("2")) try { kotlinx.coroutines.awaitCancellation() } finally { stopped.complete(Unit) }
+            }
+            true
+        })
+        inbox.start()
+        try {
+            withTimeout(10_000) {
+                assertEquals((4 downTo 2).map { "google-media:kept$it" }, List(3) { prepared.receive() })
+                assertFalse(inbox.onScreen(chatId))
+                inbox.setForeground(false).join()
+                stopped.await()
+            }
+        } finally { inbox.close() }
+    }
+
+    @Test
     fun aKeptLinkPictureIsPreparedWithoutOpeningTheChat() = runBlocking {
         val memory = Kept()
         val chatId = "google-direct:dad"
@@ -387,7 +416,7 @@ class LiveInboxTest {
         val line = com.natvlabs.messagelink.protocol.ChatMessage(id = "kept", chatId = chatId, isOutgoing = true, attachments = listOf(image))
         memory.writeConversation(chatId, KeptConversation(listOf(line)))
         val prepared = kotlinx.coroutines.CompletableDeferred<String>()
-        val inbox = LiveInbox(scope, joined(), "0.1-test", memory, prepareLink = { _, picture -> prepared.complete(picture.key) })
+        val inbox = LiveInbox(scope, joined(), "0.1-test", memory, preparePicture = { _, picture -> picture.attachment.link != null && prepared.complete(picture.key) })
         inbox.start()
         try {
             assertEquals(image.id, withTimeout(10_000) { prepared.await() })

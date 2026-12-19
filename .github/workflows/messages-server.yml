@@ -1,17 +1,31 @@
 name: Message Link Server image
 
-# Every push to main that touches the image, and the weekly Chrome rebuild, publish a signed image under the build's exact tag alone. No build
-# moves latest or publishes a release: servers change only at a release the maintainer asks for, when tools\Publish-ServerRelease.ps1 runs
-# messages-server-promote.yml on the newest build (docs/release.md, "Server image channels").
+# Only a release dispatch can publish. The promote workflow alone moves latest.
 on:
-  push:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full release SHA expected at the tip of main
+        required: true
+        type: string
+  pull_request:
     branches: [main]
-    # Only what the image is built from: most pushes change the Windows app alone.
-    # All of src/, because projects compile files linked from other folders (RunMarker.cs from the app, ServerPorts.cs from the Windows
-    # server). The harness (ServerWorkflowChecks) fails when a file the Linux server compiles is not
-    # covered here.
+    # The Linux server and mlink share projects and read the app version. ServerWorkflowChecks
+    # follows their project references and linked files so Windows-only edits can skip this build.
     paths:
-      - 'src/**'
+      - 'src/MessageLink.Server.Linux/**'
+      - 'src/MessageLink.Server.Network/**'
+      - 'src/MessageLink.Server/**'
+      - 'src/MessageLink.Terminal/**'
+      - 'src/MessageLink.Client/**'
+      - 'src/MessageLink.Core/**'
+      - 'src/MessageLink.Backends/**'
+      - 'src/MessageLink.Presentation/**'
+      - 'src/MessageLink.Protocol/**'
+      - 'src/MessageLink.Storage/**'
+      - 'src/MessageLink.App/Services/RunMarker.cs'
+      - 'src/MessageLink.App/MessageLink.App.csproj'
+      - 'src/MessageLink.App/Assets/AppIcon.ico'
       - 'helpers/Messenger/helper/**'
       - 'helpers/Instagram/helper/**'
       - 'helpers/GoogleMessages/helper/**'
@@ -19,7 +33,9 @@ on:
       - 'helpers/Tailnet/door/**'
       # What the Google Messages, Messenger and Instagram helpers share.
       - 'helpers/webfetch/**'
-      - 'third_party/**'
+      - 'third_party/mautrix-meta/**'
+      - 'third_party/mautrix-gmessages/**'
+      - 'third_party/SMBLibrary/**'
       - 'docker/messages-server/**'
       # The Hermes report scripts and plugin, built into the server for its page's downloads.
       - 'integrations/hermes-messagelink/**'
@@ -31,30 +47,19 @@ on:
       - 'THIRD_PARTY_NOTICES.md'
       - 'assets/app-icon.png'
       - '.github/workflows/messages-server.yml'
-  schedule:
-    # A build with this week's Chrome, away from the busy start of the hour.
-    - cron: '23 6 * * 0'
-  workflow_dispatch:
+      - '.github/workflows/messages-server-promote.yml'
+      - '.github/scripts/promote-server-image.py'
+      - '.github/scripts/install-cosign.sh'
+      - 'tools/Publish-ServerRelease.ps1'
+      - 'tests/server-release.ps1'
 
 permissions:
   contents: read
 
-# Serialize publishing so overlapping runs cannot race to change the tags, and so a rollback (messages-server-promote.yml by hand, the same group) never runs while the cleanup below decides what to keep.
-concurrency:
-  group: messages-server-ghcr
-  cancel-in-progress: false
-
 jobs:
-  # Publishes with the job's own token: it lives only while the job runs, where the classic token it replaced was readable by a
-  # workflow on any branch for as long as it lived. The repository needs the Admin role in the package's Manage Actions access (Write pushes;
-  # Admin also lets the cleanup delete). id-token lets cosign sign keylessly as this workflow on this ref.
-  # Only the public repository publishes: its forks and the private archive build nothing.
-  image:
-    if: github.ref == 'refs/heads/main' && github.repository == 'natvlabs/message-link'
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
+  # No registry login, exported cache, build record or image. BuildKit discards its local layers with the runner.
+  test:
+    if: github.event_name == 'pull_request' && github.repository == 'natvlabs/message-link'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -62,15 +67,56 @@ jobs:
         with:
           persist-credentials: false
 
-      # The image serves the Hermes scripts and plugin (integrations/hermes-messagelink): their standard-library self-test runs on the
-      # runner's Python like the install checks, and stops the build when they don't compile, read connection codes by their rules or keep the pin.
-      # The setup installer's self-test runs here on Linux, where file modes, links and locks are real and dash parses install.sh.
+      - name: Rehearse server releases offline
+        run: pwsh -NoProfile -File tests/server-release.ps1
+
       - name: Offline install, publishing and Hermes client checks
-        run: |
+        run: &offline-checks |
           python3 docker/messages-server/tests/check_install.py
           python3 docker/messages-server/tests/check_proxmox.py
           python3 integrations/hermes-messagelink/tests/selftest.py
           python3 integrations/hermes-messagelink/tests/setup_selftest.py
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          cache-binary: false
+      - name: Test the Linux image
+        run: |
+          docker buildx build --file docker/messages-server/Dockerfile --platform linux/amd64 \
+            --pull --no-cache-filter runtime --output type=cacheonly \
+            --build-arg "CHROME_REFRESH=$(date -u +%Y%m%dT%H%M%SZ)" \
+            --build-arg MESSAGES_CHANNEL=ghcr:google --build-arg "MESSAGES_REVISION=$GITHUB_SHA" .
+
+  # Publishes with the job's own token: it lives only while the job runs, where the classic token it replaced was readable by a
+  # workflow on any branch for as long as it lived. The repository needs the Admin role in the package's Manage Actions access (Write pushes;
+  # Admin also lets the cleanup delete). id-token lets cosign sign keylessly as this workflow on this ref.
+  # Only the public repository publishes: its forks and the private archive build nothing.
+  image:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'natvlabs/message-link'
+    # Serialize cleanup with promotion and rollback. PRs must never displace a pending release.
+    concurrency:
+      group: messages-server-ghcr
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Stop if main advanced before dispatch
+        env:
+          EXPECTED: ${{ inputs.commit }}
+        run: test "$GITHUB_SHA" = "$EXPECTED"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Repeat on Linux at release time, where file modes, links and locks are real and dash parses install.sh.
+      - name: Offline install, publishing and Hermes client checks
+        run: *offline-checks
 
       - name: Image version and Chrome refresh
         id: metadata
@@ -175,7 +221,7 @@ jobs:
           print(reference + ' can be pulled without a login.')
           PY
 
-      # The package grows by an image with every push, and nothing else removes one; the newest three are enough. It also keeps every
+      # The package grows by an image with each release build, and nothing else removes one; the newest three are enough. It also keeps every
       # image of the last ten days, so stable can be rolled back to one of them (messages-server-promote.yml by hand), and never the image latest
       # names, however old. Images with any other tag (nightly, latest-google, version tags) go once they are old enough. A failure here never stops the image, which has already been published: the
       # repository needs the Admin role in the package's Manage Actions access to delete, and without it this step only says so. A signature is

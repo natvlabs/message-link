@@ -104,11 +104,7 @@ internal static class LinuxInstagramChecks
             HelperConnection.AfterSpawn = previousSpawn;
             HelperConnection.Allowed = previousAllowed;
             HelperConnection.Trace = previousTrace;
-            if (composed is not null)
-            {
-                composed.Host.Dispose();
-                await composed.Services.DisposeAsync();
-            }
+            if (composed is not null) await HarnessServer.DisposeComposedAsync(composed);
             Directory.Delete(root, true);
             Directory.Delete(keysRoot, true);
         }
@@ -153,11 +149,7 @@ internal static class LinuxInstagramChecks
         finally
         {
             if (store is not null) await store.ForgetAsync(AccountKey);
-            if (composed is not null)
-            {
-                composed.Host.Dispose();
-                await composed.Services.DisposeAsync();
-            }
+            if (composed is not null) await HarnessServer.DisposeComposedAsync(composed);
             Directory.Delete(root, true);
             Directory.Delete(keysRoot, true);
         }

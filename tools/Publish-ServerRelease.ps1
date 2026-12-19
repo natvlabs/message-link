@@ -1,70 +1,64 @@
-# Releases the Linux server: moves the image's latest tag to one build and publishes that build's Linux package as the
-# repository's latest release, through messages-server-promote.yml and its checks (docs/release.md, "Server image
-# channels"). No build does this by itself, so servers change only when a release is asked for.
-#
-#   powershell -NoProfile -File tools\Publish-ServerRelease.ps1             # the build of origin/main's newest commit
-#   powershell -NoProfile -File tools\Publish-ServerRelease.ps1 -Commit <sha>   # the build of one commit
-#   powershell -NoProfile -File tools\Publish-ServerRelease.ps1 -DryRun     # build and check the package; nothing moves
-#
-# A commit whose push built no image (it touched only the Windows app or docs) is released as the newest image built
-# before it. A build still running is waited for. The script waits for the promotion and fails when it fails.
+# Build and release origin/main, or select an existing build of an older commit on main.
+# -DryRun checks an existing build's package and never publishes an image.
 param(
+    [ValidatePattern('^[0-9a-fA-F]{7,40}$')]
     [string]$Commit,
     [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# gh.exe by name: PowerShell matches function names without case, so a bare gh would call this function again.
-function Gh {
+function Invoke-GitHub {
     $output = & gh.exe @args
     if ($LASTEXITCODE -ne 0) { throw "gh $($args -join ' ') failed ($LASTEXITCODE)." }
     $output
 }
 
+# Use the run ID from the dispatch response. A concurrent dispatch can have the same commit and start time.
+function Invoke-Workflow($workflow) {
+    $dispatch = Invoke-GitHub api "repos/$repository/actions/workflows/$workflow/dispatches" -H 'X-GitHub-Api-Version: 2026-03-10' -f ref=main @args | ConvertFrom-Json
+    $id = $dispatch.workflow_run_id
+    if ($id -notmatch '^[1-9][0-9]*$') { throw "No run ID for $workflow. Check Actions before retrying." }
+    Write-Host "Waiting for $workflow run $id..."
+    Invoke-GitHub run watch $id --repo $repository --exit-status --interval 30 | Out-Null
+    $id
+}
+
+$repository = 'natvlabs/message-link'
 $repo = Join-Path $PSScriptRoot '..'
-if (-not $Commit) {
-    git -C $repo fetch --quiet origin main
-    if ($LASTEXITCODE -ne 0) { throw 'git fetch origin main failed.' }
-    $Commit = (git -C $repo rev-parse origin/main).Trim()
+git -C $repo fetch --quiet origin main
+if ($LASTEXITCODE -ne 0) { throw 'git fetch origin main failed.' }
+$main = git -C $repo rev-parse --verify origin/main
+if ($LASTEXITCODE -ne 0 -or $main -notmatch '^[0-9a-f]{40}$') { throw 'Cannot resolve origin/main.' }
+if ($Commit) {
+    $sha = git -C $repo rev-parse --verify "$Commit^{commit}"
+    if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[0-9a-f]{40}$') { throw "Cannot resolve commit $Commit." }
+    git -C $repo merge-base --is-ancestor $sha $main
+    if ($LASTEXITCODE -ne 0) { throw "$sha is not on origin/main." }
+} else {
+    $sha = $main
 }
-$Commit = (git -C $repo rev-parse --verify "$Commit^{commit}").Trim()
-if ($LASTEXITCODE -ne 0) { throw "$Commit is not a commit here; fetch first." }
-git -C $repo merge-base --is-ancestor $Commit origin/main
-if ($LASTEXITCODE -ne 0) { throw "$Commit is not on origin/main." }
 
-$runs = Gh run list --workflow messages-server.yml --branch main --limit 100 --json 'databaseId,headSha,status,conclusion,attempt,createdAt' | ConvertFrom-Json
-$run = $runs | Where-Object headSha -eq $Commit | Select-Object -First 1
-if (-not $run) {
-    # The newest image built from this commit's history: a later commit's image would carry code not being released.
-    $run = $runs | Where-Object { $_.conclusion -eq 'success' } | Where-Object {
-        git -C $repo merge-base --is-ancestor $_.headSha $Commit 2>$null; $LASTEXITCODE -eq 0
-    } | Select-Object -First 1
-    if (-not $run) { throw "No image build of $($Commit.Substring(0, 12)) or an earlier commit among the last 100 runs." }
-    Write-Host "$($Commit.Substring(0, 12)) built no image; releasing the newest earlier build, $($run.headSha.Substring(0, 12))."
+$fields = 'databaseId,headSha,headBranch,event,status,conclusion,attempt'
+if (!$DryRun -and $sha -eq $main) {
+    $id = Invoke-Workflow messages-server.yml -f "inputs[commit]=$sha"
+    $run = Invoke-GitHub run view $id --repo $repository --json $fields | ConvertFrom-Json
+    if ($run.databaseId -ne $id -or $run.event -ne 'workflow_dispatch' -or $run.attempt -ne 1) {
+        throw "Image run $id does not match the dispatch."
+    }
+} else {
+    # A dispatch on main cannot sign an older SHA. Retained builds include pre-dispatch pushes and schedules.
+    $runs = Invoke-GitHub run list --repo $repository --workflow messages-server.yml --branch main --commit $sha --status success --json $fields | ConvertFrom-Json
+    $run = $runs | Where-Object { $_.event -in 'push', 'schedule', 'workflow_dispatch' } | Select-Object -First 1
+    if (!$run) { throw "No successful image build for $sha on main. Nothing was dispatched." }
 }
-if ($run.status -ne 'completed') {
-    Write-Host "Waiting for image build $($run.databaseId) of $($run.headSha.Substring(0, 12))..."
-    & gh.exe run watch $run.databaseId --exit-status --interval 30 | Out-Null
-    $run = Gh run view $run.databaseId --json 'databaseId,headSha,status,conclusion,attempt' | ConvertFrom-Json
+if ($run.headSha -ne $sha -or $run.headBranch -cne 'main' -or $run.status -ne 'completed' -or
+    $run.conclusion -ne 'success' -or $run.databaseId -notmatch '^[1-9][0-9]*$' -or $run.attempt -notmatch '^[1-9][0-9]*$') {
+    throw "Expected a successful image build of $sha on main. Nothing was promoted."
 }
-if ($run.conclusion -ne 'success') { throw "Image build $($run.databaseId) of $($run.headSha.Substring(0, 12)) ended $($run.conclusion); fix it and push before releasing." }
 
-$exact = "sha-$($run.headSha)-run-$($run.databaseId)-$($run.attempt)"
-$started = (Get-Date).ToUniversalTime().AddSeconds(-5)
+$exact = "sha-$sha-run-$($run.databaseId)-$($run.attempt)"
 Write-Host "Promoting $exact$(if ($DryRun) { ' (dry run)' })..."
-Gh workflow run messages-server-promote.yml --ref main -f "image=$exact" -f "dry_run=$($DryRun.IsPresent.ToString().ToLowerInvariant())" | Out-Null
-
-$promotion = $null
-for ($i = 0; $i -lt 20 -and -not $promotion; $i++) {
-    Start-Sleep -Seconds 3
-    # In parentheses: Windows PowerShell's ConvertFrom-Json passes a JSON array down the pipeline as one object, so an
-    # empty list would reach Where-Object as an array with no createdAt, which strict mode refuses.
-    $promotion = (Gh run list --workflow messages-server-promote.yml --branch main --event workflow_dispatch --limit 5 --json 'databaseId,createdAt' | ConvertFrom-Json) |
-        Where-Object { [DateTime]::Parse($_.createdAt).ToUniversalTime() -ge $started } | Select-Object -Last 1
-}
-if (-not $promotion) { throw 'The promote run did not appear; look under Actions, "Message Link Server promote".' }
-& gh.exe run watch $promotion.databaseId --exit-status --interval 30 | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "Promote run $($promotion.databaseId) failed: gh run view $($promotion.databaseId) --log-failed" }
-if ($DryRun) { Write-Host "Dry run $($promotion.databaseId) passed; its package is the run's artifact." }
-else { Write-Host "Released: $((Gh release view --json 'url,name' | ConvertFrom-Json) | ForEach-Object { "$($_.name), $($_.url)" })" }
+$promotion = Invoke-Workflow messages-server-promote.yml -f "inputs[image]=$exact" -f "inputs[dry_run]=$($DryRun.IsPresent.ToString().ToLowerInvariant())"
+if ($DryRun) { Write-Host "Dry run $promotion passed; its package is the run's artifact." }
+else { Write-Host "Released: $((Invoke-GitHub release view --repo $repository --json 'url,name' | ConvertFrom-Json) | ForEach-Object { "$($_.name), $($_.url)" })" }

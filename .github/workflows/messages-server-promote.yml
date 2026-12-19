@@ -2,7 +2,7 @@ name: Message Link Server promote
 
 # Points stable at one build (docs/release.md, "Server image channels"): latest, the image's one tag, is pointed at that build's
 # digest, with no rebuild, and the image's Linux package (install-proxmox.sh and the Linux nightly update fetch it) becomes this repository's latest
-# release. Run by hand only: a release (tools\Publish-ServerRelease.ps1) runs it on the newest build, and a rollback on an earlier one.
+# release. A release (tools\Publish-ServerRelease.ps1) names its exact build. A manual rollback names a retained build.
 on:
   workflow_dispatch:
     inputs:

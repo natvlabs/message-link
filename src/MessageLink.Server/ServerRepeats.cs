@@ -200,5 +200,13 @@ internal sealed class ServerRepeats : IRepeatCommands, IDisposable
 
     private static Task WriteAsync(SharedSpaceView<RepeatingSend>.Filed filed, RepeatingSend repeat) => filed.WriteAsync([(repeat.Id, repeat)], pin: true);
 
+    internal async Task StopAsync()
+    {
+        stop.Cancel();
+        if (loop is null) return;
+        try { await loop.ConfigureAwait(false); }
+        catch (OperationCanceledException canceled) when (canceled.CancellationToken == stop.Token) { }
+    }
+
     public void Dispose() => stop.Cancel();
 }

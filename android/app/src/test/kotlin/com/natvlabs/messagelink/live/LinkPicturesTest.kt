@@ -89,18 +89,18 @@ class LinkPicturesTest {
     }
 
     @Test fun failedPictureLeavesSubsequentPreloadSlotsFree() = runBlocking {
-        assertEquals(true, LinkPictures.attempt("expired") { false })
-        assertEquals(false, LinkPictures.attempt("expired") { error("retried expired image") })
-        assertEquals(true, LinkPictures.attempt("other-picture") { true })
-        assertEquals("visible", LinkPictures.reading("expired", visible = true) { "visible" })
+        assertEquals(true, PictureReads.attempt("expired") { false })
+        assertEquals(false, PictureReads.attempt("expired") { error("retried expired image") })
+        assertEquals(true, PictureReads.attempt("other-picture") { true })
+        assertEquals("visible", PictureReads.reading("expired", visible = true) { "visible" })
     }
 
     @Test fun stalledPreloadDoesNotBlockAnOpenedCard() = runBlocking {
         val release = CompletableDeferred<Unit>()
-        val preload = async(start = CoroutineStart.UNDISPATCHED) { LinkPictures.reading("slow") { release.await() } }
+        val preload = async(start = CoroutineStart.UNDISPATCHED) { PictureReads.reading("slow") { release.await() } }
         try {
             assertEquals("shown", kotlinx.coroutines.withTimeoutOrNull(1500) {
-                LinkPictures.reading("slow", visible = true) { "shown" }
+                PictureReads.reading("slow", visible = true) { "shown" }
             })
         } finally { release.complete(Unit); preload.await() }
     }
@@ -109,7 +109,7 @@ class LinkPicturesTest {
         val ready = CompletableDeferred<Unit>()
         val cache = mutableSetOf<String>()
         val downloads = mutableListOf<String>()
-        suspend fun load(id: String, visible: Boolean = false) = LinkPictures.reading(id, visible) {
+        suspend fun load(id: String, visible: Boolean = false) = PictureReads.reading(id, visible) {
             if (id !in cache) {
                 downloads += id
                 if (id == "card") ready.await()
