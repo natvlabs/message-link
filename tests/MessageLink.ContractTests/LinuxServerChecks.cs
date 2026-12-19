@@ -461,11 +461,7 @@ internal static class LinuxServerChecks
         }
         finally
         {
-            if (composed is not null)
-            {
-                composed.Host.Dispose();
-                await composed.Services.DisposeAsync();
-            }
+            if (composed is not null) await HarnessServer.DisposeComposedAsync(composed);
             if (sessionBefore is null) File.Delete(sessionPath);
             else File.WriteAllBytes(sessionPath, sessionBefore);
             Directory.Delete(data, true);
@@ -615,11 +611,7 @@ internal static class LinuxServerChecks
         }
         finally
         {
-            if (composed is not null)
-            {
-                composed.Host.Dispose();
-                await composed.Services.DisposeAsync();
-            }
+            if (composed is not null) await HarnessServer.DisposeComposedAsync(composed);
             Directory.Delete(data, true);
             Directory.Delete(keysRoot, true);
             Directory.Delete(windows, true);
@@ -747,11 +739,7 @@ internal static class LinuxServerChecks
         {
             HelperConnection.AfterSpawn = previousSpawn;
             HelperConnection.Allowed = previousAllowed;
-            if (composed is not null)
-            {
-                composed.Host.Dispose();
-                await composed.Services.DisposeAsync();
-            }
+            if (composed is not null) await HarnessServer.DisposeComposedAsync(composed);
             Directory.Delete(root, true);
             Directory.Delete(keysRoot, true);
         }

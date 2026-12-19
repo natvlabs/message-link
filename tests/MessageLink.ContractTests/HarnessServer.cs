@@ -236,6 +236,16 @@ internal sealed class HarnessServer : IDisposable
         }
     }
 
+    internal static async Task DisposeComposedAsync(ComposedServer composed)
+    {
+        try { await Within(composed.Host.StopBackgroundReadsAsync()); }
+        finally
+        {
+            composed.Host.Dispose();
+            await composed.Services.DisposeAsync();
+        }
+    }
+
     public void Dispose()
     {
         Down = true;

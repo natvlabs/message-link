@@ -369,14 +369,10 @@ internal static class ProtocolSpaceKeyChecks
         }
         finally
         {
-            if (composed is not null)
-            {
-                composed.Host.Dispose();
-                await composed.Services.DisposeAsync();
-            }
+            if (composed is not null) await HarnessServer.DisposeComposedAsync(composed);
             SqliteConnection.ClearAllPools();
-            try { Directory.Delete(root, true); } catch (IOException) { }
-            try { Directory.Delete(keysRoot, true); } catch (IOException) { }
+            Directory.Delete(root, true);
+            Directory.Delete(keysRoot, true);
         }
         Console.WriteLine("PASS The Linux server attaches its space beside Server\\shared.db: a space file it cannot read refuses its shared state and is left as it is");
     }

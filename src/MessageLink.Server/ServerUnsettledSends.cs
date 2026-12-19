@@ -42,14 +42,13 @@ internal sealed class ServerUnsettledSends(SharedStateStore store, TimeProvider?
     /// <summary>
     /// What a server does with these at its start: its journal publishes through this
     /// (<see cref="OperationJournal.UnsettledSendRecorder"/>), what it owes from before is published, and the records
-    /// past their week go. Neither is waited for.
+    /// past their week go. The server starts serving without waiting for either.
     /// </summary>
-    public void Serve(OperationJournal journal)
+    public Task ServeAsync(OperationJournal journal)
     {
         this.journal = journal;
         journal.UnsettledSendRecorder = RecordAsync;
-        _ = journal.PublishUnsettledSendsAsync();
-        _ = ExpireIfDueAsync();
+        return Task.WhenAll(journal.PublishUnsettledSendsAsync(), ExpireIfDueAsync());
     }
 
     /// <summary>An ordinary send the journal could not settle. The journal's publisher. Its words are never written; an
@@ -112,7 +111,7 @@ internal sealed class ServerUnsettledSends(SharedStateStore store, TimeProvider?
     private bool following;
 
     /// <summary>The server's event log and whole history, where the copies arrive: without them nothing is settled by its
-    /// copy. Set before <see cref="Serve"/>.</summary>
+    /// copy. Set before <see cref="ServeAsync"/>.</summary>
     public void Watch(EventLog events, IHistoryWindowReader history) { this.events = events; this.history = history; }
 
     private void Await(Awaited send)
