@@ -142,20 +142,25 @@ type uiMedia struct {
 	Mime string `json:"mime,omitempty"`
 }
 
-// Every picture a message carries, as ids. A video offers its still rather than the clip: the app draws a frame and
-// this build has no player, so fetching the video itself would download a great deal for nothing.
-// messageID names the pictures a message carries that have no id of their own, so they stay the same picture
-// across sessions and the app.s cache can keep them.
-func mapMedia(content slidetypes.MessageContent, messageID string, media *mediaStore) []uiMedia {
+// The display kind alone does not distinguish a permanent video from Raven media.
+func messageMedia(msg *slidetypes.Message, media *mediaStore) []uiMedia {
+	content, messageID := msg.Content.Content, msg.ID
 	var attachments []*slidetypes.Attachment
 	var video bool
 	switch actual := content.(type) {
 	case *slidetypes.MessageContentImage:
 		attachments = actual.Attachments
+	case *slidetypes.MessageContentRavenVideo:
+		if actual.Attachment != nil {
+			media.mu.Lock()
+			delete(media.urls, actual.Attachment.AttachmentFBID)
+			media.mu.Unlock()
+		}
+		return nil
 	case *slidetypes.MessageContentVideo:
 		attachments, video = actual.Videos, true
 	case *slidetypes.MessageContentMultiMedia:
-		return mapMixed(actual, messageID, media)
+		return mapMixed(actual, media, msg)
 	case *slidetypes.MessageContentXMA:
 		// A shared reel or post has a preview image rather than an attachment, and no id of its own.
 		if actual.XMA == nil {
@@ -193,7 +198,7 @@ func mapMedia(content slidetypes.MessageContent, messageID string, media *mediaS
 	}
 	result := make([]uiMedia, 0, len(attachments))
 	for _, attachment := range attachments {
-		if item, ok := mapAttachment(attachment, video, messageID, media); ok {
+		if item, ok := mapAttachment(attachment, video, media, msg); ok {
 			result = append(result, item)
 		}
 	}
@@ -203,8 +208,26 @@ func mapMedia(content slidetypes.MessageContent, messageID string, media *mediaS
 	return result
 }
 
+func permanentVideo(msg *slidetypes.Message, att *slidetypes.Attachment) bool {
+	if msg.ID == "" || msg.IGItemType != "" || msg.IGItemID != "" || !msg.ExpirationTimestampMS.IsZero() || !msg.ViewExpirationTimestampMS.IsZero() ||
+		len(msg.Unrecognized) != 0 || len(att.Unrecognized) != 0 {
+		return false
+	}
+	switch c := msg.Content.Content.(type) {
+	case *slidetypes.MessageContentVideo:
+		if len(c.Unrecognized) != 0 {
+			return false
+		}
+		return msg.Content.TypeName == "SlideMessageVideosContent" && table.AttachmentType(att.AttachmentType) == table.AttachmentTypeVideo
+	case *slidetypes.MessageContentMultiMedia:
+		return msg.Content.TypeName == "SlideMessageMultiMediaContent" && len(c.Unrecognized) == 0 && table.AttachmentType(att.AttachmentType) == table.AttachmentTypeVideo
+	}
+	return false
+}
+
 // One photo or video, and whether there is anything to address it by.
-func mapAttachment(attachment *slidetypes.Attachment, video bool, messageID string, media *mediaStore) (uiMedia, bool) {
+func mapAttachment(attachment *slidetypes.Attachment, video bool, media *mediaStore, msg *slidetypes.Message) (uiMedia, bool) {
+	messageID := msg.ID
 	if attachment == nil {
 		return uiMedia{}, false
 	}
@@ -221,7 +244,11 @@ func mapAttachment(attachment *slidetypes.Attachment, video bool, messageID stri
 	if stillOnly {
 		full = preview
 	}
-	id := media.remember(attachment.AttachmentFBID, full)
+	source := mediaSource{url: full, video: video && !stillOnly}
+	if source.video && attachment.AttachmentFBID != "" && permanentVideo(msg, attachment) {
+		source.message = messageID
+	}
+	id := media.record(attachment.AttachmentFBID, source)
 	if id == "" {
 		// Nothing addressable: a picture with neither copy is not reported as one that failed to load.
 		return uiMedia{}, false
@@ -236,7 +263,7 @@ func mapAttachment(attachment *slidetypes.Attachment, video bool, messageID stri
 // Photos and videos sent together, in the order they were sent. Each names its own kind, by the numbers Instagram's web
 // client writes there (2 and 4, Meta's attachment types). Any other kind is left out rather than guessed at, and
 // leftOut then says so.
-func mapMixed(content *slidetypes.MessageContentMultiMedia, messageID string, media *mediaStore) []uiMedia {
+func mapMixed(content *slidetypes.MessageContentMultiMedia, media *mediaStore, msg *slidetypes.Message) []uiMedia {
 	var result []uiMedia
 	for _, attachment := range content.Attachments {
 		if attachment == nil {
@@ -246,7 +273,7 @@ func mapMixed(content *slidetypes.MessageContentMultiMedia, messageID string, me
 		if kind != table.AttachmentTypeImage && kind != table.AttachmentTypeVideo {
 			continue
 		}
-		if item, ok := mapAttachment(attachment, kind == table.AttachmentTypeVideo, messageID, media); ok {
+		if item, ok := mapAttachment(attachment, kind == table.AttachmentTypeVideo, media, msg); ok {
 			result = append(result, item)
 		}
 	}
@@ -753,7 +780,7 @@ func lastPreview(message *slidetypes.Message, threadID string, self int64) *uiMe
 func mapMessage(message *slidetypes.Message, threadID string, self int64, media *mediaStore) uiMessage {
 	mapped := messageBody(message, threadID, self)
 	mapped.Title, mapped.Link = shareDetail(message.Content.Content)
-	mapped.Media = mapMedia(message.Content.Content, message.ID, media)
+	mapped.Media = messageMedia(message, media)
 	mapped.Partial = leftOut(message.Content.Content, mapped.Media)
 	return mapped
 }

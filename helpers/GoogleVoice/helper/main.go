@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -76,14 +77,16 @@ func (o *output) write(r response) {
 }
 
 type heldMedia struct {
-	id   string
-	mime string
-	data []byte
+	message, proof string
+	id             string
+	mime           string
+	data           []byte
 	// When it was downloaded or last read (photo.go). Held with mediaMu.
 	lastUse time.Time
 }
 
 type adapter struct {
+	videos   map[string]string
 	out      *output
 	lifetime context.Context
 	stop     context.CancelFunc
@@ -125,12 +128,12 @@ type adapter struct {
 	voicemailsWithAudio map[string]bool
 	// Whether a recording was asked for a voicemail this helper had not seen yet (reported once).
 	unseenVoicemailAsked bool
-	downloadVoicemail   func(ctx context.Context, client *libgv.Client, address, attempt string, from int) (*http.Response, error)
-	downloadAttachment  func(ctx context.Context, client *libgv.Client, id string) ([]byte, string, error) // downloadPhoto, in tests
-	downloadAvatar      func(ctx context.Context, client *libgv.Client, address string) ([]byte, string, error)
-	sendSMS             func(ctx context.Context, client *libgv.Client, req *gvproto.ReqSendSMS) (*gvproto.RespSendSMS, error)
-	contacts            contactBook
-	listPageAfter       func(ctx context.Context, token string) (*gvproto.RespListThreads, error)
+	downloadVoicemail    func(ctx context.Context, client *libgv.Client, address, attempt string, from int) (*http.Response, error)
+	downloadAttachment   func(ctx context.Context, client *libgv.Client, id string) ([]byte, string, error) // downloadPhoto, in tests
+	downloadAvatar       func(ctx context.Context, client *libgv.Client, address string) ([]byte, string, error)
+	sendSMS              func(ctx context.Context, client *libgv.Client, req *gvproto.ReqSendSMS) (*gvproto.RespSendSMS, error)
+	contacts             contactBook
+	listPageAfter        func(ctx context.Context, token string) (*gvproto.RespListThreads, error)
 	// The account's Voice number, as login read it. A renewed sign-in the app hands over must name the same one.
 	number string
 	// One replacement of the current client at a time: a read or realtime recovery, or a renewed sign-in handed over.
@@ -376,6 +379,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 		}
 		thread := resp.GetThread()
 		a.noteVoicemailMedia(thread.GetMessages())
+		a.noteVideos(thread.GetMessages())
 		return map[string]any{"messages": convertMessages(p.ChatID, thread.GetMessages()), "next": thread.GetPaginationToken()}, ""
 	case "ui.chat":
 		// One conversation's summary, read from its own thread: one older than the listings read since launch (a missed
@@ -429,6 +433,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 		}
 		held := a.cached(p.ID)
 		if held == nil {
+			var message string
 			var data []byte
 			var mime string
 			if strings.HasPrefix(p.ID, voicemailPrefix) {
@@ -455,6 +460,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 				}
 			} else {
 				var code string
+				message = a.videoOwner(p.ID)
 				data, mime, code = a.photo(ctx, client, p.ID)
 				if code != "" {
 					return nil, code
@@ -464,14 +470,53 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 				return nil, "media_unavailable"
 			}
 			if mime == "" {
+				message = ""
 				mime = http.DetectContentType(data)
 			}
 			held = &heldMedia{id: p.ID, mime: mime, data: data}
+			if message != "" && strings.HasPrefix(mime, "video/") {
+				held.message, held.proof = message, rand.Text()
+			}
 			a.keep(held)
 		}
-		return mediaChunkOf(held, p.Offset)
+		result, code := mediaChunkOf(held, p.Offset)
+		if code == "" && strings.HasPrefix(held.mime, "video/") {
+			proof := ""
+			if held.message != "" && held.message == a.videoOwner(p.ID) {
+				proof = held.proof
+			}
+			result.(map[string]any)["videoProof"] = proof
+		}
+		return result, code
 	}
 	return nil, "unknown_method"
+}
+
+// Only an available MMS video seen in this session can authorize a copy.
+// The existing download address can also answer with just a picture.
+func (a *adapter) noteVideos(messages []*gvproto.Message) {
+	a.mediaMu.Lock()
+	defer a.mediaMu.Unlock()
+	for _, msg := range messages {
+		for _, item := range msg.GetMMS().GetAttachments() {
+			id := item.GetID()
+			delete(a.videos, id)
+			if msg.GetID() == "" || !validPhotoID(id) || item.GetStatus() != gvproto.Attachment_AVAILABLE ||
+				item.GetMediaType() != gvproto.Attachment_VIDEO || !strings.HasPrefix(item.GetMimeType(), "video/") {
+				continue
+			}
+			if a.videos == nil || len(a.videos) >= 4096 {
+				a.videos = make(map[string]string)
+			}
+			a.videos[id] = msg.GetID()
+		}
+	}
+}
+
+func (a *adapter) videoOwner(id string) string {
+	a.mediaMu.Lock()
+	defer a.mediaMu.Unlock()
+	return a.videos[id]
 }
 
 func mediaChunkOf(held *heldMedia, offset int) (any, string) {

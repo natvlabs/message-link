@@ -12,6 +12,7 @@ internal static partial class ProtocolMediaChecks
 {
     private static async Task HostTotalBoundsAsync()
     {
+        await CompletionReceiptAsync();
         const int Mebibyte = 1024 * 1024;
         var piece = Bytes(1024, 77);
 
@@ -70,6 +71,34 @@ internal static partial class ProtocolMediaChecks
             Check(image.Length == data.Length && image.AsSpan().SequenceEqual(data), "an item of " + size + " bytes came back changed");
         }
         Console.WriteLine("PASS A client refuses a media total above what a host reads through before keeping anything, grows a picture with what came, and stops a saved copy before the limit");
+    }
+
+    private static async Task CompletionReceiptAsync()
+    {
+        var receipt = new string('a', 32);
+        foreach (var offered in new[] { null, receipt })
+        {
+            var confirmations = 0;
+            var (client, pump) = ScriptedMedia(request =>
+            {
+                if (request.Receipt is null) return new("AQID", 3, offered);
+                if (request is { Save: true, Offset: 3, Count: 0 } && request.Receipt == receipt) confirmations++;
+                return new("", 3);
+            });
+            try
+            {
+                var proxy = new MediaProxy(client, new ServerStateCache());
+                var video = AttachmentOf("movie");
+                await Within(proxy.ReadWholeAsync(video, default));
+                await Catch(() => proxy.CopyToAsync(video, new MemoryStream([], writable: false)));
+                Check(confirmations == 0, "a still or failed destination acknowledged a download");
+                using var sink = new MemoryStream();
+                await Within(proxy.CopyToAsync(video, sink));
+                Check(sink.Length == 3 && confirmations == (offered is null ? 0 : 1), "an opened download did not follow the server's offer");
+            }
+            finally { client.Dispose(); await Within(pump); }
+        }
+        Console.WriteLine("PASS The client acknowledges a completed copy only when offered, skipping stills and failed writes");
     }
 
     // A server that answers every media.read with the script's chunk.

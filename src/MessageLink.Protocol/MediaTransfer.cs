@@ -131,7 +131,7 @@ public static class MediaTransfer
 
     /// <summary>Writes everything <paramref name="attachment"/> is, as <c>IAttachmentBackend.CopyToAsync</c> would, to
     /// <paramref name="destination"/> a chunk at a time, telling <paramref name="progress"/> after each.</summary>
-    public static async Task CopyAsync(ProtocolClient client, MessageAttachment attachment, Stream destination, CancellationToken cancellationToken, IProgress<CopyProgress>? progress = null)
+    public static async Task CopyAsync(ProtocolClient client, MessageAttachment attachment, Stream destination, CancellationToken cancellationToken, IProgress<CopyProgress>? progress = null, bool forStill = false)
     {
         long total = -1, position = 0;
         while (true)
@@ -150,7 +150,19 @@ public static class MediaTransfer
             await destination.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
             position += bytes.Length;
             progress?.Report(new(position, total));
-            if (position == total) return;
+            if (position == total)
+            {
+                if (!forStill && chunk.Receipt is { Length: 32 } receipt)
+                {
+                    try
+                    {
+                        await client.CallAsync<MediaReadParams, MediaChunk>(ProtocolMethods.MediaRead,
+                            new(attachment, total, 0, Save: true, Receipt: receipt), cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception) when (!cancellationToken.IsCancellationRequested) { /* The copy is already complete. */ }
+                }
+                return;
+            }
             if (bytes.Length == 0) throw Unreadable();
         }
     }

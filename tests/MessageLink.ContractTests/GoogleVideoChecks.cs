@@ -189,6 +189,12 @@ internal static class GoogleVideoChecks
         Check(await rig.Disk.HoldsAsync(MediaDownloadRig.Profile, VideoStills.FrameKey(video)) && !await rig.HeldAsync(video), "frame and original not separate");
         Check((await rig.CopyAsync(video)).SequenceEqual(MediaDownloadRig.File) && rig.Helper.Downloads("movie-still") == 1, "play after still downloaded again");
         Console.WriteLine("PASS A derived frame stays with photos and its Google original replays from video storage");
+        await using var voice = await MediaDownloadRig.StartAsync("voice", frames: new Extractor());
+        var clip = voice.Video("movie-voice");
+        await voice.Media.ReadImageAsync(clip, inline: true);
+        await voice.IdleAsync();
+        Check(!await voice.HeldAsync(clip) && (await voice.Disk.Videos.ClearAsync()).Entries == 0, "Voice still kept the video");
+        Console.WriteLine("PASS Making a Voice thumbnail alone leaves the original uncached");
     }
 
     private static async Task ExpiryAsync()

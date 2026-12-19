@@ -71,19 +71,20 @@ public sealed partial class ProtocolDispatcher
     public const int MaxMediaFetches = 4;
     private readonly SemaphoreSlim mediaFetches = new(MaxMediaFetches, MaxMediaFetches);
 
-    private async Task<byte[]> FetchMediaAsync(MediaReadParams parameters, CancellationToken cancellationToken)
+    private async Task<MediaDownload> FetchMediaAsync(MediaReadParams parameters, CachedMedia? cached, CancellationToken cancellationToken)
     {
         await mediaFetches.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            if (cached?.Fetch is { } fetch) return await fetch(cancellationToken).ConfigureAwait(false);
             if (parameters.Prefetch)
-                return await services.Media!.PrefetchLinkImageAsync(parameters.Attachment, cancellationToken).ConfigureAwait(false);
+                return new(await services.Media!.PrefetchLinkImageAsync(parameters.Attachment, cancellationToken).ConfigureAwait(false));
             // A scheduled message's file is the server's own, read from its schedule whichever way it is asked (drawn,
             // opened or saved), never from a service.
             if (ScheduledFiles.TryParse(parameters.Attachment.Id, out var message, out var place) && services.Scheduled is { } schedule)
-                return await schedule.ReadFileAsync(message, place, cancellationToken).ConfigureAwait(false) ?? throw new IOException("That file is no longer kept.");
-            return await (parameters.Save ? CopyOutAsync(parameters.Attachment, cancellationToken)
-                : services.Media!.ReadImageAsync(parameters.Attachment, cancellationToken, parameters.Inline)).ConfigureAwait(false);
+                return new(await schedule.ReadFileAsync(message, place, cancellationToken).ConfigureAwait(false) ?? throw new IOException("That file is no longer kept."));
+            return new(await (parameters.Save ? CopyOutAsync(parameters.Attachment, cancellationToken)
+                : services.Media!.ReadImageAsync(parameters.Attachment, cancellationToken, parameters.Inline)).ConfigureAwait(false));
         }
         finally { mediaFetches.Release(); }
     }
@@ -91,7 +92,7 @@ public sealed partial class ProtocolDispatcher
     private async Task<byte[]> ReadMediaAsync(RequestFrame request, CancellationToken cancellationToken)
     {
         var parameters = ReadParams<MediaReadParams>(request);
-        if (!ParamsShape.HasRequiredValues(typeof(MediaReadParams), request.Params) || parameters.Offset < 0 || parameters.Count < 1 || parameters.Count > UploadStore.MaxChunkBytes)
+        if (!ParamsShape.HasRequiredValues(typeof(MediaReadParams), request.Params) || parameters.Offset < 0 || parameters.Count < 0 || parameters.Count > UploadStore.MaxChunkBytes)
             throw Invalid();
         // A scheduled message's file is read only from a schedule, never handed to a service's media as an id it does
         // not know.
@@ -105,6 +106,13 @@ public sealed partial class ProtocolDispatcher
         if (!scheduledFile && (parameters.Save ? services.Attachments is null : services.Media is null)) throw new NotSupportedException();
         // What one item is, however it is cut: its chunks all find the one fetch.
         var key = OperationJournal.Fingerprint(ProtocolMethods.MediaRead, ProtocolJson.ToElement(new MediaKey(parameters.Attachment, parameters.Inline, parameters.Save, parameters.Prefetch)));
+        if (parameters.Receipt is { } receipt)
+        {
+            if (!parameters.Save || parameters.Inline || scheduledFile || parameters.Count != 0 || receipt.Length != 32) throw Invalid();
+            await readCache.ConfirmAsync(key, receipt, parameters.Offset, cancellationToken).ConfigureAwait(false);
+            return JsonSerializer.SerializeToUtf8Bytes(new MediaChunk("", parameters.Offset), ProtocolJson.Options);
+        }
+        if (parameters.Count == 0) throw Invalid();
         CachedMedia? cached = null;
         if (!scheduledFile && parameters.Save && services.Media is { } media)
         {
@@ -125,12 +133,17 @@ public sealed partial class ProtocolDispatcher
         // A backend's "media_unavailable" is the word a picture's tile and the viewer decide on (MediaAnswers), so it
         // crosses as the code word it is (Coded) and not as the generic internal error, which left a remote tile saying
         // Failed for what is only "not yet".
-        var bytes = await readCache.GetAsync(key, token => Coded(() => FetchMediaAsync(parameters, token)), cancellationToken).ConfigureAwait(false);
+        var download = await readCache.GetDownloadAsync(key, token => Coded(() => FetchMediaAsync(parameters, cached, token)), cancellationToken).ConfigureAwait(false);
+        var bytes = download.Bytes;
         cached?.Ended.ThrowIfCancellationRequested();
         if (parameters.Offset > bytes.LongLength) throw Invalid($"That is past the end.");
         var count = (int)Math.Min(parameters.Count, bytes.LongLength - parameters.Offset);
-        if (parameters.Offset + count >= bytes.LongLength) readCache.Finish(key);
-        return JsonSerializer.SerializeToUtf8Bytes(new MediaChunk(Convert.ToBase64String(bytes, (int)parameters.Offset, count), bytes.LongLength), ProtocolJson.Options);
+        cancellationToken.ThrowIfCancellationRequested();
+        var offered = parameters.Inline ? null : readCache.Served(key, download, parameters.Offset, count);
+        // A reader writing the file can still confirm during the usual 30-second read window.
+        // ConfirmAsync shortens this to the finished lifetime as soon as the receipt arrives.
+        if (offered is null && parameters.Offset + count >= bytes.LongLength) readCache.Finish(key);
+        return JsonSerializer.SerializeToUtf8Bytes(new MediaChunk(Convert.ToBase64String(bytes, (int)parameters.Offset, count), bytes.LongLength, offered), ProtocolJson.Options);
     }
 
     private async Task<byte[]> CopyOutAsync(MessageAttachment attachment, CancellationToken cancellationToken)

@@ -10,7 +10,7 @@ namespace MessageLink.App.Services.Messenger;
 /// ledger counts it, under the account's lifecycle lock, which its sign-in and a helper restart take too. The first
 /// account and an added one differ only in their slot.
 /// </summary>
-internal sealed class MessengerKind(IStateProtector protector, MessengerBackend messenger) : SlotAccountKind
+internal sealed class MessengerKind(IStateProtector protector, MessengerBackend messenger, MessageLink.Storage.MediaDiskCache mediaCache) : SlotAccountKind
 {
     // Made once, whoever asks first: its lifecycle lock is the account's.
     private ProviderAccounts.Account? first;
@@ -25,7 +25,7 @@ internal sealed class MessengerKind(IStateProtector protector, MessengerBackend 
     public static MessengerBackend Of(ProviderAccounts.Account account) => account.Own<MessengerBackend>();
 
     public override ProviderAccounts.Account Make(ProviderAccounts.Registration row, ProviderAccountSlot slot) =>
-        new ProviderAccounts.Account<MessengerBackend>(row, slot, this, new(protector, slot));
+        new ProviderAccounts.Account<MessengerBackend>(row, slot, this, new(protector, slot, mediaCache));
 
     public override bool SessionSavedAt(string root) => File.Exists(Path.Combine(root, "Messenger", "session.protected"));
 

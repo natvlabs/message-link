@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -50,9 +51,11 @@ func (a *adapter) checkMedia(ctx context.Context, r request) (any, string) {
 }
 
 type mediaCache struct {
-	id   string
-	mime string
-	data []byte
+	original      *attachment
+	source, proof string
+	id            string
+	mime          string
+	data          []byte
 	// When it was last kept or read. Changed only under mediaMu.
 	used time.Time
 }
@@ -218,6 +221,7 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 		var body []byte
 		var unsigned bool
 		var err error
+		eligible := a.chats.ordinaryOriginal(p.ID, source)
 		// The address a held read was just refused is not asked for a second time.
 		expired := !p.HoldRenewal && a.takeExpired(p.ID) == source
 		if !expired {
@@ -233,6 +237,8 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 			// A saved Facebook address can expire while the message and video still exist. Renew the exact message and
 			// retry this read once, rather than making the person leave the viewer and page back to it again.
 			if fresh, renewed := a.refreshMediaSource(ctx, p.ID, source); renewed {
+				source = fresh
+				eligible = a.chats.ordinaryOriginal(p.ID, source)
 				resp, body, unsigned, err = fetchMedia(ctx, a.client.GetHTTP(), anonymous, fresh)
 			}
 		}
@@ -262,7 +268,11 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 		if kind := resp.Header.Get("Content-Type"); kind != "" {
 			mime = kind
 		}
-		held = &mediaCache{id: p.ID, mime: mime, data: body}
+		held = &mediaCache{id: p.ID, mime: mime, data: body, source: source}
+		if eligible != nil && !unsigned && eligible.matchesDownload(len(body), resp.Header.Get("Content-Type")) {
+			held.original = eligible
+			held.proof = rand.Text()
+		}
 		a.keep(held)
 	}
 	data := held.data
@@ -274,7 +284,14 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 		end = len(data)
 	}
 	// A byte slice marshals as base64, matching what the app expects from the other helper.
-	return map[string]any{"total": len(data), "next": end, "mime": held.mime, "data": data[p.Offset:end]}, ""
+	chunk := map[string]any{"total": len(data), "next": end, "mime": held.mime, "data": data[p.Offset:end]}
+	if held.proof != "" || a.chats.needsProof(p.ID) {
+		chunk["videoProof"] = ""
+		if !p.Avatar && held.proof != "" && a.chats.ordinaryOriginal(p.ID, held.source) == held.original {
+			chunk["videoProof"] = held.proof
+		}
+	}
+	return chunk, ""
 }
 
 func (a *adapter) noteExpired(id, source string) {

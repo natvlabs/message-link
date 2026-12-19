@@ -824,3 +824,9 @@ func TestARefusedListReadStopsTheRealtimeReopening(t *testing.T) {
 		t.Fatal("the realtime connection would reopen a session Instagram refused")
 	}
 }
+
+func mapMedia(content slidetypes.MessageContent, messageID string, media *mediaStore) []uiMedia {
+	msg := &slidetypes.Message{ID: messageID}
+	msg.Content.Content = content
+	return messageMedia(msg, media)
+}

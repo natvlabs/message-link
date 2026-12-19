@@ -14,6 +14,7 @@ import (
 // Messenger sends state as incremental table rows rather than a conversation list, so the helper keeps the current
 // threads itself. Identity and current summaries are also kept in messages.db across helper restarts.
 type thread struct {
+	ordinary     bool
 	key          int64
 	name         string
 	snippet      string
@@ -58,6 +59,7 @@ type thread struct {
 }
 
 type message struct {
+	permanent bool
 	id        string
 	encrypted bool
 	otid      string
@@ -156,12 +158,15 @@ func (c *changes) empty() bool {
 }
 
 type store struct {
-	mu       sync.Mutex
-	self     int64
-	threads  map[int64]*thread
-	contacts map[int64]string
-	pictures map[int64]string
-	messages map[int64]map[string]*message
+	// Other attachment rows can carry view limits absent from the blob projection.
+	restricted       map[string]bool
+	restrictionsFull bool
+	mu               sync.Mutex
+	self             int64
+	threads          map[int64]*thread
+	contacts         map[int64]string
+	pictures         map[int64]string
+	messages         map[int64]map[string]*message
 	// latestMessageTimestampLocked's answer per conversation, so a restore that adds thousands of messages to one does not
 	// rescan it for each. Raised as messages arrive (heldLocked) and dropped whenever one is removed or replaced (staleLocked).
 	newest map[int64]int64
@@ -212,17 +217,22 @@ type store struct {
 }
 
 type attachment struct {
-	id       string
-	name     string
-	mime     string
-	source   string
-	preview  string
-	playable string
-	animated bool
-	size     int64
-	width    int64
-	height   int64
-	video    bool
+	// Only fresh provider rows can establish retention. Never infer it from restored display fields.
+	ownerThread  int64
+	ownerMessage string
+	original     bool
+	fileMime     string
+	id           string
+	name         string
+	mime         string
+	source       string
+	preview      string
+	playable     string
+	animated     bool
+	size         int64
+	width        int64
+	height       int64
+	video        bool
 	// Whether the picture stands for something that plays — a shared reel or video. The app draws a play badge on it;
 	// there is still nothing to play in the app itself, so following it is what the badge promises.
 	play bool
@@ -584,13 +594,23 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 		}
 		current.cannotReply = cannotReply
 	}
+	ordinary := func(kind table.ThreadType, disappearing bool, ttl, other int64) bool {
+		return (kind == table.ONE_TO_ONE || kind == table.GROUP_THREAD || kind == table.MARKETPLACE) && !disappearing && ttl == 0 && other == 0
+	}
 	for _, row := range tbl.LSDeleteThenInsertThread {
 		record(row.ThreadKey, row.ThreadName, row.Snippet, rowFolder(row.FolderName, row.ParentThreadKey), row.ThreadPictureUrl,
 			row.LastActivityTimestampMs, row.LastReadWatermarkTimestampMs, row.ThreadType, row.CannotReplyReason != "", true)
+		if row.ThreadKey != 0 {
+			s.get(row.ThreadKey).ordinary = ordinary(row.ThreadType, row.IsDisappearingMode, row.DisappearingSettingTtl, row.DisappearingThreadKey)
+		}
 	}
 	for _, row := range tbl.LSUpdateOrInsertThread {
 		record(row.ThreadKey, row.ThreadName, row.Snippet, rowFolder(row.FolderName, row.ParentThreadKey), row.ThreadPictureUrl,
 			row.LastActivityTimestampMs, row.LastReadWatermarkTimestampMs, row.ThreadType, row.CannotReplyReason != "", false)
+		// A partial update can withdraw evidence but cannot establish it.
+		if t := s.threads[row.ThreadKey]; t != nil && !ordinary(t.kind, row.IsDisappearingMode, row.DisappearingSettingTtl, row.DisappearingThreadKey) {
+			t.ordinary = false
+		}
 	}
 	applyThreadSettings(s, tbl, touch)
 	for _, row := range tbl.LSAddParticipantIdToGroupThread {
@@ -754,6 +774,7 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 		}
 		previous := thread[row.MessageId]
 		thread[row.MessageId] = &message{
+			permanent: !row.IsUnsent && !row.IsAdminMessage && row.EphemeralDurationInSec == 0 && row.MsUntilExpirationTs == 0 && row.EphemeralExpirationTs == 0,
 			id:        row.MessageId,
 			otid:      row.OfflineThreadingId,
 			sender:    row.SenderId,
@@ -974,6 +995,20 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 			s.sent[row.OfflineThreadingId] = row.MessageId
 		}
 	}
+	for _, row := range tbl.LSInsertAttachment {
+		if row.AttachmentFbid != "" && (row.EphemeralMediaState != table.EphemeralMediaStatePermanent || row.EphemeralMediaViewMode != table.EphemeralMediaPermanent || row.TargetExpiryTimestampMs != 0 || row.UnknownExpirationTimestamp != 0) {
+			if s.restricted == nil {
+				s.restricted = make(map[string]bool)
+			}
+			// Never forget a denial to make room for another. If the bound
+			// is reached, disable new originals for this helper session.
+			if len(s.restricted) >= 4096 {
+				s.restrictionsFull = true
+			} else {
+				s.restricted[row.AttachmentFbid] = true
+			}
+		}
+	}
 	// Photos, videos and files arrive as their own rows, after the message they belong to.
 	for _, row := range tbl.LSInsertBlobAttachment {
 		if row.MessageId == "" {
@@ -1031,7 +1066,11 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 			preview = s.rememberMedia(id+":preview", row.PreviewUrl)
 		}
 		s.attach(row.MessageId, &attachment{
-			id: id, name: row.Filename, mime: mime, source: source, preview: preview, playable: row.PlayableUrl,
+			ownerThread: row.ThreadKey, ownerMessage: row.MessageId,
+			original: row.AttachmentFbid != "" && !row.IsPreviewImage && !row.HasXma && row.UnknownExpirationTimestamp == 0 &&
+				(row.AttachmentType == table.AttachmentTypeVideo || row.AttachmentType == table.AttachmentTypeFile),
+			fileMime: row.AttachmentMimeType,
+			id:       id, name: row.Filename, mime: mime, source: source, preview: preview, playable: row.PlayableUrl,
 			size: row.Filesize, width: row.PreviewWidth, height: row.PreviewHeight, video: video, animated: animated,
 		})
 		// The message row of a picture and nothing else has no words, so the list went on showing the message before it
@@ -1087,6 +1126,40 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 		}
 	}
 	return touched
+}
+
+// A held download must still match the exact original. A missing thread, a message
+// restored without expiry information or encrypted directions cannot establish that.
+func (s *store) ordinaryOriginal(id, source string) *attachment {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.media[id]
+	if a == nil || s.restrictionsFull || s.restricted[id] || !a.original || a.animated || source == "" || source != a.source || (a.video && source != a.playable) || s.files[id] != nil {
+		return nil
+	}
+	t := s.threads[a.ownerThread]
+	m := s.messages[a.ownerThread][a.ownerMessage]
+	if t != nil && t.ordinary && !t.deleted && m != nil && m.permanent && !m.unsent && !m.encrypted && !s.revoked[a.ownerMessage] {
+		return a
+	}
+	return nil
+}
+
+// A video needs the playable address. Messenger can put a file at its
+// preview address instead. Require the exact original length and type there.
+func (a *attachment) matchesDownload(length int, mime string) bool {
+	if a.playable != "" {
+		return true
+	}
+	return a.fileMime != "" && a.fileMime == mime && a.size == int64(length)
+}
+
+func (s *store) needsProof(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.media[id]
+	return s.restricted[id] || a == nil || (!a.animated && !a.stillOnly() && (a.original || a.video ||
+		strings.HasPrefix(a.mime, "video/") || s.files[id] != nil && s.files[id].kind == "document"))
 }
 
 // The list's words for a message that is only an attachment.

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.mau.fi/mautrix-meta/pkg/instameow"
+	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
 
 	"messagelink.local/webfetch"
 )
@@ -68,6 +69,9 @@ func (w *mediaWire) RoundTrip(r *http.Request) (*http.Response, error) {
 		answer.StatusCode, answer.Header, answer.Body = http.StatusFound, http.Header{"Location": {to}}, http.NoBody
 	}
 	switch r.URL.Path {
+	case "/movie":
+		answer.Header.Set("Content-Type", "video/mp4")
+		answer.Body = io.NopCloser(strings.NewReader("synthetic-video"))
 	case "/photo", "/collect":
 		answer.Body = io.NopCloser(bytes.NewReader([]byte("synthetic-jpeg")))
 	case "/endless":
@@ -300,5 +304,43 @@ func TestIdleDownloadsAreLetGo(t *testing.T) {
 	store.sweep()
 	if len(store.items) != 0 || store.sweeping {
 		t.Fatalf("the sweep left %d idle downloads held", len(store.items))
+	}
+}
+
+func TestVideoRetention(t *testing.T) {
+	a, _ := mediaWireFixture(t)
+	att := &slidetypes.Attachment{AttachmentFBID: "movie", AttachmentType: 4, AttachmentCDNURL: "https://scontent.cdninstagram.com/movie"}
+	msg := &slidetypes.Message{ID: "one"}
+	msg.Content.TypeName = "SlideMessageVideosContent"
+	msg.Content.Content = &slidetypes.MessageContentVideo{Videos: []*slidetypes.Attachment{att}}
+	read := func(want bool) {
+		t.Helper()
+		mapMessage(msg, "chat", 1, a.media)
+		result, code := readMedia(a, "movie")
+		if code != "" {
+			t.Fatal(code)
+		}
+		proof, _ := result.(map[string]any)["videoProof"].(string)
+		if (proof != "") != want {
+			t.Fatal("unexpected retention for Instagram video")
+		}
+	}
+	read(true)
+	msg.ViewExpirationTimestampMS.Time = time.Now()
+	read(false)
+	msg.ViewExpirationTimestampMS.Time = time.Time{}
+	msg.IGItemType = "raven_media"
+	read(false)
+	msg.IGItemType = ""
+	att.AttachmentType = 9
+	read(false)
+	att.AttachmentType = 4
+	msg.Content.TypeName = "SlideMessageRavenVideoContent"
+	msg.Content.Content = &slidetypes.MessageContentRavenVideo{ViewMode: slidetypes.RavenViewModeViewOnce, Attachment: att}
+	if len(mapMessage(msg, "chat", 1, a.media).Media) != 0 {
+		t.Fatal("Raven video was exposed")
+	}
+	if _, code := readMedia(a, "movie"); code != "media_unavailable" {
+		t.Fatal("old video address survived Raven evidence")
 	}
 }

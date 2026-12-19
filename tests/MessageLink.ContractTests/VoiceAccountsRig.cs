@@ -37,7 +37,7 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
     /// <summary>How the helper answers a read of media.</summary>
     public Func<JsonElement, Task<object?>>? Media { get; set; }
 
-    public VoiceAccountsRig(Func<string, Task<string>> login)
+    public VoiceAccountsRig(Func<string, Task<string>> login, MessageLink.Storage.MediaDiskCache? disk = null)
     {
         Helpers = new FakeHelper(async (method, data, _) =>
         {
@@ -62,7 +62,7 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
                 default: return new { };
             }
         });
-        Accounts = new(Browser, Protector) { Launcher = Helpers };
+        Accounts = new(Browser, Protector, disk) { Launcher = Helpers };
         Accounts.Forget = key => async () => { if (Forgetting is { } held) await held(key); lock (Ended) Ended.Add("voice:" + key); };
         Port = new GoogleVoiceAccountsPort(Accounts);
         feed = new GoogleVoiceBackend(Accounts, null!).RunAsync((change, _) => { heard.Enqueue(change); return Task.CompletedTask; }, stop.Token);

@@ -9,8 +9,9 @@ namespace MessageLink.App.Services.Messenger;
 
 // Facebook Messenger: conversations, history, directory lookup and mutations go through the messenger-helper process
 // over a private pipe; MessagingRouter keeps their ids away from the Google helper.
-internal sealed partial class MessengerBackend(IStateProtector protector, ProviderAccountSlot? accountSlot = null) : IChatReader, ILinkPreviewLoader, IMessageSender, IMediaReader, IAttachmentBackend, IAttachmentBatchBackend, IMessageActions, IMessageMutations, IRealtimeFeed, IDisposable, IAsyncDisposable
+internal sealed partial class MessengerBackend(IStateProtector protector, ProviderAccountSlot? accountSlot = null, MessageLink.Storage.MediaDiskCache? mediaCache = null) : IChatReader, ILinkPreviewLoader, IMessageSender, IMediaReader, IAttachmentBackend, IAttachmentBatchBackend, IMessageActions, IMessageMutations, IRealtimeFeed, IDisposable, IAsyncDisposable
 {
+    private string VideoAccount => MediaDownloads.VideoAccount("messenger", Slot.Key);
     internal ProviderAccountSlot Slot { get; } = accountSlot ?? ProviderAccountSlot.Legacy;
     internal MessengerAccountModels Models { get; } = new((accountSlot ?? ProviderAccountSlot.Legacy).Ids);
     public static string SessionPath => ProviderAccountSlot.Legacy.PathFor("Messenger", "session.protected");
@@ -422,6 +423,7 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
         try
         {
             await CloseAsync();
+            await MediaDownloads.ForgetVideosAsync(mediaCache, VideoAccount);
             list.Forget();
             deviceMissing = false;
             try { if (File.Exists(SessionFile)) File.Delete(SessionFile); } catch (Exception) { }
@@ -868,6 +870,11 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     // Where a GIF's clip may be kept on disk, by the same stable id as its photo would be.
     internal static string ClipCacheKey(MessageAttachment attachment) => "messenger-clip:" + MessengerModels.NativeMedia(attachment);
 
+    private static string FileKey(MessageAttachment attachment) => "messenger-file:" + MessengerModels.NativeMedia(attachment);
+    MediaOriginal? IMediaService.Original(MessageAttachment attachment) =>
+        attachment.Id?.StartsWith("messenger-media:", StringComparison.Ordinal) == true
+            ? new(VideoAccount, FileKey(attachment), MediaLaneOf(attachment)) : null;
+
     public bool CanSave(MessageAttachment attachment) => MessengerModels.OwnsMedia(attachment) && IsConnected;
 
     // Asked before Messenger has connected, and answered from the slot's availability: a helper still starting, or a
@@ -881,9 +888,8 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     public Task CopyImageToAsync(MessageAttachment attachment, bool inline, Stream destination, CancellationToken cancellationToken)
         => ReadMediaAsync(ImageSource(attachment, inline), destination, false, cancellationToken);
 
-    // Saving a photo, or playing a video, shares its download with everyone else who wants it, and finds the photo its
-    // viewer kept. A video or a file is kept only when it finished after its readers left, so coming back plays it
-    // without downloading it again: kept whenever it is played, videos would push the photos out of the cache.
+    // A saved photo shares its original with the viewer. Other copies use the old key
+    // only to read existing entries. The router handles completed originals.
     public async Task CopyToAsync(MessageAttachment attachment, Stream destination, IMediaShelf shelf, CancellationToken cancellationToken)
     {
         if (attachment.Id is null)
@@ -892,8 +898,8 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
             return;
         }
         var photo = attachment.Type == "img";
-        var bytes = await shelf.KeptAsync(photo && ImageCacheKey(attachment, false) is { } kept ? kept : "messenger-file:" + MessengerModels.NativeMedia(attachment),
-            attachment, (into, token) => CopyToAsync(attachment, into, token), cancellationToken, photo ? MediaKeep.Always : MediaKeep.OnceLeft);
+        var bytes = await shelf.KeptAsync(photo && ImageCacheKey(attachment, false) is { } kept ? kept : FileKey(attachment),
+            attachment, (into, token) => CopyToAsync(attachment, into, token), cancellationToken, photo ? MediaKeep.Always : MediaKeep.ReadOnly);
         await destination.WriteAsync(bytes, cancellationToken);
     }
 

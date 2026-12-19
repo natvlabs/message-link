@@ -21,6 +21,7 @@ interface PictureSource {
     fun ownPicture(picture: Picture): ByteArray?
     suspend fun picture(picture: Picture, inline: Boolean): ByteArray?
     suspend fun download(media: Picture, into: File, save: Boolean): Boolean
+    suspend fun opened(media: Picture, file: File)
 }
 
 /**
@@ -78,7 +79,7 @@ class MessagePictures internal constructor(
             thumbnail = { if (picture.attachment.still == null) from.picture(picture, inline = false) else reads.withPermit { from.picture(picture, inline) } },
             serverStills = from.makesVideoStills,
             made = { reads.withPermit { from.picture(picture, inline = true) } },
-            original = { file(picture) })
+            original = { original(picture, from) })
         copy(from, picture, inline)
     }
 
@@ -118,9 +119,13 @@ class MessagePictures internal constructor(
     // and sorts every file in it.
     suspend fun file(picture: Picture): File? = withContext(Dispatchers.IO) {
         val from = source() ?: return@withContext null
+        original(picture, from)?.also { from.opened(picture, it) }
+    }
+
+    private suspend fun original(picture: Picture, from: PictureSource): File? {
         val file = media.fileOf(picture, save = true)
         // One download a file at a time: a voice note and the viewer asking at once would otherwise write the same partial file over each other.
-        downloads.of(file.path) {
+        return downloads.of(file.path) {
             if (file.length() > 0) { file.setLastModified(System.currentTimeMillis()); return@of file }
             // A photo's original is the whole copy the screens read, often here already or on its way.
             if (picture.isPhoto && picture.attachment.availability == null)

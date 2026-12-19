@@ -340,7 +340,7 @@ internal static class ConversationOwnersChecks
             (typeof(MessageLink.App.Services.GoogleMessages.GoogleMessagesBackend), typeof(IConversationService),
                 "AddGroupMembersAsync PeekWholeAsync RemoveGroupMemberAsync RenameGroupAsync StartDirectWithMessageAsync TryTakeUnaskedRead"),
             (typeof(MessageLink.App.Services.GoogleMessages.GoogleMediaBackend), typeof(IMediaService),
-                "CanSendBatch CopyImageToAsync CopyToAsync ReadVideoAsync SendBatchAsync"),
+                "CanSendBatch CopyImageToAsync CopyToAsync Original ReadVideoAsync SendBatchAsync"),
             (typeof(MessageLink.App.Services.Messenger.MessengerBackend), typeof(IConversationService),
                 "GetFrequentContactsAsync PeekWholeAsync ReadHeldAsync StartDirectWithMessageAsync TryTakeUnaskedRead"),
             (typeof(MessageLink.App.Services.Messenger.MessengerBackend), typeof(IMediaService), "DrawsPhotosAtOnce ReadImageAsync ReadVideoAsync"),
@@ -352,13 +352,13 @@ internal static class ConversationOwnersChecks
                 "AddGroupMembersAsync CanReadWindow DeleteChatAsync GetFrequentContactsAsync GetSettingsAsync LoadLinkPreviewsAsync ReadWindowAsync "
                 + "RemoveGroupMemberAsync RenameGroupAsync SetAsync"),
             (typeof(MessageLink.App.Services.Instagram.InstagramBackend), typeof(IMediaService),
-                "CanSendBatch CopyImageToAsync CopyToAsync DrawsPhotosAtOnce ReadImageAsync ReadVideoAsync SendBatchAsync"),
+                "CanSendBatch CopyToAsync DrawsPhotosAtOnce ReadImageAsync ReadVideoAsync SendBatchAsync"),
             (typeof(MessageLink.App.Services.Hermes.HermesBackend), typeof(IConversationService),
                 "AddGroupMembersAsync CanReadWindow DeleteAsync DeleteChatAsync EditAsync GetFrequentContactsAsync GetOptionsAsync GetSettingsAsync Health LoadLinkPreviewsAsync "
                 + "NoteComposerActivity PeekWholeAsync ReactAsync ReadHeldAsync ReadWindowAsync RemoveGroupMemberAsync RenameGroupAsync ReplyAsync SetAsync "
                 + "StartDirectWithMessageAsync TryTakeUnaskedRead"),
             (typeof(MessageLink.App.Services.Hermes.HermesBackend), typeof(IMediaService),
-                "CanSendBatch CopyImageToAsync CopyToAsync DrawsPhotosAtOnce ReadImageAsync ReadVideoAsync SendBatchAsync"),
+                "CanSendBatch CopyImageToAsync CopyToAsync DrawsPhotosAtOnce Original ReadImageAsync ReadVideoAsync SendBatchAsync"),
         ];
         foreach (var (backend, port, expected) in table)
             Check(Defaulted(backend, port) == expected, $"{backend.Name} leaves to {port.Name}'s defaults: {Defaulted(backend, port)}");

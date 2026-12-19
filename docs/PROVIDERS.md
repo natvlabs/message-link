@@ -330,6 +330,11 @@ and needs a registered device.
 - A history fetch in direction 0 excludes its reference message. Anchored at that expired video, it returned 20 text
   messages and no blob rows. Anchored at the video's closest newer neighbor, it renewed the video's address, and the
   whole file downloaded.
+- The server can keep completed Messenger video and file downloads in the same 2 GB as Google Messages videos.
+  Only fresh Lightspeed rows for an ordinary conversation, message and original blob can authorize a copy.
+  A file supplied only at the preview address must match the original size and media type.
+  Encrypted directions and restored display fields lack that evidence. Each chunk must identify the same
+  download. A thumbnail or an incomplete client read never adds a copy.
 
 ### Measurements
 
@@ -464,7 +469,8 @@ The helper pins libgv from `mautrix-gvoice` and runs one helper process per Voic
   received attachment is only ever PHOTO, with `NOT_SUPPORTED` for everything else. Photos go inline, 2 MB at most.
 - Upstream also names AUDIO (1) and VIDEO (2) attachments (`928ac73`), read from `/a/au/<id>` and
   `/a/vi/<id>?m=content`, and VCARD (4), read from `/a/vc/<id>`. Audio and video durations are in attachment fields 6
-  and 7 (`36127ba`). The helper still reads photos only.
+  and 7 (`36127ba`). The helper still uses the photo address. Only a video response for an available
+  MMS video identified in this session qualifies for the server video cache. Making a still doesn't qualify.
 - Voice lists a folder 20 conversations at a time. The page token comes back in answer field 2 and goes out in request
   field 4. libgv carries it since upstream `4f5ca46`; before that, `pages.go` read it from unknown fields.
 - A recorded call is message type 4 with call type 4 (upstream `95becfa`). The helper shows it as unsupported.
@@ -574,6 +580,9 @@ messagix, which has no Instagram endpoint map.
 - One photo or video download runs beside the helper's other calls, so a send or another conversation does not wait for
   it. There is never a second one. A download carries the account's cookies and headers, so several at once would change
   what Instagram sees. Reads of the same file share its download, and nothing is downloaded before it is asked for.
+- The server can keep completed video downloads when the message and attachment identify a regular video
+  without expiration. Raven media, stills and unrecognized types don't qualify. The helper checks the source
+  it downloaded against the current address without asking Instagram again.
 - The session headers are copied while the read has its turn in the queue and used for every attempt. Upstream replaces
   the page settings they are built from during a send or a read (`ReloadIndex`), with no lock.
 - Spam and requests are never marked read, so no sender learns they were seen. Requests are not read at all, because

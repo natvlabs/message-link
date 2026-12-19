@@ -2597,7 +2597,8 @@ class LiveInbox(
     }
 
     /** A message's file into [into] (OwnPixels.download). False when it could not be read whole; nothing partial is left behind. */
-    override suspend fun download(media: Picture, into: java.io.File, save: Boolean): Boolean = pixels.download(media, into, save)
+    override suspend fun download(media: Picture, into: java.io.File, save: Boolean) = pixels.download(media, into, save)
+    override suspend fun opened(media: Picture, file: java.io.File) = pixels.opened(media, file)
 
     // ---- What the screens draw ----
 

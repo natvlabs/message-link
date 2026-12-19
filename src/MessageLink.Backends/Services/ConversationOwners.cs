@@ -54,7 +54,7 @@ internal sealed class ConversationOwners
         var voiceService = new ConversationService(ServiceTags.GoogleVoice, _ => voice, _ => voice, () => [voice], GoogleVoiceModels.OwnsMedia)
         {
             ChangesSentMessages = false, ImageKey = (attachment, _) => attachment.Id, WarmKey = picture => picture.Id,
-            Lane = attachment => new(ServiceTags.GoogleVoice, GoogleVoiceModels.ParseMedia(attachment.Id)?.Key, 4),
+            Lane = GoogleVoiceBackend.MediaLaneOf,
         };
         // Every read is a request on the real account; Instagram announces only what arrives, and a poll names only the
         // newest of what arrived since the last. It alone keeps some messages in part: the list's words for a photo or

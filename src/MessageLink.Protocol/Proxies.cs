@@ -323,12 +323,11 @@ public sealed class MediaProxy(ProtocolClient client, ServerStateCache state, Fu
             : inline && stills?.Invoke(attachment, token => ReadWholeAsync(attachment, token), cancellationToken) is { } still ? still
             : MediaTransfer.ReadAsync(client, attachment, inline, cancellationToken);
 
-    // The whole file the way playing it reads it (media.read with save), so the host fetches and keeps it once, and
-    // play finds it there.
+    // The clip is for a still. Leave any completion receipt unanswered.
     public async Task<byte[]> ReadWholeAsync(MessageAttachment attachment, CancellationToken cancellationToken)
     {
         using var memory = new MemoryStream();
-        await MediaTransfer.CopyAsync(client, attachment, memory, cancellationToken).ConfigureAwait(false);
+        await MediaTransfer.CopyAsync(client, attachment, memory, cancellationToken, forStill: true).ConfigureAwait(false);
         return memory.ToArray();
     }
 

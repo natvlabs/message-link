@@ -12,7 +12,7 @@ namespace MessageLink.App.Services.Instagram;
 /// no step left for the account, since the feed starts the inbox poll, which reads Instagram. Each account's session is
 /// saved in its own slot, the first account's too.
 /// </summary>
-internal sealed class InstagramKind(IStateProtector protector, IAppPresence presence, InstagramBackend instagram) : SlotAccountKind
+internal sealed class InstagramKind(IStateProtector protector, IAppPresence presence, InstagramBackend instagram, MediaDiskCache mediaCache) : SlotAccountKind
 {
     // Made once, whoever asks first: its lifecycle lock is the account's.
     private ProviderAccounts.Account? first;
@@ -27,7 +27,7 @@ internal sealed class InstagramKind(IStateProtector protector, IAppPresence pres
     public static InstagramBackend Of(ProviderAccounts.Account account) => account.Own<InstagramBackend>();
 
     public override ProviderAccounts.Account Make(ProviderAccounts.Registration row, ProviderAccountSlot slot) =>
-        new ProviderAccounts.Account<InstagramBackend>(row, slot, this, new(protector, presence, accountSlot: slot)
+        new ProviderAccounts.Account<InstagramBackend>(row, slot, this, new(protector, presence, accountSlot: slot, mediaCache: mediaCache)
         {
             // The server attaches its history reader after existing accounts have been created.
             // Resolve it at arrival time and keep this account's qualified chat and message ids.
