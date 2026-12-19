@@ -664,8 +664,9 @@ builds remain the install script's default. The Community Applications listing i
    access**, add the repository with the **Admin** role. The workflows publish with each job's own `GITHUB_TOKEN`,
    which lives only while the job runs. Write lets the token push, and Admin also lets it delete old images. No
    registry token is kept as a secret, so none can leak from a workflow on another branch.
-2. Run **Message Link Server image** from Actions on `main`, or wait for the next push to `main`. The workflow builds
-   the Linux x64 image on every push to `main` and each Sunday at 06:23 UTC. Runs from other branches can't publish.
+2. The workflows restrict publication to `natvlabs/message-link` on `main`. For your own copy, review the repository
+   checks and release script target first. At release time, run **Message Link Server image** on `main` with its
+   full commit SHA. Only the separate promotion workflow moves `latest`. See [Releasing the server](../../docs/release.md#releasing-the-server).
 3. Make the `messages-server` package **Public** (its Package settings, Change visibility). GHCR creates new packages
    private. Servers pull `latest` with no login, so the workflow refuses to publish while `latest` can't be pulled that
    way, and it never changes the visibility itself. The package is public because its source is public; a private
@@ -676,7 +677,7 @@ covers authentication, scopes and default visibility.
 
 ### Signatures
 
-Every build is signed keylessly with [cosign](https://docs.sigstore.dev/cosign/signing/overview/). Sigstore certifies
+Every published build is signed keylessly with [cosign](https://docs.sigstore.dev/cosign/signing/overview/). Sigstore certifies
 the run's GitHub identity, and the signature goes to Sigstore's public log with the repository, workflow, commit and
 run. The promote workflow moves `latest` only to an image this repository's image workflow signed on `main`.
 
@@ -692,12 +693,12 @@ cosign verify ghcr.io/natvlabs/messages-server:latest \
 
 ### What each build refreshes
 
-Each build reuses the cached helpers and locked .NET dependencies, installs the runtime packages again and sets a new
-`CHROME_REFRESH`, so it fetches the newest stable Chrome. The weekly schedule therefore refreshes Chrome and the base
-image's own packages (`apt-get upgrade` in both runtime stages). It does not move the pinned base-image digests or the
+Each release build reuses cached helpers and locked .NET dependencies, installs the runtime packages again and sets a new
+`CHROME_REFRESH`, so it fetches the newest stable Chrome and updates the base image's packages
+(`apt-get upgrade` in both runtime stages). It does not move the pinned base-image digests or the
 .NET and Go versions; those need source changes, and Dependabot opens a pull request when one moves. Nor does it move
 FFmpeg, which is linked into the program that makes video stills: the upstream watch opens an issue when a newer
 release is out (`docs/development.md`, Helpers).
 
-The workflow keeps only the newest three images and deletes older ones with their signatures, which needs the Admin
-role from step 1.
+Cleanup keeps the newest three images, all images from the last ten days and the one tagged `latest`.
+Deleting older images and their signatures requires the Admin role from step 1.
