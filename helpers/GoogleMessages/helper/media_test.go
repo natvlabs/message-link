@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
+	"io"
 	"strings"
 	"testing"
 )
@@ -27,6 +28,52 @@ func TestMediaMetadataKeepsKeysPrivateAndIdentityStable(t *testing.T) {
 		t.Fatal("replacement reused identity")
 	}
 }
+func TestVideoRetentionNeedsAnOrdinaryOriginal(t *testing.T) {
+	m := relearnMessage("chat", "message", "video")
+	m.Type = 4
+	m.MessageStatus = &gmproto.MessageStatus{Status: gmproto.MessageStatusType_INCOMING_COMPLETE}
+	id := relearnID(m)
+	c := m.MessageInfo[0].GetMediaContent()
+	c.Format = gmproto.MediaFormats_VIDEO_MP4
+	c.DecryptionKey = make([]byte, 32)
+	a := &adapter{client: &libgm.Client{}, fetchMedia: func(context.Context, string, []byte) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("movie")), nil
+	}}
+	var first string
+	read := func(want bool) {
+		t.Helper()
+		a.viewMessage(m)
+		params, _ := json.Marshal(map[string]any{"id": id})
+		answer, code := a.mediaRead(context.Background(), request{Params: params})
+		proof, _ := answer.(map[string]any)["videoProof"].(string)
+		if code != "" || (proof != "") != want || (want && first != "" && proof != first) {
+			t.Fatalf("video retention should be %v", want)
+		}
+		if want {
+			first = proof
+		}
+	}
+	read(true)
+	read(true)
+	c.Format = gmproto.MediaFormats_VIDEO_UNSPECIFIED
+	read(false)
+	c.Format = gmproto.MediaFormats_VIDEO_MP4
+	m.Type = 0
+	read(false)
+	m.Type = 2
+	read(true)
+	m.MessageStatus.Status = gmproto.MessageStatusType_INCOMING_DELETED
+	read(false)
+	m.MessageStatus = nil
+	read(false)
+	m = relearnMessage("chat", "message", "video")
+	m.Type = 4
+	m.MessageStatus = &gmproto.MessageStatus{Status: gmproto.MessageStatusType_INCOMING_COMPLETE}
+	m.MessageInfo[0].GetMediaContent().Format = gmproto.MediaFormats_VIDEO_MP4
+	m.MessageInfo[0].GetMediaContent().DecryptionKey = make([]byte, 32)
+	read(false)
+}
+
 func TestMediaChunksAndStageBounds(t *testing.T) {
 	a := &adapter{client: &libgm.Client{}, mediaRefs: map[string]*gmproto.MediaContent{"id": {MediaData: make([]byte, mediaChunk+9)}}}
 	requestFor := func(method string, p any) request { b, _ := json.Marshal(p); return request{Method: method, Params: b} }

@@ -18,6 +18,12 @@ internal sealed partial class GoogleMessagesBackend
     // The pairing and the session are untouched.
     internal async Task ResetLocalAsync(string profile)
     {
+        await ForgetVideosAsync();
+        await ResetArchiveAsync(profile);
+    }
+
+    private async Task ResetArchiveAsync(string profile)
+    {
         await StopHistoryIndexingAsync();
         await archive.ResetAsync(profile);
         await directoryGate.WaitAsync();

@@ -26,7 +26,17 @@ internal sealed partial class GoogleMessagesBackend(GoogleArchive archive, [Micr
     internal CancellationToken MediaLifetime => mediaLifetime.Token;
     /// <summary>Told each full-size photo worth downloading ahead: the helper that reported it, when its message was
     /// sent, and whether it has just arrived rather than been caught up.</summary>
-    internal void AttachImageWarmer(Action<HelperConnection, MessageAttachment, DateTimeOffset, bool> warm) => warmImage = warm;
+    internal void AttachMedia(Action<HelperConnection, MessageAttachment, DateTimeOffset, bool> warm, Func<Task> forget)
+        => (warmImage, forgetVideos) = (warm, forget);
+    private Func<Task>? forgetVideos;
+
+    // A broken cache must never prevent signing out or saving an accepted pairing. Keep it fenced on failure.
+    internal async Task ForgetVideosAsync()
+    {
+        if (forgetVideos is null) return;
+        try { await forgetVideos(); }
+        catch (Exception failure) { GoogleMessagesLog.Write($"video clear=failed reason={failure.GetType().Name}"); }
+    }
     internal bool IsCurrentReady(HelperConnection expected) => ReferenceEquals(Helper.ReadyHelper, expected);
     private TypingChannel? typingChannel;
     private object? typingChannelLock;

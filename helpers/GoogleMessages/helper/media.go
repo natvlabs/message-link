@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -25,11 +26,13 @@ const mediaChunk = 256 * 1024
 
 // Independent bounded background downloads; polling never holds a network lock.
 type mediaDownload struct {
-	id      string
-	done    chan struct{}
-	data    []byte
-	err     error
-	preview bool
+	id         string
+	done       chan struct{}
+	data       []byte
+	err        error
+	preview    bool
+	original   *gmproto.MediaContent
+	videoProof string
 	// Room reserved while downloading, when last read or polled, and whether its last chunk has been read; see
 	// mediaJobBudget.
 	declared int
@@ -106,6 +109,30 @@ func (a *adapter) viewMessage(m *gmproto.Message) viewMessage {
 	}
 	return v
 }
+
+// Only the phone's completed, full MMS or RCS attachment can authorize keeping a video.
+// A client description, a thumbnail or a reference without its message cannot.
+func ordinaryVideo(m *gmproto.Message, c *gmproto.MediaContent, id string) bool {
+	format := libgm.FormatToMediaType[c.GetFormat()].Format
+	if !strings.HasPrefix(format, "video/") || (c.GetMimeType() != "" && !strings.EqualFold(format, c.GetMimeType())) || len(c.GetDecryptionKey()) != 32 {
+		return false
+	}
+	if (m.GetType() != 2 && m.GetType() != 4) || m.GetMessageID() == "" || m.GetConversationID() == "" ||
+		c.GetMediaID() == "" || len(m.ProtoReflect().GetUnknown()) != 0 || len(c.ProtoReflect().GetUnknown()) != 0 {
+		return false
+	}
+	switch m.GetMessageStatus().GetStatus() {
+	case gmproto.MessageStatusType_INCOMING_COMPLETE, gmproto.MessageStatusType_OUTGOING_COMPLETE,
+		gmproto.MessageStatusType_OUTGOING_DELIVERED, gmproto.MessageStatusType_OUTGOING_DISPLAYED:
+		for i, part := range m.GetMessageInfo() {
+			if part.GetMediaContent() == c && mediaDescriptor(m, part, i).ID == id {
+				return len(part.ProtoReflect().GetUnknown()) == 0 && len(m.GetMessageStatus().ProtoReflect().GetUnknown()) == 0
+			}
+		}
+	}
+	return false
+}
+
 func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 	if a.client == nil {
 		return nil, "pairing_required"
@@ -126,6 +153,7 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 	a.mediaMu.Lock()
 	c := a.mediaRefs[p.ID]
 	target := a.fullSizeTargets[p.ID]
+	message := a.messageRefs[target.messageID]
 	a.mediaMu.Unlock()
 	if c == nil || c.GetSize() > downloadLimit {
 		return nil, "media_unavailable"
@@ -142,7 +170,11 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 	if !p.Thumbnail && c.GetMediaID() == "" && c.GetThumbnailMediaID() == "" && len(c.GetMediaData()) > 0 {
 		return serveInlineMedia(c.GetMediaData(), p.Offset)
 	}
-	return a.downloadReadWait(ctx, mediaReadWait, cacheID, p.Offset, false, mediaDeclared(c, p.Thumbnail), func() ([]byte, error) {
+	var original *gmproto.MediaContent
+	if !p.Thumbnail && ordinaryVideo(message, c, p.ID) {
+		original = c
+	}
+	answer, code := a.readDownload(ctx, mediaReadWait, cacheID, p.Offset, false, mediaDeclared(c, p.Thumbnail), original, func() ([]byte, error) {
 		if p.Thumbnail && c.GetThumbnailMediaID() != "" {
 			return readMedia(a.downloadMedia(context.Background(), c.GetThumbnailMediaID(), c.GetThumbnailDecryptionKey()))
 		}
@@ -160,6 +192,18 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 		}
 		return nil, errors.New("original unavailable")
 	})
+	if chunk, ok := answer.(map[string]any); ok && !p.Thumbnail {
+		// A message replacement or a dropped reference while waiting cannot authorize the old bytes.
+		a.mediaMu.Lock()
+		current := a.mediaRefs[p.ID] == c && a.messageRefs[target.messageID] == message
+		a.mediaMu.Unlock()
+		if strings.HasPrefix(strings.ToLower(c.GetMimeType()), "video/") || strings.HasPrefix(libgm.FormatToMediaType[c.GetFormat()].Format, "video/") {
+			if original == nil || !current || chunk["videoProof"] == nil {
+				chunk["videoProof"] = ""
+			}
+		}
+	}
+	return answer, code
 }
 
 // What a download reserves before it starts (downloadReadJob): the size the message gives the original, 0 when it gives
@@ -284,8 +328,18 @@ func (a *adapter) downloadReadJob(id string, offset int, preview bool, declared 
 // downloadReadJob for a reader that may wait: a download found or started still running is given up to wait, or until
 // ctx ends, to finish before the answer is pending. Downloads are not held while it waits, so other reads go on.
 func (a *adapter) downloadReadWait(ctx context.Context, wait time.Duration, id string, offset int, preview bool, declared int64, fetch func() ([]byte, error)) (any, string) {
+	return a.readDownload(ctx, wait, id, offset, preview, declared, nil, fetch)
+}
+
+func (a *adapter) readDownload(ctx context.Context, wait time.Duration, id string, offset int, preview bool, declared int64, original *gmproto.MediaContent, fetch func() ([]byte, error)) (any, string) {
 	a.downloads.Lock()
+	previous := a.mediaJobs[id]
 	job := a.mediaJob(id, preview, declared, fetch)
+	// Proof is private to this helper and download. A new reference to an existing job cannot upgrade it.
+	if job != nil && previous == nil && original != nil {
+		job.original = original
+		job.videoProof = rand.Text()
+	}
 	if job == nil {
 		a.downloads.Unlock()
 		return map[string]any{"pending": true}, ""
@@ -307,7 +361,11 @@ func (a *adapter) downloadReadWait(ctx context.Context, wait time.Duration, id s
 		}
 	}
 	defer a.downloads.Unlock()
-	return a.serveMediaJob(job, offset, time.Now())
+	answer, code := a.serveMediaJob(job, offset, time.Now())
+	if chunk, ok := answer.(map[string]any); ok && original != nil && job.original == original {
+		chunk["videoProof"] = job.videoProof
+	}
+	return answer, code
 }
 
 func (job *mediaDownload) finished() bool {

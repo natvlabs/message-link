@@ -107,7 +107,9 @@ internal sealed class GoogleMessagesKind(IStateProtector protector, IGoogleBrows
     {
         var backend = Of(account).Backend;
         try { await backend.RemoveAsync(token); }
-        catch (BackendException) { /* a sign-in was open on it; the slot is fenced, and its session goes below */ }
+        catch (BackendException) { await backend.ForgetVideosAsync(); }
+        // The registration is already fenced, even if the reset caller leaves while awaiting the lifecycle lock.
+        catch { await backend.ForgetVideosAsync(); throw; }
         await close();
         if (File.Exists(backend.Files.SessionFile)) File.Delete(backend.Files.SessionFile);
     }

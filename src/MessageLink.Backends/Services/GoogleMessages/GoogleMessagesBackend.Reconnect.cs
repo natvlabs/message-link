@@ -101,6 +101,7 @@ internal sealed partial class GoogleMessagesBackend
     {
         if (!signIn.LosePairing()) return;
         authenticationRequired = true; Helper.MarkDown();
+        _ = ForgetVideosAsync();
         GoogleMessagesLog.Write($"pairing lost reason={reason}");
         Publish(new(RealtimeKind.AuthenticationRequired));
         NoteSignInState();

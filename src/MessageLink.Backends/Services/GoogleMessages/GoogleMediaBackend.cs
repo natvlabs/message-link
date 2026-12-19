@@ -1,4 +1,6 @@
 ﻿using MessageLink.Core.Backend;
+using System.Text.Json;
+using MessageLink.Presentation.Services;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.App.Services.Helpers;
@@ -18,8 +20,29 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
         this.tokens = tokens;
         this.disk = disk;
         shared = MediaDownloads.Of(disk);
-        backend.AttachImageWarmer(EnqueueWarm);
+        videos = new("google:" + backend.Slot.Key);
+        backend.AttachMedia(EnqueueWarm, ForgetVideosAsync);
     }
+    private VideoSession videos;
+    private VideoSession Videos
+    {
+        get
+        {
+            var current = Volatile.Read(ref videos);
+            current.Ended.Token.ThrowIfCancellationRequested();
+            return current;
+        }
+    }
+
+    private async Task ForgetVideosAsync()
+    {
+        // Fence reads, downloads and open connections before waiting for an ongoing write.
+        var old = Volatile.Read(ref videos);
+        await old.Ended.CancelAsync();
+        await disk.Videos.ClearAsync(old.Account);
+        Interlocked.CompareExchange(ref videos, new VideoSession(old.Account), old);
+    }
+
     private const int Limit = 50 * 1024 * 1024;
     // What may be received and opened: the largest Google Messages sends, and the helper's own downloadLimit, so a
     // video over 50 MB opens when the server, with no copy of its own, has to fetch it. Sending stays at Limit.
@@ -35,7 +58,7 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
     private long imageBytes;
     private readonly object imageLock = new();
     internal (int Count, long Bytes) HeldImages { get { lock (imageLock) return (images.Count, imageBytes); } }
-    private static async Task VerifyAsync(MessageLink.Presentation.Services.ProfileEpoch at, CancellationToken token)
+    private static async Task VerifyAsync(ProfileEpoch at, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (!await at.StillAsync(token)) throw new OperationCanceledException("Media account changed.");
@@ -59,7 +82,7 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
     {
         if(attachment.SourceUrl?.StartsWith("google-avatar:",StringComparison.Ordinal)==true)
             return await ReadAvatarAsync(backend.Slot.Ids.Native(attachment.SourceUrl)[14..],cancellationToken);
-        var at = await MessageLink.Presentation.Services.ProfileEpochs.ReadAsync(tokens, cancellationToken);
+        var at = await ProfileEpochs.ReadAsync(tokens, cancellationToken);
         if (at.Profile is null || !CanSave(attachment)) throw new BackendException(BackendFailure.Unavailable,$"This attachment isn't available right now.");
         var still = attachment.Type == "video";
         var item = Item(attachment, true, async (into, token) =>
@@ -83,11 +106,12 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
     // reaching the helper lets it ask the phone for the full size.
     private MediaItem Item(MessageAttachment attachment, bool picture, MediaFetch fetch)
     {
-        var preview = attachment.Availability == "preview";
+        var video = !picture && BubbleMedia.IsVideo(attachment) ? Videos : null;
+        var preview = attachment.Availability == "preview" || video is not null && attachment.Availability is not null;
         var card = attachment.Id!.StartsWith("google-media:link-preview:", StringComparison.Ordinal);
         return new(attachment.Id + (picture && attachment.Type == "video" ? ":thumbnail" : "") + (preview ? ":preview" : ""),
             new(ServiceTags.GoogleMessages, backend.Slot.Key, card ? 2 : 4, card), MediaItem.KindOf(attachment, picture), fetch,
-            preview ? MediaKeep.Never : MediaKeep.Always, backend.MediaLifetime);
+            preview ? MediaKeep.Never : MediaKeep.Always, backend.MediaLifetime, video);
     }
     private byte[]? RecallImage(string key)
     {
@@ -112,18 +136,30 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
             imageBytes += bytes.Length;
         }
     }
+    public async Task<CachedMedia?> ReadCachedVideoAsync(MessageAttachment attachment, long offset, int count, CancellationToken cancellationToken)
+    {
+        if (!CanSave(attachment) || !BubbleMedia.IsVideo(attachment)) return null;
+        var session = Videos;
+        var at = await ProfileEpochs.ReadAsync(tokens, cancellationToken);
+        var part = attachment.Availability is null && at.Profile is { } profile
+            ? await disk.Videos.ReadAsync(session.Account, profile, attachment.Id!, offset, count, cancellationToken) : null;
+        await VerifyAsync(at, cancellationToken);
+        session.Ended.Token.ThrowIfCancellationRequested();
+        return new($"{session.Id:N}/{at.Profile}", session.Ended.Token, part);
+    }
+
     public async Task CopyToAsync(MessageAttachment attachment,Stream destination,CancellationToken cancellationToken=default)
     {
         // Refused by the download itself, in its own words.
         if (!CanSave(attachment)) { await DownloadAsync(attachment, destination, cancellationToken); return; }
-        var at = await MessageLink.Presentation.Services.ProfileEpochs.ReadAsync(tokens, cancellationToken);
+        var at = await ProfileEpochs.ReadAsync(tokens, cancellationToken);
         var answer = await shared.ReadAsync(at, Item(attachment, false, (into, token) => DownloadAsync(attachment, into, token)), MediaAsk.Person, cancellationToken);
         await destination.WriteAsync(answer.Bytes, cancellationToken);
     }
     // Returns how long the helper took to have the file ready (before the first chunk).
     private Task<TimeSpan> DownloadAsync(MessageAttachment attachment,Stream destination,CancellationToken token,bool thumbnail=false)
         => DownloadAsync(attachment with { Id = backend.Slot.Ids.Native(attachment.Id!), SourceUrl = backend.Slot.Ids.NativeMediaValue(attachment.SourceUrl) },destination,(parameters,t)=>backend.MediaCallAsync("ui.mediaRead",parameters,t),t=>backend.RelearnMediaAsync(backend.Slot.Ids.Native(attachment.Id!)[13..],t),token,thumbnail);
-    internal static async Task<TimeSpan> DownloadAsync(MessageAttachment attachment,Stream destination,Func<object,CancellationToken,Task<System.Text.Json.JsonElement>> read,
+    internal static async Task<TimeSpan> DownloadAsync(MessageAttachment attachment,Stream destination,Func<object,CancellationToken,Task<JsonElement>> read,
         Func<CancellationToken,Task<bool>> relearn,CancellationToken token,bool thumbnail=false)
     {
         if(!(attachment.Id?.StartsWith("google-media:",StringComparison.Ordinal)==true) || attachment.Size>DownloadLimit) throw new BackendException(BackendFailure.Unsupported,$"This attachment is unavailable or exceeds the 100 MB limit.");
@@ -132,7 +168,13 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
         // restart or its map's clear-out an old photo or video answers media_unavailable (a video sent before the
         // server existed). It is re-learned once from the saved message it came from, then read once more; a second
         // miss, or one with nothing saved, is the answer. The phone is not asked for one nobody waits for any more.
-        return await HelperMediaTransfer.ReadAsync(Rules,(_,parameters,t)=>read(parameters,t),offset=>new {id,offset,thumbnail},destination,token,
+        return await HelperMediaTransfer.ReadAsync(Rules,async (method,parameters,t)=>
+        {
+            var chunk = await read(parameters,t);
+            if (destination is MediaSink sink && chunk.TryGetProperty("data", out _))
+                sink.NoteVideoProof(chunk.TryGetProperty("videoProof", out var proof) && proof.ValueKind == JsonValueKind.String ? proof.GetString() : null);
+            return chunk;
+        },offset=>new {id,offset,thumbnail},destination,token,
             (failure,t)=>
             {
                 if (failure is not InvalidOperationException { Message: "media_unavailable" }) return Task.FromResult(false);

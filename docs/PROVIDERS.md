@@ -76,6 +76,11 @@ library, not a Google API.
   (`SavedContactNames`).
 - A typed number loses its display punctuation and nothing else. The app never guesses a country code or reinterprets
   an extension.
+- Google Messages video originals use a separate 2 GB server cache. The pinned schema has no explicit retention
+  flag. Type 4 alone is uncertain. The helper checks the complete message, its matching original media reference,
+  format and download, and gives each qualifying download a fresh identifier. Missing or inconsistent evidence
+  on any chunk leaves the video uncached. Earlier copies in the picture cache can play until expiry without renewal
+  or promotion. A still remains a picture.
 - `UploadMedia` fills no `Dimensions`. A preview's media id changes at full size. Google shows each photo of a set as
   its own message.
 - Sending a photo and its caption in one `SendMessageRequest`, as upstream does, twice left the text pending and sent no

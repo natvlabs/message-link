@@ -39,7 +39,7 @@ internal sealed partial class GoogleMessagesBackend
         await Helper.EnterAsync(token);
         try
         {
-            if (!Files.SessionSaved && helper is null) { GoogleMessagesLog.Write("remove outcome=none"); return Removal.None; }
+            if (!Files.SessionSaved && helper is null) { await ForgetVideosAsync(); GoogleMessagesLog.Write("remove outcome=none"); return Removal.None; }
             // Read while the pairing it comes from is still on disk: an archive never loaded this run (Google never
             // connected) is cleared all the same.
             try { profile = archive.Profile ?? await NotificationIdentity.ProfileAsync(tokens, token); }
@@ -52,6 +52,7 @@ internal sealed partial class GoogleMessagesBackend
             Helper.MarkDown();
             if (previous is not null) await previous.DisposeAsync();
             while (realtime.Reader.TryRead(out _)) { }
+            await ForgetVideosAsync();
             // Under the session writes' own lock: a save the old helper started has passed its last check before its
             // rename, and would otherwise put the file back after this delete. Any save after this finds itself
             // detached. The pairing a new device replaced goes too.
@@ -72,7 +73,7 @@ internal sealed partial class GoogleMessagesBackend
         // The search archive and what is held in memory, as Troubleshooting's reset clears them; with no pairing
         // nothing reads them again.
         if (profile is not null)
-            try { await ResetLocalAsync(profile); }
+            try { await ResetArchiveAsync(profile); }
             catch (Exception failure) { GoogleMessagesLog.Write($"remove archive=failed reason={HelperFailure.Reason(failure)}"); }
         Publish(new(RealtimeKind.Disconnected));
         NoteSignInState();

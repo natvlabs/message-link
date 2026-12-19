@@ -37,6 +37,7 @@ internal sealed partial class GoogleMessagesBackend
                 latestSession = null;
                 if (previous is not null) await previous.DisposeAsync();
                 while (realtime.Reader.TryRead(out _)) { }
+                await ForgetVideosAsync();
                 if (replaced is not null) await KeepLocalProfileAsync(session, replaced, protector);
                 var plain = Encoding.UTF8.GetBytes(session.GetRawText());
                 try { await CommitSessionAsync(await protector.ProtectAsync(plain)); }

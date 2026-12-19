@@ -105,10 +105,28 @@ public sealed partial class ProtocolDispatcher
         if (!scheduledFile && (parameters.Save ? services.Attachments is null : services.Media is null)) throw new NotSupportedException();
         // What one item is, however it is cut: its chunks all find the one fetch.
         var key = OperationJournal.Fingerprint(ProtocolMethods.MediaRead, ProtocolJson.ToElement(new MediaKey(parameters.Attachment, parameters.Inline, parameters.Save, parameters.Prefetch)));
+        CachedMedia? cached = null;
+        if (!scheduledFile && parameters.Save && services.Media is { } media)
+        {
+            await mediaFetches.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                cached = await Coded(() => media.ReadCachedVideoAsync(parameters.Attachment, parameters.Offset, parameters.Count, cancellationToken)).ConfigureAwait(false);
+                if (cached is not null) key += cached.Scope;
+                if (cached?.Range is { } part)
+                {
+                    if (parameters.Offset > part.Total) throw Invalid($"That is past the end.");
+                    if (parameters.Offset + part.Bytes.Length == part.Total) readCache.Finish(key);
+                    return JsonSerializer.SerializeToUtf8Bytes(new MediaChunk(Convert.ToBase64String(part.Bytes), part.Total), ProtocolJson.Options);
+                }
+            }
+            finally { mediaFetches.Release(); }
+        }
         // A backend's "media_unavailable" is the word a picture's tile and the viewer decide on (MediaAnswers), so it
         // crosses as the code word it is (Coded) and not as the generic internal error, which left a remote tile saying
         // Failed for what is only "not yet".
         var bytes = await readCache.GetAsync(key, token => Coded(() => FetchMediaAsync(parameters, token)), cancellationToken).ConfigureAwait(false);
+        cached?.Ended.ThrowIfCancellationRequested();
         if (parameters.Offset > bytes.LongLength) throw Invalid($"That is past the end.");
         var count = (int)Math.Min(parameters.Count, bytes.LongLength - parameters.Offset);
         if (parameters.Offset + count >= bytes.LongLength) readCache.Finish(key);
