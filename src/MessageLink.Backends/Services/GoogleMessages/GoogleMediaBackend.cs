@@ -21,7 +21,8 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
         this.tokens = tokens;
         this.disk = disk;
         shared = MediaDownloads.Of(disk);
-        backend.AttachMedia(EnqueueWarm, () => disk.Videos.ClearAsync(VideoAccount));
+        videoQueue = VideoQueue.Of(disk);
+        backend.AttachMedia(this);
     }
 
     private string VideoAccount => MediaDownloads.VideoAccount("google", backend.Slot.Key);

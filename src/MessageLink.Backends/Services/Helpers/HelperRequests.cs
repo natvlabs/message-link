@@ -99,7 +99,14 @@ internal sealed class HelperRequests(Func<string, CancellationToken, Task> write
         {
             // Submitted mutations and session operations keep their original outcome. Reads may stop
             // their upstream work, but still produce exactly one correlated terminal response.
-            if (method is "ui.messages" or "ui.messagePage" or "ui.archivePage" or "ui.mediaRead" or "ui.avatar" or "ui.chatList" or "ui.contacts" or "ui.topContacts" or "ui.chat" or "ui.actions" or "cookies.replace")
+            // A speculative video owns the upstream job. Keep its one server-wide
+            // place until the helper acknowledges cancellation or the pipe ends.
+            if (method == "ui.videoAhead")
+            {
+                await CancelReadAsync(id);
+                await ((Task)completion.Task).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
+            else if (method is "ui.messages" or "ui.messagePage" or "ui.archivePage" or "ui.mediaRead" or "ui.avatar" or "ui.chatList" or "ui.contacts" or "ui.topContacts" or "ui.chat" or "ui.actions" or "cookies.replace")
                 _ = CancelReadAsync(id);
             throw;
         }

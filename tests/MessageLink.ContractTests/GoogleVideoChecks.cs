@@ -7,6 +7,11 @@ internal static class GoogleVideoChecks
 {
     public static async Task RunAsync()
     {
+        await ArrivalAsync();
+        await PriorityAsync();
+        await OverlapAsync();
+        await ClearQueueAsync();
+        await BudgetAsync();
         await DuringSaveAsync();
         await RenewalAsync();
         await RangeAsync();
@@ -35,6 +40,134 @@ internal static class GoogleVideoChecks
             Check(!await rig.HeldAsync(other) && rig.Helper.Downloads(name) == 2, "kept an unconfirmed video");
         }
         Console.WriteLine("PASS Only confirmed Google videos replay from a separate cache");
+    }
+
+    private static async Task ArrivalAsync()
+    {
+        await using var rig = await MediaDownloadRig.StartAsync("google");
+        rig.ArriveVideo("movie-old", offer: null, live: false);
+        rig.ArriveVideo("movie-old");
+        rig.ArriveVideo("movie-old"); // A second reaction to the replay is still an update.
+        rig.ArriveVideo("movie-replay", live: false);
+        rig.ArriveVideo("movie-no-proof", offer: null);
+        rig.ArriveVideo("movie-empty", 0);
+        rig.ArriveVideo("movie-large", 25 * 1024 * 1024 + 1);
+        rig.ArriveVideo("movie-missing");
+        rig.ArriveVideo("movie-changing");
+        rig.ArriveVideo("movie-short", 13);
+        rig.ArriveVideo("movie-long", 11);
+        rig.ArriveVideo("movie");
+        rig.ArriveVideo("movie");
+        var video = rig.Video("movie");
+        Task<MediaRange?> Get(string id) => rig.Disk.Videos.ReadAsync("google:", MediaDownloadRig.Profile, rig.Video(id).Id!, 0, 12, default);
+        await Until(async () => await Get("movie") is not null, "the original before anyone plays it");
+        foreach (var id in new[] { "movie-old", "movie-replay", "movie-no-proof", "movie-empty", "movie-large" })
+            Check(rig.Helper.Reads(id) == 0, "asked for an ineligible video");
+        foreach (var id in new[] { "movie-missing", "movie-changing", "movie-short", "movie-long" })
+            Check(rig.Helper.Downloads(id) == 1 && await Get(id) is null, "kept a mismatched download");
+        Check(!await rig.HeldAsync(video) && (await rig.CopyAsync(video)).SequenceEqual(MediaDownloadRig.File)
+            && rig.Helper.Downloads("movie") == 1 && rig.GoogleMedia.HeldImages.Count == 0, "video used photo storage or downloaded again");
+        Console.WriteLine("PASS Only verified new Google videos of the declared size reach video storage before play");
+    }
+
+    private static async Task PriorityAsync()
+    {
+        await using var first = await MediaDownloadRig.StartAsync("google");
+        await using var second = await MediaDownloadRig.StartAsync("google", shared: first.Disk);
+        var photo = first.Helper.HoldAt("photo", 0);
+        var nextPhoto = first.Helper.HoldAt("next", 0);
+        var video = second.Helper.HoldAt("movie-second", 0);
+        first.Arrive("photo");
+        await Within(photo.Reached);
+        first.Arrive("next");
+        second.ArriveVideo("movie-second", offer: "superseded");
+        second.ArriveVideo("movie-second");
+        second.Arrive("marker");
+        await Until(() => second.GoogleMedia.HeldImages.Count == 1);
+        photo.Release();
+        await Within(nextPhoto.Reached);
+        try { Check(second.Helper.Reads("movie-second") == 0, "a video overtook a waiting photo"); }
+        finally { nextPhoto.Release(); }
+        await Within(video.Reached);
+        first.ArriveVideo("movie-first");
+        first.Arrive("after");
+        await Until(() => first.GoogleMedia.HeldImages.Count == 3);
+        try { Check(first.Helper.Reads("movie-first") == 0, "two accounts downloaded videos together"); }
+        finally { video.Release(); }
+        await Until(() => first.Helper.Reads("movie-first") == 3);
+        await first.IdleAsync();
+        var qualified = second.Google.Slot.Ids.Map(second.Video("movie-second"));
+        Check(await first.Disk.Videos.ReadAsync("google:" + second.Google.Slot.Key, MediaDownloadRig.Profile, qualified.Id!, 0, 12, default) is not null,
+            "added account did not keep its own qualified original");
+        Console.WriteLine("PASS Google accounts share one automatic video download and waiting photos take priority");
+    }
+
+    private static async Task OverlapAsync()
+    {
+        await using var rig = await MediaDownloadRig.StartAsync("google");
+        var automatic = rig.Helper.HoldAt("movie-auto", 0);
+        rig.ArriveVideo("movie-auto");
+        await Within(automatic.Reached);
+        var play = rig.CopyAsync(rig.Video("movie-auto"));
+        automatic.Release();
+        Check((await play).SequenceEqual(MediaDownloadRig.File) && rig.Helper.Downloads("movie-auto") == 1, "overlapping play fetched twice");
+        var failed = rig.Helper.HoldAt("movie-failed", 0);
+        rig.ArriveVideo("movie-failed");
+        await Within(failed.Reached);
+        play = rig.CopyAsync(rig.Video("movie-failed"));
+        failed.Fail("media_unavailable");
+        Check((await play).SequenceEqual(MediaDownloadRig.File) && rig.Helper.Downloads("movie-failed") == 2, "play lost its ordinary read");
+        rig.ArriveVideo("movie-gone");
+        rig.ArriveVideo("movie-marker");
+        await Until(() => rig.Helper.Reads("movie-marker") == 3);
+        rig.ArriveVideo("movie-gone");
+        rig.ArriveVideo("movie-last");
+        await Until(() => rig.Helper.Reads("movie-last") == 3);
+        Check(rig.Helper.Downloads("movie-gone") == 1, "duplicate retried a failed video");
+        Console.WriteLine("PASS Play shares a video download, recovers from failure and duplicate events do not retry");
+    }
+
+    private static async Task ClearQueueAsync()
+    {
+        await using var rig = await MediaDownloadRig.StartAsync("google");
+        var blocked = rig.Helper.HoldAt("movie-active", 0);
+        rig.ArriveVideo("movie-active");
+        await Within(blocked.Reached);
+        rig.ArriveVideo("movie-queued");
+        rig.Arrive("marker");
+        await Until(() => rig.GoogleMedia.HeldImages.Count == 1);
+        try { await rig.Google.ResetLocalAsync(MediaDownloadRig.Profile); }
+        finally { blocked.Release(); }
+        rig.ArriveVideo("movie-new");
+        await Until(() => rig.Helper.Reads("movie-new") == 3);
+        await rig.IdleAsync();
+        Check(rig.Helper.Reads("movie-queued") == 0 &&
+            await rig.Disk.Videos.ReadAsync("google:", MediaDownloadRig.Profile, rig.Video("movie-active").Id!, 0, 1, default) is null,
+            "old work repopulated reset storage");
+        Console.WriteLine("PASS Reset retires both queued and active Google video arrivals");
+    }
+
+    private static async Task BudgetAsync()
+    {
+        using var scratch = new ScratchFolder();
+        var clock = new ManualClock(new DateTimeOffset(2026, 1, 1, 23, 59, 59, TimeSpan.Zero));
+        const int mb = 1024 * 1024;
+        long? free = 1024L * mb;
+        VideoDiskCache Open() => new(scratch.PathOf("videos.db"), new CopyingProtector(), time: clock, available: _ => free);
+        var cache = Open();
+        Task<bool> Take(int bytes) => cache.ReserveAheadAsync(bytes, default);
+        Check(!await Take(1), "no headroom for a video");
+        free = null;
+        Check(!await Take(1), "unverified disk");
+        free = 2048L * mb;
+        Check(!await Take(0) && !await Take(25 * mb + 1), "invalid size");
+        for (var i = 0; i < 19; i++) Check(await Take(25 * mb), "rejected a permitted video");
+        await cache.ClearAsync();
+        cache = Open();
+        Check(await Take(25 * mb) && !await Open().ReserveAheadAsync(1, default) && !await Take(1), "daily allowance restarted or exceeded");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Check(await Take(1), "no allowance after UTC midnight");
+        Console.WriteLine("PASS Automatic videos leave 1 GB free and share 500 MB per UTC day through clears and restarts");
     }
 
     private static async Task DuringSaveAsync()

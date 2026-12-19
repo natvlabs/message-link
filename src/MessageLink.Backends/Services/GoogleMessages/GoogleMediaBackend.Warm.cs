@@ -28,11 +28,11 @@ internal sealed partial class GoogleMediaBackend
     private bool warming;
 
     internal TimeSpan WarmTimeout { get; set; } = TimeSpan.FromSeconds(15);
-    /// <summary>Whether anything offered is still to be downloaded or passed over.</summary>
+    /// <summary>Whether any photo offered is still to be downloaded or passed over.</summary>
     internal bool IsWarming { get { lock (warmGate) return warming; } }
     internal TimeProvider WarmClock { get; set; } = TimeProvider.System;
 
-    private void EnqueueWarm(HelperConnection reporter, MessageAttachment attachment, DateTimeOffset at, bool live)
+    internal void EnqueueWarm(HelperConnection reporter, MessageAttachment attachment, DateTimeOffset at, bool live)
     {
         if (backend.MediaLifetime.IsCancellationRequested || !CanSave(attachment)) return;
         lock (warmGate)
@@ -46,8 +46,13 @@ internal sealed partial class GoogleMediaBackend
             if (caughtUpWarms.Count > CaughtUpWarms) Forget(TakeCaughtUp(newest: false));
             if (warming) return;
             warming = true;
+            videoQueue.PhotosStarted();
         }
-        _ = Task.Run(() => RunWarmsAsync(backend.MediaLifetime));
+        _ = Task.Run(async () =>
+        {
+            try { await RunWarmsAsync(backend.MediaLifetime); }
+            finally { videoQueue.PhotosFinished(); }
+        });
     }
 
     private Warm? NextWarm()

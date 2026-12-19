@@ -7,9 +7,25 @@
 From the pinned `mautrix-gmessages` (`pkg/libgm/media.go`, `pkg/connector/handlematrix.go` `ConvertMatrixMessage`,
 `pkg/connector/handlegmessages.go` `convertGoogleMedia`): `DownloadMedia` authenticates and decrypts by media id and key;
 `UploadMedia` encrypts and returns a `MediaContent`, which `SendMessage` embeds with optional text in one `MessageInfo`
-array. libgm buffers whole HTTP bodies, so the helper can check sizes before and after a download but cannot cap one
-mid-stream. Older history follows the response cursor; the oldest-message fallback converts microseconds to
-milliseconds, as upstream does.
+array. Since upstream 6ce6b49, libgm streams decrypted data. Older history follows the response cursor. The
+oldest-message fallback converts microseconds to milliseconds, as upstream does.
+
+## Automatic video downloads
+
+A live event can be a reaction to an old message. The helper skips replays and timestamps more than 15 minutes
+from its clock. It offers only ordinary, completed originals with a known size up to 25 MiB. A one-use offer
+identifies the reference in that helper. The server never saves the offer in history. The first `ui.videoAhead`
+call owns the network request until it ends, including cancellation. Later chunks cannot start another request.
+The helper reads at most one byte past the declared size to detect excess data. Every chunk must come from
+the same eligible original and report the expected total.
+
+The server keeps up to 32 videos waiting across accounts. Waiting photos go first. Plays can join a download
+and still get their usual read if it fails. A cache hit or a play already in progress costs no allowance.
+Before each automatic attempt, the server checks for 1 GiB free beyond the declared size to leave room for
+database writes and other server data. Unknown free space stops the attempt. A single row in the video database
+records the UTC day and the sum of declared sizes, up to 500 MiB. The day of reservation pays for a download
+that crosses midnight. The reservation stands even if a busy helper refuses the job or the transfer fails.
+This avoids undercounting after an interruption. Clearing cached videos leaves this total intact.
 
 ## Captions are sent separately
 

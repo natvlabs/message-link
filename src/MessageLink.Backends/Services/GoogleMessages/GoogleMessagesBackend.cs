@@ -22,19 +22,15 @@ internal sealed partial class GoogleMessagesBackend(GoogleArchive archive, [Micr
     private readonly Channel<RealtimeEvent> realtime = Channel.CreateBounded<RealtimeEvent>(256);
     private readonly GoogleFeedOutlet feedOutlet = new();
     private readonly CancellationTokenSource mediaLifetime = new();
-    private Action<HelperConnection, MessageAttachment, DateTimeOffset, bool>? warmImage;
+    private GoogleMediaBackend? warmer;
     internal CancellationToken MediaLifetime => mediaLifetime.Token;
-    /// <summary>Told each full-size photo worth downloading ahead: the helper that reported it, when its message was
-    /// sent, and whether it has just arrived rather than been caught up.</summary>
-    internal void AttachMedia(Action<HelperConnection, MessageAttachment, DateTimeOffset, bool> warm, Func<Task> forget)
-        => (warmImage, forgetVideos) = (warm, forget);
-    private Func<Task>? forgetVideos;
+    internal void AttachMedia(GoogleMediaBackend media) => warmer = media;
 
     // A broken cache must never prevent signing out or saving an accepted pairing. Keep it fenced on failure.
     internal async Task ForgetVideosAsync()
     {
-        if (forgetVideos is null) return;
-        try { await forgetVideos(); }
+        if (warmer is null) return;
+        try { await warmer.ForgetVideosAsync(); }
         catch (Exception failure) { GoogleMessagesLog.Write($"video clear=failed reason={failure.GetType().Name}"); }
     }
     internal bool IsCurrentReady(HelperConnection expected) => ReferenceEquals(Helper.ReadyHelper, expected);
@@ -336,7 +332,7 @@ internal sealed partial class GoogleMessagesBackend(GoogleArchive archive, [Micr
                 if(isNew && kind=="message" && GoogleModels.EndsTyping(m,owner,DateTimeOffset.UtcNow,out var typist)) Typing.Ended(Models.Qualify(m.ChatId),typist);
                 if(isNew) HoldIfUnsettled(m);
                 ReinstateIfReal(m);
-                OfferImages(reporter, m, live: kind=="message");
+                OfferMedia(reporter, m, live: kind=="message", before);
                 var additions = kind == "message" && before is not null && owner is not null && m.Reactions is { Length: > 0 }
                     ? ReactionAddition.Between(Models.Map(before, owner), Models.Map(m, owner)) : null;
                 ArrivalHold.Deliver(m.ChatId,new(RealtimeKind.MessageChanged,Models.Qualify(m.ChatId),[Models.Qualify(m.Id)],isNew && kind=="message",DateTimeOffset.UtcNow, ReactionAdds: additions));
@@ -347,19 +343,29 @@ internal sealed partial class GoogleMessagesBackend(GoogleArchive archive, [Micr
         }
         catch (Exception) { GoogleMessagesLog.Write("event=invalid action=resync"); Publish(new(RealtimeKind.ResyncRequired)); }
     }
-    // Full-size photos of finished messages, received or sent from any device, are offered to GoogleMediaBackend so
-    // the server has them before a client opens the conversation. An unfinished one's media is still to change.
-    private void OfferImages(HelperConnection reporter, GoogleMessage m, bool live)
+    // Offer every photo in the message before its videos. Unfinished media can still change.
+    private void OfferMedia(HelperConnection reporter, GoogleMessage m, bool live, GoogleMessage? before = null)
     {
-        if (warmImage is not { } warm || !IsFinished(m) || GoogleModels.IsPixelPlaceholder(m) || m.Media is not { Length: > 0 } media) return;
+        if (warmer is not { } warm || !IsFinished(m) || GoogleModels.IsPixelPlaceholder(m) || m.Media is not { Length: > 0 } media) return;
+        static bool Original(GoogleMedia item, string kind) =>
+            !string.IsNullOrEmpty(item.Id) && item.FullSize && item.Link is null && item.Mime.StartsWith(kind, StringComparison.OrdinalIgnoreCase);
+
         foreach (var item in media)
         {
-            if (string.IsNullOrEmpty(item.Id) || !item.FullSize || item.Link is not null ||
-                item.Size is < 0 or > GoogleMediaBackend.DownloadLimit ||
-                !item.Mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!Original(item, "image/") || item.Size is < 0 or > GoogleMediaBackend.DownloadLimit) continue;
             var attachment = new MessageAttachment(item.Name, "img", item.Mime, item.Size, false, item.Mime == "image/gif", false,
                 "google-media:" + item.Id, item.Thumbnail ? "google-preview:" + item.Id : null, item.Width, item.Height, null);
-            warm(reporter, Slot.Ids.Map(attachment), m.At, live);
+            warm.EnqueueWarm(reporter, Slot.Ids.Map(attachment), m.At, live);
+        }
+        if (!live) return;
+        foreach (var item in media)
+        {
+            if (item.VideoOffer is not { Length: > 0 } offer || !Original(item, "video/")) continue;
+            // A reaction can refresh a queued reference. Even repeated reactions
+            // cannot turn a replayed original into a new arrival.
+            var known = before is not null && IsFinished(before) &&
+                before.Media?.Any(old => old.FullSize && old.Size > 0 && old.Id == item.Id) == true;
+            warm.EnqueueVideo(reporter, item, offer, known);
         }
     }
     public async Task<BackendInfo> DiscoverAsync(CancellationToken cancellationToken=default) { ClearPause(); await ConnectAsync(cancellationToken); return new("Google Messages","Direct",true); }

@@ -103,7 +103,7 @@ internal sealed partial class GoogleMessagesBackend
             var after = since ?? boundaryAt;
             NameCaughtUp(chat.Id, list, after);
             if (helper is { } reporter)
-                foreach (var message in GoogleCaughtUp.After(list, after)) OfferImages(reporter, message, live: false);
+                foreach (var message in GoogleCaughtUp.After(list, after)) OfferMedia(reporter, message, live: false);
             var progress = GoogleCrawlProgress.CatchUp(state, chat.At, list.Select(message => message.Id).ToArray(), cursor, next);
             state = progress.State;
             archive.SetCrawlState(profile, state);

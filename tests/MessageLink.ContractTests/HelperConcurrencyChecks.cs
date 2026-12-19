@@ -44,6 +44,17 @@ internal static class HelperConcurrencyChecks
         Reply(requests, cancelledFrame, "late");
         Check(failures == 0);
 
+        using var stopVideo = new CancellationTokenSource();
+        var video = requests.CallAsync("ui.videoAhead", null, stopVideo.Token);
+        var videoFrame = await frames.Reader.ReadAsync(token);
+        stopVideo.Cancel();
+        await Until(() => video.IsCompleted || frames.Reader.TryPeek(out _));
+        Check(!video.IsCompleted && frames.Reader.TryRead(out var cancelVideo) &&
+            cancelVideo.GetProperty("cancel").GetInt32() == videoFrame.GetProperty("id").GetInt32());
+        Reply(requests, videoFrame, "stopped");
+        await Cancelled(video);
+        Console.WriteLine("PASS A cancelled automatic video waits for the helper to stop before releasing its place");
+
         // Cancelling a submitted send neither emits cancellation nor retries the mutation.
         using var sendCancellation = new CancellationTokenSource();
         var send = requests.CallAsync("ui.sendText", new { text = "synthetic" }, sendCancellation.Token, true);

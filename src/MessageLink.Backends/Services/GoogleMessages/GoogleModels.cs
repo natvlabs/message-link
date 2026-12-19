@@ -11,7 +11,12 @@ internal sealed record GoogleChat(string Id, string Title, GooglePerson[] Partic
 internal sealed record GoogleMedia(string Id, string Name, string Mime, long Size, double Width, double Height, bool Thumbnail = false, bool FullSize = true,
     // Where a generated link preview leads, and whether it stands for something that plays. Appended: this record is
     // built positionally, and inserting a field here rebinds every one after it.
-    string? Link = null, bool Play = false, string? Description = null, string? Caption = null);
+    string? Link = null, bool Play = false, string? Description = null, string? Caption = null)
+{
+    // Valid only in the reporting helper. Never put the offer in the search archive.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWriting)]
+    public string? VideoOffer { get; init; }
+}
 internal sealed record GoogleReaction(string Key,string ParticipantId);
 // ReadBy is appended: the names Google gives a group message's readers ("Read by Ann, Bob"), matched in Readers.
 internal sealed record GoogleMessage(string Id, string ChatId, string Sender, string Text, DateTimeOffset At, string Status, string? TmpId = null, GoogleMedia[]? Media = null, GoogleReaction[]? Reactions = null, string? ReplyTo = null, string? Transport = null, string[]? ReadBy = null,

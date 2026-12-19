@@ -47,14 +47,15 @@ func startMediaDownload(id string, fetch func() ([]byte, error)) *mediaDownload 
 }
 
 type viewMedia struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Mime      string `json:"mime"`
-	Size      int64  `json:"size"`
-	Width     int64  `json:"width"`
-	Height    int64  `json:"height"`
-	Thumbnail bool   `json:"thumbnail"`
-	FullSize  bool   `json:"fullSize"`
+	VideoOffer string `json:"videoOffer,omitempty"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Mime       string `json:"mime"`
+	Size       int64  `json:"size"`
+	Width      int64  `json:"width"`
+	Height     int64  `json:"height"`
+	Thumbnail  bool   `json:"thumbnail"`
+	FullSize   bool   `json:"fullSize"`
 	// Where a link preview leads, and whether what it leads to plays. Set only for previews this helper made for a
 	// link in the message text; a photo or video sent through Google Messages has neither.
 	Link string `json:"link,omitempty"`
@@ -94,8 +95,10 @@ func (a *adapter) viewMessage(m *gmproto.Message) viewMessage {
 			ref := mediaDescriptor(m, p, i)
 			if len(a.mediaRefs) >= 2000 || a.fullSizeTargets == nil {
 				a.mediaRefs = make(map[string]*gmproto.MediaContent)
+				a.videoOffers = nil
 				a.fullSizeTargets = make(map[string]fullSizeTarget)
 			}
+			delete(a.videoOffers, ref.ID)
 			a.mediaRefs[ref.ID] = p.GetMediaContent()
 			a.fullSizeTargets[ref.ID] = fullSizeTarget{m.GetMessageID(), p.GetActionMessageID()}
 		}
