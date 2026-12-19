@@ -1,7 +1,7 @@
 # Pinned Messenger library source
 
-This is the source of `go.mau.fi/mautrix-meta v0.2611.1-0.20261211114620-3cf90c98f5d0` (upstream `main` at 3cf90c9,
-2026-12-11), exported from the upstream repository. It remains AGPL-3.0; upstream `LICENSE` and `LICENSE.exceptions`
+This is the source of `go.mau.fi/mautrix-meta v0.2612.1-0.20261217213421-3fd0a309bb89` (upstream `main` at 3fd0a30,
+2026-12-17), exported from the upstream repository. It remains AGPL-3.0; upstream `LICENSE` and `LICENSE.exceptions`
 are retained, and `go.mod` and `go.sum` are upstream's own except that they ask for the brotli and compress releases that fix
 GO-2026-6888 and GO-2026-6865, which the helpers build with. The helpers' `go.mod` files replace that module with this
 directory so fresh clones build the same patched source.
@@ -42,6 +42,15 @@ Limited to `pkg/messagix/syncManager.go`, `pkg/messagix/client.go`, `pkg/messagi
   sign-in that met one, with no account check, as `connection_failed`, which the app retries within its own limits.
 
 ## Syncing
+
+2026-12-19, from 3cf90c9 to 3fd0a30. Both helpers use the updated page parser, which checks bitmap indexes before
+allocating space for them. Instagram's typing stream now decodes patch values sent as either JSON or a JSON string.
+The helper still uses web cookies, so the native inbox, send and polling paths stay off. The merge kept the local
+viewerless page handling and typing backoff, and kept compress at v1.20.2 when it became a direct dependency.
+
+Messenger loads the messages page on sign-in and does not restore messagix state, so the new cache expiry rule
+does not change its requests. It does not enable the native mailbox or call receiver fetch. The helper pins
+`whatsmeow` at 6986d87 for the updated protocol definitions and binary decoder. The device store schema is unchanged.
 
 2026-12-11, from 4866499 to 3cf90c9: the local changes applied without conflict. `98a15d2` (#764) is the reason for
 the move. On a login in Meta's open write experiment, new messages in some ordinary chats reach the web socket only as
@@ -178,4 +187,4 @@ upstream's `go.mod`, then `go get` the new pseudo-version (and the packages it n
 run `go mod tidy` on the Messenger helper. The helper build scripts run these package tests through the helpers'
 dependency graphs. Remove the replacement only after verifying upstream supplies equivalent safety.
 
-Source: https://github.com/mautrix/meta/tree/21a442f2c7105f98fb04fb2eba96a1281df09450
+Source: https://github.com/mautrix/meta/tree/3fd0a309bb8999230d7d351b83f29037ec34276a

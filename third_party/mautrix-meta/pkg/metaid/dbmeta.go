@@ -18,8 +18,12 @@ import (
 )
 
 type MessageMetadata struct {
-	FBThreadKey   int64 `json:"fb_thread_key,omitempty"`
-	EditTimestamp int64 `json:"edit_timestamp,omitempty"`
+	FBThreadKey     int64  `json:"fb_thread_key,omitempty"`
+	IGItemID        string `json:"ig_item_id,omitempty"`
+	IGClientContext string `json:"ig_client_context,omitempty"`
+	IGItemType      string `json:"ig_item_type,omitempty"`
+	ViewLimit       int    `json:"view_limit,omitzero"`
+	EditTimestamp   int64  `json:"edit_timestamp,omitempty"`
 	// Default direct media meta. Used for blob media, whatsapp media and old XMA media
 	DirectMediaMeta json.RawMessage `json:"direct_media_meta,omitempty"`
 	// New XMA direct media meta.
@@ -77,6 +81,8 @@ type UserLoginMetadata struct {
 	InstagramNativeSession *types.InstagramNativeSession `json:"instagram_native_session,omitempty"`
 	HistoryDevice          *securehistory.Device         `json:"history_device,omitempty"`
 	HistorySkipped         bool                          `json:"history_skipped,omitempty"`
+	NativeMailboxCursor    string                        `json:"native_mailbox_cursor,omitempty"`
+	NativeMailboxSentinel  string                        `json:"native_mailbox_sentinel,omitempty"`
 
 	// Thread backfill state
 	BackfillCompleted     bool   `json:"backfill_completed,omitempty"`

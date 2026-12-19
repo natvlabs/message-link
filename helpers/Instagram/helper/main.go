@@ -15,6 +15,8 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 )
 
+const libraryVersion = "mautrix-meta v0.2612.1-0.20261217213421-3fd0a309bb89"
+
 type request struct {
 	ID     int             `json:"id"`
 	Method string          `json:"method"`
@@ -91,7 +93,7 @@ func (a *adapter) call(ctx context.Context, r request) (any, string) {
 			Library     string `json:"library"`
 			Platform    string `json:"platform"`
 			OfflineOnly bool   `json:"offlineOnly"`
-		}{1, "mautrix-meta v0.2611.1-0.20261211114620-3cf90c98f5d0", "instagram", true}, ""
+		}{1, libraryVersion, "instagram", true}, ""
 	case "login":
 		var params struct {
 			Cookies map[string]string `json:"cookies"`

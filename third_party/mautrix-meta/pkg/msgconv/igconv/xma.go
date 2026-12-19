@@ -320,6 +320,11 @@ func (mc *MessageConverter) FetchUnresolvedXMA(
 	if unresolvedMediaContent.FullTitle != "" {
 		resultPart.Extra["com.beeper.meta.full_post_title"] = unresolvedMediaContent.FullTitle
 	}
+	if resultMeta, ok := resultPart.DBMetadata.(*metaid.MessageMetadata); ok {
+		resultMeta.IGItemID = msgMeta.IGItemID
+		resultMeta.IGClientContext = msgMeta.IGClientContext
+		resultMeta.IGItemType = msgMeta.IGItemType
+	}
 	editPart := resultPart.ToEditPart(msg)
 	if editPart.TopLevelExtra == nil {
 		editPart.TopLevelExtra = make(map[string]any)
