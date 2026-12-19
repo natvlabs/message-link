@@ -172,7 +172,7 @@ internal static partial class ProtocolMediaChecks
     }
 
     // A server spoken to in raw requests, for the rules the proxy never breaks.
-    private sealed class RawHost : IDisposable
+    internal sealed class RawHost : IDisposable
     {
         private readonly IFrameChannel wire;
         private int next;

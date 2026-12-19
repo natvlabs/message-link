@@ -25,10 +25,17 @@ internal enum MediaKeep
 /// <summary>Downloads an item's bytes into <paramref name="into"/>.</summary>
 internal delegate Task MediaFetch(MediaSink into, CancellationToken cancellationToken);
 
+internal sealed class VideoSession(string account)
+{
+    public string Account { get; } = account;
+    public Guid Id { get; } = Guid.NewGuid();
+    public CancellationTokenSource Ended { get; } = new();
+}
+
 /// <summary>One thing to read: the key it is kept under, its service's lane, and how to download it.</summary>
 /// <param name="Kind">What it is, for the log: a fixed word.</param>
 /// <param name="Lifetime">Ends the download whoever waits for it: its backend has stopped.</param>
-internal sealed record MediaItem(string Key, MediaLane Lane, string Kind, MediaFetch Fetch, MediaKeep Keep = MediaKeep.Always, CancellationToken Lifetime = default)
+internal sealed record MediaItem(string Key, MediaLane Lane, string Kind, MediaFetch Fetch, MediaKeep Keep = MediaKeep.Always, CancellationToken Lifetime = default, VideoSession? Video = null)
 {
     /// <summary>The log's word for an attachment: <paramref name="picture"/>, its photo or its video's still; otherwise
     /// the file itself.</summary>
@@ -91,7 +98,7 @@ internal sealed class MediaDownloads
 
     private readonly MediaDiskCache disk;
     private readonly object sync = new();
-    private readonly Dictionary<(ProfileEpoch, string), Flight> flights = [];
+    private readonly Dictionary<(ProfileEpoch, string, VideoSession?), Flight> flights = [];
     private readonly Dictionary<MediaLane, Lane> lanes = [];
     private int inProgress;
 
@@ -110,7 +117,8 @@ internal sealed class MediaDownloads
         public readonly MediaItem Item = item;
         public readonly MediaAsk Asked = asked;
         public readonly TaskCompletionSource<MediaAnswer> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public readonly CancellationTokenSource Life = CancellationTokenSource.CreateLinkedTokenSource(item.Lifetime);
+        public readonly CancellationTokenSource Life = CancellationTokenSource.CreateLinkedTokenSource(item.Lifetime, item.Video?.Ended.Token ?? default);
+        public string? VideoProof;
         public readonly List<MediaAsk> Readers = [];
         // Everyone who ever asked, for the log.
         public int Asks;
@@ -143,6 +151,7 @@ internal sealed class MediaDownloads
             try
             {
                 var answer = await flight.Answer.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                item.Video?.Ended.Token.ThrowIfCancellationRequested();
                 if (!await at.StillAsync(cancellationToken).ConfigureAwait(false)) throw new OperationCanceledException("Media account changed.");
                 return answer;
             }
@@ -158,8 +167,8 @@ internal sealed class MediaDownloads
         Flight? flight;
         lock (sync)
         {
-            var begins = !flights.TryGetValue((at, item.Key), out flight);
-            if (begins) flights[(at, item.Key)] = flight = new(at, item, ask);
+            var begins = !flights.TryGetValue((at, item.Key, item.Video), out flight);
+            if (begins) flights[(at, item.Key, item.Video)] = flight = new(at, item, ask);
             flight!.Readers.Add(ask);
             flight.Asks++;
             flight.Wanted |= ask.IsPerson;
@@ -205,7 +214,7 @@ internal sealed class MediaDownloads
 
     private void Remove(Flight flight)
     {
-        if (flights.TryGetValue((flight.At, flight.Item.Key), out var held) && ReferenceEquals(held, flight)) flights.Remove((flight.At, flight.Item.Key));
+        if (flights.TryGetValue((flight.At, flight.Item.Key, flight.Item.Video), out var held) && ReferenceEquals(held, flight)) flights.Remove((flight.At, flight.Item.Key, flight.Item.Video));
     }
 
     // Under sync. The longest left goes first: the likeliest not to be come back to.
@@ -253,7 +262,7 @@ internal sealed class MediaDownloads
         try
         {
             if (flight.At.Profile is { } profile && flight.Item.Keep != MediaKeep.Never &&
-                await disk.ReadAsync(profile, flight.Item.Key, flight.Life.Token, renewFor: Kept).ConfigureAwait(false) is { Length: > 0 } held)
+                await ReadDiskAsync(profile, flight).ConfigureAwait(false) is { Length: > 0 } held)
             {
                 queued = ready = downloaded = saved = Stopwatch.GetTimestamp();
                 size = held.Length;
@@ -336,12 +345,26 @@ internal sealed class MediaDownloads
         return flight.Answer.TrySetResult(answer);
     }
 
+    private async Task<byte[]?> ReadDiskAsync(string profile, Flight flight)
+    {
+        var item = flight.Item;
+        var token = flight.Life.Token;
+        if (item.Video is { } video &&
+            await disk.Videos.ReadAsync(video.Account, profile, item.Key, 0, int.MaxValue, token) is { } part)
+            return part.Bytes;
+        // Leave earlier videos where they are, with their original expiry. Never promote an unverified copy.
+        return await disk.ReadAsync(profile, item.Key, token, renewFor: item.Video is null ? Kept : null);
+    }
+
     private async Task<bool> SaveAsync(Flight flight, byte[] bytes)
     {
         if (flight.At.Profile is not { } profile || flight.Item.Keep == MediaKeep.Never || flight.Item.Keep == MediaKeep.OnceLeft && !flight.CameLate) return false;
         try
         {
             if (!await flight.At.StillAsync().ConfigureAwait(false)) return false;
+            if (flight.Item.Video is { } video)
+                return flight.VideoProof is { Length: > 0 } && await disk.Videos.WriteAsync(video.Account, profile, flight.Item.Key, bytes, flight.Life.Token);
+            if (flight.VideoProof is not null) return false; // A video described to the server as another kind of file.
             await disk.WriteAsync(profile, flight.Item.Key, bytes, Kept).ConfigureAwait(false);
             return true;
         }
@@ -367,6 +390,13 @@ internal sealed class MediaSink(MediaDownloads owner, MediaDownloads.Flight flig
     /// <summary>Called before asking the service for anything more than the file itself, such as a new address for it:
     /// a download nobody waits for ends here instead, and one left before the file then arrives ends too.</summary>
     public void EndIfLeft() => owner.EndIfLeft(flight);
+
+    // Each chunk must say yes. A missing answer from an older helper cannot grant permission.
+    public void NoteVideoProof(string? proof)
+    {
+        if (flight.Item.Video is null && proof is null) return;
+        flight.VideoProof = flight.VideoProof is null || flight.VideoProof == proof ? proof ?? "" : "";
+    }
 
     private void Take(int count)
     {

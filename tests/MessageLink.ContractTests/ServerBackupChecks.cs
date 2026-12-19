@@ -42,7 +42,12 @@ internal static partial class ServerBackupChecks
         {
             PathsMatchTheNetworkHost();
             var made = await MakeServerAsync(root, "a");
+            var videos = new MediaDiskCache(Path.Combine(made.Paths.Data, "media.db"), made.Protector).Videos;
+            var movie = RandomNumberGenerator.GetBytes(1024 * 1024);
+            Check(await videos.WriteAsync("google:", Profile, "movie", movie, default), "video cache setup");
             var written = await BackUpAsync(made);
+            Check(new FileInfo(Path.Combine(made.Folder, written.Name)).Length < movie.Length, "backup included random video bytes");
+            Check((await videos.ClearAsync()).Entries == 1, "backup touched the cached video");
             await RoundTripAsync(root, made, written);
             await DevicesAsync(root, made, written);
             await UnreadableAsync(root, made, written);

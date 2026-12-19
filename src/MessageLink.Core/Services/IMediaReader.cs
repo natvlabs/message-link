@@ -2,8 +2,16 @@ using MessageLink.Core.Messaging;
 
 namespace MessageLink.Core.Services;
 
+public sealed record MediaRange(byte[] Bytes, long Total);
+
+// Even on a miss, scope the connection's short-lived whole-file answer to this account session.
+public sealed record CachedMedia(string Scope, CancellationToken Ended, MediaRange? Range);
+
 public interface IMediaReader
 {
+    Task<CachedMedia?> ReadCachedVideoAsync(MessageAttachment attachment, long offset, int count, CancellationToken cancellationToken)
+        => Task.FromResult<CachedMedia?>(null);
+
     // inline: the conversation is drawing this small, so the smaller copy will do and the full one is not worth
     // fetching. Opening it asks without this, and gets the photograph itself.
     Task<byte[]> ReadImageAsync(MessageAttachment attachment, CancellationToken cancellationToken = default, bool inline = false);

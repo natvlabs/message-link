@@ -104,6 +104,7 @@ internal sealed partial class GoogleMessagesBackend
                 // local state kept under the old device) comes first but cannot fail it, and is harmless if the write
                 // then fails.
                 if (ValidateAccount is { } validate) await validate(AccountIdentity(result), CancellationToken.None);
+                if (!renewing) await ForgetVideosAsync();
                 if (replaced is not null) await KeepLocalProfileAsync(result,replaced,protector);
                 var updated = Encoding.UTF8.GetBytes(result.GetRawText());
                 try

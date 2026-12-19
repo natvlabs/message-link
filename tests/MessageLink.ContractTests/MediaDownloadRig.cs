@@ -39,6 +39,8 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
     public MediaRouter Media { get; private set; } = null!;
     public GoogleMediaBackend GoogleMedia { get; }
     public ConcurrentQueue<string> Lines { get; } = [];
+    public MediaDiskCache Disk => disk;
+    public GoogleMessagesBackend Google => google;
     public MediaDownloads Downloads => MediaDownloads.Of(disk);
 
     private MediaDownloadRig(string service, IStateProtector? sealing)
@@ -64,7 +66,7 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
         instagram.Helper.Launcher = helpers;
     }
 
-    public static async Task<MediaDownloadRig> StartAsync(string service, IStateProtector? sealing = null)
+    public static async Task<MediaDownloadRig> StartAsync(string service, IStateProtector? sealing = null, IVideoFrameExtractor? frames = null)
     {
         var rig = new MediaDownloadRig(service, sealing);
         switch (service)
@@ -82,7 +84,7 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
                 break;
         }
         var voices = rig.voice is { } numbers ? new GoogleVoiceBackend(numbers.Accounts, null!) : null;
-        rig.Media = new(new(rig.google, rig.GoogleMedia, rig.messenger, voices!, rig.instagram, null, _ => { }), rig.Tokens, rig.disk);
+        rig.Media = new(new(rig.google, rig.GoogleMedia, rig.messenger, voices!, rig.instagram, null, _ => { }), rig.Tokens, rig.disk, frames: frames);
         await rig.ConnectAsync();
         return rig;
     }
@@ -106,6 +108,8 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
                 break;
         }
     }
+
+    public void Connection(string state) => helpers.Started[^1].Emit("connection", new { state });
 
     public void StopHelper() => (service == "messenger" ? messengerHelper! : (voice?.Helpers ?? helpers).Started[^1]).Kill();
 
@@ -199,7 +203,14 @@ internal sealed class MediaDownloadHelper
             renewed.Enqueue(id);
         }
         var chunk = file.AsSpan(offset, Math.Min(4, file.Length - offset)).ToArray();
-        return new { data = Convert.ToBase64String(chunk), total = file.Length, next = offset + chunk.Length };
+        return new { data = Convert.ToBase64String(chunk), total = file.Length, next = offset + chunk.Length,
+            videoProof = id switch
+            {
+                "restricted" => "",
+                "movie-changing" when offset == 4 => "another-download",
+                "movie-missing" when offset == 4 => null,
+                _ => id.StartsWith("movie", StringComparison.Ordinal) ? "same-download" : null,
+            } };
     }
 
     public sealed class Held(int offset)

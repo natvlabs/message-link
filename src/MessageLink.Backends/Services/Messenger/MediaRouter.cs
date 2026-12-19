@@ -173,6 +173,11 @@ internal sealed class MediaRouter(ConversationOwners owners,
         public override void WriteByte(byte value) { Check(1); base.WriteByte(value); }
     }
 
+    public Task<CachedMedia?> ReadCachedVideoAsync(MessageAttachment attachment, long offset, int count, CancellationToken cancellationToken) =>
+        BubbleMedia.IsVideo(attachment) && owners.OfMedia(attachment) is IMediaReader reader
+            ? reader.ReadCachedVideoAsync(attachment, offset, count, cancellationToken)
+            : Task.FromResult<CachedMedia?>(null);
+
     public async Task CopyToAsync(MessageAttachment attachment, Stream destination, CancellationToken cancellationToken = default)
     {
         if (DraftMediaStore.TryRead(attachment.SourceUrl, out var bytes))

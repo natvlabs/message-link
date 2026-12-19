@@ -15,8 +15,30 @@ using MessageLink.Storage;
 
 internal static class MultipleAccountChecks
 {
+    // A server reset can lose its HTTP caller between fencing an added account and taking its lifecycle lock.
+    private static async Task CancelledRemovalAsync()
+    {
+        await using var set = await AccountSet.OpenAsync();
+        var added = await set.Pool.AddAsync("google");
+        var key = added.Registration.Key;
+        Check(await set.Disk.Videos.WriteAsync("google:" + key, "profile", "clip", [1], default));
+        using var cancel = new CancellationTokenSource();
+        await added.Lifecycle.WaitAsync();
+        var removal = set.Pool.RemoveAsync(key, cancel.Token);
+        try
+        {
+            await Until(() => !set.Pool.Available.Contains(added), "account was not fenced");
+            cancel.Cancel();
+        }
+        finally { added.Lifecycle.Release(); }
+        try { await removal; } catch (OperationCanceledException) { }
+        Check((await set.Disk.Videos.ClearAsync()).Entries == 0, "cancelled removal left videos for a fenced account");
+        Console.WriteLine("PASS A fenced Google account loses its videos even when the reset caller disconnects");
+    }
+
     public static async Task RunAsync()
     {
+        await CancelledRemovalAsync();
         var sample = new MessageLink.SampleServer.SampleWorld(multipleAccounts: true);
         Check(sample.AddedAccounts.Count == 3 && sample.AddedAccounts.All(a => sample.Summaries().Any(c => c.AccountId == a.Id)));
         var draftA = new AccountNamespace(new string('a', 32)).Qualify("messenger:same");

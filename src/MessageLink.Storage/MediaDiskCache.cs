@@ -8,6 +8,8 @@ namespace MessageLink.Storage;
 // Separate, expendable database: media eviction cannot remove drafts or account state.
 public sealed class MediaDiskCache(string path, IStateProtector protector, long capacity = 512L * 1024 * 1024)
 {
+    public VideoDiskCache Videos { get; } = new(path + ".videos.db", protector);
+
     // One change at a time. Reading never waits here: the write-ahead log lets a small picture be read while a large
     // video is being saved. Behind one gate for both, a picture waited out the whole save (measured at 100 MB on an SSD,
     // 0.2 to 0.5 s).
@@ -93,7 +95,7 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
     // Folds the log back into the file at the end of a change, while reads go on beside it. Left to the last connection
     // to close, a 100 MB log is folded with every read shut out (a small read then took up to 0.5 s). A read in progress
     // can put the rest of it off to the next change.
-    private static void Fold(SqliteConnection connection)
+    internal static void Fold(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA busy_timeout=1000; PRAGMA wal_checkpoint(TRUNCATE)";
@@ -298,6 +300,13 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
     /// bytes they held. The space is given back to the disk at once, as eviction gives it back.
     /// </summary>
     public async Task<(int Entries, long Bytes)> ClearAsync(CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        var cleared = await Task.WhenAll(ClearPicturesAsync(token), Videos.ClearAsync());
+        return (cleared.Sum(store => store.Entries), cleared.Sum(store => store.Bytes));
+    }
+
+    private async Task<(int Entries, long Bytes)> ClearPicturesAsync(CancellationToken token)
     {
         await writes.WaitAsync(token);
         try
