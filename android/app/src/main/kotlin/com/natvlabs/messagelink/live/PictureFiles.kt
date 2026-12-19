@@ -47,6 +47,8 @@ internal fun Picture.copyName(inline: Boolean): String = when {
     else -> key
 }
 
+internal val Picture.tileName: String get() = if (isVideo) "$key#video-poster" else copyName(inline = true)
+
 /** Whether [bytes] are a picture: an error page or a cut-off read kept as one would be drawn as nothing for good. */
 internal fun isPicture(bytes: ByteArray): Boolean =
     BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }.outWidth > 0
@@ -75,19 +77,21 @@ class PictureFiles(context: Context) {
     }
 
     /** Whether the copy of [picture] a conversation draws is kept, without reading it or counting it as drawn. */
-    internal fun has(picture: Picture): Boolean = runCatching { fileOf(picture.copyName(true)).isFile || fileOf(picture.key + "#inline").isFile }.getOrDefault(false)
+    internal fun has(picture: Picture): Boolean = runCatching { fileOf(picture.tileName).isFile || !picture.isVideo && fileOf(picture.key + "#inline").isFile }.getOrDefault(false)
 
     internal fun write(picture: Picture, inline: Boolean, bytes: ByteArray) {
         if (picture.attachment.availability == null) write(picture.copyName(inline), bytes)
     }
 
-    fun write(key: String, bytes: ByteArray) {
+    fun write(key: String, bytes: ByteArray, current: () -> Boolean = { true }) {
         if (bytes.isEmpty() || bytes.size > MAX_PICTURE) return
         runCatching {
             val file = fileOf(key)
             val temporary = File(folder, file.name + "." + Thread.currentThread().id + ".tmp")
             temporary.writeBytes(bytes)
-            if (!temporary.renameTo(file)) { file.delete(); temporary.renameTo(file) }
+            // Forgetting the server while bytes were in flight must not put them back after the cache was cleared.
+            if (!current()) temporary.delete()
+            else if (!temporary.renameTo(file)) { file.delete(); temporary.renameTo(file) }
         }
         // Trimmed every few megabytes written, not on every write.
         since += bytes.size
