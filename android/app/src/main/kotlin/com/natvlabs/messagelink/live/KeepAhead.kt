@@ -33,10 +33,13 @@ internal object KeepAhead {
     suspend fun run(
         version: Int, wanted: List<String>, copies: ThreadCopy, ask: suspend (HistorySyncParams) -> HistorySyncResult?,
         prepareLinks: (List<String>) -> Unit, log: (String) -> Unit,
+        photos: List<String> = emptyList(), preparePhotos: () -> Unit = {},
     ) {
-        if (version < HELD_SYNC) return
+        if (version < HELD_SYNC) return preparePhotos()
         val missing = copies.notKept(wanted)
         val recent = wanted.filter(LinkPictures::supports).take(LinkPictures.CHATS)
+        val lastPhoto = missing.indexOfLast { it in photos }
+        if (lastPhoto < 0) preparePhotos()
         val lastRecent = missing.indexOfLast { it in recent }
         if (recent.isNotEmpty() && lastRecent < 0) prepareLinks(recent)
         if (missing.isEmpty()) return
@@ -54,6 +57,7 @@ internal object KeepAhead {
                 refused++; null
             }
             if (result != null && result.messages.isNotEmpty() && copies.readAhead(id, null, result)) kept++
+            if (index == lastPhoto) preparePhotos()
             if (index == lastRecent) prepareLinks(recent)
             if (result != null) delay(PACE_MS)
         }

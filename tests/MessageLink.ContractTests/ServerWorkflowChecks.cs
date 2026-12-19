@@ -6,10 +6,28 @@ internal static class ServerWorkflowChecks
 {
     public static void Run()
     {
+        OnlyDispatchPublishes();
         ImageFilterCoversEveryInput();
         UpstreamWatchSeesDependencies();
         StableMovesOnlyByPromotion();
         BuildKitIsPinned();
+    }
+
+    private static void OnlyDispatchPublishes()
+    {
+        var workflow = File.ReadAllText(Path.Combine(RepositoryRoot(), ".github", "workflows", "messages-server.yml")).ReplaceLineEndings("\n");
+        var events = workflow.Split("\non:\n")[1].Split("\npermissions:")[0];
+        Check(Regex.Matches(events, @"^  (\w+):", RegexOptions.Multiline).Select(m => m.Groups[1].Value)
+            .Order().SequenceEqual(["pull_request", "workflow_dispatch"]), "unexpected server image trigger");
+        var beforePublish = workflow.Split("\n  image:\n")[0];
+        Check(beforePublish.Contains("\npermissions:\n  contents: read\n\njobs:\n", StringComparison.Ordinal)
+            && beforePublish.Contains("if: github.event_name == 'pull_request'", StringComparison.Ordinal)
+            && beforePublish.Contains("persist-credentials: false", StringComparison.Ordinal)
+            && beforePublish.Contains("docker buildx build --file docker/messages-server/Dockerfile", StringComparison.Ordinal)
+            && beforePublish.Contains("--output type=cacheonly", StringComparison.Ordinal)
+            && !Regex.IsMatch(beforePublish, @"(: write|secrets\.|login-action|build-push-action|upload-artifact|--push|--cache-to|concurrency:)"),
+            "the PR test must build read-only without storing the image or competing with a release");
+        Console.WriteLine("PASS Only a dispatch can publish a server image. Pull requests test the build read-only.");
     }
 
     // Every BuildKit builder, the workflows' setup-buildx steps and package-linux.sh's own, runs one BuildKit release
@@ -70,7 +88,7 @@ internal static class ServerWorkflowChecks
         // pushes while work goes on leave servers and the release list alone.
         Check(!image.Contains("uses: ./.github/workflows/", StringComparison.Ordinal) && !image.Contains("imagetools", StringComparison.Ordinal)
             && !image.Contains("publish-linux.sh", StringComparison.Ordinal) && !Regex.IsMatch(image, @"^\s+contents: write\b", RegexOptions.Multiline)
-            && image.Contains("\nconcurrency:\n  group: messages-server-ghcr\n  cancel-in-progress: false\n", StringComparison.Ordinal),
+            && image.Contains("\n    concurrency:\n      group: messages-server-ghcr\n      cancel-in-progress: false\n", StringComparison.Ordinal),
             "a build moves latest or publishes a release, which only a release asked for may do");
 
         var promote = File.ReadAllText(Path.Combine(root, ".github", "workflows", "messages-server-promote.yml")).ReplaceLineEndings("\n");
@@ -81,7 +99,7 @@ internal static class ServerWorkflowChecks
         // Only the public repository's main publishes: a fork or the private archive builds and promotes nothing.
         const string Publishes = "    if: github.ref == 'refs/heads/main' && github.repository == 'natvlabs/message-link'\n";
         Check(promote.Contains(Publishes, StringComparison.Ordinal), "the promote workflow runs from a branch other than main or another repository");
-        Check(Regex.Matches(image, Regex.Escape(Publishes)).Count == 1 && !image.Contains("\n  source:\n", StringComparison.Ordinal),
+        Check(image.Contains("\n  image:\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'natvlabs/message-link'\n", StringComparison.Ordinal),
             "the image workflow's image job runs from a branch other than main or another repository");
         // Publishing uses each job's own token: no long-lived registry token, which a workflow on any branch could
         // read, is named anywhere.
@@ -148,22 +166,24 @@ internal static class ServerWorkflowChecks
         Console.WriteLine("PASS A build pushes with its own job's token and signs the pushed digest keylessly; no workflow names the classic registry token; a promotion moves latest only to an image main's image workflow signed at its commit. A build pushes its exact tag alone and never moves latest or publishes a release; stable tags move only by the promote workflow, run by hand from main (a release or a rollback), by digest, after the release token and the Linux package are checked and before that package is published; a dry run moves nothing and stays out of the image workflow's group; a build publishes only its exact tag; the cleanup keeps what latest names");
     }
 
-    // The image workflow runs only for pushes its paths filter names. A file compiled into the Linux server from
-    // outside the folders the filter lists (RunMarker.cs from the app, ServerPorts.cs from the Windows server, the
-    // Google helper transport from its spike) would change the image without building it. Every project in the server's
-    // graph, every file one of them compiles or embeds from elsewhere, and every folder a helper is built from must
-    // match the filter.
+    // Follow both .NET publishes in the Dockerfile, including linked sources outside their projects.
     private static void ImageFilterCoversEveryInput()
     {
         var root = RepositoryRoot();
-        var filters = PushPaths(File.ReadAllText(Path.Combine(root, ".github", "workflows", "messages-server.yml")).ReplaceLineEndings("\n"));
-        Check(filters.Count > 0, "the image workflow has no push paths filter");
+        var filters = PullRequestPaths(File.ReadAllText(Path.Combine(root, ".github", "workflows", "messages-server.yml")).ReplaceLineEndings("\n"));
+        Check(filters.Count > 0, "the image workflow has no pull request paths filter");
         var patterns = filters.Select(Glob).ToArray();
         bool Covered(string relative) => patterns.Any(pattern => pattern.IsMatch(relative));
 
         var missing = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var queue = new Queue<string>([Path.Combine(root, "src", "MessageLink.Server.Linux", "MessageLink.Server.Linux.csproj")]);
+        var queue = new Queue<string>();
+        foreach (var name in new[] { "MessageLink.Server.Linux", "MessageLink.Terminal" })
+            queue.Enqueue(Path.Combine(root, "src", name, name + ".csproj"));
+        foreach (var path in new[] { ".dockerignore", "docker/messages-server/Dockerfile", ".github/workflows/messages-server.yml",
+            "src/MessageLink.App/MessageLink.App.csproj", "src/MessageLink.App/Assets/AppIcon.ico", "Directory.Build.props",
+            "Directory.Build.targets", "global.json", "THIRD_PARTY_NOTICES.md", "assets/app-icon.png", "third_party/SMBLibrary/LICENSE" })
+            if (!Covered(path)) missing.Add(path);
         var inputs = 0;
         while (queue.TryDequeue(out var project))
         {
@@ -201,10 +221,10 @@ internal static class ServerWorkflowChecks
             }
         }
         Check(helperFolders > 4, $"the helpers' local modules were not read: {helperFolders} folders");
-        Check(seen.Count >= 8 && inputs >= 3, $"the Linux server's project graph was not read: {seen.Count} projects, {inputs} linked inputs");
+        Check(seen.Count >= 10 && inputs >= 3, $"the Linux server's project graph was not read: {seen.Count} projects, {inputs} linked inputs");
         Check(missing.Count == 0, "the image workflow's paths filter misses what the Linux server is built from: " + string.Join(", ", missing));
         // The matcher itself: one that matched everything would pass the check above whatever the filter said.
-        Check(!Covered("README.md") && !Covered("tools/Release.ps1") && !Covered("helpers/Instagram/README.md"),
+        Check(!Covered("src/MessageLink.App/MainWindow.xaml") && !Covered("README.md") && !Covered("tools/Release.ps1") && !Covered("helpers/Instagram/README.md"),
             "the paths matcher is wrong, or the filter takes in what the image is not built from");
         Console.WriteLine($"PASS The image workflow's paths filter covers all {seen.Count} projects of the Linux server and the {inputs} files they compile from elsewhere, and the helpers' {helperFolders} source folders");
     }
@@ -229,13 +249,13 @@ internal static class ServerWorkflowChecks
         Console.WriteLine("PASS The upstream watch counts upstream go.mod/go.sum changes and its workflow runs the offline test first");
     }
 
-    // The `paths:` list under `on: push:`, comments skipped.
-    private static List<string> PushPaths(string workflow)
+    // The `paths:` list under `on: pull_request:`, comments skipped.
+    private static List<string> PullRequestPaths(string workflow)
     {
         var lines = workflow.Split('\n');
-        var push = Array.FindIndex(lines, line => line == "  push:");
-        var start = Array.FindIndex(lines, push + 1, line => line == "    paths:");
-        Check(push >= 0 && start > push, "the image workflow's push paths were not found");
+        var pr = Array.FindIndex(lines, line => line == "  pull_request:");
+        var start = Array.FindIndex(lines, pr + 1, line => line == "    paths:");
+        Check(pr >= 0 && start > pr, "the image workflow's pull request paths were not found");
         var paths = new List<string>();
         for (var i = start + 1; i < lines.Length; i++)
         {

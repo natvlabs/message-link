@@ -86,6 +86,52 @@ class MessagePicturesTest {
     /** As each service names them: Google a smaller copy it never hands over, Hermes the photo itself, Voice none. */
     private val oneSize = listOf(photo("google-media:a", "google-preview:a"), photo("gvoice-media:b"), photo("hermes-media:c", "hermes-media:c"))
 
+    @Test fun aPreloadLeavesTheLastSlotToATile() = runBlocking {
+        val slots = Semaphore(2, acquiredPermits = 1)
+        val preload = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            PictureReads.ahead(slots) { slots.availablePermits }
+        }
+        assertTrue(slots.tryAcquire())
+        slots.release()
+        slots.release()
+        assertEquals(1, withTimeout(2000) { preload.await() })
+        assertEquals(2, slots.availablePermits)
+    }
+
+    @Test fun aForgottenServersReadDoesNotRefillTheCache() {
+        val files = PictureFiles(context)
+        files.write(oneSize.first().tileName, small) { false }
+        assertEquals(0L, files.size())
+    }
+
+    @Test fun scrollingCanDecodeLocalInstagramPhotosAndVideoPostersWithoutARequest() = runBlocking {
+        val server = Server()
+        val screens = started(server)
+        val photo = photo("instagram-media:cached")
+        val video = video("gvoice-media:played")
+        val files = PictureFiles(context)
+        files.write(photo.tileName, whole)
+        files.write(video.tileName, small)
+        assertArrayEquals(whole, screens.cachedTile(photo))
+        assertArrayEquals(small, screens.cachedTile(video))
+        assertNull(screens.cachedTile(photo("instagram-media:missing")))
+        assertEquals(0, server.reads.size)
+    }
+
+    @Test fun aTileUsesTheCopyAPushIsFinishing() = runBlocking {
+        val server = Server()
+        val screens = started(server)
+        val picture = oneSize.first()
+        val files = PictureFiles(context)
+        PictureReads.reading(picture.tileName) {
+            val tile = async { screens.picture(picture, inline = true) }
+            kotlinx.coroutines.delay(50)
+            files.write(picture, true, whole)
+            assertArrayEquals(whole, withTimeout(2000) { tile.await() })
+        }
+        assertEquals(0, server.reads.size)
+    }
+
     @Test fun aPhotoWithOneSizeIsReadOnceToShowOpenSaveAndShare() = runBlocking {
         // The second is too large for memory, the third for the pictures' store too.
         for (size in listOf(3000, (OwnPixels.PICTURE_CACHE_BYTES / 6).toInt() + 1, PictureFiles.MAX_PICTURE.toInt() + 1)) for (picture in oneSize) {

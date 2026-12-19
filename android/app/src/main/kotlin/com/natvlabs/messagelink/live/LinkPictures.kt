@@ -5,60 +5,23 @@ import com.natvlabs.messagelink.protocol.ChatMessage
 import com.natvlabs.messagelink.protocol.ChatSummary
 import com.natvlabs.messagelink.protocol.MEDIA_PREFETCH
 import com.natvlabs.messagelink.protocol.MessageAttachment
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal object LinkPictures {
     const val CHATS = 12
     private const val MOST = 6
 
-    private fun mediaPrefix(id: String) = when (serviceOf(id)) {
-        Service.GoogleMessages -> "google-media:"
-        Service.Messenger -> "messenger-media:"
-        else -> null
-    }
+    fun generated(id: String) = id.contains("link-preview:")
 
     fun generatedMessenger(image: MessageAttachment) =
-        image.id?.let { it.startsWith("messenger-media:") && it.contains("link-preview:") } == true
+        image.id?.let { it.startsWith(AheadPictures.MESSENGER) && generated(it) } == true
 
-    fun supports(id: String) = mediaPrefix(id) != null
-
-    /** Give a near-complete preload time to fill the cache, but never hold a visible tile behind a stalled read. */
-    private class Read(val lock: Mutex = Mutex(), var users: Int = 0)
-    private val reading = mutableMapOf<String, Read>()
-    suspend fun <T> reading(id: String, visible: Boolean = false, read: suspend () -> T): T {
-        val active = synchronized(reading) { reading.getOrPut(id) { Read() }.also { it.users++ } }
-        var locked = false
-        try {
-            if (visible) withTimeoutOrNull(250) { active.lock.lock(); locked = true }
-            else { active.lock.lock(); locked = true }
-            return read()
-        } finally {
-            if (locked) active.lock.unlock()
-            synchronized(reading) { if (--active.users == 0) reading.remove(id) }
-        }
-    }
-
-    private val failed = linkedMapOf<String, Long>()
-
-    /** Only speculative reads back off. A visible card can always try its normal read. */
-    suspend fun attempt(id: String, fetch: suspend () -> Boolean): Boolean {
-        synchronized(failed) {
-            val last = failed[id]
-            if (last != null && System.nanoTime() - last < 60_000_000_000L) return false
-            failed.remove(id)
-        }
-        if (!fetch()) synchronized(failed) {
-            if (failed.size >= 256) failed.remove(failed.keys.first())
-            failed[id] = System.nanoTime()
-        }
-        return true
-    }
+    fun supports(id: String) = serviceOf(id) == Service.GoogleMessages || serviceOf(id) == Service.Messenger
 
     fun wanted(chat: ChatSummary, messages: List<ChatMessage>, privateReading: Boolean, ahead: MessageAttachment? = null, version: Int = 0): List<MessageAttachment> {
-        if (chat.isSpam) return emptyList()
+        if (chat.isSpam || !supports(chat.id)) return emptyList()
         val account = AccountHealths.scopeOf(chat.id)?.substringAfter(':') ?: return emptyList()
-        val prefix = (mediaPrefix(chat.id) ?: return emptyList()) + account
+        val prefix = (AheadPictures.mediaPrefix(serviceOf(chat.id)) ?: return emptyList()) + account
         fun belongs(id: String): Boolean {
             if (!id.startsWith(prefix)) return false
             val native = id.removePrefix(prefix)
@@ -82,7 +45,7 @@ internal object LinkPictures {
                 // Older servers can remove a generated Messenger card and revisit its page on failure.
                 if (serviceOf(chat.id) == Service.GoogleMessages) id.startsWith(prefix + "link-preview:") && image.sourceUrl == null
                 else if (generatedMessenger(image)) version >= MEDIA_PREFETCH && id.startsWith(prefix + "link-preview:") && image.sourceUrl == null
-                else image.sourceUrl?.let { belongs(it) && !it.contains("link-preview:") } != false
+                else image.sourceUrl?.let { belongs(it) && !generated(it) } != false
             }
             .distinctBy { it.id }
             .take(MOST)

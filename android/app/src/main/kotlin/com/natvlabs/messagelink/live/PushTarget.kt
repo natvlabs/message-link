@@ -40,6 +40,8 @@ class PushTarget private constructor(
 
     internal fun stillCurrent() = synchronized(Pushed.gate) { current() }
 
+    internal suspend fun messagesWhileAway(id: String) = live?.messagesWhileAway(id)
+
     /** The screens can still own the copy with the app in the background. Check their newer rows and local choices too. */
     internal suspend fun linksWhileAway(id: String, privateReading: Boolean, protocol: Int) =
         live?.linksWhileAway(id, privateReading, protocol)

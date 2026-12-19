@@ -764,7 +764,15 @@ class PromoteChecks(unittest.TestCase):
         self.assertNotIn('messages-server-promote.yml\n', text)
         self.assertNotIn('contents: write', text)
         # The image workflow and a promotion share one group, so a promotion never meets a build or its cleanup.
-        self.assertIn('\nconcurrency:\n  group: messages-server-ghcr\n', text)
+        self.assertIn('\n    concurrency:\n      group: messages-server-ghcr\n', text.split('\n  image:\n', 1)[1])
+
+    def test_only_a_dispatch_can_publish_the_requested_commit(self):
+        text = WORKFLOW.read_text()
+        self.assertNotRegex(text, r'(?m)^  (push|schedule|pull_request_target):')
+        image = text.split('\n  image:\n', 1)[1]
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'", image)
+        self.assertIn('EXPECTED: ${{ inputs.commit }}', image)
+        self.assertLess(image.index('test "$GITHUB_SHA" = "$EXPECTED"'), image.index('docker/login-action'))
 
 
 PROMOTE_WORKFLOW = ROOT / '.github/workflows/messages-server-promote.yml'

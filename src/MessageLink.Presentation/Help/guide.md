@@ -377,6 +377,8 @@ Message Link never sends anything twice on its own.
 - Right-click a photo for **Copy image**. Copied images, like copied codes, are kept out of Windows clipboard history.
 - Google Messages photos come from your phone, and may say "Getting the full-size photo from your phone", "Your phone is still downloading this photo" or "Auto-download is off on your phone". A photo that failed shows **Retry**.
 
+On Android, Message Link can download recent photos and small video thumbnails over Wi-Fi or mobile data before you open a conversation, including during background sync after a notification. It keeps them in the app's cache. It skips Instagram and never downloads a whole video ahead of time. Loading a picture doesn't mark the conversation read.
+
 ### The photo viewer {#media-viewer}
 
 - It opens in its own window, growing out of the photo you clicked.

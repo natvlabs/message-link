@@ -90,28 +90,34 @@ build that ships points at its own source in this repository (`Core\Services\Sou
 ## Server image channels
 
 The image has one moving tag, `latest`, and it moves only at a release the maintainer asks for, usually with a
-Windows release. Builds between releases publish images under their exact tags and change no server and no release.
+Windows release. Only the release build publishes an image. Promotion moves the tag and publishes the Linux package.
 Until 0.1.513 every build became `latest` and published a release, which made about fifteen releases a day of one
 version while work went on.
 
-Every workflow runs on GitHub's hosted runners (`ubuntu-24.04`), which a public repository uses at no charge. The
-publishing workflows (image, promote, website, upstream watch) run only in `natvlabs/message-link`, on pushes to
-`main`, on schedules and from Run workflow. They never run on pull requests, so forks and the private archive build
-nothing. The separate Checks workflow runs only on request. A BuildKit container on the runner builds the
-image, and the Actions cache (`type=gha`) keeps its layers between builds. Packaging reads the image's files through a
-BuildKit container of its own (`package-linux.sh`).
+Image builds and promotions run on GitHub's hosted runners (`ubuntu-24.04`) in `natvlabs/message-link`.
+Only dispatches on `main` can publish. A BuildKit container builds the image, and the Actions cache (`type=gha`)
+keeps layers between release builds. Packaging reads the image's files through a separate BuildKit container
+(`package-linux.sh`).
 
-### Every build
+### Testing the image
 
-`.github/workflows/messages-server.yml` publishes an image for every push to `main` that touches the image, and for
-Sunday's Chrome rebuild. It tags the image only with the build's exact tag, `:sha-<commit>-run-<run>-<attempt>`, which
-is the build's fixed name and what a release or a rollback asks for. A build moves no tag and publishes no release.
+`.github/workflows/messages-server.yml` tests pull requests to `main` that touch the image, its inputs or the
+release workflow and scripts. The read-only job builds for Linux x64 without logging in, signing, pushing or
+saving the image. Keep this check optional because unrelated pull requests skip it. Pushes and schedules run
+no image build. Run `powershell -NoProfile -File tests/server-release.ps1` to check the release script offline.
 
 ### Releasing the server
 
-After the release commit is merged to `main`, `tools\Publish-ServerRelease.ps1` waits for that commit's image build, then runs
-`messages-server-promote.yml` on it and waits for the promotion. A commit that built no image releases the newest
-image built before it. `-Commit <sha>` names another commit, and `-DryRun` checks the package without moving anything.
+After the release commit is merged, `tools\Publish-ServerRelease.ps1` fetches `origin/main` and dispatches the
+image workflow on `main` for that SHA. The workflow checks the SHA before building, fetches current Chrome and
+publishes a signed image under its exact tag, `:sha-<commit>-run-<run>-<attempt>`. The script waits for the run
+ID returned by GitHub, checks the result and commit, then dispatches `messages-server-promote.yml` with that
+tag and waits for its run. If the build fails or `main` advances before the build dispatch, promotion stops.
+
+Use `-Commit <sha>` to pin the intended revision. If it is already behind `main`, the script can only use an
+existing successful build of that same commit. A fresh build on `main` would sign a different revision.
+`-DryRun` also requires an existing build of the requested commit, even at the tip. Both stop if none exists.
+Promotion checks that the registry still holds the signed image. Never substitute a nearby commit.
 
 ### Stable
 
@@ -131,7 +137,7 @@ and then checks that `latest` names that digest. It refuses:
 
 It moves `latest` and publishes the Linux release with the run's own token, and it reads the signing key from the
 `release` environment. It runs in the image workflow's concurrency group, so it never runs at the same time as a
-build; a build's call runs inside its caller's run. GitHub cancels a waiting run when another joins the group, so a
+publishing build or its cleanup. GitHub cancels a waiting run when another joins the group, so a
 rollback cancelled that way has to be run again.
 
 A rollback to a build older than protocol 35 meets refused-send warnings that protocol 35 renamed from `outbox:` to
@@ -184,9 +190,9 @@ the old key still signs.
 
 ### Rebuilds, failures and rollbacks
 
-- Sunday's Chrome rebuild publishes an image like any build and moves nothing; servers get that Chrome at the next
-  release. Releasing a commit whose Linux release already exists only marks that release latest again.
-- If a promotion fails, `latest` stays where it was. Re-run the failed job, or run `Publish-ServerRelease.ps1` again.
+- Releasing a commit whose Linux release already exists only marks that release latest again.
+- If promotion fails, check whether `latest` moved before retrying. Re-running the failed promotion uses the
+  same digest. Starting the script again at the tip builds a new image.
 - To roll back, run the promote workflow by hand with an older build that the package registry still holds. The
   cleanup keeps the newest three images, every image from the last ten days, and whatever `latest` names. The older
   build's Linux release becomes the latest again, and is made if it is missing. A Linux host's nightly update refuses a
@@ -263,4 +269,4 @@ VE, and the website guide offers it first.
 7. After separate release approval, tag the merged commit on `main` with `git tag v<version> <merged-commit>`
    and push the tag with `git push origin v<version>`. Settings > About's "View source" opens this tag.
 8. Fetch `main` and release the Linux server with `tools\Publish-ServerRelease.ps1 -Commit <merged-commit>`
-   ("Releasing the server", above). Later changes may already be on `main`.
+   ("Releasing the server", above). Start the build before another merge advances `main`.

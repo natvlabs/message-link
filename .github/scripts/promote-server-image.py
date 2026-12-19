@@ -21,7 +21,7 @@ EXACT = re.compile(r'sha-([0-9a-f]{40})-run-([0-9]{1,20})-([0-9]{1,4})')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
 VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
 INDEX = ('application/vnd.oci.image.index.v1+json', 'application/vnd.docker.distribution.manifest.list.v2+json')
-# What the image workflow runs for; a run for anything else (a pull request) never publishes.
+# Retain signed push and scheduled builds for rollback. Pull request builds never publish.
 EVENTS = {'push', 'schedule', 'workflow_dispatch'}
 
 

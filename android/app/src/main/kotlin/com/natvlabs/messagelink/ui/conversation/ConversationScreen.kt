@@ -101,7 +101,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
+import com.natvlabs.messagelink.live.AheadPictures
+import com.natvlabs.messagelink.model.Picture
+import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -697,11 +700,12 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     }
     // The photos a few rows past the top of the screen are read and decoded before they scroll in, so they arrive drawn rather than popping in (the PC
     // keeps rows alive beyond the screen and decodes ahead of them). One at a time behind what is on screen, which asks first.
+    data class AheadTile(val picture: Picture, val space: IntSize, val link: Message? = null, val allowRead: Boolean = true)
     val pictures = LocalPictures.current
     val prefetchDensity = LocalDensity.current
     val latestRows by rememberUpdatedState(rows)
     LaunchedEffect(chatId, pictures, prefetchDensity, chat.group, chat.spam) {
-        val load = pictures ?: return@LaunchedEffect
+        if (pictures == null) return@LaunchedEffect
         snapshotFlow {
             val info = listState.layoutInfo
             val first = (info.visibleItemsInfo.lastOrNull()?.index ?: 0) + 1
@@ -709,8 +713,9 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
             rows.subList(first.coerceAtMost(rows.size), (first + AHEAD_ROWS).coerceAtMost(rows.size)).toList() to info.viewportSize.width
         }
             .distinctUntilChanged()
-            .collectLatest { (ahead, viewport) ->
-                if (viewport <= 0) return@collectLatest
+            .map { (ahead, viewport) ->
+                if (viewport <= 0 || chat.spam) return@map emptyList<AheadTile>()
+                val wanted = mutableListOf<AheadTile>()
                 for (row in ahead) {
                     val messages = (row as? ThreadRow.Said)?.messages.orEmpty().take(MaxTiles)
                     val available = with(prefetchDensity) {
@@ -727,28 +732,24 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                         if (link != null) {
                             val picture = link.picture ?: continue
                             val wide = minOf(available, with(prefetchDensity) { Grid.linkCard.roundToPx() })
-                            val space = androidx.compose.ui.unit.IntSize(wide, (wide / linkAspect(link)).toInt().coerceAtLeast(1))
-                            if (!chat.spam && DecodedPictures.covering(picture, true, space) == null && store.canPrepareLink(message, picture)) {
-                                val bytes = store.aheadPicture(picture) ?: continue
-                                DecodedPictures.prepare(picture, inline = true, { _, _ -> bytes }, want = space)
-                            }
+                            val space = IntSize(wide, (wide / linkAspect(link)).toInt().coerceAtLeast(1))
+                            wanted += AheadTile(picture, space, message)
                             continue
                         }
                         val photo = message.body as? Body.Photo ?: continue
                         val picture = photo.picture ?: continue
-                        val space = tiles?.get(index)?.let { androidx.compose.ui.unit.IntSize(it.width, it.height) }
+                        val space = tiles?.get(index)?.let { IntSize(it.width, it.height) }
                             ?: com.natvlabs.messagelink.ui.common.photoSpace(width, photo.aspect)
-                        if (picture.isVideo) {
-                            // Read apart from the tile's own read, which may download the video for its still where this never does.
-                            if (DecodedPictures.covering(picture, true, space) == null) {
-                                val still = store.aheadStill(picture) ?: continue
-                                DecodedPictures.prepare(picture, inline = true, { _, _ -> still }, want = space)
-                            }
-                            continue
-                        }
-                        DecodedPictures.prepare(picture, inline = true, load, want = space)
+                        wanted += AheadTile(picture, space, allowRead = AheadPictures.allowed(message.chatId ?: continue, picture.attachment))
                     }
                 }
+                wanted
+            }
+            .prepareAhead { (picture, space, link, allowRead) ->
+                if (DecodedPictures.covering(picture, true, space) != null) return@prepareAhead
+                if (link != null && !store.canPrepareLink(link, picture)) return@prepareAhead
+                val bytes = store.aheadPicture(picture, allowRead) ?: return@prepareAhead
+                DecodedPictures.prepare(picture, inline = true, { _, _ -> bytes }, want = space)
             }
     }
     OpenAtSaved(store, chat, listState, indexOf = { id -> rows.indexOfFirst { it.key == id || (it is ThreadRow.Said && it.messages.any { m -> m.id == id || m.sourceId == id }) || (it is ThreadRow.Photos && it.messages.any { m -> m.id == id || m.sourceId == id }) } },

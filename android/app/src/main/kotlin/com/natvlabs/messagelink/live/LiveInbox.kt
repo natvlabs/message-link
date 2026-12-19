@@ -165,7 +165,7 @@ class LiveInbox(
     private val opened: suspend (Throwable?) -> Unit = {},
     // Android's on the phone; a check's own, as the PC's JVM answers 0 for Android's and so never spaces anything.
     private val typingClock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
-    private val prepareLink: (suspend (LiveInbox, Picture) -> Boolean)? = null,
+    private val preparePicture: (suspend (LiveInbox, Picture) -> Boolean)? = null,
     /** Whether the server sends this phone its hourly heartbeat (protocol 36), as each connection's registration finds: the phone keeps a deadline on it (ServerWatch). */
     private val heartbeats: (Boolean) -> Unit = {},
 ) : PictureSource {
@@ -508,7 +508,10 @@ class LiveInbox(
         scope.launch {
             session.status.collect { link ->
                 // However the connection went (lost, or stopped with the app away): what is on screen draws so until its page comes.
-                if (link !is Link.Connected) visible?.let { threadCopy.shownAway(membersOf(it)) }
+                if (link !is Link.Connected) {
+                    stopPreparing()
+                    visible?.let { threadCopy.shownAway(membersOf(it)) }
+                }
                 val now = when (link) { is Link.Connected -> true; is Link.Waiting, is Link.Refused -> false; Link.Connecting -> reachable }
                 if (now == reachable) return@collect
                 reachable = now
@@ -941,13 +944,55 @@ class LiveInbox(
         KeepAhead.run(on.version, KeepAhead.wanted(published.value, summaries), threadCopy, { request ->
             session.askOnce(on, Methods.HistorySync, paramsOf(request)) { foreground }
                 ?.let { WireJson.decodeFromJsonElement(HistorySyncResult.serializer(), it) }
-        }, ::prepareRecentLinks, log)
+        }, ::prepareRecentLinks, log, AheadPictures.recent(published.value).flatten(), ::prepareRecentPhotos)
+    }
+
+    private var preparingPhotos: Job? = null
+    private var photosChanged = false
+    // A row event precedes its publication. Wait for the list to put a newly active chat in its current position.
+    private var photosDue = false
+
+    private fun stopPreparing() {
+        preparingPhotos?.cancel()
+        preparingLinks?.cancel()
+    }
+
+    // Coalesce arrivals during a pass. No history requests or opening a conversation to prepare its pictures.
+    private fun prepareRecentPhotos() {
+        photosDue = false
+        val prepare = preparePicture ?: return
+        if (!foreground || !connected) return
+        if (preparingPhotos?.isActive == true) {
+            photosChanged = true
+            return
+        }
+        preparingPhotos = scope.launch {
+            do {
+                photosChanged = false
+                for (members in AheadPictures.recent(published.value)) {
+                    if (photosChanged) break
+                    val messages = mutableListOf<ChatMessage>()
+                    val rows = mutableListOf<ChatSummary>()
+                    for (id in members) {
+                        if (isOpen(id) || id in summaries.owed()) continue
+                        val row = summaries[id]?.takeUnless { it.isSpam } ?: continue
+                        rows += row
+                        messages += ThreadCopy.withRowLine(threadCopy.localMessages(id), row.preview).filter { it.chatId == id }
+                    }
+                    for (picture in AheadPictures.incoming(messages.asSequence().sortedWith(WholeHistory.order.reversed())).take(3)) {
+                        if (!foreground || !connected) return@launch
+                        if (photosChanged || rows.any { summaries[it.id] !== it || isOpen(it.id) }) break
+                        prepare(this@LiveInbox, picture)
+                    }
+                }
+            } while (photosChanged)
+        }
     }
 
     private var preparingLinks: Job? = null
 
     private fun prepareRecentLinks(ids: List<String>) {
-        val prepare = prepareLink ?: return
+        val prepare = preparePicture ?: return
         if (preparingLinks?.isActive == true) return
         preparingLinks = scope.launch {
             var row: ChatSummary? = null
@@ -978,6 +1023,8 @@ class LiveInbox(
     suspend fun canPrepareLink(id: String, image: MessageAttachment): Boolean = withContext(confined) {
         isOpen(id) && linksOf(id, image).isNotEmpty()
     }
+
+    internal suspend fun messagesWhileAway(id: String) = withContext(confined) { threadCopy.localMessages(id) }
 
     internal suspend fun linksWhileAway(id: String, privateReading: Boolean, version: Int = 0) =
         withContext(confined) { linksOf(id, awayReading = privateReading, version = version) }
@@ -1183,6 +1230,8 @@ class LiveInbox(
         // The visit it arrived on: a read decided now is not made on a later one.
         val wanted = if (held != null) gate.stillLooking(open!!) else null
         val behind = threadCopy.changed(change)
+        if (serviceOf(chatId) != Service.Instagram && (change.removed.isNotEmpty() ||
+                change.messages.any { it.attachments.isNotEmpty() || it.isHidden || it.isDeleted })) photosDue = true
         if (behind) syncedThisConnection -= chatId
         if (!behind && held != null) arrived(chatId, WholeHistory.arrived(held, change.messages), wanted!!)
         // A member on screen whose page never came (it failed with the server there) waits with an empty thread: read when the server says it changed,
@@ -1226,6 +1275,7 @@ class LiveInbox(
         summaries.changedHere(chatId, change.row)
         if (change.row == null) { threadCopy.forget(chatId); readOnRow.remove(chatId); return }
         val line = change.row.preview
+        if (line != before && serviceOf(chatId) != Service.Instagram && !line?.attachments.isNullOrEmpty()) photosDue = true
         if (!catchUp.replaying && line != null && (before == null || WholeHistory.order.compare(line, before) > 0)) typingNotes.landed(chatId, listOf(line))
         val wanted = readOnRow.remove(chatId) ?: return
         if (gate.onScreen(chatId)) gate.inFrontWhile(wanted)?.let { open -> markReadNow(open, explicit = false, wanted) }
@@ -1461,6 +1511,7 @@ class LiveInbox(
 
     fun setForeground(value: Boolean) = scope.launch {
         gate.setForeground(value)
+        if (value) prepareRecentPhotos() else stopPreparing()
         lookingChanged()
         // A merge's look-back cut short by going behind looks again, rather than leaving the person to choose a service after a moment away.
         if (value) visible?.takeIf(::isMerge)?.let { id ->
@@ -2638,6 +2689,7 @@ class LiveInbox(
         published.value = chats
         publishSaved(frame.view)
         noteNewest()
+        if (photosDue) prepareRecentPhotos()
         // Timed before the diary's lines, whose comparing and writing are no part of publishing.
         val took = System.nanoTime() - began
         noting.said(why, before.size, chats)
@@ -2673,6 +2725,7 @@ class LiveInbox(
         published.value = next
         publishSaved(frame.view)
         noteNewest()
+        if (photosDue) prepareRecentPhotos()
         // Timed before the diary's lines, as publish() is. No row comes or goes here.
         val took = System.nanoTime() - began
         noting.said(why, before.size, null)

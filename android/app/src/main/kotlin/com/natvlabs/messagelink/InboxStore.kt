@@ -10,7 +10,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.natvlabs.messagelink.live.InboxCache
 import com.natvlabs.messagelink.live.LiveInbox
-import com.natvlabs.messagelink.live.LinkPictures
+import com.natvlabs.messagelink.live.PictureReads
+import com.natvlabs.messagelink.live.tileName
 import com.natvlabs.messagelink.live.MessageMatch
 import com.natvlabs.messagelink.protocol.ContactOptions
 import com.natvlabs.messagelink.protocol.ContactPerson
@@ -697,12 +698,12 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         com.natvlabs.messagelink.push.ServerWatch.forget(getApplication())
         composers.values.forEach { it.dropFiles() }
         faces.forget()
-        pictureFiles.forget()
         com.natvlabs.messagelink.ui.common.DecodedPictures.clear()
         com.natvlabs.messagelink.push.PhonePushes.forget(getApplication())
         com.natvlabs.messagelink.push.Notifications.forgetAll(getApplication())
         media.forget()
         servers.forget()
+        pictureFiles.forget()
         chats = emptyList()
         startPage = StartPage.Join
         mode = Mode.NotJoined
@@ -736,7 +737,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
                 if (saved.address.tailnet) nudgeTailnet(failure)
             },
             heartbeats = { com.natvlabs.messagelink.push.ServerWatch.serverSends(getApplication(), it) },
-            prepareLink = ::prepareLink)
+            preparePicture = ::preparePicture)
         // A push while this process lives goes to this inbox, which would otherwise write its own list over what the push kept. The gate is taken off the main
         // thread: a push's catch-up holds it across its sealed reads and writes, and the splash waited behind it. Cancelled meanwhile (the open
         // started again), the inbox made here goes, and is not left as the one pushes go to.
@@ -1527,22 +1528,23 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         return live?.canPrepareLink(message.chatId ?: return false, picture.attachment) == true
     }
 
-    private suspend fun prepareLink(source: LiveInbox, picture: Picture) = withContext(Dispatchers.IO) {
-        LinkPictures.reading(picture.key) {
+    private suspend fun preparePicture(source: LiveInbox, picture: Picture) = withContext(Dispatchers.IO) {
+        PictureReads.reading(picture.tileName) {
             // A cache hit needs neither a file read nor a new last-viewed time. Leave room for visible pictures.
-            if (live === source && networkReads.availablePermits > 1 && !pictureFiles.has(picture)) {
-                LinkPictures.attempt(picture.key) { preload(source, picture) != null }
+            if (live === source && !pictureFiles.has(picture) && media.fileOf(picture, save = true).length() == 0L) {
+                PictureReads.attempt(picture.tileName) { preload(source, picture) != null }
             } else false
         }
     }
 
-    suspend fun aheadPicture(picture: Picture): ByteArray? = withContext(Dispatchers.IO) {
+    suspend fun aheadPicture(picture: Picture, allowRead: Boolean): ByteArray? = withContext(Dispatchers.IO) {
         val source = live ?: return@withContext null
-        LinkPictures.reading(picture.key) {
+        if (!allowRead) return@withContext pictures.cachedTile(picture)
+        PictureReads.reading(picture.tileName) {
             if (source !== live) return@reading null
-            pictureFiles.read(picture, inline = true)?.let { return@reading it }
+            pictures.cachedTile(picture)?.let { return@reading it }
             var bytes: ByteArray? = null
-            LinkPictures.attempt(picture.key) {
+            PictureReads.attempt(picture.tileName) {
                 bytes = preload(source, picture)
                 bytes != null
             }
@@ -1552,21 +1554,21 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
 
     private suspend fun preload(source: LiveInbox, picture: Picture): ByteArray? {
         val connection = source.session.openNow() ?: return null
+        fun current() = live === source && source.session.openNow() === connection && AppFront.inFront
         val bytes = try {
-            kotlinx.coroutines.withTimeoutOrNull(4_000) {
-                networkReads.withPermit { com.natvlabs.messagelink.push.PushPictures.read(connection, picture.attachment) }
+            PictureReads.ahead(networkReads) {
+                kotlinx.coroutines.withTimeoutOrNull(4_000) {
+                    pictures.cachedTile(picture) ?: com.natvlabs.messagelink.push.PushPictures.read(connection, picture.attachment, ::current)
+                }
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: return null
-        if (live !== source || !com.natvlabs.messagelink.live.isPicture(bytes)) return null
-        pictureFiles.write(picture, inline = true, bytes)
+        if (!current() || !com.natvlabs.messagelink.live.isPicture(bytes)) return null
+        pictureFiles.write(picture.tileName, bytes, ::current)
         return bytes
     }
 
     /** A message's picture on a screen, for a conversation ([inline]) or whole (MessagePictures); null when it cannot be read now. */
     suspend fun picture(picture: Picture, inline: Boolean): ByteArray? = pictures.picture(picture, inline)
-
-    /** A video's still for a row not on screen yet; null when only the whole video would give one. */
-    suspend fun aheadStill(video: Picture): ByteArray? = pictures.picture(video, inline = true, onScreen = false)
 
     private val networkReads = kotlinx.coroutines.sync.Semaphore(4)
 

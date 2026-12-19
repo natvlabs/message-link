@@ -12,6 +12,28 @@ import java.time.LocalDateTime
 
 /** Which photos the thread draws as one block (photos sent together), and the block's tiles. */
 class PhotoGroupsTest {
+    @Test fun scrollingKeepsOnlyReadsStillInRange() = kotlinx.coroutines.runBlocking {
+        val started = mutableListOf<String>()
+        val stopped = mutableListOf<String>()
+        val windows = kotlinx.coroutines.flow.flow {
+            emit(listOf("a", "b"))
+            kotlinx.coroutines.yield()
+            emit(listOf("c", "a"))
+            kotlinx.coroutines.yield()
+            assertEquals(listOf("a"), started)
+            assertEquals(emptyList<String>(), stopped)
+            emit(listOf("c"))
+            kotlinx.coroutines.yield()
+            emit(emptyList())
+        }
+        windows.prepareAhead { id ->
+            started += id
+            try { kotlinx.coroutines.awaitCancellation() } finally { stopped += id }
+        }
+        assertEquals(listOf("a", "c"), started)
+        assertEquals(started, stopped)
+    }
+
     private val start = LocalDateTime.of(2026, 10, 17, 12, 0)
     private val kim = Person("kim", "Kim Lee", 0)
     private val tess = Person("tess", "Tess Morgan", 1)
