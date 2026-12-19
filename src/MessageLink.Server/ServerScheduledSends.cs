@@ -564,6 +564,13 @@ internal sealed class ServerScheduledSends : IScheduledCommands, IDisposable
         }
     }
 
+    internal Task StopAsync()
+    {
+        stopping.Cancel();
+        engine.Stop();
+        return Idle;
+    }
+
     public void Dispose()
     {
         stopping.Cancel();

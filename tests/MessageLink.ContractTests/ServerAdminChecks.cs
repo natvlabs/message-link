@@ -616,9 +616,13 @@ internal static partial class ServerAdminChecks
         }
         finally
         {
-            composed?.Dispose();
+            if (composed is not null)
+            {
+                try { await Within(composed.Host.StopBackgroundReadsAsync()); }
+                finally { composed.Dispose(); }
+            }
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            foreach (var folder in new[] { root, keysRoot }) try { Directory.Delete(folder, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            foreach (var folder in new[] { root, keysRoot }) Directory.Delete(folder, true);
         }
     }
 

@@ -652,11 +652,7 @@ internal static class ChromiumGoogleBrowserChecks
         }
         finally
         {
-            if (composed is not null)
-            {
-                composed.Host.Dispose();
-                await composed.Services.DisposeAsync();
-            }
+            if (composed is not null) await HarnessServer.DisposeComposedAsync(composed);
             Directory.Delete(root, true);
             Directory.Delete(keysRoot, true);
         }

@@ -1524,14 +1524,10 @@ internal static class ProtocolSharedStateChecks
         }
         finally
         {
-            if (composed is not null)
-            {
-                composed.Host.Dispose();
-                await composed.Services.DisposeAsync();
-            }
+            if (composed is not null) await HarnessServer.DisposeComposedAsync(composed);
             SqliteConnection.ClearAllPools();
-            try { Directory.Delete(root, true); } catch (IOException) { }
-            try { Directory.Delete(keysRoot, true); } catch (IOException) { }
+            Directory.Delete(root, true);
+            Directory.Delete(keysRoot, true);
         }
         Console.WriteLine("PASS The server composes its shared state at Server\\shared.db, makes the file on first use, and with nothing signed in answers state.* unavailable while its snoozes.* still answer");
     }

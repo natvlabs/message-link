@@ -641,6 +641,7 @@ internal static class VoiceServerChecks
             // The stop closes the server's Chrome and its reload with the providers.
             // The stop refuses helper starts for the whole process, as a server's does; the harness's later suites
             // start helpers, so the refusal ends with this check.
+            await Within(host.Host.StopBackgroundReadsAsync());
             composed.Remove(host);
             var refused = HelperConnection.RefuseStarts;
             try { await host.StopAsync(ShutdownBudget.Normal, TimeSpan.Zero, TimeSpan.Zero); }
@@ -657,7 +658,7 @@ internal static class VoiceServerChecks
         }
         finally
         {
-            foreach (var one in composed) { one.Host.Dispose(); await one.Services.DisposeAsync(); }
+            foreach (var one in composed) await HarnessServer.DisposeComposedAsync(one);
             Directory.Delete(root, true);
             Directory.Delete(keysRoot, true);
         }
