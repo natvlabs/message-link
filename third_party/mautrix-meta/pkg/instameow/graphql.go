@@ -19,6 +19,7 @@ package instameow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -148,8 +149,29 @@ func (c *Client) SearchUsers(ctx context.Context, query string) (*slidetypes.Sea
 	return makeGraphQLRequest[*slidetypes.SearchResponse](ctx, c, "IGDOmniPickerSearchResultsListQuery", slidetypes.SearchRequest{SearchText: query}, true)
 }
 
+const nativeStickerTraySize = 240
+
 func (c *Client) GetStickerTray(ctx context.Context) (*slidetypes.StickerTrayResponse, error) {
+	if c.HasNativeSession() {
+		return c.getNativeStickerTray(ctx)
+	}
 	return makeGraphQLRequest[*slidetypes.StickerTrayResponse](ctx, c, "IGDComposerRichContentStickersV2Query", slidetypes.StickerTrayRequest{}, true)
+}
+
+func (c *Client) getNativeStickerTray(ctx context.Context) (*slidetypes.StickerTrayResponse, error) {
+	resp, err := makeNativeGraphQLRequest[*slidetypes.StickerTrayResponse](ctx, c, "IGStickerConsolidatedQuery", "xig_igd_stickers_query", &slidetypes.NativeStickerTrayRequest{
+		Data: slidetypes.NativeStickerTrayQuery{
+			StickerTypes:        []string{"FIRST_PARTY_STICKER"},
+			PreferredSizeConfig: slidetypes.StickerSizeConfig{Full: nativeStickerTraySize},
+			RequestSurface:      "direct_sticker",
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch sticker tray: %w", err)
+	} else if resp == nil {
+		return nil, errors.New("sticker tray missing from response")
+	}
+	return resp, nil
 }
 
 func (c *Client) CreateGroup(ctx context.Context, req *slidetypes.CreateGroupRequest) (*slidetypes.CreateGroupResponse, error) {
@@ -188,6 +210,9 @@ func (c *Client) SetUserBlocked(ctx context.Context, userID string, blocked bool
 type noResp = json.RawMessage
 
 func (c *Client) checkAccountNotice(ctx context.Context) {
+	if c.HasNativeSession() {
+		return
+	}
 	c.noticeCheckLock.Lock()
 	if time.Since(c.lastNoticeCheck) < 8*time.Hour {
 		c.noticeCheckLock.Unlock()
@@ -226,6 +251,7 @@ func makeGraphQLRequest[T any](ctx context.Context, c *Client, name string, req 
 		err = ErrClientIsNil
 		return
 	}
+	allowReload = allowReload && !c.HasNativeSession()
 	_, respData, err := c.http.MakeGraphQLRequest(ctx, name, req)
 	if err != nil {
 		c.checkResponseError(err)
