@@ -50,10 +50,14 @@ class VideoPosters internal constructor(
         picture: Picture, onScreen: Boolean, thumbnail: suspend () -> ByteArray?,
         serverStills: StateFlow<Boolean?>?, made: suspend () -> ByteArray?, original: suspend () -> File?,
     ): Found? {
-        val key = picture.key + "#video-poster"
+        val key = picture.tileName
         pictures.read(key)?.takeIf(isStill)?.let { return Found("kept", it) }
         media.fileOf(picture, save = true).takeIf { it.length() > 0 }?.let(frameOf)?.let { pictures.write(key, it); return Found("played", it) }
-        thumbnails.of(key) { thumbnail()?.takeIf(isStill)?.also { pictures.write(key, it) } }?.let { return Found("thumbnail", it) }
+        thumbnails.of(key) {
+            PictureReads.reading(key, visible = onScreen) {
+                pictures.read(key)?.takeIf(isStill) ?: thumbnail()?.takeIf(isStill)?.also { pictures.write(key, it) }
+            }
+        }?.let { return Found("thumbnail", it) }
         // No clip to make one from where the still is all there is.
         if (!onScreen || picture.attachment.stillOnly) return null
         return frames.of(key) {

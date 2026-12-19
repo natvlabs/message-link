@@ -10,7 +10,8 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.natvlabs.messagelink.live.InboxCache
 import com.natvlabs.messagelink.live.Pushed
-import com.natvlabs.messagelink.live.LinkPictures
+import com.natvlabs.messagelink.live.PictureReads
+import com.natvlabs.messagelink.live.tileName
 import com.natvlabs.messagelink.live.PushTarget
 import com.natvlabs.messagelink.live.Remembered
 import com.natvlabs.messagelink.live.ServerStore
@@ -109,6 +110,7 @@ object PushCatchUp {
         // The head, not the whole copy (InboxCache.readForCatchUp).
         val kept = cache.readForCatchUp()
         val pictures = com.natvlabs.messagelink.live.PictureFiles(context)
+        val media = com.natvlabs.messagelink.live.MediaFiles(context)
         // One copy for the whole read, the screens' or the kept one; a queued job of a forgotten server never writes into the next server's.
         fun sameServer() = ServerStore(context).read()?.deviceId == saved.deviceId
         val target = PushTarget.choose(cache, ::sameServer)
@@ -117,8 +119,8 @@ object PushCatchUp {
         // the screens or another action still need it.
         run {
             var count = 0
-            // The messages' conversations are read once, after the feed's first answer, while this connection is open.
-            var aheadDone = ahead.isEmpty()
+            val batch = PushPictures.Batch(ahead.filter(::readsAhead), kept?.chats.orEmpty())
+            fun away() = !com.natvlabs.messagelink.AppFront.inFront && target.stillCurrent()
             withServer(context, saved, kept = { kept }) { connection ->
                 // Each step in the diary, so a job that stalls says where.
                 PhoneDiary.write("catch-up connected live=${target.toLive}")
@@ -141,16 +143,15 @@ object PushCatchUp {
                         runCatching { Notifications.rowsSeen(context, result.rows) }
                             .onSuccess { if (it > 0) PhoneDiary.write("catch-up cleared read=$it") }
                             .onFailure { PhoneDiary.write("catch-up clear failed type=${it.javaClass.simpleName}") }
-                        // The photos it brought, while this connection is open: opened later, the conversation draws them at once (PushPictures).
-                        val photos = PushPictures.wanted(result)
-                        if (photos.isNotEmpty()) {
-                            val began = System.nanoTime()
-                            val kept = PushPictures.keep(connection, pictures, photos)
-                            PhoneDiary.write("catch-up pictures wanted=${photos.size} kept=$kept ms=${(System.nanoTime() - began) / 1_000_000}")
-                        }
-                        if (!aheadDone) {
-                            aheadDone = true
-                            ahead.forEach { readAhead(target, connection, it) }
+                        if (target.stillCurrent()) batch.take(result, done != null, sync = { id ->
+                            if (target.stillCurrent() && readAhead(target, connection, id)) {
+                                target.messagesWhileAway(id) ?: cache.readConversation(id)?.messages
+                            } else null
+                        }, has = { pictures.has(it) || media.fileOf(it, save = true).length() > 0 }) { picture ->
+                            PictureReads.reading(picture.tileName) {
+                                // The same phone can use the finished picture after opening. Start no more reads then.
+                                if (away()) PushPictures.keep(connection, pictures, picture, ::sameServer)
+                            }
                         }
                     },
                     advance = { feed, replica ->
@@ -159,14 +160,13 @@ object PushCatchUp {
                         if (outcome == "advanced") PhoneDiary.write("catch-up advanced from=${kept?.feed?.seq} to=${feed.seq}")
                         else PhoneDiary.write("catch-up advanced=no reason=$outcome")
                         // Only after a complete replay: the device's private-reading choices may have changed meanwhile.
-                        fun away() = !com.natvlabs.messagelink.AppFront.inFront && target.stillCurrent()
                         if ((outcome == "advanced" || target.toLive) && away()) {
                             val head = cache.readHead() ?: return@read
                             if (head.profile != kept?.profile) return@read
-                            PushPictures.recentLinks(head.copy(shared = replica.serverSnapshot()), ahead, cache::readConversation, target, connection.version) { image ->
-                                if (!away() || pictures.has(com.natvlabs.messagelink.model.Picture(image.id!!, image))) false else LinkPictures.attempt(image.id) {
+                            PushPictures.recentLinks(head.copy(shared = replica.serverSnapshot()), ahead, cache::readConversation, target, connection.version) { picture ->
+                                if (!away() || pictures.has(picture)) false else PictureReads.attempt(picture.tileName) {
                                     // Opening the app hands the inbox to the screens, but the same phone can still use the finished picture.
-                                    PushPictures.keep(connection, pictures, listOf(image), ::sameServer) > 0
+                                    PushPictures.keep(connection, pictures, picture, ::sameServer)
                                 }
                             }
                         }
@@ -190,8 +190,7 @@ object PushCatchUp {
     // Not Instagram's: its reads are budgeted (InstagramReadBudget). Kept out of what a job owes, so it takes none of its slots.
     private fun readsAhead(chatId: String) = serviceOf(chatId).let { it != null && it != Service.Instagram }
 
-    private suspend fun readAhead(target: PushTarget, connection: Connection, chatId: String) {
-        if (!readsAhead(chatId)) return
+    private suspend fun readAhead(target: PushTarget, connection: Connection, chatId: String): Boolean {
         val began = System.nanoTime()
         val since = target.aheadSince(chatId)
         val result = try {
@@ -199,12 +198,14 @@ object PushCatchUp {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return PhoneDiary.write("catch-up ahead failed type=${e.javaClass.simpleName}")
+            PhoneDiary.write("catch-up ahead failed type=${e.javaClass.simpleName}")
+            return false
         }
         // Into the copy it was read from, or nowhere (a forgotten server, or the screens opened or closed meanwhile: taken=owner).
-        val taken = target.readAhead(chatId, since, result) ?: "owner"
-        PhoneDiary.write("catch-up ahead taken=$taken into=${target.into} from=${if (since == null) "newest" else "kept"} " +
+        val taken = target.readAhead(chatId, since, result)
+        PhoneDiary.write("catch-up ahead taken=${taken ?: "owner"} into=${target.into} from=${if (since == null) "newest" else "kept"} " +
             "changed=${result.messages.size} reset=${result.reset} ms=${(System.nanoTime() - began) / 1_000_000}")
+        return taken == true
     }
 }
 

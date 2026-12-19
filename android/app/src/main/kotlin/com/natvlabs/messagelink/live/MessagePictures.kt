@@ -79,21 +79,30 @@ class MessagePictures internal constructor(
             serverStills = from.makesVideoStills,
             made = { reads.withPermit { from.picture(picture, inline = true) } },
             original = { file(picture) })
-        if (inline && picture.attachment.link != null)
-            LinkPictures.reading(picture.key, visible = true) { copy(from, picture, inline) }
-        else copy(from, picture, inline)
+        copy(from, picture, inline)
+    }
+
+    /** Decoding a row ahead can use local copies even when a network request is off limits. */
+    internal fun cachedTile(picture: Picture): ByteArray? {
+        source()?.ownPicture(picture)?.let { return it }
+        if (picture.isVideo) return files.read(picture.tileName)
+        return files.read(picture, inline = true) ?: if (picture.attachment.availability == null &&
+            picture.tileName == picture.copyName(inline = false)) saved(picture) else null
     }
 
     private suspend fun copy(from: PictureSource, picture: Picture, inline: Boolean): ByteArray? {
         // Drawn from any copy kept, which is not always the one a read of the whole photo may be given.
         if (inline) files.read(picture, inline = true)?.let { return it }
         val whole = picture.copyName(inline) == picture.copyName(inline = false)
-        return copies.of(picture.copyName(inline)) {
-            (if (whole) files.read(picture, inline = false) ?: saved(picture) else null)
-                ?: reads.withPermit { from.picture(picture, inline) }?.also { bytes ->
-                    if (source() !== from || !drawable(bytes)) return@also
-                    if (whole && bytes.size > PictureFiles.MAX_PICTURE) media.write(picture, bytes) else files.write(picture, inline, bytes)
-                }
+        val key = picture.copyName(inline)
+        return copies.of(key) {
+            PictureReads.reading(key, visible = true) {
+                files.read(picture, inline) ?: (if (whole) saved(picture) else null)
+                    ?: reads.withPermit { from.picture(picture, inline) }?.also { bytes ->
+                        if (source() !== from || !drawable(bytes)) return@also
+                        if (whole && bytes.size > PictureFiles.MAX_PICTURE) media.write(picture, bytes) else files.write(picture, inline, bytes)
+                    }
+            }
         }
     }
 
