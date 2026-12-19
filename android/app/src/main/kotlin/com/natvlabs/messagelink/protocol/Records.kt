@@ -324,7 +324,7 @@ data class StatePutResult(val rev: Long = 0, val results: List<SharedWriteResult
 data class SendReceipt(val chatId: String = "", val pendingMessageId: String = "", val pendingMessageIds: List<String>? = null)
 
 @Serializable
-data class MediaChunk(val data: String = "", val total: Long = 0)
+data class MediaChunk(val data: String = "", val total: Long = 0, val receipt: String? = null)
 
 @Serializable
 enum class OpState {
@@ -414,7 +414,7 @@ fun isReactionEmoji(key: String): Boolean {
 @Serializable data class ChatMutationParams(val clientOpId: String, val chatId: String)
 
 /** [inline]: the smaller copy a conversation draws; without it, the picture itself. [save]: the file as saved. */
-@Serializable data class MediaReadParams(val attachment: MessageAttachment, val offset: Long, val count: Int, val inline: Boolean = false, val save: Boolean = false, val prefetch: Boolean = false)
+@Serializable data class MediaReadParams(val attachment: MessageAttachment, val offset: Long, val count: Int, val inline: Boolean = false, val save: Boolean = false, val prefetch: Boolean = false, val receipt: String? = null)
 
 /** What this device says of itself (client.state): all four are required. */
 @Serializable data class ClientStateParams(val presence: Boolean, val busy: Boolean, val privateReading: List<String>, val linkPreviews: Boolean)

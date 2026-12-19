@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using MessageLink.Core.Messaging;
 using MessageLink.Storage;
+using MessageLink.Protocol;
 
 // One download for everyone who wants a photo, video or recording at once (MediaDownloads), asked as the server asks:
 // through the media router, over the real backends of Google Messages, Messenger and Google Voice. Their helpers are
@@ -26,7 +27,10 @@ internal static class MediaDownloadChecks
         await LeftBeforeItBeganAsync();
         await LeftBeforeItIsRenewedAsync();
         await PreparedAheadAsync();
-        await MessengerVideoKeptOnceLeftAsync();
+        await CompletedOriginalsAsync();
+        await ClientCompletionAsync();
+        await EndDuringWriteAsync();
+        await OriginalRefusalsAsync();
         await InstagramUnchangedAsync();
         await GooglePreviewNeverKeptAsync();
         await GoogleMemoryKeepsTheRecentAsync();
@@ -322,24 +326,126 @@ internal static class MediaDownloadChecks
         Console.WriteLine("PASS What is prepared ahead stops with its preparing and at its limit, unless a person joined it");
     }
 
-    // A Messenger video watched to the end is not kept, as before; one left half way is, so coming back plays it.
-    private static async Task MessengerVideoKeptOnceLeftAsync()
+    // A separate connection for each play, including the acknowledgement after the destination write.
+    private static async Task<byte[]> OpenAsync(MediaDownloadRig rig, MessageAttachment item, Stream? destination = null, CancellationToken token = default)
     {
-        await using var rig = await MediaDownloadRig.StartAsync("messenger");
-        await rig.CopyAsync(rig.Video("watched"));
-        await rig.IdleAsync();
-        await rig.CopyAsync(rig.Video("watched"));
-        Check(rig.Helper.Downloads("watched") == 2, "messenger", "a watched video was kept");
-        var held = rig.Helper.HoldAt("left", 4);
-        using var leaving = new CancellationTokenSource();
-        var watching = rig.Media.CopyToAsync(rig.Video("left"), new MemoryStream(), leaving.Token);
-        await Within(held.Reached);
-        leaving.Cancel();
-        await Cancelled(watching);
-        held.Release();
-        await rig.IdleAsync();
-        Check((await rig.CopyAsync(rig.Video("left"))).SequenceEqual(File) && rig.Helper.Downloads("left") == 1, "messenger", "a video left half way started again");
-        Console.WriteLine("PASS A Messenger video left half way finishes and is there on coming back; one watched to the end is not kept");
+        using var connection = ProtocolRig.Start(new ProtocolServices(Media: rig.Media, Attachments: rig.Media), "0.0.0-test");
+        using var bytes = new MemoryStream();
+        await Within(MediaTransfer.CopyAsync(connection.Client, item, destination ?? bytes, token));
+        return bytes.ToArray();
+    }
+
+    private static async Task EndDuringWriteAsync()
+    {
+        foreach (var service in new[] { "messenger", "instagram", "voice" })
+        {
+            var protector = new SavingProtector();
+            await using var rig = await MediaDownloadRig.StartAsync(service, protector);
+            await OpenAsync(rig, rig.Video("movie"));
+            protector.Hold();
+            var saving = OpenAsync(rig, rig.Video("movie-next"));
+            await Within(protector.Reached);
+            try { await Within(rig.SignOutAsync()); }
+            finally { protector.Release(); }
+            Check((await saving).SequenceEqual(File), service, "a sign-out during caching broke a finished copy");
+            Check((await rig.Disk.Videos.ClearAsync()).Entries == 0, service, "sign-out left a completed or pending video");
+        }
+        Console.WriteLine("PASS Sign-out removes completed videos and stops a protected write on Messenger, Instagram and Voice");
+    }
+
+    private static async Task OriginalRefusalsAsync()
+    {
+        foreach (var service in new[] { "messenger", "instagram", "voice" })
+        {
+            await using var rig = await MediaDownloadRig.StartAsync(service);
+            await rig.Media.ReadImageAsync(rig.Photo("movie"), inline: true);
+            await rig.CopyAsync(rig.Clip("movie"));
+            await rig.IdleAsync();
+            Check(!await rig.HeldAsync(rig.Photo("movie")) && !await rig.HeldAsync(rig.Clip("movie")), service, "a disguised original reached the picture cache");
+            await rig.CopyAsync(rig.Video("movie-server"));
+            Check((await rig.Disk.Videos.ClearAsync()).Entries == 0, service, "a server-only copy was retained");
+            await FailureOf(OpenAsync(rig, rig.Video("movie"), new MemoryStream([], writable: false)));
+            Check((await rig.Disk.Videos.ClearAsync()).Entries == 0, service, "a failed copy, clip or picture published an original");
+
+            var held = rig.Helper.HoldAt("movie-left", 4);
+            using var leaving = new CancellationTokenSource();
+            var playing = OpenAsync(rig, rig.Video("movie-left"), token: leaving.Token);
+            await Within(held.Reached);
+            leaving.Cancel();
+            held.Release();
+            await Cancelled(playing);
+            await rig.IdleAsync();
+            Check((await rig.Disk.Videos.ClearAsync()).Entries == 0, service, "cancelled playback was retained");
+        }
+        Console.WriteLine("PASS A failed, cancelled or disguised download cannot retain a video");
+    }
+
+    private static async Task ClientCompletionAsync()
+    {
+        foreach (var service in new[] { "messenger", "instagram", "voice" })
+        {
+            await using var rig = await MediaDownloadRig.StartAsync(service);
+            var services = new ProtocolServices(Media: rig.Media, Attachments: rig.Media);
+            var clock = new ManualClock(DateTimeOffset.UnixEpoch);
+            using var cache = new MediaReadCache(clock);
+            using var first = new ProtocolMediaChecks.RawHost(services, cache: cache);
+            using var second = new ProtocolMediaChecks.RawHost(services);
+            await first.HelloAsync();
+            await second.HelloAsync();
+            var item = rig.Video("movie");
+            if (service == "messenger") item = item with { Type = "file", Name = "notes.pdf", MimeType = "application/pdf" };
+            async Task<MediaChunk> Read(ProtocolMediaChecks.RawHost host, int offset)
+            {
+                var request = new MediaReadParams(item, offset, 4, Save: true);
+                var response = await host.AskAsync(ProtocolMethods.MediaRead, request);
+                Check(response.Error is null, service, "chunk failed");
+                return response.ResultAs<MediaChunk>()!;
+            }
+            var expired = item with { Id = rig.Video("movie-expired-receipt").Id };
+            var offered = (await first.AskAsync(ProtocolMethods.MediaRead, new MediaReadParams(expired, 0, 64, Save: true))).ResultAs<MediaChunk>()!;
+            Check(offered.Receipt is not null, service, "missing receipt for a whole file");
+            clock.Advance(cache.Lifetime + TimeSpan.FromSeconds(1));
+            await first.AskAsync(ProtocolMethods.MediaRead, new MediaReadParams(expired, offered.Total, 0, Save: true, Receipt: offered.Receipt));
+            Check((await rig.Media.ReadCachedVideoAsync(expired, 0, 4, default))?.Range is null && rig.Helper.Downloads("movie-expired-receipt") == 1,
+                service, "an expired receipt published a file or downloaded it again");
+            await Read(first, 0);
+            Check((await Read(first, 8)).Receipt is null, service, "receipt with missing middle");
+            await rig.IdleAsync();
+            Check((await rig.Media.ReadCachedVideoAsync(item, 0, 4, default))?.Range is null, service, "gap counted as complete");
+            await Read(first, 4);
+            var end = await Read(first, 8);
+            Check(end.Receipt is not null, service, "missing completion receipt");
+            var confirm = new MediaReadParams(item, end.Total, 0, Save: true, Receipt: end.Receipt);
+            await second.AskAsync(ProtocolMethods.MediaRead, confirm);
+            Check((await rig.Media.ReadCachedVideoAsync(item, 0, 4, default))?.Range is null, service, "unacknowledged or mismatched completion");
+            clock.Advance(cache.FinishedLifetime + TimeSpan.FromSeconds(1)); // The client was still writing.
+            Check((await first.AskAsync(ProtocolMethods.MediaRead, confirm)).Error is null, service, "receipt failed");
+            await Read(second, 4);
+            var hit = await rig.Media.ReadCachedVideoAsync(item, 4, 4, default);
+            Check(hit?.Range?.Bytes.SequenceEqual(File[4..8]) == true && rig.Helper.Downloads("movie") == 1, service, "second device fetched again");
+        }
+        Console.WriteLine("PASS A final chunk alone cannot publish an original. Another device reads a completed download without the provider");
+    }
+
+    private static async Task CompletedOriginalsAsync()
+    {
+        foreach (var service in new[] { "messenger", "instagram", "voice" })
+        {
+            await using var rig = await MediaDownloadRig.StartAsync(service);
+            var movie = rig.Video("movie");
+            await OpenAsync(rig, movie);
+            await rig.IdleAsync();
+            Check((await OpenAsync(rig, movie)).SequenceEqual(File) && rig.Helper.Downloads("movie") == 1 && !await rig.HeldAsync(movie),
+                service, "a completed video did not replay from video storage");
+            foreach (var id in new[] { "unknown", "restricted", "movie-changing", "movie-missing" })
+            {
+                await OpenAsync(rig, rig.Video(id));
+                await rig.IdleAsync();
+                await OpenAsync(rig, rig.Video(id));
+                Check(rig.Helper.Downloads(id) == 2 && !await rig.HeldAsync(rig.Video(id)), service, "unconfirmed download kept");
+            }
+        }
+        Console.WriteLine("PASS Messenger, Instagram and Voice keep completed videos only with consistent helper evidence");
     }
 
     // Each Instagram read stays its reader's own: two make two requests, leaving stops one, and it is saved before it is

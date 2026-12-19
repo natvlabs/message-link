@@ -70,6 +70,7 @@ class MessagePicturesTest {
             override fun ownPicture(picture: Picture) = pixels.own(picture)
             override suspend fun picture(picture: Picture, inline: Boolean) = pixels.picture(picture, inline)
             override suspend fun download(media: Picture, into: File, save: Boolean) = pixels.download(media, into, save)
+            override suspend fun opened(media: Picture, file: File) = pixels.opened(media, file)
         }
         val files = PictureFiles(context)
         val media = MediaFiles(context)
@@ -291,6 +292,24 @@ class MessagePicturesTest {
         assertArrayEquals(whole, pictures.picture(arrived, inline = false))
         assertArrayEquals(whole, pictures.file(arrived)!!.readBytes())
         assertEquals(4, server.reads.size)
+    }
+
+    @Test fun onlyAnOpenedDownloadReturnsTheReceipt() = runBlocking {
+        val receipt = "a".repeat(32)
+        val server = Server()
+        val pictures = started(MediaRead { params -> server.read(params).copy(receipt = receipt) })
+        assertArrayEquals(FRAME, pictures.picture(video("messenger-media:poster", size = 3000), inline = true))
+        assertTrue(server.asked.none { it.receipt != null })
+        assertArrayEquals(whole, pictures.file(video("messenger-media:play", size = 3000))!!.readBytes())
+        val confirm = server.asked.single { it.receipt != null }
+        assertEquals(receipt, confirm.receipt)
+        assertEquals(3000L, confirm.offset)
+        assertEquals(0, confirm.count)
+        val poster = video("messenger-media:poster")
+        assertArrayEquals(whole, pictures.file(poster)!!.readBytes())
+        pictures.file(poster)
+        assertEquals(1, server.asked.count { it.receipt != null && it.attachment == poster.attachment })
+        assertEquals(1, server.reads.count { it.attachment == poster.attachment && it.save })
     }
 
     @Test fun aSmallVideoOnScreenIsDownloadedForItsStillAndNeverAskedForOne() = runBlocking {

@@ -5,6 +5,15 @@ using MessageLink.Core.Services;
 
 namespace MessageLink.Storage;
 
+public sealed class VideoSession
+{
+    internal VideoSession(string account) => Account = account;
+    public string Account { get; }
+    public Guid Id { get; } = Guid.NewGuid();
+    internal CancellationTokenSource Lifetime { get; } = new();
+    public CancellationToken Ended => Lifetime.Token;
+}
+
 // A video is published and evicted as a unit. The server's protector authenticates each part independently,
 // including its owner, position, total length and the write it belongs to. SQLite holds no clear media or names.
 public sealed class VideoDiskCache(string path, IStateProtector protector, long capacity = 2L * 1024 * 1024 * 1024, TimeProvider? time = null)
@@ -12,6 +21,21 @@ public sealed class VideoDiskCache(string path, IStateProtector protector, long 
     private readonly TimeProvider clock = time ?? TimeProvider.System;
     private const int Chunk = 1024 * 1024, Limit = 100 * Chunk;
     private readonly SemaphoreSlim writes = new(1);
+    private readonly SemaphoreSlim clears = new(1);
+    private readonly Dictionary<string, VideoSession> sessions = [];
+    private string? clearing;
+
+    public VideoSession Session(string account)
+    {
+        lock (sessions)
+        {
+            if (clearing == "" || clearing == account) throw new OperationCanceledException();
+            if (!sessions.TryGetValue(account, out var session)) sessions[account] = session = new(account);
+            session.Ended.ThrowIfCancellationRequested();
+            return session;
+        }
+    }
+
     private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     private SqliteConnection Open(bool create = false)
@@ -202,6 +226,31 @@ public sealed class VideoDiskCache(string path, IStateProtector protector, long 
     }
 
     public async Task<(int Entries, long Bytes)> ClearAsync(string? account = null)
+    {
+        // Stop downloads and connection-local copies before waiting for a writer.
+        await clears.WaitAsync();
+        try
+        {
+            VideoSession[] retiring;
+            lock (sessions)
+            {
+                clearing = account ?? "";
+                if (account is not null && !sessions.ContainsKey(account)) sessions[account] = new(account);
+                retiring = [.. sessions.Values.Where(s => account is null || s.Account == account)];
+            }
+            foreach (var session in retiring) await session.Lifetime.CancelAsync();
+            var result = await DeleteAsync(account);
+            lock (sessions) foreach (var session in retiring) sessions.Remove(session.Account);
+            return result;
+        }
+        finally
+        {
+            lock (sessions) clearing = null;
+            clears.Release();
+        }
+    }
+
+    private async Task<(int Entries, long Bytes)> DeleteAsync(string? account)
     {
         await writes.WaitAsync();
         try

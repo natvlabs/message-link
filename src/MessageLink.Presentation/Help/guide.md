@@ -386,7 +386,8 @@ On Android, Message Link can download recent photos and small video thumbnails o
 - <kbd>Left</kbd>/<kbd>Right</kbd> move through the conversation's photos, loading earlier ones at the start. <kbd>F11</kbd> or a double-click goes full screen; <kbd>Esc</kbd> closes.
 - **Download** saves the original. The controls fade after three seconds without moving the mouse.
 - A video shows its thumbnail and how much of it has downloaded, then starts playing with normal controls.
-- Your server can keep a Google Messages video after downloading it for playback, saving or making a thumbnail. You can play it again on another device without another download from Google. These copies have 2 GB of their own. The least recently used go first, and copies expire after 30 days without use. Backups leave them out.
+- Your server can keep a video after you download it to play or save it. You can play it again on another device without downloading it from the service again. The server skips disappearing and view-once videos and any it can't verify. It can also keep Google Messages videos when making thumbnails and Messenger files you finish downloading.
+- Update your server and the device you use to open a Messenger, Google Voice or Instagram video to keep a copy on the server. These copies share 2 GB on the server. The least recently used go first, and copies expire after 30 days without use. Backups leave them out.
 - If Google Messages or Google Voice sends a video without a thumbnail, a server that can make one sends just the thumbnail, even on mobile data. If it can't make one, you may see only the play button.
 - Older Messenger attachments may take a moment to reopen.
 - Looking at a photo never marks a conversation read.

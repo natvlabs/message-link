@@ -121,6 +121,9 @@ internal interface IMediaService
     /// receipts).</summary>
     bool DrawsPhotosAtOnce(string chatId, IReadOnlyList<AttachmentFile> files) => false;
 
+    // An on-demand original whose download can be acknowledged by a client.
+    MediaOriginal? Original(MessageAttachment attachment) => null;
+
     // ---- attachments in: the shelf is the router's disk cache and video-still notes ----
     Task<byte[]> ReadImageAsync(MessageAttachment attachment, CancellationToken cancellationToken = default, bool inline = false);
     /// <summary>A picture read from the service when the disk cache does not hold it

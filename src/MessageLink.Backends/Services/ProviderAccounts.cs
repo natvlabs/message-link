@@ -50,8 +50,8 @@ internal sealed partial class ProviderAccounts(IStateProtector protector, IAppPr
     private readonly SlotAccountKind[] slotKinds =
     [
         new GoogleMessagesKind(protector, browser, privateStore, mediaCache, google, googleMedia, keeper),
-        new MessengerKind(protector, messenger),
-        new InstagramKind(protector, presence, instagram),
+        new MessengerKind(protector, messenger, mediaCache),
+        new InstagramKind(protector, presence, instagram, mediaCache),
     ];
     private readonly GoogleVoiceKind voiceKind = new(voice);
     private readonly SemaphoreSlim gate = new(1);

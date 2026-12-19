@@ -19,21 +19,24 @@ internal static class MultipleAccountChecks
     private static async Task CancelledRemovalAsync()
     {
         await using var set = await AccountSet.OpenAsync();
-        var added = await set.Pool.AddAsync("google");
-        var key = added.Registration.Key;
-        Check(await set.Disk.Videos.WriteAsync("google:" + key, "profile", "clip", [1], default));
-        using var cancel = new CancellationTokenSource();
-        await added.Lifecycle.WaitAsync();
-        var removal = set.Pool.RemoveAsync(key, cancel.Token);
-        try
+        foreach (var service in new[] { "google", "messenger", "instagram" })
         {
-            await Until(() => !set.Pool.Available.Contains(added), "account was not fenced");
-            cancel.Cancel();
+            var added = await set.Pool.AddAsync(service);
+            var key = added.Registration.Key;
+            Check(await set.Disk.Videos.WriteAsync(MediaDownloads.VideoAccount(service, key), "profile", "clip", [1], default));
+            using var cancel = new CancellationTokenSource();
+            await added.Lifecycle.WaitAsync();
+            var removal = set.Pool.RemoveAsync(key, cancel.Token);
+            try
+            {
+                await Until(() => !set.Pool.Available.Contains(added), "account was not fenced");
+                cancel.Cancel();
+            }
+            finally { added.Lifecycle.Release(); }
+            try { await removal; } catch (OperationCanceledException) { }
+            Check((await set.Disk.Videos.ClearAsync()).Entries == 0, "cancelled removal left videos for a fenced account");
         }
-        finally { added.Lifecycle.Release(); }
-        try { await removal; } catch (OperationCanceledException) { }
-        Check((await set.Disk.Videos.ClearAsync()).Entries == 0, "cancelled removal left videos for a fenced account");
-        Console.WriteLine("PASS A fenced Google account loses its videos even when the reset caller disconnects");
+        Console.WriteLine("PASS A fenced account loses its videos even when the reset caller disconnects");
     }
 
     public static async Task RunAsync()

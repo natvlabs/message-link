@@ -1,4 +1,5 @@
-﻿using MessageLink.Core.Backend;
+﻿using MessageLink.Storage;
+using MessageLink.Core.Backend;
 using System.Text.Json;
 using MessageLink.Presentation.Services;
 using MessageLink.Core.Messaging;
@@ -20,28 +21,11 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
         this.tokens = tokens;
         this.disk = disk;
         shared = MediaDownloads.Of(disk);
-        videos = new("google:" + backend.Slot.Key);
-        backend.AttachMedia(EnqueueWarm, ForgetVideosAsync);
-    }
-    private VideoSession videos;
-    private VideoSession Videos
-    {
-        get
-        {
-            var current = Volatile.Read(ref videos);
-            current.Ended.Token.ThrowIfCancellationRequested();
-            return current;
-        }
+        backend.AttachMedia(EnqueueWarm, () => disk.Videos.ClearAsync(VideoAccount));
     }
 
-    private async Task ForgetVideosAsync()
-    {
-        // Fence reads, downloads and open connections before waiting for an ongoing write.
-        var old = Volatile.Read(ref videos);
-        await old.Ended.CancelAsync();
-        await disk.Videos.ClearAsync(old.Account);
-        Interlocked.CompareExchange(ref videos, new VideoSession(old.Account), old);
-    }
+    private string VideoAccount => MediaDownloads.VideoAccount("google", backend.Slot.Key);
+    private VideoSession Videos => disk.Videos.Session(VideoAccount);
 
     private const int Limit = 50 * 1024 * 1024;
     // What may be received and opened: the largest Google Messages sends, and the helper's own downloadLimit, so a
@@ -144,8 +128,8 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
         var part = attachment.Availability is null && at.Profile is { } profile
             ? await disk.Videos.ReadAsync(session.Account, profile, attachment.Id!, offset, count, cancellationToken) : null;
         await VerifyAsync(at, cancellationToken);
-        session.Ended.Token.ThrowIfCancellationRequested();
-        return new($"{session.Id:N}/{at.Profile}", session.Ended.Token, part);
+        session.Ended.ThrowIfCancellationRequested();
+        return new($"{session.Id:N}/{at.Profile}", session.Ended, part);
     }
 
     public async Task CopyToAsync(MessageAttachment attachment,Stream destination,CancellationToken cancellationToken=default)
@@ -168,13 +152,7 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
         // restart or its map's clear-out an old photo or video answers media_unavailable (a video sent before the
         // server existed). It is re-learned once from the saved message it came from, then read once more; a second
         // miss, or one with nothing saved, is the answer. The phone is not asked for one nobody waits for any more.
-        return await HelperMediaTransfer.ReadAsync(Rules,async (method,parameters,t)=>
-        {
-            var chunk = await read(parameters,t);
-            if (destination is MediaSink sink && chunk.TryGetProperty("data", out _))
-                sink.NoteVideoProof(chunk.TryGetProperty("videoProof", out var proof) && proof.ValueKind == JsonValueKind.String ? proof.GetString() : null);
-            return chunk;
-        },offset=>new {id,offset,thumbnail},destination,token,
+        return await HelperMediaTransfer.ReadAsync(Rules, (method, parameters, t) => read(parameters, t), offset=>new {id,offset,thumbnail},destination,token,
             (failure,t)=>
             {
                 if (failure is not InvalidOperationException { Message: "media_unavailable" }) return Task.FromResult(false);

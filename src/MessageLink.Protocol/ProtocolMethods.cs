@@ -284,9 +284,9 @@ public sealed record AttachmentBatchParams(string ClientOpId, string ChatId, IRe
 /// clip, so the two are not interchangeable. <paramref name="Prefetch"/> reads an attached Messenger link
 /// picture ahead of display without refreshing its page on failure (protocol 40).
 /// </summary>
-public sealed record MediaReadParams(MessageAttachment Attachment, long Offset, int Count, bool Inline = false, bool Save = false, bool Prefetch = false);
+public sealed record MediaReadParams(MessageAttachment Attachment, long Offset, int Count, bool Inline = false, bool Save = false, bool Prefetch = false, string? Receipt = null);
 /// <summary>Up to the requested count of bytes (base64), and the size of the whole item in bytes.</summary>
-public sealed record MediaChunk(string Data, long Total);
+public sealed record MediaChunk(string Data, long Total, string? Receipt = null);
 
 /// <summary>The result of a mutation whose port returns nothing: an empty object, so an answer always has a body to
 /// read.</summary>

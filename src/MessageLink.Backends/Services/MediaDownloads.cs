@@ -11,26 +11,21 @@ namespace MessageLink.App.Services;
 /// theirs, so a page of cards never holds up a photo.</summary>
 internal sealed record MediaLane(ServiceTag Service, string? Account, int Places, bool Cards = false);
 
+// A location for a completed original. Only the helper can authorize writing it.
+internal sealed record MediaOriginal(string Account, string Key, MediaLane Lane, Func<bool>? Active = null);
+
 /// <summary>Whether a download's bytes are kept on disk.</summary>
 internal enum MediaKeep
 {
     Always,
     /// <summary>Never read from disk either: a preview must not stand for the whole photo.</summary>
     Never,
-    /// <summary>Only when everyone had left by the time it finished, so coming back does not start it again. One
-    /// somebody waited for has been handed over.</summary>
-    OnceLeft,
+    /// <summary>Read older copies without renewal. Only a separate client receipt can keep a new original.</summary>
+    ReadOnly,
 }
 
 /// <summary>Downloads an item's bytes into <paramref name="into"/>.</summary>
 internal delegate Task MediaFetch(MediaSink into, CancellationToken cancellationToken);
-
-internal sealed class VideoSession(string account)
-{
-    public string Account { get; } = account;
-    public Guid Id { get; } = Guid.NewGuid();
-    public CancellationTokenSource Ended { get; } = new();
-}
 
 /// <summary>One thing to read: the key it is kept under, its service's lane, and how to download it.</summary>
 /// <param name="Kind">What it is, for the log: a fixed word.</param>
@@ -58,10 +53,13 @@ internal readonly record struct MediaAsk(string Name, bool IsPerson, long Limit)
     public static MediaAsk Ahead(long limit = long.MaxValue) => new("ahead", false, limit);
 }
 
-internal readonly record struct MediaAnswer(byte[] Bytes, bool Downloaded);
+internal readonly record struct MediaAnswer(byte[] Bytes, bool Downloaded)
+{
+    public bool Verified { get; init; }
+}
 
 /// <summary>
-/// The one owner of downloads in progress for Google Messages, Messenger and Google Voice, shared by every device, the
+/// The owner of shared downloads, including Instagram video originals, across devices, the
 /// router and the warmers. Everyone who wants an item while it is being read waits for the same read: one disk lookup,
 /// one download and one save. Nobody's leaving touches the others, and a failure is everyone's and is not kept, so the
 /// next read asks again.
@@ -75,8 +73,7 @@ internal readonly record struct MediaAnswer(byte[] Bytes, bool Downloaded);
 /// <para>Bytes are answered before they are saved. A read arriving during the save is answered from them.</para>
 /// <para>Everything is kept apart by <see cref="ProfileEpoch"/>: after a switch of account nobody is given, and nothing
 /// is kept from, a download the last one began.</para>
-/// <para>Instagram's reads do not come here (<see cref="ConversationService.Lane"/>): each one is a request its reader
-/// makes and can stop.</para>
+/// <para>Instagram originals stop as soon as their last reader leaves.</para>
 /// </remarks>
 internal sealed class MediaDownloads
 {
@@ -85,6 +82,17 @@ internal sealed class MediaDownloads
 
     /// <summary>The downloads of everyone who keeps media in this cache.</summary>
     public static MediaDownloads Of(MediaDiskCache disk) => byDisk.GetValue(disk, held => new(held));
+
+    public static string VideoAccount(string service, string? key) => service + ":" + key;
+
+    // A damaged cache must not block deleting the provider's sign-in. ClearAsync
+    // keeps the retired session fenced if deletion fails.
+    public static async Task ForgetVideosAsync(MediaDiskCache? cache, string account)
+    {
+        if (cache is null) return;
+        try { await cache.Videos.ClearAsync(account); }
+        catch (Exception failure) { AppLog.Write($"video clear=failed reason={failure.GetType().Name}"); }
+    }
 
     /// <summary>How long a download goes on once nobody waits for it.</summary>
     internal TimeSpan LeftFor { get; set; } = TimeSpan.FromSeconds(60);
@@ -117,7 +125,7 @@ internal sealed class MediaDownloads
         public readonly MediaItem Item = item;
         public readonly MediaAsk Asked = asked;
         public readonly TaskCompletionSource<MediaAnswer> Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public readonly CancellationTokenSource Life = CancellationTokenSource.CreateLinkedTokenSource(item.Lifetime, item.Video?.Ended.Token ?? default);
+        public readonly CancellationTokenSource Life = CancellationTokenSource.CreateLinkedTokenSource(item.Lifetime, item.Video?.Ended ?? default);
         public string? VideoProof;
         public readonly List<MediaAsk> Readers = [];
         // Everyone who ever asked, for the log.
@@ -130,8 +138,6 @@ internal sealed class MediaDownloads
         public bool AskingMore;
         // Its bytes or its failure have been given. What is left is the save.
         public bool Answered;
-        // Nobody was waiting when its bytes came.
-        public bool CameLate;
         public bool Stopped;
         public long Bytes;
         public Timer? Left;
@@ -151,7 +157,7 @@ internal sealed class MediaDownloads
             try
             {
                 var answer = await flight.Answer.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
-                item.Video?.Ended.Token.ThrowIfCancellationRequested();
+                item.Video?.Ended.ThrowIfCancellationRequested();
                 if (!await at.StillAsync(cancellationToken).ConfigureAwait(false)) throw new OperationCanceledException("Media account changed.");
                 return answer;
             }
@@ -188,7 +194,7 @@ internal sealed class MediaDownloads
         {
             flight.Readers.Remove(ask);
             if (flight.Readers.Count > 0 || flight.Answered || flight.Stopped) return;
-            if (!flight.Wanted || !flight.Begun || flight.AskingMore || flight.Item.Keep == MediaKeep.Never || flight.At.Profile is null || lanes[flight.Item.Lane].Waiting > 0)
+            if (flight.Item.Keep != MediaKeep.Always || !flight.Wanted || !flight.Begun || flight.AskingMore || flight.At.Profile is null || lanes[flight.Item.Lane].Waiting > 0)
             {
                 Stop(flight);
                 return;
@@ -278,13 +284,14 @@ internal sealed class MediaDownloads
                 using (var sink = new MediaSink(this, flight, Stopwatch.GetElapsedTime(began, queued)))
                 {
                     await flight.Item.Fetch(sink, flight.Life.Token).ConfigureAwait(false);
+                    flight.VideoProof = sink.VideoProof;
                     bytes = sink.ToArray();
                     downloaded = Stopwatch.GetTimestamp();
                     ready = sink.FirstAt ?? downloaded;
                 }
                 size = bytes.Length;
                 // The place is held through the save, so what waits to be written is bounded too.
-                if (!Give(flight, new(bytes, true))) outcome = "stopped";
+                if (!Give(flight, new(bytes, true) { Verified = flight.VideoProof is { Length: > 0 } })) outcome = "stopped";
                 else kept = await SaveAsync(flight, bytes).ConfigureAwait(false);
                 saved = Stopwatch.GetTimestamp();
             }
@@ -338,7 +345,6 @@ internal sealed class MediaDownloads
         {
             if (flight.Stopped) return false;
             flight.Answered = true;
-            flight.CameLate = flight.Readers.Count == 0;
             flight.Left?.Dispose();
             flight.Left = null;
         }
@@ -353,12 +359,12 @@ internal sealed class MediaDownloads
             await disk.Videos.ReadAsync(video.Account, profile, item.Key, 0, int.MaxValue, token) is { } part)
             return part.Bytes;
         // Leave earlier videos where they are, with their original expiry. Never promote an unverified copy.
-        return await disk.ReadAsync(profile, item.Key, token, renewFor: item.Video is null ? Kept : null);
+        return await disk.ReadAsync(profile, item.Key, token, renewFor: item.Video is null && item.Keep == MediaKeep.Always ? Kept : null);
     }
 
     private async Task<bool> SaveAsync(Flight flight, byte[] bytes)
     {
-        if (flight.At.Profile is not { } profile || flight.Item.Keep == MediaKeep.Never || flight.Item.Keep == MediaKeep.OnceLeft && !flight.CameLate) return false;
+        if (flight.At.Profile is not { } profile || flight.Item.Keep != MediaKeep.Always) return false;
         try
         {
             if (!await flight.At.StillAsync().ConfigureAwait(false)) return false;
@@ -380,8 +386,22 @@ internal sealed class MediaDownloads
         Log($"media item service={item.Lane.Service.Prefix.TrimEnd(':')} kind={item.Kind} asked={ask.Name} source={source} outcome={outcome} kb={(bytes + 1023) / 1024} {rest}".TrimEnd());
 }
 
+// A missing, changed or negative answer anywhere in a transfer denies retention.
+// A video requested as a photo or animation must also stay out of picture storage.
+internal class MediaBuffer : MemoryStream
+{
+    private bool started;
+    internal string? VideoProof { get; private set; }
+
+    internal void NoteVideoProof(string? proof)
+    {
+        VideoProof = started && proof != VideoProof ? "" : proof;
+        started = true;
+    }
+}
+
 /// <summary>Where a download is written. It counts what arrives and refuses what nobody waiting allows.</summary>
-internal sealed class MediaSink(MediaDownloads owner, MediaDownloads.Flight flight, TimeSpan queued) : MemoryStream
+internal sealed class MediaSink(MediaDownloads owner, MediaDownloads.Flight flight, TimeSpan queued) : MediaBuffer
 {
     /// <summary>How long the download waited for its place.</summary>
     public TimeSpan Queued { get; } = queued;
@@ -390,13 +410,6 @@ internal sealed class MediaSink(MediaDownloads owner, MediaDownloads.Flight flig
     /// <summary>Called before asking the service for anything more than the file itself, such as a new address for it:
     /// a download nobody waits for ends here instead, and one left before the file then arrives ends too.</summary>
     public void EndIfLeft() => owner.EndIfLeft(flight);
-
-    // Each chunk must say yes. A missing answer from an older helper cannot grant permission.
-    public void NoteVideoProof(string? proof)
-    {
-        if (flight.Item.Video is null && proof is null) return;
-        flight.VideoProof = flight.VideoProof is null || flight.VideoProof == proof ? proof ?? "" : "";
-    }
 
     private void Take(int count)
     {

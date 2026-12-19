@@ -172,12 +172,22 @@ internal class OwnPixels(private val media: MediaRead, private val log: (String)
         shelved[media.key]?.let { source -> into.writeBytes((source.file() ?: return@withContext false).bytes); return@withContext true }
         val partial = MediaFiles.partialOf(into)
         try {
+            var receipt: String? = null
             partial.outputStream().use { out ->
                 var written = 0L
-                val total = chunks({ MediaReadParams(media.attachment, it, MEDIA_CHUNK, save = save) }) { out.write(it); written += it.size } ?: return@withContext false
-                if (written < total) return@withContext false
+                val total = chunks({ MediaReadParams(media.attachment, it, MEDIA_CHUNK, save = save) },
+                    finished = { receipt = it }) { out.write(it); written += it.size } ?: return@withContext false
+                if (written != total) return@withContext false
             }
-            partial.renameTo(into)
+            if (!partial.renameTo(into)) return@withContext false
+            if (save) synchronized(receipts) {
+                receipts.remove(into.path)
+                receipt?.takeIf { it.length == 32 }?.let {
+                    if (receipts.size >= 8) receipts.remove(receipts.keys.first())
+                    receipts[into.path] = it
+                }
+            }
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -188,9 +198,20 @@ internal class OwnPixels(private val media: MediaRead, private val log: (String)
         }
     }
 
+    // The server holds at most eight recent downloads per connection. A poster may
+    // finish first, so wait for the viewer to open that file before acknowledging it.
+    private val receipts = LinkedHashMap<String, String>()
+
+    suspend fun opened(picture: Picture, file: java.io.File) {
+        val receipt = synchronized(receipts) { receipts.remove(file.path) } ?: return
+        try { media.read(MediaReadParams(picture.attachment, file.length(), 0, save = true, receipt = receipt)) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* The file is complete even if its receipt expired. */ }
+    }
+
     // The one chunked read: chunks of the params [at] each offset gives, each handed to [take], until all [limit] or less is read. The total the
     // server named, or null when a chunk came empty.
-    private suspend fun chunks(at: (Long) -> MediaReadParams, limit: Long = MEDIA_LIMIT, take: (ByteArray) -> Unit): Long? {
+    private suspend fun chunks(at: (Long) -> MediaReadParams, limit: Long = MEDIA_LIMIT, finished: (String?) -> Unit = {}, take: (ByteArray) -> Unit): Long? {
         var read = 0L
         var total: Long
         do {
@@ -200,6 +221,7 @@ internal class OwnPixels(private val media: MediaRead, private val log: (String)
             take(data)
             read += data.size
             total = chunk.total
+            if (read == total) finished(chunk.receipt)
         } while (read < total && total <= limit)
         return total
     }

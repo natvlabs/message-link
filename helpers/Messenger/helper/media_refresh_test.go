@@ -244,3 +244,51 @@ func TestMediaCheckAllowsOnlyOrdinaryReadDiagnostics(t *testing.T) {
 		t.Fatal("media diagnostic returned anything beyond byte counts")
 	}
 }
+
+func TestOriginalEvidence(t *testing.T) {
+	for _, kind := range []table.AttachmentType{table.AttachmentTypeVideo, table.AttachmentTypeFile, table.AttachmentTypeEphemeralVideo, table.AttachmentTypeNone} {
+		a, _ := expiredVideoFixture(t, 403)
+		rows := videoMediaRows("https://scontent.xx.fbcdn.net/fresh")
+		rows.LSDeleteThenInsertThread = []*table.LSDeleteThenInsertThread{{ThreadKey: 7, ThreadType: table.ONE_TO_ONE}}
+		blob := rows.LSInsertBlobAttachment[0]
+		blob.AttachmentType = kind
+		if kind == table.AttachmentTypeFile {
+			blob.AttachmentMimeType, blob.Filename = "application/pdf", "notes.pdf"
+			blob.PlayableUrl, blob.PreviewUrl = "", "https://scontent.xx.fbcdn.net/notes"
+			blob.Filesize = 12
+			a.client.GetHTTP().HTTP = &http.Client{Transport: mediaTestTransport(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/pdf"}},
+					Body: io.NopCloser(bytes.NewReader([]byte("sample notes"))), Request: r}, nil
+			})}
+		}
+		read := func(want bool) {
+			t.Helper()
+			a.chats.apply(rows)
+			a.mediaMu.Lock()
+			a.media = nil
+			a.mediaMu.Unlock()
+			result, code := a.mediaRead(context.Background(), request{Params: json.RawMessage(`{"id":"video"}`)})
+			if code != "" {
+				t.Fatal(code)
+			}
+			proof, _ := result.(map[string]any)["videoProof"].(string)
+			if (proof != "") != want {
+				t.Fatalf("unexpected retention for attachment type %d", kind)
+			}
+		}
+		read(kind == table.AttachmentTypeVideo || kind == table.AttachmentTypeFile)
+		if kind == table.AttachmentTypeFile {
+			blob.Filesize++
+			read(false)
+			blob.Filesize--
+		}
+		rows.LSUpsertMessage[0].EphemeralDurationInSec = 60
+		read(false)
+		rows.LSUpsertMessage[0].EphemeralDurationInSec = 0
+		rows.LSDeleteThenInsertThread[0].IsDisappearingMode = true
+		read(false)
+		rows.LSDeleteThenInsertThread[0].IsDisappearingMode = false
+		rows.LSInsertAttachment = []*table.LSInsertAttachment{{AttachmentFbid: "video", EphemeralMediaViewMode: table.EphemeralMediaViewOnce}}
+		read(false)
+	}
+}

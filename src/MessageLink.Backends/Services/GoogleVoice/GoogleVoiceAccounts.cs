@@ -58,8 +58,12 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
     // MadeAt: when Google made the sign-in these cookies carry (GoogleVoiceSignIn.MadeAt); null when not known.
     internal sealed record SavedSession(string Number, Dictionary<string, string> Cookies, string? ProfileId = null, DateTimeOffset? MadeAt = null);
 
-    public GoogleVoiceAccounts(IGoogleBrowser browser, IStateProtector protector)
+    private readonly MessageLink.Storage.MediaDiskCache? mediaCache;
+    internal static string VideoAccount(string key) => MediaDownloads.VideoAccount("voice", key);
+
+    public GoogleVoiceAccounts(IGoogleBrowser browser, IStateProtector protector, MessageLink.Storage.MediaDiskCache? mediaCache = null)
     {
+        this.mediaCache = mediaCache;
         this.browser = browser;
         this.protector = protector;
         ageTimer = new(_ => _ = CheckSignInAgesAsync(), null, AgeCheck, AgeCheck);
@@ -256,6 +260,7 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
                 removed = accounts.Where(current => current.Key == key).ToArray();
                 foreach (var current in removed) accounts.Remove(current);
             }
+            await MediaDownloads.ForgetVideosAsync(mediaCache, VideoAccount(key));
         }
         finally { gate.Release(); }
         string[] profilesToDelete;

@@ -5,7 +5,11 @@ namespace MessageLink.Core.Services;
 public sealed record MediaRange(byte[] Bytes, long Total);
 
 // Even on a miss, scope the connection's short-lived whole-file answer to this account session.
-public sealed record CachedMedia(string Scope, CancellationToken Ended, MediaRange? Range);
+public sealed record CachedMedia(string Scope, CancellationToken Ended, MediaRange? Range,
+    Func<CancellationToken, Task<MediaDownload>>? Fetch = null);
+
+// Fetching all bytes from a helper need not mean a client has read all of them.
+public sealed record MediaDownload(byte[] Bytes, Func<CancellationToken, Task>? Complete = null);
 
 public interface IMediaReader
 {

@@ -48,12 +48,15 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
     // The code Instagram refused the session with, which stopped the poll. Cleared by the next connection.
     private volatile string? refused;
 
+    private readonly MediaDiskCache? mediaCache;
+    private string VideoAccount => MediaDownloads.VideoAccount("instagram", Slot.Key);
     internal ProviderAccountSlot Slot { get; }
     private static string DefaultRoot => AppPaths.Combine("Instagram");
     private readonly IAppPresence presence;
 
-    public InstagramBackend(IStateProtector protector, IAppPresence appPresence, InstagramSessionStore? sessions = null, ProviderAccountSlot? accountSlot = null)
+    public InstagramBackend(IStateProtector protector, IAppPresence appPresence, InstagramSessionStore? sessions = null, ProviderAccountSlot? accountSlot = null, MediaDiskCache? mediaCache = null)
     {
+        this.mediaCache = mediaCache;
         Slot = accountSlot ?? ProviderAccountSlot.Legacy;
         newestReads = new(knowledge);
         ReadMarks = new(knowledge);
@@ -940,6 +943,13 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
         return id.Length == 0 ? null : "instagram-image:" + id;
     }
 
+    MediaOriginal? IMediaService.Original(MessageAttachment attachment) =>
+        attachment.Id is { } id && id.StartsWith("instagram-media:", StringComparison.Ordinal) && MessageLink.Presentation.Services.BubbleMedia.IsVideo(attachment)
+            ? new(VideoAccount, id, new(ServiceTags.Instagram, Slot.Key, 1)) : null;
+
+    Task IMediaService.CopyImageToAsync(MessageAttachment attachment, bool inline, Stream destination, CancellationToken cancellationToken) =>
+        CopyToAsync(Source(attachment, inline), destination, cancellationToken);
+
     public async Task CopyToAsync(MessageAttachment attachment, Stream destination, CancellationToken cancellationToken = default)
     {
         if (!IsConnected || helper is not { } started) throw NotConnected("media");
@@ -1209,6 +1219,7 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
         try
         {
             await CloseCoreAsync();
+            await MediaDownloads.ForgetVideosAsync(mediaCache, VideoAccount);
             await sessionWrites.WaitAsync();
             // With no account known (a saved pointer nobody can read), the store forgets whatever is saved, so the slot
             // doesn't stay held for it.

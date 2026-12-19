@@ -1039,6 +1039,7 @@ AttachmentMeta has the same fields as UploadRef without `uploadId`: it describes
 | `count` | integer | yes | How many bytes. |
 | `inline` | boolean | no | The smaller copy a conversation draws. |
 | `save` | boolean | no | The file as it would be saved; for a video, the clip rather than its still. |
+| `receipt` | string | no | Acknowledge the last chunk on this connection. Use `save: true`, `offset: total`, `count: 0` and the same attachment. |
 | `prefetch` | boolean | no | Read a generated Messenger link picture ahead of display. Requires protocol 40, `inline: true` and `save` false or absent. Defaults to false. |
 
 Set `prefetch` on every chunk only for a picture already attached to a Messenger link card by the helper
@@ -1065,6 +1066,13 @@ prepares stills ahead on unmetered connections for videos of known size up to 25
 | --- | --- | --- | --- |
 | `data` | string | yes | Up to `count` bytes, base64. |
 | `total` | integer | yes | The whole item's size in bytes. |
+| `receipt` | string | no | An opaque 32-character receipt offered with the last chunk of an eligible download. |
+
+After writing the whole file for playback or saving, return the receipt if offered. Skip this step for
+thumbnails, partial reads and failures. The server may then cache the completed download. It checks the
+receipt against that connection's recent reads and returns empty data without fetching anything, even if
+the receipt expired. Never retry a download for a failed acknowledgement. Older servers offer no receipt.
+Older clients ignore the offer, so their reads don't add copies to this cache.
 
 `media.prepare` warms the server's cache with a picture or a GIF clip before the conversation opens. Nothing it fetches
 comes back; a client reads the picture with `media.read`. For a video that came with no still, a server that can decode

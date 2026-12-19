@@ -52,8 +52,8 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
         google = new(new GoogleArchive(new MessageArchive(scratch.PathOf("archive.db"), protector)), Tokens,
             new PrivateState(new SqlitePrivateStateStore(scratch.PathOf("state.db"), protector), Tokens), protector, slot) { HistoryIndexingEnabled = false, ReconnectPause = TimeSpan.FromMinutes(5) };
         GoogleMedia = new(google, Tokens, disk);
-        messenger = new(protector, slot);
-        instagram = new(protector, new Present(), new InstagramSessionStore(scratch.PathOf("Instagram"), protector), slot);
+        messenger = new(protector, slot, disk);
+        instagram = new(protector, new Present(), new InstagramSessionStore(scratch.PathOf("Instagram"), protector), slot, disk);
         helpers = new(async (method, parameters, _) => method switch
         {
             "hello" => new { protocol = service == "google" ? 7 : 2 },
@@ -79,7 +79,7 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
                 await new InstagramSessionStore(rig.scratch.PathOf("Instagram"), rig.protector).SaveSessionAsync(Encoding.UTF8.GetBytes($$"""{"accountKey":"{{InstagramAccount}}","seqID":1}"""));
                 break;
             case "voice":
-                rig.voice = new(Task.FromResult) { Media = parameters => rig.Helper.ReadAsync(parameters) };
+                rig.voice = new(Task.FromResult, rig.disk) { Media = parameters => rig.Helper.ReadAsync(parameters) };
                 rig.voiceKey = await rig.voice.SaveAsync("+15550100199", null);
                 break;
         }
@@ -108,6 +108,13 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
                 break;
         }
     }
+
+    public Task SignOutAsync() => service switch
+    {
+        "instagram" => instagram.SignOutAsync(),
+        "voice" => voice!.Accounts.SignOutAsync(voiceKey),
+        _ => messenger.SignOutAsync(),
+    };
 
     public void Connection(string state) => helpers.Started[^1].Emit("connection", new { state });
 

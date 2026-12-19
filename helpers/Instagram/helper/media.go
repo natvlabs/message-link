@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -29,10 +30,17 @@ const mediaKeep = 6
 // later downloads happened to push them out.
 const mediaIdle = 60 * time.Second
 
+type mediaSource struct {
+	url, message string
+	video        bool
+}
+
 type mediaItem struct {
-	id   string
-	mime string
-	data []byte
+	source mediaSource
+	proof  string
+	id     string
+	mime   string
+	data   []byte
 	// When it was last kept or read. Changed only under the store's lock.
 	used time.Time
 }
@@ -41,14 +49,14 @@ type mediaItem struct {
 // the app cannot ask the helper to fetch an arbitrary address.
 type mediaStore struct {
 	mu    sync.Mutex
-	urls  map[string]string
+	urls  map[string]mediaSource
 	items []*mediaItem
 	// Whether a sweep of idle downloads is pending; and the clock they are aged by, nil but in tests.
 	sweeping bool
 	now      func() time.Time
 }
 
-func newMediaStore() *mediaStore { return &mediaStore{urls: map[string]string{}} }
+func newMediaStore() *mediaStore { return &mediaStore{urls: map[string]mediaSource{}} }
 
 // A stable, opaque name for a url. An attachment has an id of its own and keeps it, because it names the same picture
 // across sessions and lets the app cache it; everything else is named by a digest of its address rather than by the
@@ -65,14 +73,18 @@ func mediaID(known, url string) string {
 }
 
 func (s *mediaStore) remember(known, url string) string {
-	id := mediaID(known, url)
+	return s.record(known, mediaSource{url: url})
+}
+
+func (s *mediaStore) record(known string, source mediaSource) string {
+	id := mediaID(known, source.url)
 	if id == "" {
 		return ""
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// The newest address wins: Instagram's urls expire, and a conversation read again supplies fresh ones.
-	s.urls[id] = url
+	s.urls[id] = source
 	return id
 }
 
@@ -80,7 +92,7 @@ func (s *mediaStore) address(id string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	url, ok := s.urls[id]
-	return url, ok
+	return url.url, ok
 }
 
 func (s *mediaStore) clock() time.Time {
@@ -192,13 +204,23 @@ func (a *readOnlyAdapter) downloadLife() context.Context {
 }
 
 // The chunk at an offset of a finished download.
-func (m *mediaItem) chunk(offset int) (any, string) {
+func (s *mediaStore) chunk(m *mediaItem, offset int) (any, string) {
 	if offset > len(m.data) {
 		return nil, "invalid_params"
 	}
 	end := min(offset+mediaChunk, len(m.data))
 	// A byte slice marshals as base64, matching what the app already expects from the other helpers.
-	return map[string]any{"total": len(m.data), "next": end, "mime": m.mime, "data": m.data[offset:end]}, ""
+	chunk := map[string]any{"total": len(m.data), "next": end, "mime": m.mime, "data": m.data[offset:end]}
+	s.mu.Lock()
+	current := s.urls[m.id]
+	s.mu.Unlock()
+	if current.video || m.source.video {
+		chunk["videoProof"] = ""
+		if current == m.source {
+			chunk["videoProof"] = m.proof
+		}
+	}
+	return chunk, ""
 }
 
 // Downloads through the session so the request looks like the one the account's own client would make.
@@ -231,7 +253,7 @@ func (a *readOnlyAdapter) mediaRead(_ context.Context, raw json.RawMessage) (any
 		return nil, "media_unavailable"
 	}
 	if held := store.cached(p.ID); held != nil {
-		return held.chunk(p.Offset)
+		return store.chunk(held, p.Offset)
 	}
 	session, ok := client.(mediaClient)
 	if !ok || session.GetHTTP() == nil {
@@ -252,10 +274,16 @@ func (a *readOnlyAdapter) mediaRead(_ context.Context, raw json.RawMessage) (any
 		}
 		// The download before this one may have been of the same picture.
 		if held := store.cached(p.ID); held != nil {
-			return held.chunk(p.Offset)
+			return store.chunk(held, p.Offset)
 		}
-		source, _ := store.address(p.ID)
-		resp, body, _, err := fetchMedia(ctx, signed, anonymous, source)
+		store.mu.Lock()
+		origin := store.urls[p.ID]
+		store.mu.Unlock()
+		source := origin.url
+		if source == "" {
+			return nil, "media_unavailable"
+		}
+		resp, body, unsigned, err := fetchMedia(ctx, signed, anonymous, source)
 		failed := err != nil || resp == nil || resp.StatusCode != http.StatusOK || len(body) == 0
 		// Only a Meta address is a request of Instagram's to count: anything else was refused or fetched elsewhere.
 		if sessionMedia(source) {
@@ -274,7 +302,11 @@ func (a *readOnlyAdapter) mediaRead(_ context.Context, raw json.RawMessage) (any
 			return nil, "media_unavailable"
 		}
 		held := &mediaItem{id: p.ID, mime: resp.Header.Get("Content-Type"), data: body}
+		held.source = origin
+		if origin.message != "" && !unsigned && strings.HasPrefix(held.mime, "video/") {
+			held.proof = rand.Text()
+		}
 		store.keep(held)
-		return held.chunk(p.Offset)
+		return store.chunk(held, p.Offset)
 	}), ""
 }

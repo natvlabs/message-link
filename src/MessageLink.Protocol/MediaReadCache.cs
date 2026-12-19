@@ -1,3 +1,5 @@
+using MessageLink.Core.Services;
+
 namespace MessageLink.Protocol;
 
 /// <summary>
@@ -12,7 +14,9 @@ public sealed class MediaReadCache(TimeProvider? time = null) : IDisposable
     private sealed class Entry(string key)
     {
         public string Key { get; } = key;
-        public readonly TaskCompletionSource<byte[]> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource<MediaDownload> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public long Prefix;
+        public string? Receipt;
         public long Size;
         public DateTimeOffset Expires = DateTimeOffset.MaxValue;
         public bool Ready;
@@ -48,6 +52,9 @@ public sealed class MediaReadCache(TimeProvider? time = null) : IDisposable
     /// <summary>The bytes for <paramref name="key"/>: those kept, or what <paramref name="fetch"/> returns (once,
     /// however many callers ask).</summary>
     public async Task<byte[]> GetAsync(string key, Func<CancellationToken, Task<byte[]>> fetch, CancellationToken cancellationToken)
+        => (await GetDownloadAsync(key, async token => new(await fetch(token)), cancellationToken)).Bytes;
+
+    internal async Task<MediaDownload> GetDownloadAsync(string key, Func<CancellationToken, Task<MediaDownload>> fetch, CancellationToken cancellationToken)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -75,8 +82,8 @@ public sealed class MediaReadCache(TimeProvider? time = null) : IDisposable
             {
                 // A fetch nobody else is waiting on that fails leaves a faulted task nobody reads.
                 _ = entry.Done.Task.ContinueWith(static task => _ = task.Exception, TaskContinuationOptions.OnlyOnFaulted);
-                byte[] bytes;
-                try { bytes = await fetch(cancellationToken).ConfigureAwait(false); }
+                MediaDownload download;
+                try { download = await fetch(cancellationToken).ConfigureAwait(false); }
                 catch (Exception ex)
                 {
                     lock (gate) { if (entries.TryGetValue(key, out var current) && current == entry) entries.Remove(key); }
@@ -87,10 +94,10 @@ public sealed class MediaReadCache(TimeProvider? time = null) : IDisposable
                 {
                     // Fetched past the connection's close: handed on, not kept, and no wake set for it.
                     if (disposed) { }
-                    else if (bytes.LongLength > MaxBytes) entries.Remove(key);
+                    else if (download.Bytes.LongLength > MaxBytes) entries.Remove(key);
                     else
                     {
-                        entry.Size = bytes.LongLength;
+                        entry.Size = download.Bytes.LongLength;
                         entry.Ready = true;
                         entry.Expires = clock.GetUtcNow() + Lifetime;
                         held += entry.Size;
@@ -98,8 +105,8 @@ public sealed class MediaReadCache(TimeProvider? time = null) : IDisposable
                         Arm();
                     }
                 }
-                entry.Done.TrySetResult(bytes);
-                return bytes;
+                entry.Done.TrySetResult(download);
+                return download;
             }
 
             try { return await entry.Done.Task.WaitAsync(cancellationToken).ConfigureAwait(false); }
@@ -107,6 +114,39 @@ public sealed class MediaReadCache(TimeProvider? time = null) : IDisposable
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && attempt < 2) { }
         }
         return await fetch(cancellationToken).ConfigureAwait(false);
+    }
+
+    // Both clients copy sequentially. Count only a continuous prefix of this exact
+    // fetch on this connection. A seek to the end cannot complete a download.
+    internal string? Served(string key, MediaDownload download, long offset, int count)
+    {
+        if (download.Complete is null || count == 0) return null;
+        lock (gate)
+        {
+            if (!entries.TryGetValue(key, out var entry) || !entry.Done.Task.IsCompletedSuccessfully ||
+                !ReferenceEquals(entry.Done.Task.Result, download) || offset > entry.Prefix) return null;
+            entry.Prefix = Math.Max(entry.Prefix, offset + count);
+            if (offset + count != entry.Size || entry.Prefix != entry.Size) return null;
+            return entry.Receipt ??= Guid.NewGuid().ToString("N");
+        }
+    }
+
+    // Only the same connection can acknowledge a completed transfer. Never fetch
+    // again for an expired receipt, including after reconnect or account removal.
+    internal async Task ConfirmAsync(string fingerprint, string receipt, long total, CancellationToken token)
+    {
+        Func<CancellationToken, Task>? complete;
+        lock (gate)
+        {
+            Purge();
+            var entry = entries.Values.FirstOrDefault(item => item.Receipt == receipt && item.Size == total &&
+                item.Key.StartsWith(fingerprint, StringComparison.Ordinal));
+            if (entry is null) return;
+            complete = entry.Done.Task.Result.Complete;
+            entry.Receipt = null;
+            Finish(entry.Key);
+        }
+        if (complete is not null) await complete(token).ConfigureAwait(false);
     }
 
     /// <summary>Lets go of every item and the wake: the bytes a closed connection read go now, not when the wake's 30 s

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.mau.fi/mautrix-gvoice/pkg/libgv"
+	"go.mau.fi/mautrix-gvoice/pkg/libgv/gvproto"
 )
 
 // A photo body of zeros that counts what was read from it.
@@ -193,5 +194,27 @@ func TestPhotoTooLargeIsNotAnOutage(t *testing.T) {
 	}
 	if _, code := mediaRead(a, "photo"); code != "voice_unavailable" {
 		t.Fatalf("an outage was answered %q", code)
+	}
+}
+
+func TestVoiceOriginal(t *testing.T) {
+	a := newAdapter(nil)
+	defer a.stop()
+	a.installClient(newSessionClient(map[string]string{"SID": "synthetic"}, ""))
+	a.downloadAttachment = func(context.Context, *libgv.Client, string) ([]byte, string, error) {
+		return []byte("synthetic"), "video/mp4", nil
+	}
+	row := &gvproto.Attachment{ID: "video", MimeType: "video/mp4", MediaType: gvproto.Attachment_VIDEO, Status: gvproto.Attachment_AVAILABLE}
+	for _, status := range []gvproto.Attachment_Status{gvproto.Attachment_AVAILABLE, gvproto.Attachment_UNKNOWN_STATUS} {
+		row.Status = status
+		a.noteVideos([]*gvproto.Message{{ID: "msg", MMS: &gvproto.MMSMessage{Attachments: []*gvproto.Attachment{row}}}})
+		result, code := mediaRead(a, "video")
+		if code != "" {
+			t.Fatal(code)
+		}
+		proof, _ := result.(map[string]any)["videoProof"].(string)
+		if (proof != "") != (status == gvproto.Attachment_AVAILABLE) {
+			t.Fatal("wrong Voice video evidence")
+		}
 	}
 }
