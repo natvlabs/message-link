@@ -192,7 +192,7 @@ class LiveInbox(
     /** Words for the person about a change that did not go as asked ("Changed on another device."). */
     val notices: SharedFlow<String> = noticeFlow
     private val writer = SharedWriter(session, replica, scope, log, { noticeFlow.tryEmit(it) }, ::keepPending)
-    private val threadCopy = ThreadCopy(memory, scope, log)
+    private val threadCopy = ThreadCopy(memory, scope, log, { connected }, ::sync)
 
     private val summaries = RowList()
     /** How the list follows the server's feed across connections, and when an event's change is drawn (CatchUp). */
@@ -296,8 +296,6 @@ class LiveInbox(
     private var timerOwed = false
     // Chat requested by warm() before the kept list was recalled on a cold start; warmed as soon as the list appears.
     private var warmRequested: String? = null
-    // Members freshly synced on the current connection, so reconnect's readOpenConversations skips redundant RPCs.
-    private val syncedThisConnection = HashSet<String>()
     private var stated: ClientStateParams? = null
 
     private val published = MutableStateFlow<List<Chat>>(emptyList())
@@ -510,7 +508,7 @@ class LiveInbox(
                 // However the connection went (lost, or stopped with the app away): what is on screen draws so until its page comes.
                 if (link !is Link.Connected) {
                     stopPreparing()
-                    visible?.let { threadCopy.shownAway(membersOf(it)) }
+                    visible?.let { threadCopy.away(conversationOf(it)) }
                 }
                 val now = when (link) { is Link.Connected -> true; is Link.Waiting, is Link.Refused -> false; Link.Connecting -> reachable }
                 if (now == reachable) return@collect
@@ -715,7 +713,7 @@ class LiveInbox(
         val changed: List<String>? = try {
             when (event) {
                 is SessionEvent.Subscribed -> {
-                    syncedThisConnection.clear()
+                    threadCopy.connectionChanged()
                     // The push address again on every connection: the server may have dropped it (a token Firebase said was gone), and it costs one call.
                     pushRegistration.expire()
                     // Save contacts from your PC said again, and what waited while the phone was away answered.
@@ -733,7 +731,7 @@ class LiveInbox(
                 }
                 is SessionEvent.Event -> catchUp.event(event.frame, ::frame)
                 // The host's typing.canSend stands across a lost connection: a resumed feed brings no State, and cleared here typing stopped for good.
-                SessionEvent.Lost -> { syncedThisConnection.clear(); catchUp.lost(); null }
+                SessionEvent.Lost -> { threadCopy.connectionChanged(); catchUp.lost(); null }
             }
         } catch (e: java.io.IOException) {
             // The connection went while this was read, and the event may be half done: everything is read again, after a read under way or at the next
@@ -793,7 +791,7 @@ class LiveInbox(
     // One event of the feed applied; the conversations it changed, when it changed nothing else (their rows alone are drawn again), or null for the whole list.
     private suspend fun frame(frame: com.natvlabs.messagelink.protocol.Incoming.Event): List<String>? {
         when (frame.kind) {
-            EventKinds.Resync -> { syncedThisConnection.clear(); catchUp.refresh(RowList.Read.Whole) }
+            EventKinds.Resync -> { threadCopy.connectionChanged(); catchUp.refresh(RowList.Read.Whole) }
             EventKinds.State -> {
                 val state = WireJson.decodeFromJsonElement(HostState.serializer(), frame.payload ?: return null)
                 firesScheduled.value = state.limits?.firesScheduled == true
@@ -867,7 +865,7 @@ class LiveInbox(
     // messages.resolve would and sends as soon as they are in its copy.
     private suspend fun realtime(change: RealtimeEvent): List<String>? {
         when (change.kind) {
-            RealtimeKind.Connected, RealtimeKind.ResyncRequired -> { syncedThisConnection.clear(); catchUp.refresh(RowList.Read.Whole) }
+            RealtimeKind.Connected, RealtimeKind.ResyncRequired -> { threadCopy.connectionChanged(); catchUp.refresh(RowList.Read.Whole) }
             RealtimeKind.Disconnected, RealtimeKind.AuthenticationRequired -> visible?.let { permissions(it) }
             RealtimeKind.ChatChanged -> return (change.ids ?: listOfNotNull(change.chatId)).distinct().onEach { catchUp.changed(it) }
             RealtimeKind.ChatDeleted -> (change.ids ?: listOfNotNull(change.chatId)).forEach {
@@ -882,8 +880,7 @@ class LiveInbox(
                 // A copy kept by an older app (no revision) is read again when next opened. One open on screen whose frames don't carry its messages
                 // (framesCarry) reads them now, so a new message shows and is read at once and an edit never draws its old words; the history frame
                 // that may follow finds them there by id.
-                if (conversation != null && threadCopy.unrevised(chatId)) threadCopy.markStale(chatId)
-                else if (conversation != null && !framed && isOpen(chatId)) {
+                if (!threadCopy.cannotFollow(chatId) && conversation != null && !framed && isOpen(chatId)) {
                     // Read together, so an album's photos or a burst of edits never wait on each other's round trip in turn.
                     val ids = change.ids.orEmpty()
                     val read = if (ids.size < 2) ids.mapNotNull { resolve(chatId, it, "open") }
@@ -1050,11 +1047,8 @@ class LiveInbox(
             "differ" -> {
                 differ++
                 // Unless it moved on since it was compared: then the next check says.
-                if (threadCopy.differs(check.chatId, sent[check.chatId]?.revision)) {
-                    syncedThisConnection -= check.chatId
-                    // The one on screen is read again now, as one behind a change is: left stale, it would not be marked read until reopened.
-                    if (isOpen(check.chatId)) scope.launch { took(check.chatId, sync(check.chatId)); publish(listOf(check.chatId), "history_sync") }
-                }
+                // The one on screen is read again now, as one behind a change is: left stale, it would not be marked read until reopened.
+                if (threadCopy.differs(check.chatId, sent[check.chatId]?.revision)) readAgainIfOpen(check.chatId)
             }
             else -> unknown++
         }
@@ -1103,68 +1097,27 @@ class LiveInbox(
         summaries.take(result, version, ::forgetCopy)
         for (change in result.changes) {
             // Behind the change, or started over on the server: read again from its revision when next opened, at once when it is open.
-            if (threadCopy.changed(change)) {
-                syncedThisConnection -= change.chatId
-                if (isOpen(change.chatId)) scope.launch {
-                    took(change.chatId, sync(change.chatId))
-                    publish(listOf(change.chatId), "history_sync")
-                }
-            }
+            if (threadCopy.changed(change)) readAgainIfOpen(change.chatId)
         }
     }
 
-    // A row that left the list (deleted on the service, or not listed by a start-over): its conversation goes from memory too, unless it is on screen,
-    // where it stays drawn until left.
-    private fun forgetCopy(id: String) {
-        threadCopy.notStale(id)
-        if (!isOpen(id)) threadCopy.forget(id, stale = false)
+    private fun readAgainIfOpen(chatId: String) {
+        if (isOpen(chatId)) scope.launch {
+            threadCopy.readAgain(chatId)
+            publish(listOf(chatId), "history_sync")
+        }
     }
 
-    // The conversation on screen is synced now (in parallel across its members), skipping members already being read by an opening or already
-    // synced on this connection; the others held wait until they are next opened, rather than one after another at every connection (the PC's
-    // MarkAllNeedRead). Only what changed while the connection was away is read. A member on screen not held yet (its page never came: opened
-    // while the server was away) is read now too, even if the merge could already draw its recent messages.
+    // A row that left the list (deleted on the service, or not listed by a start-over).
+    private fun forgetCopy(id: String) = threadCopy.unlisted(id, onScreen = isOpen(id))
+
+    // The conversation on screen is read now, the others held when they are next opened (ThreadCopy.reconnect).
     private suspend fun readOpenConversations() {
         val open = visible
-        val looking = open?.let { membersOf(it) }?.toSet().orEmpty()
-        // Not one an opening is reading: it draws the phone's copy first, which a newest page read here would have taken the place of.
-        val unread = open?.let { unheld(it) }.orEmpty().filter { !threadCopy.reading(it) }
-        val markedStale = ArrayList<String>()
-        val toSync = LinkedHashSet<String>()
-        for (id in threadCopy.heldIds()) {
-            if (id !in looking) {
-                if (!threadCopy.isStale(id)) markedStale += id
-                threadCopy.markStale(id)
-            } else if (!threadCopy.reading(id) && (id !in syncedThisConnection || threadCopy.isStale(id))) {
-                toSync += id
-            }
-        }
-        for (id in unread) if (id in looking) toSync += id
-        // What came while away, newer than what was held, is read on screen as an arrival is: the replay's own history frames then find it held.
-        var arrived = false
-        if (toSync.isNotEmpty()) {
-            val members = toSync.toList()
-            val heldBefore = members.associateWith { threadCopy.messagesOf(it) }
-            val results = readPages(members)
-            for ((id, result) in results) {
-                took(id, result)
-                if (result == null) {
-                    if (!threadCopy.isStale(id)) markedStale += id
-                    threadCopy.markStale(id)
-                    continue
-                }
-                val held = heldBefore[id]
-                if (held != null && WholeHistory.arrived(held, result.messages).isNotEmpty()) arrived = true
-                log(Opening.line("conversation", "via=reconnect whole=true changed=${result.messages.size} reset=${result.reset}"))
-            }
-        }
-        val changed = ArrayList<String>(markedStale.size + 1).apply {
-            if (toSync.isNotEmpty() && open != null) add(open)
-            addAll(markedStale)
-        }
-        if (changed.isNotEmpty()) publish(changed, "reconnect")
+        val read = threadCopy.reconnect(open?.let(::conversationOf))
+        if (read.redraw.isNotEmpty()) publish(read.redraw, "reconnect")
         // Its thread waited for this page, so it was not read when opened (open), or something arrived in it: read now, if it is still looked at.
-        if ((unread.isNotEmpty() || arrived) && open != null) readIfInFront(open)
+        if (read.brought) readIfInFront(open!!)
     }
 
     private suspend fun refreshChat(chatId: String) {
@@ -1190,28 +1143,8 @@ class LiveInbox(
 
     // ---- The server's whole history (protocol 24, WholeHistory) ----
 
-    // [members]' pages read together off this thread, each from the revision held here, taken first on this thread, which alone touches the copies.
-    private suspend fun readPages(members: List<String>): List<Pair<String, HistorySyncResult?>> {
-        val since = members.map { it to threadCopy.syncRevision(it) }
-        return withContext(Dispatchers.IO) { since.map { (member, revision) -> async { member to sync(member, revision) } }.awaitAll() }
-    }
-
-    /**
-     * A page asked for an open thread ([sync]), into its copy. One that did not come with the phone connected is a failed page, which its thread says so of
-     * with Try again, rather than waiting for the next change or connection. True when it came.
-     */
-    private fun took(member: String, result: HistorySyncResult?): Boolean {
-        if (result != null) {
-            threadCopy.synced(member, result)
-            if (connected) syncedThisConnection += member
-            return true
-        }
-        if (connected) threadCopy.pageFailed(member)
-        return false
-    }
-
-    /** What changed in [member] since the copy held of it, or its newest when none is held; null when the server did not answer. */
-    private suspend fun sync(member: String, since: String? = threadCopy.syncRevision(member)): HistorySyncResult? =
+    /** What changed in [member] [since] a revision, or its newest from none; null when the server did not answer. ThreadCopy asks. */
+    private suspend fun sync(member: String, since: String?): HistorySyncResult? =
         runCatching { session.read(Methods.HistorySync, paramsOf(HistorySyncParams(member, since)), HistorySyncResult.serializer()) }
             .onFailure { log("live history sync failed type=${it.javaClass.simpleName}") }.getOrNull()
 
@@ -1232,19 +1165,17 @@ class LiveInbox(
         val behind = threadCopy.changed(change)
         if (serviceOf(chatId) != Service.Instagram && (change.removed.isNotEmpty() ||
                 change.messages.any { it.attachments.isNotEmpty() || it.isHidden || it.isDeleted })) photosDue = true
-        if (behind) syncedThisConnection -= chatId
         if (!behind && held != null) arrived(chatId, WholeHistory.arrived(held, change.messages), wanted!!)
         // A member on screen whose page never came (it failed with the server there) waits with an empty thread: read when the server says it changed,
         // as it does when it has finished filling it, rather than again on a timer (a sync of a conversation the server has not filled reads the service).
-        val owed = open != null && chatId in unheld(open) && !threadCopy.reading(chatId)
+        val owed = open != null && chatId in threadCopy.owed(conversationOf(open))
         if (!owed && (!behind || !isOpen(chatId))) return
         scope.launch {
-            val result = sync(chatId)
-            val came = took(chatId, result)
+            val result = threadCopy.readAgain(chatId)
             publish(listOf(chatId), "history_sync")
-            if (!came) return@launch
+            if (result == null) return@launch
             // Behind, with something new in it: read now, on the visit it arrived on.
-            if (held != null) arrived(chatId, WholeHistory.arrived(held, result!!.messages), wanted!!)
+            if (held != null) arrived(chatId, WholeHistory.arrived(held, result.messages), wanted!!)
             // Not read while its thread waited (markReadNow): read now, if it is still looked at.
             else if (owed) readIfInFront(open!!)
         }
@@ -1325,6 +1256,12 @@ class LiveInbox(
     /** The provider conversations behind what the list shows as [id]: a merge's members, or the one conversation. */
     private fun membersOf(id: String): List<String> = merged(id)?.ids ?: listOf(id)
 
+    /** What the list shows as [id], as its opening reads it: a merge's call records are drawn from their previews. */
+    private fun conversationOf(id: String): ThreadCopy.Conversation {
+        val members = membersOf(id)
+        return ThreadCopy.Conversation(id, members, if (isMerge(id) || members.size > 1) members.filterTo(HashSet()) { callPreview(it) != null } else emptySet())
+    }
+
     /** The merge the list shows as [id], over the rows the phone holds; null when [id] is no merge. */
     private fun merged(id: String): MergedConversation? = rowDrawing.merged(id, shared(), summaries)
 
@@ -1347,9 +1284,7 @@ class LiveInbox(
     private suspend fun warmNow(chatId: String) {
         val listId = rowDrawing.listIdOf(chatId, shared(), summaries)
         if (visible == listId) return
-        val notHeld = unheld(listId)
-        if (notHeld.isEmpty()) return
-        val kept = threadCopy.recallKept(notHeld) ?: return
+        val kept = threadCopy.warm(conversationOf(listId))
         if (kept.isNotEmpty() && visible != listId) {
             log("live conversations warmed count=${kept.size} unrevised=${kept.count { it.revision == null }}")
             if (published.value.any { it.id == listId }) publish(listOf(listId), "warm")
@@ -1373,62 +1308,43 @@ class LiveInbox(
         warmRequested = null
         gate.open(id)
         lookingChanged()
-        // When it began opening, for the diary's lines on what it draws from here.
-        val opened = threadCopy.opened(id)
-        val members = membersOf(id)
-        val foldedCalls = if (isMerge(id) || members.size > 1) members.filter { callPreview(it) != null }.toSet() else emptySet()
-        foldedCalls.forEach { threadCopy.forget(it) }
-        threadCopy.visit(members.filterNot { it in foldedCalls })
+        val conversation = conversationOf(id)
+        val visit = threadCopy.open(conversation)
         trimHeld()
-        // The members read below, marked before a copy kept on the phone is drawn.
-        val reading = threadCopy.toRead(members, foldedCalls)
-        threadCopy.beginReading(reading)
-        if (!connected) threadCopy.shownAway(members)
-        // A conversation kept on the phone draws at once, as the PC draws its kept history; its newest page is read behind it.
-        val notHeld = unheld(id)
-        val kept = if (notHeld.isEmpty()) null else threadCopy.recallKept(notHeld)
-        if (kept != null) {
-            if (kept.isNotEmpty()) log("live conversations kept count=${kept.size} unrevised=${kept.count { it.revision == null }}")
-            if (kept.size < notHeld.size) log("live conversations not kept count=${notHeld.size - kept.size}")
-        }
-        // Read on this phone the moment it is opened, rather than bold for the seconds the connection and page take. Only here: the service is
-        // told below, once the page has come, so it is never read up to an older message; something newer than this is unread again.
-        // Coalesced with open_kept (or open_first for an already-held merge) into one publish_one.
-        val readEarly = gate.readsEarly(id) && reads.openedEarly(members.mapNotNull { summaries[it] })
-        when {
-            kept?.isNotEmpty() == true -> publish(listOf(id), "open_kept")
-            readEarly -> publish(listOf(id), "open_read_early")
-            isMerge(id) && reading.isNotEmpty() -> publish(listOf(id), "open_first")
-        }
-        val loads = threadCopy.toRead(members, foldedCalls)
-        // Whether every member read here came: only then does the server hold each, which a look-back from its copy alone needs (lookBack).
-        var pagesCame = true
-        if (loads.isNotEmpty()) {
-            // What is held is asked only for what changed since its revision, and one not held for its newest. Nothing is guessed: the copy is whole from
-            // its newest down to its oldest once the answer is in.
-            // What the thread shows while its page is on the way, for the diary: 1 in a long conversation is the newest message alone.
-            val row = published.value.firstOrNull { it.id == id }
-            val drew = row?.let { ThreadCopy.thread(it).messages.count { message -> message.scheduledFor == null } } ?: 0
-            if (row?.merged == true && unheld(id).isNotEmpty()) {
-                log("live merge cache display=${if (row.loaded) "partial" else "waiting"} drew=$drew")
-            }
-            val synced = try { readPages(loads) } finally { threadCopy.endReading(reading) }
-            for ((member, result) in synced) took(member, result)
-            opened.page = if (synced.none { it.second != null }) ThreadCopy.PAGE_FAILED else ThreadCopy.PAGE_CAME
-            pagesCame = synced.all { it.second != null }
+        var drew = 0
+        val pages = visit.load(
+            draw = { kept, reading ->
+                // Read on this phone the moment it is opened, rather than bold for the seconds the connection and page take. Only here: the service is
+                // told below, once the page has come, so it is never read up to an older message; something newer than this is unread again.
+                // Coalesced with open_kept (or open_first for an already-held merge) into one publish_one.
+                val readEarly = gate.readsEarly(id) && reads.openedEarly(conversation.members.mapNotNull { summaries[it] })
+                when {
+                    kept -> publish(listOf(id), "open_kept")
+                    readEarly -> publish(listOf(id), "open_read_early")
+                    isMerge(id) && reading -> publish(listOf(id), "open_first")
+                }
+            },
+            asking = {
+                // What the thread shows while its page is on the way, for the diary: 1 in a long conversation is the newest message alone.
+                val row = published.value.firstOrNull { it.id == id }
+                drew = row?.let { ThreadCopy.thread(it).messages.count { message -> message.scheduledFor == null } } ?: 0
+                if (row?.merged == true && missing(id).isNotEmpty()) {
+                    log("live merge cache display=${if (row.loaded) "partial" else "waiting"} drew=$drew")
+                }
+            },
+        )
+        if (pages.isNotEmpty()) {
             publish(listOf(id), "open_page")
-            log(Opening.line("conversation", "via=open read=${synced.count { it.second != null }} whole=true " +
-                "changed=${synced.sumOf { it.second?.messages?.size ?: 0 }} reset=${synced.count { it.second?.reset == true }} drew=$drew"))
-        } else {
-            opened.page = ThreadCopy.PAGE_NONE
+            log(Opening.line("conversation", "via=open read=${pages.count { it != null }} whole=true " +
+                "changed=${pages.sumOf { it?.messages?.size ?: 0 }} reset=${pages.count { it?.reset == true }} drew=$drew"))
         }
-        threadCopy.endReading(reading)
         if (permissions(id)) publish(listOf(id), "open_permissions")
         // Only if the person is still looking at it: one tapped and left while its history came is not read.
         readIfInFront(id)
         // As after a list read, at most every half hour: one left open on a steady connection reads no list for hours.
         scope.launch { checkCopies() }
-        return pagesCame
+        // Only when every member read here came does the server hold each, which a look-back from its copy alone needs (lookBack).
+        return pages.all { it != null }
     }
 
     /**
@@ -1438,25 +1354,20 @@ class LiveInbox(
     fun retryPage(id: String) = scope.launch {
         // The visit tapped in: one left and opened again meanwhile reads by its own page, not this one.
         val looking = gate.stillLooking(id)
-        val again = threadCopy.retry(membersOf(id))
-        if (again.isEmpty()) return@launch
-        threadCopy.beginReading(again)
+        val pages = threadCopy.retry(conversationOf(id)) { publish(listOf(id), "page_retry") }
+        if (pages.isEmpty()) return@launch
         publish(listOf(id), "page_retry")
-        val synced = try { readPages(again) } finally { threadCopy.endReading(again) }
-        for ((member, result) in synced) took(member, result)
-        publish(listOf(id), "page_retry")
-        log("live history retry read=${synced.count { it.second != null }} of=${again.size}")
+        log("live history retry read=${pages.count { it != null }} of=${pages.size}")
         if (looking()) markReadNow(id, explicit = false, looking)
         // The tap brought the pages an opening's look-back had waited for: it looks back now.
         // Only for the visit that tapped: one left and opened again meanwhile looks for itself, and a stale look would end its look as this one's.
-        if (synced.all { it.second != null } && isMerge(id) && looking()) lookBack(id, pagesCame = true, looking, routeLooks.began(id))
+        if (pages.all { it != null } && isMerge(id) && looking()) lookBack(id, pagesCame = true, looking, routeLooks.began(id))
     }
 
-    // The members of what the list shows as [id] whose thread waits for their page (ThreadCopy.draw): not held, and not call records a merge draws from
-    // their previews.
-    private fun unheld(id: String) = membersOf(id).filter { !threadCopy.holds(it) && !((isMerge(id) || id != it) && callPreview(it) != null) }
+    // The members of what the list shows as [id] whose thread waits for their page.
+    private fun missing(id: String) = threadCopy.missing(conversationOf(id))
 
-    private fun missingPages(id: String) = isMerge(id) && unheld(id).isNotEmpty()
+    private fun missingPages(id: String) = isMerge(id) && missing(id).isNotEmpty()
 
     fun close(id: String) = scope.launch {
         if (gate.close(id)) lookingChanged()
@@ -1469,13 +1380,13 @@ class LiveInbox(
             val takenBack = membersOf(id).count(reads::takeBackEarly)
             if (takenBack > 0) {
                 log("live read early taken back count=$takenBack stayed_ms=${threadCopy.sinceOpened(id)} " +
-                    "page=${threadCopy.opening(id)?.page ?: ThreadCopy.PAGE_NOT_YET}")
+                    "page=${threadCopy.pageOf(id)}")
                 publish(listOf(id), "close")
             }
             trimHeld()
         } finally {
             leaving = null
-            threadCopy.closed(id, membersOf(id))
+            threadCopy.close(conversationOf(id))
         }
     }
 
@@ -1487,7 +1398,7 @@ class LiveInbox(
         // its conversation held for the rest of the run.
         val going = threadCopy.letGo(open) { id -> pending.any { it.chatId == id && it.status != Status.Failed } }
         if (going.isNotEmpty()) {
-            log("live conversations let go count=${going.size} held=${threadCopy.heldIds().size}")
+            log("live conversations let go count=${going.size} held=${threadCopy.heldCount()}")
             publish(going, "let_go")
         }
     }
@@ -1515,7 +1426,7 @@ class LiveInbox(
         lookingChanged()
         // A merge's look-back cut short by going behind looks again, rather than leaving the person to choose a service after a moment away.
         if (value) visible?.takeIf(::isMerge)?.let { id ->
-            routeLooks.resume(id)?.let { look -> publish(listOf(id), "route_resume"); scope.launch { lookBack(id, unheld(id).isEmpty(), gate.stillLooking(id), look) } }
+            routeLooks.resume(id)?.let { look -> publish(listOf(id), "route_resume"); scope.launch { lookBack(id, missing(id).isEmpty(), gate.stillLooking(id), look) } }
         }
         // Drawn while the check below waits on the server, not ahead of it.
         if (value && timerOwed) { timerOwed = false; scope.launch { publishTimerExpired() } }
@@ -1624,7 +1535,7 @@ class LiveInbox(
     private suspend fun markReadNow(id: String, explicit: Boolean, wanted: () -> Boolean = { true }) {
         if (gate.heldBack(id, explicit)) { log("live read held back reason=outside"); return }
         // An automatic read waits for the page of each member whose copy has not reached the server's newest (ReadGate.waiting, ReadState.begin).
-        val waiting = gate.waiting(id, explicit, threadCopy::isStale) { unheld(id) }
+        val waiting = gate.waiting(id, explicit, threadCopy::isStale) { missing(id) }
         if (!reads.begin(membersOf(id), explicit, waiting)) return
         val view = shared()
         // Only this conversation's row is drawn again, and only for what changed: the whole list two or three times a read, and once per conversation
@@ -2625,7 +2536,7 @@ class LiveInbox(
     // What the rows are drawn from beside the snapshot: the modules that hold the thread copies, the sends, the drafts, typing and reads.
     private val rowParts = object : RowDrawing.Parts {
         override fun copy(chats: List<ChatSummary>, merge: MergedConversation?): RowDrawing.Copy {
-            val drawn = threadCopy.draw(chats, merge, connected, ::callPreview)
+            val drawn = threadCopy.draw(chats, merge, ::callPreview)
             return RowDrawing.Copy(drawn, lifecycle.take(drawn.messages, aliases, MATCH_WINDOW))
         }
         override fun pending() = pending

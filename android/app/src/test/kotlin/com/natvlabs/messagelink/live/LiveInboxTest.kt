@@ -2912,7 +2912,7 @@ class LiveInboxTest {
             // Already synced on this connection; reconnect sync should not have fired redundantly for Becca.
             assertFalse("no redundant reconnect sync before drop", logs.toList().any { it.contains("via=reconnect") })
 
-            // Real disconnect + reconnect: syncedThisConnection is cleared so Becca's open merge members sync in parallel.
+            // Real disconnect + reconnect: nothing counts as read on the new connection, so Becca's open merge members sync in parallel.
             logs.clear()
             relay.drop()
             inbox.reconnected()

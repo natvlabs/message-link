@@ -7,6 +7,7 @@ import com.natvlabs.messagelink.protocol.HistoryChange
 import com.natvlabs.messagelink.protocol.HistoryCopyDigest
 import com.natvlabs.messagelink.protocol.HistoryOlderResult
 import com.natvlabs.messagelink.protocol.HistorySyncResult
+import com.natvlabs.messagelink.protocol.Opening
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +15,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -21,9 +23,12 @@ import java.time.Instant
 
 /**
  * The phone's copies of its conversations (docs/GLOSSARY.md): the thread copy held in memory while a conversation is drawn, and the cached copy saved on the phone
- * (InboxCache) that opening draws at once. It takes the events that change them (opened, a sync's answer, a history change, an older page, let go, a
- * push) and answers what a thread draws now ([draw]): its messages, the ones its open thread leaves out for now, and whether it is loaded, fresh, or has
- * older pages. The server's reads stay with the caller; nothing here reads the network.
+ * (InboxCache) that opening draws at once. It takes the events that change them (a history change, an older page, let go, a push) and answers what a thread
+ * draws now ([draw]): its messages, the ones its open thread leaves out for now, and whether it is loaded, fresh, or has older pages.
+ *
+ * It owns the opening of a conversation ([open], [retry], [reconnect], [readAgain], [close]): which members are read and from where, which of them are being
+ * read, stale or failed, and what is drawn before their pages come. The caller says what the list shows ([Conversation]) and draws when told to; the server is
+ * asked only through [sync].
  *
  * Every change to a cached copy goes through [capped], so each keeps at most [KEPT_MESSAGES] of its newest. Called on the live inbox's one thread; the kept
  * copies are written by one writer of their own, the newest of each conversation only.
@@ -32,6 +37,10 @@ internal class ThreadCopy(
     private val store: InboxMemory?,
     private val scope: CoroutineScope,
     private val log: (String) -> Unit,
+    /** Whether the phone is connected now: only then is a page that did not come a failed one, and does a thread wait for one. */
+    private val connected: () -> Boolean,
+    /** Asks the server for what changed in a member since a revision, or for its newest from none; null when it did not answer. */
+    private val sync: suspend (member: String, since: String?) -> HistorySyncResult?,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** Milliseconds on a steady clock; tests pass their own. */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
@@ -50,9 +59,11 @@ internal class ThreadCopy(
     private val held = HashMap<String, Held>()
     /** Copies held but not read since the last connection began, or since they were drawn from their cached copy: read again when next opened. */
     private val stale = HashSet<String>()
+    /** Members read since the current connection began: [reconnect] asks nothing again of the ones on screen. */
+    private val readSinceConnected = HashSet<String>()
     /** The copies held, the one opened longest ago first. */
     private val heldOrder = LinkedHashSet<String>()
-    /** Members whose newest page an opening is reading. */
+    /** Members whose newest page an opening is reading ([whileReading]): a merge is whole only back to their newest meanwhile ([readBackTo]). */
     private val opening = HashSet<String>()
     /**
      * Messages a push put into a held copy past its revision ([pushed]): its newest, with a gap before it that the next sync fills. The open thread leaves
@@ -60,7 +71,7 @@ internal class ThreadCopy(
      */
     private val pushedAhead = HashMap<String, List<String>>()
     /**
-     * Members whose thread was on screen while the phone was not connected ([shownAway]), not read over the connection since ([synced]): it goes on drawing
+     * Members whose thread was on screen while the phone was not connected ([away]), not read over the connection since ([took]): it goes on drawing
      * as it did then when the connection comes back ([draw]), so nothing it showed goes away only to return with the page.
      */
     private val drawnAway = HashSet<String>()
@@ -71,10 +82,9 @@ internal class ThreadCopy(
      */
     private val failed = HashSet<String>()
 
-    /** When a conversation began opening, and how its page step went (one of the PAGE_ words): for the diary. */
-    class Opened(val at: Long, var page: String)
-    private val openings = object : LinkedHashMap<String, Opened>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Opened>) = size > 8
+    /** The latest visit to each conversation opened, by its list id. */
+    private val visits = object : LinkedHashMap<String, Visit>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Visit>) = size > 8
     }
 
     // The messages and revision each conversation was last kept with, by identity: one unchanged since is not written again; a sync that changed only the
@@ -94,15 +104,13 @@ internal class ThreadCopy(
     fun messagesOf(member: String): List<ChatMessage>? = held[member]?.messages
     suspend fun localMessages(member: String): List<ChatMessage> = messagesOf(member) ?: readKept(member)?.messages.orEmpty()
     fun isStale(member: String) = member in stale
-    fun heldIds(): List<String> = held.keys.toList()
-    /** Held from a copy with no revision: read again when next opened. */
-    fun unrevised(member: String) = held[member]?.let { it.revision == null } == true
+    fun heldCount() = held.size
 
     /**
      * The revision a sync of [member] asks from. A copy that holds nothing asks for the newest, not for what changed: left empty at a revision, it would ask only
      * for changes and stay empty while the server held the whole conversation (a merge's Google Messages part would draw nothing).
      */
-    fun syncRevision(member: String): String? = held[member]?.takeIf { it.messages.isNotEmpty() }?.revision
+    private fun syncRevision(member: String): String? = held[member]?.takeIf { it.messages.isNotEmpty() }?.revision
 
     /** The revision of the copy of [member] held, or waiting to be kept, for a push's catch-up to sync from (PushCatchUp). */
     fun revisionOf(member: String): String? =
@@ -111,14 +119,11 @@ internal class ThreadCopy(
     /** A change made here to what is held of [member] (a send's copy, an edit, a deletion): drawn, and kept with the next change from the server. */
     fun edit(member: String, change: (List<ChatMessage>) -> List<ChatMessage>) { held[member]?.let { it.messages = change(it.messages) } }
 
-    /** What is held of [member] now, to [editSame] after a read: one let go or read anew meanwhile is left as it is. */
+    /** What is held of [member] now, for what is then read into it ([resolved]): one let go or read anew meanwhile is left as it is. */
     fun handle(member: String): Any? = held[member]
-    fun editSame(member: String, handle: Any?, change: (List<ChatMessage>) -> List<ChatMessage>) {
-        (handle as? Held)?.let { it.messages = change(it.messages) }
-    }
 
     /**
-     * A message the server resolved for [member], open on screen, into what was held of it ([handle], as [editSame]). A copy behind the server (stale, its
+     * A message the server resolved for [member], open on screen, into what was held of it ([handle]). A copy behind the server (stale, its
      * page on the way) marks it ahead as a push is: drawn at once, the page's messages before it would fill in above it.
      */
     fun resolved(member: String, handle: Any?, message: ChatMessage) {
@@ -136,29 +141,23 @@ internal class ThreadCopy(
         if (stale) this.stale.remove(member)
     }
 
-    /** Whether [member] was read since is forgotten, whether or not it is held. */
-    fun notStale(member: String) { stale.remove(member) }
-
-    /** [member] is read again from the server when next opened. */
-    fun markStale(member: String) { stale += member }
-
-    /**
-     * [member]'s page was asked for and did not come, with the phone connected. Only while its copy is not the server's (none held, or stale): a
-     * read that failed after another brought the page changes nothing.
-     */
-    fun pageFailed(member: String) { if (member !in held || member in stale) failed += member }
-
-    /** Try again: those of [members] whose page failed, each no longer failed while it is asked once more. */
-    fun retry(members: List<String>): List<String> = members.filter { it in failed }.also { failed -= it.toSet() }
+    /** [member] left the list: it goes from memory too, unless it is [onScreen], where it stays drawn until left. */
+    fun unlisted(member: String, onScreen: Boolean) {
+        stale.remove(member)
+        if (!onScreen) forget(member, stale = false)
+    }
 
     // ---- Events ----
 
-    /** A sync's answer into what is held of [member], and kept on the phone. */
-    fun synced(member: String, result: HistorySyncResult) {
-        drawnAway -= member
-        take(member, result)
+    /** A message of [member] changed: a copy kept by an older app, with no revision, cannot follow, and is read again when next opened. True when it is one. */
+    fun cannotFollow(member: String): Boolean {
+        val copy = held[member] ?: return false
+        if (copy.revision != null) return false
+        stale += member
+        return true
     }
 
+    // A sync's answer into what is held of [member], and kept on the phone.
     private fun take(member: String, result: HistorySyncResult) {
         failed -= member
         val copy = held[member]
@@ -193,6 +192,7 @@ internal class ThreadCopy(
         }
         if (WholeHistory.holds(copy.revision, change)) return false
         stale += change.chatId
+        readSinceConnected -= change.chatId
         return true
     }
 
@@ -219,6 +219,7 @@ internal class ThreadCopy(
         val copy = held[member]?.takeIf { it.revision == revision } ?: return false
         copy.revision = null
         stale += member
+        readSinceConnected -= member
         return true
     }
 
@@ -389,28 +390,165 @@ internal class ThreadCopy(
     private fun shownSince(ids: List<String>, edge: java.time.Instant?) =
         ids.sumOf { id -> held[id]?.messages?.count { edge == null || !it.timestamp.isBefore(edge) } ?: 0 }
 
-    // ---- Opening and letting go ----
+    // ---- Opening, reading and letting go ----
 
-    /** [listId] begins opening. */
-    fun opened(listId: String): Opened = Opened(clock(), PAGE_NOT_YET).also { openings[listId] = it }
-    fun opening(listId: String): Opened? = openings[listId]
-    /** [listId], of [members], left the screen. */
-    fun closed(listId: String, members: List<String>) {
-        openings.remove(listId)
-        drawnAway -= members.toSet()
-    }
-    /** The thread of [members] is on screen while the phone is not connected: it draws so until its page comes ([drawnAway]). */
-    fun shownAway(members: List<String>) { drawnAway += members.filter { it in held || it in opening } }
-    /** How long ago [listId] began opening, -1 when it is not open. */
-    fun sinceOpened(listId: String): Long = openings[listId]?.let { clock() - it.at } ?: -1
+    /**
+     * What the list shows as [id]: the provider conversations behind it, and which of them are call records a merge draws whole from their previews
+     * ([folded]), so they are never held, read or waited for.
+     */
+    class Conversation(val id: String, val members: List<String>, val folded: Set<String>)
 
-    /** [members] are on screen: the last to be let go. */
-    fun visit(members: List<String>) {
+    /** The members of [conversation] with no copy here: its thread waits for their pages ([draw]). */
+    fun missing(conversation: Conversation): List<String> = conversation.members.filter { it !in held && it !in conversation.folded }
+
+    /** Of those [missing], the ones no opening is reading: their page never came (it failed, or the server was away). */
+    fun owed(conversation: Conversation): List<String> = missing(conversation).filter { it !in opening }
+
+    // Those an opening of [conversation] reads: not held, or held but stale.
+    private fun toRead(conversation: Conversation) = conversation.members.filter { it !in conversation.folded && (it !in held || it in stale) }
+
+    /** [conversation] comes on screen, the last to be let go; nothing is read until [Visit.load]. */
+    fun open(conversation: Conversation): Visit {
+        val visit = Visit(conversation, clock())
+        visits[conversation.id] = visit
+        conversation.folded.forEach { forget(it) }
+        val members = conversation.members.filterNot { it in conversation.folded }
         for (member in members) { heldOrder.remove(member); heldOrder.add(member) }
         if (store != null && members.isNotEmpty()) scope.launch(io) {
             try { store.openedConversations(members) }
             catch (e: SecurityException) { log("live conversation visit failed") }
         }
+        return visit
+    }
+
+    /** One visit to [conversation]; [at] and [page] (how its page step went, one of the PAGE_ words) are for the diary. */
+    inner class Visit internal constructor(private val conversation: Conversation, internal val at: Long) {
+        internal var page = PAGE_NOT_YET
+            private set
+
+        /**
+         * Draws what the phone has and reads the rest. A conversation kept on the phone draws at once, as the PC draws its kept history: [draw] is told
+         * whether any copy was read back for it ([kept]), and whether it began with a page to read ([reading]). Then its newest pages are read behind that:
+         * what is held is asked only for what changed since its revision, and one not held for its newest, with [asking] called just before when there is any
+         * to ask for. Nothing is guessed: each copy is whole from its newest down to its oldest once its answer is in.
+         *
+         * Answers once the pages are in their copies: one for each asked for, null for one that did not come. However it ends, none is left as being read.
+         */
+        suspend fun load(draw: (kept: Boolean, reading: Boolean) -> Unit, asking: () -> Unit): List<HistorySyncResult?> {
+            val reading = toRead(conversation)
+            // Marked before a copy kept on the phone is drawn.
+            val answers = whileReading(reading) {
+                if (!connected()) away(conversation)
+                val missing = missing(conversation)
+                val kept = if (missing.isEmpty()) null else recall(missing)
+                if (kept != null) {
+                    if (kept.isNotEmpty()) log("live conversations kept count=${kept.size} unrevised=${kept.count { it.revision == null }}")
+                    if (kept.size < missing.size) log("live conversations not kept count=${missing.size - kept.size}")
+                }
+                draw(!kept.isNullOrEmpty(), reading.isNotEmpty())
+                val loads = toRead(conversation)
+                if (loads.isEmpty()) emptyList() else { asking(); ask(loads) }
+            }
+            val pages = took(answers)
+            page = if (pages.isEmpty()) PAGE_NONE else if (pages.all { it == null }) PAGE_FAILED else PAGE_CAME
+            return pages
+        }
+    }
+
+    /** The copies kept on the phone of [conversation], into memory ahead of its opening: nothing is opened or read. Those read back; none without a store. */
+    suspend fun warm(conversation: Conversation): List<KeptConversation> = recall(missing(conversation)).orEmpty()
+
+    /**
+     * Try again: the members of [conversation] whose page failed, each asked once more, no longer failed meanwhile ([draw] draws it so). One answer for each,
+     * as [Visit.load]'s; empty when none had failed, and nothing was drawn or asked.
+     */
+    suspend fun retry(conversation: Conversation, draw: () -> Unit): List<HistorySyncResult?> {
+        val again = conversation.members.filter { it in failed }
+        if (again.isEmpty()) return emptyList()
+        failed -= again.toSet()
+        return took(whileReading(again) { draw(); ask(again) })
+    }
+
+    /**
+     * [member], on screen, is read from its copy's revision, its thread drawing as it is meanwhile; null when its page did not come. Asked on this thread, so
+     * the answer is in its copy before a change that follows it is looked at, which would else find the copy behind and ask again.
+     */
+    suspend fun readAgain(member: String): HistorySyncResult? = took(listOf(member to sync(member, syncRevision(member)))).single()
+
+    /** What a [reconnect] changed: the list ids to draw again ([redraw]), and whether it [brought] the open thread a page it waited for, or something new. */
+    class Reconnected(val redraw: List<String>, val brought: Boolean)
+
+    /**
+     * The list is read again: [open], the conversation on screen, is read now, but for a member an opening is reading (it draws the phone's copy first, which
+     * a newest page read here would have taken the place of) or one already read on this connection. The others held wait until they are next opened, rather
+     * than one after another at every connection (the PC's MarkAllNeedRead). Only what changed while the connection was away is read. A member on screen not
+     * held yet ([owed]) is read now too, even if the merge could already draw its recent messages.
+     */
+    suspend fun reconnect(open: Conversation?): Reconnected {
+        val looking = open?.members?.toSet().orEmpty()
+        val owed = open?.let(::owed).orEmpty()
+        val nowStale = ArrayList<String>()
+        val reading = LinkedHashSet<String>()
+        for (member in held.keys) {
+            if (member !in looking) { if (stale.add(member)) nowStale += member }
+            else if (member !in opening && (member !in readSinceConnected || member in stale)) reading += member
+        }
+        reading += owed
+        if (open == null || reading.isEmpty()) return Reconnected(nowStale, brought = false)
+        val before = reading.associateWith { messagesOf(it) }
+        var brought = owed.isNotEmpty()
+        val answers = ask(reading.toList())
+        took(answers)
+        for ((member, result) in answers) {
+            if (result == null) { if (stale.add(member)) nowStale += member; continue }
+            // What came while away, newer than what was held, is read on screen as an arrival is: the replay's own history frames then find it held.
+            if (before[member]?.let { WholeHistory.arrived(it, result.messages).isNotEmpty() } == true) brought = true
+            log(Opening.line("conversation", "via=reconnect whole=true changed=${result.messages.size} reset=${result.reset}"))
+        }
+        return Reconnected(listOf(open.id) + nowStale, brought)
+    }
+
+    /** A connection was made or lost, or its events were cut short: what was read on it no longer counts for the next [reconnect]. */
+    fun connectionChanged() { readSinceConnected.clear() }
+
+    /** The phone is not connected, with the thread of [open] on screen: it draws so until its page comes ([drawnAway]). */
+    fun away(open: Conversation) { drawnAway += open.members.filter { it in held || it in opening } }
+
+    /** [conversation] left the screen. */
+    fun close(conversation: Conversation) {
+        visits.remove(conversation.id)
+        drawnAway -= conversation.members.toSet()
+    }
+
+    /** How long ago [listId] began opening, -1 when it is not open. */
+    fun sinceOpened(listId: String): Long = visits[listId]?.let { clock() - it.at } ?: -1
+    /** How the page step of [listId]'s opening went, one of the PAGE_ words. */
+    fun pageOf(listId: String): String = visits[listId]?.page ?: PAGE_NOT_YET
+
+    // [read], with [members] marked as being read until it ends, however it does: left marked, a member would never say its page failed, nor be read again.
+    private suspend fun <T> whileReading(members: List<String>, read: suspend () -> T): T {
+        opening += members
+        try { return read() } finally { opening -= members.toSet() }
+    }
+
+    // [members]' pages asked for together off this thread, each from the revision held here, taken first on this thread, which alone touches the copies.
+    private suspend fun ask(members: List<String>): List<Pair<String, HistorySyncResult?>> {
+        val since = members.map { it to syncRevision(it) }
+        return withContext(io) { since.map { (member, revision) -> async { member to sync(member, revision) } }.awaitAll() }
+    }
+
+    // Pages asked for ([ask]) into their copies. One that did not come with the phone connected is a failed page, which its thread says so of with Try again,
+    // rather than waiting for the next change or connection; only while its copy is not the server's (none held, or stale): a read that failed after another
+    // brought the page changes nothing.
+    private fun took(answers: List<Pair<String, HistorySyncResult?>>): List<HistorySyncResult?> {
+        for ((member, result) in answers) {
+            if (result != null) {
+                drawnAway -= member
+                take(member, result)
+                if (connected()) readSinceConnected += member
+            } else if (connected() && (member !in held || member in stale)) failed += member
+        }
+        return answers.map { it.second }
     }
 
     /**
@@ -439,23 +577,9 @@ internal class ThreadCopy(
         return going
     }
 
-    /** Of [members], those an opening reads: not held, or held but stale. [folded]: call records drawn from their previews, never read. */
-    fun toRead(members: List<String>, folded: Set<String> = emptySet()) = members.filter { it !in folded && (it !in held || it in stale) }
-
-    /** [reading]'s newest pages are on their way: a merge is whole only back to their newest meanwhile ([readBackTo]). */
-    fun beginReading(reading: List<String>) { opening += reading }
-
-    /** Whether an opening is reading [member] (from [beginReading] until [endReading]): its own read draws it, from the phone's copy first. */
-    fun reading(member: String) = member in opening
-
-    /** [reading]'s pages came, or never will. */
-    fun endReading(reading: List<String>) { opening -= reading.toSet() }
-
-    /**
-     * The copies kept on the phone of [members] (none held), drawn at once as the PC draws its kept history, stale until their newest page is read. Every copy
-     * read is returned, also one held meanwhile (which is left as it is); null without a store. Reads run in parallel on [io].
-     */
-    suspend fun recallKept(members: List<String>): List<KeptConversation>? {
+    // The copies kept on the phone of [members] (none held), stale until their newest page is read. Every copy read is returned, also one held meanwhile
+    // (which is left as it is); null without a store. Reads run in parallel on [io].
+    private suspend fun recall(members: List<String>): List<KeptConversation>? {
         if (store == null) return null
         if (members.isEmpty()) return emptyList()
         val reads = members.map { member ->
@@ -493,8 +617,8 @@ internal class ThreadCopy(
      *
      * The open thread's one rule: it draws whole, never its newest first with the rest filling in above. One with no copy here draws
      * nothing of the server's until its page comes (not loaded: [thread]), never the list's newest message alone; so does a merge missing part of its range,
-     * or, while [connected], one being read that stops short of its newest ([readBackTo] would hold the merge back to that newest, and the page then fill
-     * in above it). One whose copy is behind draws that copy, and while [connected] leaves out what it has newer than the copy
+     * or, while connected, one being read that stops short of its newest ([readBackTo] would hold the merge back to that newest, and the page then fill
+     * in above it). One whose copy is behind draws that copy, and while connected leaves out what it has newer than the copy
      * (the row's newer line, a message a push put in past it): the page brings those at the bottom with what came before them, as new arrivals. Not
      * connected, no page is coming yet, so they are drawn, after every member's whole copy in a merge; a thread drawn so stays so until its page comes
      * ([drawnAway]), whatever the connection does meanwhile. The list's row keeps the line, for its words and its place.
@@ -509,7 +633,8 @@ internal class ThreadCopy(
         val provisional: Boolean = false,
     )
 
-    fun draw(chats: List<ChatSummary>, merge: MergedConversation?, connected: Boolean, callPreview: (String) -> ChatMessage?): Drawn {
+    fun draw(chats: List<ChatSummary>, merge: MergedConversation?, callPreview: (String) -> ChatMessage?): Drawn {
+        val connected = connected()
         // Whether the thread waits for its page: connected, and not drawn while it was not.
         val waits = connected && chats.none { it.id in drawnAway }
         var leftOut: HashSet<String>? = null
@@ -600,7 +725,7 @@ internal class ThreadCopy(
         if (member in held) {
             // Only what changed since the copy held: a newest page asked before it was held would drop the older pages read into it since.
             if (since == null || syncRevision(member) != since) return false
-            // Not [synced]: still not connected, the thread on screen may be pushed another message past this.
+            // Not [took]: still not connected, the thread on screen may be pushed another message past this.
             take(member, result)
             return true
         }
@@ -655,11 +780,11 @@ internal class ThreadCopy(
         /** The most pages a merge reads back from the server's copy to find where the person last wrote (lookBack): 20 of 50 rows. */
         const val LOOK_BACK_READS = 20
 
-        // How an opening's page step went (Opened.page).
-        const val PAGE_NOT_YET = "not_yet"
-        const val PAGE_CAME = "came"
-        const val PAGE_FAILED = "failed"
-        const val PAGE_NONE = "none"
+        // How an opening's page step went (Visit.page).
+        private const val PAGE_NOT_YET = "not_yet"
+        private const val PAGE_CAME = "came"
+        private const val PAGE_FAILED = "failed"
+        private const val PAGE_NONE = "none"
 
         /**
          * What the open thread of [chat] draws ([draw]'s rule). Not loaded: only what this phone is sending or has scheduled there, so its page comes in

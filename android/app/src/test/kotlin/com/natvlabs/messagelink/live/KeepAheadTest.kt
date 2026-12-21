@@ -47,7 +47,7 @@ class KeepAheadTest {
             override fun forget() {}
             override fun writeConversation(chatId: String, kept: KeptConversation) = error("No copy was supplied")
         }
-        val copies = ThreadCopy(memory, this, {})
+        val copies = ThreadCopy(memory, this, {}, { true }, { _, _ -> error("Nothing is opened") })
         suspend fun run(version: Int, answer: () -> HistorySyncResult) =
             KeepAhead.run(version, listOf(id), copies, { asked += it; answer() }, { error("No link pictures") }, {})
         run(33) { error("A server below 34 can ignore heldOnly") }

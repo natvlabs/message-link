@@ -9,8 +9,11 @@ import com.natvlabs.messagelink.protocol.ChatSummary
 import com.natvlabs.messagelink.protocol.HistoryChange
 import com.natvlabs.messagelink.protocol.HistoryOlderResult
 import com.natvlabs.messagelink.protocol.HistorySyncResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -21,6 +24,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.coroutines.CoroutineContext
 
 // The phone's copies of a conversation (ThreadCopy, docs/GLOSSARY.md): the cached copy's one rule, without a server.
 class ThreadCopyTest {
@@ -100,6 +104,22 @@ class ThreadCopyTest {
 
     // ---- Holding, opening and drawing a thread, on a clock of its own ----
 
+    /** Read again, an answer is in its copy before the next event here: a change that follows it finds it, and nothing is asked twice. */
+    @Test
+    fun aPageReadAgainIsTakenWithoutLeavingTheThread() = runBlocking {
+        val elsewhere = ArrayDeque<Runnable>()
+        val busy = object : CoroutineDispatcher() { override fun dispatch(context: CoroutineContext, block: Runnable) { elsewhere += block } }
+        val copies = ThreadCopy(null, this, {}, { true }, { _, _ -> HistorySyncResult("e.5", reset = true, messages = listOf(m("a", 1))) }, busy)
+        val read = launch(Dispatchers.Unconfined) { copies.readAgain("c") }
+        val held = copies.messagesOf("c")?.map { it.id }
+        // Whatever was sent to another thread is run before the checks, so a read that waits there fails them rather than never ending.
+        while (elsewhere.isNotEmpty()) elsewhere.removeFirst().run()
+        read.join()
+        assertEquals("taken at once", listOf("a"), held)
+        assertFalse("behind", copies.changed(HistoryChange("c", from = "e.5", to = "e.6", messages = listOf(m("b", 2)))))
+        assertEquals(listOf("a", "b"), copies.messagesOf("c")!!.map { it.id })
+    }
+
     private class Memory : InboxMemory {
         val visits = mutableListOf<List<String>>()
         override fun openedConversations(ids: List<String>) { visits += ids }
@@ -114,8 +134,37 @@ class ThreadCopyTest {
     }
 
     private var now = 0L
+    private var online = true
+    /** What the server answers for each member's page, in turn: null, or none left, for one that does not come. */
+    private val answers = HashMap<String, ArrayDeque<HistorySyncResult?>>()
+    /** Each page asked for, as "member@revision", or "member" for its newest. */
+    private val asked = ArrayList<String>()
+    /** While set, no page is answered until it completes. */
+    private var holding: CompletableDeferred<Unit>? = null
+    private fun answer(member: String, result: HistorySyncResult?) { answers.getOrPut(member) { ArrayDeque() }.add(result) }
+
     // Writes the cached copies as they are asked for, on the test's own thread.
-    private fun copies(memory: InboxMemory? = Memory()) = ThreadCopy(memory, CoroutineScope(Dispatchers.Unconfined), {}, Dispatchers.Unconfined) { now }
+    private fun copies(memory: InboxMemory? = Memory()) = ThreadCopy(memory, CoroutineScope(Dispatchers.Unconfined), {}, { online }, { member, since ->
+        asked += if (since == null) member else "$member@$since"
+        holding?.await()
+        answers[member]?.removeFirstOrNull()
+    }, Dispatchers.Unconfined) { now }
+
+    // [members] as the list shows them: one conversation, or a merge.
+    private fun shown(vararg members: String, folded: Set<String> = emptySet()) =
+        ThreadCopy.Conversation(members.singleOrNull() ?: "merged:x", members.toList(), folded)
+    // [conversation] opened to the end, [drawn] looking at what it draws before its pages are asked for.
+    private suspend fun ThreadCopy.opened(conversation: ThreadCopy.Conversation, drawn: (kept: Boolean) -> Unit = {}) =
+        open(conversation).load({ kept, _ -> drawn(kept) }, {})
+    // The server's [result] read into [member]'s copy.
+    private fun ThreadCopy.synced(member: String, result: HistorySyncResult) = runBlocking { answer(member, result); assertSame(result, readAgain(member)) }
+    // A connection came with nothing on screen: every copy held is behind it.
+    private fun ThreadCopy.allBehind() = runBlocking { connectionChanged(); reconnect(null) }
+    // What a thread draws once the phone is [connected], or not.
+    private fun ThreadCopy.draw(chats: List<ChatSummary>, merge: MergedConversation?, connected: Boolean, callPreview: (String) -> ChatMessage?): ThreadCopy.Drawn {
+        online = connected
+        return draw(chats, merge, callPreview)
+    }
     private fun row(id: String, line: ChatMessage?) = ChatSummary(id = id, preview = line)
     private fun merged(chats: List<ChatSummary>) = MergedConversation.of(MergeRow(members = chats), chats.associateBy { it.id })
     private fun ThreadCopy.Drawn.ids() = messages.map { it.id }
@@ -134,16 +183,16 @@ class ThreadCopyTest {
         val memory = Memory().apply { conversations["c"] = KeptConversation(listOf(m("a", 1), m("b", 2)), revision = "e.1") }
         val copies = copies(memory)
         val line = m("line", 10)
-        assertEquals(listOf("c"), copies.toRead(listOf("c")))
-        copies.beginReading(listOf("c"))
-        assertEquals(1, copies.recallKept(listOf("c"))!!.size)
-        val kept = copies.draw(listOf(row("c", line)), merge = null, connected = true) { null }
-        assertEquals("the row keeps its line", listOf("a", "b", "line"), kept.ids())
-        assertEquals("the thread draws the copy alone", listOf("a", "b"), kept.thread())
-        assertTrue(kept.loaded && !kept.fresh)
         // The page: the messages before the line, and the line, together after the copy.
-        copies.synced("c", HistorySyncResult("e.3", messages = listOf(m("x", 9), line)))
-        copies.endReading(listOf("c"))
+        answer("c", HistorySyncResult("e.3", messages = listOf(m("x", 9), line)))
+        copies.opened(shown("c")) { keptOnPhone ->
+            assertTrue(keptOnPhone)
+            val kept = copies.draw(listOf(row("c", line)), merge = null, connected = true) { null }
+            assertEquals("the row keeps its line", listOf("a", "b", "line"), kept.ids())
+            assertEquals("the thread draws the copy alone", listOf("a", "b"), kept.thread())
+            assertTrue(kept.loaded && !kept.fresh)
+        }
+        assertEquals("only what changed since the copy", listOf("c@e.1"), asked)
         val read = copies.draw(listOf(row("c", line)), merge = null, connected = true) { null }
         assertEquals(listOf("a", "b", "x", "line"), read.thread())
         assertTrue(read.leftOut.isEmpty() && read.loaded && read.fresh)
@@ -154,11 +203,15 @@ class ThreadCopyTest {
     @Test
     fun notConnectedTheLineIsDrawnAtOnce() = runBlocking {
         val copies = copies(Memory().apply { conversations["c"] = KeptConversation(listOf(m("a", 1)), revision = "e.1") })
-        copies.beginReading(listOf("c"))
-        copies.recallKept(listOf("c"))
-        val drawn = copies.draw(listOf(row("c", m("line", 10))), merge = null, connected = false) { null }
-        assertEquals(listOf("a", "line"), drawn.thread())
-        assertFalse("still not read", drawn.fresh)
+        online = false
+        var draws = 0
+        copies.opened(shown("c")) {
+            draws++
+            val drawn = copies.draw(listOf(row("c", m("line", 10))), merge = null, connected = false) { null }
+            assertEquals(listOf("a", "line"), drawn.thread())
+            assertFalse("still not read", drawn.fresh)
+        }
+        assertEquals(1, draws)
     }
 
     /** With nothing kept on the phone, the thread draws nothing until the page comes, connected or not: never the list's newest alone. */
@@ -166,18 +219,21 @@ class ThreadCopyTest {
     fun withNothingKeptTheThreadWaitsForItsPage() = runBlocking {
         val copies = copies(Memory())
         val chats = listOf(row("c", m("line", 10)))
-        assertEquals(listOf("c"), copies.toRead(listOf("c")))
-        copies.beginReading(listOf("c"))
-        assertEquals(emptyList<KeptConversation>(), copies.recallKept(listOf("c")))
-        for (connected in listOf(true, false)) {
-            val waiting = copies.draw(chats, merge = null, connected) { null }
-            assertEquals("the row keeps its line", listOf("line"), waiting.ids())
-            assertFalse(waiting.loaded)
-            assertEquals("connected=$connected", emptyList<String>(), waiting.thread())
+        answer("c", HistorySyncResult("e.1", messages = listOf(m("a", 1), m("line", 10))))
+        copies.opened(shown("c")) { kept ->
+            assertFalse(kept)
+            for (connected in listOf(false, true)) {
+                val waiting = copies.draw(chats, merge = null, connected) { null }
+                assertEquals("the row keeps its line", listOf("line"), waiting.ids())
+                assertFalse(waiting.loaded)
+                assertEquals("connected=$connected", emptyList<String>(), waiting.thread())
+            }
         }
-        copies.synced("c", HistorySyncResult("e.1", messages = listOf(m("a", 1), m("line", 10))))
-        copies.endReading(listOf("c"))
+        assertEquals("its newest", listOf("c"), asked)
         assertEquals("then whole at once", listOf("a", "line"), copies.draw(chats, merge = null, connected = true) { null }.thread())
+        // On screen again, it has nothing to read.
+        copies.opened(shown("c"))
+        assertEquals(1, asked.size)
     }
 
     /**
@@ -189,27 +245,47 @@ class ThreadCopyTest {
         val copies = copies(Memory().apply { conversations["kept"] = KeptConversation(listOf(m("a", 1, "kept")), revision = "e.1") })
         val empty = listOf(row("c", m("line", 10)))
         val behind = listOf(row("kept", m("newer", 10, "kept")))
-        copies.recallKept(listOf("kept"))
-        assertFalse("nothing failed yet", copies.draw(empty, merge = null, connected = true) { null }.failed)
-        copies.pageFailed("c")
-        copies.pageFailed("kept")
+        copies.opened(shown("c")) { assertFalse("nothing failed yet", copies.draw(empty, merge = null, connected = true) { null }.failed) }
+        copies.opened(shown("kept"))
         assertTrue("nothing kept", copies.draw(empty, merge = null, connected = true) { null }.failed)
         assertTrue("a copy behind", copies.draw(behind, merge = null, connected = true) { null }.failed)
         assertFalse("not while away", copies.draw(empty, merge = null, connected = false) { null }.failed)
+        online = true
+        asked.clear()
         // Try again: asked once more, and only for what failed.
-        assertEquals(listOf("c"), copies.retry(listOf("c", "other")))
-        copies.beginReading(listOf("c"))
-        assertFalse("not while read again", copies.draw(empty, merge = null, connected = true) { null }.failed)
-        copies.endReading(listOf("c"))
-        copies.pageFailed("c")
+        var drawnAgain = 0
+        suspend fun again() = copies.retry(shown("c", "other")) {
+            drawnAgain++
+            assertFalse("not while read again", copies.draw(empty, merge = null, connected = true) { null }.failed)
+        }
+        assertEquals("it did not come", listOf(null), again())
         assertTrue("failed again", copies.draw(empty, merge = null, connected = true) { null }.failed)
-        assertEquals("a second tap asks again", listOf("c"), copies.retry(listOf("c")))
-        copies.synced("c", HistorySyncResult("e.1", messages = listOf(m("a", 1), m("line", 10))))
+        val page = HistorySyncResult("e.1", messages = listOf(m("a", 1), m("line", 10)))
+        answer("c", page)
+        assertEquals("a second tap asks again", listOf(page), again())
+        assertEquals(listOf("c", "c"), asked)
         assertFalse("its page came", copies.draw(empty, merge = null, connected = true) { null }.failed)
-        copies.pageFailed("c")
+        assertNull("another read fails after it", copies.readAgain("c"))
         assertFalse("a read that failed after another brought it", copies.draw(empty, merge = null, connected = true) { null }.failed)
+        assertEquals("nothing left to ask for", emptyList<HistorySyncResult?>(), again())
+        assertEquals("nor to draw", 2, drawnAgain)
         copies.synced("kept", HistorySyncResult("e.2", messages = listOf(m("newer", 10, "kept"))))
         assertFalse(copies.draw(behind, merge = null, connected = true) { null }.failed)
+    }
+
+    /** A page that did not come because the phone is not connected is no failure: the connection reads it. */
+    @Test
+    fun aPageMissedWhileNotConnectedIsNoFailure() = runBlocking {
+        val copies = copies()
+        online = false
+        assertEquals(listOf(null), copies.opened(shown("c")))
+        assertFalse(copies.draw(listOf(row("c", m("line", 10))), merge = null, connected = true) { null }.failed)
+        val page = HistorySyncResult("e.1", messages = listOf(m("line", 10)))
+        answer("c", page)
+        val back = copies.reconnect(shown("c"))
+        assertTrue(back.brought)
+        assertEquals(listOf("c"), back.redraw)
+        assertTrue(copies.draw(listOf(row("c", m("line", 10))), merge = null, connected = true) { null }.fresh)
     }
 
     /** A send on its way or a scheduled message is drawn in a thread waiting for its page: they are this phone's, not the page's. */
@@ -229,7 +305,6 @@ class ThreadCopyTest {
     fun aPushedMessagePastTheCopyWaitsForTheSyncWhileConnected() = runBlocking {
         val memory = Memory()
         val copies = copies(memory)
-        copies.visit(listOf("c"))
         copies.synced("c", HistorySyncResult("e.1", messages = listOf(m("a", 1))))
         copies.pushed("c", m("p", 10))
         val chats = listOf(row("c", m("p", 10)))
@@ -239,7 +314,7 @@ class ThreadCopyTest {
         copies.keepAll()
         copies.forget("c")
         assertEquals(listOf("p"), memory.conversations["c"]!!.ahead)
-        copies.recallKept(listOf("c"))
+        copies.warm(shown("c"))
         assertEquals(listOf("a"), copies.draw(chats, merge = null, connected = true) { null }.thread())
         // The sync brings what came before it, and it with them.
         copies.synced("c", HistorySyncResult("e.3", messages = listOf(m("b", 5), m("p", 10))))
@@ -263,7 +338,7 @@ class ThreadCopyTest {
     @Test
     fun aLiveMessageIntoACopyBehindWaitsForItsPage() = runBlocking {
         val copies = copies(Memory().apply { conversations["c"] = KeptConversation(listOf(m("a", 1)), revision = "e.1") })
-        copies.recallKept(listOf("c"))
+        copies.warm(shown("c"))
         copies.resolved("c", copies.handle("c"), m("new", 10))
         val chats = listOf(row("c", m("new", 10)))
         assertEquals(listOf("a"), copies.draw(chats, merge = null, connected = true) { null }.thread())
@@ -278,12 +353,12 @@ class ThreadCopyTest {
     fun aPushedMessageDoesNotEndAMergesWait() = runBlocking {
         val copies = copies(Memory().apply { conversations["google"] = KeptConversation((10L..20L).map { m("g$it", it, "google") }, revision = "e.1") })
         copies.synced("messenger", HistorySyncResult("e.1", messages = (1L..50L).map { m("f$it", it, "messenger") }))
-        copies.recallKept(listOf("google"))
+        copies.warm(shown("google"))
         copies.pushed("google", m("g40", 40, "google"))
-        copies.beginReading(listOf("google"))
-        assertTrue(copies.reading("google"))
         val chats = listOf(row("google", m("g40", 40, "google")), row("messenger", m("f50", 50, "messenger")))
-        assertFalse(copies.draw(chats, merge = merged(chats), connected = true) { null }.loaded)
+        var loaded: Boolean? = null
+        copies.opened(shown("google", "messenger")) { loaded = copies.draw(chats, merge = merged(chats), connected = true) { null }.loaded }
+        assertEquals(false, loaded)
     }
 
     /** A merge whose member being read stops short of its newest waits whole while connected, rather than drawing the others back to that newest. */
@@ -291,13 +366,13 @@ class ThreadCopyTest {
     fun aMergeWithAMemberShortOfItsNewestWaitsWhileConnected() = runBlocking {
         val copies = copies(Memory().apply { conversations["google"] = KeptConversation((10L..20L).map { m("g$it", it, "google") }, revision = "e.1") })
         copies.synced("messenger", HistorySyncResult("e.1", messages = (1L..30L).map { m("f$it", it, "messenger") }))
-        copies.beginReading(listOf("google"))
-        copies.recallKept(listOf("google"))
         val chats = listOf(row("google", m("g40", 40, "google")), row("messenger", m("f30", 30, "messenger")))
-        assertFalse(copies.draw(chats, merge = merged(chats), connected = true) { null }.loaded)
-        assertTrue("no page is coming", copies.draw(chats, merge = merged(chats), connected = false) { null }.loaded)
-        copies.endReading(listOf("google"))
-        assertTrue("the read is over", copies.draw(chats, merge = merged(chats), connected = true) { null }.loaded)
+        fun loaded(connected: Boolean) = copies.draw(chats, merge = merged(chats), connected) { null }.loaded
+        copies.opened(shown("google", "messenger")) {
+            assertTrue("no page is coming", loaded(connected = false))
+            assertFalse(loaded(connected = true))
+        }
+        assertTrue("the read is over, though its page did not come", loaded(connected = true))
     }
 
     // What the open thread of a merge of [chats] draws, by id: only as far back as it is drawn whole, as RowDrawing cuts it.
@@ -316,24 +391,28 @@ class ThreadCopyTest {
         val copies = copies()
         copies.synced("google", HistorySyncResult("e.1", messages = (10L..20L).map { m("g$it", it, "google") }, moreOlder = true))
         copies.synced("messenger", HistorySyncResult("e.1", messages = (5L..30L).map { m("f$it", it, "messenger") }, moreOlder = true))
+        copies.allBehind()
         val members = listOf("google", "messenger")
-        members.forEach(copies::markStale)
         val pushed = m("g40", 40, "google")
         copies.pushed("google", pushed)
         val lines = mapOf("google" to pushed, "messenger" to m("f30", 30, "messenger"))
         val chats = members.map { row(it, lines[it]) }
-        copies.visit(members)
-        copies.beginReading(copies.toRead(members))
-        copies.shownAway(members)
         val whole = ((10L..20L).flatMap { listOf("f$it", "g$it") } + (21L..30L).map { "f$it" } + "g40")
-        assertEquals(whole, copies.mergeThread(chats, connected = false))
+        online = false
+        val hold = CompletableDeferred<Unit>().also { holding = it }
+        val opening = launch(Dispatchers.Unconfined) {
+            copies.opened(shown("google", "messenger")) { assertEquals(whole, copies.mergeThread(chats, connected = false)) }
+        }
         assertEquals("connected, its page not here yet", whole, copies.mergeThread(chats, connected = true))
         assertEquals("the route still waits for what is unread", pushed.timestamp, copies.readBackTo(members, { false }, lines::get))
-        // One member's page, then the other's: what was missing comes in, nothing drawn goes.
+        // One member's page, read for a change of its own, then both of the opening's: what was missing comes in, nothing drawn goes.
+        holding = null
         copies.synced("messenger", HistorySyncResult("e.2"))
         assertEquals(whole, copies.mergeThread(chats, connected = true))
-        copies.endReading(members)
-        copies.synced("google", HistorySyncResult("e.2", messages = listOf(m("g35", 35, "google"), pushed)))
+        answer("google", HistorySyncResult("e.2", messages = listOf(m("g35", 35, "google"), pushed)))
+        answer("messenger", HistorySyncResult("e.2"))
+        hold.complete(Unit)
+        opening.join()
         assertEquals(whole.dropLast(1) + listOf("g35", "g40"), copies.mergeThread(chats, connected = true))
     }
 
@@ -342,20 +421,21 @@ class ThreadCopyTest {
     fun aPushedMessageDrawnWhileNotConnectedStaysUntilThePageComes() = runBlocking {
         val copies = copies()
         copies.synced("c", HistorySyncResult("e.1", messages = listOf(m("a", 1))))
-        copies.markStale("c")
+        copies.allBehind()
         copies.pushed("c", m("p", 10))
         val chats = listOf(row("c", m("p", 10)))
         fun thread() = copies.draw(chats, merge = null, connected = true) { null }.thread()
-        copies.beginReading(listOf("c"))
-        copies.shownAway(listOf("c"))
-        assertEquals(listOf("a", "p"), thread())
+        online = false
+        val lost = CompletableDeferred<Unit>().also { holding = it }
+        val opening = launch(Dispatchers.Unconfined) { copies.opened(shown("c")) }
+        assertEquals("connected, its page not here yet", listOf("a", "p"), thread())
         // The read failed with the connection: the next one's page ends it, not the read's end.
-        copies.endReading(listOf("c"))
+        lost.complete(Unit)
+        opening.join()
         assertEquals(listOf("a", "p"), thread())
-        copies.closed("c", listOf("c"))
-        copies.beginReading(listOf("c"))
-        assertEquals("opened again while connected", listOf("a"), thread())
-        copies.synced("c", HistorySyncResult("e.3", messages = listOf(m("b", 5), m("p", 10))))
+        copies.close(shown("c"))
+        answer("c", HistorySyncResult("e.3", messages = listOf(m("b", 5), m("p", 10))))
+        copies.opened(shown("c")) { assertEquals("opened again while connected", listOf("a"), thread()) }
         assertEquals(listOf("a", "b", "p"), thread())
     }
 
@@ -364,7 +444,7 @@ class ThreadCopyTest {
     fun aThreadOpenAsTheConnectionIsLostKeepsAPushedMessage() = runBlocking {
         val copies = copies()
         copies.synced("c", HistorySyncResult("e.1", messages = listOf(m("a", 1))))
-        copies.shownAway(listOf("c", "not-held"))
+        copies.away(shown("c", "not-held"))
         // A push's own read of what came before, then another message by push.
         assertTrue(copies.readAhead("c", "e.1", HistorySyncResult("e.2", messages = listOf(m("a2", 2)))))
         copies.pushed("c", m("p", 10))
@@ -381,7 +461,7 @@ class ThreadCopyTest {
     @Test
     fun aStaleCopyDrawsOnlyANewerLineOfTheServersOwn() = runBlocking {
         val copies = copies(Memory().apply { conversations["c"] = KeptConversation(listOf(m("a", 1), m("b", 2)), revision = "e.1") })
-        copies.recallKept(listOf("c"))
+        copies.warm(shown("c"))
         assertEquals(listOf("a", "b"), copies.draw(listOf(row("c", m("x:preview", 10))), merge = null, connected = true) { null }.ids())
         assertEquals(listOf("a", "b"), copies.draw(listOf(row("c", m("old", 0))), merge = null, connected = true) { null }.ids())
         assertEquals(listOf("a", "b"), copies.draw(listOf(row("c", m("b", 2))), merge = null, connected = true) { null }.ids())
@@ -417,36 +497,163 @@ class ThreadCopyTest {
         copies.synced("text", HistorySyncResult("e.3", reset = true, messages = listOf(m("text:preview", 10, "text"), page.last()), moreOlder = true))
         assertFalse("a stand-in cannot establish the edge", draw(quiet).loaded)
         copies.synced("text", HistorySyncResult("e.4", reset = true, messages = page, moreOlder = true))
-        copies.markStale("text")
+        copies.allBehind()
         assertFalse(draw(quiet, text = row("text", m("new", 14, "text"))).loaded)
         copies.pushed("text", m("push", 14, "text"))
         assertFalse(draw(quiet).loaded)
     }
 
     @Test
-    fun aPartialRangeStaysThroughReconnectFailureAndRetry() {
+    fun aPartialRangeStaysThroughReconnectFailureAndRetry() = runBlocking {
         val copies = copies()
         val page = (10L..12L).map { m("t$it", it, "text") }
         val quiet = m("q", 8, "quiet")
         val rows = listOf(row("text", page.last()), row("quiet", quiet).copy(lastActivity = quiet.timestamp))
         val group = merged(rows)
+        val merge = shown("text", "quiet")
         fun draw(connected: Boolean) = copies.draw(rows, group, connected) { null }
         copies.synced("text", HistorySyncResult("e.1", messages = page, moreOlder = true))
-        copies.beginReading(listOf("quiet"))
-        copies.shownAway(group.ids)
-        assertTrue(draw(false).loaded)
+        asked.clear()
+        online = false
+        val hold = CompletableDeferred<Unit>().also { holding = it }
+        val opening = launch(Dispatchers.Unconfined) { copies.opened(merge) { assertTrue(draw(false).loaded) } }
         assertTrue(draw(true).loaded)
-        copies.endReading(group.ids)
-        copies.pageFailed("quiet")
+        hold.complete(Unit)
+        opening.join()
         val failed = draw(true)
         assertTrue(failed.loaded && failed.failed && !failed.fresh && !failed.olderAvailable)
-        assertEquals(listOf("quiet"), copies.retry(group.ids).also(copies::beginReading))
-        assertTrue(draw(true).loaded && !draw(true).failed)
-        copies.synced("quiet", HistorySyncResult("e.1", messages = listOf(quiet)))
-        copies.endReading(group.ids)
+        holding = null
+        answer("quiet", HistorySyncResult("e.1", messages = listOf(quiet)))
+        copies.retry(merge) { assertTrue(draw(true).loaded && !draw(true).failed) }
+        assertEquals("only the one with no page", listOf("quiet", "quiet"), asked)
         val synced = draw(true)
         assertTrue(synced.loaded && synced.fresh && synced.olderAvailable && !synced.failed && !synced.provisional)
         assertEquals(page.map { it.id }, copies.mergeThread(rows, connected = true))
+    }
+
+    /** A call record a merge draws from its preview is never read, held or waited for, even one read when it stood alone; the others are read as ever. */
+    @Test
+    fun aFoldedCallIsNeitherReadNorWaitedFor() = runBlocking {
+        val memory = Memory()
+        val copies = copies(memory)
+        val rang = m("rang", 3, "call")
+        copies.synced("call", HistorySyncResult("e.1", messages = listOf(rang)))
+        copies.allBehind()
+        asked.clear()
+        val merge = shown("text", "call", folded = setOf("call"))
+        val chats = listOf(row("text", m("t2", 2)), ChatSummary(id = "call", preview = rang, isCallHistory = true))
+        fun drawn() = copies.draw(chats, merged(chats), connected = true) { id -> if (id == "call") rang else null }
+        answer("text", HistorySyncResult("e.1", messages = listOf(m("t1", 1), m("t2", 2))))
+        copies.opened(merge) {
+            assertFalse("the text's page is awaited", drawn().loaded)
+            assertEquals(listOf("text"), copies.missing(merge))
+        }
+        assertEquals(listOf("text"), asked)
+        assertTrue(drawn().loaded && drawn().fresh)
+        assertEquals(listOf("t1", "t2", "rang"), drawn().ids())
+        assertFalse(copies.holds("call"))
+        assertEquals("nor counted as opened", listOf(listOf("text")), memory.visits)
+        copies.connectionChanged()
+        copies.reconnect(merge)
+        assertEquals("nor read at a connection", listOf("text", "text@e.1"), asked)
+    }
+
+    /** An opening cut short while its page is on the way leaves nothing marked as being read: the next connection reads what never came. */
+    @Test
+    fun anOpeningCutShortLeavesItsPagesToTheNextConnection() = runBlocking {
+        val copies = copies()
+        val merge = shown("google", "messenger")
+        holding = CompletableDeferred()
+        val opening = launch(Dispatchers.Unconfined) { copies.opened(merge) }
+        assertEquals("on their way", emptyList<String>(), copies.owed(merge))
+        assertTrue("so a connection reads neither beside it", copies.reconnect(merge).redraw.isEmpty())
+        assertEquals(listOf("google", "messenger"), asked)
+        opening.cancel()
+        opening.join()
+        assertEquals(listOf("google", "messenger"), copies.owed(merge))
+        holding = null
+        for (id in merge.members) answer(id, HistorySyncResult("e.1", messages = listOf(m("$id-a", 1, id))))
+        assertTrue(copies.reconnect(merge).brought)
+        assertEquals(emptyList<String>(), copies.missing(merge))
+    }
+
+    /**
+     * At a connection the conversation on screen is read from its copies, each member once a connection unless it fell behind since; the others held wait until
+     * they are opened. What to draw again is the one on screen and each row that went behind, and only something new in it is to be read.
+     */
+    @Test
+    fun aConnectionReadsWhatIsOnScreenAndLeavesTheRestUntilOpened() = runBlocking {
+        val copies = copies()
+        for (id in listOf("google", "messenger", "closed")) copies.synced(id, HistorySyncResult("e.1", messages = listOf(m("$id-a", 1, id))))
+        val merge = shown("google", "messenger")
+        asked.clear()
+        val sameConnection = copies.reconnect(merge)
+        assertEquals("read on this connection already", emptyList<String>(), asked)
+        assertEquals("the closed one went behind", listOf("closed"), sameConnection.redraw)
+        assertFalse(sameConnection.brought)
+        copies.connectionChanged()
+        answer("google", HistorySyncResult("e.1"))
+        // Messenger's does not come: that member is behind now, and says so.
+        val next = copies.reconnect(merge)
+        assertEquals(setOf("google@e.1", "messenger@e.1"), asked.toSet())
+        assertEquals(listOf("merged:x", "messenger"), next.redraw)
+        assertFalse("nothing new", next.brought)
+        assertTrue(copies.isStale("messenger") && !copies.isStale("google"))
+        // Behind a change, one already read on this connection is read again.
+        assertTrue(copies.changed(HistoryChange("google", from = "e.5", to = "e.6", messages = listOf(m("google-c", 3, "google")))))
+        asked.clear()
+        answer("google", HistorySyncResult("e.6", messages = listOf(m("google-b", 2, "google"), m("google-c", 3, "google"))))
+        answer("messenger", HistorySyncResult("e.1"))
+        val behind = copies.reconnect(merge)
+        assertEquals(setOf("google@e.1", "messenger@e.1"), asked.toSet())
+        assertTrue("something new", behind.brought)
+        assertEquals(listOf("merged:x"), behind.redraw)
+        asked.clear()
+        answer("closed", HistorySyncResult("e.1"))
+        copies.opened(shown("closed"))
+        assertEquals("read when opened", listOf("closed@e.1"), asked)
+    }
+
+    /** The diary is told how long ago a conversation began opening and how its pages went, for the visit on screen. */
+    @Test
+    fun aVisitSaysHowItsPagesWent() = runBlocking {
+        val copies = copies()
+        val c = shown("c")
+        now = 100
+        assertEquals("not open", -1L to "not_yet", copies.sinceOpened("c") to copies.pageOf("c"))
+        now = 140
+        copies.opened(c) { now = 150; assertEquals(10L to "not_yet", copies.sinceOpened("c") to copies.pageOf("c")) }
+        assertEquals("failed", copies.pageOf("c"))
+        answer("c", HistorySyncResult("e.1", messages = listOf(m("a", 1))))
+        copies.opened(c)
+        assertEquals("came", copies.pageOf("c"))
+        copies.opened(c)
+        assertEquals("nothing to read", "none", copies.pageOf("c"))
+        copies.close(c)
+        assertEquals(-1L, copies.sinceOpened("c"))
+    }
+
+    /** A copy kept by an older app, with no revision, cannot take a change in place: it is read whole again when next opened. */
+    @Test
+    fun aCopyWithNoRevisionIsReadWholeAgain() = runBlocking {
+        val copies = copies()
+        copies.synced("old", HistorySyncResult("e.1", messages = listOf(m("a", 1, "old"))))
+        assertFalse(copies.cannotFollow("old") || copies.cannotFollow("not-held"))
+        copies.differs("old", "e.1")
+        assertTrue(copies.cannotFollow("old"))
+        copies.opened(shown("old"))
+        assertEquals(listOf("old", "old"), asked)
+    }
+
+    /** A row that left the list takes its copy with it, but for one on screen, which stays drawn until left. */
+    @Test
+    fun aConversationThatLeftTheListStaysWhileOnScreen() {
+        val copies = copies()
+        copies.synced("c", HistorySyncResult("e.1", messages = listOf(m("a", 1))))
+        copies.unlisted("c", onScreen = true)
+        assertTrue(copies.holds("c"))
+        copies.unlisted("c", onScreen = false)
+        assertFalse(copies.holds("c") || copies.isStale("c"))
     }
 
     /** A merge draws a call record from its preview, loaded without a read; a member not held draws the list's line and is not loaded. */
@@ -485,8 +692,10 @@ class ThreadCopyTest {
         copies.synced("c", HistorySyncResult("e.2", messages = listOf(m("a", 1))))
         assertTrue(copies.changed(HistoryChange("c", from = "e.5", to = "e.6", messages = listOf(m("b", 2)))))
         assertTrue(copies.isStale("c"))
-        assertEquals(listOf("c"), copies.toRead(listOf("c")))
         assertFalse(copies.draw(listOf(row("c", null)), merge = null, connected = true) { null }.fresh)
+        asked.clear()
+        copies.opened(shown("c"))
+        assertEquals("from its revision", listOf("c@e.2"), asked)
     }
 
     @Test
@@ -507,7 +716,7 @@ class ThreadCopyTest {
         copies.changed(HistoryChange("c", from = "e.2", to = "e.5", messages = listOf(m("b", 2))))
         copies.synced("c", HistorySyncResult("e.3", reset = true, messages = listOf(m("a", 1))))
         assertEquals(listOf("a", "b"), copies.messagesOf("c")!!.map { it.id })
-        assertEquals("e.5", copies.syncRevision("c"))
+        assertEquals("e.5", copies.revisionOf("c"))
     }
 
     /** An empty copy asks for the newest, not for what changed since its revision. */
@@ -515,7 +724,7 @@ class ThreadCopyTest {
     fun anEmptyCopySyncsFromNothing() {
         val copies = copies()
         copies.synced("c", HistorySyncResult("e.2"))
-        assertNull(copies.syncRevision("c"))
+        assertNull(copies.revisionOf("c"))
     }
 
     /** Closed copies past the newest few go from memory, kept on the phone first; the one on screen and one with a send on its way stay. */
@@ -525,7 +734,7 @@ class ThreadCopyTest {
         val copies = copies(memory)
         val ids = (0..ThreadCopy.HELD_CLOSED + 2).map { "c$it" }
         for (id in ids) {
-            copies.visit(listOf(id))
+            copies.open(shown(id))
             copies.synced(id, HistorySyncResult("e.1", messages = listOf(m("$id-a", 1, id))))
         }
         // Changed here since it was last kept: kept again as it goes.
@@ -542,7 +751,7 @@ class ThreadCopyTest {
     fun withNothingKeptOnThePhoneNothingIsLetGo() {
         val copies = copies(memory = null)
         val ids = (0..ThreadCopy.HELD_CLOSED + 2).map { "c$it" }
-        for (id in ids) { copies.visit(listOf(id)); copies.synced(id, HistorySyncResult("e.1", messages = listOf(m("$id-a", 1, id)))) }
+        for (id in ids) { copies.open(shown(id)); copies.synced(id, HistorySyncResult("e.1", messages = listOf(m("$id-a", 1, id)))) }
         assertTrue(copies.letGo(emptyList()) { false }.isEmpty())
     }
 
@@ -794,13 +1003,14 @@ class ThreadCopyTest {
     fun aMemberOpeningShortOfItsNewestHoldsTheMergeBack() = runBlocking {
         val copies = copies(Memory().apply { conversations["google"] = KeptConversation((10L..20L).map { m("g$it", it, "google") }, hasMore = true, revision = "e.1") })
         copies.synced("messenger", HistorySyncResult("e.1", messages = (1L..30L).map { m("f$it", it, "messenger") }, moreOlder = true))
-        copies.recallKept(listOf("google"))
+        copies.warm(shown("google"))
         val newest = m("g40", 40, "google")
         val lines = mapOf("google" to newest)
         assertEquals(java.time.Instant.ofEpochSecond(10 * 60), copies.readBackTo(listOf("google", "messenger"), { false }, lines::get))
-        copies.beginReading(listOf("google"))
-        assertEquals(newest.timestamp, copies.readBackTo(listOf("google", "messenger"), { false }, lines::get))
-        copies.endReading(listOf("google"))
+        var held: java.time.Instant? = null
+        copies.opened(shown("google", "messenger")) { held = copies.readBackTo(listOf("google", "messenger"), { false }, lines::get) }
+        assertEquals(newest.timestamp, held)
+        assertEquals("the read is over", java.time.Instant.ofEpochSecond(10 * 60), copies.readBackTo(listOf("google", "messenger"), { false }, lines::get))
         assertNull("one conversation is never held back", copies.readBackTo(listOf("google"), { false }, lines::get))
     }
 
@@ -876,10 +1086,9 @@ class ThreadCopyTest {
         assertTrue(copies.readAhead("c", null, HistorySyncResult("e.3", reset = true, messages = listOf(m("a", 1), line))))
         assertEquals("e.3", copies.aheadSince("c"))
         assertEquals("e.3", memory.conversations["c"]!!.revision)
-        copies.beginReading(copies.toRead(listOf("c")))
-        assertEquals(1, copies.recallKept(listOf("c"))!!.size)
-        val drawn = copies.draw(listOf(row("c", line)), merge = null, connected = true) { null }
-        assertEquals(listOf("a", "line"), drawn.ids())
+        var drawn: ThreadCopy.Drawn? = null
+        copies.opened(shown("c")) { drawn = copies.draw(listOf(row("c", line)), merge = null, connected = true) { null } }
+        assertEquals(listOf("a", "line"), drawn!!.ids())
         assertTrue("nothing waits for the page", drawn.leftOut.isEmpty())
     }
 
@@ -888,7 +1097,7 @@ class ThreadCopyTest {
     fun theListsWalkReadsOnlyWhatIsNotKept() = runBlocking {
         val memory = Memory().apply { conversations["kept"] = KeptConversation(listOf(m("k", 1)), revision = "e.1") }
         val copies = copies(memory)
-        copies.visit(listOf("held"))
+        copies.open(shown("held"))
         copies.synced("held", HistorySyncResult("e.2", messages = listOf(m("h", 1), m("h2", 2))))
         assertEquals(listOf("new"), copies.notKept(listOf("kept", "held", "new")))
         assertTrue(copies.readAhead("new", null, HistorySyncResult("e.3", reset = true, messages = listOf(m("n", 1)))))
@@ -903,23 +1112,23 @@ class ThreadCopyTest {
         val saved = KeptConversation(listOf(m("q", 1, "quiet")), revision = "e.1")
         memory.conversations["quiet"] = saved
         val copies = copies(memory)
-        copies.recallKept(listOf("quiet"))
+        copies.warm(shown("quiet"))
         copies.keepAll()
         copies.localMessages("other")
         copies.notKept(listOf("quiet", "other"))
         assertTrue(memory.visits.isEmpty())
-        copies.visit(listOf("quiet", "active"))
+        copies.open(shown("quiet", "active"))
         copies.synced("quiet", HistorySyncResult("e.1"))
         assertTrue(memory.conversations["quiet"] === saved)
         assertEquals(listOf(listOf("quiet", "active")), memory.visits)
-        copies.visit(listOf("quiet", "active"))
+        copies.open(shown("quiet", "active"))
         assertEquals(2, memory.visits.size)
     }
 
     @Test
     fun aReadAheadTakesNothingIntoAHeldCopyThatMoved() = runBlocking {
         val copies = copies()
-        copies.visit(listOf("c"))
+        copies.open(shown("c"))
         copies.synced("c", HistorySyncResult("e.2", messages = listOf(m("a", 1))))
         assertFalse(copies.readAhead("c", "e.1", HistorySyncResult("e.3", messages = listOf(m("b", 2)))))
         assertTrue(copies.readAhead("c", "e.2", HistorySyncResult("e.3", messages = listOf(m("b", 2)))))
@@ -928,7 +1137,7 @@ class ThreadCopyTest {
 
     /** Recalling multiple merge members runs their disk reads in parallel and deduplicates overlapping recalls of the same member. */
     @Test
-    fun recallKeptReadsMembersInParallelAndDeduplicatesInFlightReads() = runBlocking {
+    fun warmingReadsMembersInParallelAndDeduplicatesInFlightReads() = runBlocking {
         val bothEntered = java.util.concurrent.CountDownLatch(2)
         val release = java.util.concurrent.CountDownLatch(1)
         val calls = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
@@ -945,13 +1154,13 @@ class ThreadCopyTest {
                 return KeptConversation(listOf(m("$chatId-1", 1, chatId)), revision = "e.1")
             }
         }
-        val copies = ThreadCopy(store, this, {}, Dispatchers.IO) { now }
-        val first = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { copies.recallKept(listOf("a", "b")) }
+        val copies = ThreadCopy(store, this, {}, { online }, { _, _ -> null }, Dispatchers.IO) { now }
+        val first = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { copies.warm(shown("a", "b")) }
         assertTrue("both parallel reads started", bothEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
-        val second = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { copies.recallKept(listOf("a", "b")) }
+        val second = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { copies.warm(shown("a", "b")) }
         release.countDown()
-        assertEquals(2, first.await()!!.size)
-        assertEquals(2, second.await()!!.size)
+        assertEquals(2, first.await().size)
+        assertEquals(2, second.await().size)
         assertEquals(1, calls["a"]!!.get())
         assertEquals(1, calls["b"]!!.get())
         assertTrue(copies.holds("a") && copies.holds("b"))
