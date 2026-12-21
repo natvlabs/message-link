@@ -231,6 +231,22 @@ class PolishTest {
         assertTrue("Still on the first photo", device.hasObject(By.text("1 / 2")))
     }
 
+    @Test fun aSearchResultOpensItsConversationAtThatMessage() = sample { scenario ->
+        // Tommy's is in the list already, its message further back than the newest page.
+        val words = "Older message 37 of 120"
+        device.pressBack()
+        assertNotNull(device.wait(Until.findObject(By.res("list.container")), 5_000))
+        scenario.onActivity { ViewModelProvider(it)[InboxStore::class.java].query = words }
+        val result = device.wait(Until.findObject(By.res("search.message")), 10_000)
+        assertNotNull(result)
+        result.click()
+        val open = device.wait(Until.findObject(By.text("Open conversation")), 5_000)
+        assertNotNull(open)
+        open.click()
+        assertNotNull(device.wait(Until.findObject(By.res("compose.field")), 10_000))
+        assertNotNull("The conversation must open at the message found", device.wait(Until.findObject(By.textContains(words)), 10_000))
+    }
+
     @Test fun scrollingBackShowsTheDayAndTheWayBackToTheLatest() = sample(SampleWorld.messenger("tommy")) {
         repeat(3) { device.swipe(device.displayWidth / 2, device.displayHeight / 3, device.displayWidth / 2, device.displayHeight * 3 / 4, 20) }
         assertNotNull("Jump to latest shows", device.wait(Until.findObject(By.desc("Jump to latest message")), 5_000))
