@@ -335,33 +335,35 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
                 // who moves on after two seconds ("stopped=left" after 2 of 5). The members already read follow; the order among each is kept.
                 pending = [.. pending.OrderByDescending(entry => unreadNow.Contains(entry.Message.ChatId))];
                 if (history.ActiveChatId != displayId || screen.Closed) { stopped = "left"; return; }
-                for (var i = 0; i < pending.Count; i++)
-                    pending[i] = pending[i] with { Attempt = chats.ApplyPendingRead(pending[i].Message.ChatId, pending[i].Boundary) };
+                // One redraw of the list for all of them. Most often every member is known already, and a conversation with linked calls
+                // can have twenty of them: a redraw each came at every look at it.
+                using (chats.PublishOnce())
+                {
+                    for (var i = 0; i < pending.Count; i++)
+                        pending[i] = pending[i] with { Attempt = chats.ApplyPendingRead(pending[i].Message.ChatId, pending[i].Boundary) };
+                    for (var i = 0; i < pending.Count; i++)
+                        if (pending[i].Known) Confirm(i);
+                }
                 shownMs = (long)clock.GetElapsedTime(began).TotalMilliseconds;
                 // Read once it was seen: the whole conversation was viewable just above. Leaving the window (the console's
                 // shortcut, a second after opening) does not stop the services still waiting their turn, or only the one listed
                 // first would be read. Only opening another conversation stops it.
                 for (var i = 0; i < pending.Count; i++)
                 {
-                    var (message, boundary, attempt, isKnown) = pending[i];
+                    var (message, _, _, isKnown) = pending[i];
                     if (history.ActiveChatId != displayId || screen.Closed || request.IsCancellationRequested) { stopped = "left"; break; }
+                    // Shown read above, but it counts as this read only once its turn comes: a mark or a snooze made while an earlier member's
+                    // service was slow to answer, and the conversation left, is the person's newest word.
+                    if (isKnown) { known++; anyRead = true; continue; }
                     try
                     {
-                        if (!isKnown)
-                        {
-                            await ports.Reads().MarkReadAsync(message.ChatId, message.Id, request.Token);
-                            if (!await at.StillAsync(request.Token)) { stopped = "profile"; return; }
-                            mergedAcknowledgements[profile + "\n" + MessageIdentity.Key(message)] = (boundary, clock.GetTimestamp());
-                            if (mergedAcknowledgements.Count > 2000) mergedAcknowledgements.Remove(mergedAcknowledgements.Keys.First());
-                            marked++; told.Add(message.ChatId);
-                        }
-                        else known++;
-                        // A known marker with no pending change must not restart its grace.
-                        var linkedCall = message.CallKind is "missed" or "voicemail" && ports.Merges().Find(displayId)?.VoiceCalls is not null;
-                        if (!isKnown || attempt != 0 || linkedCall)
-                            chats.ApplyAcknowledgedRead(message.ChatId, boundary, attempt, linkedCall);
+                        await ports.Reads().MarkReadAsync(message.ChatId, message.Id, request.Token);
+                        if (!await at.StillAsync(request.Token)) { stopped = "profile"; return; }
+                        mergedAcknowledgements[profile + "\n" + MessageIdentity.Key(message)] = (pending[i].Boundary, clock.GetTimestamp());
+                        if (mergedAcknowledgements.Count > 2000) mergedAcknowledgements.Remove(mergedAcknowledgements.Keys.First());
+                        marked++; told.Add(message.ChatId);
+                        Confirm(i);
                         anyRead = true;
-                        pending[i] = pending[i] with { Attempt = 0 };
                     }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception) { failed++; /* One unavailable account cannot prevent other displayed messages being read. */ }
@@ -370,8 +372,17 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
             finally
             {
                 // Whatever was shown read and not confirmed (a failure, leaving, a sign-out) is shown as it was.
+                using var held = chats.PublishOnce();
                 foreach (var (message, boundary, attempt, _) in pending)
                     if (attempt != 0) chats.CancelPendingRead(message.ChatId, boundary, attempt);
+            }
+            void Confirm(int i)
+            {
+                var (message, boundary, attempt, isKnown) = pending[i];
+                // A known marker with no pending change must not restart its grace.
+                var linkedCall = message.CallKind is "missed" or "voicemail" && ports.Merges().Find(displayId)?.VoiceCalls is not null;
+                if (!isKnown || attempt != 0 || linkedCall) chats.ApplyAcknowledgedRead(message.ChatId, boundary, attempt, linkedCall);
+                pending[i] = pending[i] with { Attempt = 0 };
             }
             if (anyRead && ports.Merges().Find(displayId) is { } group && (group.MarkedUnread || group.SnoozedUntil is not null))
             {
