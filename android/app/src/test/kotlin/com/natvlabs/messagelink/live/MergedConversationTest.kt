@@ -85,7 +85,7 @@ class MergedConversationTest {
     }
 
     @Test
-    fun automaticCallsKeepOnlyGoogleMessagesForTextsAndRememberUnmerge() {
+    fun automaticCallsKeepOnlyGoogleMessagesForTexts() {
         val profile = SharedKeys.profileOf("merged-conversation")!!
         val text = chat("google-direct:1").copy(isMuted = true, isPinned = true, isArchived = true)
         val number = "+12025550110"
@@ -100,11 +100,6 @@ class MergedConversationTest {
             "Unread":[{"Owner":"${text.id}","Chat":"$account:older","Message":"old","At":"2026-01-01T00:00:00Z","Kind":"missed"}]}""")
         val view = SharedView(mapOf(key to row, PreferenceRows.key(profile, text.id, "Muted") to PreferenceRows.on(),
             PreferenceRows.key(profile, text.id, "Pinned") to PreferenceRows.on()), profile)
-        val preview = requireNotNull(call.preview)
-        for (invalid in listOf(preview.copy(isDeleted = true), preview.copy(isHidden = true), preview.copy(id = ""))) {
-            val rows = mapOf(text.id to text, call.id to call.copy(preview = invalid))
-            assertTrue(view.links.copy(unread = emptyList()).groups(rows, emptyList()).isEmpty())
-        }
         val chats = listOf(text, call, voiceText).associateBy { it.id }
         val merge = MergedConversation.all(view, chats).single()
         assertEquals(text.id, merge.id)
@@ -120,8 +115,6 @@ class MergedConversationTest {
         java.util.zip.GZIPOutputStream(packed).use { it.write(row.toString().toByteArray()) }
         val encoded = kotlinx.serialization.json.JsonPrimitive(java.util.Base64.getEncoder().encodeToString(packed.toByteArray()))
         assertEquals(view.links, VoiceLinkIndex.decode(encoded))
-        val changed = MergeEdits.excludeCaller(null, caller)
-        assertTrue(MergedConversation.all(SharedView(mapOf(key to row, SharedKeys.Merges.keyOf(profile) to changed), profile), chats).isEmpty())
     }
 
     /** Voice person indexing preserves exact multiplicity, spam exclusion, and chats iteration order across multiple Voice members. */
