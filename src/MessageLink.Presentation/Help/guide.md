@@ -1,12 +1,12 @@
 # The Message Link guide
 
-Use the contents on the left, or search every chapter with the box above them. Press <kbd>F1</kbd> anywhere in Message Link to come back here.
+Search all chapters above the contents, or choose a topic on the left. Press <kbd>F1</kbd> to return to this guide.
 
 > **Tip:** New to Message Link? The two-minute tour points out what's easy to miss. Choose **Take a tour** under the contents, or **More options → Quick tour** in the main window.
 
 ## 1. Getting started {#basics}
 
-**Message Link** is a native Windows 11 app that puts your texts and chats in one inbox. Your Message Link Server, which runs on this PC or on another computer you own, connects to these services for it:
+Use **Message Link** on Windows 11 to read and send messages from one inbox. Your Message Link Server runs on this PC or another computer you own. It connects to these services.
 
 - **Google Messages**: your Android phone's texts, MMS and RCS chats.
 - **Messenger**: your Facebook Messenger chats, including end-to-end encrypted ones.
@@ -14,74 +14,71 @@ Use the contents on the left, or search every chapter with the box above them. P
 - **Instagram**: your direct messages.
 - **Hermes**: a conversation with each of your Hermes assistants.
 
-A web page opens only when a service asks you to sign in or you open your server's page. Message Link follows Windows' own settings: animations switch off with Windows' *Animation effects*, high contrast uses your system colors, and every button has a name for screen readers.
+Sign-in and the server page use web pages. Message Link follows Windows' *Animation effects* and high contrast settings. Buttons have names for screen readers.
 
 ### The window at a glance {#window}
 
-- **The conversation list** is on the left. Each row shows the person or group, a preview of the newest message and when it arrived. A small badge on the photo says which service it is from when you have more than one account connected.
-- **The filters** sit above the list: a view (Messages, Unread, Archive, Spam, Drafts), the services, and your labels. See [Narrowing the list](#filters-and-views).
+- **The conversation list** on the left shows the person or group, the latest message and its time. With several accounts connected, a badge on each photo identifies the service.
+- **The filters** above the list let you choose a view, services and labels. See [Narrowing the list](#filters-and-views).
 - **The conversation** is on the right, with the message box at the bottom.
-- **The search box** is in the title bar (<kbd>Ctrl+E</kbd>), with **Back** and **Forward** buttons beside it. In a very narrow window it becomes a magnifier button that opens the box.
+- **The search box** (<kbd>Ctrl+E</kbd>) sits beside **Back** and **Forward** in the title bar. In a narrow window, select the magnifier to search.
 - **More options** (⋯) above the list has Search messages, Commands, the Help guide, the tour, the keyboard shortcuts and Settings. **New chat** is next to it.
 
-In a narrow window (under 800 pixels wide) Message Link shows one pane at a time, the list or the conversation, with a **Back to conversations** button. You can also collapse the list to a strip of photos: see [Compact list](#compact-list).
+Below 800 pixels wide, use **Back to conversations** to switch from a chat to the list. To show just the photos, use the [Compact list](#compact-list).
 
 ### Connecting your services {#connecting}
 
-Your accounts are connected on your Message Link Server's page, whether the server is this PC's own or one on your network. Open **Settings** (<kbd>Ctrl+,</kbd>). It opens on **Connections**, where each service has a card with a row for each account and its status: **Connected**, or why it isn't (see [Accounts](#settings-accounts)). Choose a service's card to open it on the server's page, then choose **Connect** there. When the server is this PC's own, its page opens in a Message Link window; a server elsewhere opens in your browser.
+Open **Settings** (<kbd>Ctrl+,</kbd>) → **Connections**. Select a service, then **Connect** on the server page. It opens in Message Link for this PC's server or in your browser for another server. Check each account's [status](#settings-accounts) under **Connections**.
 
-- **Google Messages**: on your phone, open Google Messages, tap your account picture, then choose **Device pairing**, and follow the server's page. It needs an Android phone; an iPhone can't pair.
+- **Google Messages** requires an Android phone. In Google Messages, tap your account picture → **Device pairing** and follow the server page instructions. An iPhone can't pair.
 - **Messenger**: sign in to Facebook, then choose **Done**. Encrypted conversations turn on after each new sign-in.
-- **Instagram**: sign in with your Instagram username and password. *Log in with Facebook* isn't supported.
 - **Google Voice**: sign in at voice.google.com. Add more numbers with **Add a number** in a number's **⋯** menu on the server page; each signs in separately.
-- **Hermes**: on your Message Link Server's page, select **Add an assistant** and run the command it shows where Hermes runs. The command lists your Hermes profiles and adds the ones you choose. There's no sign-in. See [Hermes](#service-hermes).
+- **Instagram**: sign in with your Instagram username and password. *Log in with Facebook* isn't supported.
+- **Hermes** requires no sign-in. Select **Add an assistant**, run the command where Hermes runs and choose the profiles to add. See [Hermes](#service-hermes).
 
-How a sign-in on the server looks is in [Signing in on the server](#server-sign-in).
-
-Each service's details, limits and fixes are in [What each service can do](#services).
+See [Signing in on the server](#server-sign-in) for sign-in steps and [What each service can do](#services) for limits and fixes.
 
 ### Your first run {#first-run}
 
-Until something is set up, Message Link opens on the welcome screen. It says what Message Link is and offers three ways in:
+On the welcome screen, choose how to start.
 
-- **Sign in on this PC** opens Settings → Connections, where you connect your accounts. See [Connecting your services](#connecting).
-- **Connect to a Message Link Server** joins a server you already run on another computer, which keeps your accounts connected for this PC and your phone. See [Using a Message Link Server](#messages-server).
-- **Try sample conversations** opens a demo with example conversations. See [Sample conversations](#sample-conversations).
+- **Sign in on this PC** opens Settings → Connections to [connect your services](#connecting).
+- **Connect to a Message Link Server** joins a [server you already run](#messages-server) for your PC and phone.
+- **Try sample conversations** opens a [demo](#sample-conversations) without connecting an account.
 
-The welcome's last line says Message Link is also available for Android, with a Message Link Server. **Learn more** opens the Message Link website.
+Choose **Learn more** for details about using Message Link on Android with a server.
 
-Until something is set up, the title bar has no search or navigation controls, because they act on your conversations. Anything else that needs an account, such as **New chat** (<kbd>Ctrl+N</kbd>), search, the tray menu's **New chat** and the taskbar's tasks, tells you it needs one and offers **Sign in on this PC**. The tray's **Open Message Link** brings back the welcome, and **Settings** opens Settings.
+Search and navigation appear in the title bar after setup. Until then, search, **New chat** (<kbd>Ctrl+N</kbd>) and taskbar actions offer **Sign in on this PC**. From the tray, **Open Message Link** returns to the welcome screen and **Settings** opens Settings.
 
-Once an account connects or you join a server, the welcome doesn't come back. If you later sign out of every account, the conversation list offers **Add an account** instead.
+Once you connect an account or join a server, you won't see the welcome screen again. If you sign out of every account, choose **Add an account** in the conversation list.
 
 #### Set up Message Link
 
-After your first account connects, **Set up Message Link** covers the window with a few short steps, once. Each step shows a picture of what it changes beside its choices.
+After you connect your first account, **Set up Message Link** walks you through these choices once. You can change them later in Settings.
 
-1. **Choose how it looks** sets the **Theme** (**Light**, **Dark** or **Same as Windows**), shown on the window as you pick, and whether conversation photos have **Service icons**.
-2. **Set up notifications** turns notifications on or off and sets **Show contact name**, **Show message content** and **Show contact photo**. The message and the photo show only along with the name. It also sets one sound for every service, with a button to play it. The sample notification in the picture changes as you choose.
-3. **Reach your server from anywhere** appears on a PC that uses a server elsewhere. Choose **Sign in to Tailscale**, then keep this PC signed in: Tailscale signs a PC out after a few months unless its key expiry is disabled. **Open this PC in Tailscale** opens its page in Tailscale's admin console, where you choose **Machine settings**, then **Disable key expiry**, as the picture shows. The step notices when that's done. It is left out when this PC already reaches the server through the Tailscale app, or is signed in with key expiry off.
-4. **Start with Windows** starts Message Link in the system tray when you sign in to Windows, so new messages reach you before you open it. It is on to begin with, and **Done** saves it. This step is left out when Start with Windows is turned off in Windows' Startup apps.
-5. **Support Message Link** is the last step. Message Link is free, and **Support on Ko-fi** opens a page for an optional donation, which doesn't unlock anything. **Done** finishes either way.
+1. **Choose how it looks** previews the **Theme** (**Light**, **Dark** or **Same as Windows**) and **Service icons** on conversation photos.
+2. **Set up notifications** turns alerts on or off. Preview **Show contact name**, **Show message content** and **Show contact photo**. Content and photos require the name. Choose and play a sound for all services.
+3. **Reach your server from anywhere** appears for a server on another computer. Choose **Sign in to Tailscale**. To stay signed in beyond a few months, select **Open this PC in Tailscale** → **Machine settings** → **Disable key expiry**. Setup detects the change. This step disappears if key expiry is already off for your signed-in PC or the Tailscale app already reaches the server.
+4. **Start with Windows** starts Message Link in the tray at sign-in so you get notifications immediately. Setup preselects it. Choose **Done** to save it. If you've disabled it in Windows' Startup apps, setup skips this step.
+5. **Support Message Link** offers an optional donation through **Support on Ko-fi**. All features are free. Choose **Done** either way.
 
-Choices apply as you make them, except Start with Windows, which **Done** saves. **Back** and **Next** move between the steps. **Skip setup** keeps what you've set and finishes; it is on every step before **Start with Windows**, or before the last step when Start with Windows is left out. <kbd>Esc</kbd> does the same, and after **Start with Windows** it finishes as **Done** does.
+Use **Back** and **Next** to move between steps. Choices apply immediately except **Start with Windows**, which **Done** saves. **Skip setup** keeps your choices and exits. It's available before **Start with Windows** or, if that step is missing, before the last step. <kbd>Esc</kbd> skips setup too. After **Start with Windows**, it works like **Done**.
 
-A new theme takes effect when Message Link restarts, so Message Link restarts as the steps finish, and the last step tells you so beside **Done**. Every choice is also in Settings. A Google Voice account added later starts with the default sound; change it in Settings → Notifications → Sounds and privacy.
+If you change the theme, the last step tells you Message Link will restart to apply it. Google Voice accounts added later use the default sound. Change it in Settings → Notifications → Sounds and privacy.
 
 #### After setup
 
-- **The tour** is offered once: after your first account connects, the setup steps are done and your conversations are on screen, or while you look around the sample conversations. It never runs over the welcome. **Not now** skips it. You can take it any time from **More options → Quick tour**, the command palette, Settings → About, or this guide.
-- **Closing the window** the first time leaves Message Link running in the system tray, and a quiet notification tells you: "Message Link is still running." Choose **Close Message Link** from the tray icon to exit (**Quit Message Link** on a PC that uses a server elsewhere).
-- **If Message Link closed unexpectedly** last time, a notice tells you and offers **Save logs**, in case you want to send them to whoever helps you.
+- **The tour** appears once when setup finishes and your conversations appear, or in the sample. Choose **Not now** to skip it. Replay it from **More options → Quick tour**, the command palette, Settings → About or this guide.
+- **Closing the window** leaves Message Link in the tray by default. The first time, you'll see “Message Link is still running.” To exit, choose **Close Message Link** in the tray, or **Quit Message Link** if your server runs elsewhere.
+- **After an unexpected exit**, choose **Save logs** in the notice if you need help troubleshooting.
 
 ### Sample conversations {#sample-conversations}
 
-**Try sample conversations** on the welcome lets you try Message Link before connecting anything.
+Choose **Try sample conversations** on the welcome screen. Message Link reopens with examples from four services, including groups, merged chats, labels, archived chats and spam.
 
-- Message Link closes and opens again on a demo with example conversations on all four services: friends, family and groups, one person on two services linked into one conversation, three labels, and archived and spam conversations. A banner across the top says nothing there is real and nothing you write or do there is sent.
-- **Nothing is sent.** The message box shows a note instead of sending, and a reaction, a new chat or a new group shows the same note instead of happening. Settings won't join a server or open a server's page here.
-- **Your own data stays closed.** The sample keeps its own temporary folder, which is removed when it ends. It shows no notifications, has no tray icon or taskbar menu, and doesn't start with Windows.
-- **Leave sample** in the banner opens Message Link again on the welcome. Closing the window ends the sample too.
+- **Nothing is sent.** Try sending, reacting or starting a chat or group to see a reminder. You can't join a server or open its page here.
+- **Your own data stays closed.** The demo uses a temporary folder and removes it when you leave. It has no notifications, tray icon, taskbar menu or Windows startup.
+- Choose **Leave sample** in the banner to return to the welcome screen. Closing the window also ends the demo.
 
 ### Getting help {#getting-help}
 
@@ -94,7 +91,7 @@ A new theme takes effect when Message Link restarts, so Message Link restarts as
 
 ## 2. Keyboard shortcuts {#keyboard-shortcuts}
 
-Press <kbd>Ctrl+/</kbd> any time for the list inside the app. Shortcuts don't run while a dialog or the photo viewer is open.
+Press <kbd>Ctrl+/</kbd> to see the shortcuts in Message Link. Main window shortcuts pause while a dialog or the photo viewer is open.
 
 ### Anywhere in the main window {#keys-main}
 
@@ -102,7 +99,7 @@ Press <kbd>Ctrl+/</kbd> any time for the list inside the app. Shortcuts don't ru
 |---|---|
 | <kbd>F1</kbd> | Open this guide |
 | <kbd>Ctrl+N</kbd> | New chat |
-| <kbd>Ctrl+K</kbd> | Commands: do anything by name |
+| <kbd>Ctrl+K</kbd> | Find a command by name |
 | <kbd>Ctrl+E</kbd> | Search (the box in the title bar) |
 | <kbd>Ctrl+F</kbd> | Search in the open conversation |
 | <kbd>Ctrl+U</kbd> | Show only unread conversations, or all again |
@@ -141,22 +138,22 @@ Press <kbd>Ctrl+/</kbd> any time for the list inside the app. Shortcuts don't ru
 | Photos waiting to send | <kbd>Left</kbd>/<kbd>Right</kbd> move between them, <kbd>Alt+Left</kbd>/<kbd>Alt+Right</kbd> move the selected one, <kbd>Home</kbd>/<kbd>End</kbd> first or last, <kbd>Delete</kbd> remove |
 | Command palette | <kbd>Up</kbd>/<kbd>Down</kbd> choose, <kbd>Enter</kbd> run |
 | The divider beside the list | <kbd>Left</kbd>/<kbd>Right</kbd> resize the list in small steps |
-| Pop-out windows | <kbd>Ctrl+W</kbd> closes it; <kbd>Ctrl+F</kbd>, <kbd>Ctrl+Shift+M</kbd>, <kbd>Ctrl+Shift+P</kbd> and <kbd>Ctrl+`</kbd> work there too |
+| Pop-out windows | <kbd>Ctrl+W</kbd> closes the window. <kbd>Ctrl+F</kbd>, <kbd>Ctrl+Shift+M</kbd>, <kbd>Ctrl+Shift+P</kbd> and <kbd>Ctrl+`</kbd> also work here |
 | Chat console | See [Console keys](#console-keys) |
 | This guide | <kbd>Ctrl+F</kbd> search, <kbd>Alt+Left</kbd> back, <kbd>Esc</kbd> clear the search or close |
 | Anywhere in Windows | <kbd>Ctrl+Alt+Shift+M</kbd> shows Message Link (see [Global shortcut](#global-shortcut)) |
 
-> **Tip:** Ctrl+Shift+M, Ctrl+Shift+P and the palette's Mute show a short "Muted", "Unmuted", "Pinned" or "Unpinned" note. A mute set this way lasts until you unmute.
+> **Tip:** Ctrl+Shift+M and Ctrl+Shift+P briefly show “Muted”, “Unmuted”, “Pinned” or “Unpinned”. Muting with the shortcut or command palette lasts until you unmute.
 
 ## 3. Getting around {#getting-around}
 
 ### Commands (Ctrl+K) {#command-palette}
 
-<kbd>Ctrl+K</kbd> opens **Commands**: type part of what you want and press <kbd>Enter</kbd>. Every word you type must appear in the command's name; up to 40 matches show, with their shortcut on the right. It offers:
+Press <kbd>Ctrl+K</kbd>, type part of a command name and press <kbd>Enter</kbd>. **Commands** shows up to 40 matches with their shortcuts. Each match includes every word you typed.
 
 - **Search messages**, **Chat console**, **Saved messages**, **New chat**, **Open unread**, and **Quick replies…**
 - **Settings**, and each Settings page by name: *Settings → Connections*, *Notifications*, *Messaging*, *Appearance*, *Startup and tray*, *Storage and backup*, *Troubleshooting*, *About*.
-- **Connection health**, **Refresh conversations** (the list keeps itself up to date; this reloads it from every service), **Show service badges** or **Hide service badges**, **Keyboard shortcuts**, **Help guide** and **Quick tour**.
+- **Connection health**, **Refresh conversations** (reload the list from every service), **Show service badges** or **Hide service badges**, **Keyboard shortcuts**, **Help guide** and **Quick tour**.
 - **Pause notifications for 1 hour**, **Pause notifications until tomorrow morning**, or **Resume notifications** while paused.
 - **Open Google Messages in browser**, and the same for Messenger, Google Voice and Instagram.
 - **New label…** and **Show label: *name*** for each of your labels.
@@ -165,12 +162,12 @@ Press <kbd>Ctrl+/</kbd> any time for the list inside the app. Shortcuts don't ru
 
 ### Recent conversations (Ctrl+Tab) {#recent-switcher}
 
-<kbd>Ctrl+Tab</kbd> works like Alt+Tab for conversations.
+Tap <kbd>Ctrl+Tab</kbd> to return to your previous conversation.
 
-- A quick tap (letting go of Ctrl at once) jumps straight back to the conversation you had before.
-- Hold <kbd>Ctrl</kbd> and a strip of up to seven cards appears. Each <kbd>Tab</kbd> moves along it, <kbd>Shift</kbd> goes back, and letting go of Ctrl opens the highlighted one. Clicking a card opens it too.
-- <kbd>Esc</kbd>, any other key or switching window cancels without opening anything.
-- It remembers your last ten conversations, only in memory, and only those the list is showing now. Passing over one never opens it or marks it read.
+- Hold <kbd>Ctrl</kbd> to see up to seven cards. Press <kbd>Tab</kbd> to move forward or <kbd>Shift+Tab</kbd> to go back. Release Ctrl or click a card to open it.
+- Press <kbd>Esc</kbd>, press another key or switch windows to cancel. Highlighting a chat doesn't open it or mark it read.
+
+Message Link remembers the last ten chats for this session and offers only those visible in the current list.
 
 ### Back and forward {#back-and-forward}
 
@@ -186,21 +183,24 @@ Press <kbd>Ctrl+/</kbd> any time for the list inside the app. Shortcuts don't ru
 
 ### Rows {#rows}
 
-- While there's something unread, the **name** is bold and the time and preview are brighter. The **time** reads "Just now", "5 min ago", "2 hr ago", "Yesterday", then a date, and keeps itself fresh.
-- The **preview** shows the newest message: "You: …" for yours, and in groups the sender's first name, such as "Sam: …" (the full name when two members share it). It becomes **typing…** while someone types (not on Google Voice) and **Draft: …** while you have unsent text there.
-- **Pills** at the end of the preview: **Pinned** first, then your labels. At most two show; with more, the second becomes "+2" and its tooltip names the rest.
+- **Unread** conversations have a bold name and brighter time and preview. The time changes from “Just now” to minutes, hours, “Yesterday” and then a date.
+- **Previews** start with “You:” for your messages. Groups show the sender's first name, or full name if two people share it. Look for **typing…** while someone types (except on Google Voice) and **Draft: …** for unsent text.
+- **Pinned** appears before your labels. If more than two tags apply, hover over the count to see the rest.
 - **Small icons**: a red phone for a missed call, a gray phone for other calls, a voicemail icon, a muted bell (its tooltip says until when), and a bell for **Remind me later** ("Snoozed until …").
 - A small spinner replaces the time while a row updates; a thin bar shows while the list loads.
 - A merged conversation says **Merged** under its name instead of a service badge.
 
 ### Narrowing the list {#filters-and-views}
 
-Two dropdowns sit above the list.
+Use **View** and **Services** above the list. Active filters use your accent color and show a count.
 
-- **View**: **Messages**, **Unread** (<kbd>Ctrl+U</kbd>), **Archive**, **Spam** and **Drafts**; then your labels, once you have one: **All labels**, a tick for each label (choose several and a chat with any of them shows) and **Manage labels…**; then **Saved**, which opens your [saved messages](#saved-messages). With more than eight labels they fold into a **Labels** submenu. While a label is chosen the dropdown names it after its color dot, for example "Work", "Unread · Work" or "2 labels".
-- **Services**: **All services**, then each service, or each account when you have several of one (Voice numbers are listed separately). Tick several at once. Unread counts sit on the right; they include muted and archived conversations and leave out spam. With Google Voice connected there's also **Type**: All types, Messages, Calls or Voicemails (only **Calls** lists calls you answered or made). **Clear filters** appears while a filter is on, and **Show service badges** (<kbd>Ctrl+Shift+I</kbd>) is here too.
+- **View** offers **Messages**, **Unread** (<kbd>Ctrl+U</kbd>), **Archive**, **Spam** and **Drafts**. **Saved** opens [saved messages](#saved-messages).
+- Under **View**, select one or more labels to see chats with any of them. Choose **All labels** to reset or **Manage labels…** to edit them. More than eight appear under **Labels**. The menu shows the selected label and color or a label count.
+- Choose **All services** or select services or accounts individually. Google Voice numbers appear separately. Unread counts include muted and archived conversations but exclude spam.
+- With Google Voice, use **Type** to choose All types, Messages, Calls or Voicemails. Only **Calls** shows answered and outgoing calls.
+- **Services** also has **Show service badges** (<kbd>Ctrl+Shift+I</kbd>) and **Clear filters** when a filter is active.
 
-A dropdown that's filtering turns your accent color and shows a count, for example "Services (2)". Filters look only at conversations already loaded: **Load more conversations** at the bottom of the list fetches older ones. When a filter hides everything, the list offers **Clear filters** and **Load more conversations**.
+Filters search only loaded conversations. Choose **Load more conversations** at the bottom for older chats. If nothing matches, try that or **Clear filters**.
 
 ### The conversation menu {#conversation-menu}
 
@@ -211,7 +211,7 @@ Right-click a conversation, or use the **⋯** button in its header. You'll see,
 3. **Pin** or **Unpin**.
 4. **Mark as unread** (on a chat with nothing unread) or **Mark as read** (on one you marked unread).
 5. **Send read receipt**, after [private reading](#private-reading) kept a chat read in Message Link only.
-6. **Mute**: For 1 hour, For 8 hours, For 1 week, or Until I unmute. When muted it reads **Unmute (muted until …)**, or **Unmute** for a mute until you unmute. The phone's menu reads the same.
+6. **Mute** for **1 hour**, **8 hours**, **1 week** or **Until I unmute**. On PC and phone, **Unmute (muted until …)** shows when a timed mute ends. Otherwise choose **Unmute**.
 7. **Remind me later**: In 30 minutes, In 1 hour, In 3 hours, or At 6:00 PM (At 8:00 AM tomorrow when 6 PM is near). With a reminder set it reads **Cancel reminder**.
 8. **Labels**: tick your labels, **New label…** or **Manage labels…**
 9. **Archive** or **Unarchive**. Instagram's reads **Archive in Message Link**.
@@ -220,56 +220,54 @@ Right-click a conversation, or use the **⋯** button in its header. You'll see,
 12. **Merge with another conversation…**, or on a merged one **Merged conversations**, which holds **Add a conversation…**, **Remove a conversation…** and **Unmerge conversations…** See [Merged conversations](#linked-conversations).
 13. **Export conversation…**
 14. **Block and report spam…**, for one person's Google Messages chat, or **Not spam** for a Google Messages or Google Voice chat in Spam.
-15. **Delete…**, where the service allows it: Google Messages ("will be deleted from your phone"), Messenger ("deleted from Messenger, along with the history Message Link keeps of it") and Google Voice ("deleted from your Google Voice account"; the people in it keep theirs).
+15. **Delete…** removes the chat from your phone for Google Messages, from Messenger and its Message Link history for Messenger, or from your Google Voice account. Other Google Voice participants keep their copies. **You can't undo a deletion.**
 
 ### Compact list {#compact-list}
 
-The button at the left of the title bar collapses the list to a slim strip of photos with service badges and unread dots; hover for the name. The **Conversation list options** button keeps New chat, the View (with your labels) and Services menus and the ⋯ items within reach; a colored dot on it means a label filter is on. Drag the divider between the list and the conversation to set its width (240 to 640 pixels); Message Link remembers it, along with the window's size and whether it was maximized.
+Select the button at the left of the title bar to show just photos, service badges and unread dots. Hover for a name. **Conversation list options** includes New chat, View, Services and the ⋯ menu. A colored dot means a label filter is active.
+
+Drag the divider to set the list width (240 to 640 pixels). Message Link remembers the width, window size and whether you maximized the window.
 
 ### When Message Link opens {#on-launch}
 
-A normal launch opens your first conversation once. A start with Windows, which runs in the tray, waits until you first open the window yourself. Opening from a notification opens what you asked for instead.
+Message Link normally opens the first conversation. If it starts in the tray with Windows, it waits until you open the window. Selecting a notification opens that conversation instead.
 
 ## 5. Organizing conversations {#organizing}
 
-Pins, mutes, labels, reminders, unread marks and the names and photos you give conversations stay **in Message Link**. They never change anything in the services or their own apps. Your Message Link Server keeps them, so every device that uses it shows them.
+Your server shares pins, mutes, labels, reminders, unread marks and custom names and photos across your Message Link devices. These choices don't change the original service.
 
 ### Pins {#pins}
 
 - Pin a chat to keep it at the top of every view except Archive and Spam.
-- **Drag a pinned chat** to reorder your pins. The other pins slide aside to show where it will land, and the list scrolls when you drag near its edge.
+- **Drag a pinned chat** to reorder it. Drag near the edge to scroll.
 - <kbd>Ctrl+1</kbd> … <kbd>Ctrl+9</kbd> open pins in your order. The [taskbar jump list](#taskbar) shows up to nine pins alphabetically.
 - **Freeze pinned conversations** (Settings, Appearance) keeps your pins at the top of the inbox while the rest of the list scrolls. With many pins, they take up to half the list and scroll on their own. Filtered views and Unread scroll as usual.
 
 ### Labels {#labels}
 
-- **New label…** (from a conversation's menu, or Commands) asks for a name of up to 32 characters and one of eight colors: Red, Orange, Yellow, Green, Teal, Blue, Purple or Pink. A label made from a conversation's menu goes on that conversation at once.
+- Choose **New label…** in Commands or a conversation's menu. Enter up to 32 characters and pick one of eight colors. Starting from a conversation applies the label to it immediately.
 - **Manage labels…** renames (type and press Enter), recolors and deletes labels. Deleting says how many conversations will lose it.
-- Filter the list by labels from the view dropdown above the list (it reads **Messages** until you pick one), or **Show label: *name*** in Commands.
-- Facebook Marketplace conversations get a **Marketplace** label from your Message Link Server when they first appear, and the buyer's first line has **View buyer profile**. It's one of your labels: rename, recolor or delete it, or remove it from a conversation, on any device, and it stays that way. Deleting it stops the labeling; to start it again, name a label **Marketplace** (a new one or a renamed one). Conversations you removed it from stay without it.
+- Filter by label in **View** (initially **Messages**) or use **Show label: *name*** in Commands.
+- New Facebook Marketplace chats get the **Marketplace** label automatically. Look for **View buyer profile** on the buyer's first message. You can rename, recolor or remove the label across devices. Delete it to stop automatic labeling. To resume, create or rename a label **Marketplace**. Chats you removed it from stay unlabeled.
 
 ### Muting {#muting}
 
-- Mute for 1 hour, 8 hours, 1 week, or until you unmute. A muted chat shows a bell; hover it to see when the mute ends.
-- A timed mute ends at its time, even if the PC was asleep, and the conversation notifies again.
-- Muted conversations still count as unread; they don't notify.
+Mute for 1 hour, 8 hours, 1 week or until you unmute. Hover over the bell to check when notifications resume. The mute expires even if the PC was asleep. Muted chats still count as unread.
 
 ### Remind me later {#remind-me-later}
 
-- Choose a time and the conversation stays quiet until then. At that time you get **one reminder** about whatever is still unread. Read it meanwhile and there's no reminder.
-- Windows delivers the reminder even if Message Link is closed by then.
-- Notifications have the same thing as **Remind me in 1 hour**.
+Choose when notifications should resume. The conversation stays quiet until then. Windows sends one reminder if anything is still unread, even if Message Link is closed. From a notification, choose **Remind me in 1 hour**.
 
 ### Archive and spam {#archive-and-spam}
 
-- **Archive** moves a conversation out of your inbox. On Google Messages, Messenger and Google Voice it archives on the service too. Instagram can't be archived from outside its own app, so Message Link hides it **in Message Link only**, and merged conversations are archived in Message Link only.
+- **Archive** hides a chat from your inbox. Google Messages, Messenger and Google Voice also archive it on the service. Instagram and merged chats stay archived in Message Link only.
 - An archived conversation, merged ones too, returns to your inbox when a new message arrives, even while Message Link is closed.
 - On Android, typing a name in **New chat** or **Send to** also finds archived conversations. They're listed after the others and marked **Archived**.
-- A conversation deleted in a service's own app leaves the list too: at once on Google Messages and Messenger, and within about an hour on Google Voice and Instagram when it had recent messages. Its saved messages stay on your Message Link Server.
+- If you delete a chat in the service's app, it disappears here immediately for Google Messages and Messenger. Recent Google Voice and Instagram chats can take about an hour. Saved messages stay on your server.
 - When your list shows both an ordinary and an encrypted Messenger conversation with a person, deleting one keeps the other.
 - If Messenger doesn't confirm a deletion you make in Message Link, the conversation stays and a notice says so. An encrypted conversation with no messages in Message Link is removed anyway, and comes back when a new message arrives.
 - **Spam** holds Google Messages' Spam & blocked folder, Google Voice's spam and Instagram's filtered chats. Spam never notifies and never counts as unread.
-- **Block and report spam…** blocks a Google Messages number on your phone, reports it to Google and moves the chat to Spam. Google Messages has no way to mark spam without blocking. Group chats can't be blocked from Message Link, and the other services have no "mark as spam" here.
+- **Block and report spam…** blocks a Google Messages number on your phone, reports it to Google and moves the chat to Spam. You can't report without blocking, block groups or mark spam on other services here.
 - **Not spam** moves a Google Messages or Google Voice chat back, and unblocks a Google Messages number.
 
 ### Saved messages {#saved-messages}
@@ -285,33 +283,43 @@ Pins, mutes, labels, reminders, unread marks and the names and photos you give c
 
 ### Your own names and photos {#custom-names}
 
-- **Under a conversation's title** is the person's number (an RCS number first, then how many more they have), or their username where the service has no number, and a group's size. A merged conversation has a link mark with a count beside it: how many conversations it links. Point at it for their services and every number, or click it for **Details**. With one service, point at the number for its name.
-- **Right-click a conversation's title** in its header for **Set custom name…**, plus Copy name, Copy number and Copy account name. In the list, it's under **Name and photo** in the conversation menu. A custom name can be up to 128 characters. It is kept in Message Link only, and every device that uses your Message Link Server shows it.
-- A person's custom name follows them across their one-to-one chats; a group keeps its own. On a one-to-one Google Messages chat it replaces the name from your phone's contacts, in Message Link only. To save a name to your phone, use **Add to contacts…**.
-- **Change custom name…** edits the name. In a merged conversation it changes the merged conversation's name on every device. **Remove custom name** brings back the service's name. On the phone, the same items are in a conversation's menu (long-press it in the list, or ⋮ in the conversation).
-- **Add to contacts…**, in the same menu or when you right-click a conversation in the list, saves a number that isn't in your contacts yet: one shown as a number, or one you named here. **New contact** takes a first and last name, the phone number and its type, and a company if you like. **Existing contact** finds someone on your phone by name and adds the number to them as a second number; it needs the phone to answer within a few seconds.
-- Your phone saves the contact to its Google account. Message Link shows the name on that number's one-to-one Google Messages and Google Voice conversations as soon as the phone has saved it, on every device, while Google takes a few minutes to show it too. If Google still shows only the number an hour later, the number comes back until Google catches up. **Add to contacts…** is offered while a phone joined to your Message Link Server has **Save contacts from your PC** on (Message Link on your phone → Settings → Contacts), and the dialog names that phone and its Google account. If the phone is away, it saves the contact when it next connects, and Message Link tells you then. A number already in your contacts is never added twice.
-- On the phone, **Add to contacts** is in a conversation's menu (long-press it in the list, or ⋮ in the conversation). It opens your phone's Contacts app with any name you gave the person here filled in. There, **Add to existing** adds the number to someone you have, and you can add a photo.
-- **Choose contact photo…** under **Name and photo** in the conversation menu sets your own picture (PNG, JPG or WEBP); **Remove custom photo** undoes it. While a phone saves contacts, the PC then asks whether to put the photo on (or take it off) the person's contact too, so Google Messages and your phone show it. The person has to be in your contacts already.
-- In a merged conversation, **Choose conversation photo…** shows the photo each of its conversations has, by service: choose one and **Save**, or **Choose a file…**. Message Link saves a copy, so it stays the same if the person changes theirs later. Without a custom photo, a merged conversation shows its first conversation's photo.
+- Below the title, look for the person's number (RCS first, plus a count of others), username or group size. Hover over a number to see the service. For merged chats, the link symbol counts conversations. Hover for services and numbers or click for **Details**.
+- Right-click the title for **Set custom name…** (up to 128 characters), Copy name, Copy number or Copy account name. In the list, choose **Name and photo**.
+- A custom name follows the person across one-to-one chats. Groups keep their own names. A custom name overrides your Google Messages contact name only in Message Link.
+- **Change custom name…** renames the chat, including a merged chat, across devices. **Remove custom name** restores the service name. On Android, long-press the chat or tap ⋮ inside it.
+
+**Save a number to your phone**
+
+1. On a phone joined to your server, turn on **Settings → Contacts → Save contacts from your PC**.
+2. On the PC, right-click the title or chat and choose **Add to contacts…** for a number outside your contacts, even one you named here. Check the phone and Google account shown.
+3. Choose **New contact** for first and last name, number, type and optional company. Or choose **Existing contact** and search by name to add a second number. The phone must respond promptly for the search.
+
+An offline phone saves the contact when it reconnects and Message Link tells you. It won't add the same number twice. Once saved, the name appears on all devices in one-to-one Google Messages and Google Voice chats. If Google still shows only the number after an hour, you'll see the number until Google catches up.
+
+On Android, choose **Add to contacts** from the chat menu. Contacts opens with your custom name filled in. You can add a photo or choose **Add to existing**.
+
+**Change a photo**
+
+- Under **Name and photo**, choose **Choose contact photo…** (PNG, JPG or WEBP) or **Remove custom photo**. If your phone saves contacts and the person is already in Contacts, the PC asks whether to change the photo there too.
+- In a merged chat, select **Choose conversation photo…**, pick a service's photo and **Save**, or use **Choose a file…**. Your copy stays the same if the person changes theirs. Without a custom photo, you see the first chat's photo.
 
 ## 6. Writing and sending {#writing-and-sending}
 
 ### The message box {#composer}
 
-- <kbd>Enter</kbd> sends and <kbd>Shift+Enter</kbd> starts a new line. The box grows to about eight lines, then scrolls, and eases back to one line after you send.
-- The **Send** button appears once there's something to send, filled with the color your message will have. With an empty box it becomes a **microphone** where voice messages are supported.
+- Press <kbd>Enter</kbd> to send or <kbd>Shift+Enter</kbd> for a new line. The box scrolls after about eight lines.
+- An empty box shows a **microphone** if you can send voice messages. Start typing to see **Send** in your message color.
 - **Emoticons become emoji** as you type: `:)` `:(` `;)` `:D` `:P` `<3`, with or without a nose (`:-)`). `:D` and `:P` change after the next space. Nothing changes inside a word, a link or a time, or while you hold Ctrl.
-- The empty box names the route: "Message · RCS" or "Message · SMS" for Google Messages, "Add a caption · MMS" with a photo. In a linked conversation it names the service, such as "Messenger" or "Google Messages · RCS". While you type, a small label beside the box shows the route. Your phone makes the final choice: it may send by another route, or turn a long text into MMS.
+- Check the box for RCS, SMS or MMS and, in a merged chat, the service. While you type, look beside the box. Your phone may switch methods or turn long texts into MMS.
 - Your bubble's color follows the route too: RCS and SMS have different shades. You can change the colors in [Appearance](#settings-appearance).
 - Each service's length limit applies. A message that's too long grays the Send button.
-- Press <kbd>Enter</kbd> before a conversation has finished connecting and Message Link sends as soon as it can. Editing the text or switching conversation meanwhile cancels that. So does changing or canceling the reply: the message stays in the box until you press <kbd>Enter</kbd> again.
-- While a Messenger, Instagram or Google Voice account reconnects by itself, a message to it waits, and Message Link says "Messenger is reconnecting." (with that account's service). Once only signing in again can bring the account back, Message Link says "Messenger is not connected. Sign in to Messenger in Settings." and doesn't send.
+- Pressing <kbd>Enter</kbd> while connecting sends as soon as possible. Editing the text, switching chats or changing or canceling the reply cancels the send. Press <kbd>Enter</kbd> again to send.
+- Messages wait while Messenger, Google Voice or Instagram reconnects. If you need to sign in again, Message Link directs you to Settings and doesn't send.
 - Google Messages conversations show a small amber status under the title while something is wrong with the phone link: "Reconnecting to phone…", "Phone unavailable", "Renewing Google sign-in…", "Google sign-in needs renewing" or "Not paired".
 
 ### Drafts {#drafts}
 
-- Unsent text saves itself a moment after you stop typing, encrypted, and is waiting when you come back, even after a restart. A reply you'd chosen is kept with it. Every device that uses your Message Link Server shares your drafts.
+- Message Link automatically encrypts and saves unsent text and the reply you selected. Drafts survive restarts and sync across devices on your server.
 - The list shows **Draft: …** in that conversation's preview, and the **Drafts** view lists them all.
 - **Settings → Storage and backup → Saved drafts** clears every draft at once.
 
@@ -326,41 +334,41 @@ The emoji button beside Send opens a picker with three tabs.
 ### Send later {#send-later}
 
 - Right-click **Send**, or press <kbd>Ctrl+Shift+Enter</kbd>, and choose: **Send in 1 hour**, **Send this evening, 8:00 PM** (before 7 PM), **Send tomorrow morning, 8:00 AM**, or **Choose a time…** for a date and time in five-minute steps.
-- The message appears at the end of the conversation. Its footer says **Scheduled for 8:00 PM**, with **Send now**, **Edit** (back into the box, unsent) and **Cancel** links. Right-click it for the same, plus Copy. When one of them can't be done, for example because the message is already sending, a notice above the box says why. If Message Link can't tell whether some of the message already went, **Edit** gives it back as a copy and the notice says to check the conversation before scheduling it again.
-- Send later takes what **Send** would send now: text, a reply, or photos and files with any words (up to 10, with the same limits as Send, and not as a reply). It isn't offered while you edit a message. Up to 200 messages can be scheduled.
-- A message scheduled with photos or files, here or on the phone, shows them in the conversation. Its files are kept on the server until it sends, and **Edit** brings them back into the box with its words. If some of them went and the rest didn't, it says **Not sent**, and **Send now** sends only what's left. On the phone, the photos and files of a scheduled message the server turns down stay in the conversation marked **Not sent**, with **Remove** but no **Retry**, which would send them at once.
-- Your Message Link Server sends the message at its time, even with Message Link closed on every device. **The server has to be running** at the time: this PC's own server stops when you quit it or sign out of Windows. If the server wasn't running, the message goes when the server next starts, but only within about ten minutes of its time. After that it stays in the conversation as **Not sent. Your Message Link Server wasn't running at …**, for you to send or cancel.
-- A scheduled message only ever sends from the account it was scheduled on.
+- Schedule up to 200 messages. Each can be text, a reply, up to 10 photos or one video or file. You can include text with [attachments](#attaching). You can't attach files to a reply or schedule while editing.
+- Look for **Scheduled for 8:00 PM** at the end of the chat. Choose **Send now**, **Edit** to return the message and files to the box unsent, or **Cancel**. Right-click for these options and Copy. A notice explains unavailable actions.
+- Your server keeps scheduled attachments until sending. If only some files go through, **Send now** on a **Not sent** message sends only the rest. If the outcome is uncertain, **Edit** gives you a copy. **Check the conversation before scheduling it again.**
+- On Android, if the server rejects a scheduled attachment, it stays marked **Not sent**. You can **Remove** it. There's no **Retry** because that would send it immediately.
+
+**Keep the server running.** It sends from the original account even with all apps closed. This PC's server stops if you quit it or sign out of Windows. If it restarts within about ten minutes of the scheduled time, it sends late. Otherwise the message stays **Not sent. Your Message Link Server wasn't running at …** until you send or cancel it.
 
 ### Undo send {#undo-send}
 
 - Turn on **Undo send** in [Settings → Messaging](#settings-messaging): **5 seconds** or **10 seconds**.
 - A message you send then waits with an **Undo** link; with *Delivery status as text* on it reads "Not sent yet · Undo takes it back". **Undo** puts the text, and its reply, back in the box.
-- Only text from the message box waits. Photos, files, voice messages, scheduled sends and the console's sends go at once. Quitting doesn't send anything still waiting: it goes back to its conversation's draft. So does anything waiting when the PC crashes or loses power, the next time Message Link opens.
+- Only text sent from the message box waits. Attachments, recordings, scheduled sends and console messages bypass Undo. If you quit, pending text returns to drafts. After a crash or power loss, it returns when you reopen Message Link.
 
 ### Edit your last message {#edit-message}
 
 - On Messenger and Instagram, press <kbd>Up</kbd> in an empty message box to edit your newest message. It must be text only and already confirmed by the service.
-- **Editing message** appears at the top of the message box, the message is tinted, and Send becomes a tick. <kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels, <kbd>Shift+Enter</kbd> adds a line. Your draft is set aside and comes back afterwards.
-- **Edit message** in a message's menu edits any of your own text messages on those services. Edited messages are labeled **Edited**. The new words show the moment you save; if the service turns the edit down, the message goes back to what it said and a notice says why. An edit or delete is checked against what the message allows at the moment it goes, so one that is no longer possible (the conversation became read-only, the message was removed) changes nothing, and a notice says why.
+- Under **Editing message**, press <kbd>Enter</kbd> or click the check mark to save, <kbd>Esc</kbd> to cancel or <kbd>Shift+Enter</kbd> for a new line. Your draft returns afterward.
+- For older texts, choose **Edit message** in your message's menu. Changes appear immediately with **Edited**. If the service refuses, the original returns. If you can no longer edit or delete, a notice explains why.
 - An edit can't leave a message empty. If Message Link couldn't confirm an earlier change to a message, it won't change it again until you've checked.
 
 ### Safety nets {#safety-nets}
 
-Message Link never sends anything twice on its own.
+If delivery is uncertain, Message Link won't resend on its own. Up to 100 sends can await confirmation.
 
-- If a service turns a message, photo or file down, it stays in the conversation marked **Not sent** in red; point at the words to see why. **Retry** sends it again from there, once. **Edit** (text only) puts the words back in the message box, and **Remove** takes it out of the conversation. Nothing is sent again unless you choose Retry.
-- "**Not confirmed yet** · It won't be sent twice" means the service took the message but nothing has confirmed it two minutes later. **Check again** in the message's menu asks it, without resending.
-- "**May not have sent** · Check the conversation before sending it again" means Message Link can't know. It never resends; look at the conversation on another device first. If a text message then shows up in the conversation, the warning goes on every device.
-- If Message Link closed while messages were still unconfirmed, it tells you when it next starts: "A message sent at 3:42 PM wasn't confirmed before Message Link closed." A scheduled message that was on its way says "A scheduled message sent at 3:42 PM may not have gone through."
-- At most 100 sends can be waiting for confirmation at once.
+- **Not sent** in red means the service refused the message or attachment. Hover to see why. **Retry** tries once, **Edit** returns text to the box and **Remove** clears the failed message.
+- **Not confirmed yet** means the service accepted the message but hasn't confirmed it after two minutes. Choose **Check again** in the message menu to check without resending.
+- **May not have sent** means the outcome is unknown. **Check the conversation on another device before sending again.** If the text appears, the warning clears on all devices.
+- After a restart, check any warning about an unconfirmed message or scheduled send. Use the time shown to find it before trying again.
 
 ## 7. Photos, files and voice messages {#media}
 
 ### Attaching {#attaching}
 
-- The **paperclip** button, **drag and drop** onto the conversation ("Drop to attach"), <kbd>Ctrl+V</kbd> for a picture or for files copied in File Explorer, or the GIF tab.
-- From other apps: **Share → Message Link** in File Explorer, Edge, Snipping Tool, Photos and any app that shares, or **Send to → Message Link** in File Explorer. Choose the conversation, and what you shared waits there without sending: files attached, and shared links and text in the message box. A picture with no file of its own, such as a Snipping Tool capture, is attached as *Screenshot* with the date and time.
+- Click the **paperclip**, drag files onto the conversation, paste a picture or files copied in File Explorer with <kbd>Ctrl+V</kbd>, or choose a GIF.
+- In File Explorer, Edge, Snipping Tool, Photos or another sharing app, choose **Share → Message Link**. File Explorer also offers **Send to → Message Link**. Pick a chat. Files attach and links or text appear in the box without sending. Pictures without a file get the name *Screenshot* with the date and time.
 - Up to **10 photos** at once, or one video or file. Each item up to 50 MB (100 MB to Hermes), a photo set up to 100 MB. Photos can wait unsent in up to four conversations at a time.
 - An attachment can't go with a reply: cancel the reply first.
 
@@ -373,31 +381,25 @@ Message Link never sends anything twice on its own.
 
 ### How photos show {#photo-display}
 
-- One photo shows large; two or three as an overlapping strip; four or more as a pile with an **N photos** badge. Click to open the viewer.
+- Click a photo, strip (two or three) or stack (**N photos** for four or more) to open the viewer.
 - Right-click a photo for **Copy image**. Copied images, like copied codes, are kept out of Windows clipboard history.
-- Google Messages photos come from your phone, and may say "Getting the full-size photo from your phone", "Your phone is still downloading this photo" or "Auto-download is off on your phone". A photo that failed shows **Retry**.
-
-On Android, Message Link can download recent photos and small video thumbnails over Wi-Fi or mobile data before you open a conversation, including during background sync after a notification. It keeps them in the app's cache. It skips Instagram and never downloads a whole video ahead of time. Loading a picture doesn't mark the conversation read.
+- Google Messages gets photos from your phone. If a full-size photo doesn't appear, check whether your phone is still downloading it or has auto-download off. Choose **Retry** after a failure.
 
 ### The photo viewer {#media-viewer}
 
-- It opens in its own window, growing out of the photo you clicked.
-- **Zoom** up to 8× with the slider or the mouse wheel, and drag to pan when zoomed.
-- <kbd>Left</kbd>/<kbd>Right</kbd> move through the conversation's photos, loading earlier ones at the start. <kbd>F11</kbd> or a double-click goes full screen; <kbd>Esc</kbd> closes.
-- **Download** saves the original. The controls fade after three seconds without moving the mouse.
-- A video shows its thumbnail and how much of it has downloaded, then starts playing with normal controls.
-- Your server can download new Google Messages videos up to 25 MB before you press Play. It waits for photos first, skips videos it can't verify and stops when space runs low. The 500 MB daily limit covers all accounts and resets at midnight UTC. Your PC and phone don't download whole videos ahead of time.
-- Your server can keep a video after you download it to play or save it. You can play it again on another device without downloading it from the service again. The server skips disappearing and view-once videos and any it can't verify. It can also keep Google Messages videos when making thumbnails and Messenger files you finish downloading.
-- Update your server and the device you use to open a Messenger, Google Voice or Instagram video to keep a copy on the server. These copies share 2 GB on the server. The least recently used go first, and copies expire after 30 days without use. Backups leave them out.
-- If Google Messages or Google Voice sends a video without a thumbnail, a server that can make one sends just the thumbnail, even on mobile data. If it can't make one, you may see only the play button.
-- Older Messenger attachments may take a moment to reopen.
-- Looking at a photo never marks a conversation read.
+- Click a photo to open it in a separate window. Viewing a photo doesn't mark the chat read.
+- **Zoom** up to 8× with the slider or mouse wheel. Drag to pan.
+- Press <kbd>Left</kbd>/<kbd>Right</kbd> to browse, loading older photos as you go. Double-click or press <kbd>F11</kbd> for full screen. Press <kbd>Esc</kbd> to close.
+- **Download** saves the original. Move the mouse to bring back hidden controls.
+- Videos show download progress before playback. If there's no thumbnail, use the play button. Older Messenger attachments may take a moment to reopen.
+
+Some media downloads before you open a chat, even over mobile data. See [Storage](#storage) for automatic downloads, limits and how long copies last.
 
 ### Saving {#saving-attachments}
 
 On Android, saved photos and videos go into the **Message Link** album in Pictures or Movies.
 
-**Save attachment** in a message's menu saves a photo or file; **Save photo** / **Save N photos** on the hover toolbar saves a set into a folder you choose and says how many were saved.
+Choose **Save attachment** in the message menu for a photo or file. On the hover toolbar, **Save photo** or **Save N photos** lets you pick a folder and reports how many photos it saved.
 
 Saved files are marked as coming from the internet, as a browser marks a download, so Windows checks them before they open. A photo in a set always saves as a picture, whatever its name says.
 
@@ -405,14 +407,12 @@ Saved files are marked as coming from the internet, as a browser marks a downloa
 
 - **Contact cards** show the name, number and email, with **Message** and **Copy number**.
 - On Android, **+** → **Contact** sends one of your phone's contacts as a card: its name, numbers, email, company, address, website and photo, never its notes. Android 17 shares only the contact you pick; earlier versions ask once for access to your contacts. Google Voice sends photos only.
-- **Files** show their type and a **Download** button. A program or shortcut always shows as one, whatever type the sender gave it. A file the service sent without a name of its own shows its type instead, such as **ZIP file**, and saves as **Attachment** with that ending.
-- **Links** become a preview with a picture and description, unless you turn off *Link previews*.
-  In Google Messages and Messenger, a Google Maps preview can show the place name from the link. Update your server to see place names in new previews.
-  Previews of recent links are ready when you open a conversation, including links you send from your phone. None are fetched for a conversation in Spam.
-  On Android, Message Link can download pictures already attached to Google Messages and Messenger links before you open a recent conversation or scroll to the link. It uses Wi-Fi or mobile data and can save these pictures in the app's cache during background sync, even when the app is closed. Update your server to load pictures ahead for previews that Message Link creates for Messenger. With an older server, these pictures load when you scroll to them.
-- Fetching a preview tells the link's site that the message was opened, and from where. So a link from someone you don't know shows without a preview, and nothing is fetched. Someone counts as known when they're a saved contact on your phone (Google Messages) or you've written in that conversation; once you write there, their links get previews. With [private reading](#private-reading) on for a service, every link there shows without a preview, except your own. The exception is a Facebook or Instagram post shared in Messenger, whose preview comes from Meta when the message arrives.
+- **Files** show a type and **Download**. Programs and shortcuts appear as such even if mislabeled. Unnamed files show the type, such as **ZIP file**, and save as **Attachment** with the matching extension.
+- **Links** show a preview unless you turn off *Link previews*. Recent previews include links sent from your phone. Update your server for place names in new Google Maps previews on Google Messages and Messenger.
+- **Preview privacy.** Fetching a preview can reveal your network address to the site before you open the chat. Message Link skips Spam and unknown senders. A sender is known if they're a phone contact (Google Messages) or you've written in the chat.
+- [Private reading](#private-reading) limits previews to your own links on that service. Facebook and Instagram posts shared in Messenger can still include previews supplied by Meta with the message.
 - A link whose words read as one web address but would open another shows as plain text, so what you click is what you read.
-- **Shared reels and posts** from Instagram and Facebook show a preview with **Open in Instagram** or **Open in Facebook**. A card Facebook gives a button of its own, such as a Marketplace listing's **View listing**, shows that button too; clicking anywhere on the card opens it. Marketplace Assistant's questions, such as "Have you sold this item?", can only be answered in Messenger: click **Answer in Messenger** under the question to open the conversation there.
+- **Shared reels and posts** offer **Open in Instagram** or **Open in Facebook**. Click anywhere on a Facebook card to follow its action, such as **View listing**. To reply to Marketplace Assistant, select **Answer in Messenger**.
 - A message of one to three emoji shows them large, without a bubble.
 
 ### Voice messages {#voice-messages}
@@ -425,7 +425,7 @@ Saved files are marked as coming from the internet, as a browser marks a downloa
 
 ## 8. Working with a message {#message-actions}
 
-Hover a message for a small toolbar: **Reply**, **React**, **Save photo** (when there are photos), **More actions** (⋯) and the time (point at it for the full date and service; a very narrow window leaves it out). Right-click a message, or choose ⋯, for its menu. Items appear only where they apply:
+Hover for **Reply**, **React**, **Save photo** and **More actions** (⋯). Point at the time for the full date and service. Very narrow windows hide the time. Right-click or choose ⋯ for available actions.
 
 | Item | What it does |
 |---|---|
@@ -448,44 +448,48 @@ Hover a message for a small toolbar: **Reply**, **React**, **Save photo** (when 
 
 ### Replies {#replies}
 
-- Choose **Reply** and the top of the message box shows who and what you're replying to: their name, "You" for your own message, or "Reply" when that message isn't loaded (with "Earlier message" when its words weren't kept either); **×** or <kbd>Esc</kbd> cancels. Replies are text.
-- A reply shows a quote above it. **Click the quote** and the conversation scrolls to the original and highlights it, loading up to three earlier pages to find it (not on Instagram, where you scroll up first).
+- Choose **Reply** to write a text reply. Check the name or “You” above the box. “Reply” means the original hasn't loaded. “Earlier message” means the text wasn't kept. Select **×** or press <kbd>Esc</kbd> to cancel.
+- **Click the quote** to highlight the original. Message Link searches up to three earlier pages. On Instagram, scroll up to load it first.
 - Google Messages offers replies only in RCS chats; Google Voice has none.
 
 ### Reactions {#reactions}
 
-On Windows and Android, message notifications also let you know when someone adds or changes an emoji on a message you sent. Your own reactions and removed reactions stay quiet. A reaction doesn't mark the conversation unread. After a restart, Google Messages and Instagram may skip an alert if Message Link can't confirm what changed from saved history.
-
 - **React** shows the service's emoji: Google Messages 👍 ❤️ 😂 😮 😢 👎, Messenger 👍 ❤️ 😆 😮 😢 😡 (one each, so a new one replaces yours), Instagram ❤️ 😂 😮 😢 😡 👍.
-- **More reactions** (the smiley with a plus, at the end of the row, or at the end of the menu's **React**) opens every emoji, with search, to react with any of them. On Android, it opens the full emoji picker; touch and hold an emoji to choose its skin tone.
-- Each reaction sits in a small round badge on the message's bottom corner, with a count when several people chose the same one. Click one to add the same or remove yours; hover to see who reacted.
+- Choose **More reactions** (the smiley with a plus) to search all emoji. On Android, touch and hold an emoji in the picker to choose a skin tone.
+- Click a reaction badge to add or remove yours. The number counts matching reactions. Hover to see who reacted.
+
+Windows and Android notify you when someone adds or changes a reaction to your message. Your own reactions and removals stay quiet. Reactions don't mark chats unread. After a restart, Google Messages and Instagram may skip alerts if the change is unclear.
 
 ### Deleting {#deleting}
 
-- **Delete for me** and **Delete for everyone** each ask first, showing the message. Once you confirm, the message goes (or reads "Message deleted", for everyone) at once; if the service turns it down, it comes back and a notice says why.
-- Per service: Google Messages has Delete for me only (it removes the message from your account everywhere, your phone included). Messenger has Delete for everyone on your own messages and Delete for me (not in encrypted chats). Instagram has only Delete for everyone, on your own. Google Voice has neither.
+Check the message before confirming. **Delete for me** removes your copy. **Delete for everyone** requests removal for all participants. If the service refuses, the message returns with an explanation.
+
+- **Google Messages** offers **Delete for me** only. It removes the message across your account, including your phone.
+- **Messenger** offers **Delete for everyone** for your own messages and **Delete for me** outside encrypted chats.
+- **Google Voice** offers neither.
+- **Instagram** offers only **Delete for everyone**, for your own messages.
 
 ## 9. Reading a conversation {#reading}
 
 ### Layout {#layout}
 
-- Messages are grouped by sender under a day divider ("Today", or the date), with a time above them after ten quiet minutes. In groups each sender's name shows. Hover any message for its time, and point at the time for the full date.
+- Messages appear by day and sender, with names in groups and a time after a ten-minute gap. Hover for a message's time, then point at the time for the full date.
 - While you scroll, a **date pill** shows at the top and fades when you stop.
-- On Messenger and Instagram, a **New messages** line marks where you stopped reading when you opened the conversation. It disappears once you send. Google Messages and Voice don't say where you stopped, so they can't have one.
+- On Messenger and Instagram, **New messages** marks where you left off until you send. Google Messages and Google Voice don't provide that position.
 - Links and email addresses are clickable; hover a link for its full address. Message text can be selected and copied.
 - **Encryption**: hovering the newest message shows a lock when it was end-to-end encrypted, and Google's "RCS chat with …" note reads "Private chat with …". SMS and MMS never show a lock.
 
 ### Delivery and read status {#receipts}
 
-- The last message you sent says how it's doing in words: "Sending…", "Sent", "Delivered" or "Read". Once a reply comes after it, the status goes if the message was delivered, and stays while it says "Sent".
+- Your latest outgoing message shows “Sending…”, “Sent”, “Delivered” or “Read”. A reply hides “Delivered” but leaves “Sent” visible.
 - Click any message you sent to show its status, and click again to put it away.
-- Turn off **Delivery status as text** in [Appearance](#settings-appearance) for icons instead: a clock while sending, one check sent, two checks delivered, all in gray; two white checks read (black in a light theme). A red alert means failed, an amber question mark uncertain. "Not confirmed yet", "May not have sent" and "Edited" always show as words.
+- Turn off **Delivery status as text** in [Appearance](#settings-appearance) for icons. A gray clock means sending, one gray check sent, two delivered. Two white checks (black in light mode) mean read. Red signals failure and an amber question mark means uncertain. “Not confirmed yet”, “May not have sent” and “Edited” stay visible as text.
 - In groups, small **read faces** sit under the newest message each person has read, and slide down as they read on. Hover for "Read by …".
 - Receipts appear only where the service reports them. Google Voice shows "Sent"; SMS never reports Read.
 
 ### Typing {#typing}
 
-- When someone types, their photo peeks out above the message box with three moving dots (up to three photos in a group). Hover for "Sam is typing…". The dots go when their message arrives, or a few seconds after they stop.
+- Moving dots above the message box show who's typing, with up to three photos in groups. Hover for names.
 - Your own typing is sent on Google Messages, Messenger and Instagram, unless [private reading](#private-reading) is on for that service.
 
 ### Scrolling {#scrolling}
@@ -496,7 +500,7 @@ On Windows and Android, message notifications also let you know when someone add
 
 ### When a conversation is marked read {#read-state}
 
-- Half a second after you reach the bottom, and only while the window is in front with nothing covering it (Settings, New chat, the viewer, a dialog). Closing what covered it marks it read then, if you are still at the bottom.
+- A chat is marked read after half a second at the bottom with the window in front. Settings, New chat, the viewer and dialogs delay this until you close them if you're still at the bottom.
 - Never while you're away: the PC is locked, the screen saver is on, or there's been no mouse or keyboard input for 3 minutes. It's marked read once you're back.
 - Never while you're looking at an older stretch opened from search.
 - After a notification or a share brings Message Link forward, it waits until you click, type or scroll.
@@ -505,13 +509,12 @@ On Windows and Android, message notifications also let you know when someone add
 
 ### Calls and voicemail {#calls-and-voicemail}
 
-Google Voice calls appear as cards rather than a text conversation.
+Google Voice shows call cards. You can't place or answer calls in Message Link.
 
-- A **missed call** or **voicemail** gets a row in the list. A call you answered or made, or one nobody picked up, doesn't, and never counts as unread: choose **Calls** under **Type** in the Services dropdown to see every call, or search for it. The phone app hides them too; searching there finds them.
-- A colored badge (red missed, blue voicemail, green connected), a headline such as "Missed voice call", and the full date.
-- **Voicemail** shows Google's transcript and a player with the recording's waveform and length. The audio downloads when the voicemail comes into view, so it plays at once. **Save** keeps it as a file named after the caller and the date.
+- **Missed calls** and **voicemail** appear in the list. Answered and outgoing calls, including unanswered outgoing calls, don't count as unread. Find them under **Services → Type → Calls** or by searching on PC or phone.
+- Check the badge (red for missed, blue for voicemail, green for connected), call type and date.
+- **Voicemail** displays Google's transcript and downloads audio when the card comes into view. Play it there or choose **Save** for a file named after the caller and date.
 - **Send a message to *name*** opens the text conversation. If both Google Voice and your phone's Google Messages can reach them, Message Link asks which to use.
-- Message Link can't place or answer calls.
 
 ### Details {#details-panel}
 
@@ -531,51 +534,53 @@ Click the conversation's title, or **Details** in its menu, for a panel beside t
 
 ### Conversations in their own window {#pop-out-windows}
 
-- **Open in new window** (<kbd>Ctrl+Shift+N</kbd>) opens a conversation in its own window, and you write to it there: its draft goes with it.
-- The main window still shows the conversation. In place of the box, **This conversation is open in another window** switches to that window. **Reply** and **Edit message** there switch to it too.
+- **Open in new window** (<kbd>Ctrl+Shift+N</kbd>) moves writing and your draft to a separate window.
+- In the main window, select **This conversation is open in another window**, **Reply** or **Edit message** to switch to it.
 - The pop-out's title bar shows the conversation's name and number. Its **Show one service** and **⋯** buttons sit beside minimize.
-- **Keep on top** in its menu keeps it above other windows (not remembered). **Move to main window**, in either window's menu, closes the window and you write in the main window again.
+- **Keep on top** lasts until the window closes. Choose **Move to main window** in either window to return.
 - Windows open when you quit come back next time, behind the main window and without marking anything read, on a monitor that still exists.
 
 ## 10. Merged conversations {#linked-conversations}
 
-Open **Settings → Connections → Message Link Server**. Choose **Open server page** or the link to your server. Under each Google Voice number, **Combine calls and voicemail with Google Messages** starts off. You can also turn it on during setup. Calls from all the numbers you turn on can appear together. Turning one off separates only the calls and voicemail it added automatically.
+Merge up to eight one-to-one chats with the same person. You'll see one history with service labels. Nothing changes on the services. Close any separate windows for those chats first. Message Link saves drafts automatically and stops the merge if it can't save them.
 
-Existing and new missed calls and voicemail appear with your Google Messages texts when exactly one individual conversation has the same full number. Texts still go through Google Messages. Voice texts and answered calls stay separate. Choose **Unmerge conversations…** to keep that caller separate, even if you turn the setting off and back on. Conversations you merged yourself keep their settings.
+1. Choose **Merge with another conversation…** in the chat menu. In **Merge conversations**, enter an optional name.
+2. Pick from **Suggested** or **All conversations**, or use **Find a conversation**. Check that different numbers belong to the same person. Matching Google Voice calls and voicemail come along.
+3. To join an existing merge, pick it under **Merged conversations**. It keeps its name and settings. Search by any member chat's name.
 
-Turning on this setting doesn’t mark anything as read. Opening the conversation marks all linked missed calls and voicemail as read, including older ones outside the loaded page. Your usual read and private reading settings still apply. Your Google Messages name, draft, labels, pin, mute, snooze and archive settings stay with that conversation when you separate the calls.
+Use **Show one service** to filter on this PC only. Android may show recent messages while connecting. If saved history could have gaps, it waits for the server.
 
-When the same person is on several services, you can merge your one-to-one conversations with them into one history in Message Link. Nothing changes on the services, and you can unmerge any time.
+**Choose how to send**
 
-On Android, you may see recent messages saved on your phone while Message Link connects. Newer messages may still arrive. If the saved history could have gaps, the conversation waits for the server.
+- Message Link checks where the person last wrote and uses that service. If it can't tell, choose **Send using**. Replies always use the original message's service without asking.
+- Open **Send using** (<kbd>Alt+Down</kbd>) to switch. Look for **Last message**, the number or, for a shared number, RCS, SMS or Encrypted. Select **Always use for *name*** to remember a choice.
+- **Send with *service*?** warns when you're switching from your last send. Check both services. **Send** or <kbd>Enter</kbd> confirms the new service. **Cancel** or <kbd>Esc</kbd> keeps the text unsent. With **Always use** on, you get one prompt if the person wrote back elsewhere.
 
-- **Merge with another conversation…** in the conversation menu opens **Merge conversations**: give it a name if you like, then pick from **Suggested** and **All conversations** (search with "Find a conversation"). Matching Google Voice calls and voicemail are included. Up to eight conversations can be merged. If the phone numbers differ, Message Link warns you to merge only if they're the same person.
-- The same dialog also lists your **Merged conversations**. Choose one to add this chat to it; the merged conversation keeps its name and settings. A merged conversation is found by any of its conversations' names.
-- One timeline shows everything in order, each message tagged with its service. **Show one service** in the header filters it to one, on this PC only.
-- **Sending**: a message goes out on the service where the person last wrote to you. Until Message Link has checked where that was, no service is chosen; when it can't tell, choose one in **Send using**. Replying to a particular message always uses that message's service.
-- The **Send using** arrows beside the box (<kbd>Alt+Down</kbd>) pick another service. **Last message** shows under the one the person last wrote from. When two conversations are on the same service, each shows its number, or RCS, SMS or Encrypted when they share one. Tick **Always use for *name*** under the list to keep the ticked service.
-- **Changing service**: when a message would go by another service than your last one here, Send first shows **Send with *service*?** above the box, naming the service your last message went by. **Send** (or <kbd>Enter</kbd>) sends it there; **Cancel** (or <kbd>Esc</kbd>) leaves your message in the box. Tick **Always use for *name*** to keep that service. With **Always use** on, it asks once if the person last wrote by another service. Replies never ask.
-- **Add a conversation…**, **Remove a conversation…** (it goes back to the list with its messages and drafts) and **Unmerge conversations…** are under **Merged conversations** in the menu.
-- Pins, mutes, labels and reminders apply to the merged conversation as a whole. Archiving it stays in Message Link, and it can't be deleted.
-- Only one-to-one conversations can be merged, and not while one is open in its own window or has unsaved text.
+Pins, mutes, labels and reminders apply to the whole chat. You can archive it only in Message Link and can't delete it. Under **Merged conversations**, choose **Add a conversation…**, **Remove a conversation…** (returns it with messages and drafts) or **Unmerge conversations…**.
+
+**Combine Google Voice calls with Google Messages**
+
+Open **Settings → Connections → Message Link Server** → **Open server page** or the server link. Turn on **Combine calls and voicemail with Google Messages** for each Voice number you want. It's off by default and also available during setup.
+
+- Existing and new missed calls and voicemail join your texts only when exactly one individual Google Messages chat matches the full number. Texts still use Google Messages. Voice texts and answered calls stay separate.
+- Turning this on doesn't mark anything read. **Opening the chat can mark all linked missed calls and voicemail read**, including older ones you can't see. Your usual read and private reading settings apply.
+- Turning off one number separates only its automatic matches. Your Google Messages name, draft, labels, pin, mute, snooze and archive settings stay put. Manual merges keep their settings. **Unmerge conversations…** keeps a caller separate even if you turn the setting back on.
 
 ## 11. Search {#search}
 
 ### The search box {#search-box}
 
-- **Search (Ctrl+E)** in the title bar suggests as you type: up to 4 **conversations**, 12 **messages** (with the words and who sent them) and 4 **contacts** you could start a chat with, marked **New chat**.
-- If message search takes longer, conversations appear first. Messages and contacts follow below them without moving the results already shown.
-- Choosing a conversation or message opens it there; choosing a contact opens [New chat](#new-chats-and-groups) ready to go.
-- A line at the bottom says what the search covered, or "Some accounts could not be searched". "More messages match" means another word would narrow it.
+Press <kbd>Ctrl+E</kbd> for **Search** in the title bar and start typing. Choose a chat or message to open it, or a contact marked **New chat** to [start a conversation](#new-chats-and-groups).
+
+Suggestions include up to 4 conversations, 12 messages with senders and 4 contacts. Conversations may appear first. Check the bottom for coverage or “Some accounts could not be searched”. If “More messages match”, add a word.
 
 ### The full search window {#search-window}
 
 Open it with **Search messages…** (More options or Commands), <kbd>Ctrl+F</kbd> in a conversation, or **Search conversation** in its details.
 
 - **Search in**: Conversations (name or network), Conversation participants, Messages in all conversations, or Messages in the current conversation.
-- **Filters** for message searches: **Person**, **Service**, **Content** (everything, photos, videos, links, files, audio, calls or voicemail), and **From** / **Through** dates. With a filter set, leave the words empty to browse: all photos from last month, say.
-- Words match the **start** of words, ignoring capitals and accents, and every word must match: "rest caf" finds "Café restaurant". There's no special syntax.
-- Any alphabet works, including styled letters such as 𝐀𝐥𝐞𝐱 and numerals such as Ⅻ. A name in Greek capitals matches the same name in lowercase.
+- Use **Filters** to narrow messages by **Person**, **Service**, **Content** (photos, videos, links, files, audio, calls or voicemail) or **From** / **Through** dates. With a filter, leave the text blank to browse.
+- Match the **start** of each word in any order. “rest caf” finds “Café restaurant”. Search ignores case and accents and accepts any alphabet, styled letters like 𝐀𝐥𝐞𝐱 and numerals like Ⅻ.
 - Results show the service, sender, date and the matching words, with the selected message beside the list. **Open result** opens it at that message. 30 results at a time, up to 500.
 
 ### What search covers {#search-coverage}
@@ -587,20 +592,20 @@ Open it with **Search messages…** (More options or Commands), <kbd>Ctrl+F</kbd
 
 ## 12. New chats and groups {#new-chats-and-groups}
 
-Press <kbd>Ctrl+N</kbd>, choose **New chat** above the list, in the tray menu or the jump list, or pick a contact in the search box. New chat opens on the right with a "Choose a recipient" row in the list.
+Press <kbd>Ctrl+N</kbd> or select **New chat** above the list, in the tray or on the jump list. You can also pick a contact in search. Look for “Choose a recipient”.
 
 - **Choose a service**, or **All services** to look everywhere at once, then type a **name, phone number or handle**. Before you type, Message Link shows **Frequent**, **Suggested** and **Recent** people.
 - Each pick becomes a pill on the To line; click a pill or press <kbd>Backspace</kbd> to remove it. Add several to make a group; everyone must be on the same service.
 - **Start chat** (at the end of the To line, beside **Cancel**) opens it. A conversation that already exists just opens, and nothing is sent.
-- **Phone numbers go through one texting service.** With Google Messages and Google Voice both connected, **All services** shows each phone number once, on your service for new texts (Google Messages until you choose). Once a number is on the To line the button says where it goes, such as **Text with Google Messages**; its arrow switches this text to the other service, and that becomes your choice for new texts from then on. It's also in [Settings → Messaging](#settings-messaging).
+- **Texting service.** If you use both Google Messages and Google Voice, **All services** lists each number once. Check the button, such as **Text with Google Messages**. Its arrow changes this text and the default for future texts. Google Messages is the initial default. You can also change it in [Settings → Messaging](#settings-messaging).
 - Google Messages and Google Voice share contacts: each one also finds the people the other knows, so Google Messages finds your whole Google Contacts list when Voice is connected.
 - **Groups**: Google Messages up to 20 other people, Messenger up to 50, Instagram up to 32, each with an optional **Group name**. Messenger groups made here are ordinary, not end-to-end encrypted. Google Voice can't start groups.
-- **Instagram can't create an empty conversation.** When there's no conversation yet, New chat asks for **the first message** and the button becomes **Send and open**: that message really is sent.
+- **Instagram requires a first message** for a new conversation. **Send and open** sends it immediately.
 - A phone number typed for Google Messages or Google Voice works even if it isn't in your contacts.
 
-> **Careful:** A group appears in every member's list the moment it's created, and Message Link can't delete it. A group is never created twice: if it's unclear whether it worked, check before trying again.
+> **Careful:** Creating a group puts it in every member's list. Message Link can't delete it. If the outcome is unclear, check before trying again to avoid creating a duplicate.
 
-> **Safe:** Looking people up on Messenger and Instagram waits until you've typed three letters and paused, so the services don't mistake you for a bot.
+> **Tip:** To search Messenger or Instagram, type at least three letters and pause.
 
 ## 13. Notifications {#notifications}
 
@@ -612,81 +617,82 @@ Message Link shows Windows notifications while it's running, including from the 
 - **Reply** with a text box, and **Mark read**, where the service allows them.
 - **Remind me in 1 hour** and **Mute** (until you unmute).
 - Click it to open the conversation, in its own window if it's popped out.
-- The buttons work even when Message Link is closed, for a week. Reply never sends twice: it says "Reply accepted", "Reply not sent" or "Reply outcome unknown", and in the last case you check the conversation before writing again.
+- Buttons work for a week even after you close Message Link. Check for “Reply accepted”, “Reply not sent” or “Reply outcome unknown”. If unknown, **check the conversation before replying again**. Message Link won't resend automatically.
 
 ### When notifications appear {#when-notifications-appear}
 
 - **Not while you're in Message Link.** While the main window is in front, nothing is posted.
-- **Quietly while you're away.** With the PC locked, the screen saver on, or no input for 15 minutes, notifications go straight to Notification Center without a banner or sound. The same while notifications are paused, and for messages that arrived while the PC was asleep or offline.
+- **Notification Center only**, without sound or banners, when paused, locked, using a screen saver or inactive for 15 minutes. This also applies to missed messages after sleep or time offline.
 - **Never** for muted, archived or spam conversations, services you switched off, your own messages, edits, or messages that arrived more than 10 minutes before the PC reconnected.
 - A conversation you asked to **Remind me later** stays quiet, then gives one reminder at that time.
-- **Remind me about unread messages** (off by default) repeats a notification every 15 minutes until the conversation is read, muted or snoozed, for up to a day, and stays quiet while you're using Message Link or away.
-  When you combine Google Voice calls and voicemail with Google Messages, only unread texts count toward a text reminder. An unread call or voicemail won't keep a text reminder going.
+- **Remind me about unread messages** (off by default) repeats every 15 minutes for up to a day until you read, mute or snooze the chat. It stays quiet while you're using Message Link or away. In combined Google Messages chats, unread Voice calls and voicemail don't prolong text reminders.
 
 ### Pausing {#pausing-notifications}
 
-- **Pause notifications** for 1 hour or until 8:00 AM tomorrow from the tray menu, Commands, or Settings → Notifications → Sounds and privacy. Paused notifications still arrive silently in Notification Center, and a pause lasts through a restart.
+- Choose **Pause notifications** in the tray or Commands, or **Pause** in Settings → Notifications → Sounds and privacy. Choose 1 hour or until 8:00 AM tomorrow. Pauses survive restarts.
 - **Resume** wherever you paused. The tray tooltip says "notifications paused".
 
 ### Sounds and privacy {#notification-options}
 
-**Settings → Notifications → Sounds and privacy** has these settings:
+Open **Settings → Notifications → Sounds and privacy**.
 
-- **Services** turns each service, and each Google Voice number, on or off, and sets its sound. A sound can be one of Message Link's own, such as Pulse (the default) or Dock; Text message, Mail, Reminder or Windows default; one of nine more Windows sounds, such as Chimes or Ding; a WAV file of your own under 2 MB (**Choose a file**); or No sound. Choosing a sound plays it, and the play button beside it plays it again. Turning a service off here mutes nothing on the service.
+- Under **Services**, turn alerts on or off and pick a sound per service or Google Voice number. This doesn't mute the service itself.
+- Choose a built-in sound like Pulse (default) or Dock, a Windows sound like Chimes or Ding, **No sound** or **Choose a file** for a WAV under 2 MB. Selecting a sound plays it. Use the play button to hear it again.
 - Text message, Mail, Reminder and Windows default follow your Windows sound scheme. During Do Not Disturb, or for a scheduled reminder, any other sound is replaced by Text message.
 - **Show in notifications**: **Sender and message**, **Sender only** ("New message") or **No details**. **Show the sender's photo** is on by default.
-- **Pause**, as above.
 
 **Send test** on the same page shows a test notification whose buttons answer without contacting anyone. Windows' own settings (Do not disturb, Focus) can still hold banners back; Message Link can't change those.
 
 ### When your server goes quiet {#server-quiet}
 
-On Android, Message Link's notifications come from your Message Link Server. When the phone hears nothing from it for three hours and can't reach it, it shows **Message Link can't reach your server**. Tap it to open each installed service app's own notification settings, and turn them on until the server is back. When the phone can reach the server again, a second notification tells you, and opens the same list so you can turn them off. On your phone, open **Settings → Other messaging apps** for the same list. Turn off **Server connection alerts** to stop these notices.
+If Android hears nothing from your server for three hours and can't reach it, tap **Message Link can't reach your server**. Turn on notifications in the installed service apps until the connection returns. Tap the recovery notification to turn them off again.
+
+Open **Settings → Other messaging apps** for the same list. Turn off **Server connection alerts** to stop these notices.
 
 ## 14. Privacy {#privacy}
 
 ### Private reading {#private-reading}
 
-**Settings → Messaging → Private reading** turns it on per service. While it's on, reading a conversation on that service sends **no read receipt** and your typing isn't shown. The conversation is marked read in Message Link only, on every device that uses your Message Link Server, the console included. The other person and the service's own apps still see it unread. Other people's links there show without a preview, since fetching one tells the link's site the message was opened.
+Turn on **Settings → Messaging → Private reading** for each service you want. Message Link sends **no read receipt** and hides your typing there. Chats appear read across your Message Link devices, including the console. The service and the other person still see them as unread. Message Link skips fetching previews of other people's links.
 
-To tell them after all: **Send read receipt** in the conversation menu, **Mark read** on a notification, or `/read` in the console.
+To send a receipt anyway, choose **Send read receipt** in the chat menu, **Mark read** on a notification or `/read name` in the console. With no name, `/read` uses the current target or whoever wrote last.
 
 ### What stays in Message Link {#what-stays-local}
 
-- Pins, mutes, labels, reminders, unread marks, saved messages, quick replies, drafts, and the names and photos you give conversations live in Message Link, never on the services. Your Message Link Server keeps them, and every device that uses it shares them.
+- Your server shares pins, mutes, labels, reminders, unread marks, saved messages, quick replies, drafts and custom names and photos across Message Link devices. They stay off the messaging services.
 - On this PC, drafts, saved history, sign-ins, the Google search archive and your GIPHY key are stored protected for your Windows user.
 - Diagnostic logs hold steps, counts and states: no message text, contact details or sign-in information.
 - Search results, saved messages and the gallery never mark anything read.
 
 ### What leaves this PC {#what-leaves}
 
-- Your [Message Link Server](#messages-server) talks to each service. When it is this PC's own server, the connections to the services leave from this PC; when it runs elsewhere, this PC reaches the services only through it.
-- **Link previews** (on by default) fetch the linked page's picture and description, which tells that site the message was opened. They're fetched only for your own links, and for links from people you know while [private reading](#private-reading) is off; any other link shows without a preview. The exception is a Facebook or Instagram post shared in Messenger, whose preview comes from Meta when the message arrives. None are fetched in a Spam conversation. Turn them off in [Appearance](#settings-appearance).
+- Your [Message Link Server](#messages-server) connects to the services. Those connections come from the computer running the server.
+- **Link previews** can reveal your network address to the linked site before you open the chat. Message Link fetches previews for your own links and, outside [private reading](#private-reading), known senders' links. It skips Spam. Meta can supply previews with posts shared in Messenger. Turn previews off in [Appearance](#settings-appearance).
 - **GIF search** goes to GIPHY, only when you use it.
 - **Backups** are your Message Link Server's, written to the folder or network share you choose on its page.
-- **Tailscale**, once you sign in to it on Connections › Server, tells Tailscale's coordination servers that this PC is on your Tailscale network, and its relay servers may carry the connection to your server. Your messages stay encrypted between this PC and your server.
+- **Tailscale** sign-in under Connections → Server registers this PC on your network. Tailscale's coordination servers learn it's connected. Relays may carry traffic, which stays encrypted between your PC and server.
 
 ## 15. Living on your desktop {#living-on-your-desktop}
 
 ### The system tray {#tray}
 
-- By default, **closing the window keeps Message Link running** in the tray, still notifying. Choose **Close Message Link** in the tray menu to exit (**Quit Message Link** on a PC that uses a server elsewhere). Change it with **Keep running when the window closes** in [Startup and tray](#settings-startup).
+- **Closing the window keeps Message Link running** and notifying by default. Change **Keep running when the window closes** in [Startup and tray](#settings-startup).
 - **Minimize to the system tray** (off by default) hides the taskbar button when you minimize.
 - Click the tray icon to open Message Link. Its tooltip says "Message Link · 3 unread conversations".
 - Windows first puts the icon with the hidden icons. Drag it onto the taskbar to keep it in view; it stays there when Message Link updates.
-- The tray menu: **Open Message Link**, up to five unread conversations (and "N more unread…"), **New chat**, **Open console**, **Pause notifications** (or Resume), **Settings** and **Close Message Link** (**Quit Message Link** on a PC that uses a server elsewhere).
+- Right-click for **Open Message Link**, up to five unread chats (then “N more unread…”), **New chat**, **Open console**, **Pause notifications** or **Resume**, **Settings** and **Close Message Link** (**Quit Message Link** with a remote server).
 - Quitting with unsaved text asks "Keep your unsaved messages?", and quitting while an edit, delete or reaction is still on its way asks first too. Message Link won't quit in the middle of a send.
-- On a PC that runs its own Message Link Server (see [This PC's own Message Link Server](#own-server)), the menu also has **Manage server**, and **Quit Message Link and server** after **Close Message Link**. **Close Message Link** closes Message Link only: the server keeps your accounts connected and keeps reaching your phone, under the same icon. **Quit Message Link and server** closes Message Link, then the server once nothing is still sending, and the icon goes.
-- While the server runs with Message Link closed, its icon's menu has **Open Message Link**, **Manage server** and **Quit Message Link Server**, and pointing at it shows how many accounts are connected. When Message Link opens again, its own icon takes over.
+- If [this PC runs your server](#own-server), **Manage server** opens its page. **Close Message Link** leaves accounts and phones connected. **Quit Message Link and server** waits for sends to finish and stops both.
+- With only the server running, hover over its icon for the connected account count. Choose **Open Message Link**, **Manage server** or **Quit Message Link Server**.
 
 ### The taskbar {#taskbar}
 
 - A badge shows how many conversations are unread (1 to 9, then 9+). Unread counts include muted and archived conversations and leave out spam.
 - Right-click the taskbar button for the jump list:
   - **Pinned**: up to nine pinned conversations, alphabetically (seven when the suggestions need the room).
-  - **Suggested**: three more conversations you're likely to want now. They're the ones you message most, counting the last few days most and the time of day you usually write to them; conversations you open count a little too. Until Message Link has a few days of that to go on, your most recent conversations fill in. What you send and open is recorded on this PC only, encrypted, and never with a message's words.
+  - **Suggested** shows three chats based on recent activity, how often and when you write, and which chats you open. At first you'll see recent chats. Activity stays encrypted on this PC without message text.
   - **New chat**, **Search** and **Close Message Link** (**Quit Message Link** on a PC that uses a server elsewhere), as in the tray.
-  - Each conversation shows its contact photo, or its colored initial when there's no photo. Turn **Photos in the taskbar menu** off in [Startup and tray](#settings-startup) to use the app's icon instead. Windows can only show these pictures from ordinary files, so while they're on, a copy of each photo shown sits in the app's data folder; it goes when its conversation leaves the list, and all of them go when you turn the option off, sign out of the account or uninstall.
+  - **Photos in the taskbar menu** shows contact photos or colored initials. Windows needs ordinary files, so the app keeps photo copies in its data folder until the chat leaves the menu, you sign out or uninstall. Turn this off in [Startup and tray](#settings-startup) to remove all copies and show the app icon.
 - A small progress bar on the button, and a dot above the list, show a launch that's still loading.
 
 ### Start with Windows {#start-with-windows}
@@ -707,7 +713,7 @@ To tell them after all: **Send read receipt** in the conversation menu, **Mark r
 
 ## 16. The chat console {#the-chat-console}
 
-The chat console is Message Link in a terminal: every service's messages as one live scroll in your terminal, with a prompt, connected to your Message Link Server. The program is called `mlink`.
+Use `mlink` to read and send messages through your Message Link Server in a terminal. Messages from all services appear in one live feed.
 
 - **From Message Link**: <kbd>Ctrl+`</kbd>, **Chat console** in Commands, or **Open console** in the tray menu opens it in Windows Terminal.
 - **From any terminal**: type `mlink`. On a PC that runs its own server, nothing else is needed.
@@ -716,14 +722,14 @@ The chat console is Message Link in a terminal: every service's messages as one 
 
 Opening a conversation, the tour and pausing notifications are in the Message Link app.
 
-> **Safe:** Only four things send: plain text you type, `/r`, `/reply` and `/w`. They go through the same path as the message box. A send is never chained, piped, aliased or repeated by `!!`, and the console never shows you as typing. Once its line has scrolled, a send's outcome is printed on a line of its own: "sent", or a note when it was not sent or its outcome is unknown. Nothing is sent again by itself, except a repeat you set up with `/repeat`, which the server sends to Hermes at its times until you cancel it.
+> **Careful:** Plain text, `/r`, `/reply` and `/w` send messages. The console never shows you typing. Check the outcome printed after a send, especially if the original line has scrolled away. Unknown outcomes aren't retried. A `/repeat` you set up sends to Hermes on schedule until canceled.
 
-> **Real people see these:** `/react`, `/like`, `/unreact`, `/reply`, `/edit`, `/unsend`, `/delete`, `/block` and `/read all` act on real conversations: a reaction, a reply or an edit is seen by everyone in the conversation, the people you mark read may see that you've read them, a delete changes your account and can't be undone, and a block reports the number to Google. Each runs only when you type it on a line of its own, never from a chain, a pipe, an alias or `!!`, and only once each time you type it.
+> **Real people see these:** Reactions, replies and edits are visible in the chat. Read receipts can show you've read it. Deleting changes your account permanently. Blocking reports the number to Google. Sends, `/react`, `/like`, `/unreact`, `/reply`, `/edit`, `/unsend`, `/delete`, `/block` and `/read all` run only once on their own line, never through chains, pipes, aliases or `!!`.
 
 ### The screen {#console-screen}
 
-- **The scroll** opens like a fresh terminal: the last login, `/neofetch`, then new messages as they arrive, each with its time, its service (in its color) and the message. The lines go into your terminal's own scrollback.
-- **The prompt** sits under the last line: `mlink>`, or `mlink:Robin>` once you've chosen someone. Above it, a status line shows who's typing and hints; under it, Tab's choices or the syntax of the command you're typing.
+- **The scroll** starts with your last login and `/neofetch`, then shows incoming messages with times and color-coded services. They stay in your terminal's scrollback.
+- **The prompt** changes from `mlink>` to `mlink:Robin>` when you choose someone. Look above it for typing and hints, below for completions and command syntax.
 - **Themes**: `/theme campbell`, `phosphor` (green screen), `amber`, `ice` or `mono`. Service colors stay their own in every theme.
 
 ### Talking {#console-talking}
@@ -745,13 +751,13 @@ Opening a conversation, the tour and pausing notifications are in the Message Li
 | `/approve` | In a Hermes conversation: lets Hermes run the command it's waiting on, this one time. With several waiting, `/approve` alone lists them, numbered, and `/approve 2` answers one |
 | `/deny` | In a Hermes conversation: Hermes doesn't run the command it's waiting on. `/deny 2` answers one of several |
 
-In a Hermes conversation, a dim **Scheduled:** line is a prompt a repeat sent, and the status line says what Hermes is doing while it works. A line that says Hermes **wants to run** a command shows the command and why Hermes held it; answer it with `/approve` or `/deny`. Replies to a message, reactions, edits and removing messages aren't offered there.
+For Hermes, **Scheduled:** marks a repeat. Watch the status line for progress. When Hermes **wants to run** a command, review the command and reason before `/approve` or `/deny`. You can't quote, react, edit or remove messages there.
 
 To send a line that starts with a slash, start it with `//`; one that starts with `!`, start it with `\!`.
 
-**Commands without the slash.** While no one is selected (the prompt shows `mlink>`), nothing you type could be sent, so a line that starts with a command runs it: `ls unread`, `msgs 3`, `man ls`. Commands that send (`/r`, `/reply`, `/w`) still need their slash. Once someone is selected, plain text goes to them as always.
+**Commands without the slash.** At `mlink>`, try `ls unread`, `msgs 3` or `man ls`. Sends (`/r`, `/reply`, `/w`) still require a slash. Once you choose someone, plain text goes to them.
 
-**Text that looks like a command.** With someone selected, a short line such as `ls unread` or `delete 3` isn't sent straight away: it stays in the prompt and the console says what Enter will do. Press <kbd>Enter</kbd> again within 15 seconds to send it as typed, or type it with its slash to run it. A sentence like "Open the door when you get here" goes at once.
+**Text that looks like a command.** With a recipient selected, the prompt holds short lines like `ls unread` or `delete 3`. Press <kbd>Enter</kbd> again within 15 seconds to send the text, or add the slash to run the command. Ordinary sentences go immediately.
 
 ### Managing conversations {#console-managing}
 
@@ -777,7 +783,9 @@ A conversation is named as everywhere else: a name, a number from the last `/ls`
 - a `/search` result number, or `#4`.
 - `^`: the newest message from the person the prompt shows; `^2` the one before it.
 
-`/delete`, `/unsend` and `/block` take two steps. `/delete 3` prints exactly what will happen, in the words of the app's own Delete, and nothing else; `/delete 3 yes`, typed within 60 seconds for the same thing, does it. A message is deleted as its menu's **Delete for me** does, or **Delete for everyone** where that is all its service offers. Where a service can't do something (Google Voice can't react, Instagram conversations can't be deleted from Message Link), nothing is sent, and the console tells you why. A change whose outcome is unknown is reported and never retried.
+For `/delete`, `/unsend` and `/block`, review the first command's warning. For example, `/delete 3` shows what will happen. To confirm the same target, type `/delete 3 yes` within 60 seconds.
+
+Deleting a message uses **Delete for me** or, if that's the only option, **Delete for everyone**. The console explains unsupported actions without sending anything. It reports uncertain outcomes without retrying.
 
 Add `--help` (or `-h`) to any command, such as `/delete 3 --help`, to see its manual page without running it.
 
@@ -804,7 +812,7 @@ These take over the terminal's screen until you press <kbd>q</kbd> or <kbd>Esc</
 - `/top`: a live monitor with three pages (<kbd>Tab</kbd> or <kbd>1</kbd> to <kbd>3</kbd>): **overview** (services, the memory and processor time each service uses on the server, messages per minute, sends in flight, recent activity), **workers** and **queues** (sends in flight and scheduled). `/workers` and `/queues` open it on that page; <kbd>p</kbd> pauses it.
 - `/chats`: a full-screen conversation browser. <kbd>Up</kbd>/<kbd>Down</kbd> move, <kbd>Enter</kbd> or <kbd>t</kbd> makes it your target, <kbd>i</kbd> and <kbd>s</kbd> inspect it, <kbd>m</kbd> mutes, <kbd>/</kbd> filters as you type, <kbd>Tab</kbd> changes view, <kbd>1</kbd> to <kbd>4</kbd> choose a service. <kbd>r</kbd> marks read only after you answer <kbd>y</kbd>.
 - `/logs [source]`: the server's diagnostic logs, live. <kbd>Tab</kbd> changes log, <kbd>f</kbd> follows, <kbd>/</kbd> greps, <kbd>g</kbd>/<kbd>G</kbd> jump to the top or end, <kbd>c</kbd> copies what's shown.
-- `/matrix`: you'll see.
+- `/matrix` shows falling characters, or a still image with Windows animation effects off. Press any key to return.
 
 ### The shell {#console-shell}
 
@@ -817,7 +825,7 @@ These take over the terminal's screen until you press <kbd>q</kbd> or <kbd>Esc</
 ### Everything else {#console-other}
 
 - `/status`: service health, unread and sends. The console's unread counts take in every conversation, muted, archived and spam included. `/diag`: a checklist of the server and its services. `/whoami`, `/uptime`.
-- `/mirror`: how the server's copies of your conversations compared with each service at its last check (it checks every half hour and reads again whatever differs). `/mirror now` starts a check. It only reads: nothing is sent or marked read.
+- `/mirror` shows the last comparison of server copies with each service. `/mirror now` starts a check. Checks don't send messages or mark chats read.
 - `/clear` (or <kbd>Ctrl+L</kbd>) clears the scroll; nothing is deleted.
 - `/help` lists commands, `/help talk` (or manage, look, apps, system, fun) lists one group with what each does, `/help command` (or `command --help`) shows its manual page, and `/help word` searches them. `/guide [topic]` shows this guide.
 - `/exit` (or `/quit`) leaves the console.
@@ -842,94 +850,101 @@ These take over the terminal's screen until you press <kbd>q</kbd> or <kbd>Esc</
 
 Your terminal's own selection, copy and find work on the scroll; `/copy` and `| copy` put text on the clipboard.
 
-While you type a command, its syntax shows under the prompt.
-
 ## 17. Settings {#settings}
 
-Open Settings with <kbd>Ctrl+,</kbd>, the tray menu or Commands (which can open each page directly). It always opens on **Connections**. In a narrow window it shows the list of pages first. **Back to conversations** returns to your chats where you left them.
+Press <kbd>Ctrl+,</kbd> or open Settings from the tray. You'll see **Connections**, or the page list in a narrow window. Commands opens any page directly. Choose **Back to conversations** to return.
 
 ### Accounts {#settings-accounts}
 
-Each service's card has a row for each of its accounts, in the same way for every service: the account (the phone's number for Google Messages, the account name for Messenger and Instagram, the number for Google Voice), with a status beside it: **Connected**, **Reconnecting…** while the server gets it back by itself, **Not connected** once it has stopped trying, or what you need to do: **Signed out**, **Sign in again**, **Account check needed** (the service wants to confirm it's you) or **Suspended**. The server's page uses the same words, and mlink the same in lower case. A service with no account says **No account**.
+Select a service in **Connections** to connect, sign in again or remove accounts on the server page. **Removing an account affects every device on the server** and deletes its scheduled messages. See [Using a Message Link Server](#messages-server) before removing one.
 
-Accounts are connected, signed in again and removed on your Message Link Server's page, not here: choosing a service's card opens that service there. A service the server doesn't run says **Not available on this server yet.**
+Check the status beside each name or number.
 
-- **Google Messages**: the paired phone. While it isn't connected, the row says why: **Phone unavailable**, **Renewing Google sign-in…**, **Google sign-in needs renewing** or **Not paired**. The server's page and mlink use the same words. A red line warns when Google Messages isn't the default SMS app on your phone.
-- **Messenger**: encrypted conversations turn on when you sign in, and the card mentions them only if something is wrong. While they're on but their connection isn't, it reads **Connecting**, **Not connected**, **Removed** (Facebook no longer lists the device) or **Keys missing** (the encrypted-conversation keys are gone; Message Link never adds a Messenger device by itself), with a line saying what to do. While they're off, sign in to Messenger again on the server's page to turn them on.
-- **Google Voice**: a row per number with its status.
-- **Hermes**: a row per assistant with its status: **Ready**, **Checking**, **Can't reach Hermes**, **Wrong API key** or **Not found in Hermes**. Assistants are added on the server's page with **Add an assistant**, and changed with **Change assistants**.
-- **Message Link Server** is the first card. Choosing it opens **Connections › Server**, where you see this PC's own server or connect to one you run elsewhere. The card shows the server's address and its status. See [Using a Message Link Server](#messages-server).
-- **Contacts** (on a PC that uses a Message Link Server elsewhere) says which phone saves the people you add with **Add to contacts**, and into which Google account, or that none does yet: turn on **Save contacts from your PC** in Message Link's Settings on your phone.
+- **Connected** means ready. **Reconnecting…** means the server is still trying. **Not connected** means it stopped.
+- For **Signed out**, **Sign in again**, **Account check needed** (confirm your identity) or **Suspended**, follow the service's instructions.
+- **No account** means none is set up. **Not available on this server yet** means the server doesn't support that service.
 
-Removing an account on the server's page signs it out on the server, so the service leaves every device that uses it.
+The server page and console use the same status words. Some services show more detail.
+
+- **Google Messages** shows **Phone unavailable**, **Renewing Google sign-in…**, **Google sign-in needs renewing** or **Not paired**. A red warning means you need to make Google Messages the default SMS app on your phone.
+- **Messenger** enables encrypted chats at sign-in. If they're off, sign in again. For **Connecting**, **Not connected**, **Removed** (Facebook no longer lists the device) or **Keys missing**, follow the instructions on the card. Message Link never adds a Messenger device automatically.
+- **Google Voice** lists each number separately.
+- **Hermes** shows **Ready**, **Checking**, **Can't reach Hermes**, **Wrong API key** or **Not found in Hermes** per assistant. Use **Add an assistant** or **Change assistants** on the server page.
+
+The first card, **Message Link Server**, shows the address and status. Select it to open **Connections → Server**. With a remote server, **Contacts** identifies the phone and Google account for **Add to contacts**. If none appears, enable **Save contacts from your PC** on your phone.
 
 ### Using a Message Link Server {#messages-server}
 
-Message Link always works through a Message Link Server, a small program that keeps your accounts connected all day. A Windows PC runs its own (see [This PC's own Message Link Server](#own-server)), or it can use a server you run on another computer at home.
+Open **Settings → Connections → Message Link Server** to check which computer keeps your accounts connected.
 
-**Settings → Connections → Message Link Server** shows which server this PC uses. On a PC that runs its own server and has nothing set up yet, it starts with **This PC's server** and **Open server page**. **Use a server elsewhere** opens the address form and Tailscale; it is already open when you chose **Connect to a Message Link Server** on the welcome. Once a server elsewhere is set up, the screen shows its address and a link to its page.
+- For [this PC's server](#own-server), choose **Open server page** under **This PC's server**.
+- Choose **Use a server elsewhere** for the address form and Tailscale. **Connect to a Message Link Server** on the welcome screen opens this form directly. After setup you'll see the address and server page link.
 
 #### Connecting this PC to a server elsewhere
 
 1. Enter the server's **Address**, its name or IP address and its port, like `server.lan:8787`, and choose **Connect**. The server's page opens in your browser.
 2. This PC shows a short code. Approve this PC on the server's page only if the page shows the same code.
-3. The page then shows a **finish code**. Paste it here, or type it and choose **Finish**, within 5 minutes. The finish code proves the approval came from your server, so this PC saves nothing until it matches.
+3. Enter the **finish code** from the page within 5 minutes. Paste it or type it and choose **Finish**. This PC saves nothing until the code matches.
 
-The request lasts 10 minutes, and **Cancel** withdraws it. You can ask to join only from the server's home network or through Tailscale. Through Tailscale the page doesn't open on this PC, so approve the request from a device that can reach the page.
+Join from the server's home network or through Tailscale. With Tailscale, approve from another device that can open the page. Requests expire after 10 minutes. **Cancel** withdraws yours.
 
-There are two other ways to connect:
+You can also connect with a code or link.
 
 - Choose **Use a pairing code instead**, enter the server's **Fingerprint** and a **Pairing code** from its page, and choose **Connect**.
-- On the server's **Add a PC** page, open **Use a join line instead**, enter the server's password and choose **Show the line**. Paste the line into **Address**. The address, fingerprint and pairing code fill in, and **Connect** joins. A phone's join link pasted there works the same way.
+- Under **Add a PC**, choose **Use a join line instead**, enter the server password and select **Show the line**. Paste it or a phone's join link into **Address** to fill in the address, fingerprint and pairing code. Choose **Connect**.
 
-Either way, Message Link checks that the server answers, then saves it. A new server accepts requests to join only once its page has a password. Until then, a device joins with the pairing code shown when the server was installed.
+Message Link saves the server after it responds. Until you set a server page password, use the pairing code from installation. Requests to join require a password on the page.
 
-Once this PC is connected, a card shows the server, with **Manage server…**, which opens its page. **Forget this server** removes the saved details. On the same screen you can change the server's address at any time. If this PC was removed from the server, take a new pairing code from the server's page and join again here.
+Use **Manage server…** to open the page. You can change the address here or choose **Forget this server** to remove saved details. If someone removed this PC from the server, get a new pairing code and join again.
 
 #### Reaching the server away from home
 
-Away from home, this PC reaches the server through Tailscale. Message Link has Tailscale built in, so there's no Tailscale app to install.
+Use the built-in Tailscale connection. Under **Reach your server from anywhere**, select **Set up**. **Hide** permanently dismisses this shortcut. Tailscale remains available under **Connections → Server**.
 
-- Choose **Sign in to Tailscale** on the same screen and sign in, in your browser, with the Tailscale account your server uses. If your Tailscale network requires new devices to be approved, or uses Tailnet Lock, the card says what to do.
-- Once you're signed in, Message Link finds the server on your Tailscale network. **Find the server again** looks once more. Message Link then uses whichever route answers first: the home address at home, Tailscale away.
-- The card shows the account, this PC's name on your Tailscale network, how it reaches the server (**At home**, **Direct**, or **Through Tailscale's relay**), and the day Tailscale signs this PC out unless its key expiry is turned off. **Open this PC in Tailscale** opens its page in Tailscale's admin console, where you choose **Machine settings**, then **Disable key expiry**.
-- **Use another account** and **Sign out** take this PC off your Tailscale network. It then reaches the server only at home.
+- Choose **Sign in to Tailscale** and use your server's Tailscale account in the browser. Follow the card's instructions for device approval or Tailnet Lock.
+- Message Link finds your server and uses the first connection that responds. Select **Find the server again** to retry.
+- Check the account, PC name, connection (**At home**, **Direct** or **Through Tailscale's relay**) and sign-out date. To stay signed in, choose **Open this PC in Tailscale** → **Machine settings** → **Disable key expiry**.
+- **Use another account** and **Sign out** remove this PC from the network. Until you reconnect, you can reach the server only at home.
 
-On **Connections**, the server's card shows which network carries the connection: **Local network**, **Tailscale**, or **Tailscale relay**, which is slower. When the server isn't connected, the card says why: **Server needs an update**, **Message Link needs an update**, **Sign in again** (the server no longer accepts this PC; pair it again from the server's card), **Server was set up again** (forget it and join it again), **Can't reach the server**, or what Tailscale is waiting for. A notice at the top of the window says the same until it connects. Until Tailscale is set up, a **Reach your server from anywhere** row under the card leads here with **Set up**. **Hide** removes that row for good, and Tailscale stays available on this screen.
+**Connections** shows **Local network**, **Tailscale** or **Tailscale relay** (slower). If disconnected, check the card or window notice.
+
+- **Sign in again** means you need to pair the PC again. For **Server was set up again**, forget it and rejoin.
+- **Server needs an update** or **Message Link needs an update** tells you which to update.
+- For **Can't reach the server**, check the connection and any instructions from Tailscale.
 
 #### Joining a phone
 
-On your phone, choose **I have a server**, then **Scan your server's code**. On the server's page, choose **Add a device**, then **Phone…**, and scan the code it shows. Check the server the phone names and choose **Join**. Opening a link alone never joins. Scan only a code from your own server's page. The code includes the server's port; if the phone asks for an update, update Message Link and scan a new code.
+1. On your phone, choose **I have a server** → **Scan your server's code**.
+2. On your own server page, choose **Add a device** → **Phone…**. Scan only that code. If prompted to update, update Message Link and scan a new code.
+3. Check the server name before selecting **Join**. Opening a link alone doesn't join.
 
-After you first join, you can open text links from Phone and Contacts in Message Link. If another app opens them, choose **Open settings**, clear its defaults and return. Tap **Choose app**, then **Message Link** and **Always** if offered. This leaves your default SMS app unchanged. You can also choose **Skip** and set this up later under **Settings → Messaging defaults → Open text message links**.
+To open text links from Phone and Contacts, tap **Choose app** → **Message Link** → **Always** if offered. If another app opens them, use **Open settings** to clear its defaults first. Your default SMS app stays the same. Choose **Skip** to do this later in **Settings → Messaging defaults → Open text message links**.
 
 #### The server's page
 
-You connect and remove accounts only on the server's page. **Settings → Connections** shows each account's status, and choosing one opens it on the page. Every device has the same rights, whichever joined first: each reads and sends, and managing the server takes the page's password. For how a sign-in looks, see [Signing in on the server](#server-sign-in).
+Choose **Manage server…** in Connections → Server. This PC's page opens in Message Link. A remote page opens in your browser. From your home network, use `https://` followed by the server address and port 8787. Your browser may warn on first use because the server creates its own certificate.
 
-**Manage server…** on Connections › Server opens the page. This PC's own server opens it in a Message Link window. A server elsewhere opens it in your browser, which warns about the page's certificate the first time, because the server makes its own certificate. From a browser on your home network, you can also open `https://` followed by the server's address and port 8787.
+On first visit, enter the setup code shown at server startup and set the page password. Follow the steps for accounts, Tailscale, notifications, devices and backups. The checklist keeps any skipped steps.
 
-On the first visit, the page asks for the setup code the server printed when it started. You then set the page's password, and the page explains who manages the server. It then walks you through your accounts, Tailscale, notifications, a phone, a PC and backups. You can skip any step, and a checklist on the page keeps what's left.
-
-**Add a PC** shows this server's address to copy. Enter it on the PC, which asks to join, and approve the request on the page. **Use a join line instead**, under the steps, gives a line to paste into the PC.
+**Every joined device can read and send**, regardless of which joined first. Managing the server requires the page password. Select an account in **Settings → Connections** for [sign-in options](#server-sign-in). **Add a PC** gives you the address or a join line.
 
 The page asks for its password every time you add or approve a device, restore or reset the server, or set up notifications or a Tailscale OAuth client. Removing an account or a device asks for it unless you typed it in the last 10 minutes.
 
-The page shows:
+Use the side menu to find these details.
 
-- devices waiting to join. Approving one gives you a finish code to type on that device.
-- the server's version, address and fingerprint.
-- the server's accounts and devices. Each device shows what it runs, and its **Details** show its version, model and the address it last connected from. You can remove an account or a device, rename a device, and add a phone or a PC with **Add a device**.
-- what the server keeps on disk, under **Storage**.
-- the server's log, under **Log**, as it is written. Scrolling up pauses it, and **Jump to newest** follows it again.
+- Requests to join show the device code. Match it against the device and Message Link notice before approving. Enter the finish code on that device.
+- Check the server version, address and fingerprint. Under a device's **Details**, check the version, model and last address. You can rename or remove devices, remove accounts or **Add a device**.
+- **Storage** shows disk usage. **Log** updates live. Scroll up to pause or select **Jump to newest** to resume.
+- **About → Theme** overrides your browser's light or dark setting for this browser only.
 
-The list down the side of the page goes to each of its pages. The page is light or dark to match your browser; **Theme** under **About** changes that for this browser only. When a device asks to join, Message Link also shows a notice with the device's code.
+Use **Tailscale** to sign in and check settings. **Fix it for me** can change them. With HTTPS Certificates enabled in Tailscale DNS, **Remote access** offers a **Secure address** without a certificate warning. **The server's Tailscale name appears in public certificate logs.**
 
-The **Tailscale** card signs the server in to your Tailscale network, checks each setting the server needs, and can change those settings for you with **Fix it for me**. If HTTPS Certificates are turned on in Tailscale's DNS settings, **Remote access** also gives the page a **Secure address** on the server's Tailscale name, which opens with no certificate warning. Tailscale then lists that name in public certificate logs.
+Turn off **Requests to join** to cancel pending requests and prevent new ones, even after restarting. Paired devices and pairing codes still work. After a denied or abandoned request, wait five minutes to try again.
 
-Turning off **Requests to join** stops new requests to join and those already waiting, until you turn it on again. It stays off through a server restart. Paired devices and pairing codes still work. A device whose request was denied or abandoned must wait five minutes before asking again.
+**Removing an account** signs it out and deletes its server data, including scheduled messages, across devices. Saved messages stay. This doesn't delete the service account or messages on your phone.
 
-Removing an account takes it off the server. The server signs out of it and deletes what it kept for it, its scheduled messages included, so no device that uses the server shows it until you connect it again. Nothing changes at the service itself or on your phone, and your saved messages stay. If you sign in to Messenger again later, the server joins Messenger as a new device. Removing Google Messages also asks your phone to remove the server from Device pairing, when the phone can be reached. If the phone still lists the server afterward, remove it there (Google Messages → Device pairing).
+- For Google Messages, the server asks your phone to unpair if reachable. If still listed, remove the server under Google Messages → Device pairing.
+- After you remove Messenger, signing back in on the same Windows server can reuse its Messenger device. On Linux, expect a new device and a fresh start for encrypted chats.
 
 #### If the server is gone for good
 
@@ -937,28 +952,28 @@ Set up a new server, restore your latest backup from the new server's page, and 
 
 ### Signing in on the server {#server-sign-in}
 
-Your Message Link Server signs in to your accounts itself, so each sign-in belongs to the server rather than to any one PC. **Accounts** on the server's page lists Google Messages, Messenger, Google Voice and Instagram, and you can add separate accounts for each. A service with no account has **Connect** on its line. You sign in on the service's own page, as you would anywhere.
+Under **Accounts** on the server page, select **Connect** for Google Messages, Messenger, Google Voice or Instagram. The server signs in on the service's page for all your devices.
 
-- On a Windows server, open the server's page from Message Link on that PC. **Connect** opens Message Link's own sign-in window there, one sign-in at a time. Closing the window cancels the sign-in; go back to the page to start another.
-- A Linux server signs in with its own copy of Google Chrome, which needs a network of its own rather than the host computer's. If either is missing, the server's page tells you it can't show sign-in pages.
-- **Google Messages and Google Voice** finish once you're signed in. The window can stay up to half a minute longer while the server notices.
-- **Messenger and Instagram** wait for you. Choose **Done** once the service has finished with you; it may still ask whether to trust the browser, or for a code. The server then closes its browser, checks the sign-in and connects the account. For Messenger, it also turns on encrypted conversations. If you choose **Done** too early, the server's page says the sign-in didn't finish; start it again there.
-- **Cancel**, or closing the window, stops the sign-in, and the server keeps nothing of it. Each Messenger or Instagram sign-in uses a new, empty browser on the server, which is deleted afterward. Instagram's inbox stays blocked in it, so nothing is marked read.
+- **Windows** opens one sign-in window at a time. Open the page in Message Link on the server PC.
+- **Linux** needs Google Chrome and a separate network for the server. The page tells you if either is missing.
+- **Google Messages and Google Voice** finish automatically. Allow up to 30 seconds for the window to close.
+- **Messenger and Instagram** may ask for a code or browser approval. Finish those steps before selecting **Done**. If you select it too early, restart sign-in from the server page. Messenger also enables encrypted chats.
+- **Cancel** or close the window to stop without saving. Messenger and Instagram use a fresh browser that the server deletes afterward. Sign-in blocks Instagram's inbox to avoid marking chats read.
 
-Each account's **⋯** menu has **Sign in again**, **Add account** and **Remove**; a Google Voice number's has **Add a number** and **Remove**. Use **Sign in again** with the same account, and **Add account** for a different one. Google Messages accounts must be on different phones, and Google's limit on paired devices still applies. A saved Google Voice number that didn't connect when the server started is listed as **Not connected**, with its number when its saved sign-in can still be read.
+**Update every PC and phone before adding another account.** Older apps can connect until you add one. Afterward they require an update even if you remove that account.
 
-Update Message Link on every PC and phone before adding another account. Existing accounts keep working with older versions of the app until you add one. After that, older versions must be updated to reconnect, even if you later remove the added account. The account names in New chat and the service filters show which account you are using.
+- Open **⋯** for **Sign in again** (same account), **Add account** (different account) or **Remove**. Each Google Messages account needs a different phone. Google's paired-device limit applies.
+- Google Voice offers **Add a number** and **Remove**. A failed startup connection shows **Not connected**, with the number if available.
+- Check account names in New chat and service filters before sending.
 
 ### This PC's own Message Link Server {#own-server}
 
-A Windows PC that doesn't use a server elsewhere runs its own Message Link Server. The server runs as you and starts with Message Link, and Message Link is its client, as your phone is. It keeps Google signed in and your accounts connected even while the Message Link window is closed.
+Unless you use a remote server, Message Link starts a server under your Windows account. On first launch it uses accounts already on this PC. **Start with Windows** starts both at sign-in.
 
-- **From the first launch.** Message Link makes this PC its own server the first time it opens, using the accounts already in its data folder.
-- **Starting.** The server starts when Message Link does, and **Start with Windows** starts Message Link in the tray when you sign in. The server then keeps running after you close Message Link, with its own icon in the tray, until you quit it or sign out of Windows.
-- **Quitting.** **Close Message Link** in the tray closes Message Link only. **Quit Message Link and server** closes both. With Message Link closed, **Quit Message Link Server** in the server's icon ends the server.
-- **Its page.** **Manage server** in the tray, or in **Settings → Connections → Message Link Server** (which says this PC runs its own server, at `127.0.0.1`), opens the server's page in a Message Link window, already signed in. If that window can't open, the page opens in your browser, which warns that the page's certificate isn't one it knows, because the server makes its own. The page is where phones join (approve requests and remove devices there), where Tailscale is turned on or off, and where notifications and backups are set up. **Connect** on its Accounts card opens the service's own sign-in in Message Link.
-- **Backups.** The server backs up once a day into the folder you choose in the page's **Backups** card: any folder on this PC, a mapped drive, a network share like `\\nas\backups`, or a OneDrive folder. If this PC made backups before it ran its own server, the server keeps that folder and password.
-- **Your phone and other PCs** reach the server through Tailscale once you turn on Tailscale on the server's **Remote access** page.
+- **Close Message Link** leaves the server running until you quit it or sign out of Windows. To stop both, choose **Quit Message Link and server**. If only the server is running, choose **Quit Message Link Server** in the tray.
+- **Manage server** in the tray or **Settings → Connections → Message Link Server** opens this PC's page (`127.0.0.1`) already signed in. If the window can't open, the browser may warn about the server's own certificate.
+- Manage accounts, devices, notifications and backups on that page. Enable Tailscale under **Remote access** for other PCs and phones.
+- Choose a daily backup folder under **Backups**. Local and OneDrive folders, mapped drives and network shares such as `\\nas\backups` work. Previous PC backup settings keep their folder and password.
 
 ### Notifications {#settings-notifications}
 
@@ -966,7 +981,7 @@ A Windows PC that doesn't use a server elsewhere runs its own Message Link Serve
 |---|---|---|
 | **Message notifications** | Windows notifications with quick reply. Shows snoozes and a pause with **Resume** | On |
 | **Remind me about unread messages** | Repeats every 15 minutes until read, muted or snoozed | Off |
-| **Sounds and privacy** | Which services notify, their sounds, how much a notification shows, and Pause. See [Sounds and privacy](#notification-options) | |
+| **Sounds and privacy** | Set alerts, sounds and visible details or [pause notifications](#pausing-notifications). See [Sounds and privacy](#notification-options) | |
 | **Test notification** | **Send test**: a notification whose buttons contact no one | |
 
 ### Messaging {#settings-messaging}
@@ -974,7 +989,7 @@ A Windows PC that doesn't use a server elsewhere runs its own Message Link Serve
 | Setting | What it does | Default |
 |---|---|---|
 | **Undo send** | Off, 5 seconds or 10 seconds to take a message back. See [Undo send](#undo-send) | Off |
-| **New texts** | Which service New chat uses for phone numbers when it searches all services. Shown when Google Messages and Google Voice are both connected. See [New chats](#new-chats-and-groups) | Google Messages |
+| **New texts** | Default for phone numbers under All services when both texting services are connected. See [New chats](#new-chats-and-groups) | Google Messages |
 | **Private reading** | Per service: read without sending read receipts or typing. See [Private reading](#private-reading) | Off |
 | **GIF search** | Saves your free GIPHY key, which turns on GIF search, and removes it again | Off |
 
@@ -983,8 +998,8 @@ A Windows PC that doesn't use a server elsewhere runs its own Message Link Serve
 | Setting | What it does | Default |
 |---|---|---|
 | **Theme** | **Same as Windows**, **Light** or **Dark**. A change applies when Message Link restarts; **Restart now** appears beside it | Same as Windows |
-| **Background** | Shown in dark mode only. The background color in dark mode: **Dark**; **Charcoal**, where the conversation is lighter than the list; **Gray**, **Near black**, or a tinted **Slate**, **Navy**, **Midnight** (the darkest blue), **Graphite** or **Moss**. The conversation list, the conversation and incoming bubbles change together, at once | Dark |
-| **Message colors** | Your bubble color per service and route: Google Messages RCS, SMS and MMS, and route unknown; Messenger; Google Voice; Instagram. Twelve swatches or **Custom color**; a color that would be hard to read is adjusted slightly. **Use service colors in linked conversations**, and **Reset to defaults** | Service colors |
+| **Background** | In dark mode, change the list, conversation and incoming messages together. Choose **Dark**, **Charcoal** (lighter conversation), **Gray**, **Near black**, **Slate**, **Navy**, **Midnight** (darkest blue), **Graphite** or **Moss** | Dark |
+| **Message colors** | Set outgoing colors per service and for RCS, SMS, MMS or unknown routes. Choose from 12 colors or **Custom color**. Colors adjust for readability. Options include **Use service colors in linked conversations** and **Reset to defaults** | Service colors |
 | **Service icons** | The service badge on conversation photos (<kbd>Ctrl+Shift+I</kbd>) | On |
 | **Freeze pinned conversations** | Keeps [pins](#pins) at the top of the inbox while the rest of the list scrolls | Off |
 | **Link previews** | A picture and description for web links | On |
@@ -997,14 +1012,14 @@ A Windows PC that doesn't use a server elsewhere runs its own Message Link Serve
 | **Keep running when the window closes** | Stay in the tray, receiving messages and notifications | On |
 | **Minimize to the system tray** | Hide the taskbar button when minimized | Off |
 | **Photos in the taskbar menu** | Contact photos beside conversations in the [jump list](#taskbar) | On |
-| **Start with Windows** | Start in the tray when you sign in to Windows | Off (asked once, on the [setup pages](#first-run)) |
+| **Start with Windows** | Start in the tray at sign-in | Off until saved. [Setup](#first-run) preselects On |
 | **Global keyboard shortcut** | Show Message Link from any app: Off, Ctrl+Alt+M, Win+Alt+M or Ctrl+Alt+Shift+M | Ctrl+Alt+Shift+M |
 
 ### Storage and backup {#settings-storage}
 
 | Setting | What it does | Default |
 |---|---|---|
-| **Backup and restore** | Shown only when your Message Link Server's backup needs attention: no folder or password yet, backups failing or out of date, a restore just done, or this PC no longer paired with the server. Opens the server's page. See [Backup](#backup-and-restore) | |
+| **Backup and restore** | Opens [Backup](#backup-and-restore) for missing settings, failed or overdue backups, a recent restore or lost pairing | |
 | **Storage** | Shows disk use and clears cached pictures. See [Storage](#storage) | |
 | **Server storage** | On a PC that uses a server elsewhere, opens the server's page to what the server keeps | |
 | **Saved drafts** | How many conversations have unsent text, and **Clear drafts…** | |
@@ -1021,14 +1036,14 @@ A Windows PC that doesn't use a server elsewhere runs its own Message Link Serve
 ### About {#settings-about}
 
 - The version, **Help** (**Take a tour** and **Open guide**), and **Licenses and source code**.
-- **Support Message Link**: Message Link is free. **Support on Ko-fi** opens a page for an optional donation, which doesn't unlock anything.
-- **Updates**: Message Link from the Microsoft Store downloads its updates from the Store without asking. It installs one while it's in the system tray with nothing being sent, saved or signed in, then opens again in the tray. **Update ready** shows here once an update has downloaded; **Restart to update** installs it now and opens Message Link again in front.
+- **Support Message Link** offers optional donations through **Support on Ko-fi**. All features are free.
+- **Updates** from the Microsoft Store download automatically. Message Link installs them in the tray when idle, then returns to the tray. When you see **Update ready**, choose **Restart to update** to install now and reopen the window.
 
 ## 18. Backup, export and your data {#backup}
 
 ### Backup {#backup-and-restore}
 
-Your Message Link Server makes the backups, whether it is this PC's own server or one on your network, and its page manages them. Message Link on a PC makes none of its own.
+Manage backups on your server's page. The PC app doesn't make separate backups.
 
 **Settings → Storage and backup → Backup and restore** appears only when the backup needs attention. It shows the last backup and its size, or why it failed, and choosing it opens the server's page.
 
@@ -1036,16 +1051,16 @@ Your Message Link Server makes the backups, whether it is this PC's own server o
 
 #### Where backups go
 
-Once a day, the server writes one encrypted file to the folder shown on the **Location** line of its **Backups** page. Choosing that line opens **Backup location**, which shows the folder in use and offers two ways to choose another:
+The server writes one encrypted file daily. Select **Backups → Location** to open **Backup location**.
 
-- **Folder on this server** lists the server's drives and their free space (on Linux, its mapped folders), then the folders on each. The path above the list goes back to any folder along the way, **New folder** makes one there, and the bar under the list names the exact folder that **Use this folder** chooses.
-- **Network share** asks for the file server, a username and password, and a domain if it needs one. It then lists the file server's shares and their folders the same way. To browse a share already in use, choose its line at the top of **Connect to a file server**; you don't need to type its password again.
+- **Folder on this server** lists drives and free space, or mapped folders on Linux. Browse folders, use the path above to go back or choose **New folder**. Check the path below before selecting **Use this folder**.
+- **Network share** asks for the file server, username, password and optional domain. To browse an existing share without reentering its password, select it under **Connect to a file server**.
 
 Either list shows how many backups the folder on screen already holds. **Enter a path instead** takes a typed folder path.
 
-On Docker, a network share needs no folder mapping, and an existing mapped `/backups` folder still works. For a local folder, use a mapped folder outside the server's data and keys, because folders inside the container are lost when it is replaced.
+In Docker, use a mapped folder such as `/backups` outside the server's data and keys. Replacing the container loses unmapped local folders. Network shares need no mapping.
 
-Before it keeps your choice, the server checks that it can write, read, rename and delete a test file there. If a file server refuses the sign-in, the server waits 30 seconds before trying it again. **Test**, beside the location in use, runs the same check with a share's saved sign-in and says whether it works or what's wrong. If a refused sign-in had paused backups to a share, they resume once the test passes.
+Before saving, the server writes, reads, renames and deletes a test file. After a refused sign-in, wait 30 seconds to retry. **Test** repeats the check with the saved sign-in, reports errors and resumes paused backups on success.
 
 #### What a backup holds
 
@@ -1055,7 +1070,7 @@ Before it keeps your choice, the server checks that it can write, read, rename a
 
 #### Password and checks
 
-- On the server's page, **Back up now** starts a backup. **Set a password** sets the password that encrypts backups: at least 12 characters, typed twice. A shorter password set in an earlier version still works. If you lose the password, nobody can read those backups, the server included.
+- Choose **Set a password** and enter at least 12 characters twice. Older short passwords still work. **If you lose this password, nobody can read the backups.** Choose **Back up now** for an immediate backup.
 - **Check now** reads the latest backup without restoring it.
 - If no backup has worked for two days, the server notifies your phone.
 - If a backup couldn't be written, the server tries again within an hour whenever a backup is due.
@@ -1064,60 +1079,81 @@ Before it keeps your choice, the server checks that it can write, read, rename a
 
 #### Restoring
 
-You restore on the server's page, and only onto a server with no account signed in. A new server offers **Restore from a backup…**. On a server already in use, **Reset server…** (type `RESET`) first signs every account out and deletes everything the server holds. On a PC that runs its own server, Message Link restarts too, with its settings back to their defaults, and the server leaves your Tailscale network; turn on Tailscale again on the server's page to reach it from your phone.
+**Turn off the original server before restoring elsewhere.** Two servers with the same identity would split your devices between them.
+
+Restore from the server page with no accounts signed in. New servers offer **Restore from a backup…**. On a server already in use, **Reset server…** (type `RESET`) signs out every account and **deletes everything on the server**. On a PC running its own server, Message Link restarts with default settings and the server leaves Tailscale. Reenable Tailscale on the server page for phone access.
 
 1. Choose the folder or network share that holds the backup.
-2. Choose the backup and type its password. Nothing is written if the password is wrong or the file is damaged. A backup in an older format, made by an earlier version of Message Link, can't be restored; the page tells you, and you choose a newer backup.
-3. Make sure the server the backup came from is turned off. Two servers with the same identity would split your devices between them.
-4. Review the devices the backup brings back, each with when it last connected. Untick any you removed or no longer have, or forget them all if every device is new. The review warns when Messenger's history is missing.
-5. The server restarts and restores the backup before it opens anything.
+2. Choose the backup and enter its password. Nothing is written if the password is wrong or the file is damaged. If the format is too old, choose a newer backup.
+3. Check each device and its last connection. Uncheck lost or removed devices, or forget all if every device is new. Look for a warning about missing Messenger history.
+4. The server restarts and restores the backup before opening your data.
 
 The page's password goes back to the one in the backup, so use that password after the restart. A password set in the server's installation settings stays as it is.
 
-After a restore:
+**After restoring**
 
-- Every device that's kept reconnects, starts its copy of your conversations over and keeps its drafts. A device that joined after the backup was made is told **This server was restored from an earlier backup. Ask to join again.**
-- Every scheduled message is held for you to send or drop, whether or not its time has come, because the backup can't know which ones you canceled or sent early since. Nothing that was sending is sent again.
+- Retained devices reconnect, reload conversations and keep drafts. Devices that joined after the backup see **This server was restored from an earlier backup. Ask to join again.**
+- **Review every scheduled message** and send or discard it yourself. The backup may include messages you later canceled or sent early. Nothing in progress is resent.
 - Sign in to each account again on the server. The server then fills in what arrived meanwhile, and adds Messenger's history once Messenger is signed in.
 - A backup a PC made before it used a server restores onto a server too. Its Messenger history and choices are added once those accounts are signed in on the server.
 - If the server moved to new hardware at a new address, change the address in **Settings → Connections → Message Link Server**. This PC keeps its pairing, because the server's certificate proves it's the same server.
 
 ### Export a conversation {#export}
 
-**Export conversation…** in the conversation menu saves the conversation as a **web page** (.html) or **text** (.txt). It first shows how many messages the server has saved and from which dates. When the services have older messages, **All available history** reads them first; this can take several minutes, and **Stop and export** saves what's been read so far. Older Instagram messages are never read for an export. Scheduled messages aren't included, nothing is marked read, and the file isn't encrypted.
+Choose **Export conversation…** and check the message count and dates. Save as a **web page** (.html) or **text** (.txt). **The file isn't encrypted.** Exports skip scheduled messages and don't mark chats read.
+
+**All available history** fetches older messages first, except on Instagram. This can take several minutes. **Stop and export** saves what's ready.
 
 ### Storage {#storage}
 
-**Settings → Storage and backup → Storage** shows what Message Link keeps: settings, drafts and saved history; pictures and videos kept for quick display; the Google Messages search archive; Messenger's history (the only copy, never changed here); saved sign-ins; logs; and everything else.
+Open **Settings → Storage and backup → Storage** for space used by settings, drafts, history, media, the Google Messages search archive, sign-ins and logs. This screen leaves Messenger history alone. It may be your only copy.
 
 - **Free up space** makes Message Link's saved data take less room on disk.
 - **Clear pictures…** removes cached pictures and videos; they download again when next shown, though some older ones may no longer be available from the service.
-- **Saved photos** are the copies kept for saved messages. **Clear saved photos…** removes them without unsaving anything; Clear pictures never touches them.
+- **Saved photos** are the copies kept for saved messages. **Clear pictures…** leaves them alone. **Clear saved photos…** removes the copies but keeps the messages saved. Photos the service no longer has won't reopen.
 
 On a PC that uses a server elsewhere, this list shows only what is on the PC. **Settings → Storage and backup → Server storage** opens the server's page, which shows the rest.
 
+**Automatic downloads and mobile data**
+
+- **Android** can cache recent photos and small video thumbnails over Wi-Fi or mobile data, even during background sync after a notification. This skips Instagram and doesn't fetch whole videos. Loading a picture doesn't mark a chat read.
+- **Missing video thumbnails on Android.** When a video appears on screen, Android may download it to make a thumbnail, but only on an unmetered connection if the known size is 8 MB or less.
+- Android can also cache pictures attached to Google Messages and Messenger link previews while the app is closed. Update your server to load pictures ahead for Messenger previews created by Message Link. With older servers they load as you scroll.
+- **Windows** can load incoming photos even on metered connections. At startup, it can also ask your server to cache recent photos. This startup check skips Instagram and shares a 40 MB budget with video thumbnails.
+- **Missing video thumbnails on Windows.** If a remote server can't make a Google Messages or Google Voice thumbnail, Windows may download the whole video. Before you open the chat, this applies only to available videos of known size up to 25 MB when Windows doesn't report a metered connection. **Once the video appears on screen, those two limits don't apply**, even before you press Play.
+- **Your server** can send just the thumbnail to your PC or phone, even over mobile data. It can also download new Google Messages videos up to 25 MB before playback. Photos go first. It skips incomplete or unverified videos and stops when space runs low. These automatic video downloads share 500 MB per day across accounts, resetting at midnight UTC.
+
+**Temporary server copies**
+
+Your server can keep eligible videos after you play or save them, so another device may be able to replay them without contacting the service. It can also keep Google Messages videos used for thumbnails and completed Messenger file downloads. It skips disappearing, view-once and unverified videos.
+
+For Messenger, Google Voice and Instagram videos, update both the server and the device opening the video. These cached videos and files share 2 GB. The server removes the least recently used first and drops copies after 30 days without use. Backups exclude these temporary copies.
+
 ### Reset Google Messages local data {#google-reset}
 
-Your phone can give its Google Messages conversations new internal numbers, for example when you leave the Google Messages beta and pair again. What Message Link keeps for each conversation would then sit on someone else's conversation, so Message Link stops Google sends, tells you why, and shows **Reset Google Messages local data** in **Settings → Troubleshooting**.
+If Google Messages changes how it identifies chats, for example after you leave the beta and pair again, a conversation could show the wrong person. Message Link stops Google sends and offers **Reset Google Messages local data** in **Settings → Troubleshooting**.
 
 The reset clears what Message Link keeps for Google Messages (pins, labels, drafts, reminders, saved pictures and the search copy) on every device that uses your Message Link Server, and takes Google conversations out of merges. Nothing in Google Messages on your phone is deleted, and names and photos you set for people are kept.
 
 ### Where your data lives {#data-folder}
 
-Everything is in Message Link's own folder on your PC. Uninstalling Message Link removes it, with your sign-ins and saved conversations; backups stay in the folder you chose for them. If this PC's server was on your Tailscale network, remove it from Tailscale's admin console too. Windows leaves **Send to → Message Link** behind: to remove it, type `shell:sendto` in File Explorer's address bar and delete *Message Link*.
+Uninstalling removes Message Link's folder on this PC, including local sign-ins and conversations. Backups stay in the folder you chose. If this PC ran a server on Tailscale, remove it from Tailscale's admin console too.
+
+To remove the leftover **Send to → Message Link** shortcut, type `shell:sendto` in File Explorer's address bar and delete *Message Link*.
 
 ## 19. Troubleshooting {#troubleshooting}
 
 ### Tools {#troubleshooting-tools}
 
-- **View logs** (Settings → Troubleshooting) opens **Diagnostic logs**. **Log source** lists Message Link, your Message Link Server and each service on it. Only logs that have been written are listed. **This run** and **Previous run** choose between this run's log and the one before it. **Following** keeps it live; **Copy** copies the log shown, and **Export logs…** saves every log into one file to send to whoever helps you. **Export logs…** is also beside **View logs** in Settings. Logs hold no message text, contact details or sign-in information. The console's `/logs` shows the same logs.
-- **Connection health** (also in Commands) has a card for Google Messages, Messenger and Instagram, one for each Google Messages, Messenger or Instagram account you add, and one for each Google Voice number. Each shows its state, its last activity and last message sent, and how long its connection has been running. **Restart** reconnects that account from its saved sign-in; it waits for any message still sending and asks before leaving one's outcome unknown. It never pairs again or signs in afresh.
+- **Connection health** in Settings → Troubleshooting or Commands lists Google Messages, Messenger, Google Voice and Instagram accounts. Check state, last activity, last send and connection duration. **Restart** reconnects with the saved sign-in without pairing again. It waits for pending sends and asks before leaving an outcome unknown.
+- **View logs** opens **Diagnostic logs**. Choose **Log source** (app, server or service), then **This run** or **Previous run**. Only available logs appear. **Following** shows live updates. The console offers `/logs`.
+- **Copy** copies the displayed log. **Export logs…** here or in Settings saves all logs in one file. Logs exclude message text, contact details and sign-in information.
 - **Send test** (Settings → Notifications) checks notifications without contacting anyone.
 - The console's `/diag` and `/status` summarize everything at once.
 
 ### Common problems {#common-problems}
 
-- **"Google stopped accepting this computer's sign-in"**: your Message Link Server normally renews it. If it can't, choose **Sign in again** for Google Messages on the server's page (choose the Google Messages card in Settings → Connections), with the same Google account; your phone keeps the pairing.
+- **“Google stopped accepting this computer's sign-in”**. Open Settings → Connections → Google Messages. Choose **Sign in again** on the server page with the same Google account to keep your phone paired.
 - **"Google Messages is no longer paired"**: your phone dropped the pairing. Connect Google Messages again on the server's page.
 - **Google sends fail with "couldn't reach your phone"**: get your phone online, with Google Messages able to run.
 - **"Not the default SMS app"**: make Google Messages the default SMS app on your phone.
@@ -1125,16 +1161,16 @@ Everything is in Message Link's own folder on your PC. Uninstalling Message Link
 - **Facebook wants to confirm it's you**: finish its steps at facebook.com, then choose **Sign in again** for Messenger on the server's page.
 - **"Facebook has signed Message Link out"** or **"Instagram has signed Message Link out"**: choose **Sign in again** for that account on the server's page.
 - **"Instagram requires an account check"**: complete it in the Instagram app, then choose **Sign in again** for Instagram on the server's page. Until you sign in again, the server doesn't reconnect a session Instagram has flagged, even after a restart.
-- **Instagram messages arrive late**: Instagram is checked every few seconds, so a new message takes up to about 20 seconds, a minute while Message Link is hidden or the PC is locked, and up to ten minutes in older conversations.
+- **Instagram messages arrive late**. Allow about 20 seconds, a minute with the app hidden or PC locked, or up to ten minutes for older chats.
 - **An Instagram conversation stays unread**: it's a spam or request conversation, which Message Link never marks read so the sender isn't told.
 - **An Instagram message request is missing**: requests aren't shown; open Instagram to see and accept them.
 - **A Messenger encrypted chat can't send**: wait for Messenger to reconnect. If Settings → Connections says encrypted conversations aren't on, sign in to Messenger again on the server's page.
 - **Older Messenger encrypted messages are missing**: encrypted messages from before your Message Link Server was registered as a Messenger device stay in Messenger's own backup and can't come here.
 - **A Messenger message says "Couldn't read this message"**: the message couldn't be decrypted here, and Messenger won't deliver it again. Open Messenger on your phone to read it.
-- **No notifications**: Message Link must be running (keep it in the tray, or start it with Windows). Check Settings → Notifications, the service's switch in Sounds and privacy, the conversation's mute, and whether notifications are paused. Then try **Send test**.
+- **No notifications**. Keep Message Link running in the tray. Check Settings → Notifications, the service switch in Sounds and privacy, mutes and pauses. Try **Send test**.
 - **An option is missing from a menu**: that service doesn't offer it; see [What each service can do](#services).
 - **Pins or mutes didn't show in a service's own app**: they stay in Message Link by design. Every device that uses your Message Link Server shows them.
-- **Tailscale asks to sign in again**: Tailscale signed this PC out, usually because its key expired. Choose **Sign in to Tailscale** on Connections › Server, then turn off key expiry for this PC in Tailscale's admin console (**Machine settings**, then **Disable key expiry**).
+- **Tailscale asks to sign in again**. Choose **Sign in to Tailscale** under Connections → Server. If the PC's key expired, use **Machine settings** → **Disable key expiry** in Tailscale's admin console.
 - **Tailscale asks to approve this PC**: approve it in Tailscale's admin console, under **Machines**.
 - **Tailscale says your network uses Tailnet Lock**: run the command the card shows on a device that can sign, then wait for the card to change.
 - **"Message Link closed unexpectedly last time"**: choose **Save logs** and send the file to whoever helps you.
@@ -1159,106 +1195,110 @@ Everything is in Message Link's own folder on your PC. Uninstalling Message Link
 | Archive | On the service | On the service | On the service | In Message Link only | No |
 | Delete a conversation | Yes | Yes | Yes | No | No (New conversation starts over) |
 | Calls and voicemail | No | No | View, play, save | No | No |
-| Accounts | One phone | One | Many numbers | One | One conversation per profile |
+| Accounts | Separate phone per account | Multiple | Multiple numbers | Multiple | One conversation per profile |
 | New messages arrive | At once (phone online) | At once | At once | Within about 20 seconds | As Hermes writes them |
 
-On every service, Message Link doesn't place or answer calls, and it can rename a group or change its members only in Messenger's ordinary groups. Search can't jump to a result older than a conversation's newest 1,000 messages on Instagram or Google Voice, or in a Google Messages conversation that's still being indexed, though it still finds it. Pins, mutes, labels, unread marks, reminders and names you give conversations stay in Message Link and change nothing in the services or their own apps; devices that use the same server share them. A conversation muted in Messenger's own app shows muted here too, and unmuting it here leaves it muted there.
+- You can't place or answer calls. Only ordinary Messenger groups support name and membership changes here.
+- Search can find results beyond the newest 1,000 messages but can't jump to them on Google Voice, Instagram or Google Messages while indexing.
+- Pins, mutes, labels, unread marks, reminders and custom names sync across Message Link devices only. A mute in Messenger also shows here. Unmuting here leaves Messenger muted.
 
 ### Google Messages {#service-google-messages}
 
 - **Needs** an Android phone with Google Messages, kept online, and Google Messages as its default SMS app.
 - **Pairing**: **Connect** on the server's page, then Device pairing on the phone and the matching emoji. The phone lists your server as **Message Link**; Messages for web keeps working beside it.
 - **Sign-in**: your Message Link Server renews the Google sign-in. If that ever fails, **Sign in again** on the server's page keeps the pairing.
-- **Works**: texts, MMS and RCS, photos (each its own message), GIFs, files, voice messages, replies in RCS chats, reactions, delete for me, read receipts in RCS, typing, archive, delete a conversation, new chats and groups up to 20, encryption locks, link previews, contact photos, the sending SIM as a chip in the composer on dual-SIM phones, and a searchable archive of older texts.
-- **Doesn't**: edit, unsend, a "New messages" line, choosing RCS or SMS (your phone decides), choosing a SIM (the chip only shows it), or managing groups.
+- **Texting** supports SMS, MMS and RCS. Your phone chooses the method and SIM. On dual-SIM phones, the message box shows which SIM will send. Look for the lock on encrypted chats.
+- You can see contact photos and link previews and search archived texts. **Delete for me** removes the message from your phone too. Manage groups in Google Messages.
 
 ### Messenger {#service-messenger}
 
-- **Sign in** with Facebook on the server's page; the server reconnects at every start. Encrypted conversations turn on after a new sign-in, which registers your server as a Messenger device.
-- **Works**: ordinary and encrypted chats, photos, albums, videos, files and GIFs, voice messages, replies, reactions, edit, unsend, read receipts, typing, a "New messages" line, archive, delete a conversation (with the history Message Link keeps of it), new chats, groups up to 50, renaming ordinary groups and adding or removing their members, and mutes set on your phone. Your server keeps the history, which is searchable and included in backups.
-- **Doesn't**: encrypted messages from before your server was registered (they stay in Messenger's backup), encrypted groups (groups made here are ordinary, and encrypted ones can't be renamed or changed), removing someone from a group unless you're one of its admins, @mentions, Meta AI, or online status and last-active time. On encrypted chats a photo's caption goes as a separate message. Shared reels show a preview and a link.
+- Sign in with Facebook on the server page. The server registers as a Messenger device for encrypted chats if needed. The server reconnects at startup. Encrypted messages from before registration stay in Messenger's backup.
+- Your server keeps searchable history and includes it in backups. Deleting a conversation removes its Message Link history too.
+- You can send photos, albums, videos, files and GIFs. Encrypted chats send captions separately. Shared reels show a preview and link.
+- Groups created here lack end-to-end encryption. You can rename ordinary groups and add people. Only admins can remove members. You can't change encrypted groups.
+- Use Messenger for @mentions, Meta AI, online status and last-active times.
 
 ### Google Voice {#service-google-voice}
 
-- **Add** each number on the server's page and sign in at voice.google.com. Each number has its own filter, notification switch and sign-out, and reconnects if it stops.
-- **Works**: texts, photos up to 2 MB, read state both ways, archive, delete a conversation (from your Google Voice account), Not spam, call history, voicemail with transcripts and waveforms (played and saved in place), new chats to contacts or any number, and contact photos.
-- **Doesn't**: voice messages, replies, reactions, edits, unsend, read receipts, groups, GIFs over 2 MB, marking spam, or placing calls. Spam stays out of every other view, count and notification.
+- Add each number separately and sign in at voice.google.com. Each has its own filter, notification switch, sign-out and automatic reconnection.
+- Text a contact or any number. Contact photos appear here. GIFs over 2 MB aren't supported. Read status syncs both ways with your account, without read receipts for the sender.
+- Play or save voicemail and read transcripts. Deleting a chat removes it from your Voice account.
+- Spam stays out of the inbox and notifications. **Not spam** restores a chat. You can't mark spam here.
 
 ### Instagram {#service-instagram}
 
-- **Sign in** on the server's page with your Instagram username and password (not Facebook). Message Link reconnects at every start.
-- **Works**: text, photos, files and video, replies, reactions with any emoji, editing your own text, unsend for everyone, read receipts, typing in inbox chats, a "New messages" line, received voice messages, GIFs and stickers, people search, new chats (sending a first message where none exists) and groups up to 32.
-- **Doesn't**: message requests (not shown at all: open Instagram to see or accept one, since replying accepts it), archiving on Instagram (archive hides it in Message Link), deleting a conversation, taking a chat out of spam, going to a quoted message that isn't loaded yet (scroll up to load it), playing shared reels (they show a preview and a link), recording voice messages, or showing an encryption lock. Spam and requests are never marked read.
-- **Timing**: new messages take up to about 20 seconds, about a minute while Message Link is hidden or the PC is locked, and changes in older conversations up to ten minutes. Nothing that arrived while Message Link was closed is announced as a notification.
+- Sign in with your Instagram username and password. Facebook sign-in isn't supported. Message Link reconnects at startup.
+- Search for people and start chats. **Send and open** sends a real first message. Inbox chats can show your typing. Received GIFs, stickers and voice messages work here. Shared reels open via a preview link. There's no encryption lock.
+- Open Instagram for message requests. Replying accepts a request. Message Link hides requests, never marks requests or spam read and can't move a chat out of spam.
+- Scroll up to load an older quoted message before jumping to it.
+- Allow about a minute for messages when Message Link is hidden or the PC is locked, and up to ten minutes for older chats. Messages received while Message Link was closed don't trigger notifications.
 
 ### Hermes {#service-hermes}
 
-Hermes needs a Message Link Server that can reach Hermes Agent's API server. Each Hermes profile you chat with is an assistant, and there's no sign-in.
+Your Message Link Server must reach the Hermes Agent API server. Each profile is a separate assistant. You don't need to sign in.
 
 #### Connecting Hermes
 
-The server's Hermes page has **Connect Hermes step by step**, which covers installing Hermes Agent, choosing where it runs and adding the assistant, or setting it up manually. Its **Set up manually** step has the downloads: the Message Link plugin for Hermes and `ml-report`.
+On the server's Hermes page, **Connect Hermes step by step** covers installation, where to run Hermes and adding assistants. **Set up manually** offers the Message Link plugin and `ml-report`.
 
-Before you add an assistant:
+**Prepare Hermes**
 
 - Make the profiles in Hermes (`hermes profile create <name>`).
-- If Hermes runs in Docker, make its API server listen on your network: set `API_SERVER_HOST=0.0.0.0` in the container's settings. If Message Link's server runs on another computer, also publish Hermes's port (8642). When Hermes is installed directly, the command sets `API_SERVER_HOST=0.0.0.0` in Hermes's `.env` itself if Message Link's server needs it, and says so.
-- If Hermes runs in WSL, turn on mirrored networking: in WSL Settings, under Networking, choose Mirrored. Adding an assistant needs it, and so does setting up Hermes on a PC that runs its own server.
+- **Docker** requires `API_SERVER_HOST=0.0.0.0` in the container settings. Publish port 8642 if Message Link Server runs on another computer. For direct installations, the command updates `API_SERVER_HOST` in `.env` when needed and tells you.
+- **WSL** requires mirrored networking, including for a PC's own server. In WSL Settings, choose Networking → Mirrored.
 
-To add an assistant:
+**Add an assistant**
 
 1. On the server's Hermes page, select **Add an assistant**.
-2. Choose what Hermes runs on: **Windows** (the command is for PowerShell) or **Linux, macOS or WSL**. On a PC that runs its own server, also choose **This PC** or **Another computer** (see Hermes on another computer, below). Enter the server's password.
-3. The page shows one command. Run it on the computer that runs Hermes, within 10 minutes; it works once. If Hermes runs in Docker, run it in that computer's terminal, not in the container's console. If Hermes runs in Docker Desktop, run it in a WSL terminal.
-4. The command lists the Hermes profiles there that aren't assistants yet (**default** is Hermes's own). Enter the numbers of the ones to add, separated by spaces, or **all**. When only one is left, it adds that one without asking. When every profile is already an assistant, it says so and changes nothing.
+2. Choose **Windows** (PowerShell) or **Linux, macOS or WSL**. On a PC running its own server, choose **This PC** or **Another computer** as well. Enter the server password.
+3. Run the one-use command on the Hermes computer within 10 minutes. For Docker, use the host terminal. For Docker Desktop, use a WSL terminal.
+4. Enter profile numbers separated by spaces or **all**. Only profiles you haven't added appear. **default** is Hermes's own profile. If only one profile remains, the command adds it automatically. If none remain, nothing changes.
 
-The command gives each profile an API key if it doesn't have one, and keeps a key it already has. It checks that Hermes accepts each key, connects the assistants to the server, turns on **Can message you first**, then restarts Hermes. The page shows when they're added. If something is in the way, the command says what to change; fix it and run the same command again.
+The command keeps existing API keys, creates missing ones and checks each key. It connects the assistants, enables **Can message you first** and restarts Hermes. Check the page for confirmation. If the command reports a problem, follow its instructions and retry.
 
 To type Hermes's address and an API key yourself, select **Set up manually instead**. **Change assistants** renames or removes an assistant, or changes its key.
 
 #### Chatting with an assistant
 
-- Each assistant has one conversation, named after its Hermes profile, such as **Research**, or **Hermes** for the default profile, unless you give it a **Name** under **Change assistants** on the server's page. **Set custom name…** gives it another name.
-- The conversation starts with "Connected to Hermes." the first time the server reaches the assistant, so it appears at the top of your conversations.
-- Replies appear as Hermes writes them, each new word fading in. The typing dots show while Hermes works; point at them to see that Hermes is working. What Hermes says before it uses a tool, such as "Let me check", goes away when the tool starts, and its answer appears after.
-- You can send pictures and files.
-- **New conversation** starts Hermes again without what was said before. The earlier messages stay.
-- **Repeats** ask Hermes the same thing on a schedule, such as "Weekdays at 7:00, ask: Morning brief". The server sends it at that time, in its own time zone, and the answer arrives as a notification.
-- Hermes's replies show their formatting: bold and italic text, headings, lists, quotes, tables and code. Tags such as `<b>` appear as typed. Links open only web pages, and only when you click them. **Copy** copies a reply as Hermes wrote it, formatting marks included. Your own messages show exactly as you typed them.
+- Look for “Connected to Hermes.” at the top of the list. The chat uses the profile name or **Hermes** for the default. Change **Name** under **Change assistants** or choose **Set custom name…**.
+- Send text, pictures or files. Dots show Hermes is working. Replies appear as it writes. A progress message may disappear when a tool starts.
+- **New conversation** clears the context Hermes uses. Earlier messages stay visible.
+- **Repeats** send a prompt on schedule in the server's time zone. The answer arrives as a notification.
+- Replies support bold, italics, headings, lists, quotes, tables and code. Tags like `<b>` and your own messages appear as typed. Links open web pages only when clicked. **Copy** includes formatting marks.
 
 #### Can message you first
 
-With **Can message you first** on, an assistant can write in its conversation without being asked, such as when a long task finishes or needs your answer. Its message arrives as a new message with a notification. When you next write, Hermes is told what it wrote since then, so it knows what you're answering. An assistant can write up to 6 such messages a minute, 30 an hour and 200 a day; past that, a line says some weren't shown.
+**Can message you first** lets an assistant send updates or questions without a prompt. You'll get a notification. When you reply, Hermes receives those updates for context.
 
-To turn it on:
+Each assistant can send up to 6 such messages a minute, 30 an hour and 200 a day. A notice tells you if some were omitted.
+
+**Allow messages from an assistant**
 
 1. On the server's Hermes page, select **Allow…** on the assistant's **Can message you first** line, and enter the server's password.
-2. Choose what Hermes runs on and, on a PC that runs its own server, where it runs, as when adding an assistant.
-3. Run the command the page shows on the computer that runs Hermes, in the same way, within 10 minutes; it works once. The command adds the Message Link plugin to Hermes and makes a code that only Hermes keeps. The page shows when it's on.
+2. Choose the platform and, for this PC's server, where Hermes runs.
+3. Run the one-use command on the Hermes computer within 10 minutes, as when adding an assistant. It installs the Message Link plugin and creates a code kept only by Hermes. Check the page for confirmation.
 
 To put a code in Hermes yourself instead, select **Set up manually instead** under the command.
 
-If Hermes and the server run in Docker on the same computer, they need to share a Docker network. On Unraid, make one in a terminal, such as `docker network create messagelink` (the name must start with a letter), and choose it as the network of both containers. If Unraid hasn't kept a network made this way before, stop Docker in Settings, Docker, set **Preserve user defined networks** to **Yes**, and start Docker again.
+If both run in Docker on one computer, put both containers on the same Docker network. On Unraid, create one with `docker network create messagelink` (use a name starting with a letter). To keep it, stop Docker in Settings → Docker, set **Preserve user defined networks** to **Yes** and restart Docker.
 
 The line's **⋯** menu has **Set up again**, which shows a new command, and **Turn off**. The old code stops working once the new command runs.
 
 #### Files
 
-- With **Can message you first** on, an assistant can send you a file of up to 100 MB, such as a report or a chart. It arrives as a new message with a notification, shown like any attachment with any words Hermes sent with it, and counts as one of its messages. When you next write, Hermes is told each file's name and size.
-- You can send an assistant any file of up to 100 MB, such as a Word document or a PDF. Pictures go to Hermes in your message. Any other file stays on the server: your message tells Hermes its name, Hermes downloads it when it reads your message, then reads it with the tools it has where it runs.
-- Files other than pictures need **Can message you first** on, because Hermes downloads them the same way it writes to you. An assistant set up before Hermes could read files needs **Set up again** once, from the **⋯** menu on its **Can message you first** line.
-- Hermes files share 2 GB on the server unless you change it. When that's full, new files aren't kept until you delete some, and a line in the conversation names the file that wasn't kept.
+- Send files up to 100 MB each way. Pictures go directly in your message. Other files stay on the server. Hermes receives their names, downloads them when reading your message and opens them with its own tools.
+- Enable **Can message you first** to send files other than pictures or receive files. For older assistants, choose **Set up again** once from that setting's **⋯** menu.
+- Each incoming attachment counts as a message and can include text. You'll get a notification. When you reply, Hermes receives file names and sizes.
+- Files share 2 GB by default. When full, the chat names any file the server couldn't keep. Delete files or increase the limit to make room.
 
-Under **Hermes** in the server page's list, **Files** lists every file you and your assistants sent each other, newest first, with its assistant, who sent it, when, and its size.
+Open **Hermes → Files** on the server page. Files appear newest first with assistant, sender, time and size.
 
-- Select a column's name to sort by it, and select it again to reverse the order. On a phone, choose the order from the list instead.
-- Narrow the list to **Pictures**, **Documents**, **Audio** or **Other**, to one assistant, to files from you or from Hermes, or by words in the name.
-- The list shows 50 files at a time; **Show more** adds the next 50.
-- A file's **⋯** menu has **Download**, **Select**, **Details** (its full name, type, time and size) and **Delete…**.
-- Check files to download or delete several at once. The box above the list checks every file the list matches, including those not shown yet. Each file downloads separately.
-- **Delete** removes files from the server after you confirm. Their messages stay in the conversation, marked **File deleted**, on every device.
-- Files are never opened on the page.
-- **Space for files** shows how much of the space is used, and **Change…** sets it.
+- Select a column to sort. Select it again to reverse the order. On a phone, choose the order from the list.
+- Filter by **Pictures**, **Documents**, **Audio**, **Other**, assistant, sender or file name. The list starts with 50 files. **Show more** adds the next 50.
+- Under **⋯**, choose **Download**, **Select**, **Details** (full name, type, time and size) or **Delete…**. Files never open on this page.
+- Select several to download separately or delete together. **The top checkbox selects all matches, including files you can't see yet.**
+- Confirming **Delete** removes files from the server. Messages stay marked **File deleted** on every device.
+- Check **Space for files** and select **Change…** to adjust the limit.
 
 #### Hermes on another computer
 
@@ -1268,21 +1308,23 @@ A PC's own server reaches Hermes on another computer through Tailscale.
 2. Install Tailscale on the computer that runs Hermes and sign in with the same account. That computer can then reach your other devices on Tailscale.
 3. Choose **Another computer** when you add the assistant or turn on **Can message you first**.
 
-Messages from Hermes arrive only while the PC is on and Message Link is running. On any server, a command run through Tailscale ties the assistant's code to that computer: the **Can message you first** line names it, and a message from any other device is refused. To move Hermes to another computer, select **Set up again** and run the new command there.
+Keep the PC on and Message Link running to receive messages. Setup over Tailscale ties the assistant's code to the computer named under **Can message you first**. Other devices can't use it. To move Hermes, choose **Set up again** and run the new command there.
 
 #### Approving commands
 
-When Hermes holds a command for your approval, such as one that deletes files or changes its settings, the conversation shows **Hermes wants to run a command**, with the command, why Hermes held it and how long it waits, and you get a notification. Select **Approve** to let Hermes run it this one time, or **Deny**.
+When you get a notification, review **Hermes wants to run a command** for the command, reason and deadline. **Approve** lets it run once. **Deny** prevents it.
 
-Any of your devices can answer, and the first answer counts. If nobody answers in time (5 minutes, unless Hermes is set otherwise), Hermes doesn't run the command. A command that can't be shown in full, because it is too long or has characters that don't show, can only be denied here; approve it in Hermes instead. If an answer may not have reached Hermes, the request tells you, and you can answer again while Hermes waits.
+- The first answer from any device counts. Without an answer, the command won't run. The default wait is 5 minutes.
+- If the command is too long or contains invisible characters, you can only deny it here. Review it in Hermes to approve.
+- If delivery of your answer is uncertain, you can answer again while Hermes waits.
 
 #### When something goes wrong
 
-- When Hermes can't answer, a line in the conversation tells you why, such as "Hermes isn't reachable." or that Hermes refused the profile's API key. You change the key on the server's page.
-- A reply goes on while the server restarts or the connection drops, and the conversation shows it when Hermes finishes. On the server's Hermes page, **Working on a reply** has **Stop**, which asks Hermes to stop that reply; the conversation then says **You stopped this reply.**
-- If Hermes restarted before it finished a reply, the conversation tells you. If the server can't get Hermes's answer within a day, the conversation says **Message Link couldn't get Hermes's answer.**, and the message may or may not have reached Hermes.
-- If Hermes's model provider keeps refusing the conversation, the conversation starts over. A **Conversation restarted** line appears, and Hermes gets your recent messages and its replies so it can pick up where it left off. Your message is sent again once, unless Hermes had already started using a tool for it; then the conversation asks you to send it again.
+- Check the chat for connection or API key errors. Change the key on the server page.
+- A reply can continue through a server restart or disconnection. To interrupt it, select **Working on a reply → Stop** on the server's Hermes page. Look for **You stopped this reply.**
+- The chat tells you if Hermes itself restarted mid-reply. After a day without an answer, **Message Link couldn't get Hermes's answer** means your prompt may still have reached Hermes.
+- **Conversation restarted** means the model provider repeatedly refused the conversation. Hermes receives recent messages and replies for context. Message Link resends your prompt once unless a tool already started. In that case it asks you to send again.
 
 #### What Hermes doesn't do
 
-Hermes has no voice messages, replies to a message, reactions, editing or removing messages, or archiving or deleting the conversation. Hermes never reads or sends in your other conversations: it gets only what you type or send in its own conversation. Its conversation can't be a forward target or be merged with another conversation.
+Hermes only receives what you share in its conversation. It can't read or send in your other chats. You can't forward to it, merge its chat, quote a message, react, edit or remove messages. Use **New conversation** to start over.
