@@ -1,6 +1,7 @@
 using MessageLink.Core.Backend;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
+using MessageLink.Presentation.Services;
 
 namespace MessageLink.App.Services;
 
@@ -15,13 +16,14 @@ namespace MessageLink.App.Services;
 // a conversation full of them does not crowd out its photos. One already made is handed over without waiting its turn.
 //
 // Whom a frame is kept for is the caller's to say. On a server it is the Google profile, as for every entry of the media
-// cache. A client of a server makes its own frames (ClientVideoStills) and keeps them in a cache of its own under the
-// server's id: its profile follows the server's Google pairing, and a server with Google unpaired would keep nothing.
-internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.Storage.MediaDiskCache disk, Func<CancellationToken, Task<string?>> profileOf,
+// cache: once that changes, a frame begun under the last one is neither kept nor given to anyone. A client of a server
+// makes its own frames (ClientVideoStills) and keeps them in a cache of its own under the server's id: its profile
+// follows the server's Google pairing, and a server with Google unpaired would keep nothing.
+internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.Storage.MediaDiskCache disk, ProfileEpochs profiles,
     Action<string>? log = null)
 {
     public VideoStills(IVideoFrameExtractor extractor, MessageLink.Storage.MediaDiskCache disk, IAccessTokenStore tokens, Action<string>? log = null)
-        : this(extractor, disk, token => MessageLink.Presentation.Services.NotificationIdentity.ProfileAsync(tokens, token), log) { }
+        : this(extractor, disk, ProfileEpochs.Of(tokens), log) { }
 
     // The longest side of a kept frame, and its JPEG quality: the conversation draws a still no larger than 840 by 640.
     internal const int LongEdge = 960;
@@ -32,7 +34,7 @@ internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.St
     private readonly Action<string> write = log ?? MessageLink.App.Services.AppLog.Write;
     private readonly SemaphoreSlim turns = new(1), extraction = new(1);
     private readonly object gate = new();
-    private readonly Dictionary<string, Flight> flights = [];
+    private readonly Dictionary<(ProfileEpoch, string), Flight> flights = [];
     private readonly Dictionary<string, DateTimeOffset> gaveUp = [];
     private readonly HashSet<string> told = [];
 
@@ -68,6 +70,9 @@ internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.St
     // Only PrepareAsync heeds it: a tile on screen tries again, and may succeed once Windows has the codec.
     private static string NoFrameKey(MessageAttachment video) => video.Id + ":no-frame";
 
+    // By the profile rather than its epoch: a video that gave no frame gives none after a switch away and back.
+    private static string GaveUpKey(ProfileEpoch at, MessageAttachment video) => at.Profile + "\n" + video.Id;
+
     /// <summary>
     /// The still the provider itself sent was used. One line per video and session, so the log says how often a network
     /// sends none without a line for every redraw of a tile.
@@ -82,13 +87,14 @@ internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.St
     /// </summary>
     internal async Task<byte[]> ReadAsync(MessageAttachment video, Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken cancellationToken)
     {
-        var profile = await profileOf(cancellationToken);
-        if (profile is not null && await disk.ReadAsync(profile, FrameKey(video), cancellationToken, renewFor: Kept) is { } saved)
+        var at = await profiles.FollowAsync(cancellationToken);
+        if (at.Profile is { } profile && await disk.ReadAsync(profile, FrameKey(video), cancellationToken, renewFor: Kept) is { } saved)
         {
+            await VerifyAsync(at, cancellationToken);
             Tell(video, "frame", 0, 0, once: true);
             return saved;
         }
-        return (await JoinAsync(video, profile, readVideo, cancellationToken)).Frame;
+        return (await JoinAsync(video, at, readVideo, cancellationToken)).Frame;
     }
 
     /// <summary>
@@ -98,30 +104,41 @@ internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.St
     /// </summary>
     internal async Task<long?> PrepareAsync(MessageAttachment video, Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken cancellationToken)
     {
-        if (await profileOf(cancellationToken) is not { } profile) return null;
+        var at = await profiles.FollowAsync(cancellationToken);
+        if (at.Profile is not { } profile) return null;
         if (await disk.HoldsAsync(profile, FrameKey(video), cancellationToken)) return 0;
         if (await disk.HoldsAsync(profile, NoFrameKey(video), cancellationToken)) return null;
-        return (await JoinAsync(video, profile, readVideo, cancellationToken)).VideoBytes;
+        return (await JoinAsync(video, at, readVideo, cancellationToken)).VideoBytes;
+    }
+
+    // Ends what was asked under a profile that is not the one there is now.
+    private static async Task VerifyAsync(ProfileEpoch at, CancellationToken cancellationToken)
+    {
+        if (!await at.StillAsync(cancellationToken)) throw new OperationCanceledException("Media account changed.");
     }
 
     // The making of this video's still, started here or already under way; one nobody waits for any more is cancelled.
-    private async Task<Made> JoinAsync(MessageAttachment video, string? profile, Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken cancellationToken)
+    private async Task<Made> JoinAsync(MessageAttachment video, ProfileEpoch at, Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken cancellationToken)
     {
-        var key = FrameKey(video);
-        var flightKey = (profile ?? "") + "\n" + key;
+        var flightKey = (at, FrameKey(video));
         Flight flight;
         lock (gate)
         {
-            if (gaveUp.TryGetValue(flightKey, out var until) && until > DateTimeOffset.UtcNow) throw Unavailable();
+            if (gaveUp.TryGetValue(GaveUpKey(at, video), out var until) && until > DateTimeOffset.UtcNow) throw Unavailable();
             if (!flights.TryGetValue(flightKey, out flight!))
             {
                 flight = new();
                 flights[flightKey] = flight;
-                flight.Task = MakeAsync(video, profile, key, flightKey, readVideo, flight.Cancellation.Token);
+                flight.Task = MakeAsync(video, at, readVideo, flight.Cancellation.Token);
             }
             flight.Users++;
         }
-        try { return await flight.Task.WaitAsync(cancellationToken); }
+        try
+        {
+            var made = await flight.Task.WaitAsync(cancellationToken);
+            await VerifyAsync(at, cancellationToken);
+            return made;
+        }
         finally
         {
             lock (gate)
@@ -143,9 +160,9 @@ internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.St
         finally { flight.Cancellation.Dispose(); }
     }
 
-    private async Task<Made> MakeAsync(MessageAttachment video, string? profile, string key, string flightKey,
-        Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken token)
+    private async Task<Made> MakeAsync(MessageAttachment video, ProfileEpoch at, Func<CancellationToken, Task<byte[]>> readVideo, CancellationToken token)
     {
+        var (profile, key) = (at.Profile, FrameKey(video));
         await turns.WaitAsync(token);
         using var turn = new Turn(turns, TurnLimit);
         // Whoever asked found nothing kept, but another ask may have kept it and left since. One that gave no frame is
@@ -178,6 +195,8 @@ internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.St
         catch (OperationCanceledException) { throw; }
         catch (Exception failure) when (!Permanent(failure)) { throw; }
         catch (Exception) { /* The provider says there is no such video: nothing to make a frame from. */ }
+        // Asked even when everyone has just left: the video has been downloaded, so what came of it is kept.
+        await VerifyAsync(at, CancellationToken.None);
         if (frame is not { Length: > 0 })
         {
             // A clip that was downloaded and gave no frame is not tried again for a while. One the provider could not
@@ -187,7 +206,7 @@ internal sealed class VideoStills(IVideoFrameExtractor extractor, MessageLink.St
                 lock (gate)
                 {
                     if (gaveUp.Count >= 512) gaveUp.Clear();
-                    gaveUp[flightKey] = DateTimeOffset.UtcNow + GaveUpFor;
+                    gaveUp[GaveUpKey(at, video)] = DateTimeOffset.UtcNow + GaveUpFor;
                 }
                 if (profile is not null) await KeepAsync(profile, NoFrameKey(video), [0]);
             }

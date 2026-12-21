@@ -30,6 +30,8 @@ internal static class VideoStillChecks
         await LeavingAsync();
         await PreparedAsync();
         await KeptMeanwhileAsync();
+        await AccountSwitchAsync();
+        await ServerAccountSwitchAsync();
         await TurnsAsync();
         await PhotoPlacesAsync();
     }
@@ -76,8 +78,8 @@ internal static class VideoStillChecks
         var whole = messengerMessage with { Attachments = [messenger[1]] };
         Check(Wire(messengerMessage).Contains("\"stillOnly\":true") && !Wire(whole).Contains("stillOnly"), "written for that video alone");
         // Drawn and opened, it is one file on the server's disk: asked of the service once.
-        Check(MessageLink.App.Services.Messenger.MessengerBackend.ImageCacheKey(messenger[0], true) == MessageLink.App.Services.Messenger.MessengerBackend.ImageCacheKey(messenger[0], false) &&
-            MessageLink.App.Services.Instagram.InstagramBackend.ImageCacheKey(instagram[0], true) == MessageLink.App.Services.Instagram.InstagramBackend.ImageCacheKey(instagram[0], false), "one copy");
+        Check(MessageLink.App.Services.Messenger.MessengerBackend.PlanOf(messenger[0], MediaUse.Inline) is { } drawn && drawn == MessageLink.App.Services.Messenger.MessengerBackend.PlanOf(messenger[0], MediaUse.Whole) &&
+            MessageLink.App.Services.Instagram.InstagramBackend.PlanOf(instagram[0], MediaUse.Inline) is { } shown && shown == MessageLink.App.Services.Instagram.InstagramBackend.PlanOf(instagram[0], MediaUse.Whole), "one copy");
         Console.WriteLine("PASS A Messenger or Instagram video whose only file is its still says so, and Windows treats it as before");
     }
 
@@ -234,6 +236,13 @@ internal static class VideoStillChecks
         await Task.Delay(50);
         Check(seen.IsCancellationRequested && world.Extractions == 0 && world.Log.Count == 0, "a tile that scrolled away stops the download it alone was waiting for");
         Console.WriteLine("PASS The last tile to stop waiting cancels the download, and nothing is logged or made");
+        // Left as its frame is finished: the video has been downloaded for it, so the frame is kept for the next tile.
+        using var late = new CancellationTokenSource();
+        using var made = new World { Extracts = _ => { late.Cancel(); return Frame; } };
+        try { await made.Stills.ReadAsync(Google, made.Read([1], () => Task.Delay(10)), late.Token); throw new InvalidOperationException("expected cancellation"); } catch (OperationCanceledException) { }
+        await Waits.Until(() => made.Disk.HoldsAsync(made.Profile, VideoStills.FrameKey(Google)), "the finished frame being kept");
+        Check((await made.Stills.ReadAsync(Google, made.Read([1]), CancellationToken.None)).SequenceEqual(Frame) && made.Reads == 1, "the next tile downloaded it again");
+        Console.WriteLine("PASS A frame finished as its last tile leaves is kept, not made again");
     }
 
     // Made ahead, a still is kept for the tile that draws it: neither is made again, and the bytes it took are said once.
@@ -244,7 +253,7 @@ internal static class VideoStillChecks
         Check(await world.Stills.PrepareAsync(Google, world.Read([1, 2, 3]), CancellationToken.None) == 0, "already kept");
         Check((await world.Stills.ReadAsync(Google, world.Read([1, 2, 3]), CancellationToken.None)).SequenceEqual(Frame) && world.Reads == 1 && world.Extractions == 1, "one download, one extraction");
         // With no profile to keep it under it would only be made again when drawn, so it is not made ahead.
-        var nowhere = new VideoStills(new NoExtractor(), world.Disk, _ => Task.FromResult<string?>(null), world.Log.Add);
+        var nowhere = new VideoStills(new NoExtractor(), world.Disk, new FakeTokens(null), world.Log.Add);
         Check(await nowhere.PrepareAsync(Google, world.Read([1]), CancellationToken.None) is null && world.Reads == 1, "nothing downloaded for a still that can't be kept");
         // A clip that gives no frame is remembered across launches: not downloaded ahead again, though a tile on screen still may.
         using (var broken = new World(world.Disk) { Extracts = _ => null })
@@ -284,6 +293,90 @@ internal static class VideoStillChecks
             () => world.Stills.ReadAsync(ahead, world.Read([1, 2]), CancellationToken.None));
         Check(await Waits.Within(prepared) == 0 && world.Reads == 2 && world.Extractions == 2, "one its tile made meanwhile is not made ahead again");
         Console.WriteLine("PASS A still kept just after an ask found none is used by that ask, not downloaded and made a second time");
+    }
+
+    // The account the frames are kept for changes while one is being made or opened: the one that ended is given nothing and
+    // keeps nothing, the mark of a video that gave no frame included. The next account makes its own.
+    private static async Task AccountSwitchAsync()
+    {
+        foreach (var gives in new[] { true, false })
+        {
+            using ManualResetEventSlim decoding = new(), decoded = new();
+            var hold = true;
+            using var world = new World { Extracts = _ => { if (hold) { decoding.Set(); decoded.Wait(TimeSpan.FromSeconds(5)); } return gives ? Frame : null; } };
+            var before = Task.Run(() => world.Stills.ReadAsync(Google, world.Read([1, 2]), CancellationToken.None));
+            await Waits.Until(() => decoding.IsSet, "the video being decoded");
+            world.Tokens.Value = "another-account";
+            hold = false;
+            decoded.Set();
+            try { await Waits.Within(before); throw new Exception("Video still assertion failed: a still was answered after its account ended"); }
+            catch (OperationCanceledException) { }
+            Check(!await world.Disk.HoldsAsync(world.Profile, VideoStills.FrameKey(Google)) && world.Log.Count == 0, "a still was kept for an account that ended");
+            // Back again: neither remembered nor marked as a video that gives none, so preparing it asks for the video.
+            world.Tokens.Value = World.Account;
+            if (gives) Check(await world.Stills.PrepareAsync(Google, world.Read([1, 2]), CancellationToken.None) == 2, "made when asked again");
+            else await ExpectUnavailableAsync(() => world.Stills.PrepareAsync(Google, world.Read([1, 2]), CancellationToken.None));
+            Check(world.Reads == 2 && world.Extractions == 2, "an account that ended left a mark");
+        }
+
+        // A new account's ask does not join the last one's making.
+        using (var world = new World())
+        {
+            TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously), release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var before = world.Stills.ReadAsync(Google, world.Read([1], async () => { started.TrySetResult(); await release.Task; }), CancellationToken.None);
+            await started.Task;
+            world.Tokens.Value = "another-account";
+            await ProfileEpochs.ReadAsync(world.Tokens);
+            world.Tokens.Value = World.Account;
+            var after = world.Stills.ReadAsync(Google, world.Read([2]), CancellationToken.None);
+            release.SetResult();
+            try { await Waits.Within(before); throw new Exception("Video still assertion failed: an account that ended and came back was given the first one's still"); }
+            catch (OperationCanceledException) { }
+            Check((await Waits.Within(after)).SequenceEqual(Frame) && world.Reads == 2 && world.LastVideo is [2], "the account's own still after a switch and back");
+        }
+
+        // One already kept, while it is being opened.
+        using var folder = new ScratchFolder();
+        var protector = new SavingProtector();
+        var tokens = new FakeTokens(World.Account);
+        var disk = new MediaDiskCache(folder.PathOf("media.db"), protector);
+        var stills = new VideoStills(new NoExtractor(), disk, tokens, _ => { });
+        await disk.WriteAsync(NotificationIdentity.ProfileOf(World.Account)!, VideoStills.FrameKey(Google), Frame, TimeSpan.FromDays(1));
+        protector.Opening = () => { tokens.Value = "another-account"; return Task.CompletedTask; };
+        try { await stills.ReadAsync(Google, _ => throw new IOException("asked for"), CancellationToken.None); throw new Exception("Video still assertion failed: a kept still was given to the next account"); }
+        catch (OperationCanceledException) { }
+        Console.WriteLine("PASS A still is neither kept nor answered, and no mark is left, for an account that ended while it was made or opened");
+    }
+
+    // The same through the server's media router, over a connected Google Messages and Google Voice.
+    private static async Task ServerAccountSwitchAsync()
+    {
+        foreach (var service in new[] { "google", "voice" })
+        {
+            var extractor = new Held();
+            await using var rig = await MediaDownloadRig.StartAsync(service, frames: extractor);
+            var video = rig.Video("movie-switched");
+            var before = rig.Media.ReadImageAsync(video, inline: true);
+            await Waits.Within(extractor.Reached.Task);
+            rig.Tokens.Value = "another-profile";
+            extractor.Released.SetResult();
+            try { await Waits.Within(before); throw new Exception("Video still assertion failed: " + service + " answered a still for a profile that ended"); }
+            catch (OperationCanceledException) { }
+            await rig.IdleAsync();
+            Check(!await rig.Disk.HoldsAsync(MediaDownloadRig.Profile, VideoStills.FrameKey(video)) && rig.Helper.Downloads("movie-switched") == 1, service + " kept a still for a profile that ended");
+        }
+        Console.WriteLine("PASS A still the server makes for Google Messages or Google Voice is dropped when the account switches meanwhile");
+    }
+
+    private sealed class Held : IVideoFrameExtractor
+    {
+        public readonly TaskCompletionSource Reached = new(TaskCreationOptions.RunContinuationsAsynchronously), Released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<byte[]?> ExtractJpegAsync(byte[] video, string mimeType, int longEdge, CancellationToken cancellationToken)
+        {
+            Reached.TrySetResult();
+            await Released.Task.WaitAsync(cancellationToken);
+            return Frame;
+        }
     }
 
     // Holds the steps of one ask after its first wait, to let other work in between them.
@@ -385,6 +478,8 @@ internal static class VideoStillChecks
         private readonly string directory;
         public MediaDiskCache Disk { get; }
         public string Profile { get; }
+        public const string Account = "synthetic-account";
+        public FakeTokens Tokens { get; } = new(Account);
         public VideoStills Stills { get; }
         public List<string> Log { get; } = [];
         public int Reads, Extractions;
@@ -400,8 +495,8 @@ internal static class VideoStillChecks
             directory = Path.Combine(Path.GetTempPath(), "MessageLink-video-still-" + Guid.NewGuid().ToString("N"));
             if (owns) Directory.CreateDirectory(directory);
             Disk = shared ?? new MediaDiskCache(Path.Combine(directory, "media.db"), new CopyingProtector(), 8 * 1024 * 1024);
-            Profile = MessageLink.Presentation.Services.NotificationIdentity.ProfileAsync(new FakeTokens("synthetic-account")).GetAwaiter().GetResult()!;
-            Stills = new VideoStills(new Extractor(this), Disk, new FakeTokens("synthetic-account"), Log.Add) { TurnLimit = turn ?? TimeSpan.FromSeconds(30) };
+            Profile = MessageLink.Presentation.Services.NotificationIdentity.ProfileAsync(Tokens).GetAwaiter().GetResult()!;
+            Stills = new VideoStills(new Extractor(this), Disk, Tokens, Log.Add) { TurnLimit = turn ?? TimeSpan.FromSeconds(30) };
         }
 
         public Func<CancellationToken, Task<byte[]>> Read(byte[] video, Func<Task>? wait = null) => async _ =>

@@ -5,22 +5,25 @@ using MessageLink.Storage;
 using MessageLink.Protocol;
 
 // One download for everyone who wants a photo, video or recording at once (MediaDownloads), asked as the server asks:
-// through the media router, over the real backends of Google Messages, Messenger and Google Voice. Their helpers are
-// stand-ins which count what is asked of them, and the files are made up (MediaDownloadRig). Instagram goes through the
-// same router and keeps its own rules. How many downloads a service is asked for is counted by its reads from the start
-// of a file.
+// through the media router, over the real backends of Google Messages, Messenger, Google Voice and Instagram. Their
+// helpers are stand-ins which count what is asked of them, and the files are made up (MediaDownloadRig). Instagram's
+// downloads stop with their last reader where the others' may finish. How many downloads a service is asked for is
+// counted by its reads from the start of a file.
 internal static class MediaDownloadChecks
 {
     private static byte[] File => MediaDownloadRig.File;
 
     public static async Task RunAsync()
     {
-        await EachAsync(TwoReadersOneDownloadAsync, "PASS Two devices reading one file at once cause one download, and each gets the whole file, for Google Messages, Messenger and Google Voice");
-        await EachAsync(LeavingAndComingBackAsync, "PASS Leaving during a download neither fails another reader nor starts it again on coming back, and adds no request");
+        await EachAsync(TwoReadersOneDownloadAsync, "PASS Two devices reading one file at once cause one download, and each gets the whole file, for Google Messages, Messenger, Google Voice and Instagram");
+        foreach (var service in new[] { "google", "messenger", "voice" }) await LeavingAndComingBackAsync(service);
+        Console.WriteLine("PASS Leaving during a Google Messages, Messenger or Google Voice download does not start it again on coming back, and adds no request");
         await EachAsync(SharedFailureAsync, "PASS A shared download that fails tells everyone waiting, is not kept, and the next read asks again");
         await EachAsync(ProfileSwitchAsync, "PASS After a switch of profile nobody is given, and nothing is kept from, a download the last one began");
         await EachAsync(HelperGoneAsync, "PASS A helper that stops during a download fails it, keeps nothing, and the next read is whole");
-        await EachAsync(AnsweredBeforeSavedAsync, "PASS A photo is answered before it is saved, and whether or not it can be");
+        foreach (var service in new[] { "google", "messenger", "voice" }) await AnsweredBeforeSavedAsync(service);
+        Console.WriteLine("PASS A Google Messages, Messenger or Google Voice photo is answered before it is saved, and whether or not it can be");
+        await InstagramSavedBeforeAnsweredAsync();
         await SmallReadDuringLargeSaveAsync();
         await LeftDownloadsAreBoundedAsync();
         await LeftDownloadGivesUpItsPlaceAsync();
@@ -31,7 +34,9 @@ internal static class MediaDownloadChecks
         await ClientCompletionAsync();
         await EndDuringWriteAsync();
         await OriginalRefusalsAsync();
-        await InstagramUnchangedAsync();
+        await InstagramStopsWithItsReadersAsync();
+        await InstagramReadsDoNotWaitForEachOtherAsync();
+        await InstagramClipPreparedAheadAsync();
         await GooglePreviewNeverKeptAsync();
         await GoogleMemoryKeepsTheRecentAsync();
         await JoinedWarmGetsItsOwnReadAsync();
@@ -40,7 +45,7 @@ internal static class MediaDownloadChecks
 
     private static async Task EachAsync(Func<string, Task> check, string passed)
     {
-        foreach (var service in new[] { "google", "messenger", "voice" }) await check(service);
+        foreach (var service in new[] { "google", "messenger", "voice", "instagram" }) await check(service);
         Console.WriteLine(passed);
     }
 
@@ -168,6 +173,40 @@ internal static class MediaDownloadChecks
         Check((await Within(rig.Media.ReadImageAsync(rig.Photo("unsaved")))).SequenceEqual(File), service, "a save that failed failed the read");
         await rig.IdleAsync();
         Check(rig.Lines.Last().Contains(" outcome=ok ", StringComparison.Ordinal) && rig.Lines.Last().Contains(" kept=no ", StringComparison.Ordinal), service, "the line for a save that failed");
+    }
+
+    // Whoever prepares one after another asks for the next only once this one is kept, so Instagram is asked no sooner and
+    // files do not pile up behind a slow disk. A reader arriving meanwhile shares it; when all have left, so has the save.
+    private static async Task InstagramSavedBeforeAnsweredAsync()
+    {
+        var protector = new SavingProtector();
+        await using var rig = await MediaDownloadRig.StartAsync("instagram", protector);
+        var clip = rig.Clip("slow");
+        protector.Hold();
+        var preparing = rig.Media.PrepareClipAsync(clip, 100);
+        await Within(protector.Reached);
+        var playing = rig.CopyAsync(clip);
+        await Task.Delay(50);
+        Check(!preparing.IsCompleted && !playing.IsCompleted && rig.Helper.Downloads("slow") == 1, "instagram", "a clip was answered before it was saved, or asked for twice");
+        protector.Release();
+        Check(await Within(preparing) && (await playing).SequenceEqual(File) && await rig.HeldAsync(clip), "instagram", "the clip was not kept");
+        await rig.IdleAsync();
+
+        var left = new SavingProtector();
+        await using var leaving = await MediaDownloadRig.StartAsync("instagram", left);
+        left.Hold();
+        using var reader = new CancellationTokenSource();
+        var reading = leaving.Media.ReadImageAsync(leaving.Photo("left"), reader.Token);
+        await Within(left.Reached);
+        reader.Cancel();
+        await Cancelled(reading);
+        left.Release();
+        await leaving.IdleAsync();
+        Check(!await leaving.HeldAsync(leaving.Photo("left")), "instagram", "a save nobody waited for went on");
+
+        left.Failing = true;
+        Check((await Within(leaving.Media.ReadImageAsync(leaving.Photo("unsaved")))).SequenceEqual(File), "instagram", "a save that failed failed the read");
+        Console.WriteLine("PASS An Instagram photo or clip is saved before it is answered, and its save ends with its last reader");
     }
 
     // Counted rather than timed: while the large file is being written, the small picture is read over and over. Behind
@@ -448,27 +487,123 @@ internal static class MediaDownloadChecks
         Console.WriteLine("PASS Messenger, Instagram and Voice keep completed videos only with consistent helper evidence");
     }
 
-    // Each Instagram read stays its reader's own: two make two requests, leaving stops one, and it is saved before it is
-    // answered.
-    private static async Task InstagramUnchangedAsync()
+    // A photo and a clip: with one of two readers gone the download goes on for the other, and with the last it stops
+    // where it was, though nothing else ends its helper call. Nothing of it is kept, and nothing is asked for again
+    // until somebody comes back.
+    private static async Task InstagramStopsWithItsReadersAsync()
     {
-        var protector = new SavingProtector();
-        await using var rig = await MediaDownloadRig.StartAsync("instagram", protector);
-        var held = rig.Helper.HoldAt("insta", 4);
-        var photo = rig.Photo("insta");
-        using var leaving = new CancellationTokenSource();
-        var (first, second) = (rig.Media.ReadImageAsync(photo, leaving.Token), rig.Media.ReadImageAsync(photo));
-        await Until(() => rig.Helper.Reads("insta") == 4, "both readers' second reads");
-        Check(rig.Helper.Downloads("insta") == 2, "instagram", "two reads were one request");
-        leaving.Cancel();
-        await Cancelled(first);
-        protector.Hold();
-        held.Release();
-        await Within(protector.Reached);
-        Check(!second.IsCompleted, "instagram", "a photo was answered before it was saved");
-        protector.Release();
-        Check((await Within(second)).SequenceEqual(File) && rig.Helper.Reads("insta") == 5 && await rig.HeldAsync(photo), "instagram", "a read nobody waited for went on");
-        Console.WriteLine("PASS Instagram's reads stay their readers' own: not shared, stopped by leaving, saved before they are answered");
+        await using var rig = await MediaDownloadRig.StartAsync("instagram");
+        foreach (var item in new[] { rig.Photo("photo"), rig.Clip("clip") })
+        {
+            var name = item.IsGif ? "clip" : "photo";
+            var held = rig.Helper.HoldAt(name, 4);
+            async Task<byte[]> ReadAsync(CancellationToken token)
+            {
+                if (!item.IsGif) return await rig.Media.ReadImageAsync(item, token);
+                using var into = new MemoryStream();
+                await rig.Media.CopyToAsync(item, into, token);
+                return into.ToArray();
+            }
+            using CancellationTokenSource one = new(), other = new();
+            var first = ReadAsync(one.Token);
+            await Within(held.Reached);
+            var second = ReadAsync(other.Token);
+            one.Cancel();
+            await Cancelled(first);
+            Check(!second.IsCompleted && rig.Helper.Downloads(name) == 1 && rig.Downloads.InProgress == 1, "instagram", "one reader's leaving stopped the other's, or each had its own");
+            other.Cancel();
+            await Cancelled(second);
+            await rig.IdleAsync();
+            Check(rig.Helper.Reads(name) == 2 && !await rig.HeldAsync(item), "instagram", "a download nobody waits for went on");
+            held.Release();
+            Check((await Within(ReadAsync(default))).SequenceEqual(File) && rig.Helper.Downloads(name) == 2, "instagram", "coming back did not get the whole file");
+            await rig.IdleAsync();
+            Check((await Within(ReadAsync(default))).SequenceEqual(File) && rig.Helper.Downloads(name) == 2 && await rig.HeldAsync(item), "instagram", "a kept file was asked for again");
+        }
+        Console.WriteLine("PASS Instagram's photo and clip downloads stop as their last reader leaves, and only a new reader asks again");
+    }
+
+    // The helper downloads one at a time and answers what it already holds beside that, so nothing is held back here: not
+    // a photo behind other photos, nor one behind a video.
+    private static async Task InstagramReadsDoNotWaitForEachOtherAsync()
+    {
+        await using var rig = await MediaDownloadRig.StartAsync("instagram");
+        var names = Enumerable.Range(0, 8).Select(n => "held" + n).ToArray();
+        var held = names.Prepend("movie-held").Select(name => rig.Helper.HoldAt(name, 4)).ToArray();
+        var video = OpenAsync(rig, rig.Video("movie-held"));
+        var photos = names.Select(name => rig.Media.ReadImageAsync(rig.Photo(name))).ToArray();
+        await Within(Task.WhenAll(held.Select(one => one.Reached)));
+        Check((await Within(rig.Media.ReadImageAsync(rig.Photo("free")))).SequenceEqual(File) && (await rig.CopyAsync(rig.Clip("loop"))).SequenceEqual(File), "instagram", "a read waited behind other downloads");
+        foreach (var one in held) one.Release();
+        await Within(Task.WhenAll([video, .. photos]));
+        Check(names.All(name => rig.Helper.Downloads(name) == 1), "instagram", "a photo was asked for twice");
+        Console.WriteLine("PASS Instagram's reads reach its helper at once, never waiting here behind another download");
+    }
+
+    // A clip prepared as it arrives and a person playing it share a download. Its refusal is the answer to
+    // both, and Instagram is asked again only when they ask again. A photo is never read ahead.
+    private static async Task InstagramClipPreparedAheadAsync()
+    {
+        await using var rig = await MediaDownloadRig.StartAsync("instagram");
+        var joined = rig.Helper.HoldAt("joined", 4);
+        var ahead = rig.Media.PrepareClipAsync(rig.Clip("joined"), 6);
+        await Within(joined.Reached);
+        var playing = rig.CopyAsync(rig.Clip("joined"));
+        await Until(() => rig.Downloads.Readers == 2, "the person asking");
+        joined.Release();
+        Check((await playing).SequenceEqual(File) && await Within(ahead) && rig.Helper.Downloads("joined") == 1, "instagram", "a clip prepared and played at once was asked for twice");
+        await rig.IdleAsync();
+        Check(!await Within(rig.Media.PrepareClipAsync(rig.Clip("joined"), 100)) && rig.Helper.Downloads("joined") == 1, "instagram", "a kept clip was prepared again");
+
+        // Refused, whether the preparing still waits or has given up, the person is told so and Instagram is not asked again
+        // until they do.
+        foreach (var gaveUp in new[] { false, true })
+        {
+            var name = gaveUp ? "refused-alone" : "refused";
+            var refused = rig.Helper.HoldAt(name, 0);
+            using var giving = new CancellationTokenSource();
+            var preparing = rig.Media.PrepareClipAsync(rig.Clip(name), 100, giving.Token);
+            await Within(refused.Reached);
+            var wanting = rig.CopyAsync(rig.Clip(name));
+            await Until(() => rig.Downloads.Readers == 2, "the person asking");
+            if (gaveUp)
+            {
+                giving.Cancel();
+                await Cancelled(preparing);
+            }
+            refused.Fail("media_unavailable");
+            if (!gaveUp) Check(await FailureOf(preparing) is InvalidOperationException, "instagram", "the refusal was not the preparing's answer");
+            Check(await FailureOf(wanting) is InvalidOperationException { Message: "media_unavailable" }, "instagram", "the refusal was not the person's answer");
+            await rig.IdleAsync();
+            Check(rig.Helper.Downloads(name) == 1, "instagram", $"{rig.Helper.Downloads(name)} requests, gave up {gaveUp}");
+            Check((await rig.CopyAsync(rig.Clip(name))).SequenceEqual(File) && rig.Helper.Downloads(name) == 2, "instagram", "asking again did not ask Instagram once more");
+        }
+
+        // A person who came and went leaves the preparing's own limit behind.
+        var passing = rig.Helper.HoldAt("passing", 4);
+        var limited = rig.Media.PrepareClipAsync(rig.Clip("passing"), 6);
+        await Within(passing.Reached);
+        using var glancing = new CancellationTokenSource();
+        using var glanced = new MemoryStream();
+        var glance = rig.Media.CopyToAsync(rig.Clip("passing"), glanced, glancing.Token);
+        await Until(() => rig.Downloads.Readers == 2, "the person passing");
+        glancing.Cancel();
+        await Cancelled(glance);
+        passing.Release();
+        Check(await FailureOf(limited) is IOException && rig.Helper.Reads("passing") == 2 && !await rig.HeldAsync(rig.Clip("passing")), "instagram", "a clip past its limit was prepared after a person left it");
+
+        var stopped = rig.Helper.HoldAt("stopped", 4);
+        using var stopping = new CancellationTokenSource();
+        var abandoned = rig.Media.PrepareClipAsync(rig.Clip("stopped"), 100, stopping.Token);
+        await Within(stopped.Reached);
+        stopping.Cancel();
+        await Cancelled(abandoned);
+        await rig.IdleAsync();
+        stopped.Release();
+        Check(rig.Helper.Reads("stopped") == 2, "instagram", "a clip nobody asked for went on downloading");
+        Check(await FailureOf(rig.Media.PrepareClipAsync(rig.Clip("big"), 6)) is IOException && !await rig.HeldAsync(rig.Clip("big")), "instagram", "a clip past its limit was prepared");
+        Check(await rig.Media.PrepareImageAsync(rig.Photo("warmed")) is null && rig.Helper.Downloads("warmed") == 0, "instagram", "a photo was asked for before anyone opened it");
+        Console.WriteLine("PASS An Instagram clip being prepared is shared with whoever plays it, never costs more than each asking alone, and no photo is read ahead");
     }
 
     // A preview is drawn and kept in memory, never on disk, however it is read, and the whole photo is asked for.
@@ -484,6 +619,8 @@ internal static class MediaDownloadChecks
         rig.Helper.Files["growing"] = File;
         Check((await Within(rig.Media.ReadImageAsync(whole))).SequenceEqual(File) && (await rig.CopyAsync(whole)).SequenceEqual(File), "google", "the photo was answered with its preview");
         Check((await Within(rig.Media.ReadImageAsync(preview))).SequenceEqual(File), "google", "a preview's reader was not given the photo already here");
+        await rig.IdleAsync();
+        Check(await rig.HeldAsync(whole) && await rig.Media.PrepareImageAsync(preview) == 0 && rig.Helper.Downloads("growing") == 3, "google", "a preview was prepared though its photo is kept");
 
         // Both at once: neither waits for the other's.
         var held = rig.Helper.HoldAt("racing", 0);

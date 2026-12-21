@@ -190,7 +190,7 @@ internal static class GoogleMediaRelearnChecks
         var attachment = new MessageAttachment("a.jpg", "img", "image/jpeg", 3, false, false, false, "google-media:old");
         var (asked, answer) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
         var relearns = 0;
-        var item = new MediaItem(attachment.Id!, new(ServiceTags.GoogleMessages, null, 4), "photo", (into, token) => GoogleMediaBackend.DownloadAsync(attachment, into,
+        var item = new MediaItem(GoogleMediaBackend.PlanOf(attachment, MediaUse.Whole)!, "photo", (into, token) => GoogleMediaBackend.DownloadAsync(attachment, into,
             async (_, _) => { asked.TrySetResult(); await answer.Task; throw new InvalidOperationException("media_unavailable"); },
             _ => { relearns++; return Task.FromResult(true); }, token));
         using var leaving = new CancellationTokenSource();

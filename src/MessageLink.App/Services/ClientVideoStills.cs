@@ -24,7 +24,7 @@ internal sealed class ClientVideoStills(IVideoFrameExtractor extractor, MessageL
     // Frames are at most 960 pixels on their long side; this holds some hundreds, and the oldest go first.
     private const long Capacity = 64L * 1024 * 1024;
 
-    private readonly VideoStills stills = new(extractor, cache, _ => Task.FromResult<string?>(serverId), log);
+    private readonly VideoStills stills = new(extractor, cache, new ProfileEpochs(_ => Task.FromResult<string?>(serverId)), log);
 
     // A kept chat can open before the first state. Unknown is not a reason to start downloading the video.
     private static async Task<bool> UseServerAsync(ServerStateCache state, CancellationToken token)

@@ -147,9 +147,7 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
     /// <summary>Whether the first profile's cache holds the item.</summary>
     public Task<bool> HeldAsync(MessageAttachment item) => disk.HoldsAsync(Profile, service switch
     {
-        "messenger" when item.IsGif => MessengerBackend.ClipCacheKey(item),
-        "messenger" => MessengerBackend.ImageCacheKey(item, false)!,
-        "instagram" => InstagramBackend.ImageCacheKey(item, false)!,
+        "messenger" or "instagram" => $"{service}-{(item.IsGif ? "clip" : "image")}:" + item.Id![(service + "-media:").Length..],
         _ => item.Id!,
     });
 

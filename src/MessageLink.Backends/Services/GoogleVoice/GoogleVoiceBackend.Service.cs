@@ -47,26 +47,28 @@ internal sealed partial class GoogleVoiceBackend : IConversationService, IMediaS
     Task<SendReceipt> IMediaService.SendAsync(string chatId, AttachmentFile file, CancellationToken cancellationToken, string? caption)
         => SendPhotoAsync(chatId, file, caption, cancellationToken);
 
-    internal static MediaLane MediaLaneOf(MessageAttachment attachment) => new(ServiceTags.GoogleVoice, GoogleVoiceModels.ParseMedia(attachment.Id)?.Key, 4);
-
-    MediaOriginal? IMediaService.Original(MessageAttachment attachment)
-    {
-        if (attachment.Id is not { } id || !MessageLink.Presentation.Services.BubbleMedia.IsVideo(attachment) ||
-            MediaLaneOf(attachment) is not { Account: { } key } lane) return null;
-        bool Active() => accounts.Accounts.Any(account => account.Key == key);
-        return Active() ? new(GoogleVoiceAccounts.VideoAccount(key), id, lane, Active) : null;
-    }
-
     // Google Voice photos and voicemail audio are kept in the same encrypted, profile-scoped cache, keyed by their
     // account-qualified id, so a voicemail played once plays again at once and without asking Google. A save is made
     // from the same copy instead of downloading it again.
+    internal static MediaPlan? PlanOf(MessageAttachment attachment, MediaUse use) => use == MediaUse.Clip || attachment.Id is not { } id ? null
+        : new(id, new(ServiceTags.GoogleVoice, GoogleVoiceModels.ParseMedia(id)?.Key, 4), Ahead: use != MediaUse.File);
+    // A whole video, played or read for its still. Reading it does not keep it.
+    private static MediaPlan? VideoPlanOf(MessageAttachment video) => PlanOf(video, MediaUse.File) is { } plan ? plan with { Keep = MediaKeep.ReadOnly } : null;
+
+    MediaOriginal? IMediaService.Original(MessageAttachment attachment)
+    {
+        if (!MessageLink.Presentation.Services.BubbleMedia.IsVideo(attachment) || VideoPlanOf(attachment) is not { Lane.Account: { } key } plan) return null;
+        bool Active() => accounts.Accounts.Any(account => account.Key == key);
+        return Active() ? new(GoogleVoiceAccounts.VideoAccount(key), plan, Active) : null;
+    }
+
     Task<byte[]> IMediaService.ReadImageAsync(MessageAttachment attachment, CancellationToken cancellationToken, bool inline) => ReadImageAsync(attachment, cancellationToken);
     Task IMediaService.CopyImageToAsync(MessageAttachment attachment, bool inline, Stream destination, CancellationToken cancellationToken) => CopyToAsync(attachment, destination, cancellationToken);
     Task<byte[]> IMediaService.ReadVideoAsync(MessageAttachment video, IMediaShelf shelf, CancellationToken cancellationToken) =>
-        shelf.KeptAsync(video.Id!, video, (into, token) => CopyToAsync(video, into, token), cancellationToken, MediaKeep.ReadOnly);
+        shelf.KeptAsync(VideoPlanOf(video)!, video, (into, token) => CopyToAsync(video, into, token), cancellationToken);
     async Task IMediaService.CopyToAsync(MessageAttachment attachment, Stream destination, IMediaShelf shelf, CancellationToken cancellationToken)
         => await destination.WriteAsync(await ReadKeptAsync(attachment, shelf, cancellationToken), cancellationToken);
     private Task<byte[]> ReadKeptAsync(MessageAttachment attachment, IMediaShelf shelf, CancellationToken cancellationToken) =>
-        attachment.Id is { } id ? shelf.KeptAsync(id, attachment, (into, token) => CopyToAsync(attachment, into, token), cancellationToken)
+        PlanOf(attachment, MediaUse.File) is { } plan ? shelf.KeptAsync(plan, attachment, (into, token) => CopyToAsync(attachment, into, token), cancellationToken)
             : ReadImageAsync(attachment, cancellationToken);
 }

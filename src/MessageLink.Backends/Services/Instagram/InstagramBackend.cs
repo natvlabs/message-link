@@ -935,17 +935,23 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
         (inline || attachment.Type == "video") && attachment.SourceUrl is { Length: > 0 } smaller
             ? attachment with { Id = smaller } : attachment;
 
-    /// <summary>Where a picture may be kept on disk: the exact helper media id read.</summary>
-    internal static string? ImageCacheKey(MessageAttachment attachment, bool inline)
+    // Pictures and clips are kept by the exact helper media id read, which names the same one in every helper session
+    // (Instagram's urls expire): each one read again is a request of the real account. For the same reason no picture is
+    // read ahead, and nothing goes on once nobody waits for it. The helper downloads one file at a time and answers
+    // what it already holds beside that, so a picture or a clip never waits for a place here.
+    internal static MediaPlan? PlanOf(MessageAttachment attachment, MediaUse use)
     {
-        if (attachment.Id is null) return null;
-        var id = InstagramIdentity.NativeMedia(Source(attachment, inline));
-        return id.Length == 0 ? null : "instagram-image:" + id;
+        MediaLane Lane(int places) => new(ServiceTags.Instagram, AccountNamespace.KeyOf(attachment.Id ?? attachment.SourceUrl ?? ""), places);
+        if (use == MediaUse.Clip) return new("instagram-clip:" + InstagramIdentity.NativeMedia(attachment), Lane(int.MaxValue), Ahead: true, EndsWithReaders: true);
+        if (use == MediaUse.File)
+            return attachment.Id is { } file && file.StartsWith("instagram-media:", StringComparison.Ordinal) && MessageLink.Presentation.Services.BubbleMedia.IsVideo(attachment)
+                ? new(file, Lane(1), MediaKeep.ReadOnly) : null;
+        return attachment.Id is not null && InstagramIdentity.NativeMedia(Source(attachment, use == MediaUse.Inline)) is { Length: > 0 } id
+            ? new("instagram-image:" + id, Lane(int.MaxValue), EndsWithReaders: true) : null;
     }
 
     MediaOriginal? IMediaService.Original(MessageAttachment attachment) =>
-        attachment.Id is { } id && id.StartsWith("instagram-media:", StringComparison.Ordinal) && MessageLink.Presentation.Services.BubbleMedia.IsVideo(attachment)
-            ? new(VideoAccount, id, new(ServiceTags.Instagram, Slot.Key, 1)) : null;
+        PlanOf(attachment, MediaUse.File) is { } plan ? new(VideoAccount, plan) : null;
 
     Task IMediaService.CopyImageToAsync(MessageAttachment attachment, bool inline, Stream destination, CancellationToken cancellationToken) =>
         CopyToAsync(Source(attachment, inline), destination, cancellationToken);

@@ -98,8 +98,8 @@ internal sealed class HelperMediaTransfer(HelperMediaRules rules)
             if (total < 0 || total == 0 && rules.Empty == EmptyMedia.Invalid || total > rules.ReadLimit || total != size
                 || bytes.Length > rules.Chunk || next != offset + bytes.Length || next > total || bytes.Length == 0 && offset != total)
                 throw new IOException("Invalid media chunk.");
-            if (destination is MediaBuffer buffer)
-                buffer.NoteVideoProof(response.TryGetProperty("videoProof", out var proof) && proof.ValueKind == JsonValueKind.String ? proof.GetString() : null);
+            if (destination is MediaSink sink)
+                sink.NoteVideoProof(response.TryGetProperty("videoProof", out var proof) && proof.ValueKind == JsonValueKind.String ? proof.GetString() : null);
             await destination.WriteAsync(bytes, cancellationToken);
             offset = next;
             if (offset == total) return ready.Value;

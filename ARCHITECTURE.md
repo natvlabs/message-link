@@ -175,10 +175,16 @@ before the send, a cancellation included, reported as never begun. Each service 
 meaning of an empty file (`HelperMediaRules`). Enforced by `HelperMediaTransferChecks`; that no backend stages around
 it is not enforced: take care.
 
-**Invariant:** a Google Messages, Messenger or Google Voice download in progress belongs to `MediaDownloads`, not to
-whoever asked for it: one download for everyone who wants the item, answered before it is saved, kept apart by account
-profile, and finished after its last reader leaves only within a set time and size. Instagram has no `Lane`, so each
-read stays its reader's own. Enforced by `MediaDownloadChecks`.
+**Invariant:** a helper service's download in progress belongs to `MediaDownloads`, not to whoever asked for it: one
+download for everyone who wants the item, answered before it is saved, kept apart by account profile, and finished after
+its last reader leaves only within a set time and size. Instagram's stop with their last reader, so they
+are saved before they are answered: a reader who leaves on the answer would otherwise end the save. Enforced by
+`MediaDownloadChecks`.
+
+**Invariant:** how a service's media is kept and shared (its disk key, queue, whether it is kept, prepared ahead or
+finished without a reader) is decided once, in its backend's `PlanOf`, from the attachment alone. No account is asked,
+so what is on disk still opens for an account that was removed or is not connected. Enforced by
+`ConversationOwnersChecks`.
 
 **Invariant:** directory searches are paced in the backend for every caller, not only the window. Enforced by
 `PacedDirectorySearch` and its checks in `NewChatDirectoryChecks` and `InstagramGuardChecks`.
