@@ -37,24 +37,18 @@ internal sealed class ConversationOwners
         // words.
         var googleService = new ConversationService(ServiceTags.GoogleMessages, id => Accounts?.Google(id) ?? google,
             id => Accounts?.GoogleMedia(id) ?? googleMedia, () => Accounts?.Googles ?? [google], GoogleMediaBackend.OwnsMedia)
-            { SendsTyping = true, WarmKey = GoogleMediaBackend.WarmKey };
+            { SendsTyping = true, Plan = GoogleMediaBackend.PlanOf };
         var messengerService = new ConversationService(ServiceTags.Messenger, id => Accounts?.Messenger(id) ?? messenger,
             id => Accounts?.Messenger(id) ?? messenger, () => Accounts?.Messengers ?? [messenger], MessengerModels.OwnsMedia)
         {
             SendsTyping = true,
-            // Messenger photos are kept in the same encrypted cache as Google Messages', so a conversation seen before
-            // draws them at once on the next launch, before Messenger has reconnected; link cards' pictures the helper
-            // made are among them.
-            ImageKey = MessengerBackend.ImageCacheKey,
-            ClipKey = MessengerBackend.ClipCacheKey,
-            WarmKey = picture => MessengerBackend.ImageCacheKey(picture, inline: true),
-            Lane = MessengerBackend.MediaLaneOf,
+            Plan = MessengerBackend.PlanOf,
         };
         // Every Voice id carries its account, and the one backend serves every account.
         var voiceService = new ConversationService(ServiceTags.GoogleVoice, _ => voice, _ => voice, () => [voice], GoogleVoiceModels.OwnsMedia)
         {
-            ChangesSentMessages = false, ImageKey = (attachment, _) => attachment.Id, WarmKey = picture => picture.Id,
-            Lane = GoogleVoiceBackend.MediaLaneOf,
+            ChangesSentMessages = false,
+            Plan = GoogleVoiceBackend.PlanOf,
         };
         // Every read is a request on the real account; Instagram announces only what arrives, and a poll names only the
         // newest of what arrived since the last. It alone keeps some messages in part: the list's words for a photo or
@@ -67,11 +61,7 @@ internal sealed class ConversationOwners
             HoldsPartialCopies = true,
             // Asking a conversation again is a request to Instagram: the account judges its own reads from memory.
             ReadKept = new InstagramReadKept((chatId, messageId) => InstagramAccount(chatId).ReadKept(chatId, messageId)),
-            // Kept by the picture's and the clip's own ids, which name the same one in every helper session
-            // (Instagram's urls expire): each one read again is a request of the real account. Never warmed ahead, for
-            // the same reason. No Lane: a read stops when its reader does, so it asks for nothing nobody is waiting for.
-            ImageKey = InstagramBackend.ImageCacheKey,
-            ClipKey = clip => "instagram-clip:" + InstagramIdentity.NativeMedia(clip),
+            Plan = InstagramBackend.PlanOf,
             HistoryFacts = new(ReadsCostBudget: true, EchoesOwnSends: false, EventsNameEveryArrival: false),
         };
         // Hermes keeps its read state here alone and tells no service, so private reading has nothing to hold back, and
@@ -162,20 +152,13 @@ internal sealed class ConversationService(ServiceTag tag, Func<string, IConversa
     /// </summary>
     public bool ChangesSentMessages { get; init; } = true;
 
-    // The disk keys the router's cache keeps this service's media under. Each is the attachment's own and asks no
-    // account, so a picture or clip kept on disk is still drawn, played and saved from there for an added account since
-    // removed, or one not yet reconnected; only a cache miss reaches the account (MediaRouter).
-    /// <summary>A picture kept once read, so it draws at once on the next launch; null for one read fresh each
-    /// time.</summary>
-    public Func<MessageAttachment, bool, string?> ImageKey { get; init; } = (_, _) => null;
-    /// <summary>A GIF delivered as a clip, so it plays without a download; null where its clips are not kept.</summary>
-    public Func<MessageAttachment, string?> ClipKey { get; init; } = _ => null;
-    /// <summary>A picture warmed ahead of its conversation (RecentPhotos); null for one not warmed.</summary>
-    public Func<MessageAttachment, string?> WarmKey { get; init; } = _ => null;
-    /// <summary>Where the attachment's download queues, for a service whose downloads are shared and may finish without
-    /// their reader (MediaDownloads); null where each read is its reader's own. Google Messages' backend shares its own,
-    /// so the router has none for it.</summary>
-    public Func<MessageAttachment, MediaLane?> Lane { get; init; } = _ => null;
+    /// <summary>
+    /// How this service's media is kept and shared, for each use of an attachment; null for what is read fresh from its
+    /// account each time. It is the attachment's own and asks no account, so a picture or clip kept on disk is still
+    /// drawn, played and saved from there for an added account since removed, or one not yet reconnected: only a cache
+    /// miss reaches the account (MediaRouter).
+    /// </summary>
+    public Func<MessageAttachment, MediaUse, MediaPlan?> Plan { get; init; } = (_, _) => null;
 }
 
 /// <summary>

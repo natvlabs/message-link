@@ -21,6 +21,7 @@ internal static class ConversationOwnersChecks
         await OwnersAsync();
         await UnownedAsync();
         await MediaAsync();
+        MediaPlans();
         await LinkPicturesAsync();
         await HermesAsync();
         await InstagramAsync();
@@ -166,17 +167,58 @@ internal static class ConversationOwnersChecks
         Check(owners.MediaOwner(Named("something-else:1")).Tag == ServiceTags.GoogleMessages, "an attachment nothing claims is Google's");
         // Instagram is asked before Messenger, as the router asks: an attachment naming both is Instagram's.
         Check(owners.MediaOwner(Named("instagram-media:1", "messenger-media:1")).Tag == ServiceTags.Instagram);
-        // The disk keys a kept picture or clip is found under ask no account: one kept for an added account since
-        // removed (whose lookup refuses) still draws and plays from the cache. With no backend at all, every key still
-        // answers.
+        Console.WriteLine("PASS An attachment goes to the service its media name says, and one nothing claims to Google Messages");
+    }
+
+    // How each service keeps and shares its media, asked with no backend at all: a picture or clip kept for an added
+    // account since removed still draws and plays from the cache. The keys are written out because they name what is
+    // already on disk: one that changes loses it, and is asked for again.
+    private static void MediaPlans()
+    {
         var none = new ConversationOwners(null!, null!, null!, null!, null!, null, _ => { });
-        var clip = new MessageAttachment(null, "video", null, null, false, true, false, Id: $"messenger-media:account:{Slot}:clip");
-        Check(none.MediaOwner(clip).ClipKey(clip) == MessageLink.App.Services.Messenger.MessengerBackend.ClipCacheKey(clip)
-            && none.MediaOwner(clip).ImageKey(clip, true) == MessageLink.App.Services.Messenger.MessengerBackend.ImageCacheKey(clip, true)
-            && none.MediaOwner(Named("instagram-media:1")).ClipKey(Named("instagram-media:1")) is { Length: > 0 }
-            && none.MediaOwner(Named($"gvoice-media:{VoiceKey}:x")).ImageKey(Named($"gvoice-media:{VoiceKey}:x"), false) == $"gvoice-media:{VoiceKey}:x"
-            && none.MediaOwner(Named("google-media:1")).WarmKey(Named("google-media:1")) == "google-media:1");
-        Console.WriteLine("PASS An attachment goes to the service its media name says, and one nothing claims to Google Messages; its disk keys ask no account");
+        MediaPlan? Plan(MessageAttachment item, MediaUse use) => none.MediaOwner(item).Plan(item, use);
+        static MessageAttachment Item(string? id, string type, string? source = null, string? availability = null, string? link = null) =>
+            new(null, type, null, null, false, false, false, Id: id, SourceUrl: source, Availability: availability, Link: link);
+        const MediaUse inline = MediaUse.Inline, whole = MediaUse.Whole, clip = MediaUse.Clip, file = MediaUse.File;
+        foreach (var account in new[] { null, Slot })
+        {
+            var name = account is null ? "" : $"account:{account}:";
+            MediaLane Lane(ServiceTag service, int places = 4, bool cards = false) => new(service, account, places, cards);
+            var (google, messenger, instagram) = (Lane(ServiceTags.GoogleMessages), Lane(ServiceTags.Messenger), Lane(ServiceTags.Instagram, int.MaxValue));
+
+            var photo = Item($"google-media:{name}1", "img", $"google-preview:{name}1");
+            var video = Item($"google-media:{name}2", "video");
+            Check(Plan(photo, inline) == new MediaPlan(photo.Id!, google, Ahead: true, InMemory: true) && Plan(photo, whole) == Plan(photo, inline)
+                && Plan(photo, file) == new MediaPlan(photo.Id!, google) && Plan(photo, clip) is null);
+            Check(Plan(photo with { Availability = "preview" }, inline) == new MediaPlan(photo.Id + ":preview", google, MediaKeep.Never, Ahead: true, Whole: photo.Id, InMemory: true)
+                && Plan(photo with { Availability = "preview" }, file) == new MediaPlan(photo.Id + ":preview", google, MediaKeep.Never, Whole: photo.Id));
+            Check(Plan(video, inline) == new MediaPlan(video.Id + ":thumbnail", google, Ahead: true, InMemory: true) && Plan(video, file) == new MediaPlan(video.Id!, google)
+                && Plan(video with { Availability = "downloading" }, inline) == Plan(video, inline) && Plan(video with { Availability = "downloading" }, file)!.Keep == MediaKeep.Never);
+
+            photo = Item($"messenger-media:{name}1", "img", $"messenger-media:{name}1:small");
+            video = Item($"messenger-media:{name}2", "video", $"messenger-media:{name}2:still");
+            Check(Plan(photo, inline) == new MediaPlan($"messenger-image:{name}1:small", messenger, Ahead: true) && Plan(photo, whole) == new MediaPlan($"messenger-image:{name}1", messenger, Ahead: true)
+                && Plan(photo, file) == Plan(photo, whole));
+            Check(Plan(video, inline) == new MediaPlan($"messenger-image:{name}2:still", messenger, Ahead: true) && Plan(video, whole) == Plan(video, inline)
+                && Plan(video, clip) == new MediaPlan($"messenger-clip:{name}2", messenger, Ahead: true) && Plan(video, file) == new MediaPlan($"messenger-file:{name}2", messenger, MediaKeep.ReadOnly));
+            var card = Item($"messenger-media:{name}link-preview:3", "img", link: "https://example.test/");
+            Check(Plan(card, inline) == new MediaPlan($"messenger-image:{name}link-preview:3", Lane(ServiceTags.Messenger, 2, cards: true), Ahead: true));
+
+            // Nothing of Instagram's is read ahead but a clip as it arrives, and nothing goes on without a reader.
+            photo = Item($"instagram-media:{name}1", "img", $"instagram-media:{name}1:small");
+            video = Item($"instagram-media:{name}2", "video", $"instagram-media:{name}2:still");
+            Check(Plan(photo, inline) == new MediaPlan($"instagram-image:{name}1:small", instagram, EndsWithReaders: true) && Plan(photo, whole) == new MediaPlan($"instagram-image:{name}1", instagram, EndsWithReaders: true)
+                && Plan(photo, file) is null && Plan(Item($"instagram-media:{name}4", "audio"), file) is null);
+            Check(Plan(video, inline) == new MediaPlan($"instagram-image:{name}2:still", instagram, EndsWithReaders: true) && Plan(video, clip) == new MediaPlan($"instagram-clip:{name}2", instagram, Ahead: true, EndsWithReaders: true)
+                && Plan(video, file) == new MediaPlan(video.Id!, Lane(ServiceTags.Instagram, 1), MediaKeep.ReadOnly));
+        }
+        // An account's picture carries no id, and Voice's always do.
+        Check(Plan(Item(null, "img", "messenger-media:face"), inline) is null && Plan(Item(null, "img", "instagram-media:face"), inline) is null && Plan(Item(null, "img", "google-avatar:1"), inline) is null);
+        var voice = Item($"gvoice-media:{VoiceKey}:x", "img");
+        var number = new MediaLane(ServiceTags.GoogleVoice, VoiceKey, 4);
+        Check(Plan(voice, inline) == new MediaPlan(voice.Id!, number, Ahead: true) && Plan(voice, whole) == Plan(voice, inline) && Plan(voice, file) == new MediaPlan(voice.Id!, number) && Plan(voice, clip) is null);
+        Check(Enum.GetValues<MediaUse>().All(use => Plan(Item("hermes-media:" + new string('a', 32), "img"), use) is null));
+        Console.WriteLine("PASS Each service's media keeps its disk keys, places and limits, for the first account and an added one, with no account asked");
     }
 
     private static async Task LinkPicturesAsync()
@@ -190,7 +232,7 @@ internal static class ConversationOwnersChecks
             Id: "messenger-media:link-preview:card", Link: "https://example.test/");
         foreach (var card in new[] { picture, new AccountNamespace(Slot).Map(picture) })
         {
-            await disk.WriteAsync(profile!, MessengerBackend.ImageCacheKey(card, true)!, [42], TimeSpan.FromDays(1));
+            await disk.WriteAsync(profile!, MessengerBackend.PlanOf(card, MediaUse.Inline)!.Key, [42], TimeSpan.FromDays(1));
             Check(await router.PrefetchLinkImageAsync(card, None) is [42], "preload missed a kept Messenger card");
         }
         foreach (var other in new[] { picture with { Id = "instagram-media:link-preview:card" }, picture with { Id = "messenger-media:photo" },
@@ -223,7 +265,6 @@ internal static class ConversationOwnersChecks
             && await SentRefusalAsync(() => hermes.CreateGroupAsync(id, [], "t", None)) == "Hermes conversations come from its profiles in Settings."
             && (await hermes.FindContactsAsync(id, "a", None)).Count == 0 && (await hermes.GetGroupOptionsAsync(id, None)) is { Allowed: false, Reason.Text: "Hermes conversations come from its profiles in Settings." });
         Check(!owners.ServiceOf(id).TellsReads && !owners.ServiceOf(id).SendsTyping && !hermes.CanReadWindow(id)
-            && owners.ServiceOf(id).WarmKey(new(null, "image", null, null, false, false, false)) is null
             && (await hermes.GetOptionsAsync(id, "m", None)) is { CanReply: false, AddReactions.Count: 0 });
         // With no Hermes on this server, its threads are nobody's: refused as unavailable rather than anyone else's.
         var without = idle.Owners().Of(id);
@@ -244,7 +285,7 @@ internal static class ConversationOwnersChecks
         Check(await NotSupportedAsync(() => instagram.ReadWindowAsync(id, DateTimeOffset.UnixEpoch, 1, 1, None)) == "This conversation can't open at that message."
             && await NotSupportedAsync(() => owners.MediaOf(id).SendBatchAsync(id, [], None)) == "This service can't send photos as one set.");
         Check(owners.ServiceOf(id).HoldsPartialCopies && !instagram.CanReadWindow(id) && owners.ServiceOf(id).SendsTyping
-            && owners.ServiceOf(id).WarmKey(new(null, "image", null, null, false, false, false, Id: "instagram-media:1")) is null
+            && owners.ServiceOf(id).Plan(new(null, "image", null, null, false, false, false, Id: "instagram-media:1"), MediaUse.Inline) is { Ahead: false }
             && await instagram.GetFrequentContactsAsync(id, None) is null);
         Console.WriteLine("PASS Instagram refuses archive, delete and group changes in its own words, and keeps its partial copies and unwarmed pictures");
     }

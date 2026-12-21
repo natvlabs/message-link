@@ -113,12 +113,12 @@ internal sealed partial class GoogleMediaBackend
         var at = await MessageLink.Presentation.Services.ProfileEpochs.ReadAsync(tokens, cancellationToken);
         if (at.Profile is not { } profile) return false;
         var native = warm.Attachment with { Id = backend.Slot.Ids.Native(warm.Attachment.Id!), SourceUrl = backend.Slot.Ids.NativeMediaValue(warm.Attachment.SourceUrl) };
-        var item = Item(warm.Attachment, true, (into, token) => DownloadAsync(native, into,
+        var item = Item(warm.Attachment, MediaUse.Inline, (into, token) => DownloadAsync(native, into,
             (parameters, t) => backend.WarmMediaCallAsync(warm.Reporter, parameters, t), static _ => Task.FromResult(false), token));
-        if (RecallImage(profile + "\n" + item.Key) is not null || await disk.HoldsAsync(profile, item.Key, cancellationToken)) return true;
+        if (RecallImage(profile + "\n" + item.Plan.Key) is not null || await disk.HoldsAsync(profile, item.Plan.Key, cancellationToken)) return true;
         if (!warm.Live && !TakeCaughtUpDownload()) return false;
         var (bytes, downloaded) = await shared.ReadAsync(at, item, MediaAsk.Ahead(), cancellationToken);
-        if (downloaded) RememberImage(profile + "\n" + item.Key, bytes);
+        if (downloaded) RememberImage(profile + "\n" + item.Plan.Key, bytes);
         return true;
     }
 

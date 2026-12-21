@@ -126,12 +126,12 @@ internal interface IMediaService
 
     // ---- attachments in: the shelf is the router's disk cache and video-still notes ----
     Task<byte[]> ReadImageAsync(MessageAttachment attachment, CancellationToken cancellationToken = default, bool inline = false);
-    /// <summary>A picture read from the service when the disk cache does not hold it
-    /// (ConversationService.ImageKey).</summary>
+    /// <summary>A picture its backend reads itself: one the router neither keeps nor shares (ConversationService.Plan),
+    /// or one also held in memory (MediaPlan.InMemory).</summary>
     Task<byte[]> ReadImageAsync(MessageAttachment attachment, bool inline, IMediaShelf shelf, CancellationToken cancellationToken)
         => ReadImageAsync(attachment, cancellationToken, inline);
-    /// <summary>The same picture written as it arrives, for a service whose downloads are shared
-    /// (ConversationService.Lane); nothing else is asked for it.</summary>
+    /// <summary>A picture written as it arrives, for one the router keeps and shares (ConversationService.Plan);
+    /// nothing else is asked for it.</summary>
     Task CopyImageToAsync(MessageAttachment attachment, bool inline, Stream destination, CancellationToken cancellationToken) => throw new NotSupportedException();
     /// <summary>The whole video a still is made from (VideoStills), read as playing it reads it.</summary>
     async Task<byte[]> ReadVideoAsync(MessageAttachment video, IMediaShelf shelf, CancellationToken cancellationToken)
@@ -141,8 +141,8 @@ internal interface IMediaService
         return memory.ToArray();
     }
     Task CopyToAsync(MessageAttachment attachment, Stream destination, CancellationToken cancellationToken = default);
-    /// <summary>The attachment's bytes for a save, or for a kept clip's first read (ClipKey). Drafts and saved photos
-    /// the router serves first.</summary>
+    /// <summary>The attachment's bytes for a save. Drafts, saved photos and kept clips the router serves
+    /// first.</summary>
     Task CopyToAsync(MessageAttachment attachment, Stream destination, IMediaShelf shelf, CancellationToken cancellationToken)
         => CopyToAsync(attachment, destination, cancellationToken);
     bool CanSave(MessageAttachment attachment);
@@ -152,8 +152,8 @@ internal interface IMediaService
 /// video still.</summary>
 internal interface IMediaShelf
 {
-    /// <summary>The attachment from the disk cache when it holds <paramref name="key"/>, otherwise downloaded once for
-    /// everyone who wants it now (MediaDownloads) and kept as <paramref name="keep"/> says.</summary>
-    Task<byte[]> KeptAsync(string key, MessageAttachment attachment, MediaFetch fetch, CancellationToken cancellationToken, MediaKeep keep = MediaKeep.Always);
+    /// <summary>The attachment's file from the disk cache when that holds it, otherwise downloaded once for everyone who
+    /// wants it now (MediaDownloads) and kept as <paramref name="plan"/> says.</summary>
+    Task<byte[]> KeptAsync(MediaPlan plan, MessageAttachment attachment, MediaFetch fetch, CancellationToken cancellationToken);
     void NoteProviderStill(MessageAttachment video);
 }

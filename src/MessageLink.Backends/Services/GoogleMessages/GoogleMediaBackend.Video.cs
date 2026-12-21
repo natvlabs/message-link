@@ -87,7 +87,7 @@ internal sealed partial class GoogleMediaBackend
         if (at.Profile is null) return;
         var size = arrival.Attachment.Size!.Value;
         var id = backend.Slot.Ids.Native(arrival.Attachment.Id!)[13..];
-        var item = Item(arrival.Attachment, false, async (into, ct) =>
+        var item = Item(arrival.Attachment, MediaUse.File, async (into, ct) =>
         {
             if (!backend.IsCurrentReady(arrival.Reporter) || !await at.StillAsync(ct) || !await disk.Videos.ReserveAheadAsync(size, ct))
                 throw new OperationCanceledException();

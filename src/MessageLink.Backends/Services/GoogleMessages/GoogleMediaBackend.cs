@@ -62,7 +62,7 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
     // Photo and caption in one request (media then text, as upstream does) repeatedly left the phone with the text
     // pending and no photo. Attachments go alone and the text follows as its own tracked message.
     public Task<AttachmentCaptionSupport> GetCaptionSupportAsync(string chatId,AttachmentFile file,CancellationToken cancellationToken=default) => Task.FromResult(new AttachmentCaptionSupport(false,null));
-    public bool CanSave(MessageAttachment attachment) => attachment.Id?.StartsWith("google-media:",StringComparison.Ordinal)==true;
+    public bool CanSave(MessageAttachment attachment) => Downloadable(attachment);
     public async Task<byte[]> ReadImageAsync(MessageAttachment attachment,CancellationToken cancellationToken=default,bool inline=false)
     {
         if(attachment.SourceUrl?.StartsWith("google-avatar:",StringComparison.Ordinal)==true)
@@ -70,7 +70,7 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
         var at = await ProfileEpochs.ReadAsync(tokens, cancellationToken);
         if (at.Profile is null || !CanSave(attachment)) throw new BackendException(BackendFailure.Unavailable,$"This attachment isn't available right now.");
         var still = attachment.Type == "video";
-        var item = Item(attachment, true, async (into, token) =>
+        var item = Item(attachment, inline ? MediaUse.Inline : MediaUse.Whole, async (into, token) =>
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             TimeSpan ready;
@@ -78,26 +78,18 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
             catch (Exception ex) when (ex is not OperationCanceledException) { RecordDownloadFailure(into.Queued + System.Diagnostics.Stopwatch.GetElapsedTime(started), ex); throw; }
             RecordDownload(into.Queued, ready, System.Diagnostics.Stopwatch.GetElapsedTime(started));
         });
-        var key = at.Profile + "\n" + item.Key;
+        var key = at.Profile + "\n" + item.Plan.Key;
         // Someone still holding the preview's message is given the whole photo when it is here.
-        var whole = item.Keep == MediaKeep.Never ? RecallImage(at.Profile + "\n" + attachment.Id) : null;
+        var whole = item.Plan.Whole is { } full ? RecallImage(at.Profile + "\n" + full) : null;
         if ((whole ?? RecallImage(key)) is { } hit) { shared.NoteMemory(item, MediaAsk.Person, hit.Length); return hit; }
         var (bytes, downloaded) = await shared.ReadAsync(at, item, MediaAsk.Person, cancellationToken);
         if (downloaded) RememberImage(key, bytes);
         return bytes;
     }
-    // A photo, a video's still or a whole file as the downloads know it. A preview is another thing from the photo it
-    // stands for: it is never kept on disk nor answered from it, and nobody asking for the photo is given it, so
-    // reaching the helper lets it ask the phone for the full size.
-    private MediaItem Item(MessageAttachment attachment, bool picture, MediaFetch fetch)
-    {
-        var video = !picture && BubbleMedia.IsVideo(attachment) ? Videos : null;
-        var preview = attachment.Availability == "preview" || video is not null && attachment.Availability is not null;
-        var card = attachment.Id!.StartsWith("google-media:link-preview:", StringComparison.Ordinal);
-        return new(attachment.Id + (picture && attachment.Type == "video" ? ":thumbnail" : "") + (preview ? ":preview" : ""),
-            new(ServiceTags.GoogleMessages, backend.Slot.Key, card ? 2 : 4, card), MediaItem.KindOf(attachment, picture), fetch,
-            preview ? MediaKeep.Never : MediaKeep.Always, backend.MediaLifetime, video);
-    }
+    // A photo, a video's still or a whole file as the downloads know it.
+    private MediaItem Item(MessageAttachment attachment, MediaUse use, MediaFetch fetch) =>
+        new(PlanOf(attachment, use)!, MediaItem.KindOf(attachment, use != MediaUse.File), fetch, backend.MediaLifetime,
+            use == MediaUse.File && BubbleMedia.IsVideo(attachment) ? Videos : null);
     private byte[]? RecallImage(string key)
     {
         lock (imageLock)
@@ -123,11 +115,11 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
     }
     public async Task<CachedMedia?> ReadCachedVideoAsync(MessageAttachment attachment, long offset, int count, CancellationToken cancellationToken)
     {
-        if (!CanSave(attachment) || !BubbleMedia.IsVideo(attachment)) return null;
+        if (!BubbleMedia.IsVideo(attachment) || PlanOf(attachment, MediaUse.File) is not { } plan) return null;
         var session = Videos;
         var at = await ProfileEpochs.ReadAsync(tokens, cancellationToken);
-        var part = attachment.Availability is null && at.Profile is { } profile
-            ? await disk.Videos.ReadAsync(session.Account, profile, attachment.Id!, offset, count, cancellationToken) : null;
+        var part = plan.Keep == MediaKeep.Always && at.Profile is { } profile
+            ? await disk.Videos.ReadAsync(session.Account, profile, plan.Key, offset, count, cancellationToken) : null;
         await VerifyAsync(at, cancellationToken);
         session.Ended.ThrowIfCancellationRequested();
         return new($"{session.Id:N}/{at.Profile}", session.Ended, part);
@@ -138,7 +130,7 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
         // Refused by the download itself, in its own words.
         if (!CanSave(attachment)) { await DownloadAsync(attachment, destination, cancellationToken); return; }
         var at = await ProfileEpochs.ReadAsync(tokens, cancellationToken);
-        var answer = await shared.ReadAsync(at, Item(attachment, false, (into, token) => DownloadAsync(attachment, into, token)), MediaAsk.Person, cancellationToken);
+        var answer = await shared.ReadAsync(at, Item(attachment, MediaUse.File, (into, token) => DownloadAsync(attachment, into, token)), MediaAsk.Person, cancellationToken);
         await destination.WriteAsync(answer.Bytes, cancellationToken);
     }
     // Returns how long the helper took to have the file ready (before the first chunk).

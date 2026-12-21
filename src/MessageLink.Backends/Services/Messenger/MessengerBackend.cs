@@ -846,34 +846,31 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     private static MessageAttachment ImageSource(MessageAttachment attachment, bool inline) =>
         (inline || attachment.Type == "video") && attachment.SourceUrl is { Length: > 0 } smaller ? attachment with { Id = smaller } : attachment;
 
-    // Where a photo's bytes may be kept on disk: the exact helper media id read, which names the same picture in every
-    // helper session (an encrypted photo is its message id; an ordinary one is Facebook's attachment id). Profile
-    // pictures have their own cache. A link card's picture the helper made itself is kept too: its id is a digest of
-    // the conversation, the message and the link (linkpreview.go, attachLinkPreview), so it names the same picture in
-    // every session. Left out, every card in a conversation opened after a launch would be blank until Messenger had
-    // connected, three to nine seconds, and then fetched from the website again.
-    internal static string? ImageCacheKey(MessageAttachment attachment, bool inline)
-    {
-        if (attachment.Id is null) return null;
-        var id = MessengerModels.NativeMedia(ImageSource(attachment, inline));
-        return id.Length == 0 ? null : "messenger-image:" + id;
-    }
-
+    // Kept in the same encrypted cache as Google Messages', so a conversation seen before draws its photos at once on
+    // the next launch, before Messenger has reconnected. A photo's or a clip's key is the exact helper media id read,
+    // which names the same picture in every helper session (an encrypted photo is its message id; an ordinary one is
+    // Facebook's attachment id). Profile pictures have their own cache. A link card's picture the helper made itself is
+    // kept too: its id is a digest of the conversation, the message and the link (linkpreview.go, attachLinkPreview), so
+    // it names the same picture in every session. Left out, every card in a conversation opened after a launch would be
+    // blank until Messenger had connected, three to nine seconds, and then fetched from the website again.
+    // A saved photo shares its original with the viewer. Other files use the old key only to read existing entries. The
+    // router handles completed originals.
     // As many at once as the helper itself downloads, for each account: photos and files, and link cards' pictures. One
     // still waiting here has asked Facebook nothing, so it costs no request when its reader leaves.
-    internal static MediaLane MediaLaneOf(MessageAttachment attachment)
+    internal static MediaPlan? PlanOf(MessageAttachment attachment, MediaUse use)
     {
         var card = MessengerModels.IsGeneratedLinkPicture(attachment);
-        return new(ServiceTags.Messenger, AccountNamespace.KeyOf(attachment.Id ?? attachment.SourceUrl ?? ""), card ? 2 : 4, card);
+        var lane = new MediaLane(ServiceTags.Messenger, AccountNamespace.KeyOf(attachment.Id ?? attachment.SourceUrl ?? ""), card ? 2 : 4, card);
+        if (use == MediaUse.Clip) return new("messenger-clip:" + MessengerModels.NativeMedia(attachment), lane, Ahead: true);
+        if (attachment.Id is null) return null;
+        if (use == MediaUse.File && attachment.Type != "img") return new("messenger-file:" + MessengerModels.NativeMedia(attachment), lane, MediaKeep.ReadOnly);
+        var id = MessengerModels.NativeMedia(ImageSource(attachment, use == MediaUse.Inline));
+        return id.Length == 0 ? null : new("messenger-image:" + id, lane, Ahead: true);
     }
 
-    // Where a GIF's clip may be kept on disk, by the same stable id as its photo would be.
-    internal static string ClipCacheKey(MessageAttachment attachment) => "messenger-clip:" + MessengerModels.NativeMedia(attachment);
-
-    private static string FileKey(MessageAttachment attachment) => "messenger-file:" + MessengerModels.NativeMedia(attachment);
     MediaOriginal? IMediaService.Original(MessageAttachment attachment) =>
-        attachment.Id?.StartsWith("messenger-media:", StringComparison.Ordinal) == true
-            ? new(VideoAccount, FileKey(attachment), MediaLaneOf(attachment)) : null;
+        attachment.Id?.StartsWith("messenger-media:", StringComparison.Ordinal) == true && PlanOf(attachment, MediaUse.File) is { Keep: MediaKeep.ReadOnly } plan
+            ? new(VideoAccount, plan) : null;
 
     public bool CanSave(MessageAttachment attachment) => MessengerModels.OwnsMedia(attachment) && IsConnected;
 
@@ -888,18 +885,14 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     public Task CopyImageToAsync(MessageAttachment attachment, bool inline, Stream destination, CancellationToken cancellationToken)
         => ReadMediaAsync(ImageSource(attachment, inline), destination, false, cancellationToken);
 
-    // A saved photo shares its original with the viewer. Other copies use the old key
-    // only to read existing entries. The router handles completed originals.
     public async Task CopyToAsync(MessageAttachment attachment, Stream destination, IMediaShelf shelf, CancellationToken cancellationToken)
     {
-        if (attachment.Id is null)
+        if (PlanOf(attachment, MediaUse.File) is not { } plan)
         {
             await CopyToAsync(attachment, destination, cancellationToken);
             return;
         }
-        var photo = attachment.Type == "img";
-        var bytes = await shelf.KeptAsync(photo && ImageCacheKey(attachment, false) is { } kept ? kept : FileKey(attachment),
-            attachment, (into, token) => CopyToAsync(attachment, into, token), cancellationToken, photo ? MediaKeep.Always : MediaKeep.ReadOnly);
+        var bytes = await shelf.KeptAsync(plan, attachment, (into, token) => CopyToAsync(attachment, into, token), cancellationToken);
         await destination.WriteAsync(bytes, cancellationToken);
     }
 

@@ -378,7 +378,7 @@ public sealed class MediaProxy(ProtocolClient client, ServerStateCache state, Fu
     }
 
     // A GIF clip plays by being read whole, as a save reads it, and the host keeps the clips it serves on disk (thirty
-    // days from the last read) under the clip's own key, which asks no account (MediaRouter.ClipKey). So one this
+    // days from the last read) under the clip's own key, which asks no account (ConversationService.Plan). So one this
     // client was served saves from that copy, though its scope says no: an account added and then removed has no scope
     // at all, and one not connected saves nothing else.
     private readonly PlayedClips played = new();

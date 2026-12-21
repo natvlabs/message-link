@@ -4,7 +4,8 @@ using MessageLink.Presentation.Services;
 
 namespace MessageLink.App.Services.GoogleMessages;
 
-// Google Messages' media for MediaRouter (IMediaService). Google's media keeps its own cache rather than the router's.
+// Google Messages' media for MediaRouter (IMediaService). The reads are made here rather than by the router: each account
+// holds its latest pictures in memory, and its videos have a session of their own.
 internal sealed partial class GoogleMediaBackend : IMediaService
 {
     // Not asked by the lookup, which gives Google every attachment nothing else claims (ConversationOwners.OfMedia).
@@ -26,8 +27,18 @@ internal sealed partial class GoogleMediaBackend : IMediaService
         return bytes;
     }
 
-    // By its id, a video's still under ":thumbnail", as this backend keeps them; only a picture it can save (CanSave)
-    // is warmed.
-    internal static string? WarmKey(MessageAttachment picture) =>
-        picture.Id?.StartsWith("google-media:", StringComparison.Ordinal) == true ? picture.Id + (picture.Type == "video" ? ":thumbnail" : "") : null;
+    // Under its id, a video's still under ":thumbnail". A preview is another thing from the photo it stands for: it is
+    // never kept on disk nor answered from it, and nobody asking for the photo is given it, so reaching the helper lets
+    // it ask the phone for the full size.
+    internal static MediaPlan? PlanOf(MessageAttachment attachment, MediaUse use)
+    {
+        if (use == MediaUse.Clip || !Downloadable(attachment)) return null;
+        var picture = use != MediaUse.File;
+        var preview = attachment.Availability == "preview" || !picture && BubbleMedia.IsVideo(attachment) && attachment.Availability is not null;
+        var card = attachment.Id!.StartsWith("google-media:link-preview:", StringComparison.Ordinal);
+        var whole = attachment.Id + (picture && attachment.Type == "video" ? ":thumbnail" : "");
+        return new(whole + (preview ? ":preview" : ""), new(ServiceTags.GoogleMessages, AccountNamespace.KeyOf(attachment.Id), card ? 2 : 4, card),
+            preview ? MediaKeep.Never : MediaKeep.Always, Ahead: picture, Whole: preview ? whole : null, InMemory: picture);
+    }
+    private static bool Downloadable(MessageAttachment attachment) => attachment.Id?.StartsWith("google-media:", StringComparison.Ordinal) == true;
 }
