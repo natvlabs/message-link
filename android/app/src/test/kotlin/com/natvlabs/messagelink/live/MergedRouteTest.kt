@@ -3,14 +3,26 @@ package com.natvlabs.messagelink.live
 import com.natvlabs.messagelink.protocol.ChatMessage
 import com.natvlabs.messagelink.protocol.ChatSummary
 import com.natvlabs.messagelink.protocol.MessageDelivery
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.time.Instant
 
-/** The merged route on fixed rows, as the PC's MergedRouteChecks pin it: one rule for the phone and the window. Run by android/Test-Protocol.ps1. */
+/**
+ * The merged route, held to the harness's table of cases (tests/MessageLink.ContractTests/Fixtures/merged-route-cases.json, which MergedRouteChecks holds
+ * the PC's MergedRoute to), and what only the phone's rule does: a choice ended by a list preview, and how far back it looks.
+ */
 class MergedRouteTest {
     private val at = Instant.parse("2026-11-30T12:00:00Z")
     private fun minute(n: Int) = at.plusSeconds(60L * n)
@@ -18,7 +30,6 @@ class MergedRouteTest {
     private val google = chat("google:pat", "Google Messages", 1)
     private val messenger = chat("messenger:pat", "Messenger", 2)
     private val voice = chat("gvoice:pat", "Google Voice", 3)
-    private val instagram = chat("instagram:pat", "Instagram", 0)
     private val routes = listOf(google, messenger, voice)
 
     private fun said(route: ChatSummary, id: String, minute: Int) =
@@ -31,41 +42,43 @@ class MergedRouteTest {
     private val voiceWaits: (ChatSummary) -> Boolean = { it.id == voice.id }
 
     private fun of(merge: MergeRow? = plain, routes: List<ChatSummary> = this.routes, signIn: (ChatSummary) -> Boolean = { false },
-        loaded: List<ChatMessage> = emptyList(), sending: List<MergedSending> = emptyList()) = MergedRoute.of(merge, routes, signIn, loaded, sending)
+        loaded: List<ChatMessage> = emptyList()) = MergedRoute.of(merge, routes, signIn, loaded)
 
-    @Test fun aPinHoldsIsPassedOverWhileItsServiceWaitsAndStaysWithNowhereElse() {
-        assertEquals(MergedRoute("gvoice:pat", MergedRouteBasis.Pinned, heard = said(google, "in", 30)), of(pinned, loaded = listOf(said(google, "in", 30))))
-        of(pinned, signIn = voiceWaits, loaded = listOf(said(google, "in", 30)))!!.let {
-            assertEquals(MergedRouteBasis.Answered, it.basis); assertEquals("google:pat", it.chatId); assertEquals("gvoice:pat", it.waitingPin)
+    @Test fun theTableOfCasesGivesThePcsRoute() {
+        val table = Json.parseToJsonElement(File("../../tests/MessageLink.ContractTests/Fixtures/merged-route-cases.json").readText()).jsonObject
+        fun cases(name: String) = table.getValue(name).jsonArray.map { it.jsonObject }
+        val reached = HashSet<MergedRouteBasis>()
+        for (case in cases("cases")) {
+            case.only("name pin choice members loaded sending expect")
+            val differs = case["members"]?.jsonObject?.only("google-direct:pat messenger:pat gvoice:pat").orEmpty()
+            val choice = case["choice"]?.jsonObject?.only("member at")?.let { RouteChoice(word(it, "member")!!, time(it, "at")) }
+            val members = listOf(chat("google-direct:pat", "Google Messages", 1), messenger, voice).map { memberOf(it, differs[it.id]?.jsonObject) }
+            val merge = plain.copy(members = members, pinnedRoute = word(case, "pin")?.let { PinnedRoute(it, at) }, sendingRoute = choice)
+            val route = MergedRoute.of(merge, members.filter { !MergeEdits.isCall(it) && !it.isReadOnly }, { flag(differs[it.id]?.jsonObject, "waits") }, messages(case, "loaded"),
+                list(case, "sending").map { it.only("on at refused") }.map { MergedSending(word(it, "on")!!, time(it, "at"), flag(it, "refused")) })
+            route?.let { reached += it.basis }
+            val had = route?.let { answer(it.chatId, it.basis.name, it.waitingPin, it.heard?.id, it.lastSent, it.choice) }
+            val expect = case.getValue("expect").takeIf { it !is JsonNull }?.jsonObject?.only("member basis waitingPin heard lastSent")
+            // The choice comes with the route it is behind, and with no other.
+            assertEquals(word(case, "name"), expect?.let { answer(word(it, "member"), word(it, "basis"), word(it, "waitingPin"), word(it, "heard"),
+                it["lastSent"]?.jsonObject?.only("member at message")?.let { sent -> MergedSent(word(sent, "member")!!, time(sent, "at"), word(sent, "message")?.let { id -> said(google, id, 0) }) },
+                choice.takeIf { _ -> word(it, "basis") == "Chosen" }) }, had)
         }
-        of(pinned, routes = listOf(voice), signIn = voiceWaits)!!.let { assertEquals(MergedRouteBasis.PinnedOnly, it.basis); assertEquals("gvoice:pat", it.chatId) }
-        of(pinned.copy(pinnedRoute = PinnedRoute("gone", at)), loaded = listOf(said(google, "in", 30)))!!.let {
-            assertEquals(MergedRouteBasis.Answered, it.basis); assertNull(it.waitingPin)
-        }
+        assertEquals("every basis is in the table", MergedRouteBasis.entries.toSet(), reached)
+        for (case in cases("choiceTimes")) assertEquals(word(case.only("name now seen expect"), "name"), time(case, "expect"), MergedRoute.choiceTime(time(case, "now"), messages(case, "seen")))
+        for (case in cases("carried")) assertEquals(word(case.only("name choice now shown added expect"), "name"), RouteChoice(messenger.id, time(case, "expect")),
+            MergedRoute.carried(RouteChoice(messenger.id, time(case, "choice")), time(case, "now"), messages(case, "shown"), messages(case, "added")))
+        assertTrue("the table is there", cases("cases").size >= 40 && cases("choiceTimes").size >= 4 && cases("carried").size >= 6)
     }
 
-    @Test fun sendUsingHoldsUntilANewerIncomingTextLoadedOrPreviewed() {
-        of(chosen, loaded = listOf(said(google, "old", 5)))!!.let {
-            assertEquals(MergedRouteBasis.Chosen, it.basis); assertEquals("messenger:pat", it.chatId); assertEquals("messenger:pat", it.choice?.chatId)
-        }
-        of(chosen, loaded = listOf(said(google, "new", 11)))!!.let {
-            assertEquals(MergedRouteBasis.Answered, it.basis); assertEquals("google:pat", it.chatId); assertNull(it.choice)
-        }
+    /** The PC ends a choice in the merge as a text arrives and reads a preview apart from it, so this is not in the table. */
+    @Test fun aNewerIncomingPreviewEndsSendUsing() {
         of(chosen, routes = listOf(google.copy(preview = said(google, "p", 12)), messenger, voice))!!.let {
             assertEquals(MergedRouteBasis.Answered, it.basis); assertEquals("google:pat", it.chatId)
         }
         // The newer incoming text that ended the choice is where the person last wrote, a preview too, over an older one read elsewhere.
         of(chosen, routes = listOf(google.copy(preview = said(google, "p", 12)), messenger, voice), loaded = listOf(said(voice, "older", 5)))!!.let {
             assertEquals(MergedRouteBasis.Answered, it.basis); assertEquals("google:pat", it.chatId)
-        }
-        // An edit, a call, the user's own message, or one on no route doesn't end it.
-        assertEquals(MergedRouteBasis.Chosen, of(chosen, loaded = listOf(said(google, "edit", 11).copy(editedAt = minute(11)), said(google, "call", 12).copy(callKind = "missed"),
-            sent(google, "out", 13), said(instagram, "elsewhere", 14)))?.basis)
-        assertTrue(MergedRoute.endsChoice(said(google, "new", 11), chosen.sendingRoute!!))
-        assertFalse(MergedRoute.endsChoice(said(google, "same", 10), chosen.sendingRoute!!))
-        // A choice of a route whose service waits, with a pin waiting too, goes to the next rule.
-        of(chosen.copy(sendingRoute = RouteChoice(google.id, minute(10)), pinnedRoute = PinnedRoute(voice.id, at)), signIn = { it.id != messenger.id })!!.let {
-            assertEquals(MergedRouteBasis.Only, it.basis); assertEquals("messenger:pat", it.chatId)
         }
     }
 
@@ -95,44 +108,6 @@ class MergedRouteTest {
         assertEquals(minute(15), addedAfterEnd.sendingRoute?.chosenAt)
         // A text the person writes after the choice still ends it.
         of(chose, loaded = shown + said(google, "after", 16))!!.let { assertEquals(MergedRouteBasis.Answered, it.basis); assertEquals("google:pat", it.chatId) }
-        assertEquals(minute(15), MergedRoute.choiceTime(now, shown + sent(voice, "own", 20) + said(voice, "call", 30).copy(callKind = "missed")))
-        assertEquals(now, MergedRoute.choiceTime(now, listOf(said(messenger, "older", 3))))
-    }
-
-    // The window's rule, not simply the member of the newest message either way: where the person last wrote, then the only
-    // route, the previews, the most recently active.
-    @Test fun whereTheyLastWroteThenTheOnlyRouteThenThePreviewsThenTheMostRecent() {
-        of(routes = listOf(google.copy(preview = said(google, "p", 40)), messenger, voice), loaded = listOf(said(messenger, "in", 20), sent(voice, "out", 30)))!!.let {
-            assertEquals(MergedRouteBasis.Answered, it.basis); assertEquals("messenger:pat", it.chatId)
-        }
-        assertEquals(MergedRoute("messenger:pat", MergedRouteBasis.Only), of(routes = listOf(messenger)))
-        of(routes = listOf(google.copy(preview = said(google, "p", 40)), messenger.copy(preview = sent(messenger, "o", 30)), voice))!!.let {
-            assertEquals(MergedRouteBasis.Previewed, it.basis); assertEquals("google:pat", it.chatId)
-        }
-        of(routes = listOf(google.copy(preview = said(google, "p", 20)), messenger.copy(preview = sent(messenger, "o", 30)), voice))!!.let {
-            assertEquals(MergedRouteBasis.NewestPreview, it.basis); assertEquals("google:pat", it.chatId)
-        }
-        of()!!.let { assertEquals(MergedRouteBasis.MostRecent, it.basis); assertEquals("gvoice:pat", it.chatId) }
-        assertNull(of(routes = emptyList()))
-    }
-
-    @Test fun whereThePersonLastWroteAndTheLastMessageSent() {
-        // Every route's, a service waiting on sign-in included: loaded, else their newest preview.
-        assertEquals("in", of(pinned, signIn = { it.id == google.id }, loaded = listOf(said(google, "in", 20), said(messenger, "older", 10)))?.heard?.id)
-        assertEquals("q", of(routes = listOf(google.copy(preview = said(google, "p", 20)), messenger.copy(preview = said(messenger, "q", 25)), voice))?.heard?.id)
-        assertEquals("in", of(routes = listOf(google.copy(preview = said(google, "p", 50)), messenger, voice), loaded = listOf(said(messenger, "in", 20)))?.heard?.id)
-        assertNull(of(loaded = listOf(sent(google, "out", 20)))?.heard)
-        // The newest that went, a send on its way counted at the moment it was made; not one refused, failed or deleted.
-        of(loaded = listOf(sent(google, "a", 1), sent(messenger, "b", 2), said(voice, "in", 3)))!!.lastSent!!.let {
-            assertEquals("messenger:pat", it.chatId); assertEquals("b", it.message?.id)
-        }
-        assertEquals(MergedSent("gvoice:pat", minute(2), null),
-            of(loaded = listOf(sent(google, "a", 1)), sending = listOf(MergedSending(voice.id, minute(2), refused = false)))?.lastSent)
-        assertEquals("google:pat", of(loaded = listOf(sent(google, "a", 1)),
-            sending = listOf(MergedSending(voice.id, minute(2), refused = true), MergedSending(instagram.id, minute(3), refused = false)))?.lastSent?.chatId)
-        assertEquals("google:pat", of(loaded = listOf(sent(google, "a", 1), sent(messenger, "f", 2).copy(delivery = MessageDelivery("FAIL_PERMANENT")),
-            sent(voice, "d", 3).copy(isDeleted = true), sent(voice, "s", 4).copy(type = "system")))?.lastSent?.chatId)
-        assertNull(of(loaded = listOf(said(google, "in", 1)))?.lastSent)
     }
 
     /** When older pages can change the answer (the PC's MergedRoute.LooksBack). */
@@ -151,4 +126,30 @@ class MergedRouteTest {
         assertFalse(looks(chosen, ownOnly + sent(voice, "c", 9)))
         assertTrue("before it, but only on a member read further back than the others", looks(chosen, ownOnly + sent(voice, "c", 9), wholeFrom = 15))
     }
+
+    private fun answer(member: String?, basis: String?, waiting: String?, heard: String?, sent: MergedSent?, choice: RouteChoice?) =
+        "$member $basis, waiting pin ${waiting ?: "none"}, heard ${heard ?: "none"}, " +
+            "last sent ${sent?.let { "${it.chatId} ${it.message?.id ?: "on its way"} at ${it.at}" } ?: "none"}, choice ${choice?.let { "${it.chatId} at ${it.chosenAt}" } ?: "none"}"
+
+    private fun memberOf(chat: ChatSummary, differs: JsonObject?): ChatSummary = if (differs?.only("at preview readOnly waits") == null) chat else chat.copy(
+        lastActivity = if ("at" !in differs) chat.lastActivity else if (differs["at"] is JsonNull) null else time(differs, "at"),
+        isReadOnly = flag(differs, "readOnly"), preview = differs["preview"]?.jsonObject?.let { messageOf(it, chat.id) })
+
+    private fun messages(item: JsonObject, name: String) = list(item, name).map { messageOf(it, word(it, "on")!!) }
+
+    // A call record is a system line and a voicemail a message, as the server makes them (GoogleVoiceModels.Map).
+    private fun messageOf(source: JsonObject, chatId: String): ChatMessage {
+        val id = word(source.only("on id at key outgoing deleted hidden system edited call state"), "id")!!
+        val call = word(source, "call")
+        val outgoing = flag(source, "outgoing")
+        return ChatMessage(id = id, chatId = chatId, senderId = if (outgoing) "self" else "person", timestamp = time(source, "at"),
+            sortKey = word(source, "key") ?: ("%06d".format(source.getValue("at").jsonPrimitive.int) + id), text = "hi",
+            type = if (flag(source, "system") || call != null && call != "voicemail") "system" else "text", isOutgoing = outgoing, isDeleted = flag(source, "deleted"),
+            isHidden = flag(source, "hidden"), editedAt = if ("edited" in source) time(source, "edited") else null, callKind = call, delivery = MessageDelivery(word(source, "state")))
+    }
+
+    private fun list(item: JsonObject, name: String) = item[name]?.jsonArray.orEmpty().map { it.jsonObject }
+    private fun word(item: JsonObject, name: String) = item[name]?.jsonPrimitive?.contentOrNull
+    private fun flag(item: JsonObject?, name: String) = item?.get(name)?.jsonPrimitive?.boolean ?: false
+    private fun time(item: JsonObject, name: String) = minute(item.getValue(name).jsonPrimitive.int)
 }

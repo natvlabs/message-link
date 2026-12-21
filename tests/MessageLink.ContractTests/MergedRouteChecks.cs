@@ -1,9 +1,12 @@
+using System.Globalization;
+using System.Text.Json;
 using MessageLink.Core.Messaging;
 using MessageLink.Presentation.Services;
 
 // The merged route: which member a merged conversation's text goes through and why, where the person last wrote, the
 // last message sent, and the look further back through older pages. The window, its picker, Send's card and mlink all
-// read this one answer.
+// read this one answer. What the phone answers too is the table of cases in Fixtures/merged-route-cases.json, which its
+// MergedRouteTest holds its own rule to; the rest is what only the PC does.
 internal static class MergedRouteChecks
 {
     private static readonly DateTimeOffset At = new(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
@@ -14,85 +17,37 @@ internal static class MergedRouteChecks
 
     public static async Task RunAsync()
     {
+        await TableAsync();
         static bool Never(ChatSummary _) => false;
         MergedRoute? Choose(MergedConversation? group = null, IReadOnlyList<ChatSummary>? routes = null, Func<ChatSummary, bool>? signIn = null,
-            IEnumerable<ChatMessage>? loaded = null, IEnumerable<OutgoingMessage>? sending = null) =>
-            MergedRoute.Choose(group, routes ?? Routes, signIn ?? Never, loaded ?? [], sending);
+            IEnumerable<ChatMessage>? loaded = null) => MergedRoute.Choose(group, routes ?? Routes, signIn ?? Never, loaded ?? []);
         var plain = Group();
         var pinned = plain with { PinnedRoute = new(Voice.Id, At) };
         var chosen = plain with { SendingRoute = new(Messenger.Id, At.AddMinutes(10)) };
-        bool GoogleWaits(ChatSummary chat) => chat.Id == Google.Id;
         bool VoiceWaits(ChatSummary chat) => chat.Id == Voice.Id;
 
-        // A pin holds whatever the person wrote; while its service waits on sign-in it is passed over, not forgotten,
-        // and with nothing else it stays.
-        Check(Choose(pinned, loaded: [Said(Google, "in", 30)]) is { Basis: MergedRouteBasis.Pinned, Chat.Id: "gvoice:pat", WaitingPin: null, Proven: true });
-        Check(Choose(pinned, signIn: VoiceWaits, loaded: [Said(Google, "in", 30)]) is { Basis: MergedRouteBasis.Answered, Chat.Id: "google:pat", WaitingPin.Id: "gvoice:pat" });
-        Check(Choose(pinned, routes: [Voice], signIn: VoiceWaits) is { Basis: MergedRouteBasis.PinnedOnly, Chat.Id: "gvoice:pat", Proven: true });
-        Check(Choose(pinned with { PinnedRoute = new("gone", At) }, loaded: [Said(Google, "in", 30)]) is { Basis: MergedRouteBasis.Answered, WaitingPin: null });
-        Console.WriteLine("PASS merged route: a pin holds, is passed over while its service waits on sign-in, and stays with nowhere else to send");
-
         // A Send using choice holds over what is on screen: the merge's copy is ended by a newer incoming text
-        // (EndsChoice), not the route's answer, which a service's clock ahead of this PC's would end at once.
-        Check(Choose(chosen, loaded: [Said(Google, "old", 5)]) is { Basis: MergedRouteBasis.Chosen, Chat.Id: "messenger:pat", Choice.ChatId: "messenger:pat" });
+        // (EndsChoice), not the route's answer, which a service's clock ahead of this PC's would end at once. The phone
+        // judges the end in its answer, so this is not in the table.
         Check(Choose(chosen, loaded: [Said(Google, "skewed", 11)], routes: [Google with { Preview = Said(Google, "p", 12) }, Messenger, Voice])
-            is { Basis: MergedRouteBasis.Chosen, Chat.Id: "messenger:pat" });
-        Check(Choose(chosen with { SendingRoute = null }, loaded: [Said(Google, "new", 11)]) is { Basis: MergedRouteBasis.Answered, Chat.Id: "google:pat", Choice: null });
-        // Only a newer incoming text ends it: not an edit, a call, the user's own message or an older one.
-        var choice = chosen.SendingRoute!;
-        Check(MergedRoute.EndsChoice(Said(Google, "new", 11), choice) && !MergedRoute.EndsChoice(Said(Google, "same", 10), choice) &&
-            !MergedRoute.EndsChoice(Said(Google, "edit", 11) with { EditedAt = At.AddMinutes(11) }, choice) &&
-            !MergedRoute.EndsChoice(Said(Google, "call", 12) with { CallKind = "missed" }, choice) && !MergedRoute.EndsChoice(Sent(Google, "out", 13), choice));
-        // A choice made now counts from past every text shown that would end it, a service's clock ahead of this PC's
-        // included, and from now when nothing shown is newer.
-        var now = At.AddMinutes(10);
-        Check(MergedRoute.ChoiceTime(now, [Said(Google, "ahead", 15), Said(Voice, "older", 5), Sent(Messenger, "own", 20), null]) == At.AddMinutes(15) &&
-            MergedRoute.ChoiceTime(now, [Said(Google, "call", 15) with { CallKind = "missed" }, Said(Voice, "older", 5)]) == now);
-        // Conversations added: a choice counts from past what they hold, but one a text on the merge's routes ended
-        // already stays ended.
-        var held = new ManualSendingRoute(Messenger.Id, At.AddMinutes(10));
-        Check(MergedRoute.Carried(held, now, [Said(Google, "older", 5)], [Said(Voice, "added", 25)])?.ChosenAt == At.AddMinutes(25) &&
-            MergedRoute.Carried(held, At.AddMinutes(12), [Said(Google, "ended", 15)], [Said(Voice, "added", 25)]) == held &&
-            MergedRoute.Carried(null, now, [], [Said(Voice, "added", 25)]) is null);
-        // A choice of a route whose service waits, with a pin waiting too, goes to the next rule.
-        Check(Choose(chosen with { SendingRoute = new(Google.Id, At.AddMinutes(10)), PinnedRoute = new(Voice.Id, At) }, signIn: chat => chat.Id != Messenger.Id)
-            is { Basis: MergedRouteBasis.Only, Chat.Id: "messenger:pat" });
-        Console.WriteLine("PASS merged route: Send using holds until the merge ends it, which only a newer incoming text does");
+            is { Basis: MergedRouteBasis.Chosen, Chat.Id: "messenger:pat", Choice.ChatId: "messenger:pat" });
+        // No choice is none to carry: the phone's rule is asked only about one there is.
+        Check(MergedRoute.Carried(null, At, [], [Said(Voice, "added", 25)]) is null);
+        // Nor does a member with no list preview move the time of one.
+        Check(MergedRoute.ChoiceTime(At, [null]) == At);
+        Console.WriteLine("PASS merged route: Send using holds until the merge itself ends it");
 
-        // Where the person last wrote, loaded, beats every preview; the only route needs no proof.
-        Check(Choose(plain, routes: [Google with { Preview = Said(Google, "p", 40) }, Messenger, Voice], loaded: [Said(Messenger, "in", 20), Sent(Voice, "out", 30)])
-            is { Basis: MergedRouteBasis.Answered, Chat.Id: "messenger:pat", Proven: true, FromPreviews: false });
-        Check(Choose(plain, routes: [Messenger]) is { Basis: MergedRouteBasis.Only, Chat.Id: "messenger:pat" });
-        // From the previews: theirs and newest of all, theirs behind something newer of the user's own, or nobody's:
-        // the most recently active.
-        Check(Choose(plain, routes: [Google with { Preview = Said(Google, "p", 40) }, Messenger with { Preview = Sent(Messenger, "o", 30) }, Voice])
-            is { Basis: MergedRouteBasis.Previewed, Chat.Id: "google:pat", Proven: true, FromPreviews: true });
-        Check(Choose(plain, routes: [Google with { Preview = Said(Google, "p", 20) }, Messenger with { Preview = Sent(Messenger, "o", 30) }, Voice])
-            is { Basis: MergedRouteBasis.NewestPreview, Chat.Id: "google:pat", Proven: false });
-        Check(Choose(plain) is { Basis: MergedRouteBasis.MostRecent, Chat.Id: "gvoice:pat", Proven: false });
-        Check(Choose(plain, routes: []) is null);
-        Console.WriteLine("PASS merged route: where they last wrote, then the only route, then the previews, then the most recently active");
-
-        // Where the person last wrote is every route's, a service waiting on sign-in included: loaded, else their
-        // newest preview.
-        Check(Choose(pinned, signIn: GoogleWaits, loaded: [Said(Google, "in", 20), Said(Messenger, "older", 10)]) is { Basis: MergedRouteBasis.Pinned, Heard.Id: "in" });
-        Check(Choose(plain, routes: [Google with { Preview = Said(Google, "p", 20) }, Messenger with { Preview = Said(Messenger, "q", 25) }, Voice]) is { Heard.Id: "q" });
-        Check(Choose(plain, routes: [Google with { Preview = Said(Google, "p", 50) }, Messenger, Voice], loaded: [Said(Messenger, "in", 20)]) is { Heard.Id: "in" });
-        Check(Choose(plain, loaded: [Sent(Google, "out", 20)]) is { Heard: null });
-        // The last message sent: the newest that went, a send on its way counted at the moment it was made; not one
-        // refused, failed or deleted.
-        Check(Choose(plain, loaded: [Sent(Google, "a", 1), Sent(Messenger, "b", 2), Said(Voice, "in", 3)]) is { LastSent: { ChatId: "messenger:pat", Message.Id: "b" } });
-        Check(Choose(plain, loaded: [Sent(Google, "a", 1)], sending: [Outgoing(Voice, 2, OutgoingState.Pending)]) is { LastSent: { ChatId: "gvoice:pat", Message: null } });
-        Check(Choose(plain, loaded: [Sent(Google, "a", 1)], sending: [Outgoing(Voice, 2, OutgoingState.Rejected), Outgoing(Chat("instagram:pat", "Instagram", 0), 3, OutgoingState.Sending)])
-            is { LastSent.ChatId: "google:pat" });
-        Check(Choose(plain, loaded: [Sent(Google, "a", 1), Sent(Messenger, "f", 2) with { Delivery = Delivery("FAIL_PERMANENT") }, Sent(Voice, "d", 3) with { IsDeleted = true }])
-            is { LastSent.ChatId: "google:pat" });
-        Check(Choose(plain, loaded: [Said(Google, "in", 1)]) is { LastSent: null });
-        Console.WriteLine("PASS merged route: where the person last wrote and the last message sent, a send on its way counted");
+        // What mlink sends by at once, and what the window looks further back for.
+        var previewed = new[] { Google with { Preview = Said(Google, "p", 20) }, Messenger with { Preview = Sent(Messenger, "o", 30) }, Voice };
+        Check(Choose(pinned) is { Proven: true, FromPreviews: false } && Choose(plain, loaded: [Said(Google, "in", 20)]) is { Proven: true, FromPreviews: false });
+        Check(Choose(pinned, routes: [Voice], signIn: VoiceWaits) is { Basis: MergedRouteBasis.PinnedOnly, Proven: true, FromPreviews: false });
+        Check(Choose(plain, routes: [Google with { Preview = Said(Google, "p", 40) }, Messenger, Voice]) is { Basis: MergedRouteBasis.Previewed, Proven: true, FromPreviews: true });
+        Check(Choose(plain, routes: previewed) is { Basis: MergedRouteBasis.NewestPreview, Proven: false, FromPreviews: true });
+        Check(Choose(plain) is { Basis: MergedRouteBasis.MostRecent, Proven: false, FromPreviews: true });
+        Console.WriteLine("PASS merged route: a member settled by a setting or where the person wrote is told from a guess");
 
         // Further back: a route from the previews waits for the older pages, which settle it by the person's newest
         // incoming message there.
-        var previewed = new[] { Google with { Preview = Said(Google, "p", 20) }, Messenger with { Preview = Sent(Messenger, "o", 30) }, Voice };
         var reads = 0;
         MergedPages Pages(params Page<ChatMessage>[] pages) => (cursor, _) =>
         {
@@ -131,6 +86,89 @@ internal static class MergedRouteChecks
         Console.WriteLine("PASS merged route looks further back for a route from the previews or an older choice, and says when it couldn't");
     }
 
+    // The table's cases as the PC lives them: a merge its person made, with the pin and choice it holds, whose choice the
+    // merge ends as it sees the loaded messages, then the route over what the merge says now.
+    private static async Task TableAsync()
+    {
+        var path = Path.Combine(RepositoryRoot(), "tests", "MessageLink.ContractTests", "Fixtures", "merged-route-cases.json");
+        using var file = JsonDocument.Parse(File.ReadAllText(path));
+        JsonElement[] Table(string name) => file.RootElement.GetProperty(name).EnumerateArray().ToArray();
+        var cases = Table("cases");
+        var reached = new HashSet<MergedRouteBasis>();
+        foreach (var item in cases)
+        {
+            TestKit.Only(item, "name pin choice members loaded sending expect");
+            var differs = item.TryGetProperty("members", out var given) ? TestKit.Only(given, "google-direct:pat messenger:pat gvoice:pat").EnumerateObject().ToDictionary(m => m.Name, m => m.Value) : [];
+            var members = new[] { Chat("google-direct:pat", "Google Messages", 1), Chat("messenger:pat", "Messenger", 2), Chat("gvoice:pat", "Google Voice", 3) }
+                .Select(chat => Member(chat, differs.GetValueOrDefault(chat.Id))).ToArray();
+            var loaded = Messages(item, "loaded");
+            var choice = item.TryGetProperty("choice", out var made) ? new ManualSendingRoute(Word(TestKit.Only(made, "member at"), "member")!, Minute(made, "at")) : null;
+            var merges = new MergedConversations(new PrivateState(new MemoryState(), new FakeTokens(TestKit.LocalKey)));
+            var id = await merges.MergeAsync("Pat", members);
+            await merges.SetAsync(id, group => group with
+            {
+                PinnedRoute = Word(item, "pin") is { } pin ? new(pin, At) : null,
+                SendingRoute = choice
+            });
+            await merges.ObserveIncomingMessagesAsync(id, loaded);
+            var sending = List(item, "sending").Select((send, i) => new OutgoingMessage("local:" + i, Word(TestKit.Only(send, "on at refused"), "on")!, "hi", Minute(send, "at"),
+                Flag(send, "refused") ? OutgoingState.Rejected : OutgoingState.Pending));
+            var route = MergedRoute.Choose(merges.Find(id), [.. merges.Members(id).Where(m => !MergedConversations.IsCall(m) && !m.IsReadOnly)],
+                chat => Flag(differs.GetValueOrDefault(chat.Id), "waits"), loaded, sending);
+            if (route is not null) reached.Add(route.Basis);
+            var had = route is null ? "no route" : Answer(route.Chat.Id, route.Basis.ToString(), route.WaitingPin?.Id, route.Heard?.Id,
+                route.LastSent is { } sent ? (sent.ChatId, sent.At, sent.Message?.Id) : null, route.Choice);
+            // The choice comes with the route it is behind, and with no other.
+            var expect = TestKit.Only(item.GetProperty("expect"), "member basis waitingPin heard lastSent");
+            var wanted = expect.ValueKind == JsonValueKind.Null ? "no route" : Answer(Word(expect, "member"), Word(expect, "basis"), Word(expect, "waitingPin"), Word(expect, "heard"),
+                expect.TryGetProperty("lastSent", out var last) ? (Word(TestKit.Only(last, "member at message"), "member")!, Minute(last, "at"), Word(last, "message")) : null,
+                Word(expect, "basis") == "Chosen" ? choice : null);
+            Same(item, had, wanted);
+        }
+        Check(reached.SetEquals(Enum.GetValues<MergedRouteBasis>()));
+        var times = Table("choiceTimes");
+        foreach (var item in times)
+            Same(TestKit.Only(item, "name now seen expect"), MergedRoute.ChoiceTime(Minute(item, "now"), Messages(item, "seen")), Minute(item, "expect"));
+        var carried = Table("carried");
+        foreach (var item in carried)
+            Same(TestKit.Only(item, "name choice now shown added expect"), MergedRoute.Carried(new("messenger:pat", Minute(item, "choice")), Minute(item, "now"), Messages(item, "shown"), Messages(item, "added")),
+                new ManualSendingRoute("messenger:pat", Minute(item, "expect")));
+        Check(cases.Length >= 40 && times.Length >= 4 && carried.Length >= 6);
+        Console.WriteLine($"PASS merged route: {cases.Length} cases of the member a text goes through, {times.Length} of when a choice counts from and {carried.Length} of one carried through an add (the phone holds the same table)");
+    }
+
+    private static string Answer(string? member, string? basis, string? waiting, string? heard,
+        (string Member, DateTimeOffset At, string? Message)? sent, ManualSendingRoute? choice) =>
+        $"{member} {basis}, waiting pin {waiting ?? "none"}, heard {heard ?? "none"}, last sent {(sent is { } s ? $"{s.Member} {s.Message ?? "on its way"} at {s.At:HH:mm}" : "none")}, choice {(choice is { } c ? $"{c.ChatId} at {c.ChosenAt:HH:mm}" : "none")}";
+
+    private static void Same<T>(JsonElement item, T had, T wanted)
+    { if (!EqualityComparer<T>.Default.Equals(had, wanted)) throw new Exception($"Merged route \"{Word(item, "name")}\" gave [{had}], not [{wanted}]"); }
+
+    private static ChatSummary Member(ChatSummary chat, JsonElement differs)
+    {
+        chat = chat with { Participants = [new("person", "Pat")], IsReadOnly = Flag(differs, "readOnly") };
+        if (TestKit.Only(differs, "at preview readOnly waits").ValueKind != JsonValueKind.Object) return chat;
+        if (differs.TryGetProperty("at", out var at)) chat = chat with { LastActivity = at.ValueKind == JsonValueKind.Null ? null : Minute(differs, "at") };
+        return differs.TryGetProperty("preview", out var preview) ? chat with { Preview = Message(preview, chat.Id) } : chat;
+    }
+
+    private static ChatMessage[] Messages(JsonElement item, string name) => [.. List(item, name).Select(m => Message(m, Word(m, "on")!))];
+
+    // A call record is a system line and a voicemail a message, as GoogleVoiceModels.Map makes them.
+    private static ChatMessage Message(JsonElement source, string chatId)
+    {
+        TestKit.Only(source, "on id at key outgoing deleted hidden system edited call state");
+        var (id, at, call, outgoing) = (Word(source, "id")!, source.GetProperty("at").GetInt32(), Word(source, "call"), Flag(source, "outgoing"));
+        return new(id, chatId, outgoing ? "self" : "person", "Pat", At.AddMinutes(at), Word(source, "key") ?? at.ToString("D6", CultureInfo.InvariantCulture) + id, "hi",
+            Flag(source, "system") || call is not (null or "voicemail") ? "system" : "text", outgoing, Flag(source, "deleted"), Flag(source, "hidden"),
+            source.TryGetProperty("edited", out _) ? Minute(source, "edited") : null, null, [], [], Delivery(Word(source, "state"))) { CallKind = call };
+    }
+
+    private static IEnumerable<JsonElement> List(JsonElement item, string name) => item.TryGetProperty(name, out var value) ? value.EnumerateArray() : [];
+    private static string? Word(JsonElement item, string name) => item.TryGetProperty(name, out var value) ? value.GetString() : null;
+    private static bool Flag(JsonElement item, string name) => item.ValueKind == JsonValueKind.Object && item.TryGetProperty(name, out var value) && value.GetBoolean();
+    private static DateTimeOffset Minute(JsonElement item, string name) => At.AddMinutes(item.GetProperty(name).GetInt32());
+
     private static MergedConversation Group() => new("merged:pat", "Pat", Routes);
 
     private static ChatSummary Chat(string id, string network, int minute) => new(id, "account", "Pat", network, "single", At.AddMinutes(minute), 0, false, false, false,
@@ -142,8 +180,6 @@ internal static class MergedRouteChecks
         new(id, route.Id, "person", "Pat", At.AddMinutes(minute), minute.ToString("D6") + id, "hi", "text", false, false, false, null, null, [], [], Delivery());
 
     private static ChatMessage Sent(ChatSummary route, string id, int minute) => Said(route, id, minute) with { SenderId = "self", IsOutgoing = true };
-
-    private static OutgoingMessage Outgoing(ChatSummary route, int minute, OutgoingState state) => new("local:" + minute, route.Id, "hi", At.AddMinutes(minute), state);
 
     private static void Check(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
     { if (!value) throw new Exception($"Merged route assertion failed at MergedRouteChecks.cs:{line}"); }

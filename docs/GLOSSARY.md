@@ -92,10 +92,12 @@ order.
 - **Merged conversation** is one row that shows up to eight one-to-one conversations with the same person, on any
   services, as one timeline. Its members are the conversations it names, plus every Google Voice conversation of the
   same account and person, which it folds in. A member the device holds no row of is drawn from the copy the merge
-  saved when it was last seen. The merge is a shared row; its unread count, settings and reads are worked out on each
-  client. `MergedConversations` in Presentation owns it on the PC, and `MergedConversation` on Android, held to the same
-  tables of cases (`merged-row-cases.json`, `merge-read-cases.json`). Product rules are in
-  `research/merged-conversations.md`.
+  saved when it was last seen. The merge is a shared row; its unread count, settings, reads and the member its text goes
+  through (`MergedRoute`) are worked out on each client. `MergedConversations` in Presentation owns it on the PC, and
+  `MergedConversation` on Android, held to the same tables of cases (`merged-row-cases.json`, `merge-read-cases.json`,
+  `merged-route-cases.json`). Each client also works out which Google Voice missed calls and voicemails show inside a
+  Google Messages conversation, from the server's index (`VoiceLinkIndex`), held to `voice-link-cases.json`. Product
+  rules are in `research/merged-conversations.md`.
 - **Network door** is the server's HTTPS listener (`NetworkServer` in Server.Network). Devices, the server page,
   pairing, requests to join and Hermes reports all arrive there, and `DoorAdmission` decides where each request goes.
 - **Not yet and gone** describe a picture its service said was unavailable. The picture is *not yet* when the service

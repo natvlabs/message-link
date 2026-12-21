@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Security.Cryptography;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
@@ -9,6 +10,17 @@ internal static class TestKit
     internal const string LocalKey = "google-direct:EXPORT-SYNTHETIC-KEY";
     internal static readonly string Profile = NotificationIdentity.ProfileOf(LocalKey)!;
     internal static readonly DateTimeOffset Now = new(2026, 10, 9, 12, 0, 0, TimeSpan.Zero);
+
+    // An item of a table of cases, with the keys its check reads: one with any other says less than it seems to, so a
+    // misspelled key fails here.
+    internal static JsonElement Only(JsonElement item, string keys)
+    {
+        if (item.ValueKind != JsonValueKind.Object) return item;
+        var known = keys.Split(' ');
+        foreach (var key in item.EnumerateObject())
+            if (!known.Contains(key.Name)) throw new Exception($"\"{key.Name}\" is no key these cases have, in {item.GetRawText()}");
+        return item;
+    }
 
     // A PC's data folder in %TEMP%, with a state.db stand-in, removed when the check is done.
     internal sealed class Pc : IDisposable
