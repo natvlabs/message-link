@@ -151,11 +151,19 @@ public sealed partial class MediaViewer
         if (!ReferenceEquals(Video.PosterSource, still?.Bitmap)) Video.PosterSource = still?.Bitmap;
         Video.Visibility = clip is null && still is null ? Visibility.Collapsed : Visibility.Visible;
         if (ReferenceEquals(playing, clip)) return;
-        if (Video.MediaPlayer is { } player) { player.MediaFailed -= VideoFailed; player.Pause(); }
+        if (Video.MediaPlayer is { } player)
+        {
+            player.MediaFailed -= VideoFailed; player.Pause();
+            // The element never disposes the player it made, and Windows then keeps the video's decoded frames after the window
+            // closes: about 250 MB for a 4K clip, against 30 MB disposed (WindowsAppSDK 2.7.2). The next Source makes another.
+            Video.Source = null;
+            Video.SetMediaPlayer(null);
+            player.Dispose();
+        }
         playing = clip;
         Video.AreTransportControlsEnabled = clip is not null;
-        Video.Source = clip?.Source;
         if (clip is null) return;
+        Video.Source = clip.Source;
         Video.MediaPlayer.MediaFailed += VideoFailed;
         // A GIF clip read whole saves from the host's copy from here on (MediaProxy), whatever its account's scope said at opening.
         SaveButton.IsEnabled = Asked is { } video && App.Ports.Attachments.CanSave(video);

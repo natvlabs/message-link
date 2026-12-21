@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using MessageLink.App.Views;
@@ -208,13 +210,13 @@ internal sealed class MergedLayoutProbe : App
                         HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
                     root.Children.Clear(); root.Children.Add(pickerSurface);
                     await Task.Delay(100); root.UpdateLayout();
-                    if (pickerSuggestions.Count != 2 || picker.SuggestedCount != 2 || picker.Boxes.Count != 4 || picker.Boxes.Any(box => box.IsChecked != false) ||
-                        picker.IsValid || picker.TitleBox is not null || picker.ActualWidth > width || picker.Boxes.Any(box => box.ActualHeight < 20))
+                    if (pickerSuggestions.Count != 2 || picker.SuggestedCount != 2 || picker.Rows.Count != 4 || picker.Rows.Any(row => row.IsChecked) ||
+                        picker.IsValid || picker.TitleBox is not null || picker.ActualWidth > width || picker.Rows.Any(row => row.Box is not { ActualHeight: >= 20 }))
                         throw new InvalidOperationException("The merge picker started with a choice made, lost a suggestion or did not lay out.");
                     await SaveAsync(pickerSurface, $"merge-picker-{theme.ToString().ToLowerInvariant()}-{width:0}.png");
-                    picker.Boxes[0].IsChecked = true;
+                    picker.Rows[0].IsChecked = true;
                     if (!picker.IsValid) throw new InvalidOperationException("Checking a suggestion did not allow adding it.");
-                    picker.Boxes[1].IsChecked = true; picker.Boxes[2].IsChecked = true;
+                    picker.Rows[1].IsChecked = true; picker.Rows[2].IsChecked = true;
                     if (picker.IsValid) throw new InvalidOperationException("The merge picker allowed more conversations than the merge has room for.");
                     var merging = new MergePickerContent("Combine existing chats with the same person into one history on this PC.", "Starting with Alex Morgan",
                         [anchorChat], pickerCandidates, pickerSuggestions, chat => chat.Network + " · " + chat.Title, chat => chat.Network, 7, "Alex Morgan");
@@ -222,7 +224,7 @@ internal sealed class MergedLayoutProbe : App
                         Background = sample.Background, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
                     root.Children.Clear(); root.Children.Add(mergingSurface);
                     await Task.Delay(50); root.UpdateLayout();
-                    merging.Boxes[3].IsChecked = true;
+                    merging.Rows[3].IsChecked = true;
                     var named = merging.IsValid;
                     merging.TitleBox!.Text = " ";
                     if (!named || merging.IsValid || merging.OtherChosen != 1 || merging.SuggestedChosen != 0)
@@ -244,7 +246,7 @@ internal sealed class MergedLayoutProbe : App
                     await Task.Delay(100);
                     root.UpdateLayout();
                     if (merging.Selected.Single().Id != selectedId || merging.TitleBox.Text != "Custom history" || merging.Filter.Text != "old" ||
-                        merging.Boxes.Count != 5 || merging.Boxes.Count(b => b.Visibility == Visibility.Visible) != 1 || merging.OlderButton.IsEnabled || !merging.IsValid)
+                        merging.Rows.Count != 5 || merging.ShownRows.Count != 1 || merging.OlderButton.IsEnabled || !merging.IsValid)
                         throw new InvalidOperationException("Older merge choices lost a selection, name or filter, did not appear, or did not stop at exhaustion.");
                     await SaveAsync(mergingSurface, $"merge-older-{theme.ToString().ToLowerInvariant()}-{width:0}.png");
                     report.AppendLine($"PASS native merge picker loads old archived choices, retains selection/name/filter, prevents duplicate reads and stops at exhaustion theme={theme} width={width:0}");
@@ -256,8 +258,9 @@ internal sealed class MergedLayoutProbe : App
                     abandoned.EnableOlderLoading(new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(() => abandonedGate.Task),
                         () => { callbacks++; return (expanded, [], null); });
                     var abandonedLoad = abandoned.LoadOlderAsync(); abandoned.Dispose(); abandonedGate.SetResult(); await abandonedLoad;
-                    if (callbacks != 0 || abandoned.Boxes.Count != 4) throw new InvalidOperationException("A closed merge picker applied a late read.");
+                    if (callbacks != 0 || abandoned.Rows.Count != 4) throw new InvalidOperationException("A closed merge picker applied a late read.");
                     report.AppendLine($"PASS closed merge picker ignores a late older-conversation load theme={theme} width={width:0}");
+                    await CheckLongPickerAsync(root, anchorChat, theme, width, sample.Background, report);
                     await CheckPhoneCautionAsync(root, anchorChat, theme, width, sample.Background, report);
                     await CheckJoinPickerAsync(root, anchorChat, theme, width, sample.Background, report);
                 }
@@ -294,6 +297,70 @@ internal sealed class MergedLayoutProbe : App
         };
         window.Activate();
     }
+    // Hundreds of conversations: only the rows on screen are drawn, a choice made outlives its box as the list scrolls and
+    // filters, and a box drawn again shows its own row's choice, not the last one's it drew.
+    private static async Task CheckLongPickerAsync(Grid root, ChatSummary anchorChat, ElementTheme theme, double width, Brush? background,
+        System.Text.StringBuilder report)
+    {
+        var candidates = Enumerable.Range(0, 700).Select(i => anchorChat with { Id = $"synthetic:long{i}", Title = $"Synthetic person {i:000}",
+            Network = "Messenger", AccountId = "Messenger", Participants = [new($"synthetic:long{i}:person", $"Synthetic person {i:000}")] }).ToArray();
+        var process = System.Diagnostics.Process.GetCurrentProcess();
+        var handles = process.HandleCount;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var picker = new MergePickerContent("Combine existing chats with the same person into one history on this PC.", "Starting with Alex Morgan",
+            [anchorChat], candidates, [], chat => chat.Network, chat => chat.Network, 7, "Alex Morgan");
+        var surface = new Border { Width = width, Padding = new Thickness(18), Child = picker, RequestedTheme = theme, Background = background,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        root.Children.Clear(); root.Children.Add(surface);
+        root.UpdateLayout();
+        var took = clock.ElapsedMilliseconds;
+        async Task Settle() { await Task.Delay(150); root.UpdateLayout(); }
+        int Drawn() => picker.Rows.Count(row => row.Box is not null);
+        await Settle();
+        process.Refresh(); handles = process.HandleCount - handles;
+        if (picker.Rows.Count != 700 || Drawn() is 0 or > 60) throw new InvalidOperationException($"The merge picker drew {Drawn()} of 700 conversations at once.");
+        var first = picker.Rows[0];
+        first.Box!.IsChecked = true;
+        if (!picker.IsValid || picker.Selected.Single().Id != first.Chat.Id) throw new InvalidOperationException("Checking a box did not choose its conversation.");
+        // Tab goes down the rows one at a time, past those drawn at first, and Shift+Tab back up them to the filter.
+        const int steps = 30;
+        MergePickerContent.Row? Focused() => (FocusManager.GetFocusedElement(root.XamlRoot) as CheckBox)?.Tag as MergePickerContent.Row;
+        async Task Tab(FocusNavigationDirection way)
+        {
+            if (!FocusManager.TryMoveFocus(way, new FindNextElementOptions { SearchRoot = root.XamlRoot.Content })) throw new InvalidOperationException("Tab had nowhere to go in the merge picker.");
+            await Task.Delay(20);
+            root.UpdateLayout();
+        }
+        picker.Filter.Focus(FocusState.Keyboard);
+        for (var i = 0; i < steps; i++)
+        {
+            await Tab(FocusNavigationDirection.Next);
+            if (Focused() != picker.Rows[i]) throw new InvalidOperationException($"Tab {i + 1} in the merge picker went to {Focused()?.Name ?? "something else"}, not {picker.Rows[i].Name}.");
+        }
+        for (var i = steps - 2; i >= 0; i--)
+        {
+            await Tab(FocusNavigationDirection.Previous);
+            if (Focused() != picker.Rows[i]) throw new InvalidOperationException($"Shift+Tab in the merge picker went to {Focused()?.Name ?? "something else"}, not {picker.Rows[i].Name}.");
+        }
+        await Tab(FocusNavigationDirection.Previous);
+        if (Focused() is not null) throw new InvalidOperationException("Shift+Tab from the merge picker's first row did not leave the list.");
+        picker.List.ChangeView(null, picker.List.ScrollableHeight, null, true);
+        await Settle();
+        if (first.Box is not null || picker.Rows[^1].Box is not { } last || picker.Rows.Any(row => row.Box is { } box && box.IsChecked != row.IsChecked) || Drawn() > 60)
+            throw new InvalidOperationException("Scrolled to the end, the merge picker did not draw the last conversation, or a reused box kept another's check.");
+        last.IsChecked = true;
+        picker.Filter.Text = "person 000";
+        for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.ElapsedMilliseconds < 2000 && first.Box is null;) await Settle();
+        if (Drawn() != 1 || first.Box?.IsChecked != true || AutomationProperties.GetName(first.Box) != first.Name ||
+            ((TextBlock)((StackPanel)first.Box.Content).Children[0]).Text != first.Chat.Title || picker.Selected.Count != 2)
+            throw new InvalidOperationException("Filtering lost a choice, or did not draw the conversation found with its check.");
+        first.Box.IsChecked = false;
+        if (picker.Selected.Single().Id != picker.Rows[^1].Chat.Id) throw new InvalidOperationException("Unchecking a box after a filter did not take its conversation out.");
+        await SaveAsync(surface, $"merge-long-{theme.ToString().ToLowerInvariant()}-{width:0}.png");
+        picker.Dispose();
+        report.AppendLine($"PASS native merge picker of 700 conversations draws only those on screen, goes row to row with Tab and keeps choices through scrolling and filtering ms={took} handles={handles:+0;-0;0} theme={theme} width={width:0}");
+    }
+
     // Different numbers put one caution line in the hint's place. Nothing shows before a box is checked, nor for the same
     // number written another way or a service with no number, and neither the list nor the footer moves when it shows.
     private static async Task CheckPhoneCautionAsync(Grid root, ChatSummary anchorChat, ElementTheme theme, double width, Brush? background,
@@ -318,16 +385,16 @@ internal sealed class MergedLayoutProbe : App
         }
         var before = Measure();
         if (picker.CautionShown || before.Footer < 10) throw new InvalidOperationException("The phone caution showed before anything was chosen, or the hint did not lay out.");
-        picker.Boxes[0].IsChecked = true; picker.Boxes[1].IsChecked = true;
+        picker.Rows[0].IsChecked = true; picker.Rows[1].IsChecked = true;
         if (picker.CautionShown) throw new InvalidOperationException("The phone caution showed for the same number written another way, or for a service with no number.");
-        picker.Boxes[2].IsChecked = true;
+        picker.Rows[2].IsChecked = true;
         await Task.Delay(50);
         var after = Measure();
         if (!picker.CautionShown || Math.Abs(after.ListY - before.ListY) > .5 || Math.Abs(after.Footer - before.Footer) > .5)
             throw new InvalidOperationException(FormattableString.Invariant(
                 $"The phone caution did not show, or moved the list or the footer: list y {before.ListY:F2} -> {after.ListY:F2}, footer {before.Footer:F2} -> {after.Footer:F2}."));
         await SaveAsync(surface, $"merge-caution-{theme.ToString().ToLowerInvariant()}-{width:0}.png");
-        picker.Boxes[2].IsChecked = false;
+        picker.Rows[2].IsChecked = false;
         if (picker.CautionShown) throw new InvalidOperationException("Unchecking the different number left the phone caution showing.");
         report.AppendLine($"PASS native merge picker phone caution takes the hint's slot, list and footer unmoved theme={theme} width={width:0}");
     }
@@ -355,9 +422,9 @@ internal sealed class MergedLayoutProbe : App
         root.Children.Clear(); root.Children.Add(surface);
         await Task.Delay(80); root.UpdateLayout();
         // Suggested: the merged Alex, then the plain Alex; Merged conversations: Jordan; All conversations: Sam.
-        var boxes = picker.Boxes;
-        if (picker.JoinCount != 2 || picker.SuggestedCount != 2 || boxes.Count != 4 || boxes.Any(box => box.IsChecked != false) || picker.IsValid ||
-            picker.ActualWidth > width || boxes.Any(box => box.ActualHeight < 20))
+        var boxes = picker.Rows;
+        if (picker.JoinCount != 2 || picker.SuggestedCount != 2 || boxes.Count != 4 || boxes.Any(row => row.IsChecked) || picker.IsValid ||
+            picker.ActualWidth > width || boxes.Any(row => row.Box is not { ActualHeight: >= 20 }))
             throw new InvalidOperationException($"The merge picker did not list two merged conversations to join, or did not lay out (joins={picker.JoinCount} suggested={picker.SuggestedCount} rows={boxes.Count}).");
         await SaveAsync(surface, $"merge-join-{theme.ToString().ToLowerInvariant()}-{width:0}.png");
         boxes[0].IsChecked = true;
@@ -380,10 +447,10 @@ internal sealed class MergedLayoutProbe : App
         // TextBox raises TextChanged after the text is set, on a later turn, and the filter applies there: read at once, every
         // row is still shown. Waited for, with a deadline.
         picker.Filter.Text = "alex.morgan";
-        for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.ElapsedMilliseconds < 2000 && boxes.Count(box => box.Visibility == Visibility.Visible) == boxes.Count;)
+        for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.ElapsedMilliseconds < 2000 && picker.ShownRows.Count == boxes.Count;)
         { await Task.Delay(20); root.UpdateLayout(); }
-        var shown = boxes.Where(box => box.Visibility == Visibility.Visible).Select(box => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(box)).ToArray();
-        if (shown.Length != 1 || boxes[0].Visibility != Visibility.Visible)
+        var shown = picker.ShownRows.Select(row => row.Name).ToArray();
+        if (shown.Length != 1 || picker.ShownRows[0] != boxes[0])
             throw new InvalidOperationException($"Filtering by a member's name did not find only the merged conversation holding it: shown [{string.Join("; ", shown)}] of {boxes.Count}.");
         picker.Filter.Text = "";
         picker.Dispose();

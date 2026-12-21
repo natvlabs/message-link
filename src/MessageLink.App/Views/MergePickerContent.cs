@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using CommunityToolkit.Mvvm.Input;
 using MessageLink.Core.Messaging;
 using MessageLink.Presentation.Services;
@@ -17,14 +18,16 @@ internal sealed class MergePickerContent : StackPanel, IDisposable
 {
     private static readonly string[] Numbers = ["one", "two", "three", "four", "five", "six", "seven"];
     private const double HintOpacity = .75;
-    private readonly List<(ChatSummary Chat, CheckBox Box, bool Suggested)> rows = [];
-    private TextBlock? suggestedHeading, mergedHeading, allHeading;
+    private readonly List<Row> rows = [];
     private readonly Dictionary<string, MergeJoins.Target> joins = new(StringComparer.Ordinal);
     private readonly IReadOnlyList<MergeJoins.Target> joinOrder;
     private readonly IReadOnlyCollection<ChatSummary> anchors;
     private readonly TextBlock hint, cautionText;
     private readonly Grid caution;
-    private readonly StackPanel choices = new() { Spacing = 4 };
+    // Only the rows on screen are drawn. A check box each for some 700 conversations held the window for 1.4 s, and Windows
+    // kept about 370 MB and 8,850 handles of them after the dialog closed (WindowsAppSDK 2.7.2).
+    // Tab goes from row to row, as it did when each was a child of a panel: a repeater alone is one stop.
+    private readonly ItemsRepeater choices = new() { Layout = new StackLayout { Spacing = 4 }, TabFocusNavigation = KeyboardNavigationMode.Local };
     private readonly Func<ChatSummary, string> serviceLabel, routeLabel;
     internal TextBox Filter { get; }
     internal Button OlderButton { get; } = new() { Content = "Load older conversations", Visibility = Visibility.Collapsed };
@@ -52,6 +55,7 @@ internal sealed class MergePickerContent : StackPanel, IDisposable
             TitleBox.TextChanged += (_, _) => SelectionChanged?.Invoke(this, EventArgs.Empty);
             Children.Add(TitleBox);
         }
+        choices.ItemTemplate = new RowFactory();
         Filter = new TextBox { PlaceholderText = "Find a conversation", Margin = new Thickness(0, 10, 0, 6) };
         AutomationProperties.SetName(Filter, title is null ? "Find a conversation to add" : "Find a conversation to merge");
         Children.Add(Filter);
@@ -88,53 +92,51 @@ internal sealed class MergePickerContent : StackPanel, IDisposable
         // chooses Add, and can uncheck it. Only what is offered here, and no more than there is room for. Older loads keep it
         // checked, as they keep every choice (SetCandidates).
         if (preselected is not null)
-            foreach (var (_, box, _) in rows.Where(r => preselected.Contains(r.Chat.Id)).Take(maxChoices).ToArray())
-                box.IsChecked = true;
+            foreach (var row in rows.Where(r => preselected.Contains(r.Chat.Id)).Take(maxChoices)) row.IsChecked = true;
     }
 
     internal void SetCandidates(IReadOnlyList<ChatSummary> candidates, IReadOnlyList<MergeSuggestion> suggestions)
     {
         var selected = Selected.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
-        choices.Children.Clear(); rows.Clear(); suggestedHeading = mergedHeading = allHeading = null;
+        rows.Clear();
         // A merged conversation the starting one looks like goes first: joining the history already made is likelier what
         // the user wants than making a second one beside it.
         var joinSuggestions = MergeJoins.Suggest(anchors, joinOrder);
-        if (suggestions.Count > 0 || joinSuggestions.Count > 0)
-        {
-            choices.Children.Add(suggestedHeading = Heading("Suggested"));
-            foreach (var suggestion in joinSuggestions)
-                Add(choices, suggestion.Chat, Reason(suggestion.Kind) + " · " + MergeJoins.Detail(joins[suggestion.Chat.Id]), Reason(suggestion.Kind), true);
-            foreach (var suggestion in suggestions)
-                Add(choices, suggestion.Chat, Reason(suggestion.Kind) + " · " + routeLabel(suggestion.Chat) + Calls(suggestion.Chat), Reason(suggestion.Kind), true);
-        }
-        var suggestedJoins = joinSuggestions.Select(s => s.Chat.Id).ToHashSet(StringComparer.Ordinal);
-        if (joinOrder.Any(t => !suggestedJoins.Contains(t.Row.Id)))
-        {
-            choices.Children.Add(mergedHeading = Heading("Merged conversations"));
-            foreach (var target in joinOrder.Where(t => !suggestedJoins.Contains(t.Row.Id)))
-                Add(choices, target.Row, MergeJoins.Detail(target), null, false);
-        }
-        if (suggestedHeading is not null || mergedHeading is not null) choices.Children.Add(allHeading = Heading("All conversations"));
-        var offered = suggestions.Select(s => s.Chat.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var suggestion in joinSuggestions)
+            Add(suggestion.Chat, Reason(suggestion.Kind) + " · " + MergeJoins.Detail(joins[suggestion.Chat.Id]), Reason(suggestion.Kind), Section.Suggested);
+        foreach (var suggestion in suggestions)
+            Add(suggestion.Chat, Reason(suggestion.Kind) + " · " + routeLabel(suggestion.Chat) + Calls(suggestion.Chat), Reason(suggestion.Kind), Section.Suggested);
+        var offered = joinSuggestions.Select(s => s.Chat.Id).Concat(suggestions.Select(s => s.Chat.Id)).ToHashSet(StringComparer.Ordinal);
+        foreach (var target in joinOrder.Where(t => !offered.Contains(t.Row.Id)))
+            Add(target.Row, MergeJoins.Detail(target), null, Section.Merged);
         foreach (var candidate in candidates.Where(c => !offered.Contains(c.Id)))
-            Add(choices, candidate, serviceLabel(candidate) + Calls(candidate), null, false);
-        foreach (var row in rows) if (selected.Contains(row.Chat.Id)) row.Box.IsChecked = true;
+            Add(candidate, serviceLabel(candidate) + Calls(candidate), null, Section.All);
+        foreach (var row in rows) if (selected.Contains(row.Chat.Id)) row.IsChecked = true;
         ApplyFilter(); Changed();
     }
 
     private void ApplyFilter()
     {
-        // A merged conversation is found by any of its members' names too: the conversation the user is looking for may be
-        // in it, and is never listed on its own.
-        foreach (var (chat, box, _) in rows)
-            box.Visibility = (joins.TryGetValue(chat.Id, out var target) ? MergeJoins.SearchText(target) : chat.Title + " " + chat.Network)
-                .Contains(Filter.Text, StringComparison.CurrentCultureIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
-        if (suggestedHeading is not null) suggestedHeading.Visibility = rows.Any(r => r.Suggested && r.Box.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
-        if (mergedHeading is not null) mergedHeading.Visibility = rows.Any(r => !r.Suggested && joins.ContainsKey(r.Chat.Id) && r.Box.Visibility == Visibility.Visible)
-            ? Visibility.Visible : Visibility.Collapsed;
-        if (allHeading is not null) allHeading.Visibility = rows.Any(r => !r.Suggested && !joins.ContainsKey(r.Chat.Id) && r.Box.Visibility == Visibility.Visible)
-            ? Visibility.Visible : Visibility.Collapsed;
+        // A heading stands over its section's first shown row. With nothing suggested and no merged conversation offered the
+        // list is one section and needs none.
+        var headed = rows.Any(r => r.Section != Section.All);
+        var shown = new List<object>(rows.Count + 3);
+        Section? section = null;
+        foreach (var row in rows)
+        {
+            if (!Shows(row)) continue;
+            if (headed && section != row.Section) shown.Add(Heading(row.Section));
+            section = row.Section;
+            shown.Add(row);
+        }
+        choices.ItemsSource = shown;
     }
+
+    // A merged conversation is found by any of its members' names too: the conversation the user is looking for may be
+    // in it, and is never listed on its own.
+    private bool Shows(Row row) =>
+        (joins.TryGetValue(row.Chat.Id, out var target) ? MergeJoins.SearchText(target) : row.Chat.Title + " " + row.Chat.Network)
+            .Contains(Filter.Text, StringComparison.CurrentCultureIgnoreCase);
 
     internal void EnableOlderLoading(IAsyncRelayCommand command,
         Func<(IReadOnlyList<ChatSummary> Candidates, IReadOnlyList<MergeSuggestion> Suggestions, string? Warning)> current)
@@ -183,35 +185,97 @@ internal sealed class MergePickerContent : StackPanel, IDisposable
     public TextBox? TitleBox { get; }
     public int MaxChoices { get; }
     public event EventHandler? SelectionChanged;
-    public IReadOnlyList<ChatSummary> Selected => [.. rows.Where(r => r.Box.IsChecked == true).Select(r => r.Chat)];
-    public int SuggestedChosen => rows.Count(r => r.Suggested && r.Box.IsChecked == true);
-    public int OtherChosen => rows.Count(r => !r.Suggested && r.Box.IsChecked == true);
+    public IReadOnlyList<ChatSummary> Selected => [.. rows.Where(r => r.IsChecked).Select(r => r.Chat)];
+    public int SuggestedChosen => rows.Count(r => r.Suggested && r.IsChecked);
+    public int OtherChosen => rows.Count(r => !r.Suggested && r.IsChecked);
     // A join keeps the merged conversation's name, so the name box only counts for a new merge.
     public bool IsValid => Choice is { } choice && (choice.JoinId is not null || TitleBox is null || !string.IsNullOrWhiteSpace(TitleBox.Text));
     /// <summary>What the checked rows mean (MergeJoins.Choose); null when they mean nothing that can be done.</summary>
     public MergeJoins.Choice? Choice => MergeJoins.Choose(anchors, Selected, JoinRooms, MaxChoices);
     /// <summary>Whether a merged conversation is among the checked rows, valid or not: the dialog says Add, not Merge.</summary>
-    public bool JoinChosen => rows.Any(r => r.Box.IsChecked == true && joins.ContainsKey(r.Chat.Id));
+    public bool JoinChosen => rows.Any(r => r.IsChecked && joins.ContainsKey(r.Chat.Id));
     /// <summary>The room each merged conversation offered here has left.</summary>
     public IReadOnlyDictionary<string, int> JoinRooms { get; }
     internal int JoinCount => rows.Count(r => joins.ContainsKey(r.Chat.Id));
     /// <summary>Whether the different-phone caution is showing in the hint's place.</summary>
     internal bool CautionShown { get; private set; }
-    internal IReadOnlyList<CheckBox> Boxes => [.. rows.Select(r => r.Box)];
+    /// <summary>Every row in order, on screen or not.</summary>
+    internal IReadOnlyList<Row> Rows => rows;
+    /// <summary>The rows the filter leaves, on screen or not.</summary>
+    internal IReadOnlyList<Row> ShownRows => [.. rows.Where(Shows)];
     internal int SuggestedCount => rows.Count(r => r.Suggested);
     internal ScrollViewer List { get; }
     internal Grid Footer { get; }
 
-    private void Add(Panel choices, ChatSummary chat, string detail, string? reason, bool suggested)
+    private void Add(ChatSummary chat, string detail, string? reason, Section section) =>
+        rows.Add(new(this, chat, detail, chat.Title + " · " + chat.Network + (reason is null ? "" : " · " + reason), section));
+
+    internal enum Section { Suggested, Merged, All }
+
+    // A conversation offered here. Its choice is kept on the row: the check box that draws it comes and goes with scrolling.
+    internal sealed class Row(MergePickerContent picker, ChatSummary chat, string detail, string name, Section section)
     {
-        var label = new StackPanel { Spacing = 2 };
-        label.Children.Add(new TextBlock { Text = chat.Title, TextTrimming = TextTrimming.CharacterEllipsis });
-        label.Children.Add(new TextBlock { Text = detail, FontSize = 12, Opacity = .7, TextTrimming = TextTrimming.CharacterEllipsis });
-        var box = new CheckBox { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch };
-        AutomationProperties.SetName(box, chat.Title + " · " + chat.Network + (reason is null ? "" : " · " + reason));
-        box.Checked += (_, _) => Changed();
-        box.Unchecked += (_, _) => Changed();
-        choices.Children.Add(box); rows.Add((chat, box, suggested));
+        private bool isChecked;
+        public ChatSummary Chat => chat;
+        public string Detail => detail;
+        /// <summary>What a screen reader calls it.</summary>
+        public string Name => name;
+        public Section Section => section;
+        public bool Suggested => section == Section.Suggested;
+        /// <summary>The box drawing this row, or null while it is off screen.</summary>
+        public CheckBox? Box { get; set; }
+        public bool IsChecked
+        {
+            get => isChecked;
+            set
+            {
+                if (isChecked == value) return;
+                isChecked = value;
+                if (Box is { } box) box.IsChecked = value;
+                picker.Changed();
+            }
+        }
+    }
+
+    // Draws a row or a heading as the list brings it on screen, and keeps the check boxes it is done with for the next rows.
+    private sealed partial class RowFactory : IElementFactory
+    {
+        private readonly Stack<CheckBox> spare = new();
+
+        public UIElement GetElement(ElementFactoryGetArgs args)
+        {
+            if (args.Data is not Row row) return new TextBlock { Text = (string)args.Data, FontSize = 12,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 0) };
+            var box = spare.Count > 0 ? spare.Pop() : New();
+            var label = (StackPanel)box.Content;
+            ((TextBlock)label.Children[0]).Text = row.Chat.Title;
+            ((TextBlock)label.Children[1]).Text = row.Detail;
+            AutomationProperties.SetName(box, row.Name);
+            box.IsChecked = row.IsChecked;
+            // Last, so drawing the row's choice is not taken for the user making it.
+            box.Tag = row; row.Box = box;
+            return box;
+        }
+
+        public void RecycleElement(ElementFactoryRecycleArgs args)
+        {
+            if (args.Element is not CheckBox box) return;
+            if (box.Tag is Row row) row.Box = null;
+            box.Tag = null;
+            spare.Push(box);
+        }
+
+        private static CheckBox New()
+        {
+            var label = new StackPanel { Spacing = 2 };
+            label.Children.Add(new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis });
+            label.Children.Add(new TextBlock { FontSize = 12, Opacity = .7, TextTrimming = TextTrimming.CharacterEllipsis });
+            var box = new CheckBox { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch };
+            void Chosen(object sender, RoutedEventArgs args) { if (box.Tag is Row row) row.IsChecked = box.IsChecked == true; }
+            box.Checked += Chosen;
+            box.Unchecked += Chosen;
+            return box;
+        }
     }
     private void Changed()
     {
@@ -238,7 +302,12 @@ internal sealed class MergePickerContent : StackPanel, IDisposable
         AutomationProperties.SetAccessibilityView(cautionText, shown ? AccessibilityView.Content : AccessibilityView.Raw);
         if (shown) FrameworkElementAutomationPeer.FromElement(cautionText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
-    private static TextBlock Heading(string text) => new() { Text = text, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 0) };
+    private static string Heading(Section section) => section switch
+    {
+        Section.Suggested => "Suggested",
+        Section.Merged => "Merged conversations",
+        _ => "All conversations",
+    };
     private static string Reason(MergeMatchKind kind) => MergeSuggestions.Reason(kind);
     private static string Calls(ChatSummary chat) => MergedConversations.IsCall(chat) ? " · Calls and voicemail" : "";
     private static string Number(int count) => count >= 1 && count <= Numbers.Length ? Numbers[count - 1] : count.ToString();
