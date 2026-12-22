@@ -158,7 +158,7 @@ public sealed partial class InboxState
         if (localReads.TryGetValue(chatId, out var existing) && existing.Confirmed && existing.Boundary == activityAtRead) return 0;
         var attempt = ++localReadAttempt;
         localReads[chatId] = new(activityAtRead, attempt, false);
-        Publish();
+        PublishRead(chatId);
         return attempt;
     }
 
@@ -167,7 +167,15 @@ public sealed partial class InboxState
         if (attempt == 0 || !localReads.TryGetValue(chatId, out var current) || current.Confirmed ||
             current.Attempt != attempt || current.Boundary != activityAtRead) return;
         localReads.Remove(chatId);
-        Publish();
+        PublishRead(chatId);
+    }
+
+    // A read shown or taken back. Several can share one redraw, and Voice is still told of the calls each one put behind.
+    private void PublishRead(string chatId, bool shared = false)
+    {
+        // Published at once, Project tells it.
+        if (shared || holdDepth > 0) merges?.SettleCalls(chatId, id => loaded.Find(c => c.Id == id) is { } row ? Present(row) : null);
+        if (shared) PublishBatch(); else Publish();
     }
 
     public void ApplyAcknowledgedRead(string chatId, DateTimeOffset? activityAtRead, long attempt = 0, bool linkedCall = false)
@@ -186,7 +194,7 @@ public sealed partial class InboxState
         localReads[chatId] = new(activityAtRead, kept, true);
         // A read its service was not told of is kept past this run: the service will go on saying it is unread.
         if (readHere?.Wants(chatId) == true) readHere.Mark(chatId, activityAtRead.Value);
-        Publish();
+        PublishRead(chatId);
         _ = TrustServiceAfterGraceAsync(chatId, kept);
     }
 
@@ -224,7 +232,8 @@ public sealed partial class InboxState
         localReads.Remove(chatId);
         var row = loaded.FirstOrDefault(c => c.Id == chatId);
         if (row is { UnreadCount: > 0 } && row.LastActivity <= boundary) ReadNotKept?.Invoke(this, chatId);
-        Publish();
+        // A merged conversation's members were read together, so their graces end together and share a redraw where a timer can draw it.
+        PublishRead(chatId, shared: home is not null);
     }
 
     /// <summary>

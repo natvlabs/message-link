@@ -560,6 +560,41 @@ public sealed partial class MergedConversations
         CallRecordsSettled?.Invoke(this, fresh);
     }
 
+    /// <summary>
+    /// Announces what <see cref="Project"/> would of the merged conversation <paramref name="chatId"/> is in, for a read whose redraw waits to
+    /// be shared with others: the rows can change again first, and Voice would not be told of a call read past in between.
+    /// </summary>
+    /// <param name="shown">A conversation as the list shows it, or null for one it does not hold.</param>
+    public void SettleCalls(string chatId, Func<string, ChatSummary?> shown)
+    {
+        // In the order Project takes them: a change landing after these is not one these members were worked out from.
+        var version = row.Version;
+        var lastSave = row.LastSave;
+        var current = Current();
+        if (!current.Display.TryGetValue(chatId, out var parent) || current.Groups.FirstOrDefault(g => g.Id == parent) is not { } group) return;
+        var members = current.Members[group.Id];
+        if (!HoldsCalls(group, members)) return;
+        var page = new Dictionary<string, ChatSummary>(StringComparer.Ordinal);
+        foreach (var member in members) if (shown(member.Id) is { } held) page[held.Id] = held;
+        AnnounceSaved(SettledCalls(members, page), version, lastSave);
+    }
+    private static bool HoldsCalls(MergedConversation group, IReadOnlyList<ChatSummary> members) =>
+        group.VoiceCalls is null && members.Any(m => m.IsCallHistory);
+    // Only a call on this page: one a refresh left out has no row here to announce (it is told when a page holds it again).
+    private ChatSummary[] SettledCalls(IReadOnlyList<ChatSummary> members, IReadOnlyDictionary<string, ChatSummary> page)
+    {
+        var listed = members.Select(m => page.GetValueOrDefault(m.Id) ?? m).ToArray();
+        var through = ReadThrough(listed, page);
+        return [.. listed.Where(m => m.IsCallHistory && m.UnreadCount > 0 && page.ContainsKey(m.Id) && LeftByRead(m, through))];
+    }
+    // Voice is told only once the merges shown are saved: a merge still on its way is undone if its write fails, and Voice would keep the call read.
+    // The rebuild that follows the save (the window's, after the change's task) tells it then. A save that failed meanwhile completes too, but the merge it
+    // carried is undone by then, which moves the version: the merges the calls were worked out from are no longer the ones held.
+    private void AnnounceSaved(IReadOnlyCollection<ChatSummary> calls, long version, Task lastSave)
+    {
+        if (calls.Count > 0 && lastSave.IsCompleted && ReferenceEquals(lastSave, row.LastSave) && version == row.Version) AnnounceSettled(calls);
+    }
+
     /// <summary>The rows with each merge's member rows marked as its and the merges' own rows added.</summary>
     /// <param name="present">How the list shows a row (ShownUnread.Present), for the members <paramref name="input"/> does not hold: the copy kept of
     /// one a refresh left off the page is shown as it was then, and a private read on another device meanwhile would go on counting until it loaded again.</param>
@@ -567,7 +602,7 @@ public sealed partial class MergedConversations
     {
         var rows = input.Where(c => !IsMerged(c.Id)).ToArray();
         Observe(rows);
-        // Taken before the merges: what Voice is told below waits for the change that put a call behind to be saved (see there).
+        // Taken before the merges: what Voice is told below waits for the change that put a call behind to be saved (AnnounceSaved).
         var version = row.Version;
         var lastSave = row.LastSave;
         // Each group's members, and who shows each conversation, as the rows just observed make them: worked out here once,
@@ -585,17 +620,10 @@ public sealed partial class MergedConversations
         foreach (var group in snapshot)
         {
             var known = members[group.Id];
-            if (group.VoiceCalls is not null || !known.Any(m => m.IsCallHistory)) continue;
-            var listed = known.Select(m => byId.GetValueOrDefault(m.Id) ?? m).ToArray();
-            var through = ReadThrough(listed, byId);
-            // Only a call on this page is told: one a refresh left out has no row here to announce (it is told when a page holds it again).
-            foreach (var member in listed)
-                if (member.IsCallHistory && member.UnreadCount > 0 && byId.ContainsKey(member.Id) && LeftByRead(member, through)) (settled ??= new(StringComparer.Ordinal)).Add(member.Id);
+            if (!HoldsCalls(group, known)) continue;
+            foreach (var call in SettledCalls(known, byId)) (settled ??= new(StringComparer.Ordinal)).Add(call.Id);
         }
-        // Voice is told only once the merges shown are saved: a merge still on its way is undone if its write fails, and Voice would keep the call read.
-        // The rebuild that follows the save (the window's, after the change's task) tells it then. A save that failed meanwhile completes too, but the merge it
-        // carried is undone by then, which moves the version: the merges worked out here are no longer the ones held.
-        if (settled is not null && lastSave.IsCompleted && ReferenceEquals(lastSave, row.LastSave) && version == row.Version) AnnounceSettled(settled.Select(id => byId[id]));
+        if (settled is not null) AnnounceSaved([.. settled.Select(id => byId[id])], version, lastSave);
         var result = new List<ChatSummary>(rows.Length + snapshot.Length);
         for (var i = 0; i < rows.Length; i++)
         {

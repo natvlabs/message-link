@@ -247,7 +247,8 @@ internal static class ReadDriftChecks
             chats.Inbox.ApplyAcknowledgedRead(chat.Id, chat.LastActivity, chats.Inbox.ApplyPendingRead(chat.Id, chat.LastActivity));
         // Read at once, whatever the service says next, within the grace.
         Check(chats.Inbox.UnreadChatCount == 0);
-        await Until(() => notKept.Count == 2);
+        // Graces that end together share a redraw, at most a RedrawFlush after the last one.
+        await Until(() => notKept.Count == 2 && chats.Inbox.UnreadChatCount == 2);
         // After it the service's answer shows: Messenger asked once more (it still says unread), Instagram judged on
         // what it said.
         Check(chats.Inbox.UnreadChatCount == 2 && reader.Asked.SequenceEqual([messenger.Id]) && notKept.Order().SequenceEqual([instagram.Id, messenger.Id]));

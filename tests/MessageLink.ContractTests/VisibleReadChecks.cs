@@ -290,6 +290,89 @@ internal static class VisibleReadChecks
         }
         Console.WriteLine("PASS A merged read tells the unread members first, counts a refusal, never shows it read, and clears Mark unread");
 
+        // On an interface thread, as in the app: the list is redrawn once for all the members shown read, not once each, and
+        // once when their graces end together. Each service's answer still redraws it.
+        using (var ui = new UiThread())
+            await ui.InvokeAsync(async () =>
+            {
+                var grace = InboxState.ReadTrustGrace;
+                InboxState.ReadTrustGrace = TimeSpan.FromMilliseconds(400);
+                try
+                {
+                    ChatSummary[] members = [Chat("google-direct:pat", "Google Messages", 30, unread: 1), Chat("messenger:pat", "Messenger", 20, unread: 1),
+                        Chat("instagram:pat", "Instagram", 10, unread: 1), Chat("messenger:pat2", "Messenger", 5, unread: 1)];
+                    await using var f = await Fixture.OpenMergedAsync(members);
+                    await Task.Delay(InboxState.RedrawFlush + TimeSpan.FromMilliseconds(50));
+                    var shown = -1;
+                    f.Reads.During = () => { if (shown < 0) shown = UiActivity.Take().Rebuilds; };
+                    UiActivity.Take();
+                    await f.Read.ScheduleAsync();
+                    Check(f.Reads.Marks.Count == members.Length && f.Chats.Inbox.UnreadChatCount == 0);
+                    if (shown != 1) throw new Exception($"Showing {members.Length} members read redrew the list {shown} times.");
+                    UiActivity.Take();
+                    await Until(() => f.Chats.Inbox.UnreadChatCount != 0);
+                    await Task.Delay(InboxState.RedrawFlush + TimeSpan.FromMilliseconds(100));
+                    var ended = UiActivity.Take().Rebuilds;
+                    if (ended is 0 or > 2) throw new Exception($"{members.Length} graces ending together redrew the list {ended} times.");
+                }
+                finally { InboxState.ReadTrustGrace = grace; }
+            });
+        Console.WriteLine("PASS A merged read redraws the list once for all its members, and at most twice as their graces end");
+
+        await using (var f = await Fixture.OpenMergedAsync([read, insta]))
+        {
+            // Google's read is known from here on; Instagram's fails each time.
+            f.Reads.Throw.Add(insta.Id);
+            await f.Read.ScheduleAsync();
+            Check(f.Reads.Marks.Select(m => m.Chat).SequenceEqual([insta.Id, read.Id]));
+            var marking = Task.CompletedTask;
+            f.Reads.During = () => { marking = f.Merges.SetAsync(f.DisplayId, g => g with { MarkedUnread = true }); f.Screen.Closed = true; };
+            await f.Read.ScheduleAsync();
+            await marking;
+            Check(f.Reads.Marks.Count == 3 && f.Merges.Find(f.DisplayId) is { MarkedUnread: true });
+        }
+        Console.WriteLine("PASS Mark unread made while a member's service was answering stays when the conversation is left");
+
+        // A missed call older than a text read in the same conversation is told to Voice, however many changes one redraw draws: shown read
+        // together with the text, then left before either is told, and as their graces end.
+        var text = Chat("messenger:sam", "Messenger", 10, unread: 1);
+        var call = Chat("google-voice:sam", "Google Voice", 60, unread: 1) with { IsCallHistory = true };
+        foreach (var members in new ChatSummary[][] { [text, call], [call, text] })
+        {
+            await using var f = await Fixture.OpenMergedAsync(members);
+            var settled = new List<string>();
+            f.Merges.CallRecordsSettled += (_, calls) => settled.AddRange(calls.Select(c => c.Id));
+            f.Reads.During = () => f.Screen.Closed = true;
+            f.Reads.Throw.Add(text.Id); f.Reads.Throw.Add(call.Id);
+            await f.Read.ScheduleAsync();
+            Check(f.Reads.Marks.Count == 1 && f.Chats.Inbox.UnreadChats.Single().UnreadCount == 2);
+            if (!settled.SequenceEqual([call.Id])) throw new Exception($"A call read past in a read that was left was told {settled.Count} times.");
+        }
+        using (var ui = new UiThread())
+            await ui.InvokeAsync(async () =>
+            {
+                var grace = InboxState.ReadTrustGrace;
+                InboxState.ReadTrustGrace = TimeSpan.FromMilliseconds(600);
+                try
+                {
+                    await using var f = await Fixture.OpenMergedAsync([text, call]);
+                    var settled = new List<string>();
+                    f.Merges.CallRecordsSettled += (_, calls) => settled.AddRange(calls.Select(c => c.Id));
+                    // Told read apart, the call first, so its grace ends while the text still shows read.
+                    f.Chats.Inbox.ApplyAcknowledgedRead(call.Id, call.LastActivity);
+                    await Task.Delay(100);
+                    f.Chats.Inbox.ApplyAcknowledgedRead(text.Id, text.LastActivity);
+                    Check(settled.Count == 0 && f.Chats.Inbox.UnreadChatCount == 0);
+                    // A redraw just before, so the ones the graces ask for wait and are shared.
+                    await Task.Delay(350);
+                    f.Chats.Inbox.Publish();
+                    await Until(() => f.Chats.Inbox.UnreadChatCount != 0);
+                    if (!settled.SequenceEqual([call.Id])) throw new Exception($"A call whose grace ended before its text's was told {settled.Count} times.");
+                }
+                finally { InboxState.ReadTrustGrace = grace; }
+            });
+        Console.WriteLine("PASS A call read past is told to Voice once, whatever changes share a redraw");
+
         await using (var f = await Fixture.OpenMergedAsync([read, voice, insta]))
         {
             f.Reads.During = () => f.Screen.Closed = true;
