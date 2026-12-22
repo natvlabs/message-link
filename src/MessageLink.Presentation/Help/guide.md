@@ -752,7 +752,7 @@ Under **Accounts** on the server page, select **Connect**. The server signs in f
 
 Unless you use a remote server, Message Link starts a server under your Windows account with accounts already on this PC. **Start with Windows** starts both at sign-in. [Closing the app](#tray) leaves the server running until you quit it or sign out of Windows.
 
-**Manage server** in the tray opens the local page (`127.0.0.1`) already signed in. If it opens in a browser, the server's own certificate may trigger a warning. Enable Tailscale under **Remote access** for other devices.
+**Manage server** in the tray opens the local page (`127.0.0.1`) already signed in. If it opens in a browser, the server's own certificate may trigger a warning. Enable Tailscale under **Remote access** for other PCs and phones.
 
 [Backups](#server-backup) support local and OneDrive folders, mapped drives and network shares. Previous PC backup settings keep their folder and password.
 
