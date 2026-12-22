@@ -163,6 +163,86 @@ class ReadGateTest {
         assertFalse(gate.touched("tommy"))
     }
 
+    /** The PC's rule (VisibleRead): a window of older history is not the newest message, however far down it is read. */
+    @Test
+    fun olderHistoryOverTheThreadHoldsItsReadsBack() {
+        gate.open(merge)
+        gate.windowOpened()
+        assertTrue(gate.heldBack(merge, explicit = false))
+        assertFalse("asked for by name", gate.heldBack(merge, explicit = true))
+        assertFalse("another conversation", gate.heldBack("dad", explicit = false))
+        assertTrue("still the one on screen", gate.inFront(merge))
+        gate.setForeground(false)
+        gate.setForeground(true)
+        assertTrue("back in front", gate.heldBack(merge, explicit = false))
+        gate.found(merge)
+        assertTrue("nothing left to find, but the window is over it", gate.heldBack(merge, explicit = false))
+        gate.windowClosed()
+        assertFalse("its newest messages again", gate.heldBack(merge, explicit = false))
+        gate.windowOpened()
+        gate.open("dad")
+        assertFalse("for the thread it was drawn over alone", gate.heldBack("dad", explicit = false))
+    }
+
+    @Test
+    fun aConversationOpenedAtAMessageIsHeldBackUntilItsNewestShow() {
+        gate.open("dad", atMessage = true)
+        assertFalse(gate.readsEarly("dad"))
+        assertTrue(gate.heldBack("dad", explicit = false))
+        gate.windowClosed()
+        gate.found("tommy")
+        assertTrue("the last conversation's window or result", gate.heldBack("dad", explicit = false))
+        gate.found("dad")
+        assertFalse(gate.heldBack("dad", explicit = false))
+        // A hold from another app's link is its own reason, and outlasts it.
+        gate.hold("dad")
+        gate.open("dad", atMessage = true)
+        gate.found("dad")
+        assertTrue(gate.heldBack("dad", explicit = false))
+    }
+
+    @Test
+    fun aReadOlderHistoryHeldBackIsOwedUntilItIsMade() {
+        val visit = gate.open("dad", atMessage = true)
+        gate.owe("dad")
+        gate.found("dad")
+        assertFalse("its opening has still to read it", gate.readDue())
+        gate.openingReads(visit)
+        assertFalse("nothing held back since", gate.readDue())
+        gate.windowOpened()
+        gate.owe("tommy")
+        gate.windowClosed()
+        assertFalse("another conversation's", gate.readDue())
+        gate.windowOpened()
+        gate.owe("dad")
+        assertFalse("older history over it still", gate.readDue())
+        gate.windowClosed()
+        gate.setForeground(false)
+        assertFalse("the app behind", gate.readDue())
+        gate.setForeground(true)
+        assertFalse("the return's to make", gate.readDue())
+        gate.returnReads()
+        assertTrue(gate.readDue())
+        gate.readMade("dad")
+        assertFalse("made once", gate.readDue())
+        gate.owe("dad")
+        gate.close("dad")
+        assertFalse("left", gate.readDue())
+        // An opening of an earlier visit decides nothing for this one.
+        gate.open("dad", atMessage = true)
+        gate.openingReads(visit)
+        gate.owe("dad")
+        gate.found("dad")
+        assertFalse(gate.readDue())
+        // Held by another app's link too, it is read when that ends.
+        gate.hold("dad")
+        gate.openingReads(gate.open("dad", atMessage = true))
+        gate.owe("dad")
+        gate.touched("dad")
+        gate.found("dad")
+        assertFalse(gate.readDue())
+    }
+
     @Test
     fun aReadWaitsForEachMemberWhoseCopyIsBehind() {
         gate.open(merge)

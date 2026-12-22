@@ -45,7 +45,7 @@ internal fun OpenAtSaved(store: InboxStore, chat: Chat, listState: LazyListState
     // A window's rows are a list of their own.
     val list by rememberUpdatedState(listState)
     LaunchedEffect(asked) {
-        val id = asked?.messageId ?: return@LaunchedEffect
+        val id = asked?.messageId ?: run { store.placed(chat.id); return@LaunchedEffect }
         snapshotFlow { latest.loaded && latest.fresh }.first { it }
         if (find(id) < 0 && store.openWindow(asked) && withTimeoutOrNull(WINDOW_ROWS_MS) { snapshotFlow { find(id) }.first { it >= 0 } } == null) store.leaveWindow()
         // Instagram's reads are kept few on purpose, and each of its pages can be a request. A person asked for this, but not for all of them.

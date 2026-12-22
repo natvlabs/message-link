@@ -1105,7 +1105,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         // draft, to the view.
         stayingInView = listId.takeIf { (view == InboxView.Unread || view == InboxView.Drafts) && (it == stayingInView || visible().any { chat -> chat.id == it }) }
         if (promotion.let { it != null && it.id != listId }) promotion = null
-        live?.open(id)
+        live?.open(id, atMessage = openAt?.listId == id)
         // Its notifications go: the conversation is on the screen now.
         com.natvlabs.messagelink.push.Notifications.read(getApplication(), id,
             // The list's own members, read on this thread: the live inbox's rows are its own dispatcher's.
@@ -1115,7 +1115,9 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     /** Try again on a conversation whose page didn't come: asked once more, once per tap. */
     fun retryPage(id: String) { live?.retryPage(id) }
 
-    fun closed(id: String) {
+    /** The conversation left the screen; [recreating] when Android makes the screen again (a theme change), and it is about to be back. */
+    fun closed(id: String, recreating: Boolean) {
+        openAt = openAtAfter(id, openAt, recreating)
         live?.close(id)
     }
 
@@ -1486,6 +1488,9 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
 
     /** Opens a window of older history around [target] over its open conversation; false when the server keeps none there (LiveInbox.openWindow). */
     suspend fun openWindow(target: com.natvlabs.messagelink.live.OpenAt): Boolean = live?.openWindow(target) == true
+
+    /** [id] has no message left to open at (LiveInbox.placed). */
+    fun placed(id: String) { live?.placed(id) }
 
     /** The next page after the window over [id]. */
     fun loadNewer(id: String) { live?.loadNewer(id) }
@@ -1956,3 +1961,7 @@ private suspend fun kotlinx.coroutines.flow.Flow<List<Chat>>.collectDistinctRemi
         if (wanted != last) { last = wanted; act(wanted) }
     }
 }
+
+/** The message a conversation is to open at ([InboxStore.openAt]) once [closed] has left the screen: its own goes with it, reached or not. */
+internal fun openAtAfter(closed: String, openAt: com.natvlabs.messagelink.live.OpenAt?, recreating: Boolean) =
+    openAt?.takeIf { recreating || it.listId != closed }

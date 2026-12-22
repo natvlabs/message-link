@@ -50,6 +50,7 @@ class ConversationOpeningTest {
     private val pages = Pages()
     private val memory = Kept()
     private val google = SampleWorld.google("becca")
+    private val tommy = SampleWorld.messenger("tommy")
 
     @After
     fun stop() {
@@ -65,6 +66,9 @@ class ConversationOpeningTest {
         @Volatile var refused = emptySet<String>()
         /** While set, no page is answered until it completes. */
         @Volatile var held: CompletableDeferred<Unit>? = null
+        /** Every other request, as "method chat", and those not answered until theirs completes, by method. */
+        val calls: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        val holding = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Unit>>()
         /** No connection can be made. */
         @Volatile var away = false
         private var end: (() -> Unit)? = null
@@ -92,6 +96,7 @@ class ConversationOpeningTest {
             val params = frame["params"] as? JsonObject
             val answer = try {
                 if (frame.word("method") == Methods.HistorySync) page(WireJson.decodeFromJsonElement(HistorySyncParams.serializer(), params!!))
+                else { calls += frame.word("method") + " " + params?.word("chatId").orEmpty(); holding[frame.word("method")]?.await() }
                 Result.success(real.call(frame.word("method"), params))
             } catch (e: ServerRefused) {
                 Result.failure(e)
@@ -175,8 +180,39 @@ class ConversationOpeningTest {
             return counts
         }
 
+        /** [id] once its thread is whole. */
+        suspend fun whole(id: String): Chat {
+            until("$id whole") { inbox.chats.value.any { it.id == id && it.loaded && it.fresh } }
+            return inbox.chats.value.single { it.id == id }
+        }
+
+        /** A window of older history over [id], open on screen. */
+        suspend fun window(id: String): Int {
+            val newest = whole(id).messages.last { it.scheduledFor == null }
+            assertTrue("a window opened", inbox.openWindow(OpenAt(id, newest.id, id, newest.at)))
+            return inbox.shownWindow.value!!.serial
+        }
+
+        suspend fun reads(what: String, id: String, count: Int) {
+            until(what) { marked(id) >= count }
+            delay(300)
+            assertEquals(what, count, marked(id))
+        }
+
+        fun held(reason: String) = logs.toList().count { it.startsWith("live read held back reason=$reason") }
+
+        /** The connection drops, and [id]'s page is asked for on the next one. */
+        suspend fun reconnects(id: String) {
+            val asked = pages.asked.size
+            pages.drop()
+            until("$id asked again") { pages.asked.drop(asked).any { it.startsWith(id) } }
+        }
+
         suspend fun closed() { inbox.keep(); delay(100); inbox.close(); delay(100) }
     }
+
+    // How often the service was told [id] is read.
+    private fun marked(id: String) = pages.calls.toList().count { it == "${Methods.ChatsMarkRead} $id" }
 
     private fun Chat.thread() = ThreadCopy.thread(this).messages.filter { it.scheduledFor == null }
 
@@ -369,6 +405,121 @@ class ConversationOpeningTest {
         delay(500)
         assertEquals("each member once more: ${pages.asked}", becca.sourceChatIds.toSet(), pages.asked.drop(2).toSet())
         assertEquals("each member once more: ${pages.asked}", 4, pages.asked.size)
+        phone.inbox.close()
+    }
+
+    /**
+     * A search result already on the page is found while the opening still asks whether the conversation takes a message: the opening makes the one read,
+     * when it always did, though the service is slow to answer it.
+     */
+    @Test
+    fun aResultFoundWhileItsConversationOpensIsReadOnce() = runBlocking {
+        val phone = Phone()
+        phone.until("the inbox") { phone.inbox.chats.value.any { it.id == tommy } }
+        val permission = CompletableDeferred<Unit>().also { pages.holding[Methods.ChatsSendPermission] = it }
+        val answer = CompletableDeferred<Unit>().also { pages.holding[Methods.ChatsCanMarkRead] = it }
+        fun asked() = pages.calls.toList().count { it == "${Methods.ChatsCanMarkRead} $tommy" }
+        val opening = phone.inbox.open(tommy, atMessage = true)
+        phone.until("permission asked") { "${Methods.ChatsSendPermission} $tommy" in pages.calls.toList() }
+        phone.whole(tommy)
+        val placed = phone.inbox.placed(tommy)
+        delay(300)
+        assertEquals("read before the opening decided", 0, asked())
+        permission.complete(Unit)
+        phone.until("the read asked for") { asked() > 0 }
+        delay(300)
+        assertEquals(1, asked())
+        answer.complete(Unit)
+        opening.join()
+        placed.join()
+        phone.reads("read once", tommy, 1)
+        phone.inbox.close()
+    }
+
+    /** The next conversation opens before the last one's screen has gone: the window over the last goes with its visit, and holds back neither. */
+    @Test
+    fun aWindowGoesWithTheConversationItWasOver() = runBlocking {
+        val phone = Phone()
+        val dad = SampleWorld.google("dad")
+        phone.until("the inbox") { phone.inbox.chats.value.any { it.id == dad } }
+        phone.inbox.open(tommy).join()
+        phone.window(tommy)
+        val told = marked(tommy)
+        phone.inbox.open(dad, atMessage = true).join()
+        assertEquals("over the last conversation still", null, phone.inbox.shownWindow.value)
+        phone.inbox.close(tommy).join()
+        assertEquals("its own result not found yet", 0, marked(dad))
+        phone.inbox.placed(dad).join()
+        phone.reads("read once its newest show", dad, 1)
+        // Opened again before the other has gone, it draws and reads its newest.
+        phone.inbox.open(tommy).join()
+        phone.inbox.close(dad).join()
+        assertEquals(null, phone.inbox.shownWindow.value)
+        saidElsewhere(tommy, "Said once it is open again")
+        phone.until("read as it arrives") { marked(tommy) > told }
+        phone.inbox.close()
+    }
+
+    /**
+     * What arrived under a window is owed a read. The window closed while the copy is behind (its page refused after a lost connection), the read waits,
+     * and is made once when the copy is the server's again, though nothing new came with it.
+     */
+    @Test
+    fun aReadOwedWhenTheWindowClosesWaitsForItsPage() = runBlocking {
+        val phone = Phone()
+        phone.until("the inbox") { phone.inbox.chats.value.any { it.id == tommy } }
+        phone.inbox.open(tommy).join()
+        val window = phone.window(tommy)
+        val told = marked(tommy)
+        val before = phone.whole(tommy).thread().size
+        saidElsewhere(tommy, "Said under the window")
+        // The other side answers, the last that comes.
+        phone.until("said and answered") { phone.inbox.chats.value.single { it.id == tommy }.thread().size == before + 2 }
+        phone.until("held back") { phone.held("older") > 0 }
+        pages.refused = setOf(tommy)
+        phone.reconnects(tommy)
+        phone.until("its copy behind") { !phone.inbox.chats.value.single { it.id == tommy }.fresh }
+        phone.inbox.leaveWindow(window).join()
+        phone.until("waiting for its page") { phone.held("stale") > 0 }
+        assertEquals("read with its copy behind", told, marked(tommy))
+        pages.refused = emptySet()
+        phone.reconnects(tommy)
+        phone.reads("read once its page came", tommy, told + 1)
+        phone.reconnects(tommy)
+        phone.reads("not again", tommy, told + 1)
+        phone.inbox.close()
+    }
+
+    /**
+     * Back from another app, its read waits for the check that the connection still answers. The window closed meanwhile, the read it held back is that
+     * one, made once, though the service is slow to answer it.
+     */
+    @Test
+    fun aWindowClosedAsTheAppComesBackIsReadOnce() = runBlocking {
+        val phone = Phone()
+        phone.until("the inbox") { phone.inbox.chats.value.any { it.id == tommy } }
+        phone.inbox.open(tommy).join()
+        val window = phone.window(tommy)
+        val told = marked(tommy)
+        val before = phone.whole(tommy).thread().size
+        saidElsewhere(tommy, "Said under the window")
+        phone.until("said and answered") { phone.inbox.chats.value.single { it.id == tommy }.thread().size == before + 2 }
+        phone.until("held back") { phone.held("older") > 0 }
+        phone.inbox.setForeground(false).join()
+        val check = CompletableDeferred<Unit>().also { pages.holding[Methods.ClientState] = it }
+        val answer = CompletableDeferred<Unit>().also { pages.holding[Methods.ChatsCanMarkRead] = it }
+        fun asked() = pages.calls.toList().count { it == "${Methods.ChatsCanMarkRead} $tommy" }
+        val once = asked() + 1
+        val back = phone.inbox.setForeground(true)
+        phone.inbox.leaveWindow(window)
+        delay(300)
+        check.complete(Unit)
+        phone.until("the read asked for") { asked() >= once }
+        delay(300)
+        assertEquals("asked for once", once, asked())
+        answer.complete(Unit)
+        back.join()
+        phone.reads("read once", tommy, told + 1)
         phone.inbox.close()
     }
 }

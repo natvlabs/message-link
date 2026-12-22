@@ -37,7 +37,7 @@ object ReadClears {
         val isEmpty get() = off.isEmpty() && unsnooze.isEmpty() && mergeFields.isEmpty()
     }
 
-    /** What reading [id] clears: [merge] is its merge row when [id] is a merge, and [members] its members then ([id] alone otherwise). */
+    /** What reading [id] clears: [merge] is its row when [id] is a merge or has linked Voice calls, and [members] its members then ([id] alone otherwise). */
     fun plan(view: SharedView, profile: String, id: String, merge: MergeRow?, members: List<String>, now: Instant): Plan {
         val off = ArrayList<String>()
         val unsnooze = ArrayList<String>()

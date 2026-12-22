@@ -146,7 +146,8 @@ class ReadState(
             val told = chat.id + "\n" + newest
             if (alreadyRead && told in toldRead) continue
             if (!wanted()) return Told(redraw, left = true)
-            val at = chat.lastActivity ?: member.newestAt ?: continue
+            // The later of the two: a row can lag the thread, and marked short of the newest message shown, it would be unread again once it comes.
+            val at = listOfNotNull(chat.lastActivity, member.newestAt).maxOrNull() ?: continue
             val before = readHere[chat.id]
             readHere[chat.id] = at
             host.redraw(listOf(chat.id))
@@ -172,7 +173,7 @@ class ReadState(
                 if (!service.markRead(chat.id, newest, explicit, wanted)) { notTaken(); host.redraw(listOf(chat.id)); return Told(redraw, left = true) }
                 if (toldRead.size >= KEPT_READS) toldRead.remove(toldRead.first())
                 toldRead += told
-                trustServiceAfterGrace(chat.id, at, told, member.service)
+                trustServiceAfterGrace(chat.id, at, chat.lastActivity ?: at, told, member.service)
             } catch (e: ServerRefused) {
                 notTaken()
             } catch (e: java.io.IOException) {
@@ -186,9 +187,9 @@ class ReadState(
      * Once a read the service took has had [graceMs], the service's own unread shows again (the PC's ReadTrustGrace):
      * otherwise a read the service took and then lost would stay read on the phone until something newer came, while the
      * service's own app keeps it unread. One still unread for the same activity is told again when next read, and at once,
-     * once only, if it is on screen.
+     * once only, if it is on screen: the activity its row had as it was read ([activity]), which can be older than the message read up to ([at]).
      */
-    private fun trustServiceAfterGrace(chatId: String, at: Instant, told: String, service: Service) = scope.launch {
+    private fun trustServiceAfterGrace(chatId: String, at: Instant, activity: Instant, told: String, service: Service) = scope.launch {
         sleep(graceMs)
         if (readHere[chatId] != at) return@launch
         // The row may be the copy from before the read, if the service announced nothing after taking it, so it is asked for once more. Not
@@ -198,7 +199,7 @@ class ReadState(
         readHere.remove(chatId)
         val chat = host.row(chatId)
         host.redrawAll()
-        if (chat == null || chat.unreadCount <= 0 || chat.lastActivity?.isAfter(at) == true) return@launch
+        if (chat == null || chat.unreadCount <= 0 || chat.lastActivity?.isAfter(activity) == true) return@launch
         log("live read not kept service=${wordOf(service)}")
         toldRead -= told
         if (host.onScreen(chatId) && retold.add(told)) {
