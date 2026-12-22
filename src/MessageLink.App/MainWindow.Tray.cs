@@ -26,11 +26,12 @@ public sealed partial class MainWindow
         var actions = App.Ports.NotificationActions;
         actions.Snoozed += Snooze_FromNotification;
         actions.Muted += Mute_FromNotification;
+        actions.MarkedUnreadCleared += MarkedUnreadCleared_FromNotification;
         var handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
         Closed += (_, _) =>
         {
             Chats.Inbox.UnreadChatsChanged -= UnreadChats_Changed; snoozes.Cleared -= Snooze_Expired; actions.Snoozed -= Snooze_FromNotification;
-            actions.Muted -= Mute_FromNotification; Notifications.PauseChanged -= NotificationPause_Changed;
+            actions.Muted -= Mute_FromNotification; actions.MarkedUnreadCleared -= MarkedUnreadCleared_FromNotification; Notifications.PauseChanged -= NotificationPause_Changed;
             trayWatch?.Stop(); trayWatch = null;
             tray?.Dispose(); tray = null;
             if (minimizeHookInstalled) { minimizeHookInstalled = false; WindowCommands.Remove(handle); }
@@ -91,6 +92,10 @@ public sealed partial class MainWindow
 
     private void Mute_FromNotification(object? sender, string chatId)
         => DispatcherQueue.TryEnqueue(() => { if (!closed) Chats.Inbox.ApplyLocalSetting(chatId, MessageLink.Core.Services.ChatSetting.Muted, true); });
+
+    // A merged conversation's own mark comes with the merges' change.
+    private void MarkedUnreadCleared_FromNotification(object? sender, string chatId)
+        => DispatcherQueue.TryEnqueue(() => { if (!closed) Chats.Inbox.ApplyLocalSetting(chatId, MessageLink.Core.Services.ChatSetting.MarkedUnread, false); });
 
     private void UnreadChats_Changed(object? sender, EventArgs args)
     {

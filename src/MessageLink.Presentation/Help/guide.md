@@ -383,7 +383,7 @@ Hover over the newest message for a lock indicating end-to-end encryption. Googl
 ### Typing {#typing}
 
 - Moving dots above the message box show who's typing, with up to three photos in groups. Hover for names.
-- Your own typing is sent on Google Messages, Messenger and Instagram, unless [private reading](#private-reading) is on for that service.
+- Your own typing is sent on Google Messages, Messenger and Instagram only if you turn off [private reading](#private-reading) for that service.
 
 ### Scrolling {#scrolling}
 
@@ -397,7 +397,7 @@ Message Link marks a chat read after half a second at the bottom with the window
 
 It waits while the PC is locked, the screen saver is on or you've been idle for three minutes. After a notification or share brings the window forward, click, type or scroll first.
 
-[Private reading](#private-reading) keeps read marks in Message Link. **Mark as unread** also applies only here.
+[Private reading](#private-reading), on by default, keeps read marks in Message Link. **Mark as unread** also applies only here.
 
 ### Calls and voicemail {#calls-and-voicemail}
 
@@ -517,9 +517,11 @@ Open **Settings → Other messaging apps** for the same list. Turn off **Server 
 
 ### Private reading {#private-reading}
 
-Enable **Settings → Messaging → Private reading** per service to hide typing and withhold read receipts. Chats appear read across Message Link devices and the console but unread to the service and other person. Message Link skips previews of others' links.
+Private reading is on by default for Google Messages, Messenger, Google Voice and Instagram. It hides your typing and withholds read receipts. Chats appear read across Message Link devices and the console but unread to the service and other person. Message Link skips previews of others' links.
 
-To send a receipt anyway, choose **Send read receipt** in the chat menu, **Mark read** on a notification or `/read name` in the console. With no name, `/read` uses the current target or whoever wrote last.
+To send typing and read receipts on a service, turn it off in **Settings → Messaging → Private reading**. Google Voice has neither, so turning it off there only marks chats read in your Google Voice account.
+
+To send a receipt while it's on, choose **Send read receipt** in the chat menu, **Mark read** on a notification or `/read name` in the console. With no name, `/read` uses the current target or whoever wrote last.
 
 ### What stays in Message Link {#what-stays-local}
 
@@ -762,7 +764,7 @@ Unless you use a remote server, Message Link starts a server under your Windows 
 
 ### Messaging {#settings-messaging}
 
-Choose the [default for new texts](#new-chats-and-groups) or enable [Undo send](#undo-send) and [Private reading](#private-reading), both off by default. Add or remove your GIPHY key under **GIF search**.
+Choose the [default for new texts](#new-chats-and-groups) or enable [Undo send](#undo-send), off by default. [Private reading](#private-reading) is on by default for all four services. Add or remove your GIPHY key under **GIF search**.
 
 ### Appearance {#settings-appearance}
 
