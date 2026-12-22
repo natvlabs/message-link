@@ -752,8 +752,10 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                 DecodedPictures.prepare(picture, inline = true, { _, _ -> bytes }, want = space)
             }
     }
-    OpenAtSaved(store, chat, listState, indexOf = { id -> rows.indexOfFirst { it.key == id || (it is ThreadRow.Said && it.messages.any { m -> m.id == id || m.sourceId == id }) || (it is ThreadRow.Photos && it.messages.any { m -> m.id == id || m.sourceId == id }) } },
-        light = { id -> spotlight = null; spotlight = id },
+    // By the id it is shown under or the service's own: one sent from here keeps the id it was sent with.
+    fun ThreadRow.holding(id: String) = (this as? ThreadRow.Said)?.messages?.firstOrNull { it.id == id || it.sourceId == id }
+    OpenAtSaved(store, chat, listState, indexOf = { id -> rows.indexOfFirst { it.key == id || it.holding(id) != null } },
+        light = { id -> spotlight = null; spotlight = latestRows.firstNotNullOfOrNull { it.holding(id) }?.id ?: id },
         onTooFar = { scope.launch { snackbars.showSnackbar("That message is further back. Keep scrolling up to reach it.") } })
     // Near the top of what is read (the list runs bottom up), the next older page is asked for.
     val older = chat.olderAvailable

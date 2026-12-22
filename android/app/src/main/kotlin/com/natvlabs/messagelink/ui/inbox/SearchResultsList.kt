@@ -108,11 +108,7 @@ internal fun SearchResultsList(store: InboxStore, state: LazyListState, onOpen: 
                 Text("${match.message.service.title} · ${match.message.time.format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM))}", style = MaterialTheme.typography.labelMedium)
                 SelectionContainer { Text(SearchText.text(match.message.body), modifier = Modifier.padding(top = 12.dp)) }
             } },
-            confirmButton = { TextButton(onClick = {
-                val current = store.listIdOf(match.message.chatId ?: match.chat.id)?.let(store::chat)
-                if (current != null) onOpen(current) else store.openSearchConversation(match)
-                reading = null
-            }) { Text("Open conversation") } },
+            confirmButton = { TextButton(onClick = { store.openSearchConversation(match); reading = null }) { Text("Open conversation") } },
             dismissButton = { TextButton(onClick = { reading = null }) { Text("Close") } })
     }
 }

@@ -1050,13 +1050,13 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
 
     fun retryHistorySearch() { historyRetry++ }
 
+    /** Opens a found message's conversation at that message, as the PC opens a search result. One found only in the server's history is listed first. */
     fun openSearchConversation(match: MessageMatch) {
         val id = match.message.chatId ?: match.chat.id
-        // At the message found, as the PC opens a search result, rather than at the newest.
-        openAt = (listIdOf(id) ?: id) to (match.message.sourceId ?: match.message.id)
+        val listed = listIdOf(id)
+        openAt = (listed ?: id) to (match.message.sourceId ?: match.message.id)
         requestOpen(id, via = "search")
-        val source = match.source ?: return
-        live?.showSearchConversation(source.chat)
+        if (listed == null) match.source?.let { live?.showSearchConversation(it.chat) }
     }
 
     fun loadMoreHistory() {
