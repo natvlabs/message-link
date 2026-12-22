@@ -16,10 +16,15 @@ class ConversationNotificationsTest {
     private class FakeShade(var off: Set<Kind> = emptySet()) : Shade {
         val shown = LinkedHashMap<String, Long>()
         val posted = mutableListOf<Pair<String, Kind>>()
-        override fun showing(): Map<String, Long> = shown.toMap()
-        override fun cancel(tag: String) { shown.remove(tag) }
+        /** Run once a look at the shade was taken, before anything is done about it. */
+        var looked: () -> Unit = {}
+        override fun showing(): Map<String, Long> = synchronized(shown) { shown.toMap() }.also { looked() }
+        override fun cancel(tag: String) { synchronized(shown) { shown.remove(tag) } }
         override fun allows(kind: Kind) = kind !in off
-        override fun post(push: PushMessage, kind: Kind) { posted += push.chatId to kind; shown[NotificationIdentity.tag(kind.tag, push.chatId)] = push.at?.toEpochMilli() ?: 0 }
+        override fun ready(push: PushMessage, kind: Kind): () -> Unit = {
+            posted += push.chatId to kind
+            synchronized(shown) { shown[NotificationIdentity.tag(kind.tag, push.chatId)] = push.at?.toEpochMilli() ?: 0 }
+        }
         fun show(chatId: String, at: Long, tag: String? = null) { shown[NotificationIdentity.tag(tag, chatId)] = at }
         fun has(chatId: String, tag: String? = null) = NotificationIdentity.tag(tag, chatId) in shown
     }
@@ -112,6 +117,48 @@ class ConversationNotificationsTest {
         val shade = FakeShade().apply { show(google, 1, ConversationNotifications.REMINDER_TAG); show(google, 1, ConversationNotifications.SCHEDULED_TAG) }
         assertEquals(0, ConversationNotifications(shade, Merges.none).rowsSeen(listOf(row(google, 50))))
         assertEquals(2, shade.shown.size)
+    }
+
+    @Test
+    fun `a read-here mark clears a conversation's message, missed call and voicemail as far as it reaches`() {
+        val shade = FakeShade().apply { show(google, 10); show(google, 20, "missed"); show(google, 21, "voicemail"); show(other, 5) }
+        val notifications = ConversationNotifications(shade, Merges.none)
+        assertEquals("a mark from before the newest message shown", 0, notifications.marksSeen(mapOf(google to Instant.ofEpochMilli(9))))
+        assertEquals(1, notifications.marksSeen(mapOf(google to Instant.ofEpochMilli(20))))
+        assertTrue(!shade.has(google) && !shade.has(google, "missed"))
+        assertTrue("one newer than the mark stays", shade.has(google, "voicemail"))
+        assertTrue("a conversation with no mark stays", shade.has(other))
+    }
+
+    @Test
+    fun `a read-here mark clears its own conversation alone, never its merge's other members`() {
+        val shade = FakeShade().apply { show(google, 10); show(messenger, 5) }
+        assertEquals(1, ConversationNotifications(shade, merges).marksSeen(mapOf(google to Instant.ofEpochMilli(50))))
+        assertTrue(!shade.has(google) && shade.has(messenger))
+    }
+
+    @Test
+    fun `a read-here mark never clears a reminder, a held scheduled message or a reaction`() {
+        val kept = listOf(ConversationNotifications.REMINDER_TAG, ConversationNotifications.SCHEDULED_TAG, ConversationNotifications.REACTION_TAG)
+        val shade = FakeShade().apply { for (tag in kept) show(google, 1, tag) }
+        assertEquals(0, ConversationNotifications(shade, merges).marksSeen(mapOf(google to Instant.ofEpochMilli(50))))
+        assertTrue(kept.all { shade.has(google, it) })
+    }
+
+    /** The message comes on Firebase's own thread, right after the shade was looked at to take away what was read before it. */
+    @Test
+    fun `a message posted while its conversation's read notification is taken away stays`() {
+        for (look in 1..2) for (byRow in listOf(true, false)) {
+            val shade = FakeShade().apply { show(google, 10) }
+            var looks = 0
+            val coming = Thread { ConversationNotifications(shade, Merges.none).posted(push(google, 30)) }
+            // Time for the message to be posted, unless it has to wait for the look to be acted on.
+            shade.looked = { if (++looks == look) { coming.start(); coming.join(300) } }
+            val notifications = ConversationNotifications(shade, Merges.none)
+            if (byRow) notifications.rowsSeen(listOf(row(google, 20))) else notifications.marksSeen(mapOf(google to Instant.ofEpochMilli(20)))
+            coming.join(5000)
+            assertEquals("posted after look $look, by row $byRow", mapOf(NotificationIdentity.tag(null, google) to 30L), shade.shown)
+        }
     }
 
     @Test

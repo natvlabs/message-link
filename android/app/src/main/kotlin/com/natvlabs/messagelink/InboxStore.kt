@@ -737,6 +737,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
                 if (saved.address.tailnet) nudgeTailnet(failure)
             },
             heartbeats = { com.natvlabs.messagelink.push.ServerWatch.serverSends(getApplication(), it) },
+            marksChanged = { com.natvlabs.messagelink.push.Notifications.marksSeen(getApplication(), it) },
             preparePicture = ::preparePicture)
         // A push while this process lives goes to this inbox, which would otherwise write its own list over what the push kept. The gate is taken off the main
         // thread: a push's catch-up holds it across its sealed reads and writes, and the splash waited behind it. Cancelled meanwhile (the open

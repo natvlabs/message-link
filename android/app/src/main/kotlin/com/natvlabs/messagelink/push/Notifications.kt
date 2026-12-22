@@ -85,6 +85,9 @@ object Notifications {
         return conversations(context, inbox?.merges ?: Merges.none).rowsSeen(rows, inbox?.byId.orEmpty())
     }
 
+    /** The shared rows' read-here marks: what was read privately takes its notifications away (ConversationNotifications.marksSeen). */
+    internal fun marksSeen(context: Context, marks: Map<String, java.time.Instant>): Int = conversations(context, Merges.none).marksSeen(marks)
+
     // The merges the phone kept with its list; none when it would not open.
     private fun keptMerges(context: Context): Merges = com.natvlabs.messagelink.live.OfflineInbox.read(context)?.merges ?: Merges.none
 
@@ -104,19 +107,20 @@ object Notifications {
             return context.getSystemService(NotificationManager::class.java).getNotificationChannel(kind.channel)?.importance != NotificationManager.IMPORTANCE_NONE
         }
 
-        override fun post(push: PushMessage, kind: Kind) {
+        override fun ready(push: PushMessage, kind: Kind): () -> Unit {
             // A reaction belongs beside the messages, with no reply or read action on the outgoing target.
             if (push.kind == "reaction") {
                 val chat = push.title ?: "Message Link"
                 val title = if (push.group) "${push.sender ?: "Someone"} · $chat" else chat
-                plain(context, push.chatId, title, push.text ?: "Reacted to your message", ConversationNotifications.REACTION_TAG,
-                    silent = push.quiet == true && !inCar(context))
-            } else show(context, push, kind)
+                val silent = push.quiet == true && !inCar(context)
+                return { plain(context, push.chatId, title, push.text ?: "Reacted to your message", ConversationNotifications.REACTION_TAG, silent = silent) }
+            }
+            return ready(context, push, kind)
         }
     }
 
-    // Adds [push]'s message to its conversation's notification of [kind], or starts one.
-    private fun show(context: Context, push: PushMessage, kind: Kind) {
+    // What adds [push]'s message to its conversation's notification of [kind], or starts one: its faces and names are found here, before.
+    private fun ready(context: Context, push: PushMessage, kind: Kind): () -> Unit {
         val chatId = push.chatId
         val title = push.title ?: push.sender ?: "Message Link"
         val name = push.sender ?: title
@@ -145,16 +149,19 @@ object Notifications {
         PhoneDiary.write("push face=${if (own != null) "kept" else if (merged != null) "merge" else "initial"} icon=${if (icon != null) "kept" else "initial"} " +
             "group=${push.group} why=${if (face != null && icon != null) "none" else keptWhy(context, kept, name, push.group)}")
         val shortcut = shortcutFor(context, chatId, shownTitle, sender, push.group, icon)
-        val style = previous(context, chatId, kind) ?: NotificationCompat.MessagingStyle(Person.Builder().setName("You").build())
-        if (push.group) style.setConversationTitle(shownTitle).setGroupConversation(true)
         // A reply Hermes wrote comes as its Markdown: read without the marks, as the list's preview line reads it.
         val words = push.text?.takeIf { it.isNotBlank() }?.let {
             if (push.kind == "message" && com.natvlabs.messagelink.live.isHermes(chatId))
                 com.natvlabs.messagelink.ui.conversation.HermesMarkdown.plainText(it).ifBlank { it } else it
         }
-        style.addMessage(words ?: kind.fallback, (push.at?.toEpochMilli() ?: System.currentTimeMillis()), sender)
         // In the car the person is not at the PC whatever it last said: Android Auto announces only a notification that alerts.
-        post(context, chatId, style, shortcut, push.messageId, alert = true, silent = push.quiet == true && !inCar(context), kind = kind)
+        val silent = push.quiet == true && !inCar(context)
+        return {
+            val style = previous(context, chatId, kind) ?: NotificationCompat.MessagingStyle(Person.Builder().setName("You").build())
+            if (push.group) style.setConversationTitle(shownTitle).setGroupConversation(true)
+            style.addMessage(words ?: kind.fallback, (push.at?.toEpochMilli() ?: System.currentTimeMillis()), sender)
+            post(context, chatId, style, shortcut, push.messageId, alert = true, silent = silent, kind = kind)
+        }
     }
 
     /**

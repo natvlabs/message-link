@@ -323,6 +323,190 @@ class LiveInboxTest {
         }
     }
 
+    /** The phone's push address with a key of its own, which opens what the sample server writes to its pushes folder in place of Firebase. */
+    private inner class PushKeys : PushAddress {
+        private val pair = java.security.KeyPairGenerator.getInstance("EC").apply {
+            initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+        }.generateKeyPair()
+        private val point = com.natvlabs.messagelink.push.PushCrypto.encode(pair.public as java.security.interfaces.ECPublicKey)
+        private val secret = ByteArray(16) { it.toByte() }
+        override val packageName = "com.natvlabs.messagelink.dev"
+        override suspend fun tokenFor(offer: com.natvlabs.messagelink.protocol.PushOffer) = "sample-push-token"
+        override fun publicKey() = point
+        override fun auth() = secret
+
+        /** The server's push number [index] (from 1), once it is written. */
+        suspend fun pushed(index: Int): com.natvlabs.messagelink.protocol.PushMessage {
+            val file = File(folder, "pushes/%04d.txt".format(index))
+            withTimeout(5000) { while (!file.isFile || file.length() == 0L) delay(20) }
+            val opened = com.natvlabs.messagelink.push.PushCrypto.decrypt(java.util.Base64.getDecoder().decode(file.readText()), pair.private, point, secret)
+            return com.natvlabs.messagelink.protocol.WireJson.decodeFromString(com.natvlabs.messagelink.protocol.PushMessage.serializer(), String(opened, Charsets.UTF_8))
+        }
+    }
+
+    // ---- Read-here marks: what another device read privately ----
+
+    private suspend fun sharedRow(pc: com.natvlabs.messagelink.protocol.Connection, key: String) = pc.call(com.natvlabs.messagelink.protocol.Methods.StateGet,
+        com.natvlabs.messagelink.protocol.paramsOf(com.natvlabs.messagelink.protocol.StateGetParams(listOf(key))),
+        com.natvlabs.messagelink.protocol.StateGetResult.serializer()).rows.singleOrNull()
+
+    private suspend fun marksOnServer(pc: com.natvlabs.messagelink.protocol.Connection, kept: Remembered) =
+        ReadHereEdits.marks(sharedRow(pc, ReadHereEdits.key(kept.profile!!))?.value)
+
+    // [chatId] read privately at the PC, up to its newest message: the mark it writes, and the service told nothing. Returns the row as the service has it.
+    private suspend fun readPrivately(pc: com.natvlabs.messagelink.protocol.Connection, kept: Remembered, chatId: String): com.natvlabs.messagelink.protocol.ChatSummary {
+        val chat = chatOnServer(pc, chatId)
+        val key = ReadHereEdits.key(kept.profile!!)
+        val row = sharedRow(pc, key)
+        val put = pc.call(com.natvlabs.messagelink.protocol.Methods.StatePut, com.natvlabs.messagelink.protocol.paramsOf(com.natvlabs.messagelink.protocol.StatePutParams(
+            java.util.UUID.randomUUID().toString(), listOf(com.natvlabs.messagelink.protocol.SharedWrite(key, ReadHereEdits.mark(row?.value, chatId, chat.lastActivity!!), row?.rev ?: 0)),
+            kept.position!!.epoch)), com.natvlabs.messagelink.protocol.StatePutResult.serializer())
+        assertEquals("written", put.results.single().status)
+        return chat
+    }
+
+    private suspend fun chatOnServer(pc: com.natvlabs.messagelink.protocol.Connection, id: String) = pc.call(com.natvlabs.messagelink.protocol.Methods.ChatsGet,
+        com.natvlabs.messagelink.protocol.paramsOf(com.natvlabs.messagelink.protocol.ChatIdParams(id)), com.natvlabs.messagelink.protocol.ChatSummary.serializer())
+
+    /** An inbox opened, kept with a place in the server's feed, and closed: the phone with the app closed. */
+    private suspend fun closedPhone(saved: SavedServer, memory: Kept, address: PushAddress? = null) {
+        val inbox = LiveInbox(scope, saved, "0.1-test", memory, pushes = address)
+        inbox.start()
+        inbox.until("the inbox") { list -> list.any { it.id == "google-direct:dad" } }
+        if (address != null) withTimeout(10_000) { inbox.pushOn.first { it } }
+        // An event while the screens hold the feed, so the copy they keep has a position in it (a phone always has one; a fresh sample may not).
+        say("Dad Before the phone was closed")
+        inbox.until("Dad's message") { list -> list.single { it.id == "google-direct:dad" }.holdsWords("Before the phone was closed") == 1 }
+        withTimeout(10_000) { while (memory.kept?.feed == null || memory.kept?.position == null || memory.kept?.profile == null) { inbox.keep(); delay(100) } }
+        inbox.setForeground(false).join()
+        inbox.stop()
+        inbox.close()
+    }
+
+    // Away, so this second connection of the phone's own device does not count as the phone in front.
+    private suspend fun pcOf(saved: SavedServer) = saved.connect("0.1-test-pc").also {
+        it.call(com.natvlabs.messagelink.protocol.Methods.ClientState, com.natvlabs.messagelink.protocol.paramsOf(com.natvlabs.messagelink.protocol.ClientStateParams(
+            false, false, com.natvlabs.messagelink.protocol.SharedKeys.PrivateReadingWords, true)))
+    }
+
+    /**
+     * A conversation read privately at the PC while the phone's app is closed stays read once the app is opened: the push that says so must not put the
+     * service's row down as read on the phone, which would then drop the mark for every device as one the service caught up with.
+     */
+    @Test
+    fun aPrivateReadWhileTheAppIsClosedKeepsItsMarkOnceTheAppIsOpened() = runBlocking {
+        val saved = joined()
+        val memory = Kept()
+        val address = PushKeys()
+        val dad = "google-direct:dad"
+        closedPhone(saved, memory, address)
+        val seen = Collections.synchronizedList(mutableListOf<Map<String, java.time.Instant>>())
+        // Each push's own catch-up: the message's brings the unread row, so nothing after the private read brings it again.
+        suspend fun catchUp() {
+            val phone = com.natvlabs.messagelink.push.openAway({ saved.connect("0.1-test") }, null)
+            try {
+                val kept = memory.readHead()!!
+                com.natvlabs.messagelink.push.PushRefresh.read(phone, kept, kept.listRevision, take = { result, _, done -> memory.keepFed(result, done) },
+                    advance = { feed, replica -> memory.keepAdvanced(kept) { it.copy(shared = replica.serverSnapshot(), position = replica.held, revs = replica.revsSnapshot(), feed = feed) } },
+                    shared = { rows -> seen += SharedView(rows, kept.profile).readHere })
+            } finally { phone.close() }
+        }
+        val pc = pcOf(saved)
+        try {
+            say("Dad Read at the PC, privately")
+            assertEquals("message", address.pushed(1).kind)
+            catchUp()
+            val read = readPrivately(pc, memory.kept!!, dad)
+            assertTrue("still unread at its service", read.unreadCount > 0)
+            val push = address.pushed(2)
+            // As the phone takes a push with its app closed (Pushes.handle): a "read" is kept in the list, and every kind catches up.
+            if (push.kind == "read") memory.kept = Pushed.replacing(memory.kept!!, Pushed.rowRead(memory.kept!!.chats.single { it.id == dad })!!)
+            catchUp()
+            val again = LiveInbox(scope, saved, "0.1-test", memory)
+            again.start()
+            again.until("read here on the phone too") { list -> list.any { it.id == dad && it.unread == 0 && it.holdsWords("Read at the PC, privately") == 1 } }
+            withTimeout(10_000) { while (again.link.value !is com.natvlabs.messagelink.protocol.Link.Connected || again.loading.value) delay(20) }
+            delay(1_500)
+            assertEquals("the mark stays for every device", read.lastActivity, marksOnServer(pc, memory.kept!!)[dad])
+            assertEquals("the service's own count", read.unreadCount, chatOnServer(pc, dad).unreadCount)
+            again.close()
+            assertEquals("sync", push.kind)
+            assertEquals("the catch-up brought the mark", read.lastActivity, seen.last()[dad])
+        } finally { pc.close() }
+        Unit
+    }
+
+    /** A mark made while a catch-up lingers comes to it live; after the server restarted, whose events no longer follow from the kept place, by one read of the rows. */
+    @Test
+    fun aCatchUpBringsReadHereMarksWhileItLingersAndAfterARestart() = runBlocking {
+        val saved = joined()
+        val memory = Kept()
+        closedPhone(saved, memory)
+        val kept = memory.kept!!
+        val seen = Collections.synchronizedList(mutableListOf<Map<String, java.time.Instant>>())
+        suspend fun until(what: String, id: String, at: java.time.Instant?) = try { withTimeout(5000) { while (seen.toList().none { it[id] == at }) delay(20) } }
+            catch (e: kotlinx.coroutines.TimeoutCancellationException) { throw AssertionError("$what never came: ${seen.toList()}", e) }
+        suspend fun catchUp(lingerMs: Long) {
+            val phone = com.natvlabs.messagelink.push.openAway({ saved.connect("0.1-test") }, null)
+            try {
+                com.natvlabs.messagelink.push.PushRefresh.read(phone, kept, kept.listRevision, take = { _, _, _ -> }, lingerMs = lingerMs, advance = { _, _ -> },
+                    shared = { rows -> seen += SharedView(rows, kept.profile).readHere })
+            } finally { phone.close() }
+        }
+        var pc = pcOf(saved)
+        try {
+            val lingering = launch(Dispatchers.IO) { catchUp(4000) }
+            withTimeout(5000) { while (seen.isEmpty()) delay(20) }
+            until("a mark made while lingering", "google-direct:dad", readPrivately(pc, kept, "google-direct:dad").lastActivity)
+            lingering.join()
+            pc.close()
+            relaunch(port)
+            pc = pcOf(saved)
+            say("messenger:danielle After the restart")
+            withTimeout(5000) { while (chatOnServer(pc, "messenger:danielle").preview?.text != "After the restart") delay(20) }
+            val read = readPrivately(pc, kept, "messenger:danielle")
+            seen.clear()
+            catchUp(0)
+            assertEquals(read.lastActivity, seen.single()["messenger:danielle"])
+        } finally { pc.close() }
+        Unit
+    }
+
+    /** The screens' own feed says each change of the marks once, for the notifications they reach; another shared row's change says nothing. */
+    @Test
+    fun theLiveInboxSaysReadHereMarksOnlyWhenTheyChange() = runBlocking {
+        val saved = joined()
+        val memory = Kept()
+        val said = Collections.synchronizedList(mutableListOf<Map<String, java.time.Instant>>())
+        val inbox = LiveInbox(scope, saved, "0.1-test", memory, marksChanged = { said += it })
+        inbox.start()
+        inbox.until("the inbox") { list -> list.any { it.id == "google-direct:dad" } }
+        withTimeout(10_000) { while (memory.kept?.position == null || memory.kept?.profile == null) { inbox.keep(); delay(100) } }
+        val pc = pcOf(saved)
+        try {
+            say("Dad Read at the PC while the phone looks")
+            inbox.until("Dad's message") { list -> list.single { it.id == "google-direct:dad" }.let { it.unread > 0 && it.holdsWords("Read at the PC while the phone looks") == 1 } }
+            val before = said.size
+            val read = readPrivately(pc, memory.kept!!, "google-direct:dad")
+            withTimeout(5000) { while (said.size == before) delay(20) }
+            assertEquals(read.lastActivity, said.last()["google-direct:dad"])
+            val key = com.natvlabs.messagelink.protocol.SharedKeys.ContactName.keyOf(memory.kept!!.profile!!, "google-direct:dad")
+            pc.call(com.natvlabs.messagelink.protocol.Methods.StatePut, com.natvlabs.messagelink.protocol.paramsOf(com.natvlabs.messagelink.protocol.StatePutParams(
+                java.util.UUID.randomUUID().toString(), listOf(com.natvlabs.messagelink.protocol.SharedWrite(key, kotlinx.serialization.json.JsonPrimitive("Synthetic Name"))))),
+                com.natvlabs.messagelink.protocol.StatePutResult.serializer())
+            delay(1_000)
+            assertEquals("said once", before + 1, said.size)
+            // The message's own push, held by Android until now: its notification is shown with the app in front, where no catch-up runs, and the mark is
+            // already held.
+            assertTrue(inbox.connected)
+            inbox.pushed(com.natvlabs.messagelink.protocol.PushMessage(kind = "message", chatId = "google-direct:dad", messageId = "held", text = "Held", at = read.lastActivity)).join()
+            kotlinx.coroutines.withTimeoutOrNull(2000) { while (said.size == before + 1) delay(20) }
+            assertEquals("said again for the push that came late", before + 2, said.size)
+            assertEquals(read.lastActivity, said.last()["google-direct:dad"])
+        } finally { pc.close(); inbox.close() }
+        Unit
+    }
+
     /** [inbox] made the one pushes go to, and a push's read into it chosen as PushCatchUp chooses one. */
     private suspend fun pushTarget(inbox: LiveInbox, memory: Kept): PushTarget {
         Pushed.attach(inbox)
@@ -1095,17 +1279,7 @@ class LiveInboxTest {
 
     @Test
     fun anOutgoingMessageAloneProducesAnEncryptedSyncAndCatchesUp() = runBlocking {
-        val pair = java.security.KeyPairGenerator.getInstance("EC").apply {
-            initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
-        }.generateKeyPair()
-        val point = com.natvlabs.messagelink.push.PushCrypto.encode(pair.public as java.security.interfaces.ECPublicKey)
-        val secret = ByteArray(16) { it.toByte() }
-        val address = object : PushAddress {
-            override val packageName = "com.natvlabs.messagelink.dev"
-            override suspend fun tokenFor(offer: com.natvlabs.messagelink.protocol.PushOffer) = "sample-push-token"
-            override fun publicKey() = point
-            override fun auth() = secret
-        }
+        val address = PushKeys()
         val saved = joined()
         val memory = Kept()
         val inbox = LiveInbox(scope, saved, "0.1-test", memory, pushes = address)
@@ -1125,10 +1299,7 @@ class LiveInboxTest {
                 com.natvlabs.messagelink.protocol.paramsOf(com.natvlabs.messagelink.protocol.SendTextParams(
                     java.util.UUID.randomUUID().toString(), "messenger:crew", "A send from Windows with no incoming reply")),
                 com.natvlabs.messagelink.protocol.SendReceipt.serializer())
-            val file = File(folder, "pushes/0001.txt")
-            withTimeout(5000) { while (!file.isFile || file.length() == 0L) delay(20) }
-            val opened = com.natvlabs.messagelink.push.PushCrypto.decrypt(java.util.Base64.getDecoder().decode(file.readText()), pair.private, point, secret)
-            val push = com.natvlabs.messagelink.protocol.WireJson.decodeFromString(com.natvlabs.messagelink.protocol.PushMessage.serializer(), String(opened, Charsets.UTF_8))
+            val push = address.pushed(1)
             assertEquals("sync", push.kind)
             assertEquals("messenger:crew", push.chatId)
             assertEquals(null, push.title)
@@ -1145,15 +1316,7 @@ class LiveInboxTest {
 
     @Test
     fun aConnectionOpenedWithTheAppClosedHoldsBackNoPush() = runBlocking {
-        val pair = java.security.KeyPairGenerator.getInstance("EC").apply {
-            initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
-        }.generateKeyPair()
-        val address = object : PushAddress {
-            override val packageName = "com.natvlabs.messagelink.dev"
-            override suspend fun tokenFor(offer: com.natvlabs.messagelink.protocol.PushOffer) = "sample-push-token"
-            override fun publicKey() = com.natvlabs.messagelink.push.PushCrypto.encode(pair.public as java.security.interfaces.ECPublicKey)
-            override fun auth() = ByteArray(16) { it.toByte() }
-        }
+        val address = PushKeys()
         val saved = joined()
         val inbox = LiveInbox(scope, saved, "0.1-test", Kept(), pushes = address)
         inbox.start()

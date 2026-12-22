@@ -62,8 +62,8 @@ public sealed class ReadHereMarks
     }
 
     /// <summary>
-    /// The marks are followed and applied, never changed: no mark made, settled or forgotten here (mlink, which reads nothing by itself).
-    /// Tidying a mark the service caught up with is left to a device that makes them, so a terminal never writes the row.
+    /// The marks are followed and applied, never changed: no mark made, settled or forgotten here (mlink and the server's push, which read nothing by
+    /// themselves). Tidying a mark the service caught up with is left to a device that makes them, so neither ever writes the row.
     /// </summary>
     public bool FollowsOnly { get; }
 
@@ -95,9 +95,14 @@ public sealed class ReadHereMarks
     /// marks are held, which it then writes. Marks that cannot be read only mean those conversations show unread again until they can; marks made
     /// meanwhile are held for them.
     /// </summary>
-    public async Task EnsureLoadedAsync()
+    public Task EnsureLoadedAsync() => LoadAsync(reload: false);
+
+    /// <summary>Reads the saved marks again, for a reader whose store hands it no changes (the server's push).</summary>
+    public Task ReloadAsync() => LoadAsync(reload: true);
+
+    private async Task LoadAsync(bool reload)
     {
-        try { await row.LoadAsync().ConfigureAwait(false); }
+        try { await row.LoadAsync(reload).ConfigureAwait(false); }
         catch (Exception) { /* Unreadable: nothing is written over the row, and the next load reads it again. */ }
     }
 
