@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -188,6 +190,52 @@ func TestEndOfInputAbortsARunningRead(t *testing.T) {
 	}
 }
 
+// No read queued behind the one running is started once input has ended, and each is still answered once, in order.
+// Ending input cancels the reads one after another, so the queue can move on before it has reached the next: the
+// running read here gives up the moment it is told, and with this many behind it a few rounds are enough to show it.
+func TestEndOfInputStartsNoQueuedRead(t *testing.T) {
+	const queued = 200
+	for round := range 100 {
+		in, app := io.Pipe()
+		running, served := make(chan struct{}), make(chan error, 1)
+		var started []int
+		var answers bytes.Buffer
+		go func() {
+			served <- dispatch(in, &output{encoder: json.NewEncoder(&answers)}, func(ctx context.Context, r request) (any, string) {
+				started = append(started, r.ID)
+				if r.ID == 1 {
+					close(running)
+					for ctx.Err() == nil {
+					}
+				}
+				return nil, "request_cancelled"
+			}, nil, nil)
+		}()
+		fmt.Fprintln(app, `{"id":1,"method":"ui.messages"}`)
+		<-running
+		for id := 2; id <= queued+1; id++ {
+			fmt.Fprintf(app, `{"id":%d,"method":"ui.messages"}`+"\n", id)
+		}
+		app.Close()
+		if err := <-served; err != nil {
+			t.Fatal(err)
+		}
+		if len(started) != 1 {
+			t.Fatalf("round %d: reads %v were started after the end of input", round, started[1:])
+		}
+		decoder := json.NewDecoder(&answers)
+		for id := 1; id <= queued+1; id++ {
+			var reply response
+			if err := decoder.Decode(&reply); err != nil || reply.ID != id || reply.Error != "request_cancelled" {
+				t.Fatalf("round %d: read %d was answered %+v (%v)", round, id, reply, err)
+			}
+		}
+		if decoder.More() {
+			t.Fatalf("round %d: a read was answered twice", round)
+		}
+	}
+}
+
 // A send already running when input ends finishes under its own budget, so it is never left uncertain because the
 // pipe closed; one still queued behind it is never started.
 func TestEndOfInputLetsARunningSendFinishAndStartsNoOther(t *testing.T) {
@@ -219,6 +267,33 @@ func TestEndOfInputLetsARunningSendFinishAndStartsNoOther(t *testing.T) {
 	}
 	if first, second := d.next(), d.next(); first.ID != 1 || first.Error != "" || second.ID != 2 || second.Error != "request_cancelled" {
 		t.Fatalf("each send was not answered once with what happened to it: %+v %+v", first, second)
+	}
+}
+
+// Typing waiting beside the queue is not started at the end of input either, though a send still running keeps the
+// helper up for the length of its budget.
+func TestEndOfInputStartsNoWaitingTypingWhileASendFinishes(t *testing.T) {
+	held, typing := newHeldCall(), newHeldCall()
+	d := startDispatch(t, held.call, map[string]sideCall{"ui.typing": typing.call}, nil)
+	d.send(`{"id":1,"method":"ui.sendText"}`)
+	held.waitStarted(t, 1)
+	d.send(`{"id":2,"method":"ui.typing","params":{"chatId":"a","typing":true}}`)
+	typing.waitStarted(t, 2)
+	d.send(`{"id":3,"method":"ui.typing","params":{"chatId":"b","typing":true}}`)
+	d.in.Close()
+	if reply := d.next(); reply.ID != 3 || reply.Error != "request_cancelled" {
+		t.Fatalf("typing waiting at the end of input was not refused at once: %+v", reply)
+	}
+	for id, call := range map[int]*heldCall{2: typing, 1: held} {
+		_, release := call.channels(id)
+		close(release)
+		if reply := d.next(); reply.ID != id || reply.Error != "" {
+			t.Fatalf("call %d, running at the end of input, did not finish: %+v", id, reply)
+		}
+	}
+	d.end()
+	if _, ran := typing.ran(3); ran {
+		t.Fatal("typing waiting at the end of input was started")
 	}
 }
 
