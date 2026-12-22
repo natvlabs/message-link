@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Immutable
@@ -344,13 +345,14 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     // Older history around a message opened from a search or Saved Messages, drawn in place of the newest messages (HistoryWindow).
     val window = open.window
     val motion = MaterialTheme.motionScheme
+    val activity = LocalActivity.current
     DisposableEffect(chatId) {
         store.opened(chatId)
         // Counted by the composer itself (it outlives the screen), as a screen made again can show it before this one goes.
         val composer = store.composerOf(chatId)
         composer.opened()
         // Leaving shares the draft once the frame is done (ComposerSession.left), rather than when typing would have paused.
-        onDispose { composer.left(); store.closed(chatId) }
+        onDispose { composer.left(); store.closed(chatId, recreating = activity?.isChangingConfigurations == true) }
     }
     // The conversation's own settings: the same sheet as a long press in the list.
     var actions by remember { mutableStateOf(false) }

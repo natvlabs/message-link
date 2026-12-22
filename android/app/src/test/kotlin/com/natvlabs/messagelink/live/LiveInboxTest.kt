@@ -740,6 +740,40 @@ class LiveInboxTest {
         inbox.close()
     }
 
+    /** Reading a conversation with linked Google Voice calls takes off its own mark as unread, and one a call had before it was linked. */
+    @Test
+    fun readingAConversationWithLinkedCallsTakesOffEveryMark() = runBlocking {
+        val saved = joined()
+        // The kept list alone: nothing here can tell a service anything.
+        server!!.destroy()
+        server!!.waitFor(5, TimeUnit.SECONDS)
+        val at = java.time.Instant.parse("2026-12-10T12:00:00Z")
+        val account = "gvoice:0123456789abcdef"
+        val number = "+12025550110"
+        fun row(id: String, account: String, network: String, person: String, callKind: String? = null) = com.natvlabs.messagelink.protocol.ChatSummary(
+            id = id, accountId = account, title = "Synthetic person", network = network, type = "single", lastActivity = at, isCallHistory = callKind != null,
+            participants = listOf(com.natvlabs.messagelink.protocol.ChatParticipant(person, "Synthetic person", isSelf = false, phone = number)), participantCount = 1,
+            preview = com.natvlabs.messagelink.protocol.ChatMessage(id = "message:$id", chatId = id, senderId = person, timestamp = at, text = "Synthetic",
+                type = if (callKind != null) "system" else "text", callKind = callKind),
+        )
+        val text = row("google-direct:synthetic", "google-direct:sample", "Google Messages", "person")
+        val call = row("$account:call", account, "Google Voice", "$account:person:$number", callKind = "missed")
+        val profile = com.natvlabs.messagelink.protocol.SharedKeys.profileOf("synthetic-links-space")!!
+        val index = VoiceLinkIndex(listOf("0123456789abcdef"), mapOf(VoiceLinkIndex.callerHash(number) to text.id))
+        val links = com.natvlabs.messagelink.protocol.SharedKeys.VoiceLinks.keyOf(profile) to
+            com.natvlabs.messagelink.protocol.RowJson.encodeToJsonElement(VoiceLinkIndex.serializer(), index)
+        for ((what, marked) in listOf("its own mark" to text.id, "a call's mark" to call.id)) {
+            val memory = Kept().apply { kept = Remembered(listOf(text, call),
+                shared = mapOf(links, PreferenceRows.key(profile, marked, "MarkedUnread") to PreferenceRows.on()), profile = profile) }
+            val inbox = LiveInbox(scope, saved, "0.1-test", memory)
+            inbox.start()
+            inbox.until("the call linked, with $what") { list -> list.singleOrNull()?.let { it.id == text.id && call.id in it.sourceChatIds && it.unread == 1 } == true }
+            inbox.markRead(text.id, explicit = true)
+            inbox.until("$what gone") { list -> list.single().let { it.unread == 0 && !it.markedUnread } }
+            inbox.close()
+        }
+    }
+
     /** Opens [ids] one after another and waits for each copy to be kept with a revision, so the server's feed has copies to patch. */
     private suspend fun keepCopies(inbox: LiveInbox, memory: Kept, vararg ids: String) {
         for (id in ids) {
@@ -2443,6 +2477,72 @@ class LiveInboxTest {
         inbox.close(tommy).join()
         inbox.open(dad)
         readAt(saved, reads, since, dad, "opened after another")
+        inbox.close()
+    }
+
+    // A window of older history opened over [id], on screen now, around the newest message its thread holds: what arrives after it is not in it.
+    private suspend fun LiveInbox.windowOver(id: String): LiveInbox.ShownWindow {
+        val newest = until("$id loaded") { list -> list.single { it.id == id }.let { it.loaded && it.fresh } }.single { it.id == id }.messages.last { it.scheduledFor == null }
+        assertTrue("a window opened", openWindow(OpenAt(id, newest.id, id, newest.at)))
+        return shownWindow.value!!
+    }
+
+    /**
+     * While a window of older history covers the thread, what arrives is not on screen and is not read, nor on coming back to the front; once the thread
+     * draws its newest messages again (Latest, a send, or the reader reached them), it is read with nothing else happening.
+     */
+    @Test
+    fun whatArrivesUnderAWindowOfOlderHistoryIsReadWhenItCloses() = runBlocking {
+        val saved = joined()
+        val reads = Collections.synchronizedList(mutableListOf<String>())
+        val inbox = LiveInbox(scope, saved, "0.1-test", readOnPhone = { id, _ -> reads += id })
+        val dad = "google-direct:dad"
+        inbox.start()
+        inbox.until("the inbox") { list -> list.any { it.id == dad } }
+        inbox.writesIn(dad, "Before the window")
+        inbox.open(dad)
+        readAt(saved, reads, 0, dad, "opened")
+        val window = inbox.windowOver(dad)
+        val since = reads.size
+        say("$dad Under the window")
+        inbox.until("its arrival") { list -> list.single { it.id == dad }.holdsWords("Under the window") == 1 }
+        notRead(saved, reads, since, dad, "arrived under the window")
+        inbox.setForeground(false).join()
+        inbox.setForeground(true).join()
+        notRead(saved, reads, since, dad, "back in front with the window over it")
+        inbox.leaveWindow(window.serial).join()
+        readAt(saved, reads, since, dad, "the window closed")
+        inbox.close()
+    }
+
+    /**
+     * Opened at a search result, a conversation is neither shown read nor read while the result is found and a window is over it, as on the PC: it is read
+     * once its newest messages are drawn, by the window closing or by the result being among them.
+     */
+    @Test
+    fun aConversationOpenedAtAMessageIsReadOnceItsNewestShow() = runBlocking {
+        val saved = joined()
+        val reads = Collections.synchronizedList(mutableListOf<String>())
+        val inbox = LiveInbox(scope, saved, "0.1-test", readOnPhone = { id, _ -> reads += id })
+        val dad = "google-direct:dad"
+        inbox.start()
+        inbox.until("the inbox") { list -> list.any { it.id == dad } }
+        inbox.writesIn(dad, "Newer than the result")
+        inbox.open(dad, atMessage = true)
+        val window = inbox.windowOver(dad)
+        inbox.placed(dad).join()
+        notRead(saved, reads, 0, dad, "opened in a window")
+        assertTrue("shown read", inbox.chats.value.single { it.id == dad }.unread > 0)
+        inbox.leaveWindow(window.serial).join()
+        readAt(saved, reads, 0, dad, "the window closed")
+        inbox.close(dad).join()
+        inbox.writesIn(dad, "Among the newest")
+        val since = reads.size
+        inbox.open(dad, atMessage = true)
+        inbox.until("Dad opened") { list -> list.single { it.id == dad }.let { it.loaded && it.fresh } }
+        notRead(saved, reads, since, dad, "the result not found yet")
+        inbox.placed(dad).join()
+        readAt(saved, reads, since, dad, "the result among its newest messages")
         inbox.close()
     }
 

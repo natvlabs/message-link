@@ -14,6 +14,15 @@ class OpenRequestLineTest {
         assertEquals("open request waited_ms=40 listed=yes animated=no via=notification", openRequestLine(40, true, false, "notification"))
     }
 
+    // A message asked for and not reached goes with the conversation it is in: opened again later, that one opens as any other does.
+    @Test fun theMessageToOpenAtGoesWithItsConversation() {
+        val target = com.natvlabs.messagelink.live.OpenAt("a", "message", "a", java.time.Instant.parse("2026-12-10T12:00:00Z"))
+        assertEquals("left before it was reached", null, openAtAfter(closed = "a", target, recreating = false))
+        assertEquals("set for the conversation opening as another closes", target, openAtAfter(closed = "b", target, recreating = false))
+        assertEquals("the screen made again, still on it", target, openAtAfter(closed = "a", target, recreating = true))
+        assertEquals(null, openAtAfter(closed = "a", null, recreating = false))
+    }
+
     // On a phone it slides in over the list, Settings or another conversation; not when it is the one already open, nor beside the list.
     @Test fun slidesOnlyOnAPhoneAndOnlyWhenSomethingElseShows() {
         assertTrue(openSlides(twoPane = false, last = InboxKey, id = "a"))

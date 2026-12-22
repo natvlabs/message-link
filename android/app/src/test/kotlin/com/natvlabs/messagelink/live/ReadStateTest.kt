@@ -155,6 +155,28 @@ class ReadStateTest {
         assertEquals(emptyMap<String, Instant>(), ReadHereEdits.marks(w.rows.rows[ReadHereEdits.key(me)]))
     }
 
+    /** A message on screen before its row has come (the list row lags the thread): the read reaches it, so the row that follows is not unread. */
+    @Test
+    fun aReadReachesTheNewestMessageShownWhenItsRowLags() = runBlocking {
+        val shown = at.plusSeconds(60)
+        fun lagging(chat: ChatSummary, service: Service) = ReadState.Member(chat, service, "m-newest", shown, held = true)
+        val w = World(this)
+        val sam = row("messenger:sam")
+        w.reads.read(listOf(lagging(sam, Service.Messenger)), view(Service.Messenger), me, explicit = false)
+        assertEquals("the mark every device shows", mapOf(sam.id to shown), ReadHereEdits.marks(w.rows.rows[ReadHereEdits.key(me)]))
+        assertEquals(0, w.reads.unread(row(sam.id, last = shown), view(Service.Messenger)))
+        assertEquals("something newer is unread", 2, w.reads.unread(row(sam.id, last = shown.plusSeconds(1)), view(Service.Messenger)))
+        val dad = row("google-direct:dad")
+        w.reads.read(listOf(lagging(dad, Service.GoogleMessages)), view(), me, explicit = false)
+        assertEquals(listOf(Triple(dad.id, "m-newest", false)), w.calls.told)
+        assertEquals(0, w.reads.unread(row(dad.id, last = shown), view()))
+        w.clock.pass()
+        // A row ahead of the newest message held (its activity counts more than messages) is read to its own activity.
+        val ana = row("instagram:ana", last = shown.plusSeconds(30))
+        w.reads.read(listOf(lagging(ana, Service.Instagram)), view(Service.Instagram), me, explicit = false)
+        assertEquals(ana.lastActivity, ReadHereEdits.marks(w.rows.rows[ReadHereEdits.key(me)])[ana.id])
+    }
+
     @Test
     fun earlyMarksShowAtOnceAndGoIfLeftBeforeTheServiceIsTold() = runBlocking {
         val w = World(this)
@@ -194,6 +216,25 @@ class ReadStateTest {
         w.reads.read(listOf(member(ig, Service.Instagram)), view(), me, explicit = false)
         w.clock.pass()
         assertEquals(listOf(sam.id, sam.id), w.host.refreshed)
+    }
+
+    /**
+     * A row that lagged the message read catches up, still unread: something is newer than the row that was read, so the read is not told again by itself.
+     * For Instagram each is a request.
+     */
+    @Test
+    fun aRowCatchingUpUnreadAfterTheGraceIsNotToldAgain() = runBlocking {
+        val w = World(this)
+        val shown = at.plusSeconds(60)
+        for ((id, service) in listOf("instagram:ana" to Service.Instagram, "messenger:sam" to Service.Messenger)) {
+            w.host.screen = id
+            w.host.rows[id] = row(id, last = shown)
+            w.reads.read(listOf(ReadState.Member(row(id), service, "m-newest", shown, held = true)), view(), me, explicit = false)
+            w.clock.pass()
+            assertEquals("the service's own unread shows again", 2, w.reads.unread(row(id, last = shown), view()))
+            assertEquals("$id told again", 0, w.host.readAgain)
+        }
+        assertEquals(2, w.calls.told.size)
     }
 
     @Test
