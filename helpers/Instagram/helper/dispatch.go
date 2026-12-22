@@ -92,7 +92,8 @@ func dispatch(in io.Reader, out *output, call func(context.Context, request) (an
 			}
 			reply := response{ID: j.r.ID, Error: j.refusal}
 			if reply.Error == "" {
-				if j.ctx.Err() != nil || j.mutation && closing.Load() {
+				// closing as well as the context: a read ended at teardown brings the next one here before its own is ended.
+				if j.ctx.Err() != nil || closing.Load() {
 					reply.Error = "request_cancelled"
 				} else {
 					ctx, cancel := context.WithTimeout(j.ctx, callBudget)
@@ -163,10 +164,10 @@ func dispatch(in io.Reader, out *output, call func(context.Context, request) (an
 	closing.Store(true)
 	stop()
 	close(work)
+	beside.close()
 	<-worked
 	close(downloads)
 	<-downloaded
-	beside.close()
 	if err := failed.Load(); err != nil {
 		return *err
 	}
