@@ -59,7 +59,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -341,6 +341,8 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     val drawn by remember(chatId) { derivedStateOf(referentialEqualityPolicy()) { store.thread(chatId) } }
     val open = drawn ?: return
     val chat = open.chat
+    // Older history around a message opened from a search or Saved Messages, drawn in place of the newest messages (HistoryWindow).
+    val window = open.window
     val motion = MaterialTheme.motionScheme
     DisposableEffect(chatId) {
         store.opened(chatId)
@@ -525,7 +527,7 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     // it ends the bubble waits that moment: the message that comes meanwhile grows out of the bubble's height while the
     // dots fade. Taking the bubble away first would drop the thread by its height and the message would lift it again.
     // Nothing comes: it closes.
-    val newestIncoming = remember(chat.messages) { chat.messages.lastOrNull { it.scheduledFor == null && !it.note }?.takeIf { !it.outgoing }?.id }
+    val newestIncoming = remember(open.newest) { open.newest.lastOrNull { it.scheduledFor == null && !it.note }?.takeIf { !it.outgoing }?.id }
     val typing = remember(chatId) { TypingRow(chat.typing.firstOrNull(), newestIncoming) }
     val typer = chat.typing.firstOrNull()
     val typerKey = typer?.let { it to chat.typingStatus }
@@ -533,7 +535,7 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     var handover = 0
     if (newestIncoming != typing.seenIncoming) {
         // In a group, only the message of the person typing takes the bubble's place; another's simply lands below it.
-        val fromTyper = !chat.group || chat.messages.lastOrNull { it.id == newestIncoming }?.sender?.id == typing.person?.id
+        val fromTyper = !chat.group || open.newest.lastOrNull { it.id == newestIncoming }?.sender?.id == typing.person?.id
         if (newestIncoming != null && typing.shown && chat.fresh && fromTyper) {
             handover = typing.visibleHeight()
             typing.shown = false
@@ -559,15 +561,23 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     val carried = remember(chatId) { HashMap<String, String>() }
     // Built on the inbox's thread for this very row (InboxStore.OpenThread.rows); here only for one it built none for (a send drawn ahead of the inbox).
     val built = remember(chat.messages, chat.loaded, chat.group, chat.merged) { open.rows ?: buildRows(chat) }
-    val rows = remember(built, typing.shown, chat.loadFailed) {
+    val rows = remember(built, typing.shown, chat.loadFailed, window == null) {
+        // A window's last message is not the newest: nothing that belongs below that one goes under it.
+        if (window != null) return@remember built.asReversed()
         carryStandIn(chat.messages, standIn, carried)
         keyedFrom(built, carried).let { if (typing.shown) it + ThreadRow.Typing else it }.let { if (chat.loadFailed) it + ThreadRow.LoadFailed else it }.asReversed()
     }
-    val listState = rememberLazyListState()
+    // By the id it is shown under or the service's own: one sent from here keeps the id it was sent with.
+    fun ThreadRow.holding(id: String) = (this as? ThreadRow.Said)?.messages?.firstOrNull { it.id == id || it.sourceId == id }
+    fun indexOf(id: String) = rows.indexOfFirst { it.key == id || it.holding(id) != null }
+    // A new one for each place the thread starts at: at the newest message, or at the one a window was opened for, there from its first frame.
+    val listState = rememberSaveable(open.place, saver = LazyListState.Saver) {
+        LazyListState(if (window == null) 0 else store.openAt?.let { indexOf(it.messageId) }?.coerceAtLeast(0) ?: 0)
+    }
     // A message that arrives at the bottom while the thread is at the bottom stays in view. The list keeps its first row in place by key, so a row
     // put in front of it (the list runs bottom up) lands below the edge; asked for here, during composition, the scroll is made in the same frame's
     // measure, so nothing jumps. From the server a send's own row arrives a frame after the send asked to stay at the bottom, so this is what keeps it.
-    val newest = remember(chatId) { arrayOfNulls<String>(1) }
+    val newest = remember(chatId, open.place) { arrayOfNulls<String>(1) }
     // How many messages were waiting to go when one was just scheduled, until its row is in the list; -1 otherwise.
     val scheduling = remember(chatId) { intArrayOf(-1) }
     // A message that comes in at the bottom opens up as a send does, so the thread glides up by its height rather than
@@ -604,8 +614,8 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     }
     // The receipt that folds away, on the send's timeline, as a new message joins the run it ended and takes it.
     var leaving by remember(chatId) { mutableStateOf<Leaving?>(null) }
-    val shown = remember(chatId) { arrayOfNulls<List<ThreadRow>>(1) }
-    val shownLoaded = remember(chatId) { BooleanArray(1) }
+    val shown = remember(chatId, open.place) { arrayOfNulls<List<ThreadRow>>(1) }
+    val shownLoaded = remember(chatId, open.place) { BooleanArray(1) }
     val started = remember(chatId) { ArrayList<String>() }
     // The newest of what was said: the typing bubble and messages waiting to go sit below it.
     val newestRow = rows.firstOrNull { it !is ThreadRow.Typing && it !is ThreadRow.Scheduled && it !is ThreadRow.LoadFailed }
@@ -621,7 +631,8 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     if (bottom != null && shown[0]?.firstOrNull() != bottom && shown[0] != null && atBottom()) listState.requestScrollToItem(0)
     if (newestKey != newest[0]) {
         val before = newest[0]
-        if (before != null && atBottom()) {
+        // A window's next page comes in below what is read: the thread stays where it is, by its first row's key.
+        if (before != null && window == null && atBottom()) {
             listState.requestScrollToItem(0)
             val landed = chat.fresh && newestRow is ThreadRow.Said && newestRow.messages.none { it.outgoing }
             // What a send or a landing has set is read without observing it: read here, the whole screen would compose again
@@ -660,7 +671,7 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     // replaces most of what was shown, or history coming in above, simply appears.
     val before = shown[0]
     // Only between two drawings of the conversation's own messages: the list's newest alone giving way to them is the conversation opening.
-    if (before != null && before !== rows && before.isNotEmpty() && chat.loaded && shownLoaded[0]) {
+    if (before != null && before !== rows && before.isNotEmpty() && window == null && chat.loaded && shownLoaded[0]) {
         val had = before.mapTo(HashSet()) { it.key }
         val reach = Snapshot.withoutReadObservation { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index } ?: -1
         val came = rows.take(reach + 1).filter {
@@ -704,7 +715,7 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     val pictures = LocalPictures.current
     val prefetchDensity = LocalDensity.current
     val latestRows by rememberUpdatedState(rows)
-    LaunchedEffect(chatId, pictures, prefetchDensity, chat.group, chat.spam) {
+    LaunchedEffect(chatId, listState, pictures, prefetchDensity, chat.group, chat.spam) {
         if (pictures == null) return@LaunchedEffect
         snapshotFlow {
             val info = listState.layoutInfo
@@ -752,17 +763,30 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                 DecodedPictures.prepare(picture, inline = true, { _, _ -> bytes }, want = space)
             }
     }
-    // By the id it is shown under or the service's own: one sent from here keeps the id it was sent with.
-    fun ThreadRow.holding(id: String) = (this as? ThreadRow.Said)?.messages?.firstOrNull { it.id == id || it.sourceId == id }
-    OpenAtSaved(store, chat, listState, indexOf = { id -> rows.indexOfFirst { it.key == id || it.holding(id) != null } },
+    OpenAtSaved(store, chat, listState, indexOf = { indexOf(it) },
         light = { id -> spotlight = null; spotlight = latestRows.firstNotNullOfOrNull { it.holding(id) }?.id ?: id },
         onTooFar = { scope.launch { snackbars.showSnackbar("That message is further back. Keep scrolling up to reach it.") } })
     // Near the top of what is read (the list runs bottom up), the next older page is asked for.
     val older = chat.olderAvailable
-    LaunchedEffect(chatId, older) {
+    LaunchedEffect(chatId, listState, older) {
         if (!older) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index to listState.layoutInfo.totalItemsCount }
             .collect { (last, total) -> if (last != null && last >= total - 4) store.loadOlder(chatId) }
+    }
+    // Near the bottom of a window, the page after it is; at the conversation's own newest message, the thread draws itself again.
+    val newer = window?.newerAvailable == true
+    LaunchedEffect(chatId, listState, newer) {
+        if (!newer) return@LaunchedEffect
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.firstOrNull()?.index to listState.layoutInfo.totalItemsCount }
+            .collect { (first, _) -> if (first != null && first < 4) store.loadNewer(chatId) }
+    }
+    val atNewest = window?.atNewest == true
+    LaunchedEffect(chatId, listState, atNewest) {
+        if (!atNewest) return@LaunchedEffect
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.takeIf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 64 } }
+            .collect { last ->
+                if (last != null) store.joinNewest(chatId, top = latestRows.take(last + 1).asReversed().firstNotNullOfOrNull { (it as? ThreadRow.Said)?.messages?.first()?.id })
+            }
     }
     // As Google Messages lays its chat out: the bar is a layer of its own on the deeper container colour, and the thread and composer sit on the
     // plain surface in a container whose top corners are the theme's largest, so the two read apart in light and dark alike.
@@ -1035,18 +1059,21 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                                 is ComposerSession.Send.Later -> {
                                     answered()
                                     // Kept by the server; its row comes after everything else, so the thread goes to the bottom to show it.
-                                    scheduling[0] = chat.messages.count { it.scheduledFor != null }
+                                    store.leaveWindow()
+                                    scheduling[0] = open.newest.count { it.scheduledFor != null }
                                     composer.sendLater(now.due)
                                     return@send
                                 }
                                 ComposerSession.Send.Now -> answered()
                             }
+                            // Said at the newest message, wherever in its history the thread was.
+                            store.leaveWindow()
                             // Keep the newest message as the list's anchor before it arrives, so the new one opens up from the
                             // bottom and pushes the rest up with it. Scrolling after the fact would move everything in one jump.
                             listState.requestScrollToItem(0)
                             // The receipt on the newest message sent folds away as the new one takes it, where it was on show (not yet answered, or
                             // answered before it arrived, or tapped); words that ask for attention stay where they are.
-                            val shown = chat.messages.filter { it.scheduledFor == null }
+                            val shown = open.newest.filter { it.scheduledFor == null }
                             val previous = shown.lastOrNull { it.outgoing && !it.note }
                             val answered = previous != null && shown.dropWhile { it !== previous }.any { !it.outgoing && !it.note }
                             leaving = previous?.status?.takeIf { !it.asksAttention() && (!(answered && it.arrived()) || tappedReceipt == previous.id) }
@@ -1260,13 +1287,13 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                 }
                 // The PC's Jump to latest, once the thread is about a screen up from the newest (the list runs bottom up): Material's floating action
                 // button, growing out of the corner above Send and back into it.
-                val far by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 && listState.firstVisibleItemIndex >= listState.layoutInfo.visibleItemsInfo.size } }
+                val far by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 && listState.firstVisibleItemIndex >= listState.layoutInfo.visibleItemsInfo.size } }
                 // What came in meanwhile, which the button counts as the PC's does (NewArrivals): "Latest", or "3 new".
                 val arrivals = remember(chatId) { NewArrivals() }
                 var arrived by remember(chatId) { mutableIntStateOf(0) }
-                LaunchedEffect(chat.messages, chat.fresh) { arrived = arrivals.update(chat.messages, live = chat.fresh, away = !atBottom()) }
-                LaunchedEffect(chatId) {
-                    snapshotFlow { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 64 }.collect { if (it) { arrivals.seen(); arrived = 0 } }
+                LaunchedEffect(open.newest, chat.fresh) { arrived = arrivals.update(open.newest, live = chat.fresh, away = window != null || !atBottom()) }
+                LaunchedEffect(chatId, listState, window == null) {
+                    if (window == null) snapshotFlow { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 64 }.collect { if (it) { arrivals.seen(); arrived = 0 } }
                 }
                 DatePill(listState, rows, Modifier.align(Alignment.TopCenter))
                 // Placed by a box of its own: Tip hands its modifier to the tooltip's inner wrapper, where an alignment means nothing.
@@ -1275,8 +1302,8 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                         ExtendedFloatingActionButton(
                             text = { Text(if (arrived == 0) "Latest" else "$arrived new") },
                             icon = { Icon(Symbols.ArrowDownward, null) },
-                            onClick = { scope.launch { listState.animateScrollToItem(0) } },
-                            modifier = Modifier.animateFloatingActionButton(visible = far, alignment = Alignment.BottomEnd).testTag("thread.latest")
+                            onClick = { if (window != null) store.leaveWindow() else scope.launch { listState.animateScrollToItem(0) } },
+                            modifier = Modifier.animateFloatingActionButton(visible = far || window != null, alignment = Alignment.BottomEnd).testTag("thread.latest")
                                 .semantics { contentDescription = if (arrived == 0) "Jump to latest message" else "Jump to latest, $arrived new messages" },
                         )
                     }

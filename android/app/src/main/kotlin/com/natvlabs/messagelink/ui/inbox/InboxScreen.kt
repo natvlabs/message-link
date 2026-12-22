@@ -224,7 +224,7 @@ fun InboxScreen(store: InboxStore, selectedId: String?, onOpen: (Chat) -> Unit, 
                     else if (store.view == InboxView.Saved) SavedMessagesList(store, onOpen = { item ->
                         val chat = store.listIdOf(item.chatId)?.let { store.chat(it) }
                         if (chat == null) scope.launch { snackbars.showSnackbar(SAVED_UNLISTED) }
-                        else { store.openAt = chat.id to item.message.id; onOpen(chat) }
+                        else { store.openAt = com.natvlabs.messagelink.live.OpenAt(chat.id, item.message.id, item.chatId, item.message.at); onOpen(chat) }
                     })
                     // The first row starts a little below the corners, as Google's; the last clears the button, itself above the navigation bar.
                     else if (store.query.isNotBlank()) SearchResultsList(store, listState, onOpen)

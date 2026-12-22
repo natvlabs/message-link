@@ -435,6 +435,8 @@ object Methods {
     const val ChatsSync = "chats.sync"
     const val HistorySync = "history.sync"
     const val HistoryOlder = "history.older"
+    const val HistoryWindow = "history.window"
+    const val HistoryWindowRefresh = "history.windowRefresh"
     const val HistoryChanges = "history.changes"
     const val HistoryFeed = "history.feed"
     const val HistoryVerify = "history.verify"
@@ -762,6 +764,15 @@ data class PushMessage(
     val chatId: String, val beforeTimestamp: Iso, val beforeSortKey: String, val beforeId: String, val limit: Int? = null, val heldOnly: Boolean? = null,
 )
 @Serializable data class HistoryOlderResult(val messages: List<ChatMessage> = emptyList(), val more: Boolean = false, val complete: Boolean = false)
+
+/** Around the moment [at]: up to [older] messages before it and [newer] from it on, of what the server keeps; never paged from the service. */
+@Serializable data class HistoryWindowParams(val chatId: String, val at: Iso, val older: Int, val newer: Int)
+/** [refresh]: fresher copies of some of [messages] are on their way, for history.windowRefresh to wait for. */
+@Serializable data class HistoryWindowReply(
+    val messages: List<ChatMessage> = emptyList(), val moreOlder: Boolean = false, val moreNewer: Boolean = false, val refresh: String? = null,
+)
+@Serializable data class WindowRefreshParams(val refresh: String)
+@Serializable data class WindowRefreshed(val messages: List<ChatMessage> = emptyList())
 
 @Serializable data class HistoryChangesParams(val since: String? = null)
 @Serializable data class HistoryChatRevision(val chatId: String = "", val revision: String = "")

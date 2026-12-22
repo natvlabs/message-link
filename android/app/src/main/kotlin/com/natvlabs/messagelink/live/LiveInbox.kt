@@ -49,6 +49,10 @@ import com.natvlabs.messagelink.protocol.EventKinds
 import com.natvlabs.messagelink.protocol.HistoryChange
 import com.natvlabs.messagelink.protocol.HistoryOlderParams
 import com.natvlabs.messagelink.protocol.HistoryOlderResult
+import com.natvlabs.messagelink.protocol.HistoryWindowParams
+import com.natvlabs.messagelink.protocol.HistoryWindowReply
+import com.natvlabs.messagelink.protocol.WindowRefreshParams
+import com.natvlabs.messagelink.protocol.WindowRefreshed
 import com.natvlabs.messagelink.protocol.HistoryCopyDigest
 import com.natvlabs.messagelink.protocol.HistoryFeedParams
 import com.natvlabs.messagelink.protocol.HistoryFeedResult
@@ -886,6 +890,7 @@ class LiveInbox(
                     val read = if (ids.size < 2) ids.mapNotNull { resolve(chatId, it, "open") }
                         else kotlinx.coroutines.coroutineScope { ids.map { id -> async { resolve(chatId, id, "open") } }.awaitAll().filterNotNull() }
                     for (message in read) threadCopy.resolved(chatId, conversation, message)
+                    window?.replace(chatId, read)
                     arrived += read
                 }
                 if (!change.receiptOnly) catchUp.changed(chatId)
@@ -898,7 +903,7 @@ class LiveInbox(
             }
             RealtimeKind.MessageDeleted -> {
                 val chatId = change.chatId ?: return null
-                threadCopy.edit(chatId) { messages -> messages.filter { it.id !in change.ids.orEmpty() } }
+                editShown(chatId) { messages -> messages.filter { it.id !in change.ids.orEmpty() } }
                 catchUp.changed(chatId)
                 return listOf(chatId)
             }
@@ -1097,6 +1102,7 @@ class LiveInbox(
         summaries.take(result, version, ::forgetCopy)
         for (change in result.changes) {
             // Behind the change, or started over on the server: read again from its revision when next opened, at once when it is open.
+            window?.replace(change.chatId, change.messages, change.removed)
             if (threadCopy.changed(change)) readAgainIfOpen(change.chatId)
         }
     }
@@ -1162,6 +1168,7 @@ class LiveInbox(
         val held = if (gate.onScreen(chatId) && framesCarry(chatId)) threadCopy.messagesOf(chatId) else null
         // The visit it arrived on: a read decided now is not made on a later one.
         val wanted = if (held != null) gate.stillLooking(open!!) else null
+        window?.replace(chatId, change.messages, change.removed)
         val behind = threadCopy.changed(change)
         if (serviceOf(chatId) != Service.Instagram && (change.removed.isNotEmpty() ||
                 change.messages.any { it.attachments.isNotEmpty() || it.isHidden || it.isDeleted })) photosDue = true
@@ -1270,6 +1277,26 @@ class LiveInbox(
     private fun callPreview(id: String): ChatMessage? = summaries[id]?.takeIf { MergeEdits.isCall(it) }?.preview
     private fun heldMessages(id: String): List<ChatMessage> = callPreview(id)?.let { listOf(it) } ?: threadCopy.messagesOf(id).orEmpty()
 
+    // A message the thread can be showing: one of the provider conversation [chatId] held here, or in the window open over it.
+    private fun messageIn(chatId: String, real: String): ChatMessage? = heldMessages(chatId).firstOrNull { it.id == real } ?: window?.message(chatId, real)
+
+    // The member of what the list shows as [id] that holds the message [real]; null when none here does.
+    private fun holderOf(id: String, real: String): String? = membersOf(id).firstOrNull { messageIn(it, real) != null }
+
+    /** A message shown when it was asked about: its provider conversation, and its id there. */
+    class Located internal constructor(internal val chatId: String, internal val messageId: String)
+
+    /** Where [messageIds], shown in [id], are now: what is asked of them later still reaches them once the window they were shown in is gone. */
+    suspend fun locate(id: String, messageIds: List<String>): Map<String, Located> = withContext(confined) {
+        messageIds.mapNotNull { shown -> realOf(shown).let { real -> holderOf(id, real)?.let { shown to Located(it, real) } } }.toMap()
+    }
+
+    // A change made to messages already shown, wherever they are drawn from.
+    private fun editShown(chatId: String, change: (List<ChatMessage>) -> List<ChatMessage>) {
+        threadCopy.edit(chatId, change)
+        window?.edit(chatId, change)
+    }
+
     /**
      * Pre-warms cached copies of [chatId] (or the merge that holds it) into memory ahead of opening: never opens it, changes [visible], or marks anything read.
      */
@@ -1370,7 +1397,10 @@ class LiveInbox(
     private fun missingPages(id: String) = isMerge(id) && missing(id).isNotEmpty()
 
     fun close(id: String) = scope.launch {
-        if (gate.close(id)) lookingChanged()
+        if (gate.close(id)) {
+            lookingChanged()
+            if (window?.listId == id) dropWindow()
+        }
         routeLooks.left(id)
         drafts.letGo(visible)
         // Still drawn as the screen leaves it: the diary's thread lines follow it through this last change.
@@ -1403,8 +1433,109 @@ class LiveInbox(
         }
     }
 
-    /** The next older page of what the list shows as [id] (ThreadCopy.loadOlder), from the server's whole copy. */
+    // ---- A window of older history over the open conversation (HistoryWindow) ----
+
+    private var window: HistoryWindow? = null
+
+    /**
+     * What the open thread of [listId] draws while a window is over it: its [messages] and the [rows] built from them, whether there is more to scroll
+     * into either way, and whether it has reached the conversation's own newest message ([atNewest]).
+     */
+    class ShownWindow internal constructor(
+        val serial: Int, val listId: String, val messages: List<Message>, internal val rows: List<com.natvlabs.messagelink.ui.conversation.ThreadRow>,
+        val olderAvailable: Boolean, val newerAvailable: Boolean, val atNewest: Boolean,
+    )
+
+    private val windowState = MutableStateFlow<ShownWindow?>(null)
+    /** The window over the conversation on screen; null while it draws its own messages. */
+    val shownWindow: StateFlow<ShownWindow?> = windowState.asStateFlow()
+
+    /**
+     * Opens a window around [target] over its conversation, on screen now; false when none could be read, and the caller pages back to it instead. Only
+     * what the server keeps is read, so the message can be any distance back; a service with nothing kept there (Instagram) is never asked for it.
+     */
+    suspend fun openWindow(target: OpenAt): Boolean = withContext(confined) {
+        val id = target.listId
+        if (visible != id) return@withContext false
+        val looking = gate.stillLooking(id)
+        val began = System.nanoTime()
+        var opened: HistoryWindow? = null
+        val next = HistoryWindow(id, read = { member, at, older, newer -> readWindow(member, at, older, newer, looking) },
+            calls = { membersOf(id).mapNotNull(::callPreview) }, refresh = { token -> refreshWindow(token) { opened } })
+        opened = next
+        val found = next.open(membersOf(id).filter { callPreview(it) == null }, target) && looking()
+        log("live history window opened=$found messages=${next.messages.size} took_ms=${(System.nanoTime() - began) / 1_000_000}")
+        if (!found) return@withContext false
+        window = next
+        publish(listOf(id), "window")
+        true
+    }
+
+    /** The next page after the window over [id], as the reader nears its end. */
+    fun loadNewer(id: String) = scope.launch {
+        val here = window?.takeIf { it.listId == id } ?: return@launch
+        if (here.newer { liveMessages(id) } && window === here) publish(listOf(id), "window_newer")
+    }
+
+    /** The thread draws its own messages again (Jump to latest, a send, or the reader reached them); a window opened since stays. */
+    fun leaveWindow(serial: Int) = scope.launch { if (window?.serial == serial) dropWindow() }
+
+    private fun dropWindow() {
+        window = null
+        windowState.value = null
+    }
+
+    // Asked once, on the connection open now: the person is waiting on it, and paging back is there when it does not come.
+    private suspend fun readWindow(member: String, at: Instant, older: Int, newer: Int, looking: () -> Boolean): HistoryWindowReply? = try {
+        session.openNow()?.let { on -> session.askOnce(on, Methods.HistoryWindow, paramsOf(HistoryWindowParams(member, at, older, newer)), looking) }
+            ?.let { WireJson.decodeFromJsonElement(HistoryWindowReply.serializer(), it) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log("live history window failed type=${e.javaClass.simpleName}")
+        null
+    }
+
+    // A kept copy can lack what its photo needs to be fetched: the fresher copies take their rows' place when they come. One that never does changes nothing.
+    private fun refreshWindow(token: String, of: () -> HistoryWindow?) = scope.launch {
+        val on = session.openNow() ?: return@launch
+        val fresh = runCatching {
+            session.askOnce(on, Methods.HistoryWindowRefresh, paramsOf(WindowRefreshParams(token)))?.let { WireJson.decodeFromJsonElement(WindowRefreshed.serializer(), it) }
+        }.getOrNull()?.messages.orEmpty()
+        val here = of() ?: return@launch
+        if (fresh.isEmpty()) return@launch
+        for ((chatId, messages) in fresh.groupBy { it.chatId }) here.replace(chatId, messages)
+        if (window === here) publish(listOf(here.listId), "window_refresh")
+    }
+
+    // What the open thread of [id] draws of the server's without a window: whole from its newest back to its oldest. None while its page is on the way.
+    private fun liveMessages(id: String): List<ChatMessage> {
+        val merge = merged(id)
+        val drawn = threadCopy.draw(merge?.members ?: listOfNotNull(summaries[id]), merge, ::callPreview)
+        if (!drawn.loaded) return emptyList()
+        return drawn.messages.filter { it.id !in drawn.leftOut && (drawn.from == null || !it.timestamp.isBefore(drawn.from)) }.sortedWith(WholeHistory.order)
+    }
+
+    // The window as it is now, drawn from the same [frame] as the list being published; the very object as before when nothing in it changed.
+    private fun drawWindow(frame: RowDrawing.Frame, list: List<Chat>) {
+        val here = window ?: return
+        val row = list.firstOrNull { it.id == here.listId } ?: return dropWindow()
+        val live = liveMessages(here.listId)
+        val was = windowState.value?.takeIf { it.serial == here.serial }
+        val messages = frame.window(here.listId, here.drawn(live)).let { new -> if (was == null) new else sameMessages(was.messages, new) }
+        val newer = here.moreNewer(live)
+        val atNewest = here.atNewest(live)
+        if (was != null && was.messages === messages && was.olderAvailable == here.moreOlder && was.newerAvailable == newer && was.atNewest == atNewest) return
+        val rows = if (was != null && was.messages === messages) was.rows else com.natvlabs.messagelink.ui.conversation.buildRows(row.copy(messages = messages))
+        windowState.value = ShownWindow(here.serial, here.listId, messages, rows, here.moreOlder, newer, atNewest)
+    }
+
+    /** The next older page of what the list shows as [id]: of the window over it, else from the server's whole copy (ThreadCopy.loadOlder). */
     fun loadOlder(id: String, onlyIf: () -> Boolean = { true }) = scope.launch {
+        window?.takeIf { it.listId == id }?.let { here ->
+            if (here.older() && window === here) publish(listOf(id), "window_older")
+            return@launch
+        }
         threadCopy.loadOlder(id, isMerge(id) || merged(id) != null, { membersOf(id) }, { callPreview(it) != null }, { summaries[it]?.preview },
             read = { member, oldest ->
                 session.read(Methods.HistoryOlder, paramsOf(HistoryOlderParams(member, oldest.timestamp, oldest.sortKey, oldest.id)), HistoryOlderResult.serializer())
@@ -2075,13 +2206,13 @@ class LiveInbox(
     /** Changes the words of a message of this account's, once, under one operation (as the PC's edit): shown when the service has taken it, not before. Never made again by itself. */
     suspend fun editMessage(id: String, messageId: String, original: String?, text: String): Edited = withContext(confined) {
         val real = realOf(messageId)
-        val chatId = membersOf(id).firstOrNull { member -> heldMessages(member).any { it.id == real } }
+        val chatId = holderOf(id, real)
         log("live edit found=${chatId != null}")
         chatId ?: return@withContext Edited.Refused.also { noticeFlow.tryEmit(COULD_NOT_EDIT) }
         val params = { operation: String -> paramsOf(EditParams(operation, chatId, real, original, text)) }
         when (actions.run(ConversationActions.Edit, Methods.MessagesEdit, params, kotlinx.serialization.json.JsonElement.serializer()).said()) {
             is ActionOutcome.Done -> {
-                threadCopy.edit(chatId) { messages -> messages.map { if (it.id == real) it.copy(text = text, editedAt = Instant.now()) else it } }
+                editShown(chatId) { messages -> messages.map { if (it.id == real) it.copy(text = text, editedAt = Instant.now()) else it } }
                 publish("edit")
                 Edited.Done
             }
@@ -2095,32 +2226,34 @@ class LiveInbox(
      * words saying why, when the service did not take it or did not say. Taken off here at once only for this account: for everyone, the service's own
      * copy says it was deleted.
      */
-    suspend fun deleteMessage(id: String, messageId: String, forEveryone: Boolean): Boolean = withContext(confined) {
-        val real = realOf(messageId)
-        val chatId = membersOf(id).firstOrNull { member -> heldMessages(member).any { it.id == real } }
+    suspend fun deleteMessage(id: String, messageId: String, forEveryone: Boolean, at: Located? = null): Boolean = withContext(confined) {
+        val real = realOf(at?.messageId ?: messageId)
+        val chatId = at?.chatId ?: holderOf(id, real)
         log("live delete everyone=$forEveryone found=${chatId != null}")
         chatId ?: return@withContext false
         // Shown at once: gone for this account, or drawn deleted for everyone as a service that keeps the row draws it. A refusal, no answer or a cut-short
         // call puts the message back as it was, and the server's copy says from there; one with no answer is never asked again.
         val before = threadCopy.messagesOf(chatId)?.firstOrNull { it.id == real }
+        // One only the window shows goes back into it alone: the conversation's copy never held it.
+        val over = window
+        val apart = over?.message(chatId, real)
         val shown = ShownAhead(
             show = {
-                threadCopy.edit(chatId) { messages ->
+                editShown(chatId) { messages ->
                     if (forEveryone) messages.map { if (it.id == real) it.copy(isDeleted = true) else it } else messages.filter { it.id != real }
                 }
                 publish("delete")
             },
             putBack = {
-                if (before != null) {
-                    threadCopy.edit(chatId) { messages -> Pages.with(messages.filter { it.id != real }, before, WholeHistory.order) }
-                    publish("delete_undone")
-                }
+                if (before != null) threadCopy.edit(chatId) { messages -> Pages.with(messages.filter { it.id != real }, before, WholeHistory.order) }
+                if (apart != null) over.edit(chatId) { messages -> Pages.with(messages.filter { it.id != real }, apart, WholeHistory.order) }
+                if (before != null || apart != null) publish("delete_undone")
             },
         )
         val params = { operation: String -> paramsOf(DeleteParams(operation, chatId, real, forEveryone)) }
         val outcome = actions.run(ConversationActions.DeleteMessage, Methods.MessagesDelete, params, kotlinx.serialization.json.JsonElement.serializer(), shown).said()
         if (outcome !is ActionOutcome.Done) return@withContext false
-        if (!forEveryone) threadCopy.edit(chatId) { messages -> messages.filter { it.id != real } }
+        if (!forEveryone) editShown(chatId) { messages -> messages.filter { it.id != real } }
         publish("delete")
         true
     }
@@ -2129,7 +2262,7 @@ class LiveInbox(
     suspend fun actionOptions(id: String, messageId: String): MessageActionOptions? = withContext(confined) {
         if (missingPages(id)) return@withContext null
         val real = realOf(messageId)
-        val chatId = membersOf(id).firstOrNull { member -> heldMessages(member).any { it.id == real } } ?: return@withContext null
+        val chatId = holderOf(id, real) ?: return@withContext null
         actions.messageOffers(chatId, real)
     }
 
@@ -2143,7 +2276,7 @@ class LiveInbox(
     fun react(id: String, messageId: String, emoji: String, removeOnly: Boolean = false) = scope.launch {
         if (missingPages(id)) return@launch
         val real = realOf(messageId)
-        val chatId = membersOf(id).firstOrNull { member -> heldMessages(member).any { it.id == real } } ?: return@launch
+        val chatId = holderOf(id, real) ?: return@launch
         val options = actions.reactionOffers(chatId, real) ?: return@launch
         // Only what the message offers: unknown is unavailable (a reaction a route cannot carry would reach the person as a text).
         // The person's own is taken away as the service wrote it, ❤ for a ❤️ picked.
@@ -2152,7 +2285,7 @@ class LiveInbox(
         val key = mine ?: emoji
         if (removeOnly && !remove) return@launch
         if (!remove && !options.canAdd(emoji)) return@launch
-        val before = heldMessages(chatId).firstOrNull { it.id == real }?.reactions?.map { it.key }.orEmpty()
+        val before = messageIn(chatId, real)?.reactions?.map { it.key }.orEmpty()
         val asked = Reacting(key, remove, before)
         fun drawnOver() { if (reacting.remove(real, asked)) publish(listOf(chatId), "react") }
         // Lost on the way, it stays drawn: the service's copy says whether it went.
@@ -2163,6 +2296,12 @@ class LiveInbox(
             noticeFlow.tryEmit(outcome.words)
             return@launch
         }
+        // One only the window shows may never be told of a change: made, it is the window's own copy that changes, with nothing read for it.
+        if (outcome is ActionOutcome.Done && threadCopy.messagesOf(chatId)?.any { it.id == real } != true)
+            window?.message(chatId, real)?.takeIf { now -> now.reactions.map { it.key } == before }?.let { message ->
+                window?.replace(chatId, listOf(message.reacted(key, remove, summaries[chatId])))
+                publish(listOf(chatId), "react")
+            }
         // Its copy normally follows within a second; one that never changes stops being drawn over.
         delay(REACTING_MS)
         drawnOver()
@@ -2596,6 +2735,7 @@ class LiveInbox(
         val before = published.value.associateBy { it.id }
         val noting = Noting()
         val chats = frame.all().mapTo(ArrayList()) { noting.row(before[it.id], it) }
+        drawWindow(frame, chats)
         keep(frame.effects)
         buildOpenRows(chats)
         published.value = chats
@@ -2631,6 +2771,7 @@ class LiveInbox(
             val drawn = frame.row(listId)
             if ((index < 0) != (drawn == null)) { keep(frame.effects); return publish(why) }
             if (index >= 0) next[index] = noting.row(next[index], drawn!!)
+            if (listId == window?.listId) drawWindow(frame, next)
         }
         keep(frame.effects)
         buildOpenRows(next)
@@ -2806,9 +2947,9 @@ class LiveInbox(
      */
     fun setSaved(id: String, messageId: String, on: Boolean) = scope.launch {
         val real = realOf(messageId)
-        val chatId = membersOf(id).firstOrNull { member -> heldMessages(member).any { it.id == real } }
+        val chatId = holderOf(id, real)
         val chat = chatId?.let { summaries[it] ?: shared().merges.flatMap { m -> m.members }.firstOrNull { m -> m.id == it } }
-        val message = chatId?.let { heldMessages(it).firstOrNull { m -> m.id == real } }
+        val message = chatId?.let { messageIn(it, real) }
         val savedScope = chat?.let { SavedRows.scopeFor(it, savedScopes) }
         log("live saved on=$on found=${message != null} scoped=${savedScope != null}")
         if (chat == null || message == null || savedScope == null) { noticeFlow.tryEmit(SavedRows.FAILED); return@launch }
