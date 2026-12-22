@@ -58,6 +58,8 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
     // waiting for the conversation list to be read again.
     public event EventHandler<ChatSnooze>? Snoozed;
     public event EventHandler<string>? Muted;
+    // Raised with each conversation whose own Mark unread a notification's Mark read cleared.
+    public event EventHandler<string>? MarkedUnreadCleared;
     public async Task HandleAsync(string id, string action, string? text)
     {
         if (action is not ("reply" or "read" or "snooze" or "mute") || !NotificationIdentity.IsValidId(id)) return;
@@ -120,6 +122,7 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
         var stateAfter = NotificationActionState.Unknown;
         string result;
         string? pendingId = null;
+        var shownAs = record.ChatId;
         try
         {
             // A cold activation must not operate on a newly replaced connection.
@@ -132,6 +135,9 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
             else if (action == "read")
             {
                 if (!await reads.CanMarkReadAsync(record.ChatId)) throw new InvalidOperationException("Mark read is unavailable.");
+                // Found before the read, which can leave the server without its copy of a call: looked up after it, the call would be asked of its service.
+                try { shownAs = await ActionTargetAsync(record.ChatId); }
+                catch (Exception) { /* The read is the service's own, whatever shows the conversation here. */ }
                 if (!await AccountCurrentAsync(record)) throw new InvalidOperationException("Connection changed.");
                 await reads.MarkReadAsync(record.ChatId, record.MessageId);
                 stateAfter = NotificationActionState.Complete; result = "Marked read through this message.";
@@ -166,11 +172,27 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
                 : prior! with { ReadState = stateAfter };
             return (updated, updated);
         });
+        if (action == "read" && !record.IsTest && stateAfter == NotificationActionState.Complete) await ClearMarkedUnreadAsync(record, shownAs);
         // Success needs no second notification: an accepted reply shows its delivery in the conversation, and a
         // "delivery pending" toast could arrive even after the message had been delivered. Tests and problems still report.
         if (!record.IsTest && stateAfter is NotificationActionState.Accepted or NotificationActionState.Complete)
         { await presenter.RemoveAsync(record.Id); return; }
         await presenter.ShowResultAsync(record, result);
+    }
+    // Reading a conversation undoes the person's own Mark unread, as reading it in a window does: the merge's, when one shows it, and that of
+    // every conversation shown with it. No conversation is looked up again: from a cold start that can be another request to its service.
+    private async Task ClearMarkedUnreadAsync(NotificationRecord record, string shownAs)
+    {
+        try
+        {
+            if (record.Profile != await NotificationIdentity.ProfileAsync(tokens)) return;
+            if (merges?.Find(shownAs) is { MarkedUnread: true }) await merges.SetAsync(shownAs, g => g with { MarkedUnread = false });
+            if (localPreferences is null) return;
+            string[] shown = [shownAs, record.ChatId, .. merges?.Members(shownAs).Select(member => member.Id) ?? []];
+            await foreach (var id in ConversationPreferences.ClearMarkedUnreadAsync(localPreferences, record.Profile, shown.Distinct(StringComparer.Ordinal)))
+                MarkedUnreadCleared?.Invoke(this, id);
+        }
+        catch (Exception) { /* The service took the read, which stands. The mark stays until the conversation is next read. */ }
     }
     private async Task<string> ActionTargetAsync(string id)
     {

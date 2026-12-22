@@ -269,6 +269,105 @@ internal static class NotificationChecks
             await fixture.Router.HandleAsync(fixture.Id, "read", null);
             Check(fixture.Backend.Reads == 0 && fixture.Presenter.LastResult?.Contains("Mark read") == true);
         });
+        await Test("Mark read clears the user's own unread mark once and tells an open window", async () =>
+        {
+            var fixture = await Fixture.CreateAsync(); fixture.Local.MarkedUnread.Add("c");
+            var router = fixture.Router; var cleared = new List<string>();
+            router.MarkedUnreadCleared += (_, id) => cleared.Add(id);
+            await router.HandleAsync(fixture.Id, "read", null);
+            Check(fixture.Local.MarkedUnread.Count == 0 && fixture.Local.Writes == 1 && cleared is ["c"]);
+            Check(fixture.Backend.Reads == 1 && fixture.Store.Record!.ReadState == NotificationActionState.Complete);
+        });
+        await Test("Mark read writes no unread mark where none is set", async () =>
+        {
+            var fixture = await Fixture.CreateAsync();
+            var router = fixture.Router; var cleared = new List<string>();
+            router.MarkedUnreadCleared += (_, id) => cleared.Add(id);
+            await router.HandleAsync(fixture.Id, "read", null);
+            Check(fixture.Local.Writes == 0 && cleared.Count == 0 && fixture.Backend.Reads == 1);
+        });
+        foreach (var kept in new[] { "unavailable", "failed", "test", "another account" })
+            await Test($"Mark read keeps the user's own unread mark when the read did not happen: {kept}", async () =>
+            {
+                var fixture = await Fixture.CreateAsync(); fixture.Local.MarkedUnread.Add("c");
+                switch (kept)
+                {
+                    case "unavailable": fixture.Backend.CanRead = false; break;
+                    case "failed": fixture.Backend.ReadFails = true; break;
+                    case "test": fixture.Store.Record = fixture.Store.Record! with { IsTest = true }; break;
+                    default: fixture.Scopes.Scope = "different-secondary-owner"; break;
+                }
+                await fixture.Router.HandleAsync(fixture.Id, "read", null);
+                Check(fixture.Local.MarkedUnread.Contains("c") && fixture.Local.Writes == 0 && fixture.Backend.Reads == (kept == "failed" ? 1 : 0));
+            });
+        await Test("A read the service took stays complete when the unread mark cannot be saved", async () =>
+        {
+            var fixture = await Fixture.CreateAsync(); fixture.Local.MarkedUnread.Add("c"); fixture.Local.Fails = true;
+            await fixture.Router.HandleAsync(fixture.Id, "read", null);
+            Check(fixture.Store.Record!.ReadState == NotificationActionState.Complete && fixture.Presenter.LastResult is null && fixture.Presenter.Removed.Count == 1);
+            Check(fixture.Backend.Reads == 1);
+        });
+        // Cold: Windows started the app for this action alone, so the merges are read from what was saved and no conversation has been seen.
+        foreach (var cold in new[] { false, true })
+            await Test($"Mark read clears a merged conversation's unread mark and its members'{(cold ? " from a cold start" : "")}", async () =>
+            {
+                var f = await Fixture.CreateAsync();
+                var a = f.Backend.Chat with { Id = "messenger:a", Network = "Messenger", Participants = [new("synthetic-a", "Synthetic")] };
+                var b = a with { Id = "instagram:b", Network = "Instagram", AccountId = "second" };
+                var rows = new MemoryState();
+                var merges = new MergedConversations(new PrivateState(rows, f.Tokens));
+                var mergedId = await merges.MergeAsync("Synthetic linked person", [a, b]);
+                await merges.SetAsync(mergedId, g => g with { MarkedUnread = true, SnoozedUntil = DateTimeOffset.UtcNow.AddHours(1) });
+                f.Local.MarkedUnread.Add(b.Id);
+                if (cold) merges = new MergedConversations(new PrivateState(rows, f.Tokens));
+                f.Store.Record = f.Store.Record! with { ChatId = a.Id };
+                var router = new NotificationActionRouter(f.Store, f.Tokens, f.Backend, f.Backend, f.Presenter, f.Snoozes, merges, f.Local, chats: f.Backend);
+                var cleared = new List<string>(); router.MarkedUnreadCleared += (_, id) => cleared.Add(id);
+                await router.HandleAsync(f.Id, "read", null);
+                // The mark alone: a reminder set on the conversation is left as it is.
+                Check(merges.Find(mergedId) is { MarkedUnread: false, SnoozedUntil: not null } && f.Local.MarkedUnread.Count == 0 && f.Local.Writes == 1);
+                Check(cleared is ["instagram:b"] && f.Backend.Reads == 1 && f.Snoozes.Writes == 0);
+                // Nothing marked: the merges are left as they are.
+                var written = rows.Writes; f.Store.Record = f.Store.Record! with { ReadState = NotificationActionState.None };
+                await router.HandleAsync(f.Id, "read", null);
+                Check(f.Backend.Reads == 2 && rows.Writes == written && f.Local.Writes == 1);
+            });
+        // The mark is the Google Messages conversation's own, whichever of its texts and linked calls the notification was for.
+        foreach (var cold in new[] { false, true })
+            foreach (var called in new[] { false, true })
+                await Test($"Mark read on {(called ? "a linked missed call" : "a text with linked calls")} clears the conversation's unread mark{(cold ? " from a cold start" : "")}", async () =>
+                {
+                    var f = await Fixture.CreateAsync();
+                    var text = VoiceLinked.Text(DateTimeOffset.UtcNow); var call = VoiceLinked.Call(DateTimeOffset.UtcNow);
+                    f.Backend.Chats[text.Id] = text; f.Backend.Chats[call.Id] = call;
+                    var rows = new MemoryState(); var state = new PrivateState(rows, f.Tokens);
+                    var merges = new MergedConversations(state);
+                    await VoiceLinked.LinkAsync(rows, state, merges, text, call);
+                    if (cold) merges = new MergedConversations(new PrivateState(rows, f.Tokens));
+                    f.Local.MarkedUnread.Add(text.Id);
+                    f.Store.Record = f.Store.Record! with { ChatId = called ? call.Id : text.Id };
+                    var router = new NotificationActionRouter(f.Store, f.Tokens, f.Backend, f.Backend, f.Presenter, f.Snoozes, merges, f.Local, chats: f.Backend);
+                    var cleared = new List<string>(); router.MarkedUnreadCleared += (_, id) => cleared.Add(id);
+                    await router.HandleAsync(f.Id, "read", null);
+                    Check(f.Local.MarkedUnread.Count == 0 && f.Local.Writes == 1 && cleared.Count == 1 && cleared[0] == text.Id && f.Backend.Reads == 1);
+                });
+        // From a cold start a conversation lookup goes to the server, which can ask its service: an Instagram read of its scarce budget, or Voice's whole list.
+        await Test("Mark read looks no conversation up again once its service took the read", async () =>
+        {
+            var f = await Fixture.CreateAsync();
+            var text = VoiceLinked.Text(DateTimeOffset.UtcNow); var call = VoiceLinked.Call(DateTimeOffset.UtcNow);
+            f.Backend.Chats[text.Id] = text; f.Backend.Chats[call.Id] = call;
+            var rows = new MemoryState(); var state = new PrivateState(rows, f.Tokens);
+            await VoiceLinked.LinkAsync(rows, state, new MergedConversations(state), text, call);
+            f.Local.MarkedUnread.Add(text.Id);
+            f.Store.Record = f.Store.Record! with { ChatId = call.Id };
+            var lookups = 0; var atRead = -1;
+            f.Backend.OnRead = () => atRead = lookups + f.Scopes.ChatLookups;
+            var router = new NotificationActionRouter(f.Store, f.Tokens, f.Backend, f.Backend, f.Presenter, f.Snoozes, new MergedConversations(new PrivateState(rows, f.Tokens)),
+                f.Local, f.Scopes, chats: new CountingChatReader(f.Backend, () => lookups++));
+            await router.HandleAsync(f.Id, "read", null);
+            Check(f.Local.MarkedUnread.Count == 0 && f.Backend.Reads == 1 && lookups + f.Scopes.ChatLookups == atRead);
+        });
         await Test("Notification mute is local, refreshes the list and rejects stale account actions", async () =>
         {
             var fixture = await Fixture.CreateAsync();
@@ -921,9 +1020,9 @@ internal static class NotificationChecks
     private class Backend : IMessageSender, IReadStateWriter, IChatReader, IMessagePeek
     {
         public ValueTask<ChatMessage?> PeekAsync(string chatId, string messageId, CancellationToken cancellationToken = default) => ValueTask.FromResult<ChatMessage?>(Message);
-        public int Sends, Reads; public string? ReadMessage; public Action? BeforeSend, BeforeResolve;
+        public int Sends, Reads; public string? ReadMessage; public Action? BeforeSend, BeforeResolve, OnRead;
         public int PermissionChecks;
-        public bool CanRead = true;
+        public bool CanRead = true, ReadFails;
         public Dictionary<string, ChatSummary> Chats = [];
         public Dictionary<(string Chat, string Message), ChatMessage> Messages = [];
         public ChatSummary Chat = new("c", "a", "Chat", "Network", "single", null, 1, false, false, false, false, null, null, [], null, null, ChatCapabilities.Unknown, [], 0);
@@ -933,7 +1032,8 @@ internal static class NotificationChecks
         public Task<ChatMessage> ResolveMessageAsync(string chatId, string messageId, CancellationToken cancellationToken = default)
         { BeforeResolve?.Invoke(); return Task.FromResult(Messages.GetValueOrDefault((chatId, messageId)) ?? Message); }
         public Task<bool> CanMarkReadAsync(string chatId, CancellationToken cancellationToken = default) => Task.FromResult(CanRead);
-        public Task MarkReadAsync(string chatId, string messageId, CancellationToken cancellationToken = default) { Reads++; ReadMessage = messageId; return Task.CompletedTask; }
+        public Task MarkReadAsync(string chatId, string messageId, CancellationToken cancellationToken = default)
+        { Reads++; ReadMessage = messageId; OnRead?.Invoke(); return ReadFails ? Task.FromException(new IOException("synthetic")) : Task.CompletedTask; }
         public Task<ChatSummary> GetChatAsync(string chatId, CancellationToken cancellationToken = default) => Task.FromResult(Chats.GetValueOrDefault(chatId) ?? Chat);
         public Task<Page<ChatSummary>> GetChatsAsync(string? olderThan = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<Page<ChatMessage>> GetMessagesAsync(string chatId, string? olderThan = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -968,9 +1068,16 @@ internal static class NotificationChecks
     }
     private sealed class LocalPreferences : ILocalChatPreferences
     {
-        public bool Muted; public int Writes;
-        public Task<LocalChatPreferences> GetAsync(string profile, string chatId, CancellationToken cancellationToken = default) => Task.FromResult(new LocalChatPreferences(Muted: Muted));
+        public bool Muted, Fails; public int Writes;
+        public readonly HashSet<string> MarkedUnread = new(StringComparer.Ordinal);
+        public Task<LocalChatPreferences> GetAsync(string profile, string chatId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new LocalChatPreferences(Muted: Muted, MarkedUnread: MarkedUnread.Contains(chatId)));
         public Task SetAsync(string profile, string chatId, ChatSetting setting, bool value, CancellationToken cancellationToken = default)
-        { Check(setting == ChatSetting.Muted); Muted = value; Writes++; return Task.CompletedTask; }
+        {
+            if (Fails) throw new IOException("synthetic");
+            Check(setting == ChatSetting.Muted || setting == ChatSetting.MarkedUnread && !value);
+            if (setting == ChatSetting.Muted) Muted = value; else MarkedUnread.Remove(chatId);
+            Writes++; return Task.CompletedTask;
+        }
     }
 }

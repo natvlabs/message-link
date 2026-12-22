@@ -175,12 +175,24 @@ public sealed class ConversationPreferences(ILocalChatPreferences preferences, I
     private async Task ClearMembersMarkedAsync(string mergedId)
     {
         if (await ProfileEpochs.ReadAsync(tokens) is not { Profile: { } profile } at) return;
-        foreach (var member in merges.Members(mergedId))
+        await foreach (var id in ClearMarkedUnreadAsync(preferences, profile, merges.Members(mergedId).Select(member => member.Id)))
         {
-            if (!(await preferences.GetAsync(profile, member.Id)).MarkedUnread) continue;
-            await preferences.SetAsync(profile, member.Id, ChatSetting.MarkedUnread, false);
             if (await MovedAsync(at)) return;
-            chats.ApplyLocalSetting(member.Id, ChatSetting.MarkedUnread, false);
+            chats.ApplyLocalSetting(id, ChatSetting.MarkedUnread, false);
+        }
+    }
+
+    /// <summary>
+    /// Takes the saved mark off those of <paramref name="chatIds"/> marked unread, giving each once its row is written; the rest are not written.
+    /// Needs no conversation list: a notification's Mark read (<see cref="NotificationActionRouter"/>) can run before one is loaded.
+    /// </summary>
+    internal static async IAsyncEnumerable<string> ClearMarkedUnreadAsync(ILocalChatPreferences preferences, string profile, IEnumerable<string> chatIds)
+    {
+        foreach (var id in chatIds)
+        {
+            if (!(await preferences.GetAsync(profile, id)).MarkedUnread) continue;
+            await preferences.SetAsync(profile, id, ChatSetting.MarkedUnread, false);
+            yield return id;
         }
     }
 }
