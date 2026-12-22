@@ -35,6 +35,8 @@ import com.natvlabs.messagelink.protocol.HistoryFeedParams
 import com.natvlabs.messagelink.protocol.HistoryFeedResult
 import com.natvlabs.messagelink.protocol.HistoryOlderParams
 import com.natvlabs.messagelink.protocol.HistoryOlderResult
+import com.natvlabs.messagelink.protocol.HistoryWindowParams
+import com.natvlabs.messagelink.protocol.HistoryWindowReply
 import com.natvlabs.messagelink.protocol.HistoryRowChange
 import com.natvlabs.messagelink.protocol.HistorySyncParams
 import com.natvlabs.messagelink.protocol.HistorySyncResult
@@ -269,6 +271,7 @@ class SampleServer(
         Methods.HistoryFeed -> encode(HistoryFeedResult.serializer(), feed(decode(HistoryFeedParams.serializer(), params)))
         Methods.HistorySync -> encode(HistorySyncResult.serializer(), sync(decode(HistorySyncParams.serializer(), params)))
         Methods.HistoryOlder -> encode(HistoryOlderResult.serializer(), older(decode(HistoryOlderParams.serializer(), params)))
+        Methods.HistoryWindow -> encode(HistoryWindowReply.serializer(), window(decode(HistoryWindowParams.serializer(), params)))
         // The copies are never compared here: each is said to be unknown, and nothing is read again for it.
         Methods.HistoryVerify -> encode(HistoryVerifyResult.serializer(),
             HistoryVerifyResult(decode(HistoryVerifyParams.serializer(), params).chats.map { HistoryCopyCheck(it.chatId, "unknown") }))
@@ -429,6 +432,11 @@ class SampleServer(
         val page = before.takeLast(params.limit ?: PAGE)
         val more = before.size > page.size
         return HistoryOlderResult(page, more, complete = !more)
+    }
+
+    private fun window(params: HistoryWindowParams): HistoryWindowReply {
+        val (before, after) = chat(params.chatId).messages.partition { it.timestamp < params.at }
+        return HistoryWindowReply(before.takeLast(params.older) + after.take(params.newer), before.size > params.older, after.size > params.newer)
     }
 
     // ---- The made-up people's side: what a send, a read or a setting does there ----

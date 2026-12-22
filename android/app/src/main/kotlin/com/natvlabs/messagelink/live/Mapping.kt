@@ -249,12 +249,21 @@ fun albumOf(message: ChatMessage, shown: Message): List<Message> {
 private fun aspectOf(attachment: MessageAttachment) =
     if ((attachment.width ?: 0.0) > 0 && (attachment.height ?: 0.0) > 0) (attachment.width!! / attachment.height!!).toFloat() else 4f / 3f
 
+private fun com.natvlabs.messagelink.protocol.MessageReaction.isOwn(chat: ChatSummary?) =
+    participantId == chat?.accountId || chat?.participants?.any { it.id == participantId && it.isSelf == true } == true
+
+/** The message once this account's reaction [key] is on it, or off it ([remove]): the services keep one for each person. */
+internal fun ChatMessage.reacted(key: String, remove: Boolean, chat: ChatSummary?): ChatMessage {
+    val others = reactions.filterNot { it.isOwn(chat) }
+    return copy(reactions = if (remove) others else others + com.natvlabs.messagelink.protocol.MessageReaction(key, chat?.accountId.orEmpty()))
+}
+
 // Who made a reaction, as the PC names them (MessageItemViewModel.ReactionChips): this account, someone the conversation lists, whoever wrote the
 // message, the one other person of a one-to-one, else Someone.
 private fun reactionBy(reaction: com.natvlabs.messagelink.protocol.MessageReaction, message: ChatMessage, chat: ChatSummary?): com.natvlabs.messagelink.model.ReactionBy {
     val id = reaction.participantId
     val person = chat?.participants?.firstOrNull { it.id == id }
-    if (person?.isSelf == true || id == chat?.accountId) return com.natvlabs.messagelink.model.ReactionBy(reaction.key, null)
+    if (reaction.isOwn(chat)) return com.natvlabs.messagelink.model.ReactionBy(reaction.key, null)
     val name = person?.displayName?.ifBlank { null } ?: message.senderName?.takeIf { id == message.senderId }?.ifBlank { null }
         ?: chat?.takeIf { it.type != "group" }?.title?.ifBlank { null } ?: "Someone"
     return com.natvlabs.messagelink.model.ReactionBy(reaction.key, Person(id, name, tintOf(id), person?.let { faceOf(chat.id, it.id, it.avatarUrl) }))

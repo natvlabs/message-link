@@ -1,6 +1,7 @@
 package com.natvlabs.messagelink.sample
 
 import com.natvlabs.messagelink.live.LiveInbox
+import com.natvlabs.messagelink.live.OpenAt
 import com.natvlabs.messagelink.model.Body
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.Scheduled
@@ -78,6 +79,54 @@ class DemoInboxTest {
         val local = inbox.send(leoId, "Dinner tomorrow?", opened.members.first(), null).ids.single()
         until("the send read") { l -> l.of(leoId).messages.any { it.id == local && it.status == Status.Read } }
         until("Tommy's answer") { l -> l.of(leoId).messages.any { !it.outgoing && (it.body as? Body.Text)?.text == "Sounds good!" } }
+    }
+
+    /** A search result far back opens in a window over the conversation: its row and copy stay as they are, and the window reaches back to them. */
+    @Test
+    fun opensAWindowAroundAnOldMessage() = runBlocking<Unit> {
+        started()
+        val id = SampleWorld.messenger("tommy")
+        inbox.open(id)
+        val opened = until("Tommy opened") { l -> l.of(id).loaded && l.of(id).fresh }.of(id)
+        fun Chat.old(n: Int) = messages.none { (it.body as? Body.Text)?.text == "Older message $n of 120" }
+        assertTrue("not on the first page", opened.old(3))
+        val hit = inbox.historySearch.first("Older message 3 of 120", null).hits.map { it.message!! }.single { it.text == "Older message 3 of 120" }
+        val target = OpenAt(id, hit.id, hit.chatId, hit.timestamp)
+        assertFalse("not for a conversation that is not open", inbox.openWindow(target.copy(listId = SampleWorld.messenger("danielle"))))
+        assertTrue(inbox.openWindow(target))
+        val shown = inbox.shownWindow.value!!
+        assertTrue(shown.messages.any { it.id == hit.id })
+        assertFalse("nothing is older than the first message", shown.olderAvailable)
+        assertEquals("the conversation's own messages stay as they were", opened.messages.map { it.id }, inbox.chats.value.of(id).messages.map { it.id })
+        // What a message offers, and a delete, work on one only the window holds.
+        val sent = shown.messages.first { it.outgoing }
+        assertTrue(inbox.actionOptions(id, sent.id)!!.canDeleteForMe)
+        assertTrue(inbox.deleteMessage(id, sent.id, forEveryone = false))
+        withTimeout(10_000) { inbox.shownWindow.first { w -> w!!.messages.none { it.id == sent.id } } }
+        // A reaction stays on it, in place of the one before, with the drawing over it long gone.
+        val told = shown.messages.first { !it.outgoing }.id
+        for (emoji in listOf("👍", "😂")) {
+            inbox.react(id, told, emoji)
+            withTimeout(10_000) { inbox.shownWindow.first { w -> w!!.messages.single { it.id == told }.reactions == listOf(emoji) } }
+        }
+        // One of several picked is still deleted when the thread has gone back to its newest meanwhile.
+        val picked = shown.messages.last { it.outgoing && opened.messages.none { m -> m.id == it.id } }.id
+        val at = inbox.locate(id, listOf(picked))
+        inbox.leaveWindow(inbox.shownWindow.value!!.serial).join()
+        assertTrue(inbox.deleteMessage(id, picked, forEveryone = false, at[picked]))
+        assertTrue(inbox.openWindow(target))
+        assertTrue(inbox.shownWindow.value!!.messages.none { it.id == picked })
+        // Down to the newest, whole on the way.
+        while (inbox.shownWindow.value!!.newerAvailable) inbox.loadNewer(id).join()
+        val down = inbox.shownWindow.value!!
+        assertTrue(down.atNewest)
+        assertEquals(opened.messages.last { it.scheduledFor == null }.id, down.messages.last().id)
+        inbox.leaveWindow(down.serial).join()
+        assertEquals(null, inbox.shownWindow.value)
+        // Left with the conversation, too.
+        assertTrue(inbox.openWindow(target))
+        inbox.close(id).join()
+        assertEquals(null, inbox.shownWindow.value)
     }
 
     @Test

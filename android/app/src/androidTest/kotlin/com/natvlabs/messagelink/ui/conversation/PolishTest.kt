@@ -231,9 +231,8 @@ class PolishTest {
         assertTrue("Still on the first photo", device.hasObject(By.text("1 / 2")))
     }
 
-    @Test fun aSearchResultOpensItsConversationAtThatMessage() = sample { scenario ->
-        // Tommy's is in the list already, its message further back than the newest page.
-        val words = "Older message 37 of 120"
+    /** Opens Tommy's, which is in the list already, from a search result for [words], further back than its newest page. */
+    private fun openFromSearch(scenario: ActivityScenario<MainActivity>, words: String) {
         device.pressBack()
         assertNotNull(device.wait(Until.findObject(By.res("list.container")), 5_000))
         scenario.onActivity { ViewModelProvider(it)[InboxStore::class.java].query = words }
@@ -245,6 +244,48 @@ class PolishTest {
         open.click()
         assertNotNull(device.wait(Until.findObject(By.res("compose.field")), 10_000))
         assertNotNull("The conversation must open at the message found", device.wait(Until.findObject(By.textContains(words)), 10_000))
+    }
+
+    @Test fun aSearchResultOpensItsConversationAtThatMessage() = sample { scenario ->
+        openFromSearch(scenario, "Older message 37 of 120")
+        assertFalse("and stays there", device.wait(Until.gone(By.textContains("Older message 37 of 120")), 4_000))
+        // Back at the newest in one tap, though none of what lies between was read.
+        val latest = device.wait(Until.findObject(By.desc("Jump to latest message")), 5_000)
+        assertNotNull(latest)
+        latest.click()
+        assertNotNull(device.wait(Until.findObject(By.textContains("Deal")), 5_000))
+        assertTrue(device.wait(Until.gone(By.desc("Jump to latest message")), 5_000))
+    }
+
+    @Test fun readingOnFromASearchResultReachesTheNewestMessage() = sample { scenario ->
+        openFromSearch(scenario, "Older message 5 of 120")
+        // Every message on the way comes by, in order: none is skipped where a page, or the conversation's own messages, join what is read.
+        val seen = java.util.TreeSet<Int>()
+        val number = Regex("Older message (\\d+) of 120")
+        fun look() = device.findObjects(By.textContains("Older message")).forEach { found ->
+            runCatching { found.text }.getOrNull()?.let(number::find)?.let { seen += it.groupValues[1].toInt() }
+        }
+        look()
+        for (i in 1..80) {
+            if (device.hasObject(By.textContains("Deal"))) break
+            device.swipe(device.displayWidth / 2, device.displayHeight * 6 / 10, device.displayWidth / 2, device.displayHeight * 3 / 10, 40)
+            look()
+        }
+        assertNotNull("The newest message is reached by scrolling", device.wait(Until.findObject(By.textContains("Deal")), 5_000))
+        assertEquals((5..120).toList(), seen.filter { it >= 5 })
+        repeat(3) { device.swipe(device.displayWidth / 2, device.displayHeight * 6 / 10, device.displayWidth / 2, device.displayHeight * 3 / 10, 20) }
+        assertTrue("It is the conversation itself again", device.wait(Until.gone(By.desc("Jump to latest message")), 5_000))
+    }
+
+    @Test fun aSendFromASearchResultShowsAtTheNewest() = sample { scenario ->
+        openFromSearch(scenario, "Older message 37 of 120")
+        device.findObject(By.clazz("android.widget.EditText")).text = "Found it again"
+        // The button is the microphone until there are words to send.
+        val send = device.wait(Until.findObject(By.desc("Send")), 5_000)
+        assertNotNull(send)
+        send.click()
+        assertNotNull(device.wait(Until.findObject(By.text("Found it again")), 5_000))
+        assertNotNull(device.wait(Until.findObject(By.textContains("Deal")), 5_000))
     }
 
     @Test fun scrollingBackShowsTheDayAndTheWayBackToTheLatest() = sample(SampleWorld.messenger("tommy")) {

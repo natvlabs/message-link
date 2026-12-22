@@ -774,6 +774,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         watch = viewModelScope.launch {
             // The whole list in one write: the screens see it change once, and rows the inbox kept the same are the same objects (LiveInbox.publish).
             launch { inbox.chats.collect { list -> applyTimes.time({ list.size }) { inboxChats = list; chats = withAhead(list) } } }
+            launch { inbox.shownWindow.collect(::windowDrawn) }
             launch { inbox.saved.collect { this@InboxStore.saved = it } }
             launch { inbox.link.collect { link = it } }
             launch { inbox.loading.collect { loading = it } }
@@ -913,16 +914,24 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
 
     /**
      * [chat]: a conversation as its open thread draws it (ThreadCopy.thread), whole once its page is here, without what is newer than its copy while that
-     * page comes. [rows]: its rows as the live inbox built them for this very row, off the main thread; null when it built none for it.
+     * page comes. [rows]: its rows as the live inbox built them for this very row, off the main thread; null when it built none for it. [window]: the
+     * older history [chat] draws in place of its newest messages, which are [newest] then. [place] changes when the thread starts afresh somewhere else
+     * (a window opened, or left for the newest), so nothing it scrolls or animates by carries over.
      */
-    class OpenThread internal constructor(val chat: Chat, internal val rows: List<com.natvlabs.messagelink.ui.conversation.ThreadRow>?, internal val from: Chat)
+    class OpenThread internal constructor(
+        val chat: Chat, internal val rows: List<com.natvlabs.messagelink.ui.conversation.ThreadRow>?, internal val from: Chat,
+        val newest: List<Message>, internal val window: com.natvlabs.messagelink.live.LiveInbox.ShownWindow?, val place: Int,
+    )
 
     /** [id]'s open thread; the same object while its row is the same, so the screen reading it composes again only when it changed. */
     fun thread(id: String): OpenThread? {
         val row = chat(id) ?: return null
-        val built = live?.openRows?.takeIf { it.row === row }?.rows
-        drawnThread?.let { if (it.from === row && (it.rows != null || built == null)) return it }
-        return OpenThread(com.natvlabs.messagelink.live.ThreadCopy.thread(row), built, row).also { drawnThread = it }
+        val over = window?.takeIf { it.listId == id }
+        val built = over?.rows ?: live?.openRows?.takeIf { it.row === row }?.rows
+        drawnThread?.let { if (it.from === row && it.window === over && it.place == threadPlace && (it.rows != null || built == null)) return it }
+        val own = com.natvlabs.messagelink.live.ThreadCopy.thread(row)
+        val chat = if (over == null) own else own.copy(messages = over.messages, loaded = true, loadFailed = false, olderAvailable = over.olderAvailable)
+        return OpenThread(chat, built, row, own.messages, over, threadPlace).also { drawnThread = it }
     }
 
     // The thread last drawn: the screen asks again on every change to the list.
@@ -1054,7 +1063,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     fun openSearchConversation(match: MessageMatch) {
         val id = match.message.chatId ?: match.chat.id
         val listed = listIdOf(id)
-        openAt = (listed ?: id) to (match.message.sourceId ?: match.message.id)
+        openAt = com.natvlabs.messagelink.live.OpenAt(listed ?: id, match.message.sourceId ?: match.message.id, id, match.message.at)
         requestOpen(id, via = "search")
         if (listed == null) match.source?.let { live?.showSearchConversation(it.chat) }
     }
@@ -1472,8 +1481,50 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
 
     // ---- Star: the PC's Saved Messages, on the server's shared rows ----
 
-    /** A message to show when its conversation opens (from Saved Messages): the list's id and the message's. */
-    var openAt by mutableStateOf<Pair<String, String>?>(null)
+    /** A message to show when its conversation opens (from Saved Messages or a search result). */
+    var openAt by mutableStateOf<com.natvlabs.messagelink.live.OpenAt?>(null)
+
+    /** Opens a window of older history around [target] over its open conversation; false when the server keeps none there (LiveInbox.openWindow). */
+    suspend fun openWindow(target: com.natvlabs.messagelink.live.OpenAt): Boolean = live?.openWindow(target) == true
+
+    /** The next page after the window over [id]. */
+    fun loadNewer(id: String) { live?.loadNewer(id) }
+
+    /** Back to the newest messages of the conversation a window is over (Jump to latest, a send): its thread starts again there. */
+    fun leaveWindow() {
+        if (window == null) return
+        letWindowGo()
+        threadPlace++
+    }
+
+    /**
+     * The reader scrolled down a window to the conversation's own newest message: the thread draws itself again where it is, with no row moving. Not while
+     * [top], the topmost message on screen, is one it does not hold.
+     */
+    fun joinNewest(id: String, top: String?) {
+        if (window?.takeIf { it.listId == id }?.atNewest != true) return
+        val row = chat(id) ?: return
+        if (com.natvlabs.messagelink.live.ThreadCopy.thread(row).messages.any { it.id == top }) letWindowGo()
+    }
+
+    private var window by mutableStateOf<com.natvlabs.messagelink.live.LiveInbox.ShownWindow?>(null)
+    // The newest window left here: a page of it still on its way does not bring it back.
+    private var leftWindow = 0
+    // Counts the thread's fresh starts (OpenThread.place).
+    private var threadPlace = 0
+
+    private fun letWindowGo() {
+        val left = window ?: return
+        leftWindow = left.serial
+        window = null
+        live?.leaveWindow(left.serial)
+    }
+
+    private fun windowDrawn(next: com.natvlabs.messagelink.live.LiveInbox.ShownWindow?) {
+        if (next != null && next.serial <= leftWindow) return
+        if (next != null && next.serial != window?.serial) threadPlace++
+        window = next
+    }
 
     fun isSaved(listId: String, message: Message) = saved.has(listId, message)
 
@@ -1611,7 +1662,8 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         // asked about this one's messages).
         val inbox = live ?: return
         viewModelScope.launch {
-            val tally = deleteInTurn(ids, still = { live === inbox }) { id -> inbox.deleteMessage(chatId, id, forEveryone) }
+            val at = inbox.locate(chatId, ids)
+            val tally = deleteInTurn(ids, still = { live === inbox }) { id -> inbox.deleteMessage(chatId, id, forEveryone, at[id]) }
             if (tally.notTried > 0) diary("delete batch stopped tried=${ids.size - tally.notTried} not_tried=${tally.notTried}")
             // Gone with its server, nothing is said: the screen it was asked from has gone too.
             if (!counted || tally.failed == 0 || tally.notTried > 0) return@launch

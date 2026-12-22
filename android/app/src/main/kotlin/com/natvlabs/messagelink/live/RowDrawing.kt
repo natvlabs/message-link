@@ -178,6 +178,13 @@ internal class RowDrawing {
             return summaries[listId]?.takeIf { listId !in merged }?.let(::chat)
         }
 
+        /** [messages], a window of what the list shows as [listId] (HistoryWindow), as its thread draws them: no send on its way, nothing kept for later. */
+        fun window(listId: String, messages: List<ChatMessage>): List<Message> {
+            val chats = topology.forListId(listId, summaries, dataVersion)?.members ?: listOfNotNull(summaries[listId])
+            // How far each person has read is told by the newest messages, which are not here: a face would sit under the window's last instead.
+            return drawn(messages, chats.map { NameRows.named(it, view) }.associateBy { it.id }, readers = emptyMap()).distinctBy { it.id }
+        }
+
         private fun labelsOf(id: String) = view.labels.assignments[id].orEmpty().mapNotNull { labelsById[it] }.map { Label(it.name, colourOf(it.color)) }
 
         // [chat] is drawn through NameRows.named, so a name given to it is already its title; customName says so.
@@ -324,26 +331,14 @@ internal class RowDrawing {
             val server = copy.drawn.messages
             val aliases = snapshot.aliases
             val byId = chats.associateBy { it.id }
-            val readers = Receipts.readFacesOf(server, byId)
             // The photos of an album still waiting for its others, which its collage stands for.
             // After the last lookup (120 s), show what did arrive. Only the missing tiles stay Not confirmed yet; hiding the confirmed photos forever
             // would leave their actions unavailable and make a partial album look as though none of it had reached the service.
             val behind = copy.matched.behind
             // A merge shows only as far back as every member is read (ThreadCopy.draw); the older rows come as paging reaches them.
             val edge = copy.drawn.from
-            val shown = server.filter { it.id !in behind && it.pendingId !in behind && (edge == null || !it.timestamp.isBefore(edge)) }.sortedWith(WholeHistory.order).flatMap { message ->
-                val shownId = aliases[message.id] ?: message.pendingId?.let { aliases[it] } ?: message.id
-                if (shownId != message.id) effects.shownAs[shownId] = message.id
-                val shaped = parts.dressed(message)
-                val one = messageOf(shaped, byId[message.chatId], displayId = shownId)
-                    ?.let { shown -> if (shown.outgoing && !message.isDeleted) shown.copy(status = steps.shown(shownId, shown.status)) else shown }
-                    ?.let { shown -> readers[message.id]?.let { shown.copy(readBy = it) } ?: shown }
-                    ?.let { shown -> reactionsOf(message)?.let { shown.copy(reactions = it) } ?: shown }
-                    ?.let { shown -> shown.copy(replyTo = shown.replyTo?.let { aliases[it] ?: it }) }
-                    ?: return@flatMap emptyList()
-                // An album's photos each drawn as a tile of one collage; anything asked of a tile (a reaction, a reply) goes to the album's message.
-                albumOf(shaped, one).also { parts -> parts.drop(1).forEach { effects.shownAs[it.id] = message.id } }
-            }
+            val shown = drawn(server.filter { it.id !in behind && it.pendingId !in behind && (edge == null || !it.timestamp.isBefore(edge)) }.sortedWith(WholeHistory.order),
+                byId, Receipts.readFacesOf(server, byId))
             val pending = parts.pending()
             val waiting = if (pending.isEmpty()) emptyList() else pending.filter { it.chatId in ids }.flatMap { send ->
                 val chat = byId[send.chatId] ?: return@flatMap emptyList()
@@ -363,6 +358,24 @@ internal class RowDrawing {
             val used = HashSet<String>()
             return (shown + waiting + kept(ids, byId)).filter { message ->
                 used.add(message.id).also { if (!it) effects.repeated += if (message.id.startsWith("local:")) "send" else "server" }
+            }
+        }
+
+        // The server's [messages], in reading order, each as the thread shows it.
+        private fun drawn(messages: List<ChatMessage>, byId: Map<String, ChatSummary>, readers: Map<String, List<Person>>): List<Message> {
+            val aliases = snapshot.aliases
+            return messages.flatMap { message ->
+                val shownId = aliases[message.id] ?: message.pendingId?.let { aliases[it] } ?: message.id
+                if (shownId != message.id) effects.shownAs[shownId] = message.id
+                val shaped = parts.dressed(message)
+                val one = messageOf(shaped, byId[message.chatId], displayId = shownId)
+                    ?.let { shown -> if (shown.outgoing && !message.isDeleted) shown.copy(status = steps.shown(shownId, shown.status)) else shown }
+                    ?.let { shown -> readers[message.id]?.let { shown.copy(readBy = it) } ?: shown }
+                    ?.let { shown -> reactionsOf(message)?.let { shown.copy(reactions = it) } ?: shown }
+                    ?.let { shown -> shown.copy(replyTo = shown.replyTo?.let { aliases[it] ?: it }) }
+                    ?: return@flatMap emptyList()
+                // An album's photos each drawn as a tile of one collage; anything asked of a tile (a reaction, a reply) goes to the album's message.
+                albumOf(shaped, one).also { parts -> parts.drop(1).forEach { effects.shownAs[it.id] = message.id } }
             }
         }
 

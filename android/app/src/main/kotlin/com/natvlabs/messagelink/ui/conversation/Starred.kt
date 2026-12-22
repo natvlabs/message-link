@@ -9,6 +9,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import com.natvlabs.messagelink.InboxStore
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.Message
@@ -28,17 +29,25 @@ internal fun starAction(store: InboxStore, chatId: String, message: Message, act
 private const val OPEN_AT_PAGES = 10
 private const val OPEN_AT_PAGES_INSTAGRAM = 3
 
+/** How long the rows of a window opened around a message may take to be drawn. */
+private const val WINDOW_ROWS_MS = 2_000L
+
 /**
  * A message asked for from Saved Messages or a search result: once its row is in the thread it is scrolled to and lit, as a tapped quote is. One
- * older than what is loaded is read back to, at most [OPEN_AT_PAGES] tries. Further back than that it says so, and the conversation stays as it opens.
+ * older than what is loaded opens in a window of the history the server keeps around it, however far back it is (HistoryWindow). Where the server keeps
+ * none there, it is read back to, at most [OPEN_AT_PAGES] tries. Further back than that it says so, and the conversation stays as it opens.
  */
 @Composable
 internal fun OpenAtSaved(store: InboxStore, chat: Chat, listState: LazyListState, indexOf: (String) -> Int, light: (String) -> Unit, onTooFar: () -> Unit = {}) {
-    val asked = store.openAt?.takeIf { it.first == chat.id }
+    val asked = store.openAt?.takeIf { it.listId == chat.id }
     val latest by rememberUpdatedState(chat)
     val find by rememberUpdatedState(indexOf)
+    // A window's rows are a list of their own.
+    val list by rememberUpdatedState(listState)
     LaunchedEffect(asked) {
-        val id = asked?.second ?: return@LaunchedEffect
+        val id = asked?.messageId ?: return@LaunchedEffect
+        snapshotFlow { latest.loaded && latest.fresh }.first { it }
+        if (find(id) < 0 && store.openWindow(asked) && withTimeoutOrNull(WINDOW_ROWS_MS) { snapshotFlow { find(id) }.first { it >= 0 } } == null) store.leaveWindow()
         // Instagram's reads are kept few on purpose, and each of its pages can be a request. A person asked for this, but not for all of them.
         val limit = if (latest.members.any { it.service == com.natvlabs.messagelink.model.Service.Instagram }) OPEN_AT_PAGES_INSTAGRAM else OPEN_AT_PAGES
         var pages = 0
@@ -47,7 +56,7 @@ internal fun OpenAtSaved(store: InboxStore, chat: Chat, listState: LazyListState
             val index = find(id)
             if (index >= 0) {
                 store.openAt = null
-                listState.scrollToItem(index)
+                list.scrollToItem(index)
                 light(id)
                 return@LaunchedEffect
             }
