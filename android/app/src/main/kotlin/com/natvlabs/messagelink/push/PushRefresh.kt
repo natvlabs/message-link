@@ -7,6 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.decodeFromJsonElement
 
 /**
@@ -35,6 +36,8 @@ internal object PushRefresh {
         // without it, opening replays every event the background catch-up already brought (106 in one measured case).
         advance: (suspend (FeedPosition, Replica) -> Unit)? = null,
         from: FeedPosition? = kept?.feed,
+        // The server's shared rows as they are now, for a phone that keeps them: once the replay is through, and again as they change while lingering.
+        shared: (suspend (Map<String, JsonElement>) -> Unit)? = null,
     ): Int = coroutineScope {
         // [connection] was opened away (openAway): this read never holds back the next push.
         val subscribed = connection.call(Methods.EventsSubscribe, paramsOf(EventsSubscribeParams(from?.seq, from?.epoch)), EventsSubscribed.serializer())
@@ -42,8 +45,11 @@ internal object PushRefresh {
         var whole = subscribed.resync
         // Something changed after the replay, while lingering: the feed is read again.
         var again = false
+        // The same of the shared rows, which are then read from where they stand.
+        var sharedAgain = false
         var advanceable = advance != null && kept?.feed != null && kept.position != null && from == kept.feed
-        val replica = if (advanceable) Replica(connection).also { it.seed(kept!!.shared, kept.position, kept.revs) } else null
+        // Also for a phone whose feed position cannot move (none is kept while a whole read is owed): it has shared rows to bring up to date all the same.
+        val replica = kept?.position?.let { at -> Replica(connection).also { it.seed(kept.shared, at, kept.revs) } }
         val replayed = CompletableDeferred<Unit>()
         if (subscribed.resync || from != null && from.seq >= subscribed.head) replayed.complete(Unit)
         // Keep draining while the feed is read, so a busy provider cannot overflow this connection's inbox.
@@ -52,6 +58,7 @@ internal object PushRefresh {
                 for (frame in connection.events) {
                     if (frame.seq > subscribed.head && replayed.isCompleted) {
                         if (frame.kind == EventKinds.Realtime || frame.kind == EventKinds.History || frame.kind == EventKinds.Row) synchronized(guard) { again = true }
+                        if (frame.kind == EventKinds.Shared) synchronized(guard) { sharedAgain = true }
                         continue
                     }
                     // The replay's other kinds, as the screens take them (LiveInbox.frame): a shared commit applied in order, a state that changes nothing
@@ -59,7 +66,7 @@ internal object PushRefresh {
                     when (frame.kind) {
                         EventKinds.Shared -> {
                             val change = frame.payload?.let { WireJson.decodeFromJsonElement(SharedChange.serializer(), it) }
-                            if (change == null || replica == null || !replica.apply(change)) synchronized(guard) { advanceable = false }
+                            if (change == null || replica == null || !advanceable || !replica.apply(change)) synchronized(guard) { advanceable = false }
                         }
                         EventKinds.State -> {
                             val identity = frame.payload?.let { WireJson.decodeFromJsonElement(HostState.serializer(), it) }?.identity
@@ -106,9 +113,24 @@ internal object PushRefresh {
             step("catch-up feed items=$items reset=${listed != null}")
             return (if (listed != null) revision else at) to items
         }
+        // Hands [shared] the rows, read first from where they stand when they are [behind]. One that fails says nothing, as its rows can have come in part,
+        // and leaves the messages' own read to go on.
+        suspend fun share(behind: Boolean) {
+            if (replica == null || shared == null) return
+            try {
+                if (behind) replica.sync()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return step("catch-up shared failed type=${e.javaClass.simpleName}")
+            }
+            shared(replica.serverSnapshot())
+        }
         try {
             replayed.await()
             step("catch-up replayed head=${subscribed.head} from=${from?.seq} resync=${subscribed.resync}")
+            // Behind when not every commit could be taken in order: the server restarted, a gap, or no position to replay from.
+            share(behind = synchronized(guard) { !advanceable || whole })
             var (revision, count) = feed(since)
             // A place in another run of the server (it restarted) says nothing about this one.
             val through = FeedPosition(subscribed.epoch, if (from?.epoch == subscribed.epoch) maxOf(subscribed.head, from.seq) else subscribed.head)
@@ -119,6 +141,7 @@ internal object PushRefresh {
                 val left = until - System.currentTimeMillis()
                 if (left <= 0) break
                 kotlinx.coroutines.delay(minOf(left, 1000))
+                if (synchronized(guard) { sharedAgain.also { sharedAgain = false } }) share(behind = true)
                 if (!synchronized(guard) { again.also { again = false } }) continue
                 val (next, items) = feed(revision)
                 revision = next

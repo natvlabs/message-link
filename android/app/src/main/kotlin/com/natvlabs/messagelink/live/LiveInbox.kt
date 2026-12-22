@@ -172,6 +172,11 @@ class LiveInbox(
     private val preparePicture: (suspend (LiveInbox, Picture) -> Boolean)? = null,
     /** Whether the server sends this phone its hourly heartbeat (protocol 36), as each connection's registration finds: the phone keeps a deadline on it (ServerWatch). */
     private val heartbeats: (Boolean) -> Unit = {},
+    /**
+     * The shared rows' read-here marks, each time they change and after each message pushed: a conversation read privately on another device takes its
+     * notifications away here.
+     */
+    private val marksChanged: (Map<String, Instant>) -> Unit = {},
 ) : PictureSource {
     private val job = SupervisorJob(parent.coroutineContext[Job])
     // Something this did not expect is written down by its kind and the rest goes on, rather than taking the app with it.
@@ -645,6 +650,8 @@ class LiveInbox(
      * own copy will by the same id when the feed resumes; a conversation read elsewhere is no longer unread here. Nothing while connected: the feed has it.
      */
     fun pushed(push: com.natvlabs.messagelink.protocol.PushMessage) = scope.launch {
+        // Its notification was just shown, perhaps long after it was sent: the marks held here can cover it already, and no change of them would say so.
+        if (push.kind == "message") scope.launch { marksChanged(marksSaid) }
         if (connected) return@launch
         val chat = summaries[push.chatId] ?: return@launch
         when (push.kind) {
@@ -2691,6 +2698,9 @@ class LiveInbox(
         override fun scheduled(ids: List<String>, rows: List<ScheduledRow>) = sendLater.drawn(ids, rows)
     }
 
+    // The read-here marks [marksChanged] was last given.
+    private var marksSaid: Map<String, Instant> = emptyMap()
+
     /**
      * What one publishing draws every row from, once what the shared rows settle is settled: reads the services have caught up with, archives an
      * arrival lifted, replies to take back, and Send later's stand-ins the server's rows now hold.
@@ -2698,6 +2708,7 @@ class LiveInbox(
     private fun frame(): RowDrawing.Frame {
         val view = shared()
         reads.settle(view, profile)
+        if (view.readHere != marksSaid) { marksSaid = view.readHere; scope.launch { marksChanged(view.readHere) } }
         settleArchives(view)
         if (repliesWaiting) { repliesWaiting = false; scope.launch { returnReplies() } }
         sendLater.settleByRows { view.scheduled }

@@ -15,6 +15,7 @@ import com.natvlabs.messagelink.live.tileName
 import com.natvlabs.messagelink.live.PushTarget
 import com.natvlabs.messagelink.live.Remembered
 import com.natvlabs.messagelink.live.ServerStore
+import com.natvlabs.messagelink.live.SharedView
 import com.natvlabs.messagelink.live.serviceOf
 import com.natvlabs.messagelink.model.Service
 import com.natvlabs.messagelink.protocol.Connection
@@ -170,6 +171,12 @@ object PushCatchUp {
                                 }
                             }
                         }
+                    },
+                    // Read privately on another device, which its service and so the rows above never say (PushNotifier's "sync").
+                    shared = { rows ->
+                        runCatching { Notifications.marksSeen(context, SharedView(rows, kept?.profile).readHere) }
+                            .onSuccess { if (it > 0) PhoneDiary.write("catch-up cleared private=$it") }
+                            .onFailure { PhoneDiary.write("catch-up clear failed type=${it.javaClass.simpleName}") }
                     },
                     lingerMs = linger,
                     // The screens' own feed takes over once the app is opened.

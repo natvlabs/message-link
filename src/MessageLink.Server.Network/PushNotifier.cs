@@ -146,6 +146,10 @@ internal sealed class DevicePush(Func<PushSetup?> setupNow, PushRegistry registr
 /// deleted, edited or system message, a Hermes repeat's prompt ("scheduled"), spam, a merged row, or one older than a
 /// few minutes. A row that cannot be read leaves the push to go. Each message is judged once, at its first announcement
 /// as new; announced again (a preview card attached), it pushes nothing, as the PC claims each notification once.</para>
+/// <para><b>Read privately.</b> The service is not told and goes on saying unread; the read is a mark in the clients'
+/// read-here row (ReadHereMarks), by which a phone judges its own notifications. Once a mark reaches the newest message a
+/// phone was told of, a quiet sync wakes it to read the row. Never the "read" push, which says the service has nothing
+/// unread: the phone would keep that of the service, and drop the mark for every device as caught up with.</para>
 /// <para><b>Off the log's reading.</b> Pushes wait in one bounded queue for Firebase, each send up to its timeout, so
 /// the log is read at its own pace; one that does not fit is dropped and counted. A resync after the feed opened (this
 /// reader fell behind) is logged.</para>
@@ -163,11 +167,15 @@ internal sealed class PushNotifier : IAsyncDisposable
     private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(10);
 
     private sealed record Outgoing(string DeviceId, PushMessage Push, bool Urgent);
+    // The newest message a phone was told of in a conversation, and whether it has been woken for a private read of it.
+    private readonly record struct Told(DateTimeOffset Newest, bool Woken = false);
 
     private readonly EventLog events;
     private readonly IChatReader chats;
     private readonly IChatReader judged;
+    private readonly PrivateState state;
     private readonly MergedConversations merges;
+    private readonly ReadHereMarks readHere;
     private readonly IMessageSender messages;
     private readonly PushRegistry registry;
     private readonly IPushTransport transport;
@@ -184,7 +192,7 @@ internal sealed class PushNotifier : IAsyncDisposable
     private readonly Dictionary<string, Burst> bursts = new(StringComparer.Ordinal);
     private readonly Task reading, sending, beating;
     // Conversations a phone was told of and not yet told were read, by device. Only the log's reader touches it.
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> told = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, Told>> told = new(StringComparer.Ordinal);
     // Outgoing echoes can be announced again as their send settles. A receipt must not become a new phone wake for
     // every status transition.
     private readonly HashSet<(string Chat, string Message)> synced = [];
@@ -211,7 +219,9 @@ internal sealed class PushNotifier : IAsyncDisposable
         this.quietFor = quietFor; this.health = health;
         var key = new LocalKey(localKey ?? (() => events.LatestState?.Identity?.LocalKey));
         judged = new LocalPreferenceChatReader(new Arriving(chats), SharedRowReads.Preferences(shared), key, snoozes: SharedRowReads.Snoozes(shared));
-        merges = new MergedConversations(new PrivateState(SharedRowReads.Rows(shared), key), GoogleVoiceIds.TextRouteForCall);
+        state = new PrivateState(SharedRowReads.Rows(shared), key);
+        merges = new MergedConversations(state, GoogleVoiceIds.TextRouteForCall);
+        readHere = new ReadHereMarks(state, followsOnly: true);
         reading = Task.Run(() => ReadAsync(stopping.Token));
         sending = Task.Run(() => SendAsync(stopping.Token));
         beating = Task.Run(() => HeartbeatAsync(heartbeat ?? TimeSpan.FromHours(1), stopping.Token));
@@ -285,6 +295,11 @@ internal sealed class PushNotifier : IAsyncDisposable
                 {
                     log($"push notify failed type={failure.GetType().Name}");
                 }
+            }
+            else if (item.Shared is { } shared)
+            {
+                try { await MaybeReadPrivatelyAsync(shared).ConfigureAwait(false); }
+                catch (Exception failure) { log($"push private read failed type={failure.GetType().Name}"); }
             }
             Volatile.Write(ref through, item.Seq);
         }
@@ -382,7 +397,7 @@ internal sealed class PushNotifier : IAsyncDisposable
                 // same queue.
                 var waiting = told.GetOrAdd(device.DeviceId, _ => new(StringComparer.Ordinal));
                 if (waiting.Count >= ToldLimit) waiting.Clear();
-                waiting[chatId] = 0;
+                waiting[chatId] = new(waiting.TryGetValue(chatId, out var before) && before.Newest > message.Timestamp ? before.Newest : message.Timestamp);
             }
         }
     }
@@ -448,6 +463,25 @@ internal sealed class PushNotifier : IAsyncDisposable
             if (told.TryGetValue(device.DeviceId, out var chatsTold)) chatsTold.TryRemove(chatId, out _);
             // A phone in front reads the change itself.
             if (!inFront(device.DeviceId)) Enqueue(new(device.DeviceId, new PushMessage(1, "read", chatId), Urgent: false));
+        }
+    }
+
+    // The read-here row changed: each phone with a conversation a mark now covers is woken once, whatever it covers, as one
+    // sync brings the whole row. The conversation stays told of, for the service's own word on it.
+    private async Task MaybeReadPrivatelyAsync(SharedChange change)
+    {
+        if (told.Values.All(chatsTold => chatsTold.Values.All(one => one.Woken))) return;
+        if (await state.ProfileAsync().ConfigureAwait(false) is not { } profile) return;
+        var key = SharedCategories.ReadHere.KeyOf(profile);
+        if (!change.Rows.Any(row => row.Key == key)) return;
+        await readHere.ReloadAsync().ConfigureAwait(false);
+        foreach (var device in registry.All().Where(r => r.BackgroundSync))
+        {
+            if (!told.TryGetValue(device.DeviceId, out var chatsTold)) continue;
+            var read = chatsTold.Where(one => !one.Value.Woken && ShownUnread.Covers(one.Value.Newest, readHere.Through(one.Key))).ToArray();
+            // A phone in front reads the change itself.
+            if (read.Length == 0 || !inFront(device.DeviceId) && !Enqueue(new(device.DeviceId, new PushMessage(1, "sync", read[0].Key), Urgent: false))) continue;
+            foreach (var (chatId, one) in read) chatsTold[chatId] = one with { Woken = true };
         }
     }
 

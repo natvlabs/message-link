@@ -2,13 +2,15 @@ package com.natvlabs.messagelink.push
 
 import com.natvlabs.messagelink.protocol.ChatSummary
 import com.natvlabs.messagelink.protocol.PushMessage
+import java.time.Instant
 
 /**
- * Showing a conversation's notifications and taking them away, decided in one place. Every read path ends in [read] or
- * [rowsSeen]: the phone's own read, opening the conversation, the server's read push, the shade's and the car's Mark as
- * read, and a push's catch-up. A read anywhere takes away the notifications of every member of its merge: the car, the
- * shade and other devices name only one member, and clearing only that one would leave a merged conversation read there
- * with its other members' notifications up. Mark as unread never keeps or brings one back; it only bolds the row.
+ * Showing a conversation's notifications and taking them away, decided in one place. Every read path ends in [read],
+ * [rowsSeen] or [marksSeen]: the phone's own read, opening the conversation, the server's read push, the shade's and the
+ * car's Mark as read, a push's catch-up, and a private read on another device. A read anywhere takes away the
+ * notifications of every member of its merge: the car, the shade and other devices name only one member, and clearing
+ * only that one would leave a merged conversation read there with its other members' notifications up. A private read
+ * is the exception, as it marks each member it read ([marksSeen]). Mark as unread never keeps or brings one back; it only bolds the row.
  */
 internal class ConversationNotifications(private val shade: Shade, private val merges: Merges, private val onScreen: (String) -> Boolean = { false }) {
     enum class Posted { Shown, OnScreen, Off }
@@ -19,7 +21,8 @@ internal class ConversationNotifications(private val shade: Shade, private val m
         if (onScreen(push.chatId)) return Posted.OnScreen
         val kind = Kind.of(push)
         if (!shade.allows(kind)) return Posted.Off
-        shade.post(push, kind)
+        val show = shade.ready(push, kind)
+        synchronized(inTurn) { show() }
         return Posted.Shown
     }
 
@@ -47,22 +50,39 @@ internal class ConversationNotifications(private val shade: Shade, private val m
         val through = HashMap<String, Long>()
         for (row in read) for (id in merges.of(row.id))
             if (id == row.id || known[id]?.unreadCount == 0) through.merge(id, row.lastActivity!!.toEpochMilli(), ::maxOf)
-        var cleared = 0
-        for ((id, mark) in through) {
-            var any = false
-            for (kind in Kind.entries) {
-                val tag = NotificationIdentity.tag(kind.tag, id)
-                val newest = showing[tag] ?: continue
-                if (mark < newest) continue
-                shade.cancel(tag)
-                any = true
-            }
-            if (any) cleared++
+        return clear(showing, through)
+    }
+
+    /**
+     * Takes away the message, missed-call and voicemail notifications of conversations read privately, here or on another device: [marks] are the shared
+     * read-here marks, each the moment its conversation was read through. Their service still counts them unread, so no row or read push says so. Each
+     * conversation goes by its own mark alone, as a private read marks every member it read. It changes only the shade: a row put down as read here would
+     * drop the mark for every device (ReadState.settle). Returns how many conversations lost one.
+     */
+    fun marksSeen(marks: Map<String, Instant>): Int {
+        if (marks.isEmpty()) return 0
+        val showing = shade.showing()
+        return if (showing.isEmpty()) 0 else clear(showing, marks.mapValues { it.value.toEpochMilli() })
+    }
+
+    // The notifications of [showing] whose newest message their conversation was read [through], by conversation; a newer message keeps its own. Those are
+    // looked at again as they go: a message posted meanwhile adds to its conversation's under the same tag, and would go unread with it.
+    private fun clear(showing: Map<String, Long>, through: Map<String, Long>): Int {
+        fun reaches(mark: Long, newest: Long?) = newest != null && mark >= newest
+        val read = through.mapNotNull { (id, mark) ->
+            Kind.entries.map { NotificationIdentity.tag(it.tag, id) }.filter { reaches(mark, showing[it]) }.takeIf { it.isNotEmpty() }?.let { mark to it }
         }
-        return cleared
+        if (read.isEmpty()) return 0
+        return synchronized(inTurn) {
+            val now = shade.showing()
+            read.count { (mark, tags) -> tags.filter { reaches(mark, now[it]) }.onEach(shade::cancel).isNotEmpty() }
+        }
     }
 
     companion object {
+        // Held while a message is added to the shade, and while what was read is checked and taken away: across the app, as each push, catch-up and inbox
+        // makes a ConversationNotifications of its own.
+        private val inTurn = Any()
         const val REMINDER_TAG = "reminder"
         const val SCHEDULED_TAG = "scheduled"
         const val REACTION_TAG = "reaction"
@@ -79,7 +99,8 @@ internal interface Shade {
     fun cancel(tag: String)
     /** Whether Android lets the app show [kind]: its notifications allowed, and that category not turned off in Android's settings. */
     fun allows(kind: Kind): Boolean
-    fun post(push: PushMessage, kind: Kind)
+    /** Makes [push]'s notification of [kind] ready, its pictures loaded; what it returns shows it, with what its conversation's then shows. */
+    fun ready(push: PushMessage, kind: Kind): () -> Unit
 }
 
 /**

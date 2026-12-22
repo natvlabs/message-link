@@ -24,6 +24,7 @@ internal static class PushChecks
         await RegistrationAsync();
         await NotifierAsync();
         await WithdrawnWhenGoneAsync();
+        await SyncedWhenReadPrivatelyAsync();
         await DevicesAsync();
         await QuietAsync();
         await OutgoingSyncAsync();
@@ -315,6 +316,99 @@ internal static class PushChecks
         Check(transport.Sent[6].Urgent && Opened(6) is { Kind: "scheduled", Text: null, MessageId: null } held && held.ChatId == dad, "the held message's push");
         Console.WriteLine("PASS A scheduled message held as not sent tells every phone, naming only its conversation");
         Directory.Delete(folder, true);
+    }
+
+    // A conversation read privately stays unread at its service, so only the read-here row says it was read. The phone
+    // judges its notifications by that row itself, so a mark reaching the newest message it was told of only wakes it to
+    // read the row. Never a "read": the phone would take its own copy for the service's, and drop the mark everywhere.
+    private static async Task SyncedWhenReadPrivatelyAsync()
+    {
+        var folder = Directory.CreateTempSubdirectory("messages-push-private").FullName;
+        try
+        {
+            var world = new SampleWorld();
+            var provider = new SampleProvider(world);
+            using var events = new EventLog(provider);
+            var registry = await PushRegistry.LoadAsync(folder, new CopyingProtector(), _ => { }, id => id is "phone" or "legacy");
+            using var phone = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+            var auth = RandomNumberGenerator.GetBytes(16);
+            var registration = new PushRegistry.Registration("phone", "token-phone", "com.natvlabs.messagelink", WebPushEncryption.Point(phone), auth, DateTimeOffset.UtcNow, BackgroundSync: true);
+            await registry.SetAsync(registration);
+            var transport = new KeptTransport();
+            var rows = new Rows(NotificationIdentity.ProfileOf(LocalKey)!);
+            var chats = new ServiceMutes(provider);
+            var inFront = false;
+            await using var notifier = new PushNotifier(events, chats, provider, registry, transport, _ => inFront, _ => { }, rows, () => LocalKey);
+            await Until(() => events.SubscriberCount == 1, "the private reads' feed");
+            // What each step sent, as "token kind conversation", a "!" for urgent.
+            async Task<string[]> Sends(long seq, string what)
+            {
+                await Until(() => notifier.Through >= seq && notifier.Settled, what);
+                var said = transport.Sent.Select(sent => (sent, Push: JsonSerializer.Deserialize<PushMessage>(PushCryptoChecks.Open(sent.Push, phone, WebPushEncryption.Point(phone), auth), ProtocolJson.Options)!))
+                    .Select(one => $"{one.sent.Token} {one.Push.Kind}{(one.sent.Urgent ? "!" : "")} {one.Push.ChatId}").ToArray();
+                transport.Sent.Clear();
+                return said;
+            }
+            Task<string[]> Told(ChatMessage message, string what) => Sends(events.Append(new RealtimeEvent(RealtimeKind.MessageChanged, message.ChatId, [message.Id], IsNewMessage: true)), what);
+            Task<string[]> Marked(string what, params (string Chat, DateTimeOffset At)[] marks) => Sends(events.AppendShared(rows.ReadHere(marks)), what);
+            void Sent(string[] sent, string what, params string[] expected) => Check(sent.SequenceEqual(expected), $"{what}: sent [{string.Join(", ", sent)}]");
+            var dad = SampleWorld.Google("dad");
+            string arrival = $"token-phone message! {dad}", sync = $"token-phone sync {dad}", read = $"token-phone read {dad}";
+
+            var first = Arrive(world, dad, "Read at the PC, privately");
+            Sent(await Told(first, "the arrival"), "the arrival", arrival);
+            var asked = chats.Asked;
+            Sent(await Marked("the private read", (dad, first.Timestamp)), "a private read of the message told", sync);
+            Check((await provider.GetChatAsync(dad)).UnreadCount > 0 && chats.Asked == asked, "a private read told the service, or asked it");
+            Sent(await Marked("the same mark again", (dad, first.Timestamp)), "the same mark again");
+            Console.WriteLine("PASS A private read of a message a phone was told of sends it one quiet sync, never a read, with the service neither told nor asked");
+
+            // Told twice, the newer first. A mark through the older, a row that can't be read and another row's change say
+            // nothing of the newer.
+            var second = Arrive(world, dad, "One more thing");
+            var third = Arrive(world, dad, "And another");
+            Sent(await Told(third, "an arrival after the mark"), "an arrival after a private read", arrival);
+            Sent(await Told(second, "an older one after it"), "an older message after it", arrival);
+            Sent(await Marked("a mark through the older of two", (dad, second.Timestamp)), "a mark older than the newest message told");
+            rows.Failing = true;
+            Sent(await Marked("a mark that can't be read", (dad, third.Timestamp)), "a read-here row that can't be read");
+            rows.Failing = false;
+            Sent(await Sends(events.AppendShared(new SharedChange("epoch", 1, [new SharedRow("preferences:another", 1)])), "another row's change"), "another row's change");
+            Sent(await Marked("a mark through the newer", (dad, third.Timestamp)), "a mark through the newest message told", sync);
+
+            // The service's own word is still a "read", once, after a private read too, and for a phone that takes no sync.
+            await registry.SetAsync(registration with { DeviceId = "legacy", Token = "token-legacy", BackgroundSync = false });
+            var fourth = Arrive(world, dad, "Read here, then at its service");
+            Sent(await Told(fourth, "an arrival for both"), "an arrival for both", arrival, $"token-legacy message! {dad}");
+            Sent(await Marked("its private read", (dad, fourth.Timestamp)), "a private read, one phone taking no sync", sync);
+            world.Change(dad, chat => chat.Unread = 0);
+            var changed = new RealtimeEvent(RealtimeKind.ChatChanged, dad, [dad]);
+            Sent(await Sends(events.Append(changed), "the read at its service"), "a read at the service after a private one", read, $"token-legacy read {dad}");
+            Sent(await Sends(events.Append(changed), "the read announced again"), "a read at the service announced again");
+            await registry.RemoveAsync("legacy", "device_removed");
+            Console.WriteLine("PASS A mark older than the newest message told, or one that can't be read, sends nothing, and a read at the service still withdraws once, on a phone that takes no sync too");
+
+            // An encrypted Messenger message's time is whole seconds, so a new one can have the very time of the one read
+            // before it: pushed as ever.
+            var same = Arrive(world, dad, "In the same second");
+            rows.ReadHere((dad, same.Timestamp));
+            Sent(await Told(same, "an arrival at a mark's own time"), "an arrival at a mark's own time", arrival);
+            inFront = true;
+            Sent(await Marked("a private read with the phone in front", (dad, same.Timestamp)), "a private read with the phone in front");
+            inFront = false;
+            Sent(await Marked("the row written again", (dad, same.Timestamp)), "a read the phone took in front");
+            Console.WriteLine("PASS An arrival is pushed whatever its conversation's mark says, and a phone in front, which takes the mark itself, is sent nothing for it");
+
+            // Several conversations read at once are one wake: a sync brings every mark.
+            var greg = SampleWorld.Messenger("greg");
+            var (one, other) = (Arrive(world, dad, "From Dad"), Arrive(world, greg, "From Greg"));
+            await Told(one, "the first of two conversations");
+            await Told(other, "the second");
+            Check((await Marked("both read", (dad, one.Timestamp), (greg, other.Timestamp))) is [var wake] && wake.StartsWith("token-phone sync ", StringComparison.Ordinal), "two conversations read at once woke the phone other than once");
+            Sent(await Marked("the row again", (dad, one.Timestamp), (greg, other.Timestamp)), "both read, the row written again");
+            Console.WriteLine("PASS Several conversations read privately at once wake the phone once");
+        }
+        finally { Directory.Delete(folder, true); }
     }
 
     private static async Task OutgoingSyncAsync()
@@ -804,8 +898,11 @@ internal static class PushChecks
     {
         public readonly ConcurrentDictionary<string, ChatSummary> Arrivals = new(StringComparer.Ordinal);
         public readonly ConcurrentDictionary<string, ServiceMute> Mutes = new(StringComparer.Ordinal);
+        private int asked;
+        public int Asked => Volatile.Read(ref asked);
         public async Task<ChatSummary> GetChatAsync(string chatId, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref asked);
             if (Arrivals.TryGetValue(chatId, out var arrival)) return arrival;
             var chat = await inner.GetChatAsync(chatId, cancellationToken);
             return Mutes.TryGetValue(chatId, out var mute) ? chat with { ServiceMute = mute } : chat;
@@ -820,6 +917,7 @@ internal static class PushChecks
     internal sealed class Rows(string profile) : ISharedState
     {
         private readonly ConcurrentDictionary<string, string> rows = new(StringComparer.Ordinal);
+        public volatile bool Failing;
         public void Muted(string chatId) => rows[SharedCategories.ChatPreferenceKey(profile, chatId, "Muted")] = """{"Version":1,"Value":true}""";
         public void SetAside(string chatId, ServiceMute mute) => rows[SharedCategories.ChatPreferenceKey(profile, chatId, "Muted")] = $$"""{"Version":1,"Value":false,"Until":{{mute.Key}}}""";
         public void ArchivedHere(string chatId, DateTimeOffset at) =>
@@ -829,11 +927,19 @@ internal static class PushChecks
         public void Links(VoiceLinkIndex index) => rows[SharedCategories.VoiceLinks.KeyOf(profile)] = JsonSerializer.Serialize(index);
         public void Merged(params MergedConversation[] merges) =>
             rows[SharedCategories.Merges.KeyOf(profile)] = JsonSerializer.Serialize(merges);
+        // The whole row, as each device writes it, and the change the server's log carries for it: by its size alone, as a
+        // large row comes.
+        public SharedChange ReadHere(params (string Chat, DateTimeOffset At)[] marks)
+        {
+            var key = SharedCategories.ReadHere.KeyOf(profile);
+            rows[key] = JsonSerializer.Serialize(marks.ToDictionary(mark => mark.Chat, mark => mark.At));
+            return new SharedChange("epoch", 1, [new SharedRow(key, 1, Size: rows[key].Length)]);
+        }
         public void Clear() => rows.Clear();
         public Task<StateSyncResult> SyncAsync(StateSyncParams request, int protocol = ProtocolVersion.Current, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<StatePutResult> PutAsync(StatePutParams request, int protocol = ProtocolVersion.Current, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<StateGetResult> GetAsync(StateGetParams request, int protocol = ProtocolVersion.Current, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new StateGetResult([.. request.Keys.Where(rows.ContainsKey).Select(k => new SharedRow(k, 1, JsonDocument.Parse(rows[k]).RootElement.Clone()))]));
+            Failing ? throw new IOException() : Task.FromResult(new StateGetResult([.. request.Keys.Where(rows.ContainsKey).Select(k => new SharedRow(k, 1, JsonDocument.Parse(rows[k]).RootElement.Clone()))]));
     }
 
     private static ChatMessage Arrive(SampleWorld world, string chatId, string text, string? callKind = null)
