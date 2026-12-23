@@ -66,14 +66,14 @@ internal static class Waits
     public static async Task Within(Task task, string? what = null, [CallerArgumentExpression(nameof(task))] string expression = "")
     {
         try { await task.WaitAsync(Patience); }
-        catch (TimeoutException) when (!task.IsCompleted) { throw RanOut(what, expression, "never completed"); }
+        catch (TimeoutException) when (!task.IsFaulted) { throw RanOut(what, expression, "never completed"); }
     }
 
     /// <summary>Waits for <paramref name="task"/> and returns its result.</summary>
     public static async Task<T> Within<T>(Task<T> task, string? what = null, [CallerArgumentExpression(nameof(task))] string expression = "")
     {
         try { return await task.WaitAsync(Patience); }
-        catch (TimeoutException) when (!task.IsCompleted) { throw RanOut(what, expression, "never completed"); }
+        catch (TimeoutException) when (!task.IsFaulted) { throw RanOut(what, expression, "never completed"); }
     }
 
     private static TimeoutException NeverHeld(string? what, string expression, int answers, object? seen) =>
