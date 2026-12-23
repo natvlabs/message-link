@@ -16,13 +16,9 @@ public sealed partial class MessageBubble
     }
     // Edit message: the text goes into the composer of the conversation this bubble is in (ConversationView.InlineEdit).
     private void EditMessage(ChatMessage message, MessageLink.Presentation.Services.ProfileEpoch? profile, int maxLength) => ParentView()?.BeginComposerEdit(message, profile, maxLength, "menu");
-    // Reply: in a conversation written in its own window as well, the reply is taken there and that window comes forward
-    // (ConversationView.WrittenElsewhere).
-    private async Task ReplyAsync(MessageActionsViewModel actions, ChatMessage message, MessageLink.Presentation.Services.ProfileEpoch? profile)
-    {
-        await actions.ReplyAsync(message, profile);
-        if (IsLoaded) ParentView()?.ReplyChosen();
-    }
+    // Reply: written in the composer of the conversation this bubble is in, as an edit is.
+    private Task ReplyAsync(MessageActionsViewModel actions, ChatMessage message, MessageLink.Presentation.Services.ProfileEpoch? profile) =>
+        ParentView() is { } view ? actions.ReplyAsync(message, view.Composer, profile) : Task.CompletedTask;
     private async Task DeleteMessageAsync(ChatMessage message, MessageLink.Presentation.Services.ProfileEpoch? profile, bool everyone)
     {
         var actions = App.Ports.MessageActions;

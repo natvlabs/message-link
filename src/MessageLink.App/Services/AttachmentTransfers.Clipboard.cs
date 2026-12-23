@@ -19,16 +19,17 @@ public sealed partial class AttachmentTransfers
     // Seconds marks a voice message recorded here, and how long it runs. Appended, as positional records here are.
     internal sealed record Photo(string Id, byte[] Bytes, ImageSource Preview, string? Profile, bool Allowed = false, bool IsGif = false, AttachmentFile? File = null, string MimeType = "image/png", double? Width = null, double? Height = null,
         double? Seconds = null) : StagedAttachment(Id, Bytes, Profile, IsGif, File, MimeType, Width, Height, Seconds);
-    private readonly StagedByConversation<List<Photo>> photos = new(owners);
-    private readonly HashSet<string> submittedPreviews = new(StringComparer.Ordinal);
     private Photo[] visiblePhotos = [];
     private DraftPreview[] visiblePhotoPreviews = [];
     private string? currentChat;
-    public bool IsSendingAttachment => Holds.IsSendingTo(currentChat);
-    public bool IsSendingTo(string chatId) => Holds.IsSendingTo(chatId);
-    private IReadOnlyList<Photo> CurrentPhotos => currentChat is not null && photos.TryGetValue(currentChat, out var value) ? value : [];
-    public bool HasPhoto => CurrentPhotos.Count > 0 && !IsSendingAttachment;
-    public bool HasPhotoDrafts => photos.Count > 0;
+    public bool IsSendingAttachment => staged.SendTo(currentChat) is not null;
+    public bool IsSendingTo(string chatId) => staged.SendTo(chatId) is not null;
+    private IReadOnlyList<Photo> CurrentPhotos => staged.In(currentChat);
+    public bool HasPhoto => HasStaged && !IsSendingAttachment;
+    /// <summary>Something is staged in this conversation, on its way or not.</summary>
+    public bool HasStaged => CurrentPhotos.Count > 0;
+    /// <summary>Something is staged in any conversation, in any window.</summary>
+    public bool HasPhotoDrafts => staged.Any;
     public string PhotoName => visiblePhotos is [var photo] ? photo.File?.Name ?? (photo.IsGif ? "GIF" : "Photo") : visiblePhotos.Length > 1 ? $"{visiblePhotos.Length} photos" : "";
     public string PhotoDetail => visiblePhotos is [var photo] ? AttachmentLabel.Detail(photo.File?.Name, photo.File?.MimeType ?? photo.MimeType, photo.Bytes.Length)
         : visiblePhotos.Length > 1 ? $"{visiblePhotos.Sum(item => item.Bytes.LongLength) / (1024.0 * 1024):0.#} MB total" : "";
@@ -39,10 +40,12 @@ public sealed partial class AttachmentTransfers
     // A recording is reviewed in its own player rather than as a tile on the strip (see StagedRecording).
     public bool ShowPhotoPreview => visiblePhotos.Length > 0 && !IsRecordingDraft;
     public double PhotoPreviewOpacity => IsSendingAttachment ? 0.55 : 1;
+    private void Staged_Changed(string? chatId) { if (chatId is null || chatId == currentChat) UpdatePhoto(); }
     private void UpdatePhoto()
     {
-        OnPropertyChanged(nameof(HasPhoto)); OnPropertyChanged(nameof(HasPhotoDrafts));
-        var visible = CurrentPhotos.Where(photo => !submittedPreviews.Contains(photo.Id)).ToArray();
+        OnPropertyChanged(nameof(HasPhoto)); OnPropertyChanged(nameof(HasStaged));
+        NotifyBusy();
+        var visible = staged.Shown(currentChat).ToArray();
         if (!visiblePhotos.SequenceEqual(visible))
         {
             visiblePhotos = visible;
@@ -59,32 +62,15 @@ public sealed partial class AttachmentTransfers
         OnPropertyChanged(nameof(IsSendingAttachment));
         OnPropertyChanged(nameof(PhotoPreviewOpacity));
     }
-    private void HandPreviewToHistory(IEnumerable<string> drawn)
-    {
-        submittedPreviews.UnionWith(drawn);
-        UpdatePhoto();
-    }
-    public void RemovePhoto(string id)
-    {
-        if (IsBusy || currentChat is null || !photos.TryGetValue(currentChat, out var items)) return;
-        items.RemoveAll(photo => photo.Id == id);
-        if (items.Count == 0) photos.Remove(currentChat);
-        UpdatePhoto();
-    }
-    public void ClearPhotos() { photos.Clear(); UpdatePhoto(); }
+    public void RemovePhoto(string id) { if (!IsBusy && currentChat is not null) staged.Remove(currentChat, id); }
+    public void ClearPhotos() => staged.Clear();
     // The signed-in Messenger account changed: the photos shown for a Messenger conversation are the new account's own.
     public void AccountChanged() => UpdatePhoto();
 
     // Staged photos can be put in another order while nothing is being prepared or sent. The order shown is the order
     // sent: SendPhotoAsync reads this same list front to back for the batch and for the one-by-one path alike.
-    public bool CanArrangePhotos => !IsBusy && !IsSendingAttachment && CurrentPhotos.Count > 1;
-    public bool MovePhoto(string id, int index)
-    {
-        if (!CanArrangePhotos || currentChat is null || !photos.TryGetValue(currentChat, out var items)) return false;
-        if (!StagedPhotoOrder.Move(items, items.FindIndex(photo => photo.Id == id), index)) return false;
-        UpdatePhoto();
-        return true;
-    }
+    public bool CanArrangePhotos => !IsBusy && CurrentPhotos.Count > 1;
+    public bool MovePhoto(string id, int index) => CanArrangePhotos && currentChat is not null && staged.Move(currentChat, id, index);
 
     // The staged photos as the photo viewer takes them, and the one to open first. They carry the same local bytes the
     // send will read, under the ids the send will use, so looking at them copies, fetches and sends nothing, and the
@@ -106,26 +92,15 @@ public sealed partial class AttachmentTransfers
             DraftMediaStore.Put(photo.Id, photo.Bytes, mime), Width: photo.Width, Height: photo.Height);
     }
 
-    // A staged attachment follows its conversation between the main window and a conversation window, and so does what joins it later (AddTakenBack).
-    // One on its way to a service or the schedule stays, with the conversation; the windows refuse to move it meanwhile.
-    public void MoveDraft(string chatId, AttachmentTransfers destination)
-    {
-        if (ReferenceEquals(destination, this) || IsHolding(chatId)) return;
-        Handoffs.HandTo(chatId, destination.Handoffs);
-        if (!photos.Remove(chatId, out var photo)) return;
-        destination.photos[chatId] = photo;
-        UpdatePhoto(); destination.UpdatePhoto();
-    }
-
     public async Task PastePhotoAsync(DataPackageView clipboard)
     {
         if (IsBusy || currentChat is null || RefusedWhileRecording()) return;
         var target = currentChat;
-        if (!photos.ContainsKey(target) && photos.Count >= 4) { Status = "Photos can wait to be sent in up to four conversations at once. Send or remove one of those first."; return; }
+        if (!staged.HasRoom(target)) { Status = StagedAttachments<Photo>.NoRoom; return; }
         // A GIF copied as a file (for example from the Windows emoji panel) is staged as is, so it stays animated (AttachmentPaste).
         Func<Task<IReadOnlyList<StorageFile?>>>? read = clipboard.Contains(StandardDataFormats.StorageItems)
             ? async () => (await clipboard.GetStorageItemsAsync()).Select(item => item as StorageFile).ToArray() : null;
-        var said = await AttachmentPaste.StageAsync(() => Hold(), read, file => file.ContentType == "image/gif",
+        var said = await AttachmentPaste.StageAsync(holds.Begin, read, file => file.ContentType == "image/gif",
             async files =>
             {
                 Advisory(files.Count > 1 ? "Preparing photos..." : "Preparing GIF...");
@@ -168,19 +143,9 @@ public sealed partial class AttachmentTransfers
     }
     private bool TryAdd(string chatId, IReadOnlyList<Photo> additions)
     {
-        if (!photos.CanHold(chatId))
-        { Status = "Messenger's signed-in account isn't confirmed yet, so attachments can't be added. Try again in a moment."; return false; }
-        var existing = photos.TryGetValue(chatId, out var current) ? current : [];
-        var problem = AttachmentBatchRules.Validate(chatId, existing.Count, existing.Sum(photo => photo.Bytes.LongLength),
-            photos.Values.SelectMany(items => items).Sum(photo => photo.Bytes.LongLength),
-            additions.Select(photo => new AttachmentBatchItem(photo.File?.MimeType ?? photo.MimeType, photo.Bytes.LongLength)).ToArray());
-        if (problem is not null) { Status = problem; return false; }
-        if (existing.Count > 0 && (!existing.All(photo => photo.IsImage) || !additions.All(photo => photo.IsImage)))
-        { Status = "Send or remove the existing file before adding another. Multiple selection is available for photos."; return false; }
-        if (!photos.TryGetValue(chatId, out var target)) photos[chatId] = target = [];
-        target.AddRange(additions);
-        UpdatePhoto();
-        return true;
+        if (staged.Add(chatId, additions) is not { } refused) return true;
+        Status = refused;
+        return false;
     }
     // The pending tile must reserve the same aspect ratio as the eventual provider copy. A decoded thumbnail's
     // dimensions are not the original dimensions, and clipboard previews may request both width and height.
@@ -200,47 +165,31 @@ public sealed partial class AttachmentTransfers
     // The send's rules are AttachmentSend's (Presentation, run by the harness); this keeps the draft in step with it.
     public async Task<bool> SendPhotoAsync(string text, Action? textLeaving = null, Action? textReturned = null)
     {
-        if (!CanSendPhoto || currentChat is null || !photos.TryGetValue(currentChat, out var set)) return false;
-        var target = currentChat; var batch = set.ToArray(); var hold = Hold(AttachmentWork.Sending, target); UpdatePhoto();
-        try
-        {
-            // The gate words queued during this upload wait on is in place before the send first calls the composer back.
-            var sending = sender.Prepare(target, batch, text, new SendView(this, set, textLeaving, textReturned));
-            queueTail = sending.Accepted;
-            return await sending.RunAsync();
-        }
-        finally
-        {
-            // Every submitted photo has left the draft (a refused one is on its row, with Retry). Only an
-            // unsubmitted remainder becomes visible again.
-            submittedPreviews.ExceptWith(batch.Select(photo => photo.Id));
-            hold.Dispose(); UpdatePhoto();
-        }
+        if (!CanSendPhoto || currentChat is null) return false;
+        var target = currentChat;
+        using var hold = holds.Begin();
+        // Every submitted photo leaves the draft (a refused one is on its row, with Retry); only an unsubmitted remainder is shown again at the end.
+        using var departure = staged.Leave(target);
+        if (departure is null) return false;
+        // The gate words queued during this upload wait on is in place before the send first calls the composer back.
+        var sending = sender.Prepare(target, departure.Files, text, new SendView(this, departure, textLeaving, textReturned));
+        departure.Tail = sending.Accepted;
+        return await sending.RunAsync();
     }
 
-    // The draft's side of a send: its notices, the strip handing tiles to their rows, and the photos leaving the list this
-    // send took them from (set), not found again by account: see RemoveInstance.
-    private sealed class SendView(AttachmentTransfers transfers, List<Photo> set, Action? textLeaving, Action? textReturned) : IAttachmentSendView
+    // The draft's side of a send: its notices, the strips handing tiles to their rows, and the photos leaving the draft.
+    private sealed class SendView(AttachmentTransfers transfers, StagedAttachments<Photo>.Departure departure, Action? textLeaving, Action? textReturned) : IAttachmentSendView
     {
         public void Notice(string text) => transfers.Status = text;
         public void Advise(string text) => transfers.Advisory(text);
-        public void Drawn(IReadOnlyCollection<string> ids) => transfers.HandPreviewToHistory(ids);
-        public void Submitted(IReadOnlyCollection<string> ids)
-        {
-            set.RemoveAll(item => ids.Contains(item.Id));
-            if (set.Count == 0) transfers.photos.RemoveInstance(set);
-            transfers.UpdatePhoto();
-        }
+        public void Drawn(IReadOnlyCollection<string> ids) => departure.Drawn(ids);
+        public void Submitted(IReadOnlyCollection<string> ids) => departure.Taken(ids);
         public void TextLeaving() => textLeaving?.Invoke();
         public void TextReturned() => textReturned?.Invoke();
     }
 
-    // Enter during an upload (AttachmentBatchRules.WhileUploading). What the words queued behind the upload in
-    // progress wait for: the upload's own outcome (AttachmentSending.Accepted), then each set of words queued before them
-    // (Outbox.SendAfter), so they reach the other person in the order written and never ahead of an attachment that did not go.
-    private Task<bool>? queueTail;
-
     /// <summary>
+    /// Enter during an upload (AttachmentBatchRules.WhileUploading), from any window.
     /// Words to send after the attachment uploading to <paramref name="chatId"/> now: drawn under it at once, submitted
     /// once it and everything queued before were accepted, and withheld otherwise (After then says false, and the caller
     /// gives the words back). Null when nothing is uploading there. Throws, before anything is added, when a hundred sends
@@ -248,9 +197,9 @@ public sealed partial class AttachmentTransfers
     /// </summary>
     public (string LocalId, Task<bool> After, Task<bool> Accepted)? QueueAfterUpload(string chatId, string text)
     {
-        if (!Holds.IsSendingTo(chatId) || queueTail is not { } after) return null;
+        if (staged.SendTo(chatId) is not { Tail: { } after } upload) return null;
         var (localId, accepted) = outbox.SendAfter(chatId, text, after);
-        queueTail = accepted;
+        upload.Tail = accepted;
         return (localId, after, accepted);
     }
 }

@@ -100,7 +100,6 @@ public sealed partial class MainWindow : Window
         InitializeMessengerSettings();
         InitializeHermes();
         InitializeGoogleRenumbering();
-        InitializeConversationWindows();
         InitializeSharedChanges();
         InitializeResponsiveness();
         // Where an unusually large synchronization reports itself. Counts and kilobytes only.

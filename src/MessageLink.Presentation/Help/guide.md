@@ -418,7 +418,7 @@ Open **Shared content** from the conversation menu to find media, links, files a
 
 ### Conversations in their own window {#pop-out-windows}
 
-**Open in new window** (<kbd>Ctrl+Shift+N</kbd>) moves your draft and message box to a separate window. Choosing **Reply** or **Edit message** in the main window takes you there. **Keep on top** lasts until you close it. **Move to main window** returns the chat.
+**Open in new window** (<kbd>Ctrl+Shift+N</kbd>) opens the chat in a separate window. You can write in that window or the main one: your draft, reply and attachments appear in both. **Keep on top** lasts until you close it. **Move to main window** closes the separate window and opens the chat in the main one.
 
 If you quit with separate windows open, they reopen behind the main window on available monitors without marking chats read.
 

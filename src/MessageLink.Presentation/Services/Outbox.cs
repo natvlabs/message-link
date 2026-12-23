@@ -643,6 +643,8 @@ public sealed class Outbox(IMessageSender sender, IReadOnlyList<TimeSpan>? follo
         }
         // A lookup failure after an accepted receipt is still pending, not a failed send.
         catch (Exception) { }
+        // Quitting or an account change ended these lookups; there is nothing left here to follow.
+        if (version != generation) return;
         _ = FollowUpAsync(item.LocalId, version, lifetime.Token);
     }
 

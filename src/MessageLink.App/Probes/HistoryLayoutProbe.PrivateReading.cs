@@ -26,7 +26,7 @@ internal sealed partial class HistoryLayoutProbe
         var gate = new PrivateReadingGate(reads, backend, reading);
         using var outbox = new Outbox(backend, []);
         using var composer = new ComposerViewModel(backend, outbox, backend) { IsLive = true };
-        var actions = new MessageActionsViewModel(backend, tokens, composer);
+        var actions = new MessageActionsViewModel(backend, tokens);
         var transfers = new AttachmentTransfers(backend, tokens, outbox, backend);
         var provider = new ServiceCollection().AddSingleton(actions).AddSingleton(transfers).AddSingleton<IReadStateWriter>(gate)
             .AddSingleton<IMediaReader>(new PhotoSendMedia()).AddSingleton<ITypingService>(gate).BuildServiceProvider();

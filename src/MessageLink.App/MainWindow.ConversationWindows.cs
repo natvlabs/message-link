@@ -9,25 +9,11 @@ using MessageLink.Presentation.Services;
 
 namespace MessageLink.App;
 
-// Conversations in their own windows. A conversation with its own window is written there: its draft, staged photos,
-// reply, edit and typing notice belong to that window's composer. The main window still shows it when it is selected,
-// read and scrolled as any other, with a button in the composer's place that switches to its window
-// (ConversationView.WrittenElsewhere).
+// Conversations in their own windows. The main window shows such a conversation as any other when it is selected, and it can
+// be written in either window: its draft, reply and staged attachments are the same in both (ComposerDrafts,
+// StagedAttachments), while an edit, a recording and the typing notice belong to the window they began in.
 public sealed partial class MainWindow
 {
-    private readonly HashSet<string> movingToOwnWindow = [];
-
-    private void InitializeConversationWindows()
-    {
-        conversationWindows.WindowClosed += ConversationWindowClosed;
-        Closed += (_, _) => conversationWindows.WindowClosed -= ConversationWindowClosed;
-        Conversation.WrittenElsewhere = id => IsInOwnWindow(Merges.DisplayId(id));
-        Conversation.ElsewhereView = conversationWindows.ViewFor;
-        Conversation.SwitchRequested += (_, id) => SwitchToOwnWindow(id);
-    }
-
-    private bool IsInOwnWindow(string chatId) => conversationWindows.IsOpen(chatId) || movingToOwnWindow.Contains(chatId);
-
     // What the conversation view treats as covered: it must not mark messages read or accept drops behind these.
     private bool ConversationObscured() => closed || dialogOpen || SettingsHost.Visibility == Visibility.Visible || WelcomeShown ||
         photoWindow is not null || NewChatHost.Visibility == Visibility.Visible || ConversationPane.Visibility != Visibility.Visible;
@@ -39,13 +25,6 @@ public sealed partial class MainWindow
     private void ReturnedToConversation()
     {
         if (!ConversationObscured()) Conversation.Uncovered();
-    }
-
-    // Its window comes forward with the caret in its composer.
-    private void SwitchToOwnWindow(string chatId)
-    {
-        if (closed || conversationWindows.ViewFor(chatId) is not { } view || !conversationWindows.Show(chatId)) return;
-        view.FocusComposer();
     }
 
     // The list row carries the latest local pin/mute state; fall back to the open conversation.
@@ -86,59 +65,14 @@ public sealed partial class MainWindow
         return PreferenceShown(toggled.Result) ? toggled.Word : null;
     }
 
-    private async Task OpenCurrentInNewWindowAsync()
+    private void OpenCurrentInNewWindow()
     {
-        if (SelectedChat() is { } chat) await OpenInNewWindowAsync(chat);
+        if (SelectedChat() is { } chat) OpenInNewWindow(chat);
     }
 
-    internal async Task OpenInNewWindowAsync(ChatSummary chat)
+    internal void OpenInNewWindow(ChatSummary chat)
     {
-        if (closed || conversationWindows.Show(chat.Id)) return;
-        var here = History.ActiveChatId == chat.Id;
-        var targets = MergedConversations.IsMerged(chat.Id) ? chat.MemberChatIds : new[] { chat.Id };
-        // Not only the open conversation: one switched away from while its photo still sends would hand its draft to the
-        // new window, and a rejection then puts the caption back into a draft this window no longer owns.
-        if (Transfers.IsBusy && (here || Transfers.IsHolding(chat.Id) || targets.Any(Transfers.IsHolding)))
-        { Composer.Status = "Finish sending the attachment before opening this conversation in its own window."; return; }
-        // A voice message being recorded, or waiting to be added, stays with this composer and would go on behind the button.
-        if (here && Conversation.HoldsRecording)
-        { Composer.Status = "Finish the voice message before opening this conversation in its own window."; return; }
-        movingToOwnWindow.Add(chat.Id);
-        try
-        {
-            // Keep this view and its in-memory draft authoritative until persistence acknowledges the handoff.
-            var released = await Composer.ReleaseAsync(targets);
-            if (!released)
-            {
-                Composer.Status = "The draft could not be saved, so the conversation stayed in this window.";
-                return;
-            }
-            // The conversation stays on screen here; its composer here lets go of it, and the staged attachment, set aside
-            // by that, moves with the window as the draft does.
-            if (here) Conversation.ComposerHolderChanged();
-            if (closed) return;
-            conversationWindows.Open(chat, Transfers);
-        }
-        finally
-        {
-            movingToOwnWindow.Remove(chat.Id);
-            WritingStaysHere(chat.Id);
-        }
-    }
-
-    // A window that did not open (or closed before it was shown) leaves the writing here, whether the conversation was shown
-    // here when the move began or was opened here while it ran: while the move lasted it counted as written elsewhere.
-    private void WritingStaysHere(string chatId)
-    {
-        if (!closed && !conversationWindows.IsOpen(chatId) && IsShownHere(chatId)) Conversation.ComposerHolderChanged();
-    }
-
-    private bool IsShownHere(string chatId) => History.ActiveChatId is { } shown && Merges.DisplayId(shown) == Merges.DisplayId(chatId);
-
-    // Its window closed: a conversation shown here is written here again, from the draft that window saved.
-    private void ConversationWindowClosed(object? sender, string chatId)
-    {
-        if (!closed && IsShownHere(chatId)) Conversation.ComposerHolderChanged();
+        if (!closed) conversationWindows.Open(chat);
     }
 
     internal async Task MoveToMainWindowAsync(string chatId)

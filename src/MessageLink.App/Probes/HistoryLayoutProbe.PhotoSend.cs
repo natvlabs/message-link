@@ -24,7 +24,7 @@ internal sealed partial class HistoryLayoutProbe
         var tokens = new ColdTokens();
         using var outbox = new Outbox(backend, []);
         using var composer = new ComposerViewModel(backend, outbox, backend) { IsLive = true };
-        var actions = new MessageActionsViewModel(backend, tokens, composer);
+        var actions = new MessageActionsViewModel(backend, tokens);
         var transfers = new AttachmentTransfers(backend, tokens, outbox, backend);
         var media = new PhotoSendMedia();
         var provider = new ServiceCollection().AddSingleton(actions).AddSingleton(transfers)
@@ -151,7 +151,7 @@ internal sealed partial class HistoryLayoutProbe
         var tokens = new ColdTokens();
         using var outbox = new Outbox(backend, []);
         using var composer = new ComposerViewModel(backend, outbox, backend) { IsLive = true };
-        var actions = new MessageActionsViewModel(backend, tokens, composer);
+        var actions = new MessageActionsViewModel(backend, tokens);
         var transfers = new AttachmentTransfers(backend, tokens, outbox, backend);
         var media = new PhotoSendMedia(pixels);
         var provider = new ServiceCollection().AddSingleton(actions).AddSingleton(transfers)
@@ -216,7 +216,7 @@ internal sealed partial class HistoryLayoutProbe
         var tokens = new ColdTokens();
         using var outbox = new Outbox(backend, []);
         using var composer = new ComposerViewModel(backend, outbox, backend) { IsLive = true };
-        var actions = new MessageActionsViewModel(backend, tokens, composer);
+        var actions = new MessageActionsViewModel(backend, tokens);
         var transfers = new AttachmentTransfers(backend, tokens, outbox, backend);
         var media = new PhotoSendMedia();
         var provider = new ServiceCollection().AddSingleton(actions).AddSingleton(transfers)

@@ -9,29 +9,51 @@ using Windows.Storage;
 
 namespace MessageLink.App.Services;
 
-public sealed partial class AttachmentTransfers(IAttachmentBackend backend, IAccessTokenStore tokens, Outbox outbox, IMessageSender textSender, DraftOwners? owners = null) : ObservableObject, MessageLink.Presentation.ViewModels.INoticeSource
+// One window's attachments: picking, pasting, staging, sending and saving. What is staged is shared by every window (StagedAttachments); each window has one
+// of these over it (ForAnotherWindow).
+public sealed partial class AttachmentTransfers : ObservableObject, MessageLink.Presentation.ViewModels.INoticeSource, IDisposable
 {
-    private readonly AttachmentSend sender = new(backend, tokens, outbox, textSender, AppLog.Write);
+    private readonly IAttachmentBackend backend;
+    private readonly IAccessTokenStore tokens;
+    private readonly Outbox outbox;
+    private readonly IMessageSender textSender;
+    private readonly AttachmentSend sender;
+    private readonly StagedAttachments<Photo> staged;
+    // This window's own operations under way, whatever conversation they are for.
+    private readonly AttachmentHolds holds = new();
+
+    public AttachmentTransfers(IAttachmentBackend backend, IAccessTokenStore tokens, Outbox outbox, IMessageSender textSender, DraftOwners? owners = null)
+        : this(backend, tokens, outbox, textSender, new StagedAttachments<Photo>(owners)) { }
+
+    private AttachmentTransfers(IAttachmentBackend backend, IAccessTokenStore tokens, Outbox outbox, IMessageSender textSender, StagedAttachments<Photo> staged)
+    {
+        this.backend = backend; this.tokens = tokens; this.outbox = outbox; this.textSender = textSender; this.staged = staged;
+        sender = new(backend, tokens, outbox, textSender, AppLog.Write);
+        staged.Changed += Staged_Changed;
+        holds.Changed += (_, _) => NotifyBusy();
+    }
+
+    /// <summary>The attachments of another window, over what is staged here. Disposed with that window; what is staged stays.</summary>
+    public AttachmentTransfers ForAnotherWindow() => new(backend, tokens, outbox, textSender, staged);
+
+    public void Dispose() => staged.Changed -= Staged_Changed;
+
     private Window? owner;
     private bool allowed, live;
     private string status = "";
     private long selection;
-    // Each attachment operation under way, held until its own end (AttachmentHolds): one ending never ends another's.
-    private AttachmentHolds? holds;
-    private AttachmentHolds Holds => holds ??= Watched(new AttachmentHolds());
-    private AttachmentHolds Watched(AttachmentHolds made)
+    /// <summary>This window has an attachment operation under way: it stays open for it.</summary>
+    public bool IsWorking => holds.IsBusy;
+    /// <summary>Nothing can be staged or sent here now: this window is working, or what is staged in its conversation is on its way from any window.</summary>
+    public bool IsBusy => IsWorking || staged.IsLeaving(currentChat);
+    // Said only when it changed: it closes the notice bar (ConversationView.Notices), which would take away what an operation said as it ended.
+    private bool wasBusy;
+    private void NotifyBusy()
     {
-        made.Changed += (_, _) =>
-        {
-            OnPropertyChanged(nameof(IsBusy)); OnPropertyChanged(nameof(CanSend)); OnPropertyChanged(nameof(CanSendPhoto)); OnPropertyChanged(nameof(CanArrangePhotos));
-        };
-        return made;
+        if (IsBusy == wasBusy) return;
+        wasBusy = !wasBusy;
+        OnPropertyChanged(nameof(IsBusy)); OnPropertyChanged(nameof(CanSend)); OnPropertyChanged(nameof(CanSendPhoto)); OnPropertyChanged(nameof(CanArrangePhotos));
     }
-    private IDisposable Hold(AttachmentWork work = AttachmentWork.Working, string? chatId = null) => Holds.Begin(work, chatId);
-    public bool IsBusy => Holds.IsBusy;
-    // Which composer holds a conversation now, as drafts move between windows (MoveDraft).
-    private ComposerHandoffs<AttachmentTransfers>? handoffs;
-    private ComposerHandoffs<AttachmentTransfers> Handoffs => handoffs ??= new(this);
     public bool CanSend => allowed && live && !IsBusy;
     // Raised on every write, the same text included: a notice is said each time it is set. A refusal repeated after its bar closed (its X, a
     // conversation switch, an operation starting) would otherwise raise nothing and show nothing.
@@ -64,7 +86,7 @@ public sealed partial class AttachmentTransfers(IAttachmentBackend backend, IAcc
     public async Task ChooseAndSendAsync(string chatId, string chatTitle, XamlRoot root, bool gifOnly = false)
     {
         if (!CanSend || owner is null || RefusedWhileRecording()) return;
-        using var hold = Hold();
+        using var hold = holds.Begin();
         try
         {
             var at = await ProfileEpochs.ReadAsync(tokens);
@@ -84,7 +106,7 @@ public sealed partial class AttachmentTransfers(IAttachmentBackend backend, IAcc
     public async Task StageDroppedAsync(string chatId, Func<Task<IReadOnlyList<IStorageItem>>> read)
     {
         if (!CanSend || currentChat != chatId || RefusedWhileRecording()) return;
-        var said = await AttachmentDrop.StageAsync<StorageFile>(() => Hold(),
+        var said = await AttachmentDrop.StageAsync<StorageFile>(holds.Begin,
             async () => (await read()).Select(item => item as StorageFile).ToArray(),
             () => currentChat == chatId,
             async files => await StageFilesAsync(chatId, files, await ProfileEpochs.ReadAsync(tokens)));
@@ -112,19 +134,13 @@ public sealed partial class AttachmentTransfers(IAttachmentBackend backend, IAcc
     private async Task StageFilesAsync(string chatId, IReadOnlyList<StorageFile> files, ProfileEpoch at)
     {
         if (files.Count == 0) return;
-        if (!photos.ContainsKey(chatId) && photos.Count >= 4) { Status = "Send or remove an existing attachment first."; return; }
-        if (CurrentPhotos.Count > 0 && (!CurrentPhotos.All(photo => photo.IsImage) || files.Any(file => !TypeOf(file).StartsWith("image/", StringComparison.OrdinalIgnoreCase))))
-        { Status = "Send or remove the existing file before adding another. Multiple selection is available for photos."; return; }
         var described = new List<(StorageFile File, long Size)>();
         foreach (var file in files)
         {
             var size = checked((long)(await file.GetBasicPropertiesAsync()).Size);
             described.Add((file, size));
         }
-        var problem = AttachmentBatchRules.Validate(chatId, CurrentPhotos.Count, CurrentPhotos.Sum(photo => photo.Bytes.LongLength),
-            photos.Values.SelectMany(items => items).Sum(photo => photo.Bytes.LongLength),
-            described.Select(item => new AttachmentBatchItem(TypeOf(item.File), item.Size)).ToArray());
-        if (problem is not null) { Status = problem; return; }
+        if (staged.Refusal(chatId, [.. described.Select(item => new AttachmentBatchItem(TypeOf(item.File), item.Size))]) is { } refused) { Status = refused; return; }
         var prepared = new List<Photo>();
         foreach (var (file, size) in described)
         {
@@ -156,9 +172,9 @@ public sealed partial class AttachmentTransfers(IAttachmentBackend backend, IAcc
                 dimensions = await ReadPhotoDimensionsAsync(original);
             }
             var content = bytes;
-            var staged = new AttachmentFile(name, mimeType, content.Length,
+            var ready = new AttachmentFile(name, mimeType, content.Length,
                 ct => { ct.ThrowIfCancellationRequested(); return Task.FromResult<Stream>(new MemoryStream(content, false)); });
-            prepared.Add(new(Guid.NewGuid().ToString("N"), content, preview, at.Profile, true, mimeType == "image/gif", staged,
+            prepared.Add(new(Guid.NewGuid().ToString("N"), content, preview, at.Profile, true, mimeType == "image/gif", ready,
                 Width: dimensions.Width, Height: dimensions.Height));
         }
         if (!await at.StillAsync()) { Status = "Connection changed. Choose the file again."; return; }
@@ -226,7 +242,7 @@ public sealed partial class AttachmentTransfers(IAttachmentBackend backend, IAcc
     public async Task SaveAsync(MessageAttachment attachment)
     {
         if (IsBusy || owner is null || !CanSave(attachment)) return;
-        using var hold = Hold(); string? temporary = null;
+        using var hold = holds.Begin(); string? temporary = null;
         Advisory("");
         try
         {

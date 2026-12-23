@@ -265,34 +265,6 @@
                     </Grid>
                     </StackPanel>
                 </Border>
-                <!-- In the composer's place, at its size and with its border and fill, while this conversation is written in a
-                     window of its own (ConversationView.WrittenElsewhere.cs): one button, which switches to that window. The
-                     glyph sits where the paperclip does and the words where the box's text starts. -->
-                <Button x:Name="ComposeElsewhereButton" x:Load="False" Click="ComposeElsewhere_Click" Visibility="Collapsed" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                        MinHeight="42" Padding="4,0" CornerRadius="8" BorderThickness="1" AutomationProperties.Name="This conversation is open in another window">
-                    <Button.Resources><ResourceDictionary><ResourceDictionary.ThemeDictionaries>
-                        <ResourceDictionary x:Key="Default">
-                            <StaticResource x:Key="ButtonBorderBrush" ResourceKey="ControlStrokeColorDefaultBrush"/>
-                            <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="ControlStrokeColorDefaultBrush"/>
-                            <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="ControlStrokeColorDefaultBrush"/>
-                            <StaticResource x:Key="ButtonForeground" ResourceKey="TextFillColorSecondaryBrush"/>
-                            <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="TextFillColorPrimaryBrush"/>
-                            <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="TextFillColorSecondaryBrush"/>
-                        </ResourceDictionary>
-                        <ResourceDictionary x:Key="Light">
-                            <StaticResource x:Key="ButtonBorderBrush" ResourceKey="ControlStrokeColorDefaultBrush"/>
-                            <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="ControlStrokeColorDefaultBrush"/>
-                            <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="ControlStrokeColorDefaultBrush"/>
-                            <StaticResource x:Key="ButtonForeground" ResourceKey="TextFillColorSecondaryBrush"/>
-                            <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="TextFillColorPrimaryBrush"/>
-                            <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="TextFillColorSecondaryBrush"/>
-                        </ResourceDictionary>
-                    </ResourceDictionary.ThemeDictionaries></ResourceDictionary></Button.Resources>
-                    <Grid ColumnSpacing="2"><Grid.ColumnDefinitions><ColumnDefinition Width="32"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <FontIcon Glyph="&#xE8A7;" FontSize="16"/>
-                        <TextBlock Grid.Column="1" Text="This conversation is open in another window" Margin="6,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                    </Grid>
-                </Button>
                 <!-- Teams-style: the avatar peeks out from behind the composer. This strip ends at the composer's top
                      edge and clips the rest of the avatar, which rises into view from below that edge. -->
                 <Grid x:Name="TypingPeek" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="24,-22,0,0" Width="400" Height="22" IsHitTestVisible="False">

@@ -190,7 +190,7 @@ internal static class InstagramSendSafetyChecks
             var backend = new Changes(() => InstagramRefusal.Change(Answered(code), InstagramRefusal.MessageChange.Edit));
             using var outbox = new Outbox(backend, []);
             using var composer = new ComposerViewModel(backend, outbox, backend);
-            var actions = new MessageActionsViewModel(backend, new FakeTokens("token"), composer, backend);
+            var actions = new MessageActionsViewModel(backend, new FakeTokens("token"), backend);
             actions.SetLive(true);
             var (_, profile) = await actions.GetMenuAsync(message);
             var expected = unknown ? MessageMutationOutcome.Unknown : MessageMutationOutcome.Rejected;

@@ -48,9 +48,9 @@ public sealed partial class MainWindow
         History.ActiveChatChanged -= RestoreOpenedHere;
     }
 
-    // Waiting for its window: the startup conversation leaves it for the window.
+    // In its own window, or waiting for it: the startup conversation is another one.
     private bool AwaitsOwnWindow(string chatId) =>
-        (!conversationWindows.IsEmpty || movingToOwnWindow.Count > 0) && (IsInOwnWindow(chatId) || conversationWindows.IsRestorePending(chatId));
+        !conversationWindows.IsEmpty && (conversationWindows.IsOpen(chatId) || conversationWindows.IsRestorePending(chatId));
 
     private async void RestoreOnFirstShow(AppWindow sender, AppWindowChangedEventArgs args)
     {
@@ -134,19 +134,13 @@ public sealed partial class MainWindow
         }
     }
 
-    // As OpenInNewWindowAsync, for a conversation nobody has opened in this run. Its draft is not released from the main
-    // composer, which has never loaded it: releasing a draft the composer does not hold writes it as empty, and would
-    // erase the draft the window saved last time.
+    // False for one opened in the main window before its window was back: it stays there instead.
     private async Task<bool> RestoreConversationWindowAsync(ChatSummary chat, ConversationWindowLayout saved)
     {
-        if (closed || History.ActiveChatId == chat.Id || IsInOwnWindow(chat.Id) || Composer.ChatId == chat.Id) return false;
-        var targets = MergedConversations.IsMerged(chat.Id) ? chat.MemberChatIds : new[] { chat.Id };
-        if (targets.Any(target => Composer.ChatId == target || Transfers.IsHolding(target)) || Transfers.IsHolding(chat.Id)) return false;
+        if (closed || History.ActiveChatId == chat.Id) return false;
         var bounds = PlaceRestoredWindow(saved);
         var below = AppWindow.IsVisible ? WinRT.Interop.WindowNative.GetWindowHandle(this) : 0;
-        movingToOwnWindow.Add(chat.Id);
-        try { return await conversationWindows.RestoreAsync(chat, Transfers, bounds, saved, below); }
-        finally { movingToOwnWindow.Remove(chat.Id); WritingStaysHere(chat.Id); }
+        return await conversationWindows.RestoreAsync(chat, bounds, saved, below);
     }
 
     // On a monitor that is there now, wholly inside its work area (ConversationWindowPlacement).

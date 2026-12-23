@@ -17,15 +17,15 @@ public sealed partial class ConversationView
         };
         Transfers.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(Transfers.HasPhoto) or nameof(Transfers.HasPhotoDrafts)) UpdateComposeTransport();
-            if (e.PropertyName == nameof(Transfers.HasPhotoDrafts)) ScheduleRouteRefresh();
+            if (e.PropertyName == nameof(Transfers.HasPhoto)) UpdateComposeTransport();
+            if (e.PropertyName == nameof(Transfers.HasStaged)) ScheduleRouteRefresh();
         };
         UpdateComposeTransport();
     }
     private bool routeRefreshQueued;
     private void ScheduleRouteRefresh()
     {
-        if (closed || routeRefreshQueued || !History.IsMerged || !Composer.IsReady || Composer.Text.Length > 0 || Composer.IsEditing || Composer.HasReply || Transfers.HasPhotoDrafts) return;
+        if (closed || routeRefreshQueued || !History.IsMerged || !Composer.IsReady || Composer.Text.Length > 0 || Composer.IsEditing || Composer.HasReply || Transfers.HasStaged) return;
         routeRefreshQueued = DispatcherQueue.TryEnqueue(() =>
         {
             routeRefreshQueued = false;

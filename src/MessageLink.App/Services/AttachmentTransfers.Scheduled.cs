@@ -14,26 +14,17 @@ public sealed partial class AttachmentTransfers
 {
     /// <summary>
     /// Send later with the photos and files staged in this conversation, checked as Send checks them (<see cref="CanSendPhoto"/>): <paramref name="schedule"/> is handed
-    /// them in the order shown, and they leave the composer only once it says the message was kept. Nothing else can take or change them meanwhile.
+    /// them in the order shown, and they leave the composer only once it says the message was kept. Nothing else, in any window, can take or change them meanwhile.
     /// </summary>
     public async Task<bool> ScheduleStagedAsync(Func<IReadOnlyList<ScheduledAttachment>, Task<bool>> schedule)
     {
-        if (!CanSendPhoto || currentChat is null || !photos.TryGetValue(currentChat, out var set)) return false;
-        var staged = set.ToArray();
-        // Held to this conversation while it uploads, as a send is (IsHolding): its draft is not handed to a window of its own meanwhile, where Send would send it too.
-        var hold = Hold(AttachmentWork.Scheduling, currentChat);
-        try
-        {
-            if (!await schedule([.. staged.Select(photo => new ScheduledAttachment(photo.SendFile, Pixels(photo.Width), Pixels(photo.Height)))])) return false;
-            set.RemoveAll(photo => staged.Contains(photo));
-            if (set.Count == 0) photos.RemoveInstance(set);
-            return true;
-        }
-        finally { hold.Dispose(); UpdatePhoto(); }
+        if (!CanSendPhoto || currentChat is null) return false;
+        using var hold = holds.Begin();
+        using var departure = staged.Leave(currentChat, schedule: true);
+        if (departure is null || !await schedule([.. departure.Files.Select(photo => new ScheduledAttachment(photo.SendFile, Pixels(photo.Width), Pixels(photo.Height)))])) return false;
+        departure.Taken([.. departure.Files.Select(photo => photo.Id)]);
+        return true;
     }
-
-    /// <summary>A photo or file of <paramref name="chatId"/> is on its way to a service or to the schedule: its draft stays with this composer.</summary>
-    public bool IsHolding(string chatId) => Holds.IsHolding(chatId);
 
     // A held file's bytes, as staged (a staged file is already in memory, under its conversation's limit).
     private static async Task<byte[]> ReadHeldAsync(AttachmentFile file, CancellationToken cancellationToken)
@@ -65,13 +56,12 @@ public sealed partial class AttachmentTransfers
         if (RefusedWhileRecording()) return null;
         // Another attachment is being prepared, sent or scheduled: this waits for it, so the files read here never meet a composer still changing.
         if (IsBusy) { Status = "Wait for the attachment on its way to finish, then choose Edit again."; return null; }
-        if (photos.TryGetValue(chatId, out var waiting) && waiting.Count > 0 || !photos.ContainsKey(chatId) && photos.Count >= 4 || !photos.CanHold(chatId))
+        if (staged.In(chatId).Count > 0 || !staged.HasRoom(chatId))
         { Status = "Send or remove the attachment in this conversation before editing a scheduled message with files."; return null; }
         // The composer's own limits, all its conversations' drafts counted, asked before the edit: once the message is taken back these files are only here.
-        if (AttachmentBatchRules.Validate(chatId, 0, 0, photos.Values.SelectMany(items => items).Sum(photo => photo.Bytes.LongLength),
-            [.. files.Select(file => new AttachmentBatchItem(file.MimeType ?? "application/octet-stream", file.Size ?? 0))]) is { } problem)
+        if (staged.Refusal(chatId, [.. files.Select(file => new AttachmentBatchItem(file.MimeType ?? "application/octet-stream", file.Size ?? 0))]) is { } problem)
         { Status = problem; return null; }
-        using var hold = Hold();
+        using var hold = holds.Begin();
         var at = await ProfileEpochs.ReadAsync(tokens);
         var prepared = new List<Photo>(files.Count);
         foreach (var (attachment, place) in files.Select((attachment, place) => (attachment, place)))
@@ -105,24 +95,16 @@ public sealed partial class AttachmentTransfers
 
     /// <summary>
     /// The edit took the message back with <paramref name="left"/> files still to go: the last that many of those read (a message sending while its files were read went on
-    /// from the first) join its conversation's composer, the one open or not: the composer holding the conversation when the edit returns (ComposerHandoffs), as its
-    /// window may have closed meanwhile and handed the conversation back. Never lost: the server holds nothing of them now, so a composer that would refuse them (room
-    /// was checked before the edit, and something was added meanwhile) keeps them all the same, and says why above the box.
+    /// from the first) are staged in their conversation, shown by any window, this one still open or not. Never lost: the server holds nothing of them now, so where they
+    /// would be refused (room was checked before the edit, and something was added meanwhile) they are kept all the same, and this composer says why above the box.
     /// </summary>
     public void AddTakenBack(TakenBack taken, int left)
     {
-        if (Handoffs.Holder(taken.ChatId) is var holder && !ReferenceEquals(holder, this)) { holder.AddTakenBack(taken, left); return; }
         // More left than were read (the message changed between the window's look and the server's answer): the window checks the row again just before it asks, so this
         // is a race it lost; what was read still joins, and the count says what could not.
         if (left > taken.Files.Count) AppLog.Write($"scheduled-send edit files_missing={left - taken.Files.Count}");
         var files = taken.Files.Skip(Math.Max(0, taken.Files.Count - left)).ToList();
         if (files.Count == 0 || TryAdd(taken.ChatId, files)) return;
-        try
-        {
-            if (!photos.TryGetValue(taken.ChatId, out var target)) photos[taken.ChatId] = target = [];
-            target.AddRange(files);
-            UpdatePhoto();
-        }
-        catch (Exception failure) { AppLog.Write($"scheduled-send edit files_unkept error={failure.GetType().Name}"); }
+        if (!staged.Keep(taken.ChatId, files)) AppLog.Write("scheduled-send edit files_unkept reason=account_unknown");
     }
 }

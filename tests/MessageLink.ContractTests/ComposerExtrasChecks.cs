@@ -125,6 +125,20 @@ internal static class ComposerExtrasChecks
             Check(await NextLaunch() == "", "a sent message came back as a draft");
         }
 
+        // Quitting while a message that went is still being confirmed: it is not a draft again, to be sent a second time.
+        {
+            var sender = new TakingSender();
+            var outbox = new Outbox(sender, []);
+            using var composer = new ComposerViewModel(sender, outbox, null, state) { IsLive = true };
+            await composer.SelectAsync(Chat);
+            composer.Text = "Went";
+            var sending = composer.SendCommand.ExecuteAsync(null);
+            await Until(() => sender.Sent == 1, "the send never went");
+            outbox.Dispose();
+            await sending;
+            Check(composer.Text == "" && await composer.FlushDraftsAsync() && await Saved() is null, "a message that went came back as a draft at quit");
+        }
+
         // A draft that can't be cleared as the wait ends: refused as any send is, with its banner wherever the person
         // has gone, and Restore. Sent, it would come back as a draft to send again.
         {
@@ -503,7 +517,7 @@ internal static class ComposerExtrasChecks
         var mutations = new CountingMutations();
         using var outbox = new Outbox(backend, []);
         using var composer = new ComposerViewModel(backend, outbox, backend);
-        var actions = new MessageActionsViewModel(backend, new FakeTokens("synthetic-profile"), composer, mutations);
+        var actions = new MessageActionsViewModel(backend, new FakeTokens("synthetic-profile"), mutations);
         actions.SetLive(true);
         // The existing message-actions behaviour the Up path is built on, not Up itself (UpToEditChecks, and the native
         // probe's --history-layout-probe case ExtraCaseUpEditAsync): the lookup Up makes, the dialog flag that keeps Up
@@ -537,7 +551,7 @@ internal static class ComposerExtrasChecks
         var mutations = new ScriptedMutations();
         using var outbox = new Outbox(backend, []);
         using var composer = new ComposerViewModel(backend, outbox, backend, state) { IsLive = true };
-        var actions = new MessageActionsViewModel(backend, new FakeTokens("synthetic-profile"), composer, mutations);
+        var actions = new MessageActionsViewModel(backend, new FakeTokens("synthetic-profile"), mutations);
         actions.SetLive(true);
         await composer.SelectAsync(chat.Id);
         Check(composer.IsReady && !composer.IsEditing);
@@ -627,7 +641,7 @@ internal static class ComposerExtrasChecks
         var mutations = new ScriptedMutations();
         using var outbox = new Outbox(backend, []);
         using var composer = new ComposerViewModel(backend, outbox, backend) { IsLive = true };
-        var actions = new MessageActionsViewModel(backend, new FakeTokens("synthetic-profile"), composer, mutations);
+        var actions = new MessageActionsViewModel(backend, new FakeTokens("synthetic-profile"), mutations);
         actions.SetLive(true);
         await composer.SelectAsync(chat.Id);
         composer.Text = "Draft";

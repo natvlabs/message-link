@@ -62,8 +62,6 @@ public sealed partial class ConversationView
         {
             if (closed || IsObscured() || dialogOpen || !History.HasConversation) return;
             args.Handled = true;
-            // Recorded where the conversation is written: its own window comes forward instead.
-            if (composerElsewhere) { ComposeElsewhere_Click(this, new RoutedEventArgs()); return; }
             _ = ToggleRecordingSafelyAsync("shortcut");
         }
         shortcut.Invoked += Invoked;

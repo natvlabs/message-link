@@ -360,6 +360,7 @@ internal static class SuiteCatalogue
         Of(StagedPhotoOrderChecks.RunAsync, 0.1),
         Of(PictureSizingChecks.Run, 0.1),
         Of(AttachmentHoldsChecks.RunAsync, 0.1),
+        Of(StagedAttachmentsChecks.Run, 0.1),
         Of(ComposerWindowChecks.RunAsync, 0.1),
         Of(AttachmentSendChecks.RunAsync, 0.1),
         Of(SendPlanChecks.Run, 0.1),

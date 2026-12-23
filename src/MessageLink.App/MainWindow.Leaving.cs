@@ -29,7 +29,7 @@ public sealed partial class MainWindow
         return new(
             WindowShown: shown || conversationWindows.OpenChatIds.Count > 0,
             HiddenFor: shown ? TimeSpan.Zero : TimeSpan.FromMilliseconds(Math.Max(0, Environment.TickCount64 - hiddenAt)),
-            Busy: startingChat || dialogOpen || Transfers.IsBusy || conversationWindows.IsBusy,
+            Busy: startingChat || dialogOpen || Transfers.IsWorking || conversationWindows.IsBusy,
             HandlingNotification: Notifications.IsHandlingAction,
             PhotoOpen: photoWindow is not null,
             SigningIn: Connection.IsBusy,
@@ -37,7 +37,7 @@ public sealed partial class MainWindow
             Holding: outbox.IsHolding,
             Changing: Actions.IsBusy || App.Ports.MutationsInFlight,
             UnsavedDrafts: (Composer.HasDrafts && !Composer.DraftsSaved) || conversationWindows.HasUnsavedDrafts || Transfers.HasPhotoDrafts ||
-                conversationWindows.HasPhotoDrafts || Actions.HasEditDrafts,
+                Actions.HasEditDrafts,
             ShuttingDown: closed || App.Current.IsShuttingDown);
     }
 

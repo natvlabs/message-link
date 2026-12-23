@@ -188,21 +188,18 @@ internal static class ListRowChecks
         history.Deselect();
         Check(merged.DraftPreview == "Draft in D" && seen.SequenceEqual([null, "Draft in D"]));
 
-        // Popped out: the window's composer holds it. Closing the window lets go, and the main window holds it in the
-        // same turn, before its open has read anything; opening it then changes nothing on the row.
+        // Open in the main window and in its own: its own closing leaves it open here, so nothing on the row changes.
         using var outbox = new Outbox(f.Sender, [], Step);
         var window = new ComposerViewModel(f.Sender, outbox, null, f.State, null, drafts);
         drafts.Holding(window, f.Merged);
-        Check(merged.DraftPreview is null);
-        window.Dispose();
-        list.HoldOpenConversation(f.Merged);
-        Check(merged.DraftPreview is null && drafts.IsOpen(f.Merged));
-        var before = seen.Count;
         await history.OpenAsync(merged.Chat);
-        Check(merged.DraftPreview is null && seen.Count == before && history.ActiveChatId == f.Merged);
+        Check(merged.DraftPreview is null);
+        var before = seen.Count;
+        window.Dispose();
+        Check(merged.DraftPreview is null && drafts.IsOpen(f.Merged) && seen.Count == before);
         history.Deselect();
         Check(merged.DraftPreview == "Draft in D" && !drafts.IsOpen(f.Merged));
-        Console.WriteLine("PASS List rows: a merged conversation open in the main window shows no draft line before it has a route, and a window handing it back never shows it in between");
+        Console.WriteLine("PASS List rows: a merged conversation open in the main window shows no draft line before it has a route, nor when its own window closes");
     }
 
     // The Drafts view: exactly the conversations with a draft, plus the one open there; a merged row shows its member's

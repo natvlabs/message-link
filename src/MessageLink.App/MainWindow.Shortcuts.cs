@@ -43,7 +43,7 @@ public sealed partial class MainWindow
         Add(VirtualKey.N, VirtualKeyModifiers.Control, () => _ = ShowNewChatAsync(false));
         Add(VirtualKey.K, VirtualKeyModifiers.Control, () => _ = ShowCommandPaletteAsync());
         Add(VirtualKey.F1, VirtualKeyModifiers.None, () => OpenHelp(null, "shortcut"));
-        Add(VirtualKey.N, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _ = OpenCurrentInNewWindowAsync(), "inbox");
+        Add(VirtualKey.N, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, OpenCurrentInNewWindow, "inbox");
         Add(VirtualKey.Up, VirtualKeyModifiers.Menu, () => MoveChatSelection(-1), "inbox");
         Add(VirtualKey.Down, VirtualKeyModifiers.Menu, () => MoveChatSelection(1), "inbox");
         Add(VirtualKey.Left, VirtualKeyModifiers.Menu, () => _ = NavigateConversationAsync(-1), "inbox");

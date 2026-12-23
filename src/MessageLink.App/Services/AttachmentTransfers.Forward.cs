@@ -40,8 +40,8 @@ public sealed partial class AttachmentTransfers
     public async Task<bool> StageForwardedAsync(string chatId, IReadOnlyList<ForwardedPhoto> items)
     {
         if (!CanSend || currentChat != chatId || RefusedWhileRecording() || items.Count == 0) return false;
-        if (!photos.ContainsKey(chatId) && photos.Count >= 4) { Status = "Send or remove an existing attachment draft first."; return false; }
-        using var hold = Hold(); Advisory(items.Count == 1 ? "Preparing the forwarded photo..." : "Preparing the forwarded photos...");
+        if (!staged.HasRoom(chatId)) { Status = StagedAttachments<Photo>.NoRoom; return false; }
+        using var hold = holds.Begin(); Advisory(items.Count == 1 ? "Preparing the forwarded photo..." : "Preparing the forwarded photos...");
         try
         {
             var at = await ProfileEpochs.ReadAsync(tokens);

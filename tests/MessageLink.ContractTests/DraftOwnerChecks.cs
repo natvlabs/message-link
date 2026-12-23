@@ -25,7 +25,7 @@ internal static partial class DraftOwnerChecks
         await MigrationHidesWhenAmbiguousAsync();
         await MigrationRetriesOnLaterRunsAsync();
         await TypedWhileUnknownSurvivesAsync();
-        StagedAttachments();
+        StagedPhotosBelongToTheirAccount();
         SentPhotosDoNotComeBack();
         await UnfiledWordsSurviveAQuitAsync(nextRun: false);
         await UnfiledWordsSurviveAQuitAsync(nextRun: true);
@@ -431,35 +431,32 @@ internal static partial class DraftOwnerChecks
 
     // Staged photos are the same thread under another account: another entry, and nothing at all while the account is
     // unknown.
-    private static void StagedAttachments()
+    private static void StagedPhotosBelongToTheirAccount()
     {
         var identity = new Identity { Messenger = A };
         var owners = new DraftOwners(identity);
-        owners.RefreshAsync().GetAwaiter().GetResult();
-        var staged = new StagedByConversation<List<string>>(owners);
-        staged[Group] = ["photo staged as A"];
-        staged["google-direct:g"] = ["google photo"];
-        Check(staged.TryGetValue(Group, out var mine) && mine[0] == "photo staged as A");
+        void SignedIn(string? account) { identity.Messenger = account; owners.RefreshAsync().GetAwaiter().GetResult(); }
+        SignedIn(A);
+        var staged = new StagedAttachments<StagedAttachment>(owners);
+        Check(staged.Add(Group, [Photo("as A")]) is null && staged.Add("google-direct:g", [Photo("google")]) is null && Ids(staged, Group) == "as A");
 
-        identity.Messenger = B; owners.RefreshAsync().GetAwaiter().GetResult();
-        Check(!staged.TryGetValue(Group, out _) && !staged.ContainsKey(Group) && !staged.Remove(Group) && staged.CanHold(Group));
-        staged[Group] = ["photo staged as B"];
-        Check(staged.TryGetValue(Group, out var theirs) && theirs[0] == "photo staged as B");
-        Check(staged.TryGetValue("google-direct:g", out var google) && google[0] == "google photo");
+        SignedIn(B);
+        Check(Ids(staged, Group) == "" && !staged.Remove(Group, "as A") && staged.Leave(Group) is null);
+        Check(staged.Add(Group, [Photo("as B")]) is null && Ids(staged, Group) == "as B" && Ids(staged, "google-direct:g") == "google");
 
-        identity.Messenger = A; owners.RefreshAsync().GetAwaiter().GetResult();
-        Check(staged.TryGetValue(Group, out var back) && back[0] == "photo staged as A");
+        SignedIn(A);
+        Check(Ids(staged, Group) == "as A");
 
-        identity.Messenger = null; owners.RefreshAsync().GetAwaiter().GetResult();
-        Check(!staged.CanHold(Group) && !staged.TryGetValue(Group, out _) && !staged.ContainsKey(Group));
-        var refused = false;
-        try { staged[Group] = ["photo staged for nobody"]; } catch (InvalidOperationException) { refused = true; }
-        Check(refused && staged.CanHold("google-direct:g") && staged.Count == 3);
-        // Moved between windows, it moves as the signed-in account's.
-        identity.Messenger = A; owners.RefreshAsync().GetAwaiter().GetResult();
-        Check(staged.Remove(Group, out var moved) && moved[0] == "photo staged as A" && !staged.ContainsKey(Group));
+        SignedIn(null);
+        Check(Ids(staged, Group) == "" && staged.Add(Group, [Photo("for nobody")]) == StagedAttachments<StagedAttachment>.AccountUnknown && !staged.Keep(Group, [Photo("for nobody")]));
+        Check(staged.Any && staged.Add("google-direct:g", [Photo("google two")]) is null);
+        SignedIn(A);
+        Check(Ids(staged, Group) == "as A");
         Console.WriteLine("PASS Staged photos for a Messenger thread belong to the account that staged them, and cannot be staged or found while it is unknown");
     }
+
+    private static StagedAttachment Photo(string id) => new(id, [1], null);
+    private static string Ids(StagedAttachments<StagedAttachment> staged, string chat) => string.Join(",", staged.In(chat).Select(item => item.Id));
 
     // A send takes its photos out of the list it took them from, whichever account the lookup reads while the upload
     // runs: the account reads unknown or another one (every change of the chats asks again), and looking the list up by
@@ -470,25 +467,30 @@ internal static partial class DraftOwnerChecks
         var owners = new DraftOwners(identity);
         void Refresh() => owners.RefreshAsync().GetAwaiter().GetResult();
         Refresh();
-        var staged = new StagedByConversation<List<string>>(owners);
-        staged[Group] = ["photo one", "photo two"];
-        Check(staged.TryGetValue(Group, out var set));
-        var batch = set!.ToArray();
-        // During the upload the account reads unknown...
-        identity.Messenger = null; Refresh();
-        Check(!staged.Remove(Group) && staged.Count == 1);
-        set.RemoveAll(photo => batch.Contains(photo));
-        Check(set.Count == 0 && staged.RemoveInstance(set) && staged.Count == 0);
+        var staged = new StagedAttachments<StagedAttachment>(owners);
+        staged.Add(Group, [Photo("one"), Photo("two")]);
+        using (var send = staged.Leave(Group)!)
+        {
+            // During the upload the account reads unknown...
+            identity.Messenger = null; Refresh();
+            Check(Ids(staged, Group) == "" && staged.Any && staged.SendTo(Group) == send);
+            send.Taken([.. send.Files.Select(photo => photo.Id)]);
+            Check(!staged.Any);
+        }
         // ...and then as another account, then back as the one that staged them: nothing is there to send again.
         identity.Messenger = B; Refresh();
-        Check(!staged.TryGetValue(Group, out _) && staged.CanHold(Group));
+        Check(Ids(staged, Group) == "" && staged.Leave(Group) is null);
         identity.Messenger = A; Refresh();
-        Check(!staged.TryGetValue(Group, out _) && !staged.ContainsKey(Group) && staged.Count == 0);
-        // Photos staged since, in another conversation or after the send, are not let go with it.
-        staged["google-direct:g"] = ["google photo"];
-        staged[Group] = ["staged after"];
-        staged.TryGetValue(Group, out var later);
-        Check(!staged.RemoveInstance(set) && staged.Count == 2 && staged.RemoveInstance(later!) && staged.Count == 1);
+        Check(Ids(staged, Group) == "" && staged.Leave(Group) is null);
+        // Photos staged since, in another conversation or during the next send, are not let go with it.
+        staged.Add("google-direct:g", [Photo("google")]);
+        staged.Add(Group, [Photo("three")]);
+        using (var send = staged.Leave(Group)!)
+        {
+            staged.Add(Group, [Photo("after")]);
+            send.Taken(["three"]);
+        }
+        Check(Ids(staged, Group) == "after" && Ids(staged, "google-direct:g") == "google");
         Console.WriteLine("PASS Photos a send took out of the strip stay out whatever the Messenger account reads meanwhile, so they cannot be sent twice");
     }
 

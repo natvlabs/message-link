@@ -31,14 +31,14 @@ internal static class MessageActionChecks
             composer.RestoreRejectedCommand.Execute(null);
             Check(composer.ReplyId == "m2" && composer.Text == "second draft");
             Console.WriteLine("PASS Reply drafts remain chat-scoped and restore rejected reply context"); passed++;
-            var actions = new MessageActionsViewModel(fake, new FakeTokens("test-token"), composer);
+            var actions = new MessageActionsViewModel(fake, new FakeTokens("test-token"));
             actions.SetLive(true);
             var message = new MessageLink.Core.Messaging.ChatMessage("m", "c", "other", "Sender", DateTimeOffset.UtcNow, "1", "original", "text",
                 false, false, false, null, null, [], [], new(null, null, null, null, new Dictionary<string, bool?>()));
             var menu = await actions.GetMenuAsync(message);
             var reads = fake.MenuReads;
             await actions.GetMenuAsync(message, reuseRecent: true);
-            await actions.ReplyAsync(message, menu.Epoch);
+            await actions.ReplyAsync(message, composer, menu.Epoch);
             Check(fake.MenuReads == reads && composer.HasReply);
             await actions.GetMenuAsync(message with { Text = "edited" }, reuseRecent: true);
             Check(fake.MenuReads == reads + 1);
@@ -61,18 +61,14 @@ internal static class MessageActionChecks
             Console.WriteLine("PASS Uncertain reactions suppress repeated submissions without fabricated confirmation"); passed++;
             using (var other = new ComposerViewModel(fake, outbox, fake))
             {
-                var routed = new MessageActionsViewModel(fake, new FakeTokens("test-token"), composer);
-                routed.SetLive(true);
                 await other.SelectAsync("d");
-                routed.AddComposer(other);
                 var elsewhere = message with { Id = "m2", ChatId = "d" };
-                await routed.ReplyAsync(elsewhere, (await routed.GetMenuAsync(elsewhere)).Epoch);
-                Check(other.HasReply && routed.Status == "Reply selected.");
-                routed.RemoveComposer(other); other.CancelReplyCommand.Execute(null);
-                await routed.ReplyAsync(elsewhere, (await routed.GetMenuAsync(elsewhere)).Epoch);
-                Check(!other.HasReply && routed.Status == "Open that conversation to reply.");
+                await actions.ReplyAsync(elsewhere, other, (await actions.GetMenuAsync(elsewhere)).Epoch);
+                Check(other.HasReply && actions.Status == "Reply selected.");
+                await actions.ReplyAsync(elsewhere, composer, (await actions.GetMenuAsync(elsewhere)).Epoch);
+                Check(composer.ReplyId != "m2" && actions.Status == "Open that conversation to reply.");
             }
-            Console.WriteLine("PASS Replies go to the window that has the conversation open"); passed++;
+            Console.WriteLine("PASS A reply goes to the composer of the window it was chosen in"); passed++;
         }
         await EndedEpochMenuAsync(); passed++;
         AnyReaction(); passed++;
@@ -114,7 +110,7 @@ internal static class MessageActionChecks
         var tokens = new FakeTokens(null) { Value = "synthetic-actions-a" };
         using var outbox = new Outbox(fake);
         using var composer = new ComposerViewModel(fake, outbox, fake);
-        var actions = new MessageActionsViewModel(fake, tokens, composer);
+        var actions = new MessageActionsViewModel(fake, tokens);
         actions.SetLive(true);
         var message = new MessageLink.Core.Messaging.ChatMessage("m", "c", "other", "Sender", DateTimeOffset.UtcNow, "1", "original", "text",
             false, false, false, null, null, [], [], new(null, null, null, null, new Dictionary<string, bool?>()));

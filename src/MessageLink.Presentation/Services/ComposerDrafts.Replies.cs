@@ -7,7 +7,7 @@ internal sealed record DraftReply(string MessageId, string? Preview)
     public static DraftReply? Of(string? messageId, string? preview = null) => messageId is null ? null : new(messageId, preview);
 }
 
-// The reply chosen in each conversation's draft, the open ones too. Every change goes through here, so the box that holds
+// The reply chosen in each conversation's draft, the open ones too. Every change goes through here, so each box that shows
 // the conversation hears it (IDraftBox.RepliesChanged) and nothing else has to remember to tell it.
 public sealed partial class ComposerDrafts
 {
@@ -58,6 +58,6 @@ public sealed partial class ComposerDrafts
     {
         if (reply == ReplyOf(id) && !always) return;
         if (reply is null) replies.Remove(id); else replies[id] = reply;
-        BoxOf(id)?.RepliesChanged();
+        foreach (var box in BoxesOf(id)) box.RepliesChanged();
     }
 }

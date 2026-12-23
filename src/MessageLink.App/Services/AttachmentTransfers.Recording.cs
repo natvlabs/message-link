@@ -46,7 +46,7 @@ public sealed partial class AttachmentTransfers
     public async Task<(RecordingStaged Outcome, string? Problem)> StageRecordingAsync(string chatId, ProfileEpoch? atStart, VoiceNote note)
     {
         if (Refusal(chatId) is { } refused) return refused;
-        using var hold = Hold();
+        using var hold = holds.Begin();
         try
         {
             var still = atStart is not null && await atStart.StillAsync();
@@ -62,9 +62,9 @@ public sealed partial class AttachmentTransfers
             if (!still) return (RecordingStaged.Lost, VoiceNoteRules.ConnectionChanged);
             // Asked again after the wait: a drop that was being read may have landed meanwhile.
             if (Refusal(chatId, ignoreBusy: true) is { } late) return late;
-            var staged = new Photo(Guid.NewGuid().ToString("N"), note.Bytes, new BitmapImage(), atStart.Profile, true, File: file,
+            var recording = new Photo(Guid.NewGuid().ToString("N"), note.Bytes, new BitmapImage(), atStart.Profile, true, File: file,
                 MimeType: VoiceNoteRules.MimeType, Seconds: note.Duration.TotalSeconds);
-            if (!TryAdd(chatId, [staged])) return (RecordingStaged.Kept, VoiceNoteRules.KeptFailed);
+            if (!TryAdd(chatId, [recording])) return (RecordingStaged.Kept, VoiceNoteRules.KeptFailed);
             if (!permission.Allowed && !string.IsNullOrWhiteSpace(permission.Reason)) Status = permission.Reason;
             else Status = "";
             return (RecordingStaged.Staged, null);
@@ -74,6 +74,6 @@ public sealed partial class AttachmentTransfers
 
     private (RecordingStaged, string?)? Refusal(string chatId, bool ignoreBusy = false) =>
         VoiceNoteRules.StageRefusal(currentChat != chatId, !ignoreBusy && IsBusy,
-            photos.TryGetValue(chatId, out var waiting) && waiting.Count > 0, !photos.ContainsKey(chatId) && photos.Count >= 4) is { } refused
+            staged.In(chatId).Count > 0, !staged.HasRoom(chatId)) is { } refused
             ? (refused.Keep ? RecordingStaged.Kept : RecordingStaged.Lost, refused.Text) : null;
 }

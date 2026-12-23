@@ -24,7 +24,7 @@ internal sealed partial class HistoryLayoutProbe
         var tokens = new ColdTokens();
         using var outbox = new Outbox(backend);
         using var composer = new ComposerViewModel(backend, outbox, backend);
-        var actions = new MessageActionsViewModel(backend, tokens, composer);
+        var actions = new MessageActionsViewModel(backend, tokens);
         var transfers = new AttachmentTransfers(backend, tokens, outbox, backend);
         var state = new PrivateState(new ColdMemoryState(), tokens);
         var media = new StartupRecoveryMedia();

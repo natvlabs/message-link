@@ -416,15 +416,9 @@ public sealed partial class ChatListViewModel : ObservableObject, IDisposable, I
     private void FollowedChanged(object? sender, string? id)
     {
         // A merged parent passes through no active id while its member is chosen; what it opened is already named.
-        HoldOpenConversation(id ?? followed?.CurrentChat?.Id);
+        drafts?.Holding(openHold, id ?? followed?.CurrentChat?.Id);
         HoldDraftChat(id);
     }
-
-    /// <summary>
-    /// The conversation the main window has open, or is about to reopen (a conversation window handing its conversation
-    /// back, before the main window has read it), counts as open: its row shows no draft line.
-    /// </summary>
-    public void HoldOpenConversation(string? chatId) => drafts?.Holding(openHold, chatId);
 
     /// <summary>
     /// Keeps the conversation just opened listed in the Drafts view while it stays open, as <see cref="HoldUnreadChat"/>

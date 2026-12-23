@@ -168,7 +168,7 @@ public sealed class MlinkSession : IAsyncDisposable
         // given that answers a span by itself (the window's is Google's archive on this PC, which a terminal does not have).
         var history = new ConsoleHistory(() => chats.AllLoadedChats, id => Task.FromResult(HeldHistory(id)), [], merges);
         composer = new ComposerViewModel(messaging, outbox);
-        var actions = new MessageActionsViewModel(messaging, tokens, composer, messaging);
+        var actions = new MessageActionsViewModel(messaging, tokens, messaging);
         preferences = await ConsolePreferences.LoadAsync(context.Folder, context.Protector, log);
         host = new TerminalHost(new TerminalHostParts(link, context, copy, messaging, chats, merges, labels, chatPreferences, snoozes, saved, actions,
             outbox, pump, diagnostics, logs, identity, tokens, composed.Scheduled!, () => composed.Repeats!, launched));

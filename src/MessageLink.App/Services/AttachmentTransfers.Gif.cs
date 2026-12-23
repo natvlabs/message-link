@@ -9,8 +9,8 @@ public sealed partial class AttachmentTransfers
     public async Task<bool> StageGifAsync(CatalogGif gif, IGifCatalog catalog, string target, ProfileEpoch at, CancellationToken token)
     {
         if (IsBusy || currentChat != target || RefusedWhileRecording()) return false;
-        if (!photos.ContainsKey(target) && photos.Count >= 4) { Status = "Send or remove an existing attachment draft first."; return false; }
-        using var hold = Hold();
+        if (!staged.HasRoom(target)) { Status = StagedAttachments<Photo>.NoRoom; return false; }
+        using var hold = holds.Begin();
         var bytes = await catalog.DownloadAsync(gif.Original, token);
         var permission = await backend.GetFilePermissionAsync(target, StagedAttachment.Picture(bytes, "image/gif"), token);
         if (!permission.Allowed) { Status = permission.Reason; return false; }

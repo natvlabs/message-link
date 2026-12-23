@@ -182,7 +182,7 @@ public sealed partial class ConversationView
         try { sendOrigin = Transfers.HasPhoto ? null : (ComposeBox.TransformToVisual(MessageList).TransformPoint(default).Y, DateTimeOffset.UtcNow); }
         catch (ArgumentException) { sendOrigin = null; }
         if (Transfers.HasPhoto && Composer.HasReply) { Composer.Status = "A photo can't be sent as a reply. Remove the photo to send a text reply, or cancel the reply first."; return; }
-        // Not while this window lets the conversation go (closing, or opening it in a window of its own), as words don't go then either.
+        // Not while this window lets the conversation go (it is closing), as words don't go then either.
         if (Transfers.HasPhoto && !Composer.CanSendFiles) return;
         if (Transfers.HasPhoto && History.SendChatId is { } target)
         {

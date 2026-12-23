@@ -30,7 +30,7 @@ internal sealed partial class HistoryLayoutProbe
             var tokens = new ColdTokens();
             var outbox = new Outbox(backend);
             using var composer = new ComposerViewModel(backend, outbox, backend);
-            var actions = new MessageActionsViewModel(backend, tokens, composer);
+            var actions = new MessageActionsViewModel(backend, tokens);
             var transfers = new AttachmentTransfers(backend, tokens, outbox, backend);
             var media = await ColdMedia.CreateAsync();
             var provider = new ServiceCollection().AddSingleton(actions).AddSingleton(transfers)
@@ -196,7 +196,7 @@ internal sealed partial class HistoryLayoutProbe
             var tokens = new ColdTokens();
             var outbox = new Outbox(backend);
             using var composer = new ComposerViewModel(backend, outbox, backend);
-            var actions = new MessageActionsViewModel(backend, tokens, composer);
+            var actions = new MessageActionsViewModel(backend, tokens);
             var transfers = new AttachmentTransfers(backend, tokens, outbox, backend);
             var media = await ColdMedia.CreateAsync();
             media.Release();
