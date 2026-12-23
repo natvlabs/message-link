@@ -130,6 +130,11 @@ internal static class MessengerHistorySearchChecks
         Check(Number(read, "opened") == 4 && Number(read, "unreadable") == 1);
         Pass("edits, removals and new rows the helper writes are found at the next search, reopening only what changed");
 
+        // The time of an edit is its sender's own word, and an earlier helper kept it as it came.
+        using (var writer = Writer(who.DatabasePath)) Exec(writer, "UPDATE encrypted_message SET edited_at=$e WHERE id='m1'", ("$e", 1L << 62));
+        Check((await search.SearchAsync(new("anniversary", SearchKind.Messages), default)).Single().Message is { Id: "messenger:m1", EditedAt.Year: 9999 });
+        Pass("a message whose edit names a time out of range is still found");
+
         // A helper-style writer (rollback journal, five-second busy timeout) keeps committing while searches read.
         var sealedRows = Enumerable.Range(0, 400).Select(i => Seal($"concurrent note {i}")).ToArray();
         var writes = new List<double>();
@@ -357,7 +362,7 @@ internal static class MessengerHistorySearchChecks
         var changedMs = timer.ElapsedMilliseconds;
         Console.WriteLine($"  timing kept store rows={filler + 13} first_search_ms={firstMs} unchanged_search_ms={unchangedMs} " +
             $"broad_search_ms={broadMs} (hits={broad.Count}) one_new_row_search_ms={changedMs} index_heap_mb={heapMb} (seal_ms={sealMs} to build the store)");
-        Check(count == 19);
+        Check(count == 20);
     }
 
     // ---- The synthetic store -------------------------------------------------------------------------------------

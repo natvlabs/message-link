@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/methods"
@@ -20,6 +21,8 @@ import (
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
+
+	"messagelink.local/hostpipe"
 
 	// Pure Go, so the helper still builds without a C compiler.
 	_ "modernc.org/sqlite"
@@ -351,7 +354,9 @@ func (a *adapter) applyEncrypted(evt *events.FBMessage) {
 		return
 	}
 	jid, err := strconv.ParseInt(evt.Info.Chat.User, 10, 64)
-	if err != nil || evt.Info.ID == "" {
+	// Attachments are kept under ids made from their message's id and a colon. A sender chooses the message's id, so one
+	// holding a colon could name another message's attachment.
+	if err != nil || evt.Info.ID == "" || strings.Contains(evt.Info.ID, ":") {
 		return
 	}
 	// Which conversation this belongs to on the ordinary side. Facebook numbers an encrypted conversation
@@ -376,10 +381,15 @@ func (a *adapter) applyEncrypted(evt *events.FBMessage) {
 			return
 		}
 		logf("e2ee reaction chat=%s about=%s remove=%v", tag(key), tagOf(about), reaction.GetText() == "")
-		a.remember(context.Background(), key, about, sender, reaction.GetText())
-		a.out.write(response{Event: "changed", Result: a.chats.react(key, about, sender, reaction.GetText(), evt.Info.Timestamp.UnixMilli())})
+		if touched := a.addReaction(author{key, sender}, about, reaction.GetText(), evt.Info.Timestamp.UnixMilli()); !touched.empty() {
+			a.out.write(response{Event: "changed", Result: touched})
+		}
 		return
 	}
+	// The kept store outlives the encrypted connection: what is still being read as that closes is kept all the same.
+	a.mu.Lock()
+	kept := a.kept
+	a.mu.Unlock()
 	// A correction to a message already here, whether made on this computer or on the phone. Like a reaction, it is an
 	// instruction about a message rather than a message of its own, and adding it as one would double the conversation.
 	if edit := evt.GetConsumerApplication().GetPayload().GetContent().GetEditMessage(); edit != nil {
@@ -387,18 +397,15 @@ func (a *adapter) applyEncrypted(evt *events.FBMessage) {
 		if about == "" {
 			return
 		}
-		at := edit.GetTimestampMS()
+		// The sender's own word, and it is kept: out of range, it would keep the app from reading the conversation.
+		at := hostpipe.Time(time.UnixMilli(edit.GetTimestampMS())).UnixMilli()
 		if at == 0 {
 			at = time.Now().UnixMilli()
 		}
 		logf("e2ee edit chat=%s about=%s", tag(key), tagOf(about))
-		touched := a.chats.applyEdit(key, about, edit.GetMessage().GetText(), at)
-		a.mu.Lock()
-		kept := a.crypto
-		a.mu.Unlock()
-		if kept != nil {
-			kept.messages.rememberEdit(context.Background(), about, edit.GetMessage().GetText(), at)
-		}
+		by := author{key, sender}
+		touched := a.chats.applyEdit(by, about, edit.GetMessage().GetText(), at)
+		kept.rememberEdit(context.Background(), by, about, edit.GetMessage().GetText(), at)
 		if !touched.empty() {
 			a.out.write(response{Event: "changed", Result: touched})
 		}
@@ -411,14 +418,10 @@ func (a *adapter) applyEncrypted(evt *events.FBMessage) {
 		if about == "" {
 			return
 		}
-		logf("e2ee revoke chat=%s about=%s", tag(key), tagOf(about))
-		touched := a.chats.removeEncrypted(key, about)
-		a.mu.Lock()
-		kept := a.crypto
-		a.mu.Unlock()
-		if kept != nil {
-			a.forgetKept(kept.messages, key, about)
-		}
+		logf("e2ee revoke chat=%s about=%s admin=%v", tag(key), tagOf(about), evt.Info.Edit == waTypes.EditAttributeAdminRevoke)
+		by := author{key, sender}
+		touched := a.chats.removeEncrypted(by, about)
+		a.unsendKept(kept, by, about)
 		if !touched.empty() {
 			a.out.write(response{Event: "changed", Result: touched})
 		}
@@ -435,34 +438,13 @@ func (a *adapter) applyEncrypted(evt *events.FBMessage) {
 	if a.testReceipt && !evt.Info.IsFromMe {
 		a.receiptOrigins.Store(evt.Info.ID, evt.Info.Sender)
 	}
-	ctx := context.Background()
-	touched := a.chats.addEncrypted(key, evt.Info.ID, sender, text, replyTo, at.UnixMilli())
+	touched := a.addEncrypted(kept, author{key, sender}, arrival{id: evt.Info.ID, text: text, replyTo: replyTo, at: at.UnixMilli(),
+		share: evt.GetArmadillo().GetPayload().GetContent().GetExtendedContentMessage(), files: items})
 	if touched.empty() {
 		return
 	}
-	for _, media := range items {
-		a.chats.attachSecure(key, evt.Info.ID, at.UnixMilli(), media.item, media.held)
-	}
-	a.mu.Lock()
-	kept := a.crypto
-	a.mu.Unlock()
-	if kept != nil {
-		kept.messages.saveIdentity(ctx, a.chats)
-		if sender == metaAIMessengerID && sender != a.chats.viewer() {
-			kept.messages.rememberAI(ctx, key, evt.Info.ID, a.chats)
-		} else {
-			kept.messages.remember(ctx, key, evt.Info.ID, sender, text, replyTo, at.UnixMilli())
-		}
-		if share := evt.GetArmadillo().GetPayload().GetContent().GetExtendedContentMessage(); share != nil {
-			kept.messages.rememberShare(ctx, evt.Info.ID, share)
-		}
-		for _, media := range items {
-			kept.messages.rememberMedia(ctx, key, evt.Info.ID, at.UnixMilli(), media.item, media.held)
-		}
-	}
-	if !touched.empty() {
-		a.out.write(response{Event: "changed", Result: touched})
-	}
+	kept.saveIdentity(context.Background(), a.chats)
+	a.out.write(response{Event: "changed", Result: touched})
 	a.recoverGroupIdentity(jid, evt.Info.Chat)
 }
 
@@ -549,8 +531,7 @@ func (a *adapter) sendEncrypted(ctx context.Context, key int64, text, replyTo st
 	}
 	// The conversation shows it straight away; the copy that comes back over the connection replaces it by id.
 	at := encryptedSendTimestamp(receipt.Timestamp, started)
-	touched := a.chats.addEncrypted(key, id, a.chats.viewer(), text, replyTo, at)
-	crypto.messages.remember(ctx, key, id, a.chats.viewer(), text, replyTo, at)
+	touched := a.addEncrypted(crypto.messages, author{key, a.chats.viewer()}, arrival{id: id, text: text, replyTo: replyTo, at: at})
 	a.out.write(response{Event: "changed", Result: touched})
 	a.readAfterSend(key, at)
 	logf("send chat=%s encrypted accepted message=%s", tag(key), tagOf(id))

@@ -103,6 +103,8 @@ internal static class ComposerSendingChecks
         var preview = Photo("l1") with { Link = "https://example.com/" };
         var single = Message("one", "At the lake", [photo, sticker, preview]);
         Check(ForwardContent.Photos(single, []).SequenceEqual([photo]) && ForwardContent.Text(single) == "At the lake");
+        // What goes out again is the message's own words, direction characters and all: only what is drawn is without them.
+        Check(ForwardContent.Text(Message("rtl", "a\u2067b\u2069 \u202Bc\u202C\n", [])) == "a\u2067b\u2069 \u202Bc\u202C\n");
         // A set drawn as one picture forwards every photo in it, from its first message; a member on its own only its
         // own.
         var set = new[] { Message("a", null, [Photo("a1")]), Message("b", null, [Photo("b1")]), Message("c", null, [Photo("c1")]) };
@@ -111,6 +113,8 @@ internal static class ComposerSendingChecks
         Check(ForwardContent.Photos(Message("many", null, [.. Enumerable.Range(0, 14).Select(index => Photo("m" + index))]), []).Count == AttachmentBatchRules.ItemLimit);
         Check(ForwardContent.Photos(single with { IsDeleted = true }, []).Count == 0 && ForwardContent.Text(single with { IsHidden = true }) is null);
         Check(ForwardContent.Text(Message("plain", "  ", [photo])) is null);
+        Check(ForwardContent.Text(Message("long", new string('a', 70_000), []))?.Length == 70_000);
+        Check(ForwardContent.Text(Message("cut", "At the\n\n[The rest of this message is too long to show.]", [])) is null);
         // The picture's own bytes say what it is; an unknown kind is left out rather than sent as something else.
         Check(ForwardContent.MimeType([0xFF, 0xD8, 0xFF, 0xE0], "image/png") == "image/jpeg");
         Check(ForwardContent.MimeType([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], null) == "image/png");

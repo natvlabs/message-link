@@ -149,13 +149,23 @@ func (a *adapter) editEncrypted(ctx context.Context, key int64, target viewMessa
 	}
 	// Nothing comes back to confirm an encrypted edit, so the conversation is changed here and the stored copy with
 	// it — otherwise the old words would return at the next start.
-	touched := a.chats.applyEdit(key, target.ID, text, at)
-	crypto.messages.rememberEdit(ctx, target.ID, text, at)
-	if !touched.empty() {
+	by := author{key, a.chats.viewer()}
+	if touched := a.editHeld(crypto.messages, by, target.ID, text, at); !touched.empty() {
 		a.out.write(response{Event: "changed", Result: touched})
 	}
 	logf("edit chat=%s message=%s encrypted accepted", tag(key), tagOf(target.ID))
 	return map[string]any{"outcome": "accepted"}, ""
+}
+
+// An accepted edit, in memory and in the store, as one step: a later try of the message's own write (keepArrivalLater)
+// reads the one and writes the other, and must not come between. Written whatever became of the request, since Facebook
+// has the edit.
+func (a *adapter) editHeld(kept *messageStore, by author, id, text string, at int64) *changes {
+	a.state.Lock()
+	defer a.state.Unlock()
+	touched := a.chats.applyEdit(by, id, text, at)
+	kept.rememberEdit(context.Background(), by, id, text, at)
+	return touched
 }
 
 // Takes a message back. On the ordinary connection Facebook offers two kinds — gone for everyone, or hidden only from
@@ -241,13 +251,21 @@ func (a *adapter) deleteEncrypted(ctx context.Context, key int64, target viewMes
 	}
 	// Taken back here too, and recorded as taken back, so the stored copy cannot put it back at the next start. Facebook
 	// has taken it back whether or not the record is written, so the answer stays accepted either way.
-	touched := a.chats.removeEncrypted(key, target.ID)
-	a.forgetKept(crypto.messages, key, target.ID)
-	if !touched.empty() {
+	by := author{key, a.chats.viewer()}
+	if touched := a.unsendHeld(crypto.messages, by, target.ID); !touched.empty() {
 		a.out.write(response{Event: "changed", Result: touched})
 	}
 	logf("delete chat=%s message=%s encrypted accepted", tag(key), tagOf(target.ID))
 	return map[string]any{"outcome": "accepted"}, ""
+}
+
+// An accepted take-back, in memory and in the store, as one step like an edit.
+func (a *adapter) unsendHeld(kept *messageStore, by author, id string) *changes {
+	a.state.Lock()
+	defer a.state.Unlock()
+	touched := a.chats.removeEncrypted(by, id)
+	a.unsendKept(kept, by, id)
+	return touched
 }
 
 func (a *adapter) sendRevoke(ctx context.Context, crypto *encrypted, to waTypes.JID, message *waConsumerApplication.ConsumerApplication, id string) error {
@@ -258,26 +276,35 @@ func (a *adapter) sendRevoke(ctx context.Context, crypto *encrypted, to waTypes.
 	return err
 }
 
-// How long a deletion record that could not be written waits before the next try; it doubles, up to a minute.
+// How long a write that failed waits before the next try; it doubles, up to a minute.
 var forgetRetryDelay = 500 * time.Millisecond
 
 // Writes the record of a message taken back, and keeps trying while the helper runs when the write fails. The take-back
 // itself is never sent again: Facebook has it. Without the record, the stored copy put the message back at the next
-// start.
-func (a *adapter) forgetKept(kept *messageStore, key int64, id string) {
-	if kept.forget(context.Background(), key, id) == nil {
-		return
+// start. Call with a.state held; the later tries take it themselves.
+func (a *adapter) unsendKept(kept *messageStore, by author, id string) {
+	write := func() error { return kept.unsend(context.Background(), by, id) }
+	if write() != nil {
+		a.keepTrying("a deleted message's record", id, func() error {
+			a.state.Lock()
+			defer a.state.Unlock()
+			return write()
+		})
 	}
+}
+
+// Tries a failed write to the kept store again until it takes, while the helper runs.
+func (a *adapter) keepTrying(what, id string, write func() error) {
 	go func() {
 		defer func() { _ = recover() }()
 		delay := forgetRetryDelay
 		for attempt := 1; ; attempt++ {
 			if !wait(a.lifetime, delay) {
-				logf("a deleted message's record was still not written at exit message=%s", tagOf(id))
+				logf("%s was still not written at exit message=%s", what, tagOf(id))
 				return
 			}
-			if kept.forget(context.Background(), key, id) == nil {
-				logf("a deleted message's record was written on try %d message=%s", attempt+1, tagOf(id))
+			if write() == nil {
+				logf("%s was written on try %d message=%s", what, attempt+1, tagOf(id))
 				return
 			}
 			delay = min(delay*2, time.Minute)

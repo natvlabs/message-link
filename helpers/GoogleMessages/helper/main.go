@@ -15,6 +15,7 @@ import (
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/util"
 	"go.mau.fi/util/exhttp"
+	"messagelink.local/hostpipe"
 )
 
 type request struct {
@@ -36,7 +37,7 @@ type output struct {
 func (o *output) write(r response) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.encoder.Encode(r) != nil {
+	if hostpipe.Send(o.encoder, r.ID, r) != nil {
 		os.Exit(2)
 	}
 }
@@ -331,11 +332,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 			return nil, "history_failed"
 		}
 		if r.Method == "ui.chats" {
-			chats := make([]viewChat, 0, len(result.GetConversations()))
-			for _, c := range result.GetConversations() {
-				chats = append(chats, mapChat(c))
-			}
-			return chats, ""
+			return mapChats(result.GetConversations()), ""
 		}
 		return result, ""
 	case "messages", "ui.messages", "ui.messagePage", "ui.archivePage":
@@ -358,19 +355,13 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 		if r.Method == "ui.archivePage" {
 			// Search indexing registers no media references, so background pages
 			// cannot evict references needed by messages currently on screen.
-			messages := make([]viewMessage, 0, len(result.GetMessages()))
-			for _, m := range result.GetMessages() {
-				messages = append(messages, mapMessage(m))
-			}
-			return map[string]any{"messages": messages, "cursor": pageCursor(result), "total": result.GetTotalMessages()}, ""
+			messages, cursor := fitPage(result, mapMessage)
+			return map[string]any{"messages": messages, "cursor": cursor, "total": result.GetTotalMessages()}, ""
 		}
 		if r.Method == "ui.messages" || r.Method == "ui.messagePage" {
-			messages := make([]viewMessage, 0, len(result.GetMessages()))
-			for _, m := range result.GetMessages() {
-				messages = append(messages, a.viewMessage(m))
-			}
+			messages, cursor := fitPage(result, a.viewMessage)
 			if r.Method == "ui.messagePage" {
-				return map[string]any{"messages": messages, "cursor": pageCursor(result)}, ""
+				return map[string]any{"messages": messages, "cursor": cursor}, ""
 			}
 			return messages, ""
 		}
@@ -390,7 +381,7 @@ func serve(in io.Reader, out io.Writer) {
 	// upstream is: a web client would take the single web slot from Messages for web in a real browser, while one web
 	// client and two tablets can be connected at once. The library's own "libgm" said nothing to anyone.
 	util.BrowserDetailsMessage.OS = "Message Link"
-	o := &output{encoder: json.NewEncoder(out)}
+	o := &output{encoder: hostpipe.NewEncoder(out)}
 	a := &adapter{out: o}
 	defer func() {
 		if a.client != nil {

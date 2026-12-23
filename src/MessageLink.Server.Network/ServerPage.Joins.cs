@@ -21,21 +21,19 @@ internal sealed partial class ServerPage
 
     private static IEnumerable<Route> JoinRoutes =>
     [
-        new(JoinWatchPath, Verbs.Get, (page, call) => page.JoinWatchAsync(call.Context)),
-        new(JoinReviewPath, Verbs.Get, (page, call) =>
+        new(JoinWatchPath, (page, call) => page.JoinWatchAsync(call.Context)),
+        new(JoinReviewPath, (page, call) =>
         {
             Redirect(call.Response, page.JoinReviewTarget());
             return Task.CompletedTask;
         }),
-        new("/joins/approve", Verbs.Both, (page, call) => page.ApproveJoinAsync(call.Context, call.Field("id"), call.Form, call.Token)),
-        // Turning a device away gives nothing to anyone, so the sign-in is enough; letting one in asks for the password
-        // again.
-        new("/joins/deny", Verbs.Post, (page, call) =>
+        new("/joins/approve", PasswordRule.EveryTime("join"), (page, call) => page.ApproveJoinAsync(call.Context, call.Field("id"), call.Form, call.Token)),
+        new("/joins/deny", PasswordRule.None("turning a device away gives nothing to anyone"), (page, call) =>
         {
             Redirect(call.Response, page.joins.Deny(call.Form!["id"].ToString(), "page").Denied ? "/?done=declined" : "/?done=join_gone");
             return Task.CompletedTask;
-        }),
-        new("/joins/pause", Verbs.Post, async (page, call) =>
+        }) { PostOnly = true },
+        new("/joins/pause", PasswordRule.None("each device that asks is still approved with the password"), async (page, call) =>
         {
             try { page.joins.SetPaused(call.Form!["paused"] == "yes"); }
             catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
@@ -44,7 +42,7 @@ internal sealed partial class ServerPage
                 return;
             }
             Redirect(call.Response, "/");
-        }),
+        }) { PostOnly = true },
     ];
 
     private const string JoinSection = "join";
@@ -62,10 +60,16 @@ internal sealed partial class ServerPage
         var response = context.Response;
         response.StatusCode = StatusCodes.Status200OK;
         response.ContentType = "application/json; charset=utf-8";
-        await response.WriteAsync(JsonSerializer.Serialize(new { asking = joins.Waiting().Select(request => new { id = request.Id, name = request.DeviceName, code = request.Code }) }), Encoding.UTF8, context.RequestAborted).ConfigureAwait(false);
+        await response.WriteAsync(JsonSerializer.Serialize(new { asking = joins.Waiting().Select(request => new { id = request.Id, name = request.DeviceName, from = request.Source }) }), Encoding.UTF8, context.RequestAborted).ConfigureAwait(false);
     }
 
     private string JoinReviewTarget() => joins.Waiting() is [var only] ? "/joins/approve?id=" + Uri.EscapeDataString(only.Id) : "/";
+
+    // The code read off the asking device's screen, kept as typed when the page is drawn again. First on the form, so the
+    // focus is here until it is the password that was wrong.
+    private static string JoinCodeField(string typed, bool wrong) =>
+        "<label for=\"code\">Code on the device</label><input id=\"code\" name=\"code\" type=\"text\" autocomplete=\"off\" autocapitalize=\"characters\" spellcheck=\"false\" maxlength=\"12\" value=\""
+        + Html(typed) + "\" required" + (wrong ? " aria-invalid=\"true\"" : "") + (wrong || typed.Length == 0 ? " autofocus>" : ">");
 
     // The entries a device asking under this name would leave behind: the same name, and not connected now.
     private IReadOnlyList<PairedDevice> OldEntries(string name) =>
@@ -91,7 +95,7 @@ internal sealed partial class ServerPage
 (function(){
 var box=document.getElementById('join-ask'),title=document.title,fails=0,last='';
 function href(r){return '/joins/approve?id='+encodeURIComponent(r.id)}
-function line(r){var row=document.createElement('div'),g=document.createElement('div'),v=document.createElement('span'),a=document.createElement('a');row.className='row';g.className='g';v.className='v';a.className='button';g.textContent=r.name+' wants to join';v.textContent='Code '+r.code;a.textContent='Review';a.href=href(r);row.appendChild(g);row.appendChild(v);row.appendChild(a);return row}
+function line(r){var row=document.createElement('div'),g=document.createElement('div'),v=document.createElement('span'),a=document.createElement('a');row.className='row';g.className='g';v.className='v';a.className='button';g.textContent=r.name+' wants to join';v.textContent='From '+r.from;a.textContent='Review';a.href=href(r);row.appendChild(g);row.appendChild(v);row.appendChild(a);return row}
 function draw(d){var text=JSON.stringify(d);if(text===last)return;last=text;box.textContent='';var n=0;d.asking.forEach(function(r){var h=href(r);if(location.pathname+location.search===h||document.querySelector('a[href="'+h+'"]'))return;box.appendChild(line(r));n++});box.hidden=n===0;document.title=(d.asking.length?'('+d.asking.length+') ':'')+title}
 function tick(){if(document.hidden){setTimeout(tick,1000);return}
 fetch('/joins/watch',{redirect:'error',cache:'no-store'}).then(function(r){if(!r.ok)throw r.status;return r.json()}).then(function(d){fails=0;draw(d);setTimeout(tick,3000)}).catch(function(){fails++;setTimeout(tick,Math.min(30000,3000*Math.pow(2,fails)))})}

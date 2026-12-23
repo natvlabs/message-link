@@ -46,6 +46,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"messagelink.local/localdoor"
 	"tailscale.com/client/local"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
@@ -210,10 +211,10 @@ func run(state, socket, pageSocket, hostname string, port int, authKey string, i
 		}
 	}
 	door.who = door.whois
-	var dialing *dialDoor
+	var dialing *localdoor.Door
 	defer func() {
 		if dialing != nil {
-			dialing.close()
+			dialing.Close()
 		}
 	}()
 	var watching sync.WaitGroup
@@ -241,13 +242,13 @@ func run(state, socket, pageSocket, hostname string, port int, authKey string, i
 			if dialing != nil {
 				return
 			}
-			opened, err := openDialDoor(secret, door.dialPeer)
+			opened, err := localdoor.Listen(secret, door.dialPeer)
 			if err != nil {
 				say("tailnet dial failed reason=listen")
 				return
 			}
 			dialing = opened
-			say(fmt.Sprintf("tailnet dial port=%d", opened.port()))
+			say(fmt.Sprintf("tailnet dial port=%d", opened.Port()))
 		})
 		cancel()
 		listener.Close()
@@ -330,7 +331,7 @@ type door struct {
 	// through connects through the node, for the dial door.
 	through func(ctx context.Context, network, address string) (net.Conn, error)
 
-	self     atomic.Pointer[identity]
+	self     atomic.Pointer[admission]
 	open     atomic.Int64
 	pageOpen atomic.Int64
 	shaking  handshakes
@@ -388,10 +389,12 @@ func (d *door) pass(ctx context.Context, conn net.Conn, dial func() (net.Conn, e
 		d.refused.note("tailnet connection refused reason=not_ready")
 		return
 	}
-	if allowed, why := admit(*self, asking); !allowed {
+	if allowed, why := admit(self.identity, asking); !allowed {
 		d.refused.note("tailnet connection refused reason=" + why)
 		return
 	}
+	// Let in only while the node is the one it was let in by (admitAs).
+	defer context.AfterFunc(self.lasts, func() { conn.Close() })()
 	// A browser on the page's 443: its TLS ends here, so it finishes within its deadline before anything of the server's is reached, as one of its
 	// device's few handshakes at once (handshakes.go).
 	if secure, ok := conn.(*tls.Conn); ok {
@@ -409,12 +412,39 @@ func (d *door) pass(ctx context.Context, conn net.Conn, dial func() (net.Conn, e
 		return
 	}
 	defer upstream.Close()
-	if _, err := io.WriteString(upstream, proxyLine(peer, local)); err != nil {
+	// By an untagged node only the owner's devices get this far (admit); by a tagged one anyone's do.
+	if _, err := io.WriteString(upstream, proxyLine(peer, local, !self.tagged)); err != nil {
 		d.failures.note("tailnet relay failed reason=write")
 		return
 	}
 	d.relayed.Add(1)
-	splice(conn, upstream)
+	localdoor.Splice(conn, upstream)
+}
+
+// admission is whose devices the door lets in (admit), and how long that lasts.
+type admission struct {
+	identity
+	lasts context.Context
+	end   context.CancelFunc
+}
+
+// admitAs lets devices in by the node's identity from now on. When it changed (the node was tagged or untagged, or given to another user), the
+// connections let in by the one before end: the server keeps each connection for whose it was when it came (proxyLine).
+func (d *door) admitAs(self identity) {
+	before := d.self.Load()
+	if before != nil && before.identity == self {
+		return
+	}
+	lasts, end := context.WithCancel(context.Background())
+	d.self.Store(&admission{identity: self, lasts: lasts, end: end})
+	if before != nil {
+		before.end()
+	}
+	if self.tagged {
+		say("tailnet owner_check=off reason=tagged")
+	} else {
+		say("tailnet owner_check=on")
+	}
 }
 
 func (d *door) whois(ctx context.Context, peer netip.AddrPort) (identity, error) {
@@ -428,28 +458,6 @@ func (d *door) whois(ctx context.Context, peer netip.AddrPort) (identity, error)
 		return identity{}, errors.New("no node")
 	}
 	return identity{user: int64(who.Node.User), tagged: who.Node.IsTagged(), node: int64(who.Node.ID)}, nil
-}
-
-// splice copies both ways until either side is done, passing a half-close on, then gives the other direction a few
-// seconds to finish (a WebSocket's closing frames) before both are closed.
-func splice(a, b net.Conn) {
-	done := make(chan struct{}, 2)
-	copyHalf := func(to, from net.Conn) {
-		io.Copy(to, from)
-		if half, ok := to.(interface{ CloseWrite() error }); ok {
-			half.CloseWrite()
-		}
-		done <- struct{}{}
-	}
-	go copyHalf(a, b)
-	go copyHalf(b, a)
-	<-done
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-	}
-	a.Close()
-	b.Close()
 }
 
 // watch follows the node's state every few seconds: what changed is said once, the sign-in link and the Tailnet Lock key
@@ -494,15 +502,9 @@ func (d *door) watch(ctx context.Context) {
 			if status.BackendState == "Running" {
 				wasRunning = true
 			}
+			// A node that isn't running keeps the identity it had: nobody new reaches it, and a short interruption ends no connection.
 			if status.Self != nil && status.BackendState == "Running" {
-				self := identity{user: int64(status.Self.UserID), tagged: status.Self.Tags != nil && status.Self.Tags.Len() > 0}
-				if previous := d.self.Swap(&self); previous == nil || previous.tagged != self.tagged {
-					if self.tagged {
-						say("tailnet owner_check=off reason=tagged")
-					} else {
-						say("tailnet owner_check=on")
-					}
-				}
+				d.admitAs(identity{user: int64(status.Self.UserID), tagged: status.Self.Tags != nil && status.Self.Tags.Len() > 0})
 				if time.Since(expirySaid) > 24*time.Hour {
 					expirySaid = time.Now()
 					if status.Self.KeyExpiry == nil {
@@ -532,12 +534,12 @@ func (d *door) watch(ctx context.Context) {
 					}
 				}
 			}
-			// What the server's page shows, whenever any of it changes (page.go).
 			if status.BackendState == "NeedsMachineAuth" {
 				if full, err := d.status(ctx, true); err == nil {
 					seen = full
 				}
 			}
+			// What the server's page shows, whenever any of it changes (page.go).
 			if page := d.view(ctx, seen, d.port, wasRunning).line(); page != "" && page != lastPage {
 				say(page)
 				lastPage = page

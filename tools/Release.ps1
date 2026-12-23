@@ -61,7 +61,7 @@ Step 'Rebuild stale helpers' {
         }
     }
     # The tailnet door and the app's tailnet helper have no source stamp; one Build.ps1 builds both, when either is missing or older
-    # than any file of its source (the helper's own, and the Android app's tailnet package it runs).
+    # than any file of its source (its own, the local door both share, and the Android app's tailnet package the helper runs).
     function Test-TailnetStale([string]$Exe, [string[]]$Folders) {
         if (-not (Test-Path -LiteralPath $Exe)) { return $true }
         $newest = $Folders | ForEach-Object { $folder = $_; Get-ChildItem -LiteralPath $folder -Recurse -File |
@@ -70,8 +70,9 @@ Step 'Rebuild stale helpers' {
     }
     $door = Join-Path $repo 'helpers\Tailnet\door'
     $pc = Join-Path $repo 'helpers\Tailnet\pc'
-    if ((Test-TailnetStale (Join-Path $door 'bin\windows-amd64\messages-tailnet.exe') @($door)) -or
-        (Test-TailnetStale (Join-Path $pc 'bin\windows-amd64\tailnet-helper.exe') @($pc, (Join-Path $repo 'android\tailnet')))) {
+    $localDoor = Join-Path $repo 'helpers\Tailnet\localdoor'
+    if ((Test-TailnetStale (Join-Path $door 'bin\windows-amd64\messages-tailnet.exe') @($door, $localDoor)) -or
+        (Test-TailnetStale (Join-Path $pc 'bin\windows-amd64\tailnet-helper.exe') @($pc, $localDoor, (Join-Path $repo 'android\tailnet')))) {
         Write-Host 'Tailnet door or helper is missing or stale; building.'
         powershell -NoProfile -File (Join-Path $repo 'helpers\Tailnet\Build.ps1'); Native 'Tailnet Build.ps1'
         $rebuilt += 'Tailnet'

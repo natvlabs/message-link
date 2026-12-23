@@ -46,6 +46,7 @@ internal static partial class ServerScheduledChecks
         ComposedReconcile();
         await ReviewOrdinaryUnknownIsSharedAsync();
         await UnknownSendSettledByCopyAsync();
+        await UnknownSendSettledAmongLongMessagesAsync();
         await ReviewOrdinarySendCrashIsSharedAsync();
         await ReviewSharedReadSuppressesNotificationAsync();
         Catalogue();
@@ -605,6 +606,39 @@ internal static partial class ServerScheduledChecks
         Check(!System.Text.Encoding.UTF8.GetString(host.JournalBlob!).Contains("twice", StringComparison.Ordinal) && host.Lines.All.Count(line => line == "unsettled record outcome=settled_by_copy") == 4);
         NoWords(host, device);
         Console.WriteLine("PASS An uncertain text send's record is retired when its copy reaches the history, a photo's never by look, and the words are kept nowhere");
+    }
+
+    // What the server looks for a copy in is never cut to what one answer to a client carries: a record that stays asks the
+    // person to send again what has gone.
+    private static async Task UnknownSendSettledAmongLongMessagesAsync()
+    {
+        using var host = new Host();
+        await host.Scheduled!.StartAsync();
+        using var device = new Device(host);
+        await device.ReadyAsync();
+        await host.HoldAsync(OwnCopy("held-before", "earlier", Start.AddMinutes(-5)));
+        using var feed = host.Log.Subscribe();
+        host.Provider.Fail = _ => new SendException(true, $"Synthetic unknown outcome");
+        var longWords = new string('x', WholeHistoryLimits.MaxAnswerBytes + 1);
+        foreach (var (id, words, after) in new (string, string, int)[] { ("long-after", Words, 5), ("long-itself", longWords, 0) })
+        {
+            try { await device.Client.MutateAsync<SendTextParams, SendReceipt>(ProtocolMethods.MessagesSend, new(id, Chat, words)); Check(false); }
+            catch (SendException ex) when (ex.OutcomeUnknown) { }
+            await Until(async () => (await Unsettled(host)).Any(row => row.OperationId == id), "the uncertain send's record");
+            ChatMessage[] arrived = [OwnCopy(id + "-copy", words, Start.AddSeconds(1)), .. Enumerable.Range(0, after).Select(i =>
+                OwnCopy(id + "-" + i, new string('x', WholeHistoryLimits.MaxAnswerBytes / 3), Start.AddSeconds(2 + i)) with { IsOutgoing = false })];
+            lock (host.Provider.Kept) host.Provider.Kept.AddRange(arrived);
+            foreach (var message in arrived) host.Provider.Messages[message.Id] = message;
+            await host.Feed.Emit(new RealtimeEvent(RealtimeKind.MessageChanged, Chat, [.. arrived.Select(message => message.Id)], IsNewMessage: true));
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            HistoryChange? change = null;
+            while (change is null) change = (await feed.ReadAsync(limit.Token))?.History;
+            await Until(async () => (await Unsettled(host)).All(row => row.OperationId != id), id + ": the record settled by its copy");
+            Check(change is { Truncated: true, Messages.Count: 0 }, id + ": the change is more than an event carries");
+            Check(host.Journal.Lookup(id) is { State: OpState.Done, Result: { } settledBy } && settledBy.Deserialize<SendReceipt>(ProtocolJson.Options)?.PendingMessageId == id + "-copy", id + ": settled by another message");
+        }
+        Check(host.Provider.Sends == 2, "nothing was sent again");
+        Console.WriteLine("PASS An uncertain send is settled by its copy when long messages follow it in one change, and when its own words are longer than an answer carries");
     }
 
     private static async Task ReviewOrdinarySendCrashIsSharedAsync()

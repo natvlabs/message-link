@@ -19,8 +19,9 @@ namespace MessageLink.Server.Network;
 /// (<c>MESSAGES_ADMIN_PASSWORD</c>, at least <see cref="MinimumPassword"/> characters); without one every path but the
 /// socket stays 404. Signing in sets a cookie good for <see cref="SessionLifetime"/>, made with a key kept with the
 /// server's keys (<see cref="KeyFile"/>) and the password, so it survives the nightly update and is void once the
-/// password changes or anyone signs out (which ends every sign-in: a cookie is not kept to one port, so another HTTPS
-/// service on the same address is sent it too, and only the password itself makes a pairing code or removes a device).
+/// password changes or anyone signs out (which ends every sign-in). A cookie is not kept to one port, so another HTTPS
+/// service on the same address is sent it too, and it alone must not hand over the server: each step says whether it
+/// asks for the password itself again (<see cref="PasswordRule"/>).
 /// Every form carries a token tied to that cookie and must come from this page's own origin; password tries are paced
 /// as wrong pairing codes are. It answers only addresses on the home network or a private network
 /// (<see cref="FromHome"/>). Each answer closes its connection, so the page never holds one of the door's few places,
@@ -333,34 +334,32 @@ internal sealed partial class ServerPage
 
     // ---- Signing in, and the password asked again ----
 
-    private enum Try { Right, Wrong, Paced }
-
-    // One password try, to sign in or asked again before a code or a removal (`purpose`, for the log). Paced as wrong
+    // One password try, to sign in or asked again before a step (`purpose`, for the log). Paced as wrong
     // pairing codes are: a source that keeps getting it wrong waits longer each time, and every source waits a moment
     // after any try. The moment is claimed under the same lock it is looked at in, so tries sent together are one try
     // and the rest are told to wait. Wrong and paced tries are logged the first time and then one in a hundred, so
     // guessing cannot fill the server's log.
-    private Try CheckPassword(HttpContext context, string presented, string purpose) =>
+    private PasswordTry CheckPassword(HttpContext context, string presented, string purpose) =>
         CheckPassword(PairingCodes.Key(context.Connection.RemoteIpAddress), presented, purpose);
 
-    private Try CheckPassword(string source, string presented, string purpose)
+    private PasswordTry CheckPassword(string source, string presented, string purpose)
     {
         // Too soon, or a new source while every place is held by sources still waiting: not looked at, so a guess made
         // then told nothing.
         if (!passwordTries.TryClaim(source, out var claim))
         {
             lock (gate) Sampled(ref pacedTries, "paced", purpose);
-            return Try.Paced;
+            return PasswordTry.Paced;
         }
         var right = !settingUp && (stored is { } kept ? kept.Verify(presented) : CryptographicOperations.FixedTimeEquals(Mac(secret, "password|" + presented), credential));
         if (right)
         {
             passwordTries.Right(claim);
-            return Try.Right;
+            return PasswordTry.Right;
         }
         passwordTries.Wrong(claim);
         lock (gate) Sampled(ref wrongTries, "wrong", purpose);
-        return Try.Wrong;
+        return PasswordTry.Wrong;
     }
 
     // Under the gate.
@@ -372,65 +371,55 @@ internal sealed partial class ServerPage
 
     private async Task SignInAsync(HttpContext context, IFormCollection form, string? section)
     {
-        switch (CheckPassword(context, form["password"].ToString(), PasswordAgain.SignIn))
+        switch (CheckPassword(context, form["password"].ToString(), StepOf(context).Rule.Word))
         {
-            case Try.Paced:
+            case PasswordTry.Paced:
                 context.Response.Headers.RetryAfter = "60";
                 await PageAsync(context, StatusCodes.Status429TooManyRequests, "Sign in", SignInBody(context, "Too many tries. Wait a minute, then try again.", section)).ConfigureAwait(false);
                 return;
-            case Try.Wrong:
+            case PasswordTry.Wrong:
                 await PageAsync(context, StatusCodes.Status401Unauthorized, "Sign in", SignInBody(context, "That isn't the server password.", section)).ConfigureAwait(false);
                 return;
         }
         var expires = time.GetUtcNow() + SessionLifetime;
         var signedIn = NewSession(expires);
-        passwordAgain.Typed(signedIn);
+        passwordAgain.SignedIn(signedIn);
         context.Response.Cookies.Append(CookieName, signedIn, Cookie(expires));
         log("server page sign_in outcome=signed_in");
         Redirect(context.Response, SectionPath(section));
     }
 
-    // Whether this request's browser must type the password again for `purpose`: the one answer its form is drawn with
-    // and checked by (PasswordAgain.cs).
-    private bool AsksPassword(HttpContext context, string purpose) => passwordAgain.Asks(Session(context.Request), OnThisPc(context), purpose);
+    // Whether this request's browser must type the password again for the form that posts to `action` (with `button`,
+    // where that says what it does): the answer its form is drawn with and checked by (PasswordAgain.cs), by the rule
+    // its route declares.
+    private bool AsksPassword(HttpContext context, string action, string? button = null) => passwordAgain.Asks(Session(context.Request), OnThisPc(context), RuleAt(action, button));
 
     // A step's password field, or for a browser that needn't type it (AsksPassword) an empty hidden one in its place.
-    private string PasswordAgainField(HttpContext context, string purpose, bool autofocus = false, bool invalid = false) =>
-        AsksPassword(context, purpose)
+    private string PasswordAgainField(HttpContext context, string action, string? button = null, bool autofocus = false, bool invalid = false) =>
+        AsksPassword(context, action, button)
             ? "<label for=\"password\">Server password</label><input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required"
                 + (invalid ? " aria-invalid=\"true\" autofocus>" : autofocus ? " autofocus>" : ">")
             : "<input type=\"hidden\" name=\"password\" value=\"\">";
 
     // The end of a sentence that says why the step asks: nothing about the password for a browser that isn't asked.
-    private string AskedAgain(HttpContext context, string purpose) => AsksPassword(context, purpose) ? ", so the server's password is asked for again." : ".";
+    private string AskedAgain(HttpContext context, string action, string? button = null) => AsksPassword(context, action, button) ? ", so the server's password is asked for again." : ".";
 
-    // The password asked again (a code, a removal): true to go on; otherwise the page is answered with `body` saying
-    // why.
-    private async Task<bool> PasswordAgainAsync(HttpContext context, IFormCollection form, string purpose, string title, Func<string, string> body)
+    // The password asked again for the step being answered, by its route's rule: how it was let through, to go on;
+    // null when it wasn't, and the page is answered with `body` saying why.
+    private async Task<PasswordAgain.Approval?> PasswordAgainAsync(HttpContext context, IFormCollection form, string title, Func<string?, string> body)
     {
+        var rule = StepOf(context).Rule;
         var presented = form["password"].ToString();
-        var session = Session(context.Request);
-        var answer = passwordAgain.Judge(session, OnThisPc(context), purpose, presented);
-        // A form drawn without the field (the password typed a moment ago) and sent once that moment ran out: asked
-        // for, not counted as a wrong try.
-        if (answer == PasswordAgain.Answer.Asked)
+        if (passwordAgain.Decide(Session(context.Request), OnThisPc(context), rule, presented, () => CheckPassword(context, presented, rule.Word), out var tried) is { } approval) return approval;
+        if (tried == PasswordTry.Paced) context.Response.Headers.RetryAfter = "60";
+        await PageAsync(context, tried == PasswordTry.Paced ? StatusCodes.Status429TooManyRequests : StatusCodes.Status401Unauthorized, title, body(tried switch
         {
-            await PageAsync(context, StatusCodes.Status401Unauthorized, title, body("Enter the server password.")).ConfigureAwait(false);
-            return false;
-        }
-        switch (answer == PasswordAgain.Answer.Given ? Try.Right : CheckPassword(context, presented, purpose))
-        {
-            case Try.Paced:
-                context.Response.Headers.RetryAfter = "60";
-                await PageAsync(context, StatusCodes.Status429TooManyRequests, title, body("Too many tries. Wait a minute, then try again.")).ConfigureAwait(false);
-                return false;
-            case Try.Wrong:
-                await PageAsync(context, StatusCodes.Status401Unauthorized, title, body("That isn't the server password.")).ConfigureAwait(false);
-                return false;
-            default:
-                if (session is not null) passwordAgain.Typed(session);
-                return true;
-        }
+            PasswordTry.Paced => "Too many tries. Wait a minute, then try again.",
+            PasswordTry.Wrong => "That isn't the server password.",
+            // One that is only a button has no field at all, so the question is new.
+            _ => form.ContainsKey("password") ? "Enter the server password." : null,
+        })).ConfigureAwait(false);
+        return null;
     }
 
     // Signing out ends every sign-in, in this browser or any other (a copied cookie with them): the next number is part
@@ -509,7 +498,7 @@ internal sealed partial class ServerPage
             Redirect(context.Response, "/?done=gone");
             return;
         }
-        string Ask(string? problem) => AskBody(context, "remove", "/devices/remove", token,
+        string Ask(string? problem) => AskBody(context, "/devices/remove", token,
             $"Remove {device.Name}? It stops connecting at once, and nothing on it is deleted. To use the server again it has to be paired again with a new code.", "Remove", problem,
             id: device.Id, danger: true);
         if (form is null)
@@ -517,7 +506,7 @@ internal sealed partial class ServerPage
             await PageAsync(context, StatusCodes.Status200OK, "Remove a device", Ask(null)).ConfigureAwait(false);
             return;
         }
-        if (!await PasswordAgainAsync(context, form, "remove", "Remove a device", Ask).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(context, form, "Remove a device", Ask).ConfigureAwait(false) is null) return;
         var removed = false;
         try { removed = await devices.RevokeAsync(id).ConfigureAwait(false); }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
@@ -591,13 +580,13 @@ internal sealed partial class ServerPage
             return;
         }
         var said = SignInOffers.RemoveWarning(account, desktop: DesktopSignIn is not null);
-        string Ask(string? problem) => AskBody(context, "remove_account", "/accounts/remove", token, $"Remove {AccountLabel(account)} from the server? {said}", "Remove", problem, id: id, danger: true);
+        string Ask(string? problem) => AskBody(context, "/accounts/remove", token, $"Remove {AccountLabel(account)} from the server? {said}", "Remove", problem, id: id, danger: true);
         if (form is null)
         {
             await PageAsync(context, StatusCodes.Status200OK, "Remove an account", Ask(null)).ConfigureAwait(false);
             return;
         }
-        if (!await PasswordAgainAsync(context, form, "remove_account", "Remove an account", Ask).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(context, form, "Remove an account", Ask).ConfigureAwait(false) is null) return;
         try
         {
             var removed = await admin!.RemoveAccountAsync(account.Provider, account.Key, CancellationToken.None).ConfigureAwait(false);
@@ -618,8 +607,9 @@ internal sealed partial class ServerPage
         }
     }
 
-    // Asked about first (a GET, which shows the code to match), then done only with the password itself: an approved
-    // device can read every conversation on the server.
+    // Asked about first (a GET), then done only with the code the device shows and the password itself: an approved
+    // device can read every conversation on the server. The page never says the code, so that it is read off the device
+    // (JoinRequests).
     private async Task ApproveJoinAsync(HttpContext context, string id, IFormCollection? form, string token)
     {
         var waiting = joins.Waiting().FirstOrDefault(found => found.Id == id);
@@ -629,14 +619,14 @@ internal sealed partial class ServerPage
             return;
         }
         var old = OldEntries(waiting.DeviceName);
-        string Ask(string? problem)
+        string Ask(string? problem, bool wrongCode = false)
         {
             var body = new StringBuilder("<section>");
             if (problem is not null) body.Append(Notice(problem));
-            body.Append(Para($"Let {waiting.DeviceName} join? It will be able to read every conversation on the server. Approve it only if {waiting.DeviceName} shows this code:"));
-            body.Append("<p class=\"code\">").Append(Html(waiting.Code)).Append("</p>");
+            body.Append(Para($"Let {waiting.DeviceName} join? It will be able to read every conversation on the server. To approve it, enter the code {waiting.DeviceName} shows."));
             body.Append("<p class=\"quiet\">Asked from ").Append(Html(waiting.Source)).Append(", ").Append(Html(Ago(waiting.Asked))).Append(".</p>");
-            body.Append(PasswordForm(context, PasswordAgain.Join, "/joins/approve", token, "Approve", id: waiting.Id, before: ReplaceBoxes(old, form?["replace"])));
+            body.Append(PasswordForm(context, "/joins/approve", token, "Approve", id: waiting.Id,
+                before: JoinCodeField(form?["code"].ToString() ?? "", wrongCode) + ReplaceBoxes(old, form?["replace"])));
             // Turning a device away gives nothing to anyone, so it needs no password.
             body.Append("<form method=\"post\" action=\"/joins/deny\"><input type=\"hidden\" name=\"form\" value=\"").Append(Html(token)).Append("\"><input type=\"hidden\" name=\"id\" value=\"").Append(Html(waiting.Id)).Append("\"><button type=\"submit\" class=\"quiet\">Deny</button></form>");
             return body.Append("</section>").ToString();
@@ -646,23 +636,32 @@ internal sealed partial class ServerPage
             await PageAsync(context, StatusCodes.Status200OK, "Approve a device", Ask(null)).ConfigureAwait(false);
             return;
         }
-        if (!await PasswordAgainAsync(context, form, PasswordAgain.Join, "Approve a device", Ask).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(context, form, "Approve a device", problem => Ask(problem)).ConfigureAwait(false) is null) return;
         // Only what this page offered: the same name, and not connected.
         var replaces = old.Select(device => device.Id).Where(device => form["replace"].Contains(device)).ToArray();
-        var approved = await joins.ApproveAsync(id, "page", replaces).ConfigureAwait(false);
+        var approval = joins.Approve(id, form["code"].ToString(), "page", replaces);
+        switch (approval.Answer)
+        {
+            case JoinRequests.Answer.WrongCode:
+                await PageAsync(context, StatusCodes.Status400BadRequest, "Approve a device",
+                    Ask($"That isn't the code {waiting.DeviceName} shows. Check its screen and enter the code again.", wrongCode: true)).ConfigureAwait(false);
+                return;
+            case JoinRequests.Answer.Ended:
+                Redirect(context.Response, "/?done=join_codes");
+                return;
+            case JoinRequests.Answer.Gone:
+                Redirect(context.Response, "/?done=join_gone");
+                return;
+        }
         // The finish code is shown on this answer itself, never put in an address (where history and logs keep it), and
         // only here: the device's person types it.
-        if (approved.FinishCode is { } finish)
-        {
-            var told = new StringBuilder("<section>");
-            told.Append(Para($"Approved. On {waiting.DeviceName}, paste or type this finish code within 5 minutes. It joins once the code is entered."));
-            told.Append("<p class=\"code\">").Append(Html(finish)).Append("</p>");
-            told.Append("<p><button type=\"button\" class=\"quiet small\" data-copy-code=\"").Append(Html(finish)).Append("\">Copy</button></p>");
-            told.Append("<p><a href=\"/\">Back to Overview</a></p>");
-            await PageAsync(context, StatusCodes.Status200OK, "Approved", told.Append("</section>").ToString()).ConfigureAwait(false);
-            return;
-        }
-        Redirect(context.Response, approved.Approved ? "/?done=joined" : "/?done=join_gone");
+        var finish = Html(approval.FinishCode!);
+        var told = new StringBuilder("<section>");
+        told.Append(Para($"Approved. On {waiting.DeviceName}, paste or type this finish code within 5 minutes. It joins once the code is entered."));
+        told.Append("<p class=\"code\">").Append(finish).Append("</p>");
+        told.Append("<p><button type=\"button\" class=\"quiet small\" data-copy-code=\"").Append(finish).Append("\">Copy</button></p>");
+        told.Append("<p><a href=\"/\">Back to Overview</a></p>");
+        await PageAsync(context, StatusCodes.Status200OK, "Approved", told.Append("</section>").ToString()).ConfigureAwait(false);
     }
 
     // One line of the card: done or to do, its words, and what to do it with.
@@ -687,25 +686,26 @@ internal sealed partial class ServerPage
 
     private const string UnpairGoogle = "To remove Google Messages, unpair the server on your phone: Google Messages → Device pairing.";
 
-    // A form that asks for the password before it does `button` (for `purpose`): what it does, why it fails (when it
-    // did), and the device it is about.
-    private string AskBody(HttpContext context, string purpose, string action, string token, string intro, string button, string? problem, string? id = null, bool danger = false, string before = "")
+    // A form that asks for the password before it does `button`, by the rule of the path it posts to: what it does, why
+    // it fails (when it did), and the device it is about. `does`: which of the path's steps, where it has several.
+    private string AskBody(HttpContext context, string action, string token, string intro, string button, string? problem, string? id = null, bool danger = false, string before = "", string? does = null, string cancel = "/")
     {
         var body = new StringBuilder("<section>");
         if (problem is not null) body.Append(Notice(problem));
         body.Append(Para(intro));
-        body.Append(PasswordForm(context, purpose, action, token, button, id, danger, before));
+        body.Append(PasswordForm(context, action, token, button, id, danger, before, does: does, cancel: cancel));
         return body.Append("</section>").ToString();
     }
 
     // The password asked again (PasswordAgainField), and the button that then does it. `folded`: drawn inside a fold
     // with a way back of its own (Add a PC), so no Cancel, and the field takes focus only once it was refused.
-    private string PasswordForm(HttpContext context, string purpose, string action, string token, string button, string? id = null, bool danger = false, string before = "", bool folded = false, bool refused = false)
+    private string PasswordForm(HttpContext context, string action, string token, string button, string? id = null, bool danger = false, string before = "", bool folded = false, bool refused = false, string? does = null, string cancel = "/")
     {
         var form = new StringBuilder("<form method=\"post\" action=\"").Append(action).Append("\"><input type=\"hidden\" name=\"form\" value=\"").Append(Html(token)).Append("\">");
         if (id is not null) form.Append("<input type=\"hidden\" name=\"id\" value=\"").Append(Html(id)).Append("\">");
-        return form.Append(before).Append(PasswordAgainField(context, purpose, autofocus: !folded, invalid: refused))
-            .Append("<button type=\"submit\"").Append(danger ? " class=\"danger\"" : "").Append('>').Append(Html(button)).Append(folded ? "</button></form>" : "</button><a class=\"cancel\" href=\"/\">Cancel</a></form>").ToString();
+        if (does is not null) form.Append(Hidden("do", does));
+        return form.Append(before).Append(PasswordAgainField(context, action, does, autofocus: !folded, invalid: refused))
+            .Append("<button type=\"submit\"").Append(danger ? " class=\"danger\"" : "").Append('>').Append(Html(button)).Append(folded ? "</button></form>" : "</button><a class=\"cancel\" href=\"" + Html(cancel) + "\">Cancel</a></form>").ToString();
     }
 
     // The server's check of its copy against each service: what the newest one found, and a button to check now.
@@ -992,6 +992,7 @@ internal sealed partial class ServerPage
     /// it held.</summary>
     internal void Dispose()
     {
+        passwordAgain.Dispose();
         signInGrants.Dispose();
         setupGrants.Dispose();
         phoneGrants.Dispose();

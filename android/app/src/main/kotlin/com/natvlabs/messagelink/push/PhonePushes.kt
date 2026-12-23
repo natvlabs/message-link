@@ -59,10 +59,11 @@ object PhonePushes {
         return ByteArray(16).also { SecureRandom().nextBytes(it); file.writeBytes(it) }
     }
 
-    /** Opens a push: its base64 from Firebase's data, sealed to this phone. Null for one that does not open (another key, or not a push of this server's). */
+    /** Opens a push: its base64 from Firebase's data, sealed to this phone, its words as a bubble would draw them. Null for one that does not open (another key, or not a push of this server's). */
     fun open(context: Context, sealedPush: String): com.natvlabs.messagelink.protocol.PushMessage? = runCatching {
         val bytes = PushCrypto.decrypt(Base64.getDecoder().decode(sealedPush), privateKey(), publicKey(), auth(context))
         WireJson.decodeFromString(com.natvlabs.messagelink.protocol.PushMessage.serializer(), String(bytes, Charsets.UTF_8))
+            .let { it.copy(text = it.text?.let(com.natvlabs.messagelink.model.LinkWords::spoken)) }
     }.getOrNull()
 
     /**

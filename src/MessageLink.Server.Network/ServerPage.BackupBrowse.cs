@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Microsoft.AspNetCore.Http;
+using MessageLink.Protocol;
 using MessageLink.Server.Backup;
 
 namespace MessageLink.Server.Network;
@@ -9,8 +10,10 @@ namespace MessageLink.Server.Network;
 // use and offers a folder on this server or a network share, each picked from lists in one browser look (the path as
 // links, the folders, a bar naming the exact folder with Use this folder). Each place is its own address, so it works
 // with no script and Back works as a person expects. A file server's sign-in is typed once on Connect, or taken from
-// the share in use, and then held for the browser that typed it (HeldShareSignIns). Nothing is logged but outcomes: the
-// folders' names and the sign-in are the person's own.
+// the share in use, and then held for the browser that typed it (HeldShareSignIns). The page's password is asked for
+// once per choice, wherever on the way it is first needed: a folder's pages carry it as a pass (FolderChoice), a
+// share's with the sign-in they hold. Nothing is logged but outcomes: the folders' names and the sign-in are the
+// person's own.
 internal sealed partial class ServerPage
 {
     // The sign-ins typed on Connect, for the lists that follow (HeldShareSignIns).
@@ -81,10 +84,35 @@ internal sealed partial class ServerPage
 
     private static string? StepsOf(bool fromSteps) => fromSteps ? "steps" : null;
 
-    private static string LocationAt(bool fromSteps, string? done = null, string? tried = null) =>
-        Address("/backups/location", ("done", done), ("tried", tried), ("from", StepsOf(fromSteps)));
+    // A folder on this server, as a choice over several pages (PasswordAgain.Pass).
+    private const string FolderChoice = "backup_folder";
 
-    private static string BrowseAt(string? path, bool fromSteps, string? done = null) => Address("/backups/browse", ("path", path), ("done", done), ("from", StepsOf(fromSteps)));
+    private const string LocationTitle = "Backup location";
+
+    // The password asked for a place chosen: what goes there is what makes it worth asking.
+    private string AskLocation(HttpContext context, string token, string place, string does, string fields, bool fromSteps, string? problem) =>
+        AskBody(context, "/backups", token, "Send backups to " + place + "? They hold every conversation on the server" + AskedAgain(context, "/backups", does), "Use this folder", problem,
+            before: fields + (fromSteps ? Hidden("from", "steps") : ""), does: does, cancel: BackTo(fromSteps));
+
+    private static string PassField(string? pass) => pass is null ? "" : Hidden("pass", pass);
+
+    // The pass a page of this choice was opened with, while it stands.
+    private string? FolderPass(Call call) => call.Field("pass") is { Length: > 0 } pass && passwordAgain.Passed(FolderChoice, call.Session, pass) ? pass : null;
+
+    // The page's password for one page of that choice: asked at most once for all of it. The pass its next pages carry;
+    // null when the password wasn't typed for it, because nothing asked yet.
+    private async Task<(bool Go, string? Pass)> PasswordForFolderAsync(Call call, string title, Func<string?, string> ask)
+    {
+        if (FolderPass(call) is { } pass) return (true, pass);
+        if (await PasswordAgainAsync(call.Context, call.Form!, title, ask).ConfigureAwait(false) is not { } approval) return (false, null);
+        return (true, passwordAgain.Pass(FolderChoice, approval));
+    }
+
+    private static string LocationAt(bool fromSteps, string? done = null, string? tried = null, string? pass = null) =>
+        Address("/backups/location", ("done", done), ("tried", tried), ("from", StepsOf(fromSteps)), ("pass", pass));
+
+    private static string BrowseAt(string? path, bool fromSteps, string? done = null, string? pass = null) =>
+        Address("/backups/browse", ("path", path), ("done", done), ("from", StepsOf(fromSteps)), ("pass", pass));
 
     private static string ConnectAt(bool fromSteps, string? done = null, string? id = null) => Address("/backups/connect", ("id", id), ("done", done), ("from", StepsOf(fromSteps)));
 
@@ -162,6 +190,7 @@ internal sealed partial class ServerPage
     {
         var service = backups!.Service;
         var fromSteps = call.Field("from") == "steps";
+        var pass = FolderPass(call);
         var tried = call.Field("tried") is { Length: > 0 and <= 1024 } typed ? typed : null;
         var body = new StringBuilder();
         if (TestWords(call.Field("tested"), service.SavedShare is not null) is { } test) body.Append(TestNotice(test.Ok, test.Words));
@@ -177,16 +206,16 @@ internal sealed partial class ServerPage
                 .Append(share is null ? "Test the backup folder" : "Test the network share").Append("\">Test</button></form></div></div>");
         }
         body.Append("<div class=\"sh\"><h2>").Append(service.Folder is null ? "Choose a location" : "Choose a new location").Append("</h2></div><div class=\"choice\">")
-            .Append("<a href=\"").Append(Html(BrowseAt(service.LocalFolder, fromSteps))).Append("\">").Append(Gl(DriveGlyph, large: true))
+            .Append("<a href=\"").Append(Html(BrowseAt(service.LocalFolder, fromSteps, pass: pass))).Append("\">").Append(Gl(DriveGlyph, large: true))
             .Append("<b>Folder on this server</b><small>A drive or folder this server can write to, including a mapped network drive.</small></a>")
             .Append("<a href=\"").Append(Html(ConnectAt(fromSteps))).Append("\">").Append(Gl(ServerGlyph, large: true))
             // Docker only where the server runs in a container: elsewhere it's a word the screen hasn't introduced.
             .Append("<b>Network share</b><small>A shared folder on a file server or NAS, with its own sign-in.").Append(InContainer ? " No Docker folder mapping needed." : "").Append("</small></a></div>")
             // A folder past the browser's limit, or a path copied from elsewhere.
             .Append("<details class=\"fold\"").Append(tried is null ? "" : " open").Append("><summary>Enter a path instead</summary>")
-            .Append(FolderForm(call.Token, tried ?? service.LocalFolder, fromSteps)).Append("</details>");
+            .Append(FolderForm(call.Token, tried ?? service.LocalFolder, fromSteps, pass)).Append("</details>");
         if (fromSteps) body.Append("<p class=\"hint\"><a href=\"").Append(Html(BackTo(true))).Append("\">Cancel</a></p>");
-        await PageAsync(call.Context, StatusCodes.Status200OK, "Backup location", body.ToString()).ConfigureAwait(false);
+        await PageAsync(call.Context, StatusCodes.Status200OK, LocationTitle, body.ToString()).ConfigureAwait(false);
     }
 
     // What Test found, said on the location screen: whether the location works, or what to do about it.
@@ -197,6 +226,7 @@ internal sealed partial class ServerPage
         "busy" => (false, "A backup or check is running. Wait for it to finish, then test again."),
         "wait" => (false, "Wait 30 seconds, then test again."),
         "auth" => (false, "The file server refused the saved sign-in. Choose Network share and connect with its current password."),
+        "unproven" or "dfs" => (false, ServerBackupStanding.Failure(tested)),
         "unavailable" => (false, "The file server didn't answer. Check that it's on and connected to the network."),
         "share" => (false, "That share isn't on the file server anymore."),
         "missing" => (false, share ? "That folder isn't on the share anymore." : "That folder isn't there anymore, or its drive isn't connected."),
@@ -212,8 +242,8 @@ internal sealed partial class ServerPage
 
     // The server's folder as a typed path: the server runs as the person (or the container's user), so whatever it can
     // open it can write to.
-    private static string FolderForm(string token, string? current, bool fromSteps) =>
-        new StringBuilder(FormStart("/backups", token, fromSteps))
+    private static string FolderForm(string token, string? current, bool fromSteps, string? pass) =>
+        new StringBuilder(FormStart("/backups", token, fromSteps)).Append(PassField(pass))
             .Append("<label for=\"folder\">Folder</label><div class=\"pick\"><input id=\"folder\" name=\"folder\" type=\"text\" required maxlength=\"1024\" spellcheck=\"false\" placeholder=\"")
             .Append(OperatingSystem.IsWindows() ? "D:\\Backups\\Message Link" : "/backups").Append("\" value=\"").Append(Html(current ?? "")).Append("\">")
             .Append("<button type=\"submit\" name=\"do\" value=\"folder\">Use this folder</button></div></form>").ToString();
@@ -226,21 +256,34 @@ internal sealed partial class ServerPage
         var fromSteps = call.Field("from") == "steps";
         if (!call.Post)
         {
-            await PageAsync(call.Context, StatusCodes.Status200OK, "Choose a folder", BrowseBody(call.Token, service.BrowseFolders(call.Field("path")), fromSteps,
-                ChoiceWords(call.Field("done")))).ConfigureAwait(false);
+            // A network path reaches the file server it names, as Connect does, so it opens on the same terms.
+            var held = FolderPass(call);
+            var network = held is not null || !AsksPassword(call.Context, "/backups/connect", "sign_in");
+            await PageAsync(call.Context, StatusCodes.Status200OK, "Choose a folder", BrowseBody(call.Token, service.BrowseFolders(call.Field("path"), network), fromSteps,
+                ChoiceWords(call.Field("done")), held)).ConfigureAwait(false);
             return;
         }
         // New folder: made inside the folder shown, then opened.
         var place = call.Field("path").Trim().Trim('"');
+        var (go, pass) = await PasswordForFolderAsync(call, MakeTitle,
+            problem => AskMake(call, place, Hidden("path", place), BrowseAt(place, fromSteps), problem)).ConfigureAwait(false);
+        if (!go) return;
         var made = service.MakeFolder(place, call.Field("name"));
         log($"server page backup browse new_folder outcome={made}");
         if (made is "made" or "exists")
         {
-            Redirect(call.Response, BrowseAt(Path.Combine(place, call.Field("name").Trim()), fromSteps));
+            Redirect(call.Response, BrowseAt(Path.Combine(place, call.Field("name").Trim()), fromSteps, pass: pass));
             return;
         }
-        await PageAsync(call.Context, StatusCodes.Status400BadRequest, "Choose a folder", BrowseBody(call.Token, service.BrowseFolders(place), fromSteps, MadeWords(made))).ConfigureAwait(false);
+        await PageAsync(call.Context, StatusCodes.Status400BadRequest, "Choose a folder", BrowseBody(call.Token, service.BrowseFolders(place, network: true), fromSteps, MadeWords(made), pass)).ConfigureAwait(false);
     }
+
+    private const string MakeTitle = "New folder";
+
+    // The password asked for a new folder, on this server or a share: `fields` say where it goes.
+    private string AskMake(Call call, string place, string fields, string cancel, string? problem) =>
+        AskBody(call.Context, call.Path, call.Token, "Make the folder " + call.Field("name").Trim() + " in " + place + "?", "Make", problem,
+            before: fields + Hidden("name", call.Field("name")) + (call.Field("from") == "steps" ? Hidden("from", "steps") : ""), cancel: cancel);
 
     // Why a new folder wasn't made, local or on a share.
     private static string? MadeWords(string? made) => made switch
@@ -258,7 +301,7 @@ internal sealed partial class ServerPage
         _ => null,
     };
 
-    private string BrowseBody(string token, FolderListing listing, bool fromSteps, string? problem)
+    private string BrowseBody(string token, FolderListing listing, bool fromSteps, string? problem, string? pass)
     {
         var body = new StringBuilder();
         if (problem is not null) body.Append(Notice(problem));
@@ -270,8 +313,10 @@ internal sealed partial class ServerPage
             "internal" => FolderWords("backup_folder_internal"),
             "denied" => "Message Link can't open that folder.",
             "unavailable" => "That folder couldn't be read. Check its connection.",
+            "network" => "That folder is on a file server. To open it, go back to Backup location and choose Network share.",
             _ => null,
         };
+        string At(string? path) => BrowseAt(path, fromSteps, pass: pass);
         // A choice refused for the reason the list itself gives (the server's own folder) is said once.
         if (said is not null && said != problem) body.Append(Notice(said));
         if (listing.Place is not null && !listing.Mapped && InContainer)
@@ -283,20 +328,20 @@ internal sealed partial class ServerPage
         else
         {
             // The start, the drive or mount, then each folder on the way, each a link but the last.
-            Crumb(body, start, BrowseAt(null, fromSteps), first: true);
+            Crumb(body, start, At(null), first: true);
             var root = listing.Root ?? Path.GetPathRoot(place) ?? place;
             var parts = place.Length > root.Length && place.StartsWith(root, StringComparison.Ordinal)
                 ? place[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries) : [];
-            Crumb(body, listing.RootName ?? root, parts.Length == 0 ? null : BrowseAt(root, fromSteps), first: false);
+            Crumb(body, listing.RootName ?? root, parts.Length == 0 ? null : At(root), first: false);
             var walked = root;
             for (var i = 0; i < parts.Length; i++)
             {
                 walked = Path.Combine(walked, parts[i]);
-                Crumb(body, parts[i], i == parts.Length - 1 ? null : BrowseAt(walked, fromSteps), first: false);
+                Crumb(body, parts[i], i == parts.Length - 1 ? null : At(walked), first: false);
             }
         }
         body.Append("</nav></div><div class=\"box\">");
-        if (usable) body.Append(MakeLine("/backups/browse", token, fromSteps, Hidden("path", listing.Place!), BrowseAt(listing.Place, fromSteps)));
+        if (usable) body.Append(MakeLine("/backups/browse", token, fromSteps, Hidden("path", listing.Place!) + PassField(pass), At(listing.Place)));
         body.Append(FoundLine(listing.Backups));
         // In a container the whole tree is its own disk, lost when it is replaced: only what is mapped in is offered at
         // the start.
@@ -306,7 +351,7 @@ internal sealed partial class ServerPage
             var glyph = folder.Kind switch { "drive" => DriveGlyph, "network" => NetDriveGlyph, _ => FolderGlyph };
             var free = folder.Free is { } bytes ? Space(bytes) + " free" + (folder.Total is { } total ? " of " + Space(total) : "") : null;
             var under = folder.Mount ? folder.Path == "/" ? "Every folder on this server" : null : folder.Note;
-            body.Append(PlaceLine(folder.Name, under, free, folder.Available ? BrowseAt(folder.Path, fromSteps) : null, glyph));
+            body.Append(PlaceLine(folder.Name, under, free, folder.Available ? At(folder.Path) : null, glyph));
         }
         if (folders.Length == 0) body.Append("<p>").Append(listing.Place is null ? "No drives or folders were found." : "No folders here.").Append("</p>");
         body.Append("</div>");
@@ -314,7 +359,7 @@ internal sealed partial class ServerPage
         if (listing.Place is null && InContainer)
             body.Append("<p class=\"hint\">Only folders mapped into the container are listed: anything else is lost when the container is replaced.</p>");
         body.Append(UseBar(token, fromSteps, usable ? listing.Place : null,
-            Hidden("folder", listing.Place ?? "") + Hidden("via", "browse") + "<button type=\"submit\" name=\"do\" value=\"folder\">Use this folder</button>",
+            Hidden("folder", listing.Place ?? "") + Hidden("via", "browse") + PassField(pass) + "<button type=\"submit\" name=\"do\" value=\"folder\">Use this folder</button>",
             listing.Place is not null ? "Choose another folder."
             : OperatingSystem.IsWindows() ? "Open a drive, then the folder for your backups."
             : InContainer ? "Open a mapped folder, then the folder for your backups." : "Open the folder for your backups."));
@@ -338,6 +383,7 @@ internal sealed partial class ServerPage
         "denied" => "The file server refused access to that folder.",
         "missing" => "That folder isn't on the share anymore.",
         "share" => "That share wasn't found on the server.",
+        "dfs" => ServerBackupStanding.Failure(outcome),
         "wait" => "Wait 30 seconds, then try again.",
         _ => "The file server didn't answer. Check its connection.",
     };
@@ -348,14 +394,20 @@ internal sealed partial class ServerPage
     {
         var service = backups!.Service;
         var fromSteps = call.Field("from") == "steps";
+        const string title = "Connect to a file server";
+        // A sign-in the file server refused, whose server and username fill in this form again.
+        var refused = call.Field("id") is { Length: HeldShareSignIns.IdLength } id ? id : null;
         if (!call.Post)
         {
-            var prefill = call.Field("id") is { Length: HeldShareSignIns.IdLength } id ? HeldShares.Prefill(id, call.Session) : null;
-            await PageAsync(call.Context, StatusCodes.Status200OK, "Connect to a file server", ConnectBody(call.Token, fromSteps, prefill, ConnectWords(call.Field("done")))).ConfigureAwait(false);
+            var prefill = refused is null ? null : HeldShares.Prefill(refused, call.Session);
+            await PageAsync(call.Context, StatusCodes.Status200OK, title, ConnectBody(call.Context, call.Token, fromSteps, prefill, ConnectWords(call.Field("done")), refused)).ConfigureAwait(false);
             return;
         }
         BackupDestination signIn;
-        if (call.Field("do") == "saved")
+        Func<string?, string> ask;
+        var confirmed = false;
+        var saves = call.Step.Button == "saved";
+        if (saves)
         {
             // The share in use: its saved sign-in, held as a typed one is, without anyone typing its password.
             if (service.SavedShare is not { } saved)
@@ -364,6 +416,8 @@ internal sealed partial class ServerPage
                 return;
             }
             signIn = saved;
+            ask = problem => AskBody(call.Context, "/backups/connect", call.Token, @"Open \\" + saved.Server + " as " + Account(saved) + "?", "Connect", problem,
+                before: fromSteps ? Hidden("from", "steps") : "", does: "saved", cancel: ConnectAt(fromSteps));
         }
         else
         {
@@ -372,27 +426,45 @@ internal sealed partial class ServerPage
             if (!BackupDestination.ValidSignIn(signIn))
             {
                 log("server page backup browse connect outcome=signin");
-                await PageAsync(call.Context, StatusCodes.Status400BadRequest, "Connect to a file server",
-                    ConnectBody(call.Token, fromSteps, signIn with { Password = null }, ConnectWords("signin"))).ConfigureAwait(false);
+                await PageAsync(call.Context, StatusCodes.Status400BadRequest, title,
+                    ConnectBody(call.Context, call.Token, fromSteps, signIn with { Password = null }, ConnectWords("signin"), refused)).ConfigureAwait(false);
                 return;
             }
+            ask = problem => ConnectBody(call.Context, call.Token, fromSteps, signIn with { Password = null }, problem, refused);
+            confirmed = refused is not null && HeldShares.Retry(refused, call.Session, signIn);
         }
-        var held = HeldShares.Hold(signIn, call.Session);
-        log($"server page backup browse connect outcome=held via={(call.Field("do") == "saved" ? "saved" : "typed")}");
+        if (!confirmed)
+        {
+            if (await PasswordAgainAsync(call.Context, call.Form!, title, ask).ConfigureAwait(false) is not { } approval) return;
+            confirmed = approval.Typed;
+        }
+        var held = HeldShares.Hold(signIn, call.Session, confirmed);
+        log($"server page backup browse connect outcome=held via={(saves ? "saved" : "typed")}");
         Redirect(call.Response, ShareLink(held, null, null, fromSteps));
+    }
+
+    // The page's password for a step of choosing a share: asked at most once for the sign-in held under `id`. False when
+    // the step stops at the question.
+    private async Task<bool> PasswordForShareAsync(Call call, string id, string title, Func<string?, string> ask)
+    {
+        if (HeldShares.Confirmed(id, call.Session)) return true;
+        if (await PasswordAgainAsync(call.Context, call.Form!, title, ask).ConfigureAwait(false) is not { } approval) return false;
+        if (approval.Typed) HeldShares.Confirm(id);
+        return true;
     }
 
     private static string? ConnectWords(string? done) => done switch
     {
         "signin" => "Enter the file server's name or address, a username and the password.",
         "auth" => "The file server refused that sign-in. Check the username, password and domain.",
+        "unproven" => ServerBackupStanding.Failure(done),
         "unavailable" => "The file server didn't answer. Check its name or address and its connection.",
         "wait" => "Wait 30 seconds, then try again.",
         "expired" => "Sign in to the file server again.",
         _ => null,
     };
 
-    private string ConnectBody(string token, bool fromSteps, BackupDestination? prefill, string? problem)
+    private string ConnectBody(HttpContext context, string token, bool fromSteps, BackupDestination? prefill, string? problem, string? refused)
     {
         var body = new StringBuilder();
         if (problem is not null) body.Append(Notice(problem));
@@ -407,13 +479,15 @@ internal sealed partial class ServerPage
         }
         else body.Append(Para("Sign in with an account that can write to the share. Your backup password is separate."));
         var domain = prefill?.Domain ?? "";
-        body.Append(FormStart("/backups/connect", token, fromSteps))
+        body.Append(FormStart("/backups/connect", token, fromSteps)).Append(Hidden("do", "sign_in")).Append(prefill is null || refused is null ? "" : Hidden("id", refused))
             .Append("<label for=\"smb-server\">File server</label><input id=\"smb-server\" name=\"server\" required maxlength=\"253\" placeholder=\"nas\" spellcheck=\"false\" autocomplete=\"off\" value=\"")
             .Append(Html(prefill?.Server)).Append("\">")
             .Append("<label for=\"smb-user\">Username</label><input id=\"smb-user\" name=\"user\" required maxlength=\"256\" spellcheck=\"false\" autocomplete=\"off\" value=\"").Append(Html(prefill?.User)).Append("\">")
             .Append("<label for=\"smb-password\">Password</label><input id=\"smb-password\" name=\"share_password\" type=\"password\" required maxlength=\"1024\" autocomplete=\"off\">")
             .Append("<details class=\"fold\"").Append(domain.Length > 0 ? " open" : "").Append("><summary>Domain</summary>")
             .Append("<input name=\"domain\" maxlength=\"256\" spellcheck=\"false\" autocomplete=\"off\" aria-label=\"Domain\" value=\"").Append(Html(domain)).Append("\"></details>")
+            .Append(PasswordAgainField(context, "/backups/connect", "sign_in"))
+            .Append(AsksPassword(context, "/backups/connect", "sign_in") ? "<p class=\"hint\">The server password is the one you sign in to this page with.</p>" : "")
             .Append("<div class=\"btns\"><button type=\"submit\"").Append(saved is null ? "" : " class=\"quiet\"").Append(">Connect</button><a class=\"cancel\" href=\"")
             .Append(Html(BackTo(fromSteps))).Append("\">Cancel</a></div></form>");
         return body.ToString();
@@ -459,7 +533,7 @@ internal sealed partial class ServerPage
         // A refused sign-in, or a server that couldn't be reached, is fixed on Connect: it goes back there with the
         // server and username kept. One held back by the 30-second wait was never tried, so it stays held and this list
         // says to try again.
-        if (listing.Outcome == "auth" || place.Share!.Length == 0 && listing.Outcome == "unavailable")
+        if (ServerBackupStanding.SignInRefused(listing.Outcome) || place.Share!.Length == 0 && listing.Outcome == "unavailable")
         {
             HeldShares.Refuse(id);
             Redirect(call.Response, ConnectAt(fromSteps, listing.Outcome, id));
@@ -478,6 +552,8 @@ internal sealed partial class ServerPage
             return;
         }
         var name = call.Field("name").Trim();
+        if (!await PasswordForShareAsync(call, id, MakeTitle, problem => AskMake(call, place.Display, Hidden("id", id) + Hidden("share", place.Share) + Hidden("path", place.Subfolder ?? ""),
+            ShareLink(id, place.Share, place.Subfolder, fromSteps), problem)).ConfigureAwait(false)) return;
         var made = await backups!.Service.MakeSmbFolderAsync(place, name, call.Context.RequestAborted).ConfigureAwait(false);
         log($"server page backup browse share_folder outcome={made}");
         if (made is "made" or "exists")
@@ -485,10 +561,10 @@ internal sealed partial class ServerPage
             Redirect(call.Response, ShareLink(id, place.Share, string.IsNullOrEmpty(place.Subfolder) ? name : place.Subfolder + "\\" + name, fromSteps));
             return;
         }
-        if (made == "auth")
+        if (ServerBackupStanding.SignInRefused(made))
         {
             HeldShares.Refuse(id);
-            Redirect(call.Response, ConnectAt(fromSteps, "auth", id));
+            Redirect(call.Response, ConnectAt(fromSteps, made, id));
             return;
         }
         Redirect(call.Response, ShareLink(id, place.Share, place.Subfolder, fromSteps, made: made));
@@ -539,8 +615,9 @@ internal sealed partial class ServerPage
 
     // Use this folder, from the share's list: the sign-in held under the id, checked (write, read back, remove) and
     // kept. Back to Backups when it took; else the list again, saying why.
-    private async Task ChooseHeldShareAsync(HttpContext context, IFormCollection form, string? session)
+    private async Task ChooseHeldShareAsync(Call call)
     {
+        var (context, form, session) = (call.Context, call.Form!, call.Session);
         var fromSteps = form["from"].ToString() == "steps";
         var id = form["choice"].ToString();
         if (HeldShares.Use(id, session) is not { } signIn)
@@ -550,6 +627,9 @@ internal sealed partial class ServerPage
         }
         var share = form["share"].ToString();
         var subfolder = form["subfolder"].ToString();
+        var place = signIn with { Share = share, Subfolder = subfolder };
+        if (!await PasswordForShareAsync(call, id, LocationTitle, problem => AskLocation(context, call.Token, place.Display, "share_held",
+            Hidden("choice", id) + Hidden("share", share) + Hidden("subfolder", subfolder), fromSteps, problem)).ConfigureAwait(false)) return;
         var result = await backups!.Service.ChooseSmbAsync(signIn.Server!, share, subfolder, signIn.User!, signIn.Domain ?? "", signIn.Password!, context.RequestAborted).ConfigureAwait(false);
         log($"server page backup destination outcome={result} via=browse");
         if (result is "chosen" or "chosen_settings")
@@ -557,10 +637,10 @@ internal sealed partial class ServerPage
             HeldShares.Drop(id);
             Redirect(context.Response, CardWith(fromSteps, result == "chosen" ? null : result));
         }
-        else if (result == "auth")
+        else if (ServerBackupStanding.SignInRefused(result))
         {
             HeldShares.Refuse(id);
-            Redirect(context.Response, ConnectAt(fromSteps, "auth", id));
+            Redirect(context.Response, ConnectAt(fromSteps, result, id));
         }
         else Redirect(context.Response, ShareLink(id, share, subfolder, fromSteps, done: result));
     }

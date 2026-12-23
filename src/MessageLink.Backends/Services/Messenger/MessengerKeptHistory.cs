@@ -432,7 +432,7 @@ internal sealed class MessengerKeptHistory(Func<MessengerKeptAccount?> account, 
         var participants = thread.Participants.Select(person => new ChatParticipant(MessengerModels.Person(person.ToString(CultureInfo.InvariantCulture)),
             NameOf(person), null, person == self)).ToArray();
         return new(id, MessengerModels.Account, title, "Messenger", thread.Group ? "group" : "single",
-            thread.Activity > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(thread.Activity) : null, 0, false, false, thread.Archived, false,
+            thread.Activity > 0 ? Time(thread.Activity) : null, 0, false, false, thread.Archived, false,
             null, null, [], null, null, ChatCapabilities.Unknown, participants, participants.Length, IsEncrypted: thread.Encrypted ? true : null);
     }
 
@@ -442,7 +442,7 @@ internal sealed class MessengerKeptHistory(Func<MessengerKeptAccount?> account, 
     {
         var sender = row.Sender.ToString(CultureInfo.InvariantCulture);
         var outgoing = sender == snapshot.Self;
-        var at = DateTimeOffset.FromUnixTimeMilliseconds(row.At);
+        var at = Time(row.At);
         var attachments = (snapshot.ItemsByMessage.GetValueOrDefault(id) ?? []).Select(item => new MessageAttachment(
             // A card of words (link, no media type) is a link card, as MessengerModels.Map draws it.
             Empty(item.Name), item.Video ? "video" : item.Mime.StartsWith("image/", StringComparison.Ordinal) ||
@@ -452,9 +452,12 @@ internal sealed class MessengerKeptHistory(Func<MessengerKeptAccount?> account, 
             Link: Empty(item.Link), Description: string.IsNullOrWhiteSpace(item.Description) ? null : item.Description)).ToArray();
         return new(MessengerModels.Qualify(id), MessengerModels.Qualify(row.Thread.ToString(CultureInfo.InvariantCulture)),
             MessengerModels.Person(sender), Empty(snapshot.People.GetValueOrDefault(row.Sender)?.Name), at, at.UtcTicks.ToString("D19"),
-            row.Text, "text", outgoing, false, false, row.EditedAt == 0 ? null : DateTimeOffset.FromUnixTimeMilliseconds(row.EditedAt), null,
+            row.Text, "text", outgoing, false, false, row.EditedAt == 0 ? null : Time(row.EditedAt), null,
             attachments, [], new(outgoing ? "SUCCESS" : null, null, null, null, new Dictionary<string, bool?>()));
     }
+
+    // A kept time as the helper serves it (hostpipe.Time): a sender can name any for an edit, and one out of range is the nearest in it.
+    private static DateTimeOffset Time(long at) => DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(at, 0, 253370764800000));
 
     private static string? Empty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 

@@ -9,7 +9,7 @@ import (
 
 // Retain the actual share schema, including fields a future decoder may understand. This stays in the same local
 // message database as the decoded message and its media directions; neither the payload nor its contents is logged.
-func (m *messageStore) rememberShare(ctx context.Context, messageID string, content *waArmadilloXMA.ExtendedContentMessage) {
+func (m *messageStore) rememberShareOn(ctx context.Context, on execer, messageID string, content *waArmadilloXMA.ExtendedContentMessage) {
 	if m == nil || messageID == "" || content == nil {
 		return
 	}
@@ -23,7 +23,7 @@ func (m *messageStore) rememberShare(ctx context.Context, messageID string, cont
 		logf("e2ee share could not be protected for keeping")
 		return
 	}
-	_, err = m.db.ExecContext(ctx, `INSERT INTO encrypted_share (message, payload)
+	_, err = on.ExecContext(ctx, `INSERT INTO encrypted_share (message, payload)
 		SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM deleted_message WHERE id = ?)
 		ON CONFLICT(message) DO UPDATE SET payload = excluded.payload`, messageID, payload, messageID)
 	if err != nil {
@@ -67,7 +67,7 @@ func (m *messageStore) restoreShares(ctx context.Context, into *store) {
 		if text == "" {
 			text = plain[0]
 		}
-		into.addEncrypted(thread, messageID, sender, text, plain[1], at)
+		into.addKept(thread, messageID, sender, text, plain[1], at, true)
 		for _, media := range items {
 			if media.item != nil {
 				into.attachSecure(thread, messageID, at, media.item, media.held)

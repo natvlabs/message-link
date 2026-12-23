@@ -784,10 +784,11 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
         var read = messages.Count(message => message.SeenBy is { Length: > 0 });
         var delivered = messages.Count(message => message.Delivered > 0);
         MessengerLog.Write($"history chat={MessengerLog.Tag(chatId)} before={olderThan ?? "none"} returned={messages.Length} withReaders={read} withDelivered={delivered}");
-        // The cursor is the oldest message in this page, in milliseconds; a full page means Facebook may have more.
+        // The cursor is the oldest message in this page, in milliseconds. A full page means Facebook may have more,
+        // and so does one the helper cut to fit its reply.
         var oldest = messages.Length > 0
             ? messages[0].At.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
-        return new(messages.Select(Models.Map).ToArray(), messages.Length >= PageSize, oldest, null,
+        return new(messages.Select(Models.Map).ToArray(), messages.Length >= PageSize || providerPage.More, oldest, null,
             refreshing);
     }
 
@@ -819,12 +820,19 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     internal static string WindowMoment(DateTimeOffset at) =>
         at.AddTicks(TimeSpan.TicksPerMillisecond - 1).ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    public async Task LoadLinkPreviewsAsync(string chatId, IReadOnlyList<string> messageIds, CancellationToken cancellationToken = default)
+    public Task LoadLinkPreviewsAsync(string chatId, IReadOnlyList<string> messageIds, CancellationToken cancellationToken = default) =>
+        LoadLinkPreviewsAsync(chatId, messageIds, arrived: false, cancellationToken);
+
+    // For a message that has just come and nobody has opened: the helper fetches only a Facebook or Instagram post then.
+    internal Task LoadArrivedLinkPreviewAsync(string chatId, string messageId, CancellationToken cancellationToken) =>
+        LoadLinkPreviewsAsync(chatId, [messageId], arrived: true, cancellationToken);
+
+    private async Task LoadLinkPreviewsAsync(string chatId, IReadOnlyList<string> messageIds, bool arrived, CancellationToken cancellationToken)
     {
         if (helper is not { } started) throw new InvalidOperationException("Messenger is not connected.");
         var ids = messageIds.Where(Models.Owns).Distinct(StringComparer.Ordinal).TakeLast(200).Select(Models.Native).ToArray();
         if (ids.Length == 0) return;
-        await started.CallAsync("ui.linkPreviews", new { chatId = Models.Native(chatId), messageIds = ids }, cancellationToken);
+        await started.CallAsync("ui.linkPreviews", new { chatId = Models.Native(chatId), messageIds = ids, arrived }, cancellationToken);
     }
 
     // Photos, files and profile pictures: the helper holds the Facebook urls and downloads them with the session's own

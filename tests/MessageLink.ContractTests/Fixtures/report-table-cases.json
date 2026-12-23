@@ -1,0 +1,31 @@
+{
+  "about": "What a turn tells Hermes of a report's tables (ReportWords): only the cells every client draws. \"told\" is what is left of \"posted\". Held by the PC's harness (HermesTurnReportChecks) with the PC's renderer, and by the phone's HermesMarkdownTest with the phone's: every word of \"told\" is drawn, and a cell called \"unseen\" is one that at least one of them doesn't draw.",
+  "cases": [
+    {"name": "a cell past the heading's", "posted": "| a | b |\n|---|---|\n| 1 | 2 | unseen |\n| 3 | 4 |\n\nps | sort | head", "told": "| a | b |\n|---|---|\n| 1 | 2 \n| 3 | 4 |\n\nps | sort | head"},
+    {"name": "a ruled line wider than the heading", "posted": "| a |\n|---|---|\n| 1 | unseen |", "told": "| a |\n|---|---|\n| 1"},
+    {"name": "without outer pipes", "posted": "a | b\n--- | ---\n1 | 2 | unseen", "told": "a | b\n--- | ---\n1 | 2"},
+    {"name": "a row shaped like a ruled line", "posted": "| a | b |\n|---|---|\n|---|---|---|\n| 1 | 2 | unseen |\n|---|\n| 3 | 4 |", "told": "| a | b |\n|---|---|\n|---|---|---|\n| 1 | 2 \n|---|\n| 3"},
+    {"name": "a table the phone goes on with after a line of words", "posted": "| a |\n|---|\nwords\n| b | c |\n|---|---|\n| 1 | unseen |", "told": "| a |\n|---|\nwords\n| b \n|---|---|\n| 1"},
+    {"name": "a second table after a blank line", "posted": "| a |\n|---|\n| 1 |\n\n| b | c |\n|---|---|\n| 2 | 3 |", "told": "| a |\n|---|\n| 1 |\n\n| b | c |\n|---|---|\n| 2 | 3 |"},
+    {"name": "a pipe between backticks in the heading", "posted": "| `a | b` | c |\n|---|---|---|\n| 1 | 2 | unseen |", "told": "| `a | b` | c |\n|---|---|---|\n| 1 | 2"},
+    {"name": "a pipe after two backslashes", "posted": "| a \\\\| b | c |\n|---|---|---|\n| 1 | 2 | unseen |", "told": "| a \\\\| b | c |\n|---|---|---|\n| 1 | 2"},
+    {"name": "a row ending in an escaped pipe", "posted": "a | b\n---|---\n1 | 2 | unseen \\|", "told": "a | b\n---|---\n1 | 2"},
+    {"name": "in a list", "posted": "- | a | b |\n  |---|---|\n  | 1 | 2 | unseen |", "told": "- | a | b |\n  |---|---|\n  | 1 | 2"},
+    {"name": "quoted", "posted": "> | a | b |\n> |---|---|\n> | 1 | 2 | unseen |\n>\n> x | y | z", "told": "> | a | b |\n> |---|---|\n> | 1 | 2 \n>\n> x | y | z"},
+    {"name": "a quote mark as a row's own word", "posted": "| a | b |\n|---|---|\n> | 1 | unseen |", "told": "| a | b |\n|---|---|\n> | 1"},
+    {"name": "a heading of nothing but a pipe", "posted": "|\n|---|\n| unseen |", "told": "|\n|---|"},
+    {"name": "a pipe in a link's title", "posted": "| a | b |\n|---|---|\n| [log](https://example.org \"x|y\") | unseen |", "told": "| a | b |\n|---|---|\n| [log]"},
+    {"name": "a pipe in a link's title, past the cut", "posted": "| a |\n|---|\n| [log](https://example.org \"x|unseen\") |", "told": "| a |\n|---|\n| [log]"},
+    {"name": "a link's title that a row leaves open", "posted": "| a | b |\n|---|---|\n| [c](https://example.org ' | [d](x ')unseen') |", "told": "| a | b |\n|---|---|\n| [c] |"},
+    {"name": "a pipe in a definition's title", "posted": "| a | b |\n|---|---|\n[c]: https://example.org \"x|y\" | unseen\n\n[c]", "told": "| a | b |\n|---|---|\n[c]: https://example.org \"x|y\" \n\n[c]"},
+    {"name": "a pipe in a reference", "posted": "| a | b |\n|---|---|\n| [c][d|e] | unseen |\n\n[d|e]: https://example.org", "told": "| a | b |\n|---|---|\n| [c]"},
+    {"name": "a later rule narrower than its heading", "posted": "| a | b |\n|---|---|\n| 1 | 2 |\n| c | d |\n|---|\n| 3 | 4 |", "told": "| a | b |\n|---|---|\n| 1 | 2 |\n| c | d |\n|---|\n| 3"},
+    {"name": "a line separator after the heading", "posted": "| Name |\u2028\n|---|---|\n| 1 | unseen |", "told": "| Name |\n|---|---|\n| 1"},
+    {"name": "a paragraph separator after the heading", "posted": "Name |\u2029\n---|---\n1 | unseen", "told": "Name |\n---|---\n1"},
+    {"name": "a separator before a row", "posted": "| a | b |\n|---|---|\n\u2028| 1 | unseen |", "told": "| a | b |\n|---|---|\n| 1"},
+    {"name": "a line of nothing but a separator", "posted": "| a |\n|---|\n\u2028\n| 1 | unseen |", "told": "| a |\n|---|\n\n| 1"},
+    {"name": "a control character after a definition's title", "posted": "words\n\n[c]: x \"unseen\"\u000B\n\n[d]: x\u000B\"unseen\"", "told": "words"},
+    {"name": "a named link, which a phone draws and doesn't open", "posted": "| a | b |\n|---|---|\n| [log](https://unseen.example/1) | 2 |", "told": "| a | b |\n|---|---|\n| [log] | 2 |"},
+    {"name": "a named link in a line the phone takes for a row", "posted": "| a |\n|---|\n[log](https://unseen.example/1)", "told": "| a |\n|---|\n[log]"}
+  ]
+}

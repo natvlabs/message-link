@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	golang.org/x/sys v0.51.0
+	messagelink.local/localdoor v0.0.0
 	tailscale.com v1.106.7
 )
 
@@ -52,3 +53,5 @@ require (
 	golang.zx2c4.com/wireguard/windows v1.0.1 // indirect
 	gvisor.dev/gvisor v0.0.0-20261117040555-0303b2605d5e // indirect
 )
+
+replace messagelink.local/localdoor => ../localdoor

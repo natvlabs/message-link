@@ -86,7 +86,7 @@ internal sealed record NetworkServerOptions(string DataFolder, IStateProtector P
     internal Func<System.Net.IPAddress?, bool>? HomeCheck { get; init; }
 
     /// <summary>Whether the server runs in a container (null: whether <c>/.dockerenv</c> exists), for the addresses the
-    /// reports' setup command tries.</summary>
+    /// reports' setup command tries and whether a name Hermes goes by is another container's.</summary>
     internal bool? InContainer { get; init; }
 
     /// <summary>Checks only: whether to close a setup redemption's connection once it is done, without its answer (an

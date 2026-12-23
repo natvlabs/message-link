@@ -396,7 +396,7 @@ internal static class ProtocolChecks
         Add(new DeviceIdParams("0123456789abcdef")); Add(new DeviceRevoked(true)); Add(new PairingCodeIssued("ABCDE-FGHJK", 600));
         // A device asking to join, and the answer of the server's owner (protocol 21).
         Add<IReadOnlyList<JoinRequest>>([new JoinRequest("j-0123456789abcdef", "Laptop é 😀", "192.168.1.20", new DateTimeOffset(2026, 10, 14, 8, 0, 0, TimeSpan.Zero),
-            new DateTimeOffset(2026, 10, 14, 8, 10, 0, TimeSpan.Zero), "K7P-4QX")]);
+            new DateTimeOffset(2026, 10, 14, 8, 10, 0, TimeSpan.Zero))]);
         Add(new JoinIdParams("j-0123456789abcdef")); Add(new JoinApproved(true, "0123456789abcdef")); Add(new JoinDenied(true));
         // A new code as the join link a phone scans and the line a PC pastes (protocol 27).
         Add(new JoinLinkParams("192.168.1.20:8787"));

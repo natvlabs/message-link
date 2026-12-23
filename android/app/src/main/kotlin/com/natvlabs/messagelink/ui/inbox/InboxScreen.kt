@@ -642,7 +642,7 @@ private fun LinkLine(store: InboxStore) {
     val words = when (link) {
         is Link.Refused -> when (val why = link.reason) {
             is OpenFailure.Refused -> if (why.status == 401) "This phone was removed from the server. Forget the server and ask to join again." else "The server turned this phone away."
-            is OpenFailure.WrongCertificate -> "The server answered with another certificate, so Message Link stopped. Forget the server and ask to join again."
+            is OpenFailure.WrongCertificate -> "The server answered with another certificate, so Message Link stopped. Before you forget the server and ask to join again, compare the new fingerprint with the one on the server."
             is OpenFailure.TooOld -> "This version of Message Link can't talk to that server. Update the server."
             else -> "Message Link couldn't reach the server."
         }

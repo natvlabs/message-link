@@ -86,6 +86,7 @@ internal sealed partial class ServerPage
         "account_unpair" => UnpairGoogle,
         "joined" => "The device joined. It can use the server now.",
         "declined" => "The request was turned away.",
+        "join_codes" => $"That request ended after {JoinRequests.CodeTries} wrong codes. If you entered the code as the device shows it, another computer may be answering in the server's place. Add the device with a QR code or a join line instead.",
         "join_gone" => "That request isn't waiting any more: it was answered, it ran out, or the device stopped asking.",
         "push_on" => "Notifications are on. Phones with Message Link open sign up now, the others when Message Link on them next connects. Send a test below to be sure.",
         "push_on_unchecked" => "Notifications are on, but the server couldn't reach Google to check the key just now. Send a test below; if it doesn't arrive, add the files again.",
@@ -119,7 +120,7 @@ internal sealed partial class ServerPage
             ("/manage/notifications", "/manage/notifications"), ("/manage/tailscale", "/manage/tailscale"), ("/manage/tailscale/about", "/manage/tailscale"),
             ("/manage/backups", "/manage/backups"), ("/manage/storage", "/manage/storage"), ("/manage/sync", "/manage/sync"), ("/manage/hermes", "/manage/hermes"),
             (FilesPath, FilesPath),
-        }.Select(route => new Route(route.Path, Verbs.Get, (page, call) => page.ManageAsync(call.Context, call.Path, call.Token)) { Place = route.Place })];
+        }.Select(route => new Route(route.Path, (page, call) => page.ManageAsync(call.Context, call.Path, call.Token)) { Place = route.Place })];
 
     private async Task ManageAsync(HttpContext context, string path, string token)
     {
@@ -138,8 +139,9 @@ internal sealed partial class ServerPage
                 break;
             case "/manage/tailscale" when tailnet is not null:
                 title = "Remote access";
-                TailnetCard(card, tailnet, token);
+                TailnetCard(card, tailnet, token, context);
                 if (TailnetWaiting) refresh = 5;
+                watchTo = TailnetAt(TailnetPass(context.Request));
                 break;
             case "/manage/tailscale/about" when tailnet is not null:
                 title = "How remote access works";
@@ -585,8 +587,8 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')shut(null)})
             body.Append(Row("Uptime", "Since the last restart.", Span(time.GetUtcNow() - status.Started) is { Length: > 0 } span ? span : "Just started", Act("")));
         }
         body.Append("<div class=\"row\"><div class=\"g\">Address<small>This server's IP address or host name.</small></div><span class=\"v copy\">").Append(Html(Address(request))).Append("</span>").Append(Act("")).Append("</div>");
-        // The whole fingerprint, to read against what a PC shows.
-        body.Append("<div class=\"row\" id=\"row-fingerprint\"><div class=\"g\">Fingerprint<small>Matches what a PC shows when it joins.</small><small class=\"copy\">").Append(Html(fingerprint())).Append("</small></div>").Append(Act("")).Append("</div>");
+        // Only for reference: a page can't vouch for its own certificate, so nothing here says to compare it.
+        body.Append("<div class=\"row\" id=\"row-fingerprint\"><div class=\"g\">Fingerprint<small>Identifies this server. Join lines and QR codes carry it.</small><small class=\"copy\">").Append(Html(fingerprint())).Append("</small></div>").Append(Act("")).Append("</div>");
         body.Append(ThemeRow(request, token));
         // The AGPL offer to everyone who uses the server over the network: the source of the commit this image was
         // built from (Core SourceCode).

@@ -107,7 +107,7 @@ func TestLegacyMigrationRetryKeepsNewerEdits(t *testing.T) {
 	// The drop failing: the same table, the same rows, still in the device file.
 	writeLegacyMessages(t, e2ee)
 
-	a.kept.rememberEdit(ctx, "legacy-a", "Private corrected words", 1500)
+	a.kept.rememberEdit(ctx, author{7, 555}, "legacy-a", "Private corrected words", 1500)
 	backupMust(t, a.kept.forget(ctx, 7, "legacy-b"))
 
 	// The next start: memory from the kept store, then the move again.

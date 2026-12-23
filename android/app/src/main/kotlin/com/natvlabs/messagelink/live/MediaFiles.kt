@@ -76,8 +76,8 @@ class MediaFiles(context: Context) {
         /** What a file card calls a file: its name, or what sort of file it is when the name is one of the service's identifiers ("ZIP file"). */
         fun shownOf(name: String?, mime: String?): String = ReceivedNames.shown(name, mime, ::extensionOf)
 
-        /** The type to open [file] as: the declared one, or by its ending when the declared one says nothing. */
-        fun viewTypeOf(media: Picture, file: File): String? =
+        /** The type to open [file] as (ReceivedNames.viewType): by its name's ending, and by the declared type only when it has none. */
+        fun viewTypeOf(media: Picture, file: File): String =
             ReceivedNames.viewType(media.attachment.mimeType, file.name) { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
 
         private fun extensionOf(type: String): String? = MimeTypeMap.getSingleton().getExtensionFromMimeType(type)

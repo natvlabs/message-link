@@ -36,11 +36,14 @@ internal static partial class ServerPageChecks
         await DesktopAsync();
         PasswordAgainRule();
         await PasswordGraceAsync();
+        await CopiedCookieAsync();
+        await EveryStepAsync();
         await KeptAcrossRestartsAsync();
         await StartupInvalidationMustPersistAsync();
         await StorageCardAsync();
         await SectionLinksAsync();
         await HermesAsync();
+        StepRules();
         await RoutesAsync();
         Composition();
     }
@@ -211,10 +214,11 @@ internal static partial class ServerPageChecks
             Check(saved.StatusCode == HttpStatusCode.SeeOther && saved.Headers.Location?.OriginalString == "/manage/hermes?done=hermes_saved", "saved: " + saved.StatusCode);
             Check(backend.State is { Address: "http://hermes.test:8642/" } state && state.Agents.Single() is { Name: "mltest", HasKey: true }, "the address and the profile");
             var card = await Until(async () => (await site.GetAsync("/manage/hermes", cookie)).Body, body => body.Contains("Ready", StringComparison.Ordinal), "the profile checked");
-            Check(!card.Contains("http://hermes.test:8642/", StringComparison.Ordinal) && card.Contains(">Mltest<", StringComparison.Ordinal) && !card.Contains("Hermes profile mltest", StringComparison.Ordinal), "the card: the assistant by its name, the address only in the form");
+            Check(card.Contains("isn&#39;t encrypted", StringComparison.Ordinal) && !card.Contains("http://hermes.test:8642/", StringComparison.Ordinal) && card.Contains(">Mltest<", StringComparison.Ordinal) && !card.Contains("Hermes profile mltest", StringComparison.Ordinal), "the card: the assistant by its name, the address only in the form");
             var (_, again) = await site.GetAsync("/hermes", cookie);
             Check(again.Contains("<div class=\"pn\">mltest</div><input type=\"hidden\" name=\"name-0\" value=\"mltest\">", StringComparison.Ordinal) && again.Contains("placeholder=\"Saved\"", StringComparison.Ordinal)
-                && again.Contains("name=\"remove-0\"", StringComparison.Ordinal) && again.Contains("name=\"name-1\" type=\"text\" value=\"\"", StringComparison.Ordinal), "the form again: the saved profile by name, its key only as a placeholder, a blank row");
+                && again.Contains(ServerPage.HermesUnencrypted.Replace("'", "&#39;"), StringComparison.Ordinal) && again.Contains("name=\"remove-0\"", StringComparison.Ordinal) && again.Contains("name=\"name-1\" type=\"text\" value=\"\"", StringComparison.Ordinal), "the form again: the saved profile by name, its key only as a placeholder, a blank row, and what an http address leaves open");
+            Check(form.Contains("Plain http isn&#39;t encrypted.", StringComparison.Ordinal) && !form.Contains("Someone on the network", StringComparison.Ordinal), "said before an address is entered");
             Check(again.Contains("name=\"title-0\" type=\"text\" value=\"\"", StringComparison.Ordinal) && again.Contains("placeholder=\"Mltest\"", StringComparison.Ordinal),
                 "a blank name, the profile's own as its placeholder");
 
@@ -258,9 +262,11 @@ internal static partial class ServerPageChecks
             site.Clock.Now += PairingCodes.LongestWait;
             // Another address is checked again at once, with the key kept from before.
             var asked = fake.Requests.Count;
-            Check((await site.PostAsync("/hermes", Fields("http://hermes.other:8642", ("mltest", "", false)), cookie)).Response.StatusCode == HttpStatusCode.SeeOther, "a blank key");
+            Check((await site.PostAsync("/hermes", Fields("https://hermes.other:8642", ("mltest", "", false)), cookie)).Response.StatusCode == HttpStatusCode.SeeOther, "a blank key");
             await Until(() => fake.Requests.Count != asked, "checked again at the new address");
             Check(fake.Requests.Skip(asked).All(seen => seen.Authorization == "Bearer key-one"), "a blank key kept the saved one");
+            Check(!(await site.GetAsync("/manage/hermes", cookie)).Body.Contains("isn&#39;t encrypted", StringComparison.Ordinal)
+                && !(await site.GetAsync("/hermes", cookie)).Body.Contains("Someone on the network", StringComparison.Ordinal), "nothing more to say of an https address");
 
             // No key anywhere: not on a page, not in the server's log, not in Hermes's.
             foreach (var path in new[] { "/", "/manage/hermes", "/hermes" })
@@ -475,15 +481,51 @@ internal static partial class ServerPageChecks
             ("/checklist/hide", B, In, Form, false, "/"), ("/checklist/show", B, In, Form, false, "/"),
             ("/tailnet/signout", B, In, Form, false, "/manage/tailscale"), ("/tailnet/oauth", B, In, Form, false, "/manage/tailscale"),
             ("/tailnet/oauth/remove", B, In, Form, false, "/manage/tailscale"), ("/tailnet/fix", B, In, Form, false, "/manage/tailscale"), ("/tailnet/turn", B, In, Form, false, "/manage/tailscale"),
+            ("/tailnet/link", B, In, Form, false, "/manage/tailscale"),
             ("/signin/desktop", B, In, Form, false, "/"), ("/sign-in", B, In, Form, false, "/"),
             // Hermes's steps and forms light Assistants, and its files' pages Files; a delete of several carries an id
             // each.
             ("/hermes", B, In, Hermes, true, H), ("/hermes/reports", B, In, Hermes, true, H), ("/hermes/reports/off", P, In, Hermes, true, H),
-            ("/hermes/reports/code", B, In, Hermes, true, H), ("/hermes/reports/setup", G, In, Hermes, true, H), ("/hermes/ml-report.zip", G, In, Hermes, true, H),
-            ("/hermes/plugin.zip", G, In, Hermes, true, H), ("/hermes/add", B, In, Hermes, true, H), ("/hermes/add/setup", B, In, Hermes, true, H),
+            ("/hermes/reports/code", B, In, Hermes, true, H), ("/hermes/reports/setup", G, In, Form, true, H), ("/hermes/ml-report.zip", G, In, Form, true, H),
+            ("/hermes/plugin.zip", G, In, Form, true, H), ("/hermes/add", B, In, Hermes, true, H), ("/hermes/add/setup", B, In, Hermes, true, H),
             ("/hermes/stop", P, In, Form, true, H), ("/hermes/connect", G, In, Form, true, H),
             ("/hermes/files/download", G, In, Form, true, F), ("/hermes/files/delete", B, In, 1024 * 1024, true, F), ("/hermes/files/limit", B, In, Form, true, F),
         ];
+    }
+
+    // What each thing the page does asks for: E the password every time, S the same but for the first setup's window, G
+    // unless it was typed a moment ago, and nothing for the rest, each of which says why. A step added, dropped or
+    // loosened fails here first.
+    private static readonly string[] StepsBefore =
+    [
+        "E /login sign_in", "E /pair pair", "E /phone phone", "E /joins/approve join", "E /restore/review restore", "E /reset reset", "E /push push", "E /tailnet/oauth tailnet_oauth",
+        "S /backups:folder backup_location", "S /backups:share_held backup_location", "S /backups/password backup_password", "S /tailnet/turn:on tailnet_on", "S /tailnet/link tailnet_link",
+        "S /tailnet/signout tailnet_sign_out", "S /sign-in open_browser",
+        "G /devices/remove remove", "G /accounts/remove remove_account", "G /backups:off backups_off", "G /backups/connect:saved backup_connect", "G /backups/connect:sign_in backup_connect", "G /backups/browse backup_new_folder",
+        "G /backups/share backup_new_folder", "G /tailnet/turn:off tailnet_off", "G /hermes hermes", "G /hermes/add hermes_add", "G /hermes/files/limit hermes_files", "G /hermes/files/delete hermes_files_delete",
+        "G /hermes/reports reports_setup", "G /hermes/reports/code reports",
+        "- /logout", "- /devices/rename", "- /accounts/voice-links", "- /mirror", "- /theme", "- /joins/deny", "- /joins/pause", "- /push/test", "- /backups:on", "- /backups:now", "- /backups:check",
+        "- /backups:test", "- /backups:cancel", "- /restore", "- /setup", "- /setup/password", "- /welcome", "- /welcome/no-phone", "- /checklist/hide", "- /checklist/show", "- /tailnet/oauth/remove",
+        "- /tailnet/fix", "- /signin/desktop", "- /hermes/stop", "- /hermes/reports/off", "- /hermes/add/setup",
+    ];
+
+    private static void StepRules()
+    {
+        var steps = ServerPage.StepRules.ToArray();
+        string At((string Path, string Button, PasswordRule Rule) step) => step.Path + (step.Button.Length > 0 ? ":" + step.Button : "");
+        var said = steps.Select(step => step.Rule.Asked switch
+        {
+            PasswordRule.When.EveryTime => "E " + At(step) + " " + step.Rule.Word,
+            PasswordRule.When.EveryTimeAfterSetup => "S " + At(step) + " " + step.Rule.Word,
+            PasswordRule.When.UnlessRecent => "G " + At(step) + " " + step.Rule.Word,
+            _ => "- " + At(step),
+        }).Order(StringComparer.Ordinal).ToArray();
+        var before = StepsBefore.Order(StringComparer.Ordinal).ToArray();
+        Check(said.SequenceEqual(before), "what a step asks for changed: " + string.Join("; ", said.Except(before).Concat(before.Except(said))));
+        // Every path that takes a form is among them, and a step that asks for nothing says why.
+        Check(ServerPage.RouteFacts.Where(route => (route.Verbs & ServerPage.Verbs.Post) != 0).All(route => steps.Any(step => step.Path == route.Path)), "a form's path says nothing of the password");
+        Check(steps.All(step => step.Rule.Word.Length > 0), "a step has no word, or no reason");
+        Console.WriteLine($"PASS Each of the page's {steps.Length} steps says whether it asks for the password: every time, every time but in the first setup, unless typed a moment ago, or never with the reason");
     }
 
     // The sections' routes: their facts are the ones above, the door serves those paths and nothing else, every method
@@ -1311,19 +1353,19 @@ internal static partial class ServerPageChecks
         var old = (await site.Host.Devices.AddAsync("Office PC"))!.Value.Id;
         other = (await site.Host.Devices.AddAsync("Office PC"))!.Value.Id;
 
-        async Task<(Task<JoinedDevice> Asking, TaskCompletionSource<string?> Typed, string Id)> AskAsync()
+        async Task<(Task<JoinedDevice> Asking, TaskCompletionSource<string?> Typed, string Id, string Code)> AskAsync()
         {
             var typed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
             var shown = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             var asking = NetworkEndpoint.JoinAsync(socket, "office pc", "0.0.0-test", code => shown.TrySetResult(code), finishCode: (_, stop) => typed.Task.WaitAsync(stop));
-            await Within(shown.Task);
+            var code = await Within(shown.Task);
             await Until(() => site.Host.Joins.Waiting().Count > 0, "the request to reach the page");
-            return (asking, typed, site.Host.Joins.Waiting().Single().Id);
+            return (asking, typed, site.Host.Joins.Waiting().Single().Id, code);
         }
-        async Task<string> ApproveAsync(string id, string replace)
+        async Task<string> ApproveAsync(string id, string code, string replace)
         {
             site.Clock.Now += PairingCodes.LongestWait;
-            var (approved, body) = await site.PostAsync("/joins/approve", new Dictionary<string, string> { ["form"] = token, ["id"] = id, ["password"] = Password, ["replace"] = replace }, cookie);
+            var (approved, body) = await site.PostAsync("/joins/approve", new Dictionary<string, string> { ["form"] = token, ["id"] = id, ["code"] = code, ["password"] = Password, ["replace"] = replace }, cookie);
             Check(approved.StatusCode == HttpStatusCode.OK, "the approval was refused");
             return Regex.Match(body, "<p class=\"code\">([" + JoinMatch.Alphabet + "]{3}-[" + JoinMatch.Alphabet + "]{3})</p>").Groups[1].Value;
         }
@@ -1331,7 +1373,7 @@ internal static partial class ServerPageChecks
         var first = await AskAsync();
         var (_, review) = await site.GetAsync("/joins/approve?id=" + Uri.EscapeDataString(first.Id), cookie);
         Check(review.Contains("value=\"" + old + "\" checked>", StringComparison.Ordinal) && !review.Contains(other, StringComparison.Ordinal), "the old entry is not offered, or a connected device of that name is");
-        var finish = await ApproveAsync(first.Id, old);
+        var finish = await ApproveAsync(first.Id, first.Code, old);
         Check(site.Host.Devices.Has(old), "the old entry went before the new one had joined");
         first.Typed.SetResult(finish);
         var joined = await Within(first.Asking);
@@ -1342,7 +1384,7 @@ internal static partial class ServerPageChecks
         // A form naming what the page did not offer takes nothing with it.
         site.Clock.Now += JoinRequests.SourceSpacing;
         var second = await AskAsync();
-        var again = await ApproveAsync(second.Id, other);
+        var again = await ApproveAsync(second.Id, second.Code, other);
         second.Typed.SetResult(again);
         await Within(second.Asking);
         Check(site.Host.Devices.Has(other), "a connected device was removed by a form naming it");
@@ -1375,7 +1417,12 @@ internal static partial class ServerPageChecks
         var board = new TailnetBoard(true);
         await using (var site = await Site.StartAsync(Password, tailnet: board))
         {
-            var (cookie, _) = await SignedInAsync(site);
+            var (cookie, token) = await SignedInAsync(site);
+            async Task<string> LinkAsync()
+            {
+                site.Clock.Now += PairingCodes.LongestWait;
+                return (await site.PostAsync("/tailnet/link", new Dictionary<string, string> { ["form"] = token, ["password"] = Password }, cookie)).Response.Headers.Location?.OriginalString ?? "/";
+            }
             var (_, starting) = await site.GetAsync("/manage/tailscale", cookie);
             Check(Card(starting).Contains("Starting Tailscale", StringComparison.Ordinal) && Refresh(starting) == "5", "a door not heard from yet");
 
@@ -1384,7 +1431,11 @@ internal static partial class ServerPageChecks
             var (_, login) = await site.GetAsync("/manage/tailscale", cookie);
             var card = Card(login);
             Check(card.StartsWith("<section class=\"attention\"", StringComparison.Ordinal)
-                && card.Contains("<a class=\"button\" href=\"https://login.tailscale.com/a/0123abcd\" target=\"_blank\" rel=\"noopener noreferrer\">Sign in to Tailscale</a>", StringComparison.Ordinal)
+                && !card.Contains("0123abcd", StringComparison.Ordinal) && card.Contains("Sign in to Tailscale…</button>", StringComparison.Ordinal) && Refresh(login) == "5", card);
+            // The link itself, once the password was typed for it.
+            (_, login) = await site.GetAsync(await LinkAsync(), cookie);
+            card = Card(login);
+            Check(card.Contains("<a class=\"button\" href=\"https://login.tailscale.com/a/0123abcd\" target=\"_blank\" rel=\"noopener noreferrer\">Sign in to Tailscale</a>", StringComparison.Ordinal)
                 && Refresh(login) == "5", card);
             if (dump is { Length: > 0 }) { Directory.CreateDirectory(dump); File.WriteAllText(Path.Combine(dump, "tailnet-login.html"), login); }
 
@@ -1451,7 +1502,9 @@ internal static partial class ServerPageChecks
             // Signed out by Tailscale while it ran: the page says so and offers to sign in again, with the link as a QR
             // code too.
             board.Set(new TailnetView("NeedsLogin", Login: "https://login.tailscale.com/a/4567efgh", SignedOut: true));
-            var (_, again) = await site.GetAsync("/manage/tailscale", cookie);
+            Check(Card((await site.GetAsync("/manage/tailscale", cookie)).Body) is var asks && asks.Contains("Tailscale signed the server out", StringComparison.Ordinal)
+                && asks.Contains("Sign in again…</button>", StringComparison.Ordinal) && !asks.Contains("4567efgh", StringComparison.Ordinal), "signed out, without the password: " + asks);
+            var (_, again) = await site.GetAsync(await LinkAsync(), cookie);
             card = Card(again);
             Check(card.Contains("Tailscale signed the server out", StringComparison.Ordinal) && card.Contains(">Sign in again</a>", StringComparison.Ordinal)
                 && card.Contains("<svg", StringComparison.Ordinal) && Refresh(again) == "5", card);
@@ -1495,8 +1548,8 @@ internal static partial class ServerPageChecks
         await WaitForRequestAsync();
         var (_, body) = await site.GetAsync("/", cookie);
         Check(body.Contains("wants to join", StringComparison.Ordinal) && body.Contains("&lt;i&gt;Laptop&lt;/i&gt;", StringComparison.Ordinal) && !body.Contains("<i>Laptop", StringComparison.Ordinal)
-            && body.Contains(code, StringComparison.Ordinal) && body.Contains("<meta http-equiv=\"refresh\" content=\"10;url=/\">", StringComparison.Ordinal),
-            "the request is not on the page as text");
+            && body.Contains("From 127.0.0.1", StringComparison.Ordinal) && !Shows(body, code) && body.Contains("<meta http-equiv=\"refresh\" content=\"10;url=/\">", StringComparison.Ordinal),
+            "the request is not on the page as text, or its code is");
         var id = site.Host.Joins.Waiting().Single().Id;
         // Wherever the server's owner is on the page: the request as text for the page's own script, and only for a
         // signed-in browser.
@@ -1504,7 +1557,8 @@ internal static partial class ServerPageChecks
         using (var watched = JsonDocument.Parse(watchBody))
         {
             var entry = watched.RootElement.GetProperty("asking").EnumerateArray().Single();
-            Check(watch.StatusCode == HttpStatusCode.OK && entry.GetProperty("id").GetString() == id && entry.GetProperty("code").GetString() == code && entry.GetProperty("name").GetString() == "<i>Laptop</i>", "the page's watch did not say who asks");
+            Check(watch.StatusCode == HttpStatusCode.OK && entry.GetProperty("id").GetString() == id && entry.GetProperty("name").GetString() == "<i>Laptop</i>"
+                && entry.GetProperty("from").GetString() == "127.0.0.1" && !Shows(watchBody, code), "the page's watch did not say who asks, or gave the code away");
         }
         Check((await site.GetAsync(ServerPage.JoinWatchPath)).Response.StatusCode == HttpStatusCode.Redirect || (await site.GetAsync(ServerPage.JoinWatchPath)).Response.StatusCode == HttpStatusCode.SeeOther, "the watch answered without a sign-in");
         Check((await site.PostAsync(ServerPage.JoinWatchPath, new Dictionary<string, string> { ["form"] = token }, cookie)).Response.StatusCode == HttpStatusCode.MethodNotAllowed, "the watch took a form");
@@ -1515,9 +1569,10 @@ internal static partial class ServerPageChecks
         Check(toReview.StatusCode == HttpStatusCode.SeeOther && toReview.Headers.Location?.OriginalString == ServerPage.JoinReviewPath, "a link to the request went elsewhere");
         var (toOne, _) = await site.GetAsync(ServerPage.JoinReviewPath, cookie);
         Check(toOne.StatusCode == HttpStatusCode.SeeOther && toOne.Headers.Location?.OriginalString == "/joins/approve?id=" + Uri.EscapeDataString(id), "the one request waiting was not opened");
-        // Approving shows the code to match and asks for the password; none lets nobody in.
+        // Approving asks for the code the device shows, which the page never says, and for the password; neither alone
+        // lets anybody in.
         var (ask, askBody) = await site.GetAsync("/joins/approve?id=" + Uri.EscapeDataString(id), cookie);
-        Check(ask.StatusCode == HttpStatusCode.OK && askBody.Contains(code, StringComparison.Ordinal) && askBody.Contains("type=\"password\"", StringComparison.Ordinal)
+        Check(ask.StatusCode == HttpStatusCode.OK && !Shows(askBody, code) && askBody.Contains("name=\"code\"", StringComparison.Ordinal) && askBody.Contains("type=\"password\"", StringComparison.Ordinal)
             && askBody.Contains("Let &lt;i&gt;Laptop&lt;/i&gt; join?", StringComparison.Ordinal) && site.Host.Devices.Count == 0, "approving did not ask first");
         // MESSAGELINK_PAGE_DUMP=<folder> keeps these as a browser got them too, with the logo, to look at.
         if (Environment.GetEnvironmentVariable("MESSAGELINK_PAGE_DUMP") is { Length: > 0 } dump)
@@ -1528,10 +1583,19 @@ internal static partial class ServerPageChecks
             var (logo, _) = await site.GetAsync("/logo.png");
             File.WriteAllBytes(Path.Combine(dump, "logo.png"), await logo.Content.ReadAsByteArrayAsync());
         }
-        var (noPassword, _) = await site.PostAsync("/joins/approve", new Dictionary<string, string> { ["form"] = token, ["id"] = id }, cookie);
-        Check(noPassword.StatusCode == HttpStatusCode.Unauthorized && site.Host.Devices.Count == 0 && !asking.IsCompleted, "a device was let in without the password");
+        var (noPassword, noPasswordBody) = await site.PostAsync("/joins/approve", new Dictionary<string, string> { ["form"] = token, ["id"] = id, ["code"] = "<b>" }, cookie);
+        Check(noPassword.StatusCode == HttpStatusCode.Unauthorized && !Shows(noPasswordBody, code) && noPasswordBody.Contains("value=\"&lt;b&gt;\"", StringComparison.Ordinal)
+            && site.Host.Devices.Count == 0 && !asking.IsCompleted, "a device was let in without the password, or the code typed was not kept as text");
         site.Clock.Now += PairingCodes.LongestWait;
-        var (approved, approvedBody) = await site.PostAsync("/joins/approve", new Dictionary<string, string> { ["form"] = token, ["id"] = id, ["password"] = Password }, cookie);
+        // The password without the device's code: none, part of it, or another whole one (twice: a third would end it).
+        foreach (var wrong in new[] { null, "", code[..3], Other(code), Other(code) })
+        {
+            var (refused, refusedBody) = await ApproveAsync(id, wrong);
+            Check(refused.StatusCode == HttpStatusCode.BadRequest && !Shows(refusedBody, code) && refusedBody.Contains("isn&#39;t the code", StringComparison.Ordinal)
+                && site.Host.Devices.Count == 0 && !asking.IsCompleted && site.Host.Joins.Waiting().Count == 1, $"the page took \"{wrong}\" for the device's code");
+        }
+        // The device's own code, in any case and without its dash.
+        var (approved, approvedBody) = await ApproveAsync(id, " " + code.ToLowerInvariant().Replace("-", " "));
         // The finish code is on the answer itself (no address carries it), and the device joins once it is typed there.
         var finishShown = Regex.Match(approvedBody, "<p class=\"code\">([" + JoinMatch.Alphabet + "]{3}-[" + JoinMatch.Alphabet + "]{3})</p>");
         Check(approved.StatusCode == HttpStatusCode.OK && finishShown.Success && approved.Headers.Location is null && approvedBody.Contains("type this finish code", StringComparison.Ordinal)
@@ -1557,9 +1621,24 @@ internal static partial class ServerPageChecks
         var (denied, _) = await site.PostAsync("/joins/deny", new Dictionary<string, string> { ["form"] = token, ["id"] = strangerId }, cookie);
         Check(denied.StatusCode == HttpStatusCode.SeeOther && denied.Headers.Location?.OriginalString == "/?done=declined" && await Failure(declined) is JoinDeclinedException && site.Host.Devices.Count == 1,
             "the page's denial did not turn the device away");
-        Check(site.Lines.All.Contains("server join approved via=page") && site.Lines.All.Contains("server join declined via=page")
+
+        // Three wrong codes end the request, and the right one after them lets nobody in.
+        site.Clock.Now += JoinRequests.UnansweredSpacing;
+        var (guessed, guessedShown) = Ask("Guessed");
+        var guessedCode = await Within(guessedShown);
+        await WaitForRequestAsync();
+        var guessedId = site.Host.Joins.Waiting().Single().Id;
+        for (var i = 1; i < 3; i++)
+            Check((await ApproveAsync(guessedId, Other(guessedCode))).Response.StatusCode == HttpStatusCode.BadRequest && !guessed.IsCompleted, $"wrong code {i} ended the request");
+        var (ended, _) = await ApproveAsync(guessedId, Other(guessedCode));
+        Check(ended.StatusCode == HttpStatusCode.SeeOther && ended.Headers.Location?.OriginalString == "/?done=join_codes" && await Failure(guessed) is JoinDeclinedException
+            && site.Host.Joins.Waiting().Count == 0, "wrong codes did not end the request");
+        var (late, _) = await ApproveAsync(guessedId, guessedCode);
+        Check(late.Headers.Location?.OriginalString == "/?done=join_gone" && site.Host.Devices.Count == 1, "a request ended by wrong codes could still be approved");
+        Check((await site.GetAsync("/?done=join_codes", cookie)).Body.Contains("ended after 3 wrong codes", StringComparison.Ordinal), "the page did not say why the request ended");
+        Check(site.Lines.All.Contains("server join approved via=page") && site.Lines.All.Contains("server join declined via=page") && site.Lines.All.Contains("server join ended reason=wrong_codes")
             && !site.Lines.All.Any(line => line.Contains("Laptop", StringComparison.Ordinal) || line.Contains("Stranger", StringComparison.Ordinal) || line.Contains(code, StringComparison.Ordinal)
-                || line.Contains(strangerCode, StringComparison.Ordinal) || line.Contains(finishShown.Groups[1].Value, StringComparison.Ordinal)),
+                || line.Contains(guessedCode, StringComparison.Ordinal) || line.Contains(strangerCode, StringComparison.Ordinal) || line.Contains(finishShown.Groups[1].Value, StringComparison.Ordinal)),
             "the page's answers were not logged as words alone");
         Check((await site.GetAsync("/joins/pause", cookie)).Response.StatusCode == HttpStatusCode.MethodNotAllowed);
         Check((await site.PostAsync("/joins/pause", new Dictionary<string, string> { ["paused"] = "yes" }, cookie)).Response.StatusCode == HttpStatusCode.Forbidden);
@@ -1572,8 +1651,18 @@ internal static partial class ServerPageChecks
         Check(pausedPage.Contains("name=\"paused\" value=\"no\"><button type=\"submit\" class=\"switch\" role=\"switch\" aria-checked=\"false\" aria-label=\"Requests to join\">", StringComparison.Ordinal), "the switch doesn't show the pause");
         await site.PostAsync("/joins/pause", new Dictionary<string, string> { ["form"] = token, ["paused"] = "no" }, cookie);
         Check(!site.Host.Joins.Paused && !File.Exists(Path.Combine(site.Keys, "join-requests-paused")));
-        Console.WriteLine("PASS The server's page answers requests to join: shown as text with their code and address (the page reloading every 10 s while one waits), approved only after the code is shown and with the password itself denied only by the page's own form");
+        Console.WriteLine("PASS The server's page answers requests to join: shown as text with their address and never their code (the page reloading every 10 s while one waits), approved only with the code the device shows and the password itself, ended by three wrong codes, denied only by the page's own form");
         Task WaitForRequestAsync() => Until(() => site.Host.Joins.Waiting().Count > 0, "the request to reach the page");
+        async Task<(HttpResponseMessage Response, string Body)> ApproveAsync(string request, string? typed)
+        {
+            var form = new Dictionary<string, string> { ["form"] = token, ["id"] = request, ["password"] = Password };
+            if (typed is not null) form["code"] = typed;
+            site.Clock.Now += TryPacing.GlobalSpacing;
+            return await site.PostAsync("/joins/approve", form, cookie);
+        }
+        // A whole code that is not this one, and whether a page gives this one away, with its dash or not.
+        static string Other(string code) => (code[0] == '2' ? '3' : '2') + code[1..];
+        static bool Shows(string body, string code) => body.Contains(code, StringComparison.OrdinalIgnoreCase) || body.Contains(code.Replace("-", ""), StringComparison.OrdinalIgnoreCase);
     }
 
     // The Backups card: the folder and how the backup stands, the backup's password set only with the page's own and
@@ -1587,67 +1676,106 @@ internal static partial class ServerPageChecks
     private static void PasswordAgainRule()
     {
         var clock = new ManualClock(new(2026, 10, 13, 12, 0, 0, TimeSpan.Zero));
-        var rule = new PasswordAgain(clock) { Grace = TimeSpan.FromMinutes(10) };
-        const string step = "remove";
-        PasswordAgain.Answer Judge(string? session, string presented = "", bool onThisPc = false) => rule.Judge(session, onThisPc, step, presented);
+        using var rule = new PasswordAgain(clock) { Grace = TimeSpan.FromMinutes(10) };
+        var step = PasswordRule.UnlessRecent("remove");
+        PasswordRule everyTime = PasswordRule.EveryTime("pair"), afterSetup = PasswordRule.EveryTimeAfterSetup("backup_password"), free = PasswordRule.None("shows nothing");
+        var right = PasswordTry.Right;
+        var checks = 0;
+        // How a form comes out: let through as typed, as given, or why not.
+        string Decide(string? session, string presented = "", bool onThisPc = false, PasswordRule? of = null)
+        {
+            var looked = checks;
+            var approval = rule.Decide(session, onThisPc, of ?? step, presented, () => { checks++; return right; }, out var tried);
+            Check(approval is null == (tried != PasswordTry.Right) && approval?.Typed == true == (checks > looked && right == PasswordTry.Right), "a form said to be typed that wasn't checked, or the reverse");
+            return approval is null ? tried.ToString() : approval.Typed ? "typed" : "given";
+        }
 
-        // Not signed in, or signed in without typing it: asked, and an empty field is asked for rather than tried.
-        Check(rule.Asks(null, false, step) && rule.Asks("a", false, step) && Judge("a") == PasswordAgain.Answer.Asked && Judge("a", "typed") == PasswordAgain.Answer.Check, "a session that never typed it");
-        // Typed (a sign-in, or a right password on a step): given for the grace, to that session only, and never for
-        // signing in.
-        rule.Typed("a");
-        Check(!rule.Asks("a", false, step) && Judge("a") == PasswordAgain.Answer.Given && Judge("a", "anything") == PasswordAgain.Answer.Given, "the grace did not start");
+        // Not signed in, or signed in without typing it: asked, and an empty field is asked for rather than tried. A
+        // wrong password, or one sent too soon, starts nothing.
+        Check(rule.Asks(null, false, step) && rule.Asks("a", false, step) && Decide("a") == "Missing" && checks == 0, "a session that never typed it");
+        foreach (var bad in new[] { PasswordTry.Wrong, PasswordTry.Paced })
+        {
+            right = bad;
+            Check(Decide("a", "typed") == bad.ToString() && rule.Asks("a", false, step), "a " + bad + " password was taken");
+        }
+        right = PasswordTry.Right;
+        // Typed (a sign-in, or a right password on a step): given for the grace, to that session only.
+        Check(Decide("a", "typed") == "typed" && !rule.Asks("a", false, step) && Decide("a") == "given" && Decide("a", "anything") == "given", "the grace did not start");
         Check(rule.Asks("b", false, step) && rule.Asks(null, false, step), "the grace reached another session");
-        Check(rule.Asks("a", false, PasswordAgain.SignIn) && rule.Judge("a", true, PasswordAgain.SignIn, "") != PasswordAgain.Answer.Given, "a sign-in was taken as given");
-        // A step that hands over the server (a device, a restore, a reset, push, Tailscale) asks every time: the
-        // session cookie is sent to every port on the server's host, so a copied one must not be enough for these
-        // inside the grace, or inside setup's window.
-        rule.Typed("setup-everytime", TimeSpan.FromHours(1));
-        foreach (var everyTime in PasswordAgain.EveryTime)
-            Check(rule.Asks("a", false, everyTime) && rule.Judge("a", false, everyTime, "") == PasswordAgain.Answer.Asked && rule.Asks("setup-everytime", false, everyTime),
-                everyTime + " was taken as given inside the grace");
-        Check(PasswordAgain.EveryTime.SetEquals([PasswordAgain.Pair, PasswordAgain.Phone, PasswordAgain.Join, PasswordAgain.Restore, PasswordAgain.Reset, PasswordAgain.Push, PasswordAgain.TailnetOAuth]),
-            "the steps asked every time changed");
+        // A step that hands over the server asks every time, inside the grace and inside setup: the session cookie is
+        // sent to every port on the server's host, so a copied one must not be enough. One that setup leads through
+        // takes setup's password until setup is over, and never the grace. One that asks nobody asks nobody.
+        rule.Chosen("chosen", TimeSpan.FromMinutes(30));
+        Check(rule.Asks("a", false, everyTime) && Decide("a", of: everyTime) == "Missing" && rule.Asks("chosen", false, everyTime), "a step asked every time was taken as given");
+        Check(rule.Asks("a", false, afterSetup) && !rule.Asks("chosen", false, afterSetup) && !rule.Asks("chosen", false, step), "setup's password reached another session, or not its own steps");
+        Check(!rule.Asks("a", false, free) && !rule.Asks("never typed it", false, free) && Decide("never typed it", of: free) == "given" && rule.Asks("never typed it", false, step), "a step that needs no password asked for one, or counted as typing it");
         clock.Now += TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(1);
-        Check(!rule.Asks("a", false, step), "the grace ended early");
-        // Past it: asked again, and the form drawn without the field and sent now is asked for, not a wrong try.
+        Check(Decide("a") == "given", "the grace ended early");
+        // Past it, and never later for a step that took it as given: asked again, and the form drawn without the field
+        // and sent now is asked for, not a wrong try.
         clock.Now += TimeSpan.FromSeconds(1);
-        Check(rule.Asks("a", false, step) && Judge("a") == PasswordAgain.Answer.Asked && Judge("a", "typed") == PasswordAgain.Answer.Check, "the grace outlived itself");
+        Check(rule.Asks("a", false, step) && Decide("a") == "Missing", "the grace outlived itself");
         // Typing it again starts it again.
-        rule.Typed("a");
+        Check(Decide("a", "typed") == "typed");
         clock.Now += TimeSpan.FromMinutes(9);
         Check(!rule.Asks("a", false, step), "a right password on a step did not start the grace again");
 
-        // Setup's longer window: kept past the grace, and a step inside it never shortens it to the grace.
-        rule.Typed("setup", TimeSpan.FromHours(1));
-        clock.Now += TimeSpan.FromMinutes(30);
-        rule.Typed("setup");
-        clock.Now += TimeSpan.FromMinutes(29);
-        Check(!rule.Asks("setup", false, step), "a step shortened setup's window");
+        // Setup lasts past the grace, and ends at its window.
+        Check(!rule.Asks("chosen", false, step) && !rule.Asks("chosen", false, afterSetup), "setup ended early");
+        rule.Chosen("setup", TimeSpan.FromHours(1));
+        Check(!rule.Asks("setup", false, afterSetup) && rule.Asks("chosen", false, afterSetup) && rule.Asks("chosen", false, step), "an earlier setup's session kept its window");
+        clock.Now += TimeSpan.FromMinutes(59);
+        Check(!rule.Asks("setup", false, step) && !rule.Asks("setup", false, afterSetup), "setup ended early");
         clock.Now += TimeSpan.FromMinutes(1);
-        Check(rule.Asks("setup", false, step), "setup's window outlived itself");
+        rule.SignedIn("setup");
+        Check(rule.Asks("setup", false, afterSetup) && !rule.Asks("setup", false, step), "setup's window outlived itself, or the password typed opened it again");
+        // Finished or left, it ends there: what is left is the grace from when the password was chosen. Another
+        // browser's page ends nothing.
+        rule.Chosen("left", TimeSpan.FromMinutes(30));
+        clock.Now += TimeSpan.FromMinutes(5);
+        rule.SetupOver("setup");
+        Check(!rule.Asks("left", false, afterSetup), "another browser ended setup");
+        rule.SetupOver("left");
+        Check(rule.Asks("left", false, afterSetup) && !rule.Asks("left", false, step), "setup outlived its end, or took the grace with it");
+        clock.Now += TimeSpan.FromMinutes(5);
+        Check(rule.Asks("left", false, step), "setup's window stayed as a longer grace");
 
-        // The PC's own browser (DesktopTrust): only on this PC, only signed in, never for signing in.
+        // A choice made over several pages: a pass only for a password typed and checked, for that choice and session,
+        // for ten minutes however often it is looked at, or until the choice is made.
+        PasswordAgain.Approval Approve(string presented) => rule.Decide("p", false, step, presented, () => PasswordTry.Right, out _)!;
+        var pass = rule.Pass("folder", Approve("typed"))!;
+        Check(rule.Pass("folder", Approve("")) is null, "a pass for a step that typed nothing");
+        Check(rule.Passed("folder", "p", pass) && !rule.Passed("other", "p", pass) && !rule.Passed("folder", "q", pass) && !rule.Passed("folder", null, pass) && !rule.Passed("folder", "p", null), "a pass reached another choice or session");
+        clock.Now += TimeSpan.FromMinutes(9);
+        Check(rule.Passed("folder", "p", pass), "the pass ended early");
+        clock.Now += TimeSpan.FromMinutes(1);
+        Check(!rule.Passed("folder", "p", pass), "looking at a pass made it last");
+        pass = rule.Pass("folder", Approve("typed"))!;
+        rule.Spend(pass);
+        Check(!rule.Passed("folder", "p", pass), "a pass outlived its choice");
+
+        // The PC's own browser (DesktopTrust): only on this PC, only signed in.
         rule.DesktopTrust = true;
-        Check(!rule.Asks("c", true, step) && Judge("c", onThisPc: true) == PasswordAgain.Answer.Given && !rule.Asks("c", true, PasswordAgain.Pair), "this PC's signed-in browser was asked");
-        Check(rule.Asks("c", false, step) && rule.Asks(null, true, step) && rule.Asks("c", true, PasswordAgain.SignIn), "desktop trust reached past this PC's signed-in browser");
+        Check(!rule.Asks("c", true, step) && Decide("c", onThisPc: true) == "given" && rule.Asks("c", false, step) && !rule.Asks("c", true, everyTime), "this PC's signed-in browser was asked");
+        Check(rule.Asks("c", false, step) && rule.Asks(null, true, step) && rule.Asks(null, true, everyTime), "desktop trust reached past this PC's signed-in browser");
         rule.DesktopTrust = false;
         Check(rule.Asks("c", true, step), "this PC was trusted on a server that isn't the PC's own");
 
         // A grace of zero asks every time; the remembered sessions stay bounded.
-        var none = new PasswordAgain(clock) { Grace = TimeSpan.Zero };
-        none.Typed("a");
-        Check(none.Asks("a", false, step), "a zero grace gave the password");
+        using var none = new PasswordAgain(clock) { Grace = TimeSpan.Zero };
+        none.SignedIn("a");
+        none.Chosen("b", TimeSpan.FromMinutes(30));
+        Check(none.Asks("a", false, step) && !none.Asks("b", false, afterSetup), "a zero grace gave the password, or took setup's window");
         for (var index = 0; index <= PasswordAgain.MaxSessions; index++)
         {
             clock.Now += TimeSpan.FromTicks(1);
-            rule.Typed("s" + index);
+            rule.SignedIn("s" + index);
         }
         Check(!rule.Asks("s" + PasswordAgain.MaxSessions, false, step) && rule.Asks("s0", false, step), "the newest session was dropped, or the oldest kept past the bound");
         // Full, a session already there typing again drops nobody.
-        rule.Typed("s" + PasswordAgain.MaxSessions);
+        rule.SignedIn("s" + PasswordAgain.MaxSessions);
         Check(!rule.Asks("s1", false, step), "a session typing again pushed out another");
-        Console.WriteLine("PASS Password again: given for the grace after a sign-in or a right password, to that session only; setup's longer window never shortened; this PC's signed-in browser only with DesktopTrust; signing in always asked; an empty field past the grace is asked, not tried");
+        Console.WriteLine("PASS Password again: each form decided once, and only a password typed and checked starts the grace or gives a pass; given for the grace to that session only; a step asked every time asks inside setup too, one setup leads through only once it's over; this PC's signed-in browser only with DesktopTrust; a pass for its own choice and browser until the choice is made; an empty field past the grace is asked, not tried");
     }
 
     private static async Task PasswordGraceAsync()
@@ -1657,7 +1785,7 @@ internal static partial class ServerPageChecks
         var (cookie, token) = await SignedInAsync(site);
         static bool Asks(string html) => html.Contains("type=\"password\"", StringComparison.Ordinal);
 
-        // Just signed in, inside the grace: Add a PC still asks (PasswordAgain.EveryTime), and an empty form sent to it
+        // Just signed in, inside the grace: Add a PC still asks (PasswordRule.EveryTime), and an empty form sent to it
         // is asked for, not counted as a wrong try. The grace itself is PasswordAgainRule's.
         var (_, ask) = await site.GetAsync("/pair", cookie);
         Check(Asks(ask) && ask.Contains("Enter your server password.", StringComparison.Ordinal), "a fresh sign-in was not asked for the password to add a PC");
@@ -1722,7 +1850,7 @@ internal static partial class ServerPageChecks
                 && !connectPage.Contains("name=\"share\"", StringComparison.Ordinal) && !connectPage.Contains("Check and use share", StringComparison.Ordinal) && connectPage.Contains(">Connect<", StringComparison.Ordinal)
                 && connectPage.Contains("aria-label=\"Back to Backup location\"", StringComparison.Ordinal), "Connect asks only for the sign-in");
             // A server name that isn't one is said on Connect, with what was typed kept but never the password.
-            var invalidShare = await site.PostAsync("/backups/connect", new Dictionary<string, string> { ["form"] = token, ["server"] = "smb://invalid", ["user"] = "fixture-user", ["domain"] = "",
+            var invalidShare = await site.PostAsync("/backups/connect", new Dictionary<string, string> { ["form"] = token, ["do"] = "sign_in", ["server"] = "smb://invalid", ["user"] = "fixture-user", ["domain"] = "",
                 ["share_password"] = "fixture-secret-not-for-response" }, session);
             Check(invalidShare.Response.StatusCode == HttpStatusCode.BadRequest && invalidShare.Body.Contains("Enter the file server&#39;s name or address", StringComparison.Ordinal)
                 && invalidShare.Body.Contains("value=\"fixture-user\"", StringComparison.Ordinal) && !invalidShare.Body.Contains("fixture-secret", StringComparison.Ordinal), "an invalid file server");
@@ -1889,12 +2017,13 @@ internal static partial class ServerPageChecks
             var (_, front) = await docker.GetAsync("/manage/tailscale", cookie);
             Check(front.Contains("Turn off Tailscale", StringComparison.Ordinal) && front.Contains("Tailscale runs inside this server.", StringComparison.Ordinal)
                 && !front.Contains("Message Link Server on this PC", StringComparison.Ordinal) && !(await docker.GetAsync("/", cookie)).Body.Contains("Connect Messenger", StringComparison.Ordinal), "the Linux card has no switch");
-            Check((await docker.PostAsync("/tailnet/turn", new Dictionary<string, string> { ["form"] = TokenOf(front), ["do"] = "off" }, cookie)).Response.StatusCode == HttpStatusCode.SeeOther
+            Check((await docker.PostAsync("/tailnet/turn", new Dictionary<string, string> { ["form"] = TokenOf(front), ["do"] = "off", ["password"] = Password }, cookie)).Response.StatusCode == HttpStatusCode.SeeOther
                 && linuxTurned.SequenceEqual([false]) && !linuxBoard.Enabled);
             var (_, after) = await docker.GetAsync("/manage/tailscale", cookie);
+            docker.Clock.Now += PairingCodes.LongestWait;
             Check(after.Contains("Turn on Tailscale", StringComparison.Ordinal) && !after.Contains("MESSAGES_TAILNET", StringComparison.Ordinal) && !after.Contains("start the server again", StringComparison.Ordinal),
                 "the Linux card still says to edit the install");
-            Check((await docker.PostAsync("/tailnet/turn", new Dictionary<string, string> { ["form"] = TokenOf(after), ["do"] = "on" }, cookie)).Response.StatusCode == HttpStatusCode.SeeOther
+            Check((await docker.PostAsync("/tailnet/turn", new Dictionary<string, string> { ["form"] = TokenOf(after), ["do"] = "on", ["password"] = Password }, cookie)).Response.StatusCode == HttpStatusCode.SeeOther
                 && linuxTurned.SequenceEqual([false, true]) && linuxBoard.Enabled);
         }
 
@@ -1918,6 +2047,9 @@ internal static partial class ServerPageChecks
         var paths = new MessageLink.Server.Backup.ServerBackupPaths(Path.Combine(root, "server-data"), Path.Combine(root, "server-keys"));
         Directory.CreateDirectory(paths.Data);
         var protector = new FailingProtector();
+        // Two devices the backup holds, and a restore would bring back.
+        var devices = await DeviceRegistry.LoadAsync(paths.Data, protector, TimeProvider.System, _ => { }, paths.Keys);
+        var (keptDevice, untickedDevice) = ((await devices.AddAsync("Synthetic phone"))!.Value.Id, (await devices.AddAsync("Synthetic tablet"))!.Value.Id);
         var service = new MessageLink.Server.Backup.ServerBackupService(paths, protector, folder, null, "9.9.9", _ => { });
         var signedIn = 0;
         var signedOut = 0;
@@ -1997,6 +2129,21 @@ internal static partial class ServerPageChecks
             var choice = Regex.Match(review.Body, "name=\"choice\" value=\"([0-9a-f]{64})\"").Groups[1].Value;
             Check(review.Response.StatusCode == HttpStatusCode.OK && choice.Length == 64 && review.Body.Contains("Restore and start again", StringComparison.Ordinal)
                 && review.Body.Contains("saved password returns", StringComparison.Ordinal));
+            // Every device is ticked at first. A password that is wrong or missing draws the page again as it was sent.
+            static bool Ticked(string html, string field) => Regex.IsMatch(html, "<input type=\"checkbox\" " + field + " checked>");
+            string Device(string id) => "name=\"keep\" value=\"" + id + "\"";
+            const string ForgetAll = "name=\"forget_all\" value=\"yes\"";
+            Check(Ticked(review.Body, Device(keptDevice)) && Ticked(review.Body, Device(untickedDevice)) && !Ticked(review.Body, ForgetAll), "the review's first ticks");
+            async Task<string> Refused(string password, string field, string value)
+            {
+                var (redrawn, page) = await site.PostAsync("/restore/review", new Dictionary<string, string> { ["form"] = token, ["choice"] = choice, [field] = value, ["password"] = password }, cookie);
+                Check(redrawn.StatusCode == HttpStatusCode.Unauthorized && page.Contains(Device(untickedDevice), StringComparison.Ordinal), "a refused review: " + redrawn.StatusCode);
+                return page;
+            }
+            foreach (var one in new[] { await Refused("", "keep", keptDevice), await Refused("not it at all", "keep", keptDevice) })
+                Check(Ticked(one, Device(keptDevice)) && !Ticked(one, Device(untickedDevice)) && !Ticked(one, ForgetAll), "an unticked device came back ticked");
+            var none = await Refused("", "forget_all", "yes");
+            Check(Ticked(none, ForgetAll) && !Ticked(none, Device(keptDevice)) && !Ticked(none, Device(untickedDevice)), "Don't bring back any devices was unticked");
             site.Clock.Now += PairingCodes.LongestWait;
             // A staging that fails with something other than a disk error keeps nothing, and the choice still waits for
             // the try the page offers.
@@ -2162,16 +2309,17 @@ internal static partial class ServerPageChecks
         var door = Source("src", "MessageLink.Server.Network", "NetworkServer.cs");
         Check(Source("src", "MessageLink.Server.Network", "DoorAdmission.cs").Contains("request.HasPage && ServerPage.Serves(request.Path) && request.Trusted()", StringComparison.Ordinal)
             && door.Contains("Trusted = () => FromTrustedNetwork(context),", StringComparison.Ordinal)
-            && door.Contains("FromTrustedNetwork(HttpContext context) => Relayed(context) ? options.Tailnet?.Latest is { Tagged: false } : FromHome(context);", StringComparison.Ordinal)
-            && door.Contains("if (ServerPage.Proxied(context.Request))", StringComparison.Ordinal)
-            && door.Contains("return (options.HomeCheck ?? ServerPage.FromHome)(context.Connection.RemoteIpAddress);", StringComparison.Ordinal)
+            && door.Contains("FromTrustedNetwork(HttpContext context) => !BehindProxy(context) && (Relayed(context) is { } device ? device.Owners : FromHome(context));", StringComparison.Ordinal)
+            && door.Contains("if (!ServerPage.Proxied(context.Request)) return false;", StringComparison.Ordinal)
+            && door.Contains("if (BehindProxy(context)) return null;", StringComparison.Ordinal)
+            && door.Contains("FromHome(HttpContext context) => (options.HomeCheck ?? ServerPage.FromHome)(context.Connection.RemoteIpAddress);", StringComparison.Ordinal)
             && !Source("src", "MessageLink.Server.Network", "NetworkServer.Reports.cs").Contains("ServerPage.FromHome)(", StringComparison.Ordinal)
             && !Source("src", "MessageLink.Server.Network", "NetworkServer.ReportSetup.cs").Contains("ServerPage.FromHome)(", StringComparison.Ordinal)
             // The harness's stand-in for the home network is never set by the server.
             && !Source("src", "MessageLink.Server.Linux", "LinuxServerRun.cs").Contains("HomeCheck", StringComparison.Ordinal),
             "the door gives the page to any address");
         // A pairing code lets a device read everything, so codes come from these places alone: the page's two steps
-        // behind the password (PasswordAgain.Pair and Phone), the first start with no device, and the Windows host's
+        // behind the password (/pair and /phone, every time), the first start with no device, and the Windows host's
         // own call. A new issuer, or a dead one left lying about, fails here.
         var issuers = Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories)
             .SelectMany(file => File.ReadAllLines(file).Where(line => line.Contains("pairing.Issue()", StringComparison.Ordinal)).Select(line => Path.GetFileName(file) + ": " + line.Trim()))
@@ -2197,7 +2345,7 @@ internal static partial class ServerPageChecks
         Check(program.IndexOf("Environment.SetEnvironmentVariable(PagePasswordVariable, null);", StringComparison.Ordinal) is var cleared and > 0
             && cleared < program.IndexOf("LinuxServerOptions.Parse(args", StringComparison.Ordinal)
             && program.Contains("name => name == PagePasswordVariable ? pagePassword : Environment.GetEnvironmentVariable(name)", StringComparison.Ordinal), "helpers could inherit the password");
-        var template = System.Xml.Linq.XDocument.Load(Path.Combine(RepositoryRoot(), "docker", "messages-server", "unraid", "messages-server.xml"));
+        var template = System.Xml.Linq.XDocument.Load(Path.Combine(RepositoryRoot(), "docker", "messages-server", "unraid", "ca", "templates", "messages-server.xml"));
         Check(template.Descendants("Config").SingleOrDefault(config => (string?)config.Attribute("Target") == "MESSAGES_ADMIN_PASSWORD") is { } field
             && (string?)field.Attribute("Mask") == "true" && field.Value.Length == 0, "the Unraid template has no masked, empty password field");
         var install = Source("docker", "messages-server", "install-unraid.sh");

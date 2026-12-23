@@ -48,7 +48,7 @@ public sealed partial class ConversationView : UserControl
             if (windowActive != value && value && History.ActiveChatId is not null) layoutWatch?.Resume("window", History.IsMerged, revealPending);
             else if (windowActive != value) layoutWatch?.Note("window inactive");
             windowActive = value; ScheduleVisibleRead();
-            if (value) FocusComposerAfterViewer();
+            if (value) { DisplayedAgain(); FocusComposerAfterViewer(); }
         }
     }
 
@@ -317,7 +317,7 @@ public sealed partial class ConversationView : UserControl
             // No message to go to, or one out of reach (its notice says why): the conversation opens at its newest message.
             else followLatest = true;
         }
-        finally { openingSearchResult = false; UpdateJumpButton(); }
+        finally { openingSearchResult = false; UpdateJumpButton(); DisplayedAgain(); }
         if (!followLatest) { RevealConversation(); found?.Spotlight(); }
         else if (revealPending) SettleLatestBeforeReveal(++scrollRevision, History.ActiveChatId);
         else ScrollToLatest();

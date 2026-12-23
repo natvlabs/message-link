@@ -101,7 +101,8 @@ private object JoinWords {
     const val Asking = "Asking the server…"
     const val Joining = "Joining your server…"
     const val Waiting = "Waiting for approval"
-    const val WaitingBody = "Approve this phone on the server's page. Check that it shows this code:"
+    const val WaitingBody = "In a browser where you've already signed in to the server's page, approve this phone with this code:"
+    const val WaitingCaution = "If that browser shows a new certificate warning, stop. Another computer may be answering in the server's place."
     const val WaitingNote = "The request holds for 10 minutes. Cancel stops asking."
     const val Approved = "Approved"
     const val FinishBody = "Approved. Enter the finish code provided by the Message Link server."
@@ -300,6 +301,7 @@ fun JoinScreen(store: InboxStore, onBack: () -> Unit, onScan: () -> Unit) {
                             textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("join.code"),
                         )
+                        Text(JoinWords.WaitingCaution, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(JoinWords.WaitingNote, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row { Spacer(Modifier.weight(1f)); TextButton(onClick = { cancel() }) { Text(JoinWords.Cancel) } }
                     }

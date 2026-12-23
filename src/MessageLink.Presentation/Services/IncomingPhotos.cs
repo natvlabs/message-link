@@ -214,13 +214,17 @@ public sealed class IncomingPhotos(IMessagePeek messages, Func<MessageAttachment
     public static string KindOf(MessageAttachment picture) =>
         picture.Link is not null ? "card" : picture.IsSticker ? "sticker" : IsVideo(picture) ? "still" : "photo";
 
-    // A Facebook or Instagram address in a message's words with no card under it yet: a share the provider draws a card
-    // for itself once asked (an encrypted Messenger conversation carries only the words). Only those two services' own
-    // addresses: preparing a card fetches the page it names, and any other address someone sends is theirs to follow.
+    // A message whose one address is Facebook's or Instagram's, with no card under it yet: a share the provider draws a
+    // card for itself once asked (an encrypted Messenger conversation carries only the words). This only saves asking for
+    // the rest: Messenger's helper decides which page may be fetched for a message nobody has opened (metaShare). An older
+    // server finds addresses its own way, so nothing is asked where the two could differ: when another address starts
+    // anywhere in the words, inside the first included, or when no path shows where the host ends. Such a card waits for
+    // the conversation to open.
     // A card of words alone (no picture: Messenger's shareCardWords, MessengerModels.Pictureless) still wants one: the
     // card made from the page takes its place, and left to the opening it would draw its picture in late.
     public static bool WantsCard(ChatMessage message) => !message.Attachments.Any(item => item.Link is not null && Identified(item)) &&
-        LinksIn(message).Any(uri => SharedLinkPresentation.FacebookKind(uri) is not null || SharedLinkPresentation.InstagramKind(uri) is not null);
+        LinkStarts.Count(message.Text ?? "") == 1 && LinksIn(message).FirstOrDefault() is { AbsolutePath.Length: > 1 } only &&
+        (SharedLinkPresentation.FacebookKind(only) is not null || SharedLinkPresentation.InstagramKind(only) is not null);
 
     // Any web address in a message's words with no card under it yet. For a provider whose cards the app asks for itself
     // (Google Messages), and only through that provider's own rules about whose links may be fetched.
@@ -232,4 +236,5 @@ public sealed class IncomingPhotos(IMessagePeek messages, Func<MessageAttachment
             .OfType<Uri>();
 
     private static readonly Regex Links = new(@"https?://[^\s<>""'`]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex LinkStarts = new("https?://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 }

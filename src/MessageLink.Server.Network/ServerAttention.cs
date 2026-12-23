@@ -92,7 +92,7 @@ internal sealed class ServerAttention(AttentionFacts facts, DateTimeOffset now)
             var items = new List<AttentionItem>();
             // Deny is on the page Review opens, with the rest of the answer.
             foreach (var asking in facts.Joins)
-                items.Add(new(AttentionKinds.Join, $"{asking.DeviceName} wants to join", Value: "Code " + asking.Code, Href: "/joins/approve?id=" + Uri.EscapeDataString(asking.Id)));
+                items.Add(new(AttentionKinds.Join, $"{asking.DeviceName} wants to join", Value: "From " + asking.Source, Href: "/joins/approve?id=" + Uri.EscapeDataString(asking.Id)));
             foreach (var account in facts.Unconnected)
                 items.Add(new(AttentionKinds.Account, $"{account.Name} isn't connected", account.Who, Href: account.SignInHref, Button: "Sign in", Provider: account.Provider));
             if (TailscaleItem() is { } tailscale) items.Add(tailscale);

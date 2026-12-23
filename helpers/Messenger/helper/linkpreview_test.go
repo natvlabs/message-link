@@ -116,14 +116,14 @@ func TestLinkPreviewExplicitRequestReturnsBeforeFetchAndDeduplicates(t *testing.
 	}
 	awaitPreviewSignal(t, entered)
 	for i := 0; i < 10; i++ {
-		a.loadLinkPreviews(7, []string{"synthetic-message"})
+		a.loadLinkPreviews(7, []string{"synthetic-message"}, false)
 	}
 	if page := a.chats.history(7, 0); len(page) != 1 || len(page[0].Media) != 0 {
 		t.Fatal("a pending preview changed the message before its result arrived")
 	}
 	close(release)
 	awaitPreviewSignal(t, events.changed)
-	a.loadLinkPreviews(7, []string{"synthetic-message"})
+	a.loadLinkPreviews(7, []string{"synthetic-message"}, false)
 	page := a.chats.history(7, 0)
 	if len(page) != 1 || len(page[0].Media) != 1 || page[0].Media[0].Link != "https://example.test/reel" {
 		t.Fatal("the explicit request did not attach one clickable thumbnail")
@@ -149,9 +149,9 @@ func TestLinkPreviewSameURLCoalescesAcrossMessages(t *testing.T) {
 	})
 	a.chats.addEncrypted(7, "synthetic-first", 4, "https://example.test/reel", "", 1700)
 	a.chats.addEncrypted(8, "synthetic-second", 4, "Shared: https://example.test/reel", "", 1800)
-	a.loadLinkPreviews(7, []string{"synthetic-first"})
+	a.loadLinkPreviews(7, []string{"synthetic-first"}, false)
 	awaitPreviewSignal(t, entered)
-	a.loadLinkPreviews(8, []string{"synthetic-second"})
+	a.loadLinkPreviews(8, []string{"synthetic-second"}, false)
 	close(release)
 	awaitPreviewSignal(t, events.changed)
 	awaitPreviewSignal(t, events.changed)
@@ -173,7 +173,7 @@ func TestLinkPreviewWithoutPictureKeepsTextAndSuppressesRepeatedFetch(t *testing
 	})
 	const original = "https://example.test/reel"
 	a.chats.addEncrypted(7, "synthetic-message", 4, original, "", 1700)
-	a.loadLinkPreviews(7, []string{"synthetic-message"})
+	a.loadLinkPreviews(7, []string{"synthetic-message"}, false)
 	if !settle(t, func() bool {
 		a.previewJobs.mu.Lock()
 		defer a.previewJobs.mu.Unlock()
@@ -182,7 +182,7 @@ func TestLinkPreviewWithoutPictureKeepsTextAndSuppressesRepeatedFetch(t *testing
 		t.Fatal("the imageless result did not finish")
 	}
 	for i := 0; i < 10; i++ {
-		a.loadLinkPreviews(7, []string{"synthetic-message"})
+		a.loadLinkPreviews(7, []string{"synthetic-message"}, false)
 	}
 	a.stop()
 	a.previewJobs.wg.Wait()
@@ -209,7 +209,7 @@ func TestLinkPreviewCancellationStopsPendingFetch(t *testing.T) {
 	})
 	const original = "https://example.test/reel"
 	a.chats.addEncrypted(7, "synthetic-message", 4, original, "", 1700)
-	a.loadLinkPreviews(7, []string{"synthetic-message"})
+	a.loadLinkPreviews(7, []string{"synthetic-message"}, false)
 	awaitPreviewSignal(t, entered)
 	a.stop()
 	finished := make(chan struct{})
@@ -272,7 +272,7 @@ func TestLinkPreviewFetchCompletionRechecksMessage(t *testing.T) {
 			})
 			const original = "https://example.test/reel"
 			a.chats.addEncrypted(7, "synthetic-message", 4, original, "", 1700)
-			a.loadLinkPreviews(7, []string{"synthetic-message"})
+			a.loadLinkPreviews(7, []string{"synthetic-message"}, false)
 			awaitPreviewSignal(t, entered)
 			switch mutate {
 			case "delete":
@@ -327,12 +327,12 @@ func TestLinkPreviewQueuedMessageIsRecheckedBeforeFetch(t *testing.T) {
 			a.chats.addEncrypted(7, "synthetic-block-two", 4, "https://example.test/block-two", "", 1800)
 			const original = "https://example.test/queued"
 			a.chats.addEncrypted(7, "synthetic-queued", 4, original, "", 1900)
-			a.loadLinkPreviews(7, []string{"synthetic-block-one", "synthetic-block-two"})
+			a.loadLinkPreviews(7, []string{"synthetic-block-one", "synthetic-block-two"}, false)
 			awaitPreviewSignal(t, entered)
 			awaitPreviewSignal(t, entered)
 			// Both workers are occupied, so this accepted request cannot be dequeued
 			// until after its message has changed.
-			a.loadLinkPreviews(7, []string{"synthetic-queued"})
+			a.loadLinkPreviews(7, []string{"synthetic-queued"}, false)
 			switch mutate {
 			case "delete":
 				a.chats.forget(7, "synthetic-queued")
@@ -492,7 +492,7 @@ func TestLinkPreviewPersistsSourceAndLinkAcrossSQLiteReopen(t *testing.T) {
 	})
 	a.kept = kept
 	a.chats.addEncrypted(7, "synthetic-message", 4, original, "", 1700)
-	a.loadLinkPreviews(7, []string{"synthetic-message"})
+	a.loadLinkPreviews(7, []string{"synthetic-message"}, false)
 	awaitPreviewSignal(t, events.changed)
 	a.stop()
 	a.previewJobs.wg.Wait()
@@ -516,6 +516,39 @@ func TestLinkPreviewPersistsSourceAndLinkAcrossSQLiteReopen(t *testing.T) {
 	}
 	if source, _, ok := back.mediaSource(media.ID); !ok || source != fixturePreview().ImageURL {
 		t.Fatal("restored thumbnail no longer resolves to its public image source")
+	}
+}
+
+// The app has a very long message's words cut, and its card is made for those: attached, kept, and made again.
+func TestLinkPreviewOfAVeryLongMessage(t *testing.T) {
+	const link = "https://www.instagram.com/reel/synthetic/"
+	long := link + " " + strings.Repeat("a", 100_001)
+	var calls atomic.Int32
+	a, events := previewAdapter(t, func(context.Context, string) (*linkpreview.Preview, error) {
+		calls.Add(1)
+		return fixturePreview(), nil
+	})
+	a.kept = authorAdapter(t).kept
+	if err := a.kept.rememberChecked(context.Background(), 7, "synthetic-long", 4, long, "", 1700); err != nil {
+		t.Fatal(err)
+	}
+	a.chats.addEncrypted(7, "synthetic-long", 4, long, "", 1700)
+	a.loadLinkPreviews(7, []string{"synthetic-long"}, true)
+	awaitPreviewSignal(t, events.changed)
+	var card string
+	for when, s := range a.heldNowAndAfterRestart() {
+		view, _ := s.messageByID(7, "synthetic-long")
+		if len(view.Media) != 1 || view.Media[0].Link != link {
+			t.Fatalf("%s: %d cards", when, len(view.Media))
+		}
+		card = view.Media[0].ID
+	}
+	// Once for the old card taken away and once for the new one.
+	a.retryLinkPreview(card)
+	awaitPreviewSignal(t, events.changed)
+	awaitPreviewSignal(t, events.changed)
+	if view, _ := a.chats.messageByID(7, "synthetic-long"); len(view.Media) != 1 || calls.Load() != 2 {
+		t.Fatalf("made again: %d cards after %d requests", len(view.Media), calls.Load())
 	}
 }
 
@@ -645,7 +678,7 @@ func TestLinkPreviewServiceCardWithAnotherAddressIsTheCard(t *testing.T) {
 	})
 	a.chats.addEncrypted(7, "asked", 4, words, "", 1700)
 	a.chats.restoreAttachment("asked", native(), "")
-	a.loadLinkPreviews(7, []string{"asked"})
+	a.loadLinkPreviews(7, []string{"asked"}, false)
 	a.previewJobs.mu.Lock()
 	queued := len(a.previewJobs.pending) + len(a.previewJobs.attempted)
 	a.previewJobs.mu.Unlock()
@@ -699,6 +732,85 @@ func TestLinkPreviewFacebookRedirectCardIsTheSameLink(t *testing.T) {
 		shown := s.history(7, 0)
 		if len(shown) != 1 || len(shown[0].Media) != 1 || shown[0].Media[0].ID != "kept-card" || shown[0].Media[0].Link != page {
 			t.Fatal("a kept redirect card and a generated card were both displayed")
+		}
+	}
+}
+
+// Asked for as a message arrives, before anyone has opened its conversation, only a Facebook or Instagram post's own
+// page is fetched. Any other link waits for the conversation, wherever a post's address stands beside it.
+func TestLinkPreviewOnArrivalFetchesOnlyMetaPosts(t *testing.T) {
+	for text, want := range map[string]string{
+		"https://www.instagram.com/reel/synthetic/":                            "https://www.instagram.com/reel/synthetic/",
+		"look https://www.facebook.com/share/r/synthetic/.":                    "https://www.facebook.com/share/r/synthetic/",
+		"https://fb.watch/synthetic/":                                          "https://fb.watch/synthetic/",
+		"https://www.instagram.com/p/synthetic/ https://stranger.example/":     "https://www.instagram.com/p/synthetic/",
+		"https://stranger.example/x https://www.instagram.com/reel/synthetic/": "",
+		"https://stranger.example/x":                                           "",
+		"https://www.instagram.com.stranger.example/reel/synthetic/":           "",
+		"https://www.instagram.com:8443/reel/synthetic/":                       "",
+		"http://www.instagram.com/reel/synthetic/":                             "",
+		"https://www.facebook.com/synthetic.person":                            "",
+		"https://l.facebook.com/l.php?u=https%3A%2F%2Fstranger.example%2F":     "",
+		"https://l.instagram.com/?u=https%3A%2F%2Fstranger.example%2F":         "",
+		"https://stranger.example/https://www.instagram.com/reel/synthetic/":   "",
+		"HTTPS://stranger.example/x https://www.facebook.com/reel/1":           "https://www.facebook.com/reel/1",
+	} {
+		var mu sync.Mutex
+		var fetched []string
+		a, _ := previewAdapter(t, func(_ context.Context, link string) (*linkpreview.Preview, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			fetched = append(fetched, link)
+			return fixturePreview(), nil
+		})
+		a.client = &messagix.Client{}
+		a.chats.addEncrypted(7, "m", 4, text, "", 1700)
+		if _, refusal := a.call(request{Method: "ui.linkPreviews", Params: json.RawMessage(`{"chatId":"7","messageIds":["m"],"arrived":true}`)}); refusal != "" {
+			t.Fatal(refusal)
+		}
+		// Every offered link leaves the queue's pending set once it is done.
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(2 * time.Millisecond) {
+			a.previewJobs.mu.Lock()
+			pending := len(a.previewJobs.pending)
+			a.previewJobs.mu.Unlock()
+			if pending == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the preview never finished")
+			}
+		}
+		mu.Lock()
+		got := strings.Join(fetched, " ")
+		mu.Unlock()
+		if got != want {
+			t.Errorf("%q fetched %q, want %q", text, got, want)
+		}
+	}
+}
+
+// A Meta page that redirects off Meta is not followed there; another site's page may lead where it likes.
+func TestLinkPreviewOfAMetaPageStaysOnMeta(t *testing.T) {
+	original := previews
+	t.Cleanup(func() { previews = original })
+	for start, want := range map[string]string{
+		"https://www.instagram.com/reel/synthetic/": "www.instagram.com",
+		"https://fb.watch/synthetic/":               "fb.watch",
+		"https://public.example/page":               "public.example stranger.example",
+	} {
+		var asked []string
+		previews = linkpreview.New(previewTestTransport(func(req *http.Request) (*http.Response, error) {
+			asked = append(asked, req.URL.Hostname())
+			response := previewTestResponse(req, http.StatusFound, "text/html", "")
+			if len(asked) > 1 {
+				response.StatusCode = http.StatusOK
+			}
+			response.Header.Set("Location", "https://stranger.example/page")
+			return response, nil
+		}))
+		_, _ = fetchPreview(context.Background(), start)
+		if got := strings.Join(asked, " "); got != want {
+			t.Errorf("%s asked %q, want %q", start, got, want)
 		}
 	}
 }

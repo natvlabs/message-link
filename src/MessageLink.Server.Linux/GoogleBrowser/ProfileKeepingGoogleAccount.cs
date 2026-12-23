@@ -73,8 +73,8 @@ internal sealed class ProfileKeepingGoogleAccount(IGoogleMessagesAccount inner, 
                 GoogleMessagesLog.Write($"browser profile=not_seeded reason={reason}");
                 return;
             }
-            await using (made.ConfigureAwait(false)) await GoogleMessagesBrowserProfile.KeepAsync(made).ConfigureAwait(false);
-            GoogleMessagesLog.Write("browser profile=seeded");
+            await using (made.ConfigureAwait(false))
+                if (await GoogleMessagesBrowserProfile.KeepAsync(made).ConfigureAwait(false)) GoogleMessagesLog.Write("browser profile=seeded");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { GoogleMessagesLog.Write("browser profile=not_seeded reason=timeout"); }
         // The sign-in is done; a browser that failed takes only the silent renewal with it. The type only.

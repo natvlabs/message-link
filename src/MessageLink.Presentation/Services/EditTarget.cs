@@ -46,7 +46,7 @@ public static class EditTarget
             // The newest outgoing message decides; nothing below it is looked at.
             if (message.IsDeleted) return new(null, NoMessage);
             if (!EditableNetworks.Contains(row.SourceNetwork, StringComparer.Ordinal)) return new(null, NotEditable);
-            if (message.Attachments.Count > 0 || string.IsNullOrWhiteSpace(MessageText.PlainText(message.Text ?? ""))) return new(null, NotEditable);
+            if (message.Attachments.Count > 0 || string.IsNullOrWhiteSpace(MessageText.PlainText(message))) return new(null, NotEditable);
             if (message.Id.StartsWith("local:", StringComparison.Ordinal) || message.Delivery.Local is not null || message.Delivery.SendState is not (null or "SUCCESS") ||
                 !fromProviderPage(message)) return new(null, NotConfirmed);
             return new(message, "");

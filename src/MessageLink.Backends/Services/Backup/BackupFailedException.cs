@@ -10,7 +10,8 @@ internal sealed class BackupFailedException(string reason, Exception? inner = nu
     /// <paramref name="otherwise"/>.</summary>
     public static BackupFailedException From(Exception e, string otherwise) => new(e switch
     {
-        IOException io when (io.HResult & 0xFFFF) is 0x70 or 0x27 => "space",
+        // A full disk as Windows says it, then as Linux does (its error numbers for no space and a used up quota).
+        IOException { HResult: unchecked((int)0x80070070) or unchecked((int)0x80070027) or 28 or 122 } => "space",
         UnauthorizedAccessException or DirectoryNotFoundException or DriveNotFoundException or PathTooLongException => "folder",
         _ => otherwise,
     }, e);

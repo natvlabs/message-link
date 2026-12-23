@@ -37,17 +37,18 @@ public static partial class RowSummary
                 chat.Participants.Select(p => p.DisplayName))
             : null);
 
-    // Google's reaction previews look like: 😂 to " Unfortunate looking ".
-    [GeneratedRegex("^(?<emoji>\\S{1,16}) to [\"“]\\s*(?<text>.*?)\\s*[\"”]$")]
+    // Google's reaction previews look like: 😂 to " Unfortunate looking ". Everything between the outer quotes is one group, trimmed after the match: a
+    // pattern that also sought the spaces inside the quotes would try every way to split a long run of them, and a message can be nothing else.
+    [GeneratedRegex("^(?<emoji>\\S{1,16}) to [\"“](?<text>[\\s\\S]*)[\"”]$")]
     private static partial Regex Reaction();
 
     /// <summary>A message's words after who wrote it ("You: ", "Sam: "), a reaction reworded ("Sam reacted 👍 to “ok”").</summary>
     /// <param name="sender">Who wrote an incoming group message, as the row names them (<see cref="Sender"/>), or null to name nobody.</param>
     public static string Format(bool outgoing, string text, string? sender = null)
     {
-        var match = Reaction().Match(text);
-        if (match.Success && !match.Groups["emoji"].Value.Any(char.IsLetterOrDigit))
-            return (outgoing ? "You reacted " : sender is { Length: > 0 } ? sender + " reacted " : "Reacted ") + match.Groups["emoji"].Value + " to “" + match.Groups["text"].Value + "”";
+        if (Reaction().Match(text) is { Success: true } match && !match.Groups["emoji"].Value.Any(char.IsLetterOrDigit) &&
+            match.Groups["text"].Value.Trim() is var quoted && !quoted.Contains('\n'))
+            return (outgoing ? "You reacted " : sender is { Length: > 0 } ? sender + " reacted " : "Reacted ") + match.Groups["emoji"].Value + " to “" + quoted + "”";
         return (outgoing ? "You: " : sender is { Length: > 0 } ? sender + ": " : "") + text;
     }
 

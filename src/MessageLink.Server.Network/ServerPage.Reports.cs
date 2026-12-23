@@ -27,11 +27,17 @@ internal sealed partial class ServerPage
     internal Func<int>? ListenPort => parts.ListenPort;
 
     private static IEnumerable<Route> ReportRoutes =>
-    [.. new (string Path, Verbs Verbs)[]
-        {
-            ("/hermes/reports", Verbs.Both), ("/hermes/reports/off", Verbs.Post), (ReportCodePath, Verbs.Both), (SetupWatchPath, Verbs.Get), (ReportScriptPath, Verbs.Get), (PluginPath, Verbs.Get),
-        }.Select(route => new Route(route.Path, route.Verbs, (page, call) => page.ReportsAsync(call.Context, call.Path, call.Form, call.Token))
-            { Body = MaxHermesForm, Present = HasHermesReports, Place = AssistantsPlace })];
+    [
+        ReportForm("/hermes/reports", PasswordRule.UnlessRecent("reports_setup")),
+        ReportForm("/hermes/reports/off", PasswordRule.None("takes away what a setup gave"), postOnly: true),
+        ReportForm(ReportCodePath, PasswordRule.UnlessRecent("reports")),
+        .. new[] { SetupWatchPath, ReportScriptPath, PluginPath }.Select(path => new Route(path, AnswerReports) { Present = HasHermesReports, Place = AssistantsPlace }),
+    ];
+
+    private static Route ReportForm(string path, PasswordRule step, bool postOnly = false) =>
+        new(path, step, AnswerReports) { PostOnly = postOnly, Body = MaxHermesForm, Present = HasHermesReports, Place = AssistantsPlace };
+
+    private static Task AnswerReports(ServerPage page, Call call) => page.ReportsAsync(call.Context, call.Path, call.Form, call.Token);
 
     // The files of integrations/hermes-messagelink, embedded under "hermes-messagelink/"
     // (MessageLink.Server.Network.csproj), in the ml-report download.
@@ -136,7 +142,7 @@ internal sealed partial class ServerPage
                 : "Such as 192.168.1.20:8787. With Hermes in a Docker container on the same machine, use this server's container name on a shared Docker network, "
                     + "such as messages-server:8787, not a published port.") + "</p>"
                 + "<input type=\"hidden\" name=\"profile\" value=\"" + Html(profile) + "\">";
-            return AskBody(context, "reports", ReportCodePath, token, intro, "Show the code", problem, before: field);
+            return AskBody(context, ReportCodePath, token, intro, "Show the code", problem, before: field);
         }
         if (form is null)
         {
@@ -148,7 +154,7 @@ internal sealed partial class ServerPage
             await PageAsync(context, StatusCodes.Status400BadRequest, title, Ask("Enter the address as a name or IP address and a port, such as 192.168.1.20:8787.")).ConfigureAwait(false);
             return;
         }
-        if (!await PasswordAgainAsync(context, form, "reports", title, Ask).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(context, form, title, Ask).ConfigureAwait(false) is null) return;
         string issued;
         try { issued = await reports.IssueReportTokenAsync(profile, url.Authority, context.RequestAborted).ConfigureAwait(false); }
         catch (Exception failure) when (failure is ArgumentException or IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)

@@ -18,6 +18,7 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/messagix/dgw"
 	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
+	"messagelink.local/hostpipe"
 )
 
 // Deliberately exposes no account mutation methods.
@@ -539,7 +540,7 @@ func runReadOnly(in io.Reader, out io.Writer, canMutate bool) error {
 	if canMutate {
 		factory = newAppClient
 	}
-	a := &readOnlyAdapter{out: &output{encoder: json.NewEncoder(out)}, factory: factory, snapshot: readSnapshot{State: "disconnected"}, chats: newChatStore(), media: newMediaStore(), canMutate: canMutate}
+	a := &readOnlyAdapter{out: &output{encoder: hostpipe.NewEncoder(out)}, factory: factory, snapshot: readSnapshot{State: "disconnected"}, chats: newChatStore(), media: newMediaStore(), canMutate: canMutate}
 	defer a.close()
 	// Typing is registered in both modes: the diagnostics' answer is read_only, from the same refusal every mutation has.
 	return dispatch(in, a.out, a.call, map[string]sideCall{"ui.typing": a.uiTyping}, func() { a.requests.cancelled.Add(1) })

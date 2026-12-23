@@ -548,14 +548,14 @@ internal static class NotificationChecks
             await observer.ObserveAsync(new(RealtimeKind.MessageChanged,"c",["m"],true),default);
             Check(fixture.Presenter.Shown == 1);
         });
-        await Test("Notification previews decode HTML and preserve complete Unicode text elements", async () =>
+        await Test("Notification previews show words as typed and preserve complete Unicode text elements", async () =>
         {
             var fixture = await Fixture.CreateAsync(); fixture.Store.Record = null;
             var emoji = "👨‍👩‍👧‍👦";
             fixture.Backend.Message = fixture.Backend.Message with
             {
                 Timestamp = DateTimeOffset.UtcNow.AddSeconds(1),
-                Text = "<p>" + new string('a', 238) + "&amp;" + emoji + "e\u0301tail</p>"
+                Text = new string('a', 238) + "&" + emoji + "e\u0301tail"
             };
             var observer = new NotificationObserver(fixture.Backend, fixture.Backend, fixture.Backend, fixture.Tokens, fixture.Store, fixture.Presenter, new());
             await observer.ObserveAsync(new(RealtimeKind.Connected), default);

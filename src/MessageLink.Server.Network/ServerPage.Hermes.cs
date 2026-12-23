@@ -16,6 +16,19 @@ internal sealed partial class ServerPage
 
     private const string HermesSection = "hermes";
 
+    private const string UnencryptedTitle = "The connection to Hermes isn't encrypted";
+    private const string UnencryptedWords = "Someone on the network between Message Link's server and Hermes could read your chats, change the command in an approval "
+        + "request or take the API key, which controls the assistant. To encrypt it, use Change assistants to enter Hermes's Tailscale address or an https address. "
+        + "If this server runs in Docker, turn on Tailscale on its Remote access page before you use a Tailscale address.";
+
+    /// <summary>What is said wherever Hermes's address is shown and what is sent there isn't encrypted
+    /// (<see cref="HermesNote"/>): on this page and by Add an assistant's command.</summary>
+    internal const string HermesUnencrypted = UnencryptedTitle + ". " + UnencryptedWords;
+
+    /// <summary>What to say of an address of Hermes's, or null when there is nothing to.</summary>
+    internal static string? HermesNote(string? address, bool inContainer) =>
+        MessageLink.App.Services.Hermes.HermesClient.ParseBase(address) is { } parsed && MessageLink.App.Services.Hermes.HermesClient.Unencrypted(parsed, inContainer) ? HermesUnencrypted : null;
+
     // The Assistants page's name in the bar and the window: as Files's is, it names the service, since the side list's
     // group isn't in view there.
     private const string AssistantsTitle = "Hermes assistants";
@@ -32,9 +45,9 @@ internal sealed partial class ServerPage
 
     private static IEnumerable<Route> HermesRoutes =>
     [
-        new("/hermes", Verbs.Both, (page, call) => page.HermesAsync(call.Context, call.Form, call.Token)) { Body = MaxHermesForm, Present = page => page.Hermes is not null, Place = AssistantsPlace },
-        new(StopPath, Verbs.Post, (page, call) => page.StopReplyAsync(call.Context, call.Form!)) { Present = page => page.Replies is not null, Place = AssistantsPlace },
-        new(ConnectPath, Verbs.Get, (page, call) => PageAsync(call.Context, StatusCodes.Status200OK, "Connect Hermes", page.ConnectBody())) { Present = HasHermesReports, Place = AssistantsPlace },
+        new("/hermes", PasswordRule.UnlessRecent("hermes"), (page, call) => page.HermesAsync(call.Context, call.Form, call.Token)) { Body = MaxHermesForm, Present = page => page.Hermes is not null, Place = AssistantsPlace },
+        new(StopPath, PasswordRule.None("ends one reply"), (page, call) => page.StopReplyAsync(call.Context, call.Form!)) { PostOnly = true, Present = page => page.Replies is not null, Place = AssistantsPlace },
+        new(ConnectPath, (page, call) => PageAsync(call.Context, StatusCodes.Status200OK, "Connect Hermes", page.ConnectBody())) { Present = HasHermesReports, Place = AssistantsPlace },
     ];
 
     internal const string StopPath = "/hermes/stop", ConnectPath = "/hermes/connect";
@@ -139,6 +152,7 @@ internal sealed partial class ServerPage
             ReportsRow(body, agent, token);
             body.Append("</div>");
         }
+        if (HermesNote(state.Address, InContainer) is not null) body.Append("<div class=\"box\">").Append(Row(UnencryptedTitle, UnencryptedWords, null, null)).Append("</div>");
         body.Append("<div class=\"box settings\">")
             .Append(Reports is null ? "" : Row("Add an assistant", "Chat with another Hermes profile. You run one command where Hermes runs.", null, "<a class=\"button quiet\" href=\"" + AddPath + "\">Add…</a>"))
             .Append(Row("Change assistants", "Rename or remove an assistant, change an API key or where Hermes runs, or add one manually.", null,
@@ -220,11 +234,12 @@ internal sealed partial class ServerPage
             .Append("<p class=\"lead\">Chat with your Hermes assistants in Message Link. Each assistant gets its own conversation.</p>")
             .Append("<section class=\"sec\"><div class=\"sh\"><h2>Where Hermes runs</h2></div><div class=\"box\"><div class=\"hf\">")
             .Append("<label for=\"address\">Address</label><input id=\"address\" name=\"address\" type=\"text\" value=\"").Append(Html(address))
-            .Append("\" placeholder=\"http://192.168.1.20:8642\" autocomplete=\"off\" spellcheck=\"false\"><p class=\"hint\">Hermes listens on port 8642 by default.</p></div>")
+            .Append("\" placeholder=\"http://192.168.1.20:8642\" autocomplete=\"off\" spellcheck=\"false\"><p class=\"hint\">Hermes listens on port 8642 by default. ")
+            .Append(Html(HermesNote(address, InContainer) ?? "If Hermes runs on another computer, use its Tailscale address or an https address. Plain http isn't encrypted.")).Append("</p></div>")
             // How to make Hermes reachable by hand, folded: Add an assistant's command (ServerPage.HermesAdd.cs) gives each
             // profile its key, and sets the listen address too when Hermes runs outside a container.
             .Append("<details class=\"how\"><summary>Set up Hermes yourself<span class=\"chev\" aria-hidden=\"true\"></span></summary>")
-            .Append("<ol class=\"steps\"><li>On the machine that runs Hermes, set <span class=\"copy\">API_SERVER_HOST=0.0.0.0</span> so its API server can be reached from your home network.</li>")
+            .Append("<ol class=\"steps\"><li>On the machine that runs Hermes, set <span class=\"copy\">API_SERVER_HOST=0.0.0.0</span> so other computers can reach its API server, or to the one address this server connects to.</li>")
             .Append("<li>Give each profile its own key with <span class=\"copy\">API_SERVER_KEY</span>, then start Hermes again.</li></ol></details></div></section>")
             .Append("<section class=\"sec\"><div class=\"sh\"><h2>Assistants</h2></div><div class=\"box\">")
             .Append("<div class=\"hgrid hhead\" aria-hidden=\"true\"><span>Hermes profile</span><span>Name</span><span>API key</span><span></span></div>");
@@ -237,7 +252,7 @@ internal sealed partial class ServerPage
         Profile(index, rows.Count == 0 ? MessageLink.App.Services.Hermes.HermesClient.DefaultProfile : "", false, "", existing: false);
         body.Append("</div><p class=\"hint\">The Hermes profile named default is Hermes's own.")
             .Append(rows.Any(row => row.Saved) ? " Leave a saved API key blank to keep it." : "").Append("</p></section>")
-            .Append(PasswordAgainField(context, "hermes"))
+            .Append(PasswordAgainField(context, "/hermes"))
             .Append("<button type=\"submit\">Save</button><a class=\"cancel\" href=\"/manage/hermes\">Cancel</a></form>");
         return body.ToString();
 
@@ -311,7 +326,7 @@ internal sealed partial class ServerPage
             await PageAsync(context, StatusCodes.Status400BadRequest, title, Ask("Enter a profile name for each API key.")).ConfigureAwait(false);
             return;
         }
-        if (!await PasswordAgainAsync(context, form, "hermes", title, Ask).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(context, form, title, Ask).ConfigureAwait(false) is null) return;
         foreach (var agent in hermes.State.Agents)
             if (!listed.Contains(agent.Name)) profiles.Add(new(agent.Name, null));
         try { await hermes.ConfigureAsync(address.Length == 0 ? null : address, profiles, context.RequestAborted).ConfigureAwait(false); }

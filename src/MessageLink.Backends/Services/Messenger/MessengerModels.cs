@@ -51,7 +51,8 @@ internal sealed record MessengerMessage(string Id, string ChatId, string Sender,
     // A laid-out card's answers in Facebook's words (Marketplace Assistant's "Have you sold this item?"); only whether
     // there are any is used, for the card's "Answer in Messenger" link. Appended.
     string[]? Choices = null);
-internal sealed record MessengerMessagePage(MessengerMessage[] Messages, bool Refreshing);
+// More: the helper left older messages out for the page's size (helpers/hostpipe), so it is not a short last page.
+internal sealed record MessengerMessagePage(MessengerMessage[] Messages, bool Refreshing, bool More = false);
 internal sealed record MessengerMessageWindow(MessengerMessage[] Messages, bool MoreOlder, bool MoreNewer);
 internal sealed record MessengerReaction(string Key, string Sender);
 

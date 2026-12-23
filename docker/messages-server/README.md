@@ -15,8 +15,9 @@ Tailscale, notifications, your phone and PCs, and backups.
 ### Unraid
 
 - The Community Applications template in `unraid/ca/templates/` installs with no console step. It keeps the data and
-  keys in Docker volumes and writes backups to a network share you choose on the server's page. It keeps Chrome's
-  sandbox by turning off Docker's system call filter with `seccomp=unconfined` ([Chrome's sandbox](#chromes-sandbox)).
+  keys in Docker volumes and writes backups to a network share you choose on the server's page, with a username and
+  password. It keeps Chrome's sandbox by turning off Docker's system call filter with `seccomp=unconfined`
+  ([Chrome's sandbox](#chromes-sandbox)).
 - `install-unraid.sh` runs in Unraid's terminal. It either pulls the image from GitHub's registry
   ([Updates from GitHub's registry](#updates-from-githubs-registry)) or builds it on the server
   ([Build the image on Unraid](#build-the-image-on-unraid)). Its backups go to the `backups` share,
@@ -163,8 +164,34 @@ it again with a newer archive; the container picks up the new image when it is r
 ## Run it by hand
 
 The server runs as its own account, 2787:2787, which nothing else on Unraid uses. It is not `nobody:users` (99:100),
-which is the Samba guest account and the user most other containers run as. Create the data and backups folders for it,
-and the keys volume:
+which is the Samba guest account and the user most other containers run as. Start the image you built one of two ways.
+
+If Message Link Server is already on this Unraid server, keep its container. Its saved settings name the data folder you
+have, and the template below names a new, empty volume instead. On the server's page, choose **Back up now** under
+**Backups** ([what a backup holds](#backups)) and wait until the page says **Backup finished.** Applying the edit stops
+the container, and a backup still running with it. Then edit the container on the Docker tab: set Repository to
+`messages-server:local` to run your own image, and turn Chrome's sandbox on
+([Chrome's sandbox on Unraid](#chromes-sandbox-on-unraid)). Changing the image and the sandbox setting leaves the data
+and sign-ins in place.
+
+On an Unraid server that has never had one, use the Community Applications template with your own image in it. It keeps
+the data and the keys in Docker volumes, so there are no folders to make. The command changes nothing when a template
+for the container is already saved:
+
+```sh
+template=/boot/config/plugins/dockerMan/templates-user/my-messages-server.xml
+if [ -e "$template" ]; then
+  echo "Nothing was changed: this server already has $template. Edit its container instead." >&2
+else
+  sed -e 's#<Repository>.*</Repository>#<Repository>messages-server:local</Repository>#' \
+    -e 's#<TemplateURL>.*</TemplateURL>#<TemplateURL/>#' \
+    docker/messages-server/unraid/ca/templates/messages-server.xml > "$template"
+fi
+```
+
+Then on the Docker tab choose Add Container, pick the messages-server template and choose Apply.
+
+With Compose, first make the data and backups folders and the keys volume:
 
 ```sh
 mkdir -p /mnt/user/appdata/messages-server /mnt/user/backups/messages
@@ -175,13 +202,8 @@ docker run --rm --user 0:0 --network none --entrypoint /bin/sh -v messages-serve
   -c "chown -R 2787:2787 /keys && chmod 700 /keys"
 ```
 
-Then start the container one of two ways:
-
-- With the Unraid template, run
-  `cp docker/messages-server/unraid/messages-server.xml /boot/config/plugins/dockerMan/templates-user/my-messages-server.xml`,
-  then on the Docker tab choose Add Container, pick the messages-server template and choose Apply.
-- With Compose, run `cd docker/messages-server && docker compose up -d`. Its settings are at the top of `compose.yaml`.
-  On Unraid, Compose needs a compose plugin.
+Then run `cd docker/messages-server && docker compose up -d`. Its settings are at the top of `compose.yaml`. On Unraid,
+Compose needs a compose plugin.
 
 Publish the port on the server's LAN address only, with `MESSAGES_BIND_IP` in compose's `.env` or the install script's
 `install.env`. Without one, Docker publishes the port on every interface, a VPN's (Tailscale, WireGuard) included. To
@@ -259,6 +281,10 @@ The page can't vouch for itself, so what it shows after you sign in is only as t
 The certificate lives in the keys volume, so the fingerprint stays the same across updates. If a browser suddenly warns
 again about a different certificate, stop and check. Through Tailscale, the tailnet already secures the connection.
 
+For the same reason, Message Link doesn't open or link this page while a device asks to join by address. Approve the
+device from a browser that passed this check. For a first device, use the QR code or join line under **Add a device**,
+which carry the fingerprint.
+
 ### Set the password where the server is installed
 
 To set the password at install instead, set `MESSAGES_ADMIN_PASSWORD`. In Unraid, edit the container, choose **Add
@@ -289,8 +315,15 @@ updated, and the script refuses the password there.
 
 - A sign-in lasts 7 days and survives updates. **Sign out** ends every sign-in, in every browser. So does changing the
   password or turning the page off, even if an earlier password comes back later.
-- A pairing code and removing a device need the password itself, not only the sign-in. A browser sends its cookie to
-  any other HTTPS service on the same address too, so a copy of the cookie is never enough to read everything.
+- A browser sends its cookie to any other HTTPS service on the same address too, so a copy of the cookie is never
+  enough to take over the server. These steps ask for the password itself every time: adding or approving a device,
+  changing the backup location or password, restoring or resetting the server, turning on Tailscale, seeing its
+  sign-in link or changing its account, opening the server's browser for a sign-in, and setting up notifications or
+  a Tailscale OAuth client. A choice made over several pages asks once.
+- Removing a device or an account, setting up Hermes, deleting Hermes files, connecting to a file server, making a
+  backup folder, and turning off backups or Tailscale ask for it unless it was typed in the last 10 minutes.
+- During first setup, the password chosen on the page also covers setting up Tailscale, accounts and backups until setup
+  is finished or left, for up to 30 minutes. Restarting the server ends that, so the next such step asks once.
 - Wrong passwords are slowed down, as wrong pairing codes are, and tries sent at once count as one.
 - The password and the sign-in are never logged. The server removes the password from its environment at start, so no
   helper or browser it runs inherits it.
@@ -303,7 +336,8 @@ there. The server refuses a form posted from any other page, and nothing on the 
 
 Don't put the server behind a reverse proxy. The page, asking to join and Hermes reports are for the home network and
 the tailnet only. A reverse proxy (SWAG, Nginx Proxy Manager, Cloudflare's tunnel) would make every visitor look local,
-so the server refuses any request that carries a proxy's forwarding headers (`server network refused reason=proxied`).
+so the server refuses any such request that carries a proxy's forwarding headers, from the home network or through the
+tailnet (`server network refused reason=proxied`).
 Use the tailnet to reach the server from outside.
 
 The install script publishes the port on IPv4 only. With an IPv6 `MESSAGES_BIND_IP`, Docker carries each connection
@@ -321,8 +355,8 @@ docker logs messages-server 2>&1 | grep -E "pairing code=|page certificate"
 
 The code works once, for 10 minutes. With no device paired, the server prints a new one when it runs out. A wrong code
 does not use it up, but tries are slowed down: one a second, and longer for a device that keeps getting it wrong. The
-code is never written to the log file in the data folder, only to the container's own log. Before you accept the
-server in the app, check that the fingerprint the app shows matches the one in the log.
+code is never written to the log file in the data folder, only to the container's own log. To pair with it,
+copy the fingerprint from the log into the app along with the code.
 
 ## Devices
 
@@ -414,10 +448,9 @@ every connection for its device token, as on the home network. Tailnet addresses
 by asking to join.
 
 That check needs the server's machine to have an owner. A tagged machine has none, so if the server is tagged, the
-check is off (`tailnet owner_check=off reason=tagged`) and your access rules alone decide. Every device they let
-through counts as home, so it reaches the page's sign-in and can ask to join. A tagged auth key (one made with tags,
-such as `tag:server`) makes a tagged machine, so use an untagged key unless your access rules already limit who
-reaches the server's port.
+check is off (`tailnet owner_check=off reason=tagged`) and your access rules alone decide. No device they let through
+counts as home then, yours included: paired devices still connect, but nobody can open the page or ask to join over the
+tailnet. A tagged auth key (one made with tags, such as `tag:server`) makes a tagged machine, so use an untagged key.
 
 ### Access rules
 
@@ -535,11 +568,19 @@ A Community Applications template can't put `chrome-seccomp.json` on the host, s
 calls. The user, `--cap-drop=ALL` and `no-new-privileges` stay, and the server's check before Chrome starts and its
 `sandbox=active` line are the same.
 
-### Unraid
+### Chrome's sandbox on Unraid
 
 On Unraid you need to do nothing if the kernel allows unprivileged user namespaces, which the script checks first.
 `cat /proc/sys/user/max_user_namespaces` must print a number above 0, as it does on Unraid's stock kernel. If they are
 off, turn them on, or run the script with `--no-chrome-sandbox` to keep Chrome without its sandbox.
+
+A container added from the earlier template, `unraid/messages-server.xml`, runs Chrome without its sandbox. Unraid saved
+that setting with the container, so a newer image does not change it. On the Docker tab, choose the container, then Edit,
+and turn on Advanced View:
+
+1. Add `--security-opt=seccomp=unconfined` to Extra Parameters.
+2. Under Show more settings, set **Chrome without its sandbox** (`MESSAGES_CHROMIUM_NO_SANDBOX`) to `0`.
+3. Choose Apply, then [check it](#check-it). The data and sign-ins stay the same.
 
 ### Docker Compose
 
@@ -560,10 +601,21 @@ Chrome's own message in `last-chrome-error.log` on the keys volume. To go back, 
 
 The server writes its own backups to `/backups` whenever that folder is mapped:
 
-- on Unraid, the template's **Backups** path, `/mnt/user/backups/messages` on a `backups` share;
+- on Unraid, the install script's backups folder, `/mnt/user/backups/messages` on a `backups` share, or the template's
+  **Backups folder**;
 - with Compose, `MESSAGES_BACKUPS_DIR`;
 - on Linux, `/var/lib/messages-server/backups` (`MESSAGES_BACKUPS`);
 - on Proxmox, a folder of the Proxmox host.
+
+Instead of a mapped folder, you can choose a network share on the page. A share without a password isn't supported: the
+share needs a username and password that exist on the file server. On Unraid, add one under **Users** and give it read
+and write access to the share. Guest access is refused, even on a public share, because it doesn't show that the right
+machine answered. A share that points to other servers (DFS) is refused too.
+
+If your backups went to a share as a guest, the first one after the update fails and backups pause. The page says the file
+server didn't confirm the username and password. Backups already on the share stay there. Add an account as above, choose
+**Network share** under the page's backup location, connect with that account and choose the same folder. If the new
+account has the username and password you entered before, choose **Test** instead.
 
 A server backup holds the history and the server's identity: its certificate, devices and push setup. It never holds a
 service sign-in, Messenger's encrypted device or the Tailscale identity, so after restoring one, sign the accounts in
@@ -571,16 +623,20 @@ again on the page. Copying the backups folder elsewhere is up to your own backup
 
 For a full copy by hand, keys and sign-ins included, back up only while the container is stopped, and keep every copy
 private, never in an exported share. `umask 077` makes the archives readable by root alone. The destinations below are
-examples; use a folder that is not shared.
+examples; use a folder that is not shared. The commands read the data and the keys from wherever the container has them,
+so they are the same for a data folder (`/mnt/user/appdata/messages-server`) and for the Community Applications volumes
+(`messages-server-data` and `messages-server-keys`).
 
 ```sh
 docker stop -t 60 messages-server
 umask 077
 mkdir -p /root/messages-backup
+image=$(docker inspect -f '{{.Config.Image}}' messages-server)
 # The data (sealed; useless without the keys).
-tar -czpf /root/messages-backup/messages-data-$(date +%F).tar.gz -C /mnt/user/appdata messages-server
+docker run --rm --network none --user 0:0 --entrypoint /bin/tar --volumes-from messages-server:ro "$image" \
+  -czpf - -C /data . > /root/messages-backup/messages-data-$(date +%F).tar.gz
 # The keys, separately: they also hold the Messenger history, so back them up whenever you back up the data.
-docker run --rm --network none --user 0:0 --entrypoint /bin/tar -v messages-server-keys:/keys:ro messages-server:local \
+docker run --rm --network none --user 0:0 --entrypoint /bin/tar --volumes-from messages-server:ro "$image" \
   -czpf - -C /keys . > /root/messages-backup/messages-keys-$(date +%F).tar.gz
 chmod 600 /root/messages-backup/*.tar.gz
 docker start messages-server

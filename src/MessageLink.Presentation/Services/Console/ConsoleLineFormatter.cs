@@ -79,7 +79,7 @@ public sealed class ConsoleLineFormatter(MergedConversations? merges = null, Tim
         var files = message.Attachments.Select(MessageRow.MediaLabel).ToArray();
         if (string.IsNullOrWhiteSpace(readable))
             return files.Distinct(StringComparer.Ordinal).Count() > 1 ? string.Join(", ", files) : MessageRow.PreviewText(message);
-        var text = MessageText.PlainText(readable).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Trim();
+        var text = readable.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Trim();
         if (text.Length == 0) return MessageRow.PreviewText(message);
         // A caption keeps its words; a file deleted under it still says so.
         var words = RowSummary.Format(false, text);
@@ -90,10 +90,10 @@ public sealed class ConsoleLineFormatter(MergedConversations? merges = null, Tim
     // "wants to run: rm -rf /tmp/x · Reason: recursive delete · /approve or /deny". The whole command, as the window's card shows it: the console wraps.
     private static string ApprovalWords(AgentApproval approval)
     {
-        var parts = new List<string> { "wants to run: " + approval.Command.Replace("\r\n", "\n", StringComparison.Ordinal).Trim() };
+        var parts = new List<string> { "wants to run: " + AgentApprovals.Command(approval).Shown.Trim() };
         if (AgentApprovals.Reason(approval) is { } reason) parts.Add(reason);
         if (approval.Advised) parts.Add(AgentApprovals.AdvisedText);
-        if (approval.Cut) parts.Add(AgentApprovals.CutText);
+        if (approval.Cut) parts.Add(AgentApprovals.CutText(approval));
         parts.Add(approval.Pending ? approval.Cut ? "/deny" : "/approve or /deny" : AgentApprovals.Status(approval, DateTimeOffset.MaxValue, TimeZoneInfo.Utc));
         return string.Join(" · ", parts);
     }

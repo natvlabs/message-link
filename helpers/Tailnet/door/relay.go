@@ -32,12 +32,18 @@ func admit(self, peer identity) (bool, string) {
 }
 
 // proxyLine is the PROXY protocol (version 1, haproxy.org's proxy-protocol.txt) line the server's relay listener reads
-// before the connection's own bytes: the device's tailnet address and port, then this node's. Both are of one family.
-func proxyLine(peer, local netip.AddrPort) string {
+// before the connection's own bytes: the device's tailnet address and port, then this node's, both of one family. The
+// word "owner" ends it when the device was let in as the server's owner's own (admit). That word is Message Link's,
+// not the protocol's, and the server takes a connection without it for anyone's.
+func proxyLine(peer, local netip.AddrPort, owners bool) string {
 	from, to := peer.Addr().Unmap(), local.Addr().Unmap()
 	family := "TCP4"
 	if from.Is6() {
 		family = "TCP6"
 	}
-	return fmt.Sprintf("PROXY %s %s %s %d %d\r\n", family, from, to, peer.Port(), local.Port())
+	word := ""
+	if owners {
+		word = " owner"
+	}
+	return fmt.Sprintf("PROXY %s %s %s %d %d%s\r\n", family, from, to, peer.Port(), local.Port(), word)
 }

@@ -23,6 +23,7 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
 	waTypes "go.mau.fi/whatsmeow/types"
+	"messagelink.local/hostpipe"
 )
 
 const protocolVersion = 4
@@ -56,7 +57,7 @@ type output struct {
 func (o *output) write(r response) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.encoder.Encode(r) != nil {
+	if hostpipe.Send(o.encoder, r.ID, r) != nil {
 		os.Exit(2)
 	}
 }
@@ -402,7 +403,7 @@ func historyRounds(known int, secure bool) int {
 // Messenger delivers a fetched page as table rows over the socket rather than in the reply, so this asks, then waits
 // for the rows to land. Facebook answers with a page at a time, so it asks again until the conversation has enough or
 // stops growing. before is a cursor in milliseconds: 0 for the newest messages, otherwise page back from there.
-func (a *adapter) history(ctx context.Context, key int64, count int, before int64) (any, string) {
+func (a *adapter) history(ctx context.Context, key int64, count int, before int64) ([]viewMessage, string) {
 	value, _ := a.historyLocks.LoadOrStore(key, make(chan struct{}, 1))
 	turn := value.(chan struct{})
 	select {
@@ -924,6 +925,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 			go a.faces(a.lifetime, 5)
 		}
 		list := a.chats.chats(p.Count)
+		hostpipe.Squeeze(list, func(chat *viewChat) []*string { return []*string{&chat.Preview} })
 		logf("ui.chats returning=%d known=%d", len(list), a.chats.threadCount())
 		return list, ""
 	case "ui.chat":
@@ -1065,12 +1067,16 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 			}
 		}
 		page, code := a.history(ctx, key, count, before)
-		if code != "" || r.Method == "ui.messages" {
-			return page, code
+		if code != "" {
+			return nil, code
+		}
+		fitting, more := fitNewest(page)
+		if r.Method == "ui.messages" {
+			return fitting, ""
 		}
 		// The app can draw a restored page immediately and keep its recovery affordance until the first background
 		// refresh of that page has finished. ui.messages stays as the array-only compatibility API.
-		return map[string]any{"messages": page, "refreshing": a.pageFirstRefreshPending(key, before)}, ""
+		return map[string]any{"messages": fitting, "more": more, "refreshing": a.pageFirstRefreshPending(key, before)}, ""
 	case "ui.messageWindow":
 		// A window of a conversation's history around a moment, for a search result further back than the app holds:
 		// answered from what this helper already knows (the kept store, restored at login), never by asking Facebook for
@@ -1105,6 +1111,9 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 				a.refreshBehind(key, before, len(page))
 			}
 		}
+		// The app takes a window to hold as many messages as it asked for, and joins it with those of a merged
+		// conversation's other members: one left out would be missing with nothing to say so.
+		squeeze(page)
 		return map[string]any{"messages": page, "moreOlder": moreOlder, "moreNewer": moreNewer}, ""
 	case "ui.linkPreviews":
 		if a.client == nil {
@@ -1113,6 +1122,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 		var p struct {
 			ChatID     string   `json:"chatId"`
 			MessageIDs []string `json:"messageIds"`
+			Arrived    bool     `json:"arrived"`
 		}
 		if json.Unmarshal(r.Params, &p) != nil || len(p.MessageIDs) > 200 {
 			return nil, "invalid_input"
@@ -1121,7 +1131,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 		if err != nil {
 			return nil, "invalid_input"
 		}
-		a.loadLinkPreviews(key, p.MessageIDs)
+		a.loadLinkPreviews(key, p.MessageIDs, p.Arrived)
 		return map[string]bool{"queued": true}, ""
 	case "ui.mediaRead":
 		return a.mediaRead(ctx, r)
@@ -1169,7 +1179,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 }
 
 func serve(in io.Reader, out io.Writer) {
-	o := &output{encoder: json.NewEncoder(out)}
+	o := &output{encoder: hostpipe.NewEncoder(out)}
 	a := newAdapter(o)
 	openLog()
 	defer func() {

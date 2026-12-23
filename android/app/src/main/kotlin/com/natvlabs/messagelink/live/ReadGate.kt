@@ -7,8 +7,7 @@ package com.natvlabs.messagelink.live
  * read it makes by itself and keeps no copy of the rule. Its public markRead is a read asked for by name (Mark all read) and asks only [heldBack] and
  * [waiting]. A mistake here marks a real conversation read, so each answer is pinned by ReadGateTest, LiveInboxTest and ConversationOpeningTest.
  *
- * Changed on LiveInbox's own thread, except [hold], which the screen sets before it opens a conversation. A connection's thread asks [stillLooking]'s check
- * and [heldBack] right before a mark leaves.
+ * Changed on LiveInbox's own thread. A connection's thread asks [stillLooking]'s check and [heldBack] right before a mark leaves.
  */
 internal class ReadGate(
     /** The provider conversations behind what the list shows as an id: a merge's members, or the one conversation. */
@@ -40,27 +39,27 @@ internal class ReadGate(
     class Visit(@Volatile var draws: Draws) { var due = Due.Opening }
     @Volatile private var visit = Visit(Draws.Newest)
 
-    // A conversation another app opened (an sms: link, the dialer's Message): not read by being on screen until the person touches or types in it, as any
-    // app or web page can open one. [visit] is the visit it opened, once [open] has begun it.
-    private data class Hold(val id: String, val visit: Visit?)
-    @Volatile private var hold: Hold? = null
+    // A conversation another app opened (a share, an sms: link, the dialer's Message), as the list shows it: not read by being on screen until the person
+    // touches or types in it, or asks for it by name, as any app or web page can open one. It goes with the visit: over once that is left ([close]).
+    @Volatile private var hold: String? = null
 
     /**
-     * [id] opens on screen: a new visit, [atMessage] when at one of its messages (a search result), whose place is still to be found. A hold from another
-     * app's link lasts for the visit it opened, not for another conversation or a later visit.
+     * [id] opens on screen: a new visit, [atMessage] when at one of its messages (a search result), whose place is still to be found. A hold is
+     * for the conversation it was set for, under whichever id that now opens: its own, or the merge it became part of.
      */
     fun open(id: String, atMessage: Boolean = false): Visit {
         val opened = Visit(if (atMessage) Draws.Finding else Draws.Newest)
         visible = id
         visit = opened
-        hold?.let { held -> hold = if (held.id == id && held.visit == null) held.copy(visit = opened) else null }
+        hold = id.takeIf(::holdsPartOf)
         return opened
     }
 
-    /** [id] left the screen; true when it was the one open. */
-    fun close(id: String): Boolean {
+    /** [id] left the screen; true when it was the one open. [goesOn]: the visit does not end, as its screen is about to be made again, for it or the merge it became. */
+    fun close(id: String, goesOn: Boolean = false): Boolean {
         if (visible != id) return false
         visible = null
+        if (!goesOn && hold == id) hold = null
         return true
     }
 
@@ -91,15 +90,18 @@ internal class ReadGate(
     /** The return to the front makes its read now, which takes in one owed. */
     fun returnReads() { returning = false }
 
-    /** [id] is about to open at another app's asking: it is not read automatically until [touched]. Set before the screen opens it. */
-    fun hold(id: String) { hold = Hold(id, null) }
+    /** [id] is about to open, or is open, at another app's asking: it is not read automatically until [touched]. Set before the screen opens it. */
+    fun hold(id: String) { hold = id }
 
     /** Whether [id] is held by another app's link. */
-    fun holds(id: String) = hold?.id == id
+    fun holds(id: String) = hold == id
 
-    /** The person touched or typed in [id]; true when that ended its hold. */
+    // Whether what is held is [id], a member of it, or the merge it is in: one conversation, under the id it had before a merge changed.
+    private fun holdsPartOf(id: String) = hold?.let { it == id || it in membersOf(id) || id in membersOf(it) } == true
+
+    /** The person touched or typed in [id], or asked for it by name; true when that ended its hold. */
     fun touched(id: String): Boolean {
-        if (hold?.id != id) return false
+        if (!holdsPartOf(id)) return false
         hold = null
         return true
     }

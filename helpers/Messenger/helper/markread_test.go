@@ -383,7 +383,7 @@ func TestEncryptedReceiptPrimaryAdvancesPastRestoredHistory(t *testing.T) {
 				t.Fatal("archive not restored")
 			}
 			a.chats.addEncrypted(7, "first-new", 2, "new", "", 2000)
-			a.chats.addEncrypted(7, "ordinary", 2, "history", "", 3000, false)
+			a.chats.addKept(7, "ordinary", 2, "history", "", 3000, false)
 			a.chats.addEncrypted(7, "own", 1, "reply", "", 4000)
 			a.chats.addEncrypted(7, "second-new", 2, "newer", "", 5000)
 			server := waTypes.MessengerServer

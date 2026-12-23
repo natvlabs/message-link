@@ -1,14 +1,11 @@
+using MessageLink.Core.Messaging;
 using MessageLink.Presentation.Services;
 
 internal static class MessageTextChecks
 {
     public static void Run()
     {
-        var runs = MessageText.Parse("<p>See <a href=\"https://www.facebook.com/share/post?x=1&amp;y=2\"><strong>Facebook post</strong></a><br>Thanks &amp; enjoy</p>");
-        Check(runs.Any(r => r.Text == "Facebook post" && r.Bold && r.Link?.Query == "?x=1&y=2"));
-        Check(string.Concat(runs.Select(r => r.Text)) == "See Facebook post\nThanks & enjoy\n");
-        Console.WriteLine("PASS HTML Facebook links retain decoded targets, labels and basic formatting");
-        runs = MessageText.Parse("See https://facebook.com/example. Then (https://example.org/a(b)).");
+        var runs = MessageText.Parse("See https://facebook.com/example. Then (https://example.org/a(b)).");
         Check(runs.Count(r => r.Link is not null) == 2 && runs.Last(r => r.Link is not null).Text == "https://example.org/a(b)");
         Console.WriteLine("PASS Plain web URLs become links without trailing prose punctuation");
         foreach (var address in new[] { "cvs.co/synthetic", "i.cvs.com/synthetic", "www.example.com", "example.org/a(b)?x=1&y=2#top" })
@@ -19,14 +16,15 @@ internal static class MessageTextChecks
             Check(linked.Text == address && linked.Link == new Uri("https://" + address));
             Check(string.Concat(runs.Select(r => r.Text)) == text);
         }
+        AddressEnds();
         runs = MessageText.Parse("[i.cvs.com/synthetic] (cvs.co/synthetic). https://example.org/next");
         Check(runs.Count(r => r.Link is not null) == 3 && runs.First(r => r.Link is not null).Text == "i.cvs.com/synthetic");
         Console.WriteLine("PASS Bare Voice-style web addresses retain text and open HTTPS after colons and punctuation");
         foreach (var plain in new[] { "report.pdf", "version 1.2.3", "person@example.com/path", "ftp://example.com/path",
             "file:///example.com/path", "javascript:example.com/path", "mailto:example.com/path", "tel:example.com/path",
-            "<code>example.com/path</code>", "<a href='javascript:bad'>example.com/path</a>", "https://user:pass@example.com/path" })
+            "https://user:pass@example.com/path" })
             Check(MessageText.Parse(plain).All(r => r.Link is null));
-        Console.WriteLine("PASS Bare-link detection excludes email addresses, other schemes, code and invalid explicit links");
+        Console.WriteLine("PASS Bare-link detection excludes email addresses, other schemes and invalid explicit links");
         foreach (var (text, address) in new[] { ("Synthetic@example.com still valid?", "Synthetic@example.com"),
             ("write to first.last+tag@mail.example.org.", "first.last+tag@mail.example.org"), ("(a@b.example)", "a@b.example") })
         {
@@ -34,15 +32,45 @@ internal static class MessageTextChecks
             var mail = runs.Single(r => r.Link is not null);
             Check(mail.Text == address && mail.Link!.Scheme == "mailto" && !MessageText.IsWeb(mail.Link) && string.Concat(runs.Select(r => r.Text)) == text);
         }
-        Check(MessageText.Parse("<code>a@example.com</code>").All(r => r.Link is null) && MessageText.Parse("a@localhost").All(r => r.Link is null));
+        Check(MessageText.Parse("a@localhost").All(r => r.Link is null));
         Console.WriteLine("PASS Email addresses open a new mail, as Messages for Web links them, and are never web links");
-        runs = MessageText.Parse("<script>alert(1)</script><a href='javascript:bad'>bad</a><a href='file:///c:/private'>file</a><a href='https://user:pass@example.org'>credentials</a><img src='https://tracker.example'>");
-        Check(runs.All(r => r.Link is null) && string.Concat(runs.Select(r => r.Text)) == "badfilecredentials");
-        Console.WriteLine("PASS Executable markup and non-web or credential-bearing navigation are excluded");
-        Check(MessageText.PlainText("<p>Hello <b>there</b></p><p>&lt;not markup&gt;</p>") == "Hello there\n<not markup>");
-        Check(MessageText.PlainText("2 < 3 and 5 > 4") == "2 < 3 and 5 > 4");
-        Check(MessageText.Parse("<a href='https://facebook.com/post'>unfinished").Any(r => r.Link is not null && r.Text == "unfinished"));
-        Console.WriteLine("PASS Preview text handles entities, ordinary comparisons and incomplete HTML");
+        // What a person typed is shown as typed on every service; only an address in it is a link, to itself.
+        foreach (var chat in new[] { "google-direct:1", "messenger:1", "gvoice:1", "instagram:1", "hermes:default" })
+            foreach (var typed in new[] { "<b>x</b> &amp; y", "2 < 3 and 5 > 4", "a <- b", "<script>alert(1)</script>", "<a href='https://example.org/'>words</a>" })
+            {
+                var message = Message(chat, typed, "text");
+                Check(MessageText.PlainText(message) == typed && string.Concat(MessageText.Parse(MessageText.PlainText(message)).Select(r => r.Text)) == typed);
+                Check(MessageText.Parse(typed).All(r => !r.Bold && (r.Link is null || r.Link.OriginalString == r.Text)));
+            }
+        Console.WriteLine("PASS Tags, entities and comparisons someone typed are shown as typed, never as formatting or a link");
+        // Google's notes come as markup, and only its.
+        const string note = "Link previews are off.<br />Learn more or turn on in <u>Settings</u> &amp; <a href=\"https://example.org/\">help</a>.<script>x</script>";
+        Check(MessageText.PlainText(Message("google-direct:1", note, "system")) == "Link previews are off.\nLearn more or turn on in Settings & help.");
+        Check(MessageText.PlainText(Message("google-direct:1", "<p>One</p><p>Two&#x202E;</p>", "system")) == "One\nTwo");
+        Check(MessageText.PlainText(Message("messenger:1", "Alex named the group <3 &amp; more", "system")) == "Alex named the group <3 &amp; more");
+        Console.WriteLine("PASS A note of Google's is read as its words, without tags or links");
     }
+    private static ChatMessage Message(string chat, string text, string type) => new(chat + ":m", chat, "p", "Alex", DateTimeOffset.UnixEpoch, "1", text, type, false,
+        false, false, null, null, [], [], new(null, null, null, null, new Dictionary<string, bool?>()));
     private static void Check(bool value) { if (!value) throw new Exception("Message text assertion failed"); }
+
+    // Fixtures/link-end-cases.json, which the phone's SharedLinksTest reads too.
+    private static void AddressEnds()
+    {
+        using var file = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot(), "tests", "MessageLink.ContractTests", "Fixtures", "link-end-cases.json")));
+        var cases = file.RootElement.GetProperty("cases").EnumerateArray().ToArray();
+        Check(cases.Length >= 14);
+        foreach (var item in cases)
+        {
+            string Text(string property) => item.GetProperty(property) is { ValueKind: System.Text.Json.JsonValueKind.Array } parts
+                ? string.Concat(parts.EnumerateArray().Select(part => part.ValueKind == System.Text.Json.JsonValueKind.String ? part.GetString()
+                    : string.Concat(Enumerable.Repeat(part.GetProperty("part").GetString(), part.GetProperty("times").GetInt32())))) : item.GetProperty(property).GetString()!;
+            var (name, words) = (item.GetProperty("case").GetString(), Text("words"));
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var runs = MessageText.Parse(words);
+            if (timer.ElapsedMilliseconds >= 1000) throw new Exception($"An address ending in \"{name}\" took {timer.ElapsedMilliseconds} ms");
+            if (runs.Single(run => run.Link is not null).Text != Text("link") || string.Concat(runs.Select(run => run.Text)) != words) throw new Exception($"An address ending in \"{name}\" was linked wrongly");
+        }
+        Console.WriteLine($"PASS {cases.Length} addresses end where they do on the phone, however many brackets follow one");
+    }
 }

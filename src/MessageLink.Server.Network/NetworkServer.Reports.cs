@@ -21,9 +21,9 @@ internal sealed partial class NetworkServer
     /// <summary>How long a report's body may take to arrive.</summary>
     internal TimeSpan ReportReadLimit { get; set; } = TimeSpan.FromSeconds(5);
 
-    // Refusals counted by reason (a short fixed set of words), so each kind is logged the first time it happens: with
-    // one count for all of them, a token refusal hides every later address refusal behind it.
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, StrongBox<int>> reportsRefused = new(StringComparer.Ordinal);
+    // Refusals and installer downloads counted by kind (a short fixed set of words), so each kind is logged the first
+    // time it happens: with one count for all of them, a token refusal hides every later address refusal behind it.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, StrongBox<int>> sampled = new(StringComparer.Ordinal);
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private async Task ReportAsync(HttpContext context)
@@ -278,8 +278,13 @@ internal sealed partial class NetworkServer
 
     private void ReportLog(string reason, string? tag, string outcome = "refused")
     {
-        var count = Interlocked.Increment(ref reportsRefused.GetOrAdd(outcome + " " + reason, _ => new StrongBox<int>()).Value);
-        if (count == 1 || count % 100 == 0)
-            log($"hermes report outcome={outcome} reason={reason}{(tag is null ? "" : " tag=" + tag)}{(count == 1 ? "" : $" count={count}")}");
+        SampledLog(outcome + " " + reason, $"hermes report outcome={outcome} reason={reason}{(tag is null ? "" : " tag=" + tag)}");
+    }
+
+    // A line anyone can cause: the first of its kind and then one in a hundred, with the count.
+    private void SampledLog(string kind, string line)
+    {
+        var count = Interlocked.Increment(ref sampled.GetOrAdd(kind, _ => new StrongBox<int>()).Value);
+        if (count == 1 || count % 100 == 0) log(line + (count == 1 ? "" : $" count={count}"));
     }
 }

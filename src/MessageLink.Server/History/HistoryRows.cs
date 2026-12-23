@@ -523,14 +523,14 @@ internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, 
             // moment before, the row said the message before it, and a client that read the feed then kept that).
             if (service is not null && (await copy.PendingAsync(row.Id, service.Id, cancellationToken).ConfigureAwait(false)
                     ?? await copy.HeldMessageAsync(row.Id, service.Id, cancellationToken).ConfigureAwait(false)) is { } same)
-                return row with { Preview = same };
+                return row with { Preview = HistoryBudget.Fit(same) };
             var rows = await db.ReadNewestAsync(row.Id, 8, cancellationToken).ConfigureAwait(false);
             var last = Sorted(rows.Select(Message).OfType<ChatMessage>()).LastOrDefault(message => !message.IsHidden);
             if (last is null) return row;
-            if (service is null || service.Timestamp <= last.Timestamp.AddSeconds(2)) return row with { Preview = last };
+            if (service is null || service.Timestamp <= last.Timestamp.AddSeconds(2)) return row with { Preview = HistoryBudget.Fit(last) };
             if (IsReactionLine(service)) return row;
             if (row.LastActivity is { } moved && chat.MovedPast(moved)) copy.Enqueue(row.Id, HistoryWork.Refresh);
-            return row with { Preview = last };
+            return row with { Preview = HistoryBudget.Fit(last) };
         }
         catch (Exception failure) when (failure is not OperationCanceledException) { return row; }
     }

@@ -110,8 +110,10 @@ order.
   `LiveInbox` keeps the sends. Since protocol 35 the server files its record of a refused send under `refused:`. Only
   the wire format for older clients and the method `outbox.dismiss` still say outbox.
 - **Password again** (`PasswordAgain` in Server.Network) is the server page's rule for when a signed-in browser must
-  type the server password again before a step, and for how long that entry counts. The steps are a phone code, a
-  removal, an account sign-in and the backup's password.
+  type the server password again before a step, and for how long that entry counts. Each step declares a
+  `PasswordRule` where its route is registered: every time, every time except in first setup, unless typed in the last
+  10 minutes, or never with a reason. Each form is decided once, and only a password typed and checked there counts for
+  a later step.
 - **Phone link status** (`PhoneLinkStatus` in Presentation) is the small amber status under a Google Messages
   conversation's title. It appears once the phone has been out of reach for 2 s, and never in the first 5 s after
   launch. Its texts are "Reconnecting to phone…", "Phone unavailable", "Renewing Google sign-in…", "Google sign-in

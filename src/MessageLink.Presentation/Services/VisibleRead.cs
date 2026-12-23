@@ -15,6 +15,8 @@ public interface IVisibleReadScreen
     bool Active { get; }
     /// <summary>A dialog anywhere, or something the host draws over the conversation (Settings, New chat, the media viewer).</summary>
     bool Obscured { get; }
+    /// <summary>The conversation is hidden while its history is put in place, behind a picture of the one before.</summary>
+    bool Hidden { get; }
     /// <summary>
     /// The newest message is on screen. Reaching the bottom of the history is what counts as having seen it. A call or
     /// voicemail conversation has no history to reach the bottom of: the card is the whole conversation and it is on screen,
@@ -119,9 +121,15 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
     /// <summary>Whether the conversation on screen counts as read now.</summary>
     public bool CanRead() => Viewable() && Present();
 
+    /// <summary>Whether what the view holds is on someone's screen now, wherever it is scrolled: what a command waiting for approval
+    /// shows counts only then. A minimized window, or one in the tray, has no focus.</summary>
+    public bool Displayed => OnScreen && !screen.Hidden;
+
+    // A switch still hidden doesn't hold the read back: it waits Settle anyway, and nothing schedules it again at the reveal.
+    private bool OnScreen => !screen.Closed && !screen.OpeningSearchResult && screen.Active && !screen.Obscured;
+
     // A window of older history (a search result far back) is not the newest message, however far down it is read.
-    private bool Viewable() => !screen.Closed && !screen.OpeningSearchResult && !Held && !history.IsInWindow && screen.Active &&
-        Connected() && !history.IsBusy && !screen.Obscured && screen.AtNewest;
+    private bool Viewable() => OnScreen && !Held && !history.IsInWindow && Connected() && !history.IsBusy && screen.AtNewest;
 
     // A focused window on an unlocked PC nobody is at read every new message in the open conversation, and the phone's
     // notification for it cleared: away is the phone's own rule, so both agree on who is there.

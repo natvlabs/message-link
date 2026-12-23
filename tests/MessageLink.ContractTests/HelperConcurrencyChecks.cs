@@ -208,15 +208,21 @@ internal static class HelperConcurrencyChecks
         const string word = "\"([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\"";
         var written = new Regex($@"\breturn (?:.*, )?{word}(?=$| \}}|\))|\bcode(?:, \w+)* :?= (?:.*, )?{word}|\bError(?:: | = ){word}", RegexOptions.Multiline);
         var unlisted = new List<string>();
+        // What every helper answers through the module they share for writing to the app.
+        var shared = CodesOf(Path.Combine(RepositoryRoot(), "helpers", "hostpipe"));
+        Check(shared.SetEquals(["reply_too_long", "internal_error"]), "the shared writer's codes: " + string.Join(", ", shared));
+        // Its request may have been a send that went.
+        Check(shared.All(code => HelperErrorCodes.IsKnown(code) && HelperErrorCodes.Outcome(code, "ui.sendText") == HelperOutcome.Unknown), "a reply that couldn't be written says nothing about the send");
         foreach (var helper in new[] { "GoogleMessages", "Messenger", "GoogleVoice", "Instagram" })
         {
-            var codes = Directory.GetFiles(Path.Combine(RepositoryRoot(), "helpers", helper, "helper"), "*.go")
-                .Where(file => !file.EndsWith("_test.go", StringComparison.Ordinal))
-                .SelectMany(file => written.Matches(Regex.Replace(File.ReadAllText(file).ReplaceLineEndings("\n"), @"(^|\s)//.*", "")))
-                .Select(match => match.Groups.Cast<Group>().Skip(1).First(group => group.Success).Value).ToHashSet(StringComparer.Ordinal);
+            var codes = CodesOf(Path.Combine(RepositoryRoot(), "helpers", helper, "helper"));
             Check(codes.Contains("request_cancelled") && codes.Count > 10, $"{helper}'s error codes were not read");
             unlisted.AddRange(codes.Where(code => !HelperErrorCodes.IsKnown(code)).Select(code => $"{helper} {code}"));
         }
+        HashSet<string> CodesOf(string folder) => Directory.GetFiles(folder, "*.go")
+            .Where(file => !file.EndsWith("_test.go", StringComparison.Ordinal))
+            .SelectMany(file => written.Matches(Regex.Replace(File.ReadAllText(file).ReplaceLineEndings("\n"), @"(^|\s)//.*", "")))
+            .Select(match => match.Groups.Cast<Group>().Skip(1).First(group => group.Success).Value).ToHashSet(StringComparer.Ordinal);
         Check(unlisted.Order().SequenceEqual(notCodes.Order()),
             "not in HelperErrorCodes: " + string.Join(", ", unlisted.Except(notCodes)) + "; no longer written: " + string.Join(", ", notCodes.Except(unlisted)));
         Console.WriteLine("PASS Every error code a helper can answer a request with is one the app knows");

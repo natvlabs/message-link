@@ -97,12 +97,13 @@ public static class JoinWords
 }
 
 /// <summary>
-/// The short code an asking device shows and the server's owner matches before approving (protocol
+/// The short code an asking device shows and the server's owner types on the server's page to approve it (protocol
 /// <see cref="ProtocolVersion.JoinRequests"/>), in place of comparing the server's long fingerprint by hand. Both ends
 /// work it out from the certificate the device saw (the server from its own), both nonces and the request's id: a party
 /// in between shows the device its own certificate, which gives a different code, and the server's commitment to its
 /// nonce, fixed before the device's nonce is known, keeps a party in between from choosing nonces until two codes
-/// agree. Six characters from <see cref="Alphabet"/> (about 30 bits), shown as <c>XXX-XXX</c>.
+/// agree. Six characters from <see cref="Alphabet"/> (about 30 bits), shown as <c>XXX-XXX</c>. The server checks it and
+/// never shows it, so an approval is always for the device whose screen was read.
 /// </summary>
 public static class JoinMatch
 {
@@ -124,6 +125,14 @@ public static class JoinMatch
         return new string(chars, 0, 3) + "-" + new string(chars, 3, 3);
     }
 
+    /// <summary>Whether a whole code was typed: six letters or digits, whatever else is between them.</summary>
+    public static bool WholeCode(string? typed) => Normal(typed).Length == 6;
+
+    /// <summary>Whether the typed code is <paramref name="code"/>, compared in fixed time. Case, spaces and dashes in
+    /// what was typed do not matter.</summary>
+    public static bool CodeMatches(string? typed, string? code) => WholeCode(typed) && WholeCode(code)
+        && CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(Normal(typed)), System.Text.Encoding.ASCII.GetBytes(Normal(code)));
+
     /// <summary>The commitment to a nonce: its SHA-256, hex.</summary>
     public static string Commit(byte[] nonce) => Convert.ToHexStringLower(SHA256.HashData(nonce));
 
@@ -134,10 +143,11 @@ public static class JoinMatch
     /// <summary>
     /// The finish code (protocol <see cref="ProtocolVersion.JoinFinish"/>): made by the server when the server's owner
     /// approves, shown only on the server's owner's screen, and typed on the joining device. The matching code above
-    /// tells the server's owner the request is the device's; this tells the device the approval is the server's
-    /// owner's. Without it the device would take whoever answers at the address as its server: something on the home
+    /// ties the request to the device; this tells the device that somebody approved. Without it, something on the home
     /// network answering for the server's name could say "approved" with nobody approving, be pinned, and then be
-    /// trusted with the device's accounts. Random, from the same alphabet and shape.
+    /// trusted with the device's accounts. It does not by itself say who answered: it is short, so whoever the server
+    /// sends its proof to can find it, and what keeps that to the device itself is that the server makes one only for
+    /// a request whose matching code was typed. Random, from the same alphabet and shape.
     /// </summary>
     public static string FinishCode()
     {
@@ -148,25 +158,27 @@ public static class JoinMatch
 
     /// <summary>
     /// What the finish code gives over the request's transcript (the certificate, both nonces and the id, as the
-    /// matching code covers): HMAC-SHA256 keyed by the code, hex. The server sends it before the device's person types
-    /// anything, so something that never saw the code has one guess at it, and the device sends nothing made from what
-    /// was typed, so a wrong guess teaches it nothing.
+    /// matching code covers): HMAC-SHA256 keyed by the code, hex. It has to be sent before the device's person types
+    /// anything, so something answering for the server without having been sent a proof has one guess at the code, and
+    /// the device sends nothing made from what was typed. Something that was sent a proof can try every code against it
+    /// in little time: the server sends one only on the connection whose matching code was typed
+    /// (<see cref="CodeMatches"/>).
     /// </summary>
     public static string FinishProof(string finishCode, byte[] certificateHash, byte[] clientNonce, byte[] serverNonce, string requestId) =>
-        Convert.ToHexStringLower(HMACSHA256.HashData(System.Text.Encoding.UTF8.GetBytes(NormalFinish(finishCode)), System.Text.Encoding.UTF8.GetBytes(
+        Convert.ToHexStringLower(HMACSHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Normal(finishCode)), System.Text.Encoding.UTF8.GetBytes(
             $"messages-join-finish-v1|{Convert.ToHexStringLower(certificateHash)}|{Convert.ToHexStringLower(clientNonce)}|{Convert.ToHexStringLower(serverNonce)}|{requestId}")));
 
     /// <summary>Whether the typed code gives the proof the server sent, compared in fixed time. Case, spaces and dashes
     /// in what was typed do not matter.</summary>
     public static bool FinishMatches(string? typed, string? proof, byte[] certificateHash, byte[] clientNonce, byte[] serverNonce, string requestId)
     {
-        if (NormalFinish(typed) is not { Length: 6 } || proof is not { Length: 64 } || !proof.All(char.IsAsciiHexDigit)) return false;
+        if (!WholeCode(typed) || proof is not { Length: 64 } || !proof.All(char.IsAsciiHexDigit)) return false;
         return CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(FinishProof(typed!, certificateHash, clientNonce, serverNonce, requestId)),
             System.Text.Encoding.ASCII.GetBytes(proof.ToLowerInvariant()));
     }
 
     // The code as compared: its letters and digits only, in capitals.
-    private static string NormalFinish(string? code) => new((code ?? "").Where(char.IsAsciiLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
+    private static string Normal(string? code) => new((code ?? "").Where(char.IsAsciiLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
 }
 
 /// <summary>

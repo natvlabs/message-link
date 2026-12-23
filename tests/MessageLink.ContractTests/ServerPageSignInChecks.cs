@@ -45,7 +45,7 @@ internal static class ServerPageSignInChecks
 
     // ---- The server's browser, scripted ----
 
-    private sealed class Browser : IRemoteCookieSignInHost
+    internal sealed class Browser : IRemoteCookieSignInHost
     {
         public List<(string Service, RemoteSignInRequest Request)> Requests { get; } = [];
         public List<(object Owner, RemoteSignInInput[] Events)> Inputs { get; } = [];
@@ -95,7 +95,7 @@ internal static class ServerPageSignInChecks
         public object[] Owners { get { lock (Inputs) return [.. Inputs.Select(input => input.Owner)]; } }
     }
 
-    private sealed class Messenger : IMessengerAccount
+    internal sealed class Messenger : IMessengerAccount
     {
         public MessengerAccountState State => new(false, false, false, MessengerEncryption.Off);
         public event EventHandler? Changed { add { } remove { } }
@@ -144,14 +144,14 @@ internal static class ServerPageSignInChecks
             Services.SignIns.EndingGrace = TimeSpan.FromMilliseconds(100);
         }
 
-        public static async Task<Site> StartAsync(bool home = true, bool offered = true, Func<string, bool>? desktop = null, TimeSpan? recheck = null)
+        public static async Task<Site> StartAsync(bool home = true, bool offered = true, Func<string, bool>? desktop = null, TimeSpan? recheck = null, TimeSpan? grace = null)
         {
             var site = new Site(offered);
             Directory.CreateDirectory(site.Root);
             site.Host = await NetworkServer.StartAsync(site.Services, new OperationJournal(), "9.9.9",
                 new NetworkServerOptions(Path.Combine(site.Root, "data"), new XorProtector(), site.Lines.Add)
                 {
-                    BindAddress = "127.0.0.1", Port = 0, KeysFolder = Path.Combine(site.Root, "keys"), PagePassword = Password, PasswordGrace = TimeSpan.Zero, HomeCheck = home ? null : _ => false, DesktopSignIn = desktop,
+                    BindAddress = "127.0.0.1", Port = 0, KeysFolder = Path.Combine(site.Root, "keys"), PagePassword = Password, PasswordGrace = grace ?? TimeSpan.Zero, HomeCheck = home ? null : _ => false, DesktopSignIn = desktop,
                     PageParts = recheck is { } every ? parts => parts with { SignInRecheck = every } : null,
                 });
             var pin = site.Host.Fingerprint;
@@ -314,6 +314,13 @@ internal static class ServerPageSignInChecks
             Check((await site.OpenAsync(cookie, token, grant: "AB12")).Status == HttpStatusCode.Forbidden, "a made-up pass");
             var (wrong, _) = await site.ViewAsync(cookie, token, password: "not the password");
             Check(wrong.StatusCode == HttpStatusCode.Unauthorized, "the view opened on a wrong password");
+            // Nor does the password typed a moment ago, to sign in: the browser asks every time.
+            await using (var within = await Site.StartAsync(grace: TimeSpan.FromMinutes(10)))
+            {
+                var (fresh, freshToken) = await within.SignedInAsync();
+                var (asked, body) = await within.ViewAsync(fresh, freshToken, password: "");
+                Check(asked.StatusCode == HttpStatusCode.Unauthorized && !body.Contains("data-grant", StringComparison.Ordinal), "the view opened on the cookie alone: " + asked.StatusCode);
+            }
            // Not a WebSocket at all: a plain request is refused, and nothing is upgraded.
             using (var plain = new HttpRequestMessage(HttpMethod.Get, $"{ServerPage.SignInSocketPath}?service=messenger&form={Uri.EscapeDataString(token)}"))
             {

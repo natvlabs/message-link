@@ -1,0 +1,80 @@
+{
+  "about": "The name a contact card (a .vcf file) gives, read by the PC's ContactCardFile (FileCardChecks) and the phone's SharedContact (SharedContactTest). lines are the card's lines, each ended by a line break; one written { \"line\": ..., \"times\": n } stands there n times over. A card is up to 256 KB of whatever its sender put in it, so one of many short folded lines is read as quickly as any other. files: whether a file is drawn as a contact card, told by its name's ending, and by the type its sender declared only when the name has none.",
+  "cases": [
+    {
+      "name": "the formatted name comes before the structured one",
+      "lines": ["BEGIN:VCARD", "VERSION:3.0", "N:Rivera;Sam;;Dr.;", "FN:Sam Rivera", "END:VCARD"],
+      "expect": "Sam Rivera"
+    },
+    {
+      "name": "the structured name in the order a name is read",
+      "lines": ["BEGIN:VCARD", "VERSION:3.0", "N:Rivera;Sam;;Dr.;", "END:VCARD"],
+      "expect": "Dr. Sam Rivera"
+    },
+    {
+      "name": "a folded line loses the one space that folds it",
+      "lines": ["BEGIN:VCARD", "VERSION:3.0", "FN:Sam", "  Riv", "\tera", "END:VCARD"],
+      "expect": "Sam Rivera"
+    },
+    {
+      "name": "a line folded inside its property's name",
+      "lines": ["BEGIN:VCARD", "VERSION:3.0", "F", " N:Sam Rivera", "END:VCARD"],
+      "expect": "Sam Rivera"
+    },
+    {
+      "name": "a colon in a quoted parameter does not begin the value, on whichever line the quotes close",
+      "lines": ["BEGIN:VCARD", "VERSION:4.0", "FN;X-NOTE=\"a:", " b\":Sam Rivera", "END:VCARD"],
+      "expect": "Sam Rivera"
+    },
+    {
+      "name": "quoted-printable carried on after an equals sign",
+      "lines": ["BEGIN:VCARD", "VERSION:2.1", "FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Jos=C3=A9 =", "Mart=C3=ADnez=", " Jr.", "END:VCARD"],
+      "expect": "José Martínez Jr."
+    },
+    {
+      "name": "quoted-printable named by a folded parameter",
+      "lines": ["BEGIN:VCARD", "VERSION:2.1", "FN;ENCODING=QUOTED-", " PRINTABLE:Sam =", "Rivera", "END:VCARD"],
+      "expect": "Sam Rivera"
+    },
+    {
+      "name": "an equals sign ends any other line",
+      "lines": ["BEGIN:VCARD", "VERSION:3.0", "NOTE:one plus one =", "FN:Sam Rivera", "END:VCARD"],
+      "expect": "Sam Rivera"
+    },
+    {
+      "name": "a line folded many times over",
+      "lines": ["BEGIN:VCARD", "VERSION:3.0", "NOTE:x", { "line": " x", "times": 60000 }, "FN:Sam Rivera", "END:VCARD"],
+      "expect": "Sam Rivera"
+    },
+    {
+      "name": "parameters folded many times over",
+      "lines": ["BEGIN:VCARD", "VERSION:3.0", "FN:Sam Rivera", "NOTE;ENCODING=QUOTED-PRINTABLE;X=\"", { "line": " =", "times": 60000 }, "END:VCARD"],
+      "expect": "Sam Rivera"
+    },
+    {
+      "name": "quoted-printable carried on many times over",
+      "lines": ["BEGIN:VCARD", "VERSION:2.1", "NOTE;ENCODING=QUOTED-PRINTABLE:x=", { "line": "x=", "times": 60000 }, "x", "FN:Sam Rivera", "END:VCARD"],
+      "expect": "Sam Rivera"
+    },
+    {
+      "name": "only a line's parameters say it is quoted-printable, never its words",
+      "lines": ["BEGIN:VCARD", "VERSION:3.0", "NOTE:sent as quoted-printable=", "FN:Sam Rivera", "END:VCARD"],
+      "expect": "Sam Rivera"
+    }
+  ],
+  "files": [
+    { "name": "Sam Rivera.vcf", "mime": null, "card": true },
+    { "name": "Sam Rivera.VCARD", "mime": "application/octet-stream", "card": true },
+    { "name": "Sam Rivera.vcf. ", "mime": "application/pdf", "card": true },
+    { "name": "contact", "mime": "text/x-vcard", "card": true },
+    { "name": "S. Rivera", "mime": "text/vcard", "card": true },
+    { "name": null, "mime": "text/directory", "card": true },
+    { "name": "Sam Rivera.exe", "mime": "text/x-vcard", "card": false },
+    { "name": "Sam Rivera.settingcontent-ms", "mime": "text/x-vcard", "card": false },
+    { "name": "Sam Rivera.exe\u200b", "mime": "text/x-vcard", "card": false },
+    { "name": "Sam Rivera.v\u200bcf", "mime": "application/octet-stream", "card": true },
+    { "name": "Sam Rivera.xyz", "mime": "text/x-vcard", "card": false },
+    { "name": "notes.txt", "mime": "text/plain", "card": false },
+    { "name": null, "mime": null, "card": false }
+  ]
+}

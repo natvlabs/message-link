@@ -125,6 +125,12 @@ a `state.put`, never a provider mutation. Enforced by its constructor, which tak
 `ISharedState`, and by `ProtocolSharedStateChecks`, which finds no field of the replica holding the protocol client or
 anything made over it.
 
+**Invariant:** a client opens or links the server's page only for a server it has pinned, once that certificate has
+just answered at the page's address, or while joining one on the same machine. Anywhere else, another computer could
+answer with a page that collects the server password, and the browser doesn't know the pin. Enforced by
+`ServerPageAccess`, the only place that makes the page's address, and by `ServerStandingChecks` and
+`ServerSetupChecks`.
+
 ### MessageLink.Backends
 
 One backend per service, behind Core's ports, and the helper transport (`HelperSlot`, `HelperConnection`,
@@ -208,8 +214,32 @@ closed.
 `ServerUnsettledSends` and only the service's own copy or the journal settles it. Enforced by `OutboxLifecycleChecks`
 and `ProtocolJournalChecks`.
 
+**Invariant:** a history answer or event fits a client's 4 MiB frame, whatever its messages hold. Every client closes the
+connection over a longer one, comes back and asks for the same, so it would stay offline. `HistoryBudget` owns what fits
+(`WholeHistoryLimits.MaxAnswerBytes`): a page is cut to the newest messages and says there is more, a sync or event with
+more than that starts the copy over or says to read it, and what can't be asked for in smaller pieces has its long texts
+shortened. A window is one of those: clients join it with a merged conversation's other members and take it as complete.
+Only what goes out is cut. The store, and what the server reads for itself, stay whole: cut there, an uncertain send
+would miss its copy, and the person might send it again. So `ProtocolDispatcher` cuts the answers of the ports the server
+reads too (`history.held`, windows, the list, a message by its id). `IWholeHistory` and `messages.page` cut their own, as
+a revision or cursor goes with what they carry, and are for clients alone. The dispatcher is also the last guard for every
+method: a longer answer fails its own request, and a longer event becomes a resync and the state. Enforced by
+`HistoryBudgetChecks` and `ServerScheduledChecks`; a new way for a client to read history must go through
+`HistoryBudget`. Take care.
+
+**Invariant:** a shortened text is never sent as the message it came from. An edit replaces a whole message for everyone,
+so one made from the beginning of it would delete the rest. `ShortenedText` owns the line such a text ends with, which the
+Go helpers and Android write out themselves. `ConversationHistory` refuses the edit before a service is asked, whatever
+the client, and the apps don't offer Edit or Forward. Enforced by `HistoryBudgetChecks`, `MessageActionChecks`,
+`ComposerSendingChecks` and Android's `ShortenedWordsTest`.
+
 **Invariant:** servers never replicate to each other. Changing servers is a backup restore and then signing in. Not
 enforced: take care.
+
+**Invariant:** a file server gets no request for a file until it has confirmed the account and proved that it knows the
+password, and each operation there has a deadline and a size. `SmbSession` is the only way to a location chosen as a
+network share, over `SmbLine`, which checks the answers after sign-in before SMBLibrary reads them. Enforced by
+`SmbDestinationChecks`. Windows itself opens a network path chosen as a folder, by its own rules.
 
 ### MessageLink.Server.Network
 
@@ -218,12 +248,30 @@ The network door (`NetworkServer`), the server page (`ServerPage`), pairing, joi
 **Invariant:** nothing behind the door is reachable without a device token or the open pairing code, and Kestrel gets
 no log provider, so nothing a peer sends reaches a log. Enforced by `DoorAdmissionChecks`.
 
+**Invariant:** the page's sign-in cookie alone never hands over the server. A `Route` takes a form only with a
+`PasswordRule` for each step the form can do. The dispatch finds the one step a form names, and `PasswordAgain.Decide`
+makes its one decision. The `Route` constructors enforce the declaration. `ServerPageChecks` lists every step's rule and
+sends every step that asks with the cookie alone, which must be refused and change nothing.
+
+**Invariant:** a request to join is approved only with the code typed from the asking device's screen. The server never
+shows or sends that code, and makes no finish code or proof before it. Enforced by `JoinRequests.Approve`,
+`ServerPageChecks` and `ProtocolNetworkChecks`.
+
+**Invariant:** a connection through the tailnet door counts as the owner's only when the door said so on the
+connection's own first line (`RelayedDevice.Owners`), and the door ends the connections it let in when its node
+changes. Enforced by `TailnetDoorChecks` and the door's `admission_test.go`. The door's page report can be older than a
+connection, so it never decides whose one is.
+
 ### MessageLink.Server.Windows and MessageLink.Server.Linux
 
 The two hosts. Windows adds the named pipe, the tray, sign-in windows and package watching. Linux adds Chrome for
 Google sign-in, the tailnet door, SkiaSharp photo work and the still for a video that came without one. Both compose
 `MessageLink.Server` and `MessageLink.Server.Network`. Each run supplies only its doors, its log, the thread its
 Google keepers run on (`IServerKeepers`) and how long its stop waits for a backup.
+
+**Invariant:** a profile of the Linux server's browser is kept only without the text typed into its pages, and with
+its cookies (`GoogleSignInProfile.ReadyToKeep`). Enforced by `ChromeServerChecks`, `VoiceServerChecks` and
+`SignInReviewChecks`.
 
 **Invariant:** behavior that both servers serve lives in `MessageLink.Server`, and a host adds only platform pieces.
 Not enforced: take care. `WindowsServerChecks` and `LinuxServerChecks` cover each host's own part.
@@ -268,13 +316,37 @@ care, and test against the sample server.
 
 `helpers/GoogleMessages`, `helpers/Messenger`, `helpers/GoogleVoice` and `helpers/Instagram` each hold a pinned Go
 helper built on the mautrix bridges (mautrix-gmessages, mautrix-meta, mautrix-gvoice). `helpers/Tailnet` is the
-tailnet door. `helpers/webfetch` is what the Google Messages, Messenger and Instagram helpers share for addresses that
+tailnet door and the PC's own Tailscale node. Its `localdoor` is the door on 127.0.0.1 that the server, the PC and the
+phone each connect to their own node through. `helpers/hostpipe` is what the four messaging helpers may write to the
+app: one JSON reply per line, a page of messages or conversations that fits one, and an error code in place of a reply
+that doesn't. `helpers/webfetch` is what the Google Messages, Messenger and Instagram helpers share for addresses that
 come from a message: which are public, the guarded connection, and the page behind a link preview. `third_party` holds
 vendored library copies. `docs/development.md` covers building them.
+
+**Invariant:** a helper's reply fits the line `HelperConnection` reads (`OutputLine`), whatever a message says. The app
+stops a helper that writes a longer one and reads the same page again, so it would stay offline. A page the app can go on
+from by its own cursor (Messenger, Google Messages) is cut and says so, never between messages its cursor can't tell
+apart. Those, a page only the service's cursor continues (Google Voice, Instagram) and a window around a moment keep
+every message and have their long texts shortened, with a line saying so. A reply to a send that is too long leaves its
+outcome unknown. Enforced by `hostpipe`'s tests, each helper's `longpage_test.go` and `HelperConcurrencyChecks`; a new
+method that lists messages must use it. Take care.
+
+**Invariant:** only a connection that opens with the run's secret gets anything from a `localdoor`, and once the secret
+has been read, connections without it can't take that one's place. Enforced by its tests.
 
 **Invariant:** an address from a message that isn't on the service's own hosts is asked for only if it is public, and the
 request carries nothing of the account's. Enforced by `webfetch`'s tests; a helper that asks without it isn't caught.
 Take care.
+
+**Invariant:** when a Messenger message arrives, before anyone opens it, only a Facebook reel or video or
+an Instagram page is fetched, and only from Meta's own hosts. `metaShare` in the helper's `linkpreview.go` decides, not
+the client that asks. Enforced by `linkpreview_test.go` and `MessengerFixChecks`.
+
+**Invariant:** only its author can edit, take back or replace an encrypted Messenger message, and only in its own
+conversation. The author an id belongs to is checked before anything is shown. If the kept store can't answer, the
+message is shown and its write is tried again. A take-back that comes before its message waits with who sent it and
+where. A backup import adds nothing to a message somebody else sent. `authorship.go` owns the rule for the conversations
+in memory and the kept store. Enforced by `authorship_test.go`, `ownership_test.go` and `importauthor_test.go`.
 
 **Invariant:** the Instagram helper's `--read-only` mode can't change anything on the account. Enforced by
 `readonly_test.go`.
@@ -284,8 +356,18 @@ Take care.
 `MessageLink.Backends/Services/Hermes`: `HermesClient` over `HttpClient`, with no helper. `HermesThreadCommit` is the
 only way a Hermes thread changes.
 
+**Invariant:** a server reaches a tailnet Hermes only through its own tailnet door or out of the interface of Tailscale's
+own app, decided for each request, so its key never goes to whoever has that address on the ordinary network. Enforced by
+`TailnetDoorChecks`; `TailnetOutbound` owns it.
+
 **Invariant:** the contract harness never calls a real Hermes server unless asked. Enforced by its `Program.cs`, which
 runs `HermesLiveChecks` only under `--hermes-live`.
+
+**Invariant:** a person decides about Hermes only on what they can see, and Hermes is told only what they could see.
+`UnseenText` alone says which characters nobody can see, for approvals, reports and the words of a link (`LinkWords`; the
+phone's copy is held to it by their shared cases). `AgentApprovals` (`Approvals` on Android) decides when a command
+has been read, `VisibleRead` whether the Windows conversation holding it is displayed, and `ReportWords` what a turn says
+of a report. Enforced by `HermesApprovalChecks`, `VisibleReadChecks` and `HermesTurnReportChecks`.
 
 ### android
 
@@ -357,12 +439,38 @@ owner, chosen in this order:
 2. A JSON case table in the contract harness's `Fixtures`, read by a Windows check and an Android test, when each
    client must work the rule out itself: `account-health.json`, `thread-copy-cases.json`, `send-answers.json`,
    `shown-unread-cases.json`, `inbox-order-cases.json`, `inbox-view-cases.json`, `row-summary-cases.json`,
+   `contact-card-cases.json`, `hermes-table-cases.json`, `link-end-cases.json`,
    `merge-suggestion-cases.json`, `settlement-cases.json`, `conversation-preferences-cases.json`,
    `merged-row-cases.json`, `merge-read-cases.json`, `merged-route-cases.json`, `voice-link-cases.json`,
-   `receipt-cases.json`, `conversation-offers-cases.json`, `photo-preview-cases.json`.
+   `receipt-cases.json`, `conversation-offers-cases.json`, `photo-preview-cases.json`, `link-words-cases.json`,
+   `approval-command-cases.json`, `report-table-cases.json`.
 3. One client, when only that client shows it.
 
 A comment saying a rule works "as the PC does" is not an owner.
+
+### Message words
+
+**Invariant:** a message's text is plain words on every service and is shown as typed. `MessageText` (Windows and
+`mlink`) and `messageOf` (Android) never read it as markup, so a sender can't put a link under words of their
+choosing. The one exception is Google's own notes, which arrive as HTML: `MessageText.PlainText` keeps their words
+and drops their links, while Android still shows them with their tags. Hermes replies are Markdown, and `LinkWords` on
+each side reads the whole drawn line and refuses a link where the line names another site, so touching links are judged
+as the one name they read as. An address ends where the link finder ends it (`WrittenAddress` in
+`MessageText` and `SharedLinks`), so a name after its comma or closing bracket is judged by itself. With nothing left out
+there, it reads on into the next link. `LinkWordsChecks` and the phone's `LinkWordsTest` read the same cases.
+
+Characters that reverse the text around them are left out only where words are drawn or copied. Edit and Forward take
+the message's own text (`MessageText.OwnText`, `Message.ownText`), or saving a small fix would remove them from it.
+`MessageText.Spoken` and the phone's `LinkWords.spoken` list only those: right-to-left words need the other unseen ones.
+
+### Chats another app opens
+
+**Invariant:** on Android, a chat opened by a share or an `sms:` link stays unread until the person touches it or types.
+Any app or web page can send either one. Both open through `OpenRequest`, which says who asked as the chat opens, and
+`ReadGate` holds the read for that visit, also when the chat becomes part of a merge meanwhile. The visit ends once no
+screen shows the chat (`ComposerSession` counts them), so unfolding the phone doesn't end it. Asking for the chat by
+name ends the hold: a tapped notification, its row or a search result. `OpenRequestLineTest`, `ReadGateTest`,
+`ComposerSessionTest` and `LiveInboxTest` check it.
 
 ### Rate limits
 

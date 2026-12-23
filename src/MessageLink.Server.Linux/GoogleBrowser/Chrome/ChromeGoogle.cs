@@ -34,8 +34,9 @@ internal sealed record ChromeGoogle(PersistentChrome Chrome, ChromeKeptBrowser B
 internal static class MessagesChrome
 {
     /// <summary>
-    /// Chrome closed gently and started again on the Messages profile, when one is kept: where a Voice sign-in or
-    /// renewal leaves it (Voice's profiles are loaded for those alone). With no Messages profile it is left closed.
+    /// Chrome closed gently and started again on the first Messages account's profile, when one is kept: where every
+    /// sign-in and a Voice renewal leave it. The other profiles are loaded for their own sign-ins and renewals alone. With
+    /// no Messages profile it is left closed.
     /// Never throws.
     /// </summary>
     public static async Task ResumeAsync(PersistentChrome chrome, Action<string> log)

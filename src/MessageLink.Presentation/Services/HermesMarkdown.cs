@@ -17,7 +17,7 @@ public sealed record MarkdownBlock(MarkdownBlockKind Kind, IReadOnlyList<Message
 /// <summary>
 /// A Hermes reply's Markdown, read into blocks of styled runs for the bubble. Data only, as MessageText is: there is no
 /// HTML here at all, so "&lt;b&gt;" and "&amp;amp;" stay the words they are (HermesReportChecks); a link opens only an http or https
-/// address, never one its words disguise (MessageText.Misleading), and a bare address is linked as anywhere else. Images are never
+/// address, never one its words disguise (LinkWords), and a bare address is linked as anywhere else. Images are never
 /// fetched: one is shown as a link to it. Written for what models write, not the whole of CommonMark: fenced code (no indented code),
 /// ATX and underlined headings, nested lists, quotes, pipe tables and rules. A reply still streaming reads sensibly at every step: a
 /// code fence not yet closed is code to the end, an emphasis not yet closed is its literal asterisks until it is.
@@ -25,6 +25,8 @@ public sealed record MarkdownBlock(MarkdownBlockKind Kind, IReadOnlyList<Message
 public static partial class HermesMarkdown
 {
     private const int MaxQuotes = 8, MaxInlineDepth = 16, MaxLinkLength = 2000;
+    // The table cells one message draws, heading rows counted: each is a control of its own in the bubble.
+    private const int MaxCells = 2000;
 
     public static IReadOnlyList<MarkdownBlock> Parse(string? text)
     {
@@ -32,7 +34,8 @@ public static partial class HermesMarkdown
         if (text.Length > 65536) text = text[..65536] + "…";
         text = MessageText.Spoken(text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'));
         var blocks = new List<MarkdownBlock>();
-        Blocks(text.Split('\n'), 0, blocks);
+        var cells = MaxCells;
+        Blocks(text.Split('\n'), 0, blocks, ref cells);
         return blocks;
     }
 
@@ -64,7 +67,7 @@ public static partial class HermesMarkdown
 
     private static readonly string[] Bullets = ["•", "◦", "▪"];
 
-    private static void Blocks(string[] lines, int quote, List<MarkdownBlock> into)
+    private static void Blocks(string[] lines, int quote, List<MarkdownBlock> into, ref int cells)
     {
         // Open lists: the column each item's marker is in and the column its words start at.
         var lists = new List<(int Marker, int Content)>();
@@ -128,7 +131,7 @@ public static partial class HermesMarkdown
                     inside.Add(quoted.StartsWith(' ') ? quoted[1..] : quoted);
                 }
                 i--;
-                Blocks([.. inside], quote + 1, into);
+                Blocks([.. inside], quote + 1, into, ref cells);
                 blank = false;
                 continue;
             }
@@ -168,9 +171,22 @@ public static partial class HermesMarkdown
                 Flush();
                 var depth = Within(indent);
                 var header = Cells(body);
+                var end = i + 2;
+                while (end < lines.Length && !string.IsNullOrWhiteSpace(lines[end]) && lines[end].Contains('|')) end++;
+                // Every row is padded to the heading's columns, so a short message can ask for millions of cells. Counted before one is made: a table
+                // past what its message has left shows the lines it was written in, as code.
+                var count = (long)header.Count * (end - i - 1);
+                if (count > cells)
+                {
+                    into.Add(new(MarkdownBlockKind.Code, [], depth, quote, Code: string.Join('\n', lines[i..end])));
+                    i = end - 1;
+                    blank = false;
+                    continue;
+                }
+                cells -= (int)count;
                 var align = new string([.. Cells(lines[i + 1]).Select(c => c.StartsWith(':') && c.EndsWith(':') && c.Length > 1 ? 'c' : c.EndsWith(':') ? 'r' : 'l')]);
                 var rows = new List<IReadOnlyList<IReadOnlyList<MessageTextRun>>> { Row(header, header.Count) };
-                for (i += 2; i < lines.Length && !string.IsNullOrWhiteSpace(lines[i]) && lines[i].Contains('|'); i++) rows.Add(Row(Cells(lines[i]), header.Count));
+                for (i += 2; i < end; i++) rows.Add(Row(Cells(lines[i]), header.Count));
                 i--;
                 into.Add(new(MarkdownBlockKind.Table, [], depth, quote, Rows: rows, Align: align.PadRight(header.Count, 'l')[..header.Count]));
                 blank = false;
@@ -250,7 +266,9 @@ public static partial class HermesMarkdown
     public static IReadOnlyList<MessageTextRun> Inline(string text)
     {
         var runs = new List<MessageTextRun>();
-        Inline(text, default, runs, 0);
+        var links = new List<Written>();
+        Inline(text, default, runs, links, 0);
+        Judge(runs, links);
         // Neighbours in one style are one run: fewer pieces to draw, and a word is never split between two.
         var merged = new List<MessageTextRun>(runs.Count);
         foreach (var run in runs)
@@ -262,7 +280,25 @@ public static partial class HermesMarkdown
         return merged;
     }
 
-    private static void Inline(string s, Style style, List<MessageTextRun> runs, int depth)
+    // A link written in Markdown: the runs [First, End) are its words, still without it.
+    private readonly record struct Written(int First, int End, Uri Target);
+
+    // Which links stand is told only from the whole line (LinkWords): words that name another site are shown as the words they are, an address in them linked
+    // to itself. A link's inner ones are before it in [links], and it covers them.
+    private static void Judge(List<MessageTextRun> runs, List<Written> links)
+    {
+        if (links.Count == 0) return;
+        var starts = new int[runs.Count + 1];
+        for (var i = 0; i < runs.Count; i++) starts[i + 1] = starts[i] + runs[i].Text.Length;
+        var line = new LinkWords(string.Concat(runs.Select(run => run.Text)), starts);
+        for (var i = 0; i < runs.Count; i++)
+            if (runs[i].Link is { } address && MessageText.IsWeb(address) && !line.StandFor(starts[i], starts[i + 1], address)) runs[i] = runs[i] with { Link = null };
+        foreach (var link in links)
+            if (line.StandFor(starts[link.First], starts[link.End], link.Target))
+                for (var i = link.First; i < link.End; i++) runs[i] = runs[i] with { Link = link.Target };
+    }
+
+    private static void Inline(string s, Style style, List<MessageTextRun> runs, List<Written> links, int depth)
     {
         var text = new StringBuilder();
         // Where a search for a closing mark already failed: a later one from further on fails too, so a reply full of lone asterisks or
@@ -281,10 +317,13 @@ public static partial class HermesMarkdown
             MessageText.Linked(text.ToString(), runs, style.Bold, style.Italic, false, style.Strike);
             text.Clear();
         }
+        // The next ">", looked for again only once it is passed.
+        var closing = -1;
         var i = 0;
         while (i < s.Length)
         {
             var c = s[i];
+            if (c == '<' && closing <= i) closing = s.IndexOf('>', i) is >= 0 and var next ? next : int.MaxValue;
             // A backslash before ASCII punctuation shows the character itself.
             if (c == '\\' && i + 1 < s.Length && s[i + 1] is > ' ' and < '\u007F' && !char.IsAsciiLetterOrDigit(s[i + 1]))
             { text.Append(s[i + 1]); i += 2; continue; }
@@ -309,7 +348,7 @@ public static partial class HermesMarkdown
                     Flush();
                     var inner = c == '~' ? style with { Strike = true } : length == 3 ? style with { Bold = true, Italic = true }
                         : length == 2 ? style with { Bold = true } : style with { Italic = true };
-                    Inline(s[(i + length)..close], inner, runs, depth + 1);
+                    Inline(s[(i + length)..close], inner, runs, links, depth + 1);
                     i = close + length;
                     continue;
                 }
@@ -320,23 +359,23 @@ public static partial class HermesMarkdown
             {
                 Flush();
                 var image = c == '!';
-                var words = new List<MessageTextRun>();
-                Inline(link.Words.Length > 0 ? link.Words : image ? link.Url : "", style, words, depth + 1);
-                var target = MessageText.WebLink(link.Url);
-                var shown = string.Concat(words.Select(run => run.Text));
-                if (target is not null && shown.Trim().Length == 0) runs.Add(new(link.Url, target, style.Bold, style.Italic, false, style.Strike));
-                // Words that name another site are shown as the words they are, an address in them linked to itself (MessageText.Misleading).
-                else if (target is not null && !MessageText.Misleading(shown, target)) runs.AddRange(words.Select(run => run with { Link = target }));
-                else runs.AddRange(words);
+                var first = runs.Count;
+                Inline(link.Words.Length > 0 ? link.Words : image ? link.Url : "", style, runs, links, depth + 1);
+                if (MessageText.WebLink(link.Url) is { } target)
+                {
+                    if (runs.Skip(first).All(run => string.IsNullOrWhiteSpace(run.Text)))
+                    { runs.RemoveRange(first, runs.Count - first); runs.Add(new(link.Url, null, style.Bold, style.Italic, false, style.Strike)); }
+                    links.Add(new(first, runs.Count, target));
+                }
                 i = link.End;
                 continue;
             }
-            if (c == '<' && s.IndexOf('>', i + 1) is var end and > 0 && s[(i + 1)..end] is var inside && !inside.Contains(' ') &&
+            if (c == '<' && closing - i <= MaxLinkLength + 1 && s[(i + 1)..closing] is var inside && !inside.Contains(' ') &&
                 MessageText.WebLink(inside) is { } address)
             {
                 Flush();
                 runs.Add(new(inside, address, style.Bold, style.Italic, false, style.Strike));
-                i = end + 1;
+                i = closing + 1;
                 continue;
             }
             text.Append(c);

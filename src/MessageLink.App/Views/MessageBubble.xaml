@@ -70,11 +70,20 @@
                                    AutomationProperties.HeadingLevel="Level3"/>
                     </Grid>
                     <Border CornerRadius="4" Padding="10,8" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
-                        <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
-                            <TextBlock Text="{x:Bind Row.ApprovalCommand}" FontFamily="Cascadia Mono, Consolas" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                        <ScrollViewer x:Name="ApprovalCommandBox" MaxHeight="220" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" IsTabStop="True" UseSystemFocusVisuals="True"
+                                      AutomationProperties.Name="Command">
+                            <TextBlock x:Name="ApprovalCommandText" Text="{x:Bind Row.ApprovalCommand}" FontFamily="Cascadia Mono, Consolas" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                                        Foreground="{ThemeResource TextFillColorPrimaryBrush}" AutomationProperties.Name="Command"/>
                         </ScrollViewer>
                     </Border>
+                    <!-- A command longer than its box: how many lines it has, and a way through it that needs neither pointer nor wheel. The button stays where it is at the
+                         end, so nothing slides under the pointer or takes the focus as Approve becomes available. -->
+                    <Grid ColumnSpacing="8" Visibility="{x:Bind Row.HasApprovalLength}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="{x:Bind Row.ApprovalLength}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   AutomationProperties.LiveSetting="Polite"/>
+                        <Button x:Name="ApprovalMoreButton" Grid.Column="1" FontSize="12" Padding="8,3" Click="ApprovalMore_Click"/>
+                    </Grid>
                     <TextBlock Text="{x:Bind Row.ApprovalReason}" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                Visibility="{x:Bind Row.HasApprovalReason}"/>
                     <TextBlock Text="{x:Bind Row.ApprovalAdvisedText}" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCautionBrush}"
@@ -83,11 +92,11 @@
                                Visibility="{x:Bind Row.ApprovalCut}"/>
                     <TextBlock x:Name="ApprovalStatusText" Text="{x:Bind Row.ApprovalStatus}" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind Row.CanAnswerApproval}">
-                        <Button x:Name="ApproveButton" Content="Approve" MinWidth="96" Click="ApproveCommand_Click" AutomationProperties.HelpText="Let Hermes run this command once"
+                        <Button x:Name="ApproveButton" Content="Approve" MinWidth="96" IsEnabled="{x:Bind Row.CanPressApprove}" Click="ApproveCommand_Click" AutomationProperties.HelpText="Let Hermes run this command once"
                                 Visibility="{x:Bind Row.CanApproveApproval}"/>
-                        <Button x:Name="DenyButton" Content="Deny" MinWidth="96" Click="DenyCommand_Click" AutomationProperties.HelpText="Hermes won't run this command"/>
+                        <Button x:Name="DenyButton" Content="Deny" MinWidth="96" IsEnabled="{x:Bind Row.CanPressDeny}" Click="DenyCommand_Click" AutomationProperties.HelpText="Hermes won't run this command"/>
                     </StackPanel>
-                    <TextBlock x:Name="ApprovalError" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCriticalBrush}" Visibility="Collapsed"/>
+                    <TextBlock Text="{x:Bind Row.ApprovalError}" FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource SystemFillColorCriticalBrush}" Visibility="{x:Bind Row.HasApprovalError}"/>
                 </StackPanel>
             </Border>
             <!-- Photos, videos and files sit outside the bubble, the way Messenger and Google Messages show them. -->

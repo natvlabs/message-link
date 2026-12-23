@@ -42,75 +42,21 @@ internal sealed class BackupDestinationException(string code, bool fileRefused =
     public bool InUse { get; } = inUse;
 }
 
-// One connection per operation, no reconnect or mutation retry. The scheduler owns retry pacing. Only encrypted backup
+// One session per operation, no reconnect or mutation retry. The scheduler owns retry pacing. Only encrypted backup
 // files cross this connection; read-back before rename proves the complete ciphertext arrived, including its final tag.
 internal sealed class SmbBackupDestination : IShareSession
 {
-    private sealed class Client : SMB2Client
-    {
-        public Client() : base(5000, true, false) { }
-        public bool Open(IPAddress address, int port) => Connect(address, SMBTransportType.DirectTCPTransport, port);
-    }
-
-    private readonly Client client = new();
-    private readonly ISMBFileStore store;
+    private readonly SmbSession session;
     private readonly string prefix;
-    private readonly CancellationToken token;
-    private readonly CancellationTokenRegistration cancellation;
 
-    public SmbBackupDestination(BackupDestination destination, CancellationToken token, int port = 445)
+    public SmbBackupDestination(BackupDestination destination, CancellationToken token, int port = 445, SmbLimits? limits = null)
     {
         if (!BackupDestination.ValidSmb(destination)) throw new BackupDestinationException("path");
-        this.token = token;
         prefix = destination.Subfolder!;
-        cancellation = SignIn(client, destination, token, port);
-        try
-        {
-            store = client.TreeConnect(destination.Share!, out var status);
-            Check(status);
-            // The user creates the subfolder on the share: never silently create a misspelled destination.
-            var handle = Open("", AccessMask.GENERIC_READ, directory: true);
-            Close(handle);
-        }
-        catch (Exception error)
-        {
-            Dispose();
-            if (error is OperationCanceledException or BackupDestinationException) throw;
-            throw new BackupDestinationException("unavailable");
-        }
-    }
-
-    // Connects and signs in, or throws with the reason and leaves nothing connected. Disconnect bounds in-flight
-    // requests. A bounded connect runs on its own task because this library's socket connect is synchronous; a late
-    // connection is disposed by that task, never left alive after a timeout.
-    private static CancellationTokenRegistration SignIn(Client client, BackupDestination destination, CancellationToken token, int port)
-    {
-        var connect = Task.Run(async () =>
-        {
-            var addresses = await Dns.GetHostAddressesAsync(destination.Server!, token).ConfigureAwait(false);
-            var address = addresses.FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) ?? addresses.First();
-            return client.Open(address, port);
-        });
-        var cancellation = default(CancellationTokenRegistration);
-        try
-        {
-            if (!connect.WaitAsync(TimeSpan.FromSeconds(8), token).GetAwaiter().GetResult()) throw new BackupDestinationException("unavailable");
-            cancellation = token.Register(() => { try { client.Disconnect(); } catch { } });
-            // A refused sign-in, however the server words it: some answer a wrong password with access denied, which
-            // would otherwise skip the 30-second hold.
-            var login = client.Login(destination.Domain!, destination.User!, destination.Password!, AuthenticationMethod.NTLMv2);
-            Check(login is NTStatus.STATUS_ACCESS_DENIED or NTStatus.STATUS_ACCOUNT_RESTRICTION or NTStatus.STATUS_PASSWORD_EXPIRED or NTStatus.STATUS_ACCOUNT_LOCKED_OUT
-                or NTStatus.STATUS_PASSWORD_MUST_CHANGE or NTStatus.STATUS_INVALID_LOGON_HOURS ? NTStatus.STATUS_LOGON_FAILURE : login, token);
-            return cancellation;
-        }
-        catch (Exception error)
-        {
-            cancellation.Dispose();
-            _ = connect.ContinueWith(_ => { try { client.Disconnect(); } catch { } }, CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            if (error is OperationCanceledException or BackupDestinationException) throw;
-            throw new BackupDestinationException("unavailable");
-        }
+        session = SmbSession.Open(destination, destination.Share!, token, port, limits ?? new());
+        // The user creates the subfolder on the share: never silently create a misspelled destination.
+        try { Close(Open("", AccessMask.GENERIC_READ, directory: true)); }
+        catch { Dispose(); throw; }
     }
 
     /// <summary>
@@ -127,21 +73,9 @@ internal sealed class SmbBackupDestination : IShareSession
             using var share = new SmbBackupDestination(signIn, token, port);
             return share.Folders();
         }
-        var client = new Client();
-        var cancellation = SignIn(client, signIn, token, port);
-        try
-        {
-            var shares = client.ListShares(out var status);
-            Check(status, token);
-            var named = shares.Where(name => !name.EndsWith('$') && BackupDestination.Segment(name)).Order(StringComparer.OrdinalIgnoreCase).Take(BackupFolderBrowser.Most + 1).ToArray();
-            return new("ok", named.Take(BackupFolderBrowser.Most).ToArray(), More: named.Length > BackupFolderBrowser.Most);
-        }
-        catch (Exception error) when (error is not (OperationCanceledException or BackupDestinationException)) { throw new BackupDestinationException("unavailable"); }
-        finally
-        {
-            cancellation.Dispose();
-            try { client.Disconnect(); } catch { }
-        }
+        using var services = SmbSession.Open(signIn, "IPC$", token, port, new());
+        var named = services.Shares().Where(name => !name.EndsWith('$') && BackupDestination.Segment(name)).Order(StringComparer.OrdinalIgnoreCase).Take(BackupFolderBrowser.Most + 1).ToArray();
+        return new("ok", named.Take(BackupFolderBrowser.Most).ToArray(), More: named.Length > BackupFolderBrowser.Most);
     }
 
     /// <summary>Signs in and makes a folder by a plain name in a share's subfolder, which must be there: "made",
@@ -150,57 +84,47 @@ internal sealed class SmbBackupDestination : IShareSession
     {
         if (!BackupDestination.Segment(name)) throw new BackupDestinationException("name");
         using var share = new SmbBackupDestination(place, token, port);
-        token.ThrowIfCancellationRequested();
-        var status = share.store.CreateFile(out var handle, out _, share.PathOf(name), AccessMask.GENERIC_READ | AccessMask.SYNCHRONIZE, FileAttributes.Directory,
-            ShareAccess.Read | ShareAccess.Write, CreateDisposition.FILE_CREATE, CreateOptions.FILE_DIRECTORY_FILE | CreateOptions.FILE_SYNCHRONOUS_IO_NONALERT, null);
-        if (status == NTStatus.STATUS_OBJECT_NAME_COLLISION)
+        var path = share.PathOf(name);
+        NTStatus Folder(CreateDisposition disposition, out object? handle)
+        {
+            object? opened = null;
+            var status = share.session.Ask(files => files.CreateFile(out opened, out _, path, AccessMask.GENERIC_READ | AccessMask.SYNCHRONIZE, FileAttributes.Directory,
+                ShareAccess.Read | ShareAccess.Write, disposition, CreateOptions.FILE_DIRECTORY_FILE | CreateOptions.FILE_SYNCHRONOUS_IO_NONALERT, null));
+            handle = opened;
+            return status;
+        }
+        var made = Folder(CreateDisposition.FILE_CREATE, out var handle);
+        if (made == NTStatus.STATUS_OBJECT_NAME_COLLISION)
         {
             // A folder or a file? Opened as a folder, a file answers that it isn't one.
-            var existing = share.store.CreateFile(out var found, out _, share.PathOf(name), AccessMask.GENERIC_READ | AccessMask.SYNCHRONIZE, FileAttributes.Directory,
-                ShareAccess.Read | ShareAccess.Write, CreateDisposition.FILE_OPEN, CreateOptions.FILE_DIRECTORY_FILE | CreateOptions.FILE_SYNCHRONOUS_IO_NONALERT, null);
+            var existing = Folder(CreateDisposition.FILE_OPEN, out var found);
             if (existing == NTStatus.STATUS_NOT_A_DIRECTORY) return "file";
-            share.Check(existing);
-            share.Close(found);
+            share.session.Check(existing);
+            share.Close(found!);
             return "exists";
         }
-        share.Check(status);
-        share.Close(handle);
+        share.session.Check(made);
+        share.Close(handle!);
         return "made";
     }
 
     private ShareListing Folders()
     {
-        var handle = Open("", AccessMask.GENERIC_READ, directory: true);
-        try
-        {
-            var status = store.QueryDirectory(out var entries, handle, "*", FileInformationClass.FileDirectoryInformation);
-            if (status != NTStatus.STATUS_NO_MORE_FILES) Check(status);
-            var all = entries.Cast<FileDirectoryInformation>().Where(e => BackupDestination.Segment(e.FileName)).ToArray();
-            var folders = all.Where(e => (e.FileAttributes & FileAttributes.Directory) != 0 &&
-                    (e.FileAttributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint)) == 0)
-                .Select(e => e.FileName).Order(StringComparer.OrdinalIgnoreCase).Take(BackupFolderBrowser.Most + 1).ToArray();
-            // As Restore lists a share's backups (List): files by their extension, never a link.
-            var backups = all.Where(e => (e.FileAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 &&
-                e.FileName.EndsWith(BackupFile.Extension, StringComparison.OrdinalIgnoreCase)).ToArray();
-            return new("ok", folders.Take(BackupFolderBrowser.Most).ToArray(), new(backups.Length, backups.Length == 0 ? null : backups.Max(e => new DateTimeOffset(e.LastWriteTime.ToUniversalTime()))),
-                folders.Length > BackupFolderBrowser.Most);
-        }
-        finally { Close(handle); }
+        var all = Entries().Where(e => BackupDestination.Segment(e.FileName)).ToArray();
+        var folders = all.Where(e => (e.FileAttributes & FileAttributes.Directory) != 0 &&
+                (e.FileAttributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint)) == 0)
+            .Select(e => e.FileName).Order(StringComparer.OrdinalIgnoreCase).Take(BackupFolderBrowser.Most + 1).ToArray();
+        // As Restore lists a share's backups (List): files by their extension, never a link.
+        var backups = all.Where(e => (e.FileAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 &&
+            e.FileName.EndsWith(BackupFile.Extension, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return new("ok", folders.Take(BackupFolderBrowser.Most).ToArray(), new(backups.Length, backups.Length == 0 ? null : backups.Max(e => new DateTimeOffset(e.LastWriteTime.ToUniversalTime()))),
+            folders.Length > BackupFolderBrowser.Most);
     }
 
     private string PathOf(string name)
     {
         if (name.Length > 0 && !BackupDestination.Segment(name)) throw new BackupDestinationException("path");
         return prefix.Length == 0 ? name : name.Length == 0 ? prefix : prefix + "\\" + name;
-    }
-
-    private void Check(NTStatus status) => Check(status, token);
-
-    private static void Check(NTStatus status, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        if (status == NTStatus.STATUS_SUCCESS) return;
-        throw Refusal(status);
     }
 
     /// <summary>
@@ -226,42 +150,54 @@ internal sealed class SmbBackupDestination : IShareSession
 
     private object Open(string name, AccessMask access, bool create = false, bool directory = false)
     {
-        token.ThrowIfCancellationRequested();
-        Check(store.CreateFile(out var handle, out _, PathOf(name), access | AccessMask.SYNCHRONIZE,
+        var path = PathOf(name);
+        object? handle = null;
+        session.Check(session.Ask(files => files.CreateFile(out handle, out _, path, access | AccessMask.SYNCHRONIZE,
             directory ? FileAttributes.Directory : FileAttributes.Normal, ShareAccess.Read,
             create ? CreateDisposition.FILE_CREATE : CreateDisposition.FILE_OPEN,
-            (directory ? CreateOptions.FILE_DIRECTORY_FILE : CreateOptions.FILE_NON_DIRECTORY_FILE) | CreateOptions.FILE_SYNCHRONOUS_IO_NONALERT, null));
-        return handle;
+            (directory ? CreateOptions.FILE_DIRECTORY_FILE : CreateOptions.FILE_NON_DIRECTORY_FILE) | CreateOptions.FILE_SYNCHRONOUS_IO_NONALERT, null)));
+        return handle!;
     }
 
-    private void Close(object handle) => Check(store.CloseFile(handle));
+    private void Close(object handle) => session.Check(session.Ask(files => files.CloseFile(handle)));
 
-    public IReadOnlyList<BackupListing> List()
+    private IEnumerable<FileDirectoryInformation> Entries()
     {
+        session.Begin();
         var handle = Open("", AccessMask.GENERIC_READ, directory: true);
         try
         {
-            var status = store.QueryDirectory(out var entries, handle, "*", FileInformationClass.FileDirectoryInformation);
-            if (status != NTStatus.STATUS_NO_MORE_FILES) Check(status);
-            return [.. entries.Cast<FileDirectoryInformation>().Select(Listed).OfType<BackupListing>()];
+            List<QueryDirectoryFileInformation>? entries = null;
+            var status = session.Ask(files => files.QueryDirectory(out entries, handle, "*", FileInformationClass.FileDirectoryInformation));
+            if (status != NTStatus.STATUS_NO_MORE_FILES) session.Check(status);
+            return entries?.OfType<FileDirectoryInformation>() ?? [];
         }
         finally { Close(handle); }
     }
 
+    public IReadOnlyList<BackupListing> List() => [.. Entries().Select(Listed).OfType<BackupListing>()];
+
     /// <summary>
-    /// A file in the share's listing, or null for a folder, a name no backup has, or a link. A placeholder the share's
+    /// A file in the share's listing, or null for a folder, a name or size no backup has, or a link. A placeholder the share's
     /// host keeps online only can carry the reparse-point flag too (a cloud file is one); it is listed as online only
     /// rather than dropped, or the check would read an older backup in its place.
     /// </summary>
     internal static BackupListing? Listed(FileDirectoryInformation e)
     {
         var onlineOnly = BackupReadBack.IsOnlineOnly((System.IO.FileAttributes)e.FileAttributes);
-        if ((e.FileAttributes & FileAttributes.Directory) != 0 || (e.FileAttributes & FileAttributes.ReparsePoint) != 0 && !onlineOnly || !BackupDestination.Segment(e.FileName))
+        if ((e.FileAttributes & FileAttributes.Directory) != 0 || (e.FileAttributes & FileAttributes.ReparsePoint) != 0 && !onlineOnly || !BackupDestination.Segment(e.FileName) || e.EndOfFile < 0)
             return null;
         return new(e.FileName, e.EndOfFile, new DateTimeOffset(e.LastWriteTime.ToUniversalTime()), onlineOnly);
     }
 
-    public void Download(string name, Stream output)
+    public void Download(BackupListing file, Stream output)
+    {
+        session.Begin(file.Bytes);
+        if (!Read(file.Name, file.Bytes, output)) throw new BackupDestinationException("unavailable");
+    }
+
+    // Whether the file is exactly this long. It is never read past that, whatever the file server says.
+    private bool Read(string name, long length, Stream output)
     {
         var handle = Open(name, AccessMask.GENERIC_READ);
         try
@@ -269,11 +205,14 @@ internal sealed class SmbBackupDestination : IShareSession
             long offset = 0;
             while (true)
             {
-                token.ThrowIfCancellationRequested();
-                var status = store.ReadFile(out var bytes, handle, offset, (int)Math.Min(client.MaxReadSize, 65536));
-                if (status == NTStatus.STATUS_END_OF_FILE) break;
-                Check(status);
-                if (bytes.Length == 0) break;
+                // At the end, one byte more is asked for, which a file of this length doesn't have.
+                var most = (int)Math.Clamp(length - offset, 1, session.ReadSize);
+                byte[]? bytes = null;
+                var status = session.Ask(files => files.ReadFile(out bytes, handle, offset, most));
+                if (status == NTStatus.STATUS_END_OF_FILE) return offset == length;
+                session.Check(status);
+                if (bytes is not { Length: > 0 }) return offset == length;
+                if (bytes.Length > most || bytes.Length > length - offset) return false;
                 output.Write(bytes);
                 offset += bytes.Length;
             }
@@ -286,33 +225,34 @@ internal sealed class SmbBackupDestination : IShareSession
         var handle = Open(name, AccessMask.GENERIC_WRITE, create: true);
         try
         {
-            var buffer = new byte[Math.Min(client.MaxWriteSize, 65536)];
+            var buffer = new byte[session.WriteSize];
             long offset = 0;
             int length;
             while ((length = input.Read(buffer)) > 0)
             {
-                token.ThrowIfCancellationRequested();
                 var chunk = length == buffer.Length ? buffer : buffer[..length];
-                Check(store.WriteFile(out var written, handle, offset, chunk));
+                var written = 0;
+                session.Check(session.Ask(files => files.WriteFile(out written, handle, offset, chunk)));
                 if (written != length) throw new BackupDestinationException("write");
                 offset += written;
             }
-            Check(store.FlushFileBuffers(handle));
+            session.Check(session.Ask(files => files.FlushFileBuffers(handle)));
         }
         finally { Close(handle); }
     }
 
     public void Delete(string name)
     {
-        var handle = Open(name, AccessMask.DELETE);
-        try { Check(store.SetFileInformation(handle, new FileDispositionInformation { DeletePending = true })); }
-        finally { Close(handle); }
+        session.Begin();
+        Set(name, new FileDispositionInformation { DeletePending = true });
     }
 
-    private void Rename(string from, string to)
+    private void Rename(string from, string to) => Set(from, new FileRenameInformationType2 { FileName = PathOf(to), ReplaceIfExists = false });
+
+    private void Set(string name, FileInformation change)
     {
-        var handle = Open(from, AccessMask.DELETE);
-        try { Check(store.SetFileInformation(handle, new FileRenameInformationType2 { FileName = PathOf(to), ReplaceIfExists = false })); }
+        var handle = Open(name, AccessMask.DELETE);
+        try { session.Check(session.Ask(files => files.SetFileInformation(handle, change))); }
         finally { Close(handle); }
     }
 
@@ -324,13 +264,11 @@ internal sealed class SmbBackupDestination : IShareSession
             using var input = File.OpenRead(local);
             var expected = SHA256.HashData(input);
             input.Position = 0;
+            session.Begin(2 * input.Length);
             Upload(temporary, input);
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            using var sink = new HashSink(hash);
-            Download(temporary, sink);
-            if (!CryptographicOperations.FixedTimeEquals(expected, hash.GetHashAndReset()) || sink.Bytes != input.Length)
+            if (!Read(temporary, input.Length, new WriteStream(hash.AppendData)) || !CryptographicOperations.FixedTimeEquals(expected, hash.GetHashAndReset()))
                 throw new BackupDestinationException("write");
-            token.ThrowIfCancellationRequested();
             Rename(temporary, name);
         }
         catch
@@ -344,14 +282,14 @@ internal sealed class SmbBackupDestination : IShareSession
     {
         var name = ".message-link-check-" + Guid.NewGuid().ToString("N");
         var renamed = name + "-done";
+        session.Begin();
         try
         {
             var bytes = RandomNumberGenerator.GetBytes(32);
             using var input = new MemoryStream(bytes);
             Upload(name, input);
             using var output = new MemoryStream();
-            Download(name, output);
-            if (!bytes.AsSpan().SequenceEqual(output.ToArray())) throw new BackupDestinationException("write");
+            if (!Read(name, bytes.Length, output) || !bytes.AsSpan().SequenceEqual(output.ToArray())) throw new BackupDestinationException("write");
             Rename(name, renamed);
             Delete(renamed);
             _ = List();
@@ -359,26 +297,21 @@ internal sealed class SmbBackupDestination : IShareSession
         catch { try { Delete(name); } catch { } try { Delete(renamed); } catch { } throw; }
     }
 
-    public void Dispose()
-    {
-        cancellation.Dispose();
-        // Do not wait for a network logoff during shutdown; closing the socket ends the session.
-        try { client.Disconnect(); } catch { }
-    }
+    public void Dispose() => session.Dispose();
+}
 
-    private sealed class HashSink(IncrementalHash hash) : Stream
-    {
-        public long Bytes { get; private set; }
-        public override void Write(byte[] buffer, int offset, int count) { hash.AppendData(buffer, offset, count); Bytes += count; }
-        public override void Write(ReadOnlySpan<byte> buffer) { hash.AppendData(buffer); Bytes += buffer.Length; }
-        public override bool CanRead => false;
-        public override bool CanSeek => false;
-        public override bool CanWrite => true;
-        public override long Length => Bytes;
-        public override long Position { get => Bytes; set => throw new NotSupportedException(); }
-        public override void Flush() { }
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-    }
+/// <summary>A stream that only takes bytes, and hands them on.</summary>
+internal sealed class WriteStream(Action<ReadOnlySpan<byte>> write) : Stream
+{
+    public override void Write(byte[] buffer, int offset, int count) => write(buffer.AsSpan(offset, count));
+    public override void Write(ReadOnlySpan<byte> buffer) => write(buffer);
+    public override bool CanRead => false;
+    public override bool CanSeek => false;
+    public override bool CanWrite => true;
+    public override long Length => throw new NotSupportedException();
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    public override void Flush() { }
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
 }

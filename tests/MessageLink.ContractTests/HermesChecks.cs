@@ -335,6 +335,18 @@ internal static class HermesChecks
         Check(HermesClient.ParseBase("http://host:8642/v1")?.ToString() == "http://host:8642/", "an address copied with /v1");
         Check(HermesClient.ParseBase("https://host/hermes/")?.ToString() == "https://host/hermes/", "a path prefix is kept");
         Check(HermesClient.ParseBase("ftp://host") is null && HermesClient.ParseBase("http://user:pw@host") is null && HermesClient.ParseBase("") is null, "only plain http(s)");
+        // An address the key and the turns would cross a network to unencrypted: http, unless it stays on this computer, is
+        // Tailscale's, or names another container on this container's own network.
+        foreach (var (typed, bare, contained) in new (string, bool, bool)[]
+        {
+            ("192.168.1.20:8642", true, true), ("http://hermes.example:8642", true, true), ("http://[fd00::20]:8642", true, true), ("http://100.63.0.1:8642", true, true),
+            ("https://192.168.1.20:8642", false, false), ("https://hermes.example", false, false),
+            ("127.0.0.1:8642", false, false), ("localhost:8642", false, false), ("http://[::1]:8642", false, false),
+            ("http://100.64.0.5:8642", false, false), ("http://[fd7a:115c:a1e0::5]:8642", false, false), ("http://hermes-pc.tail1234.ts.net:8642", false, false),
+            ("http://hermes:8642", true, false), ("http://host.docker.internal:8642", true, false),
+        })
+            Check(HermesClient.Unencrypted(HermesClient.ParseBase(typed)!, inContainer: false) == bare
+                && HermesClient.Unencrypted(HermesClient.ParseBase(typed)!, inContainer: true) == contained, "encrypted on the way: " + typed);
         var root = new Uri("http://host:8642/");
         Check(HermesClient.Route(root, "default", "models").ToString() == "http://host:8642/v1/models", "the default profile at /v1");
         Check(HermesClient.Route(root, "mltest", "runs").ToString() == "http://host:8642/p/mltest/v1/runs", "a profile at /p/<name>/v1");

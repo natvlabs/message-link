@@ -91,7 +91,9 @@ internal static class MessengerFixChecks
         await RestartRefusesSendsAsync();
         await UnreadyHelperRefusesSendsAsync();
         await SavedListBesideConnectAsync();
+        await ArrivedCardsSayTheyArrivedAsync();
         await NewChatOpensTheChosenAsync();
+        await PageCutToFitGoesOnAsync();
     }
 
     // A conversation is asked for before Messenger has connected, so the list saved last time is read. The read is held
@@ -132,6 +134,66 @@ internal static class MessengerFixChecks
         }
         finally { try { Directory.Delete(root, true); } catch (IOException) { } }
         Console.WriteLine("PASS Messenger's saved list never replaces the list a connection read while it was being read");
+    }
+
+    // A card asked for as its message arrives says so to the helper, which then fetches nothing but a Facebook or Instagram
+    // post (linkpreview.go). One asked for by the open conversation doesn't, and with previews off nothing is asked.
+    private static async Task ArrivedCardsSayTheyArrivedAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "messages-messenger-cards-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var protector = new XorProtector();
+            var asked = new List<string>();
+            var helpers = new FakeHelper((method, parameters, _) =>
+            {
+                if (method == "ui.linkPreviews") lock (asked) asked.Add(parameters.GetRawText());
+                return Task.FromResult<object?>(method switch
+                {
+                    "hello" => new { protocol = 4 },
+                    "session" => new { cookies = new { c_user = "1" } },
+                    "ui.chats" => System.Text.Json.JsonDocument.Parse("[]").RootElement,
+                    _ => new { },
+                });
+            });
+            using var messenger = new MessengerBackend(protector, new MessageLink.App.Services.ProviderAccountSlot(null, root)) { Helper = { Launcher = helpers } };
+            await Within(messenger.ConnectAsync(new() { ["c_user"] = "1" }));
+            var cards = new MessageLink.App.Services.IncomingCardRequester(messenger, null!, null!, _ => { });
+            await Within(cards.RequestAsync("messenger:7", "messenger:m1", linkPreviews: false, listedAsSpam: null));
+            await Within(cards.RequestAsync("messenger:7", "messenger:m1", linkPreviews: true, listedAsSpam: null));
+            await Within(messenger.LoadLinkPreviewsAsync("messenger:7", ["messenger:m1"]));
+            Check(asked.SequenceEqual(["""{"chatId":"7","messageIds":["m1"],"arrived":true}""", """{"chatId":"7","messageIds":["m1"],"arrived":false}"""]));
+        }
+        finally { try { Directory.Delete(root, true); } catch (IOException) { } }
+        Console.WriteLine("PASS a card asked for as its Messenger message arrives says so to the helper, one for the open conversation does not, and none is asked with previews off");
+    }
+
+    // The helper leaves older messages out of a page of very long ones, so a page shorter than what was asked for isn't
+    // always the last. The helper is a stand-in.
+    private static async Task PageCutToFitGoesOnAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "messages-messenger-cutpage-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var protector = new XorProtector();
+            var cut = true;
+            var helpers = new FakeHelper((method, _, _) => Task.FromResult<object?>(method switch
+            {
+                "hello" => new { protocol = 4 },
+                "session" => new { cookies = new { c_user = "1" } },
+                "ui.chats" => System.Text.Json.JsonDocument.Parse(Row("7", "Long")).RootElement,
+                "ui.messagePage" => new { messages = new[] { new { id = "m", chatId = "7", sender = "2", text = "Words", at = "2026-01-01T00:00:01Z" } }, more = cut, refreshing = false },
+                _ => new { },
+            }));
+            using var messenger = new MessengerBackend(protector, new MessageLink.App.Services.ProviderAccountSlot(null, root)) { Helper = { Launcher = helpers } };
+            await Within(messenger.ConnectAsync(new() { ["c_user"] = "1" }));
+            var page = await Within(messenger.GetMessagesAsync("messenger:7"));
+            Check(page.HasMore && page.OldestCursor == DateTimeOffset.Parse("2026-01-01T00:00:01Z").ToUnixTimeMilliseconds().ToString());
+            cut = false;
+            Check(!(await Within(messenger.GetMessagesAsync("messenger:7", page.OldestCursor))).HasMore);
+        }
+        finally { try { Directory.Delete(root, true); } catch (IOException) { } }
+        Console.WriteLine("PASS A Messenger page cut to fit its reply goes on to an older one, and a short last page ends there");
     }
 
     private static string Row(string id, string title) =>

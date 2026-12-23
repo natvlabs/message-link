@@ -111,42 +111,38 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         override val tokenChanges get() = com.natvlabs.messagelink.push.PhonePushes.tokenChanges
     }
 
-    /** A conversation a tapped notification asked for, by its service's id, until the list has it open. */
-    var openRequest by mutableStateOf<String?>(null)
-        private set
-    // When it was asked for, whether the list had rows then (a cold start has none) and from where, for the diary's line
-    // once it opens: a tapped notification shows the list first, and the conversation slides in over it.
-    private var openAsked = 0L
-    private var openListed = false
-    private var openVia = ""
+    /** A conversation asked for by a tapped notification, a search result or another app, until the list has it open. */
+    private val openRequests = OpenRequests(::listIdOf, ::hand)
+    val openRequest get() = openRequests.current
+    /** That conversation with the row the list shows it in, once it has one. */
+    val listedRequest get() = openRequests.listed
 
     /** The page of the services' own notification settings, asked for by the server status notice (ServerWatch) until it shows. */
     var servicesPageRequest by mutableStateOf(false)
 
-    /** [via], for the diary only: notification (a tapped notification or conversation shortcut), search or share. */
-    fun requestOpen(chatId: String, via: String = "notification") {
-        openRequest = chatId
-        openAsked = android.os.SystemClock.uptimeMillis()
-        openListed = chats.isNotEmpty()
-        openVia = via
+    /** Opens [chatId] once the list has it (MessageLinkApp), with what another app [sent] waiting in its composer. */
+    fun requestOpen(chatId: String, via: OpenRequest.Via, sent: Shared? = null) {
+        openRequests.ask(OpenRequest(chatId, via, android.os.SystemClock.uptimeMillis(), listed = chats.isNotEmpty(), sent))
         live?.warm(chatId)
     }
 
-    /**
-     * A conversation asked for from outside the app (a notification, a shortcut, a share) is waiting: it opens where the app opens, without sliding in over
-     * the list, and Android's splash waits for it. One picked from search inside the app slides in as any tap does.
-     */
-    val openFromOutside get() = openRequest != null && openVia != "search"
+    private fun hand(chatId: String, sent: Shared) { handed.add(chatId, sent); handings++ }
 
     /** The id the list shows for [chatId]: its own, or the merge it belongs to; null while the list does not have it. */
     fun listIdOf(chatId: String): String? = chats.firstOrNull { chat -> chat.id == chatId || chatId in chat.sourceChatIds || chat.members.any { it.chatId == chatId } }?.id
 
-    /** The asked-for conversation is open (MessageLinkApp), [animated] whether it slid in (openSlides), for the diary only. */
-    fun openRequestDone(animated: Boolean) {
-        if (openRequest != null && openAsked != 0L) diary(openRequestLine(android.os.SystemClock.uptimeMillis() - openAsked, openListed, animated, openVia))
-        openRequest = null
-        openAsked = 0L
+    /**
+     * [request] is about to open as [id] (MessageLinkApp), [animated] whether it slides in (openSlides), for the diary only; false when another has taken its
+     * place, and nothing is to open.
+     */
+    fun openingRequest(request: OpenRequest, id: String, animated: Boolean): Boolean {
+        if (!openRequests.open(request, id) { chat, byAnotherApp -> live?.asked(chat, byAnotherApp) }) return false
+        diary(request.line(android.os.SystemClock.uptimeMillis(), animated))
+        return true
     }
+
+    /** The person picked [id] by name in the app: one another app opened is read from now on, also when it is open already (LiveInbox.asked). */
+    fun picked(id: String) { live?.asked(id, byAnotherApp = false) }
 
     /** Send later is offered: against a server that keeps and sends it itself (its state says so; the demo's does). */
     var canSchedule by mutableStateOf(true)
@@ -766,7 +762,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         this.saved = com.natvlabs.messagelink.model.SavedList()
         watch(inbox)
         inbox.start()
-        openRequest?.let { inbox.warm(it) }
+        openRequest?.let { inbox.warm(it.chatId) }
     }
 
     // What the screens draw, from [inbox] as it changes (the joined server's or the demo's).
@@ -1065,7 +1061,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         val id = match.message.chatId ?: match.chat.id
         val listed = listIdOf(id)
         openAt = com.natvlabs.messagelink.live.OpenAt(listed ?: id, match.message.sourceId ?: match.message.id, id, match.message.at)
-        requestOpen(id, via = "search")
+        requestOpen(id, OpenRequest.Via.Search)
         if (listed == null) match.source?.let { live?.showSearchConversation(it.chat) }
     }
 
@@ -1116,10 +1112,14 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     /** Try again on a conversation whose page didn't come: asked once more, once per tap. */
     fun retryPage(id: String) { live?.retryPage(id) }
 
-    /** The conversation left the screen; [recreating] when Android makes the screen again (a theme change), and it is about to be back. */
+    /**
+     * No screen shows the conversation any more (ComposerSession.left); [recreating] when Android makes the screen again (a theme change), and it is about
+     * to be back.
+     */
     fun closed(id: String, recreating: Boolean) {
         openAt = openAtAfter(id, openAt, recreating)
-        live?.close(id)
+        // An open conversation that became part of a merge goes on as it, in place (MessageLinkApp).
+        live?.close(id, goesOn = recreating || listIdOf(id).let { it != null && it != id })
     }
 
     /** The person touched the open conversation's messages or composer: one another app opened is read from now on (LiveInbox.touched). */
@@ -1330,57 +1330,54 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     class Shared(val text: String, val files: List<com.natvlabs.messagelink.model.OutgoingFile>, val problem: String?)
 
     /** A share waiting for its conversation (MessageLinkApp asks which); null when there is none. */
-    var sharing by mutableStateOf<Shared?>(null)
-        private set
-    private val handed = HashMap<String, Shared>()
+    val sharing: Shared? get() = unplaced.current
+    private val unplaced = UnplacedShares()
+    private val handed = WaitingShares(::listIdOf)
+    private val shares = SharesInTurn(viewModelScope)
 
     /** Counts shares handed to a conversation, so one already open takes a second into its composer. */
     var handings by mutableStateOf(0)
         private set
 
     /**
-     * Reads what another app shared, at once, while the activity may still read it; then asks for the conversation, or, when one of this app's
-     * conversations was picked in Android's share sheet ([to]), opens that one with the share in its composer. One the list no longer has asks after all.
+     * Reads what another app shared, [uris] and all, at once, while the activity may still read it; then, once the shares before it have gone where they
+     * were going, asks for the conversation, or, when one of this app's conversations was picked in Android's share sheet ([to]), opens that one with the
+     * share in its composer. One the list no longer has asks after all.
      */
-    fun receiveShare(text: String, uris: List<android.net.Uri>, to: String? = null) {
-        if (text.isBlank() && uris.isEmpty()) return
-        viewModelScope.launch {
-            val (files, problem) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.natvlabs.messagelink.ui.conversation.readPicked(getApplication(), uris)
-            }
-            val shared = Shared(text, files, problem)
+    fun receiveShare(text: String, to: String? = null, uris: suspend () -> List<android.net.Uri> = { emptyList() }) = shares.add(
+        read = {
+            val offered = uris()
+            if (text.isBlank() && offered.isEmpty()) null
+            else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.natvlabs.messagelink.ui.conversation.readPicked(getApplication(), offered) }
+                .let { (files, problem) -> Shared(text, files, problem) }
+        },
+        hand = { shared ->
             // A share is most often a cold start, with the list not read yet: its conversation is waited for a while rather than
             // asked again in the sheet. Only while the list can still bring it: a shortcut to a conversation since deleted or left
             // would otherwise hold the sheet back ten seconds with nothing shown.
             fun opening() = mode is Mode.Opening || mode is Mode.Unopened || mode is Mode.Live && (loading || chats.isEmpty())
-            val listed = to?.let { asked ->
-                listIdOf(asked) ?: if (!opening()) null else kotlinx.coroutines.withTimeoutOrNull(SHARE_WAIT_MS) {
-                    androidx.compose.runtime.snapshotFlow { listIdOf(asked) ?: if (opening()) null else "" }.first { it != null }
-                }?.ifEmpty { null }
-            }
+            val listed = to?.let { asked -> listedWithin(SHARE_WAIT_MS, coming = ::opening) { listIdOf(asked) } }
             // A Hermes thread is never a share target, whatever names it.
             val id = listed?.takeIf { chat(it)?.hermes != true && !com.natvlabs.messagelink.live.isHermes(it) }
-            if (id == null) sharing = shared else {
-                handed[id] = shared
-                handings++
-                requestOpen(id, via = "share")
-            }
-        }
-    }
+            if (id == null) unplaced.add(shared) else requestOpen(id, OpenRequest.Via.Share, shared)
+        },
+    )
 
     /** The share goes to [chatId]'s composer, where it waits for Send. */
     fun shareTo(chatId: String) {
         if (chat(chatId)?.hermes == true) return
-        sharing?.let { handed[chatId] = it; handings++ }
-        sharing = null
+        unplaced.settle()?.let { hand(chatId, it) }
     }
+
+    /** The person sees the question about [shared]. */
+    fun shareAsked(shared: Shared) = unplaced.asked(shared)
 
     fun dropShare() {
-        sharing = null
+        unplaced.settle()
     }
 
-    /** What was shared to [chatId], once. */
-    fun takeShared(chatId: String): Shared? = handed.remove(chatId)
+    /** Everything shared to [chatId], once and in the order it came. */
+    fun takeShared(chatId: String): List<Shared> = handed.take(chatId)
 
     /** A number another app asked to text (the dialer's Message, an sms: link), with any words it filled in; null when there is none. */
     class Texting(val number: String, val body: String)
@@ -1395,19 +1392,19 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     fun textingDone() { texting = null }
 
     /**
-     * The Google Messages conversation with [to]'s number, the one already here or a new one (the server looks for it before starting one), with its
-     * words waiting in the composer as a share's do. Null when it could not be opened: no Google Messages account, or the server said no.
+     * Opens the Google Messages conversation with [to]'s number, the one already here or a new one (the server looks for it before starting one), with its
+     * words waiting in the composer as a share's do. False when it could not be opened: no Google Messages account, the server said no, or the list never
+     * showed it. Words that came with one never shown are asked about, as a share whose conversation is gone is.
      */
-    suspend fun openTexting(to: Texting): String? {
-        val google = directories().firstOrNull { it.service == Service.GoogleMessages && it.contacts?.canStart == true } ?: return null
+    suspend fun openTexting(to: Texting): Boolean {
+        val google = directories().firstOrNull { it.service == Service.GoogleMessages && it.contacts?.canStart == true } ?: return false
         val started = startChat(ContactPerson(accountId = google.accountId, id = to.number, name = to.number, phone = to.number))
-        val opened = (started as? LiveInbox.Started.Opened)?.id ?: return null
-        // A conversation already in a merge opens as the merge, as the list shows it.
-        val id = listIdOf(opened) ?: opened
-        if (to.body.isNotBlank()) handed[id] = Shared(to.body, emptyList(), null)
-        // Any app or web page can ask for this: the conversation opens, but is not marked read until the person touches or types in it.
-        live?.holdRead(id)
-        return id
+        val opened = (started as? LiveInbox.Started.Opened)?.id ?: return false
+        val sent = to.body.takeIf { it.isNotBlank() }?.let { Shared(it, emptyList(), null) }
+        // Listed as it was started (LiveInbox.opened), so found at once; one already in a merge opens as the merge.
+        val id = listedWithin(SHARE_WAIT_MS) { listIdOf(opened) }
+        if (id != null) requestOpen(id, OpenRequest.Via.Texting, sent) else unplaced.add(sent ?: return false)
+        return true
     }
 
     /** The composer changed: typing for the person on the other side, as the PC sends it (LiveInbox.composing). */
@@ -1921,13 +1918,6 @@ data class LabelChoice(val id: String, val name: String, val colour: LabelColour
 
 /** The PC's label colour keys (LabelColors), as the list draws them; an unknown one reads as red. */
 fun labelColourOf(key: String): LabelColour = LabelColour.entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: LabelColour.Red
-
-/**
- * The diary's line for a conversation asked for (a tapped notification, a search result, a share) once the list had it and it
- * opened: how long it waited, whether the list had rows when it was asked for, whether it slid in (openSlides) and from where.
- */
-internal fun openRequestLine(waitedMs: Long, listed: Boolean, animated: Boolean, via: String) =
-    "open request waited_ms=$waitedMs listed=${if (listed) "yes" else "no"} animated=${if (animated) "yes" else "no"} via=$via"
 
 /**
  * One search blank at a time for [times] (InboxStore's search_blank): begun when a search over more than 300 rows has nothing to

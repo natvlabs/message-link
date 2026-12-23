@@ -41,7 +41,15 @@ internal sealed class ManualClock(DateTimeOffset start, TimeZoneInfo? zone = nul
     // the module waits.
     public Action? OnWait { get; set; }
 
-    public override DateTimeOffset GetUtcNow() => Now;
+    // Runs as the time is read, so a check can move it between two readings of one request.
+    public Action? OnRead { get; set; }
+
+    public override DateTimeOffset GetUtcNow()
+    {
+        OnRead?.Invoke();
+        return Now;
+    }
+
     public override long GetTimestamp() => Timers == ClockTimers.Real ? System.GetTimestamp() : Now.UtcTicks;
     public override long TimestampFrequency => Timers == ClockTimers.Real ? System.TimestampFrequency : TimeSpan.TicksPerSecond;
     public override TimeZoneInfo LocalTimeZone { get; } = zone ?? TimeZoneInfo.Utc;

@@ -22,8 +22,7 @@ internal static class TranscriptChecks
 
     private static void Escaping()
     {
-        // Message text is read the way the bubble reads it (MessageText: markup is formatting, never code), so a script
-        // element in a message is dropped; a name, a title and plain comparison signs are written as characters.
+        // Message text is written as the bubble shows it (MessageText: as typed), so a script element in a message, a name or a title is written as characters.
         var messages = new[]
         {
             Message("1", At(12, 4), "if a < b && c > d say \"hi\""),
@@ -32,7 +31,8 @@ internal static class TranscriptChecks
         var lines = ConversationTranscript.Lines(messages, _ => "Messenger", false, Zone, _ => "<script>alert(2)</script>");
         var html = ConversationTranscript.ToHtml("<b>Title</b>", "Header <i>x</i> & \"y\"", lines, Zone);
         Check(!html.Contains("<script", StringComparison.OrdinalIgnoreCase) && html.Contains("&lt;script&gt;alert(2)&lt;/script&gt;", StringComparison.Ordinal));
-        Check(html.Contains("if a &lt; b &amp;&amp; c &gt; d say &quot;hi&quot;", StringComparison.Ordinal) && !html.Contains("alert(1)", StringComparison.Ordinal));
+        Check(html.Contains("if a &lt; b &amp;&amp; c &gt; d say &quot;hi&quot;", StringComparison.Ordinal) &&
+            html.Contains("&lt;script&gt;alert(1)&lt;/script&gt;after", StringComparison.Ordinal));
         Check(html.Contains("&lt;b&gt;Title&lt;/b&gt;", StringComparison.Ordinal) && html.Contains("Header &lt;i&gt;x&lt;/i&gt; &amp; &quot;y&quot;", StringComparison.Ordinal));
         Check(!html.Contains("<b>Title</b>", StringComparison.Ordinal) && !html.Contains("<i>x</i>", StringComparison.Ordinal));
         Check(html.Contains("<meta charset=\"utf-8\">", StringComparison.Ordinal));

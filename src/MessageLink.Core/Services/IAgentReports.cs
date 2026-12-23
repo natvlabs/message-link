@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using MessageLink.Core.Messaging;
 
 namespace MessageLink.Core.Services;
 
@@ -37,10 +38,12 @@ public interface IAgentReports
     Task<AgentReportResult> DeliverReportAsync(byte[] tokenHash, string text, string? key, CancellationToken cancellationToken = default);
 
     /// <summary>Puts a file in the token's thread, as a report with an attachment and <paramref name="caption"/>
-    /// (cleaned, or null) as its text. It counts as one report against the reports' limits, and is refused whole when
-    /// the space kept for the agent's files can't hold it (<see cref="AgentReportOutcome.SpaceFull"/>, with a line in
-    /// the thread naming it).</summary>
-    Task<AgentReportResult> DeliverFileAsync(byte[] tokenHash, AgentReportFile file, string? caption, string? key, CancellationToken cancellationToken = default);
+    /// (cleaned, or null) as its text. <paramref name="receive"/> takes the file in, and is asked only while the
+    /// profile is within the reports' limits. The file counts as one report against them, and so does one that was
+    /// taken in and added no report, however it failed, so a token whose uploads keep failing runs out as any other
+    /// does. It is refused whole when the space kept for the agent's files can't hold it
+    /// (<see cref="AgentReportOutcome.SpaceFull"/>, with a line in the thread naming it).</summary>
+    Task<AgentReportResult> DeliverFileAsync(byte[] tokenHash, string? key, Func<Task<AgentReportUpload>> receive, CancellationToken cancellationToken = default);
 
     /// <summary>A file the user sent the token's thread, for the agent to fetch (<c>ml-report --get</c>); null for a
     /// token that isn't live, an id it doesn't own, and every file the agent sent itself, so the door answers all of
@@ -140,8 +143,23 @@ public sealed record AgentSetupState(AgentSetupPhase Phase, DateTimeOffset? Expi
     string? Problem = null, IReadOnlyList<string>? Tried = null, string? Hermes = null, string? Profile = null, IReadOnlyList<string>? Profiles = null);
 
 /// <summary><c>SpaceFull</c>: a file the space kept for the agent's files can't hold (nothing old is removed to make
-/// room).</summary>
-public enum AgentReportOutcome { Delivered, Duplicate, KeyReused, Unknown, Limited, Unavailable, Ready, SpaceFull }
+/// room). <c>NotReceived</c>: no file was taken in, which whoever was taking it in knows the reason of.</summary>
+public enum AgentReportOutcome { Delivered, Duplicate, KeyReused, Unknown, Limited, Unavailable, Ready, SpaceFull, NotReceived }
+
+/// <summary>What taking in a posted file came to.</summary>
+public abstract record AgentReportUpload
+{
+    private AgentReportUpload() { }
+
+    /// <summary>The whole file, with its caption (cleaned, or null).</summary>
+    public sealed record Received(AgentReportFile File, string? Caption) : AgentReportUpload;
+
+    /// <summary>It broke off, took too long or wasn't a file: an attempt, which counts.</summary>
+    public sealed record Failed : AgentReportUpload;
+
+    /// <summary>Nothing was read, because another transfer has the place: no attempt.</summary>
+    public sealed record Busy : AgentReportUpload;
+}
 
 /// <summary>A file posted with a report token: its name as kept (<see cref="AgentReportRules.FileName"/>), its type and
 /// its bytes (1 to <see cref="AgentReportRules.MaxFileBytes"/>).</summary>
@@ -212,8 +230,8 @@ public static class AgentReportRules
     public const int MaxFileNameLength = 200;
 
     /// <summary>
-    /// A file's name as kept and shown: the last part of any path, cleaned as a report's text is (no control or
-    /// bidirectional characters, so a name can't turn round how its extension reads), with the characters Windows can't
+    /// A file's name as kept and shown: the last part of any path, cleaned as a report's text is (no character nobody
+    /// can see, so a name can't turn round how its extension reads), with the characters Windows can't
     /// save a name with replaced, cut to <see cref="MaxFileNameLength"/> keeping its extension; "file" when nothing is
     /// left.
     /// </summary>
@@ -222,10 +240,8 @@ public static class AgentReportRules
         var last = (name ?? "").Replace('\\', '/');
         last = last[(last.LastIndexOf('/') + 1)..];
         var kept = new StringBuilder(last.Length);
-        // Cleaned first (a lone carriage return becomes a newline there), then on one line, without the marks that set
-        // a direction either.
-        foreach (var c in Clean(last).Replace('\n', ' ').Replace('\t', ' '))
-            if (c is not ((char)0x061C or (char)0x200E or (char)0x200F)) kept.Append(c is ':' or '*' or '?' or '"' or '<' or '>' or '|' ? '_' : c);
+        // Cleaned first (a lone carriage return becomes a newline there), then on one line.
+        foreach (var c in Clean(last).Replace('\n', ' ').Replace('\t', ' ')) kept.Append(c is ':' or '*' or '?' or '"' or '<' or '>' or '|' ? '_' : c);
         var cleaned = kept.ToString().Trim().TrimEnd('.').Trim();
         if (cleaned.Length > MaxFileNameLength)
         {
@@ -284,23 +300,12 @@ public static class AgentReportRules
         key is { Length: > 0 and <= MaxKeyLength } && key.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
 
     /// <summary>
-    /// The text as kept: control characters other than newline and tab removed, and the bidirectional controls
-    /// (U+202A-U+202E, U+2066-U+2069) so a report cannot turn round how an address or a name reads; carriage returns
-    /// become newlines; trimmed. A report is 1 to <see cref="MaxChars"/> of these.
+    /// The text as kept: without the characters nobody can see (<see cref="UnseenText"/>), so a report says nothing its
+    /// reader doesn't see and cannot turn round how an address or a name reads; carriage returns become newlines;
+    /// trimmed. A report is 1 to <see cref="MaxChars"/> of these.
     /// </summary>
-    public static string Clean(string text)
-    {
-        var kept = new StringBuilder(text.Length);
-        for (var i = 0; i < text.Length; i++)
-        {
-            var c = text[i];
-            if (c == '\r') { if (i + 1 >= text.Length || text[i + 1] != '\n') kept.Append('\n'); continue; }
-            if (c is '\n' or '\t') { kept.Append(c); continue; }
-            if (char.IsControl(c) || c is >= '‪' and <= '‮' or >= '⁦' and <= '⁩') continue;
-            kept.Append(c);
-        }
-        return kept.ToString().Trim();
-    }
+    public static string Clean(string text) =>
+        UnseenText.Replace(text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'), "").Trim();
 
     /// <summary>The SHA-256 of the cleaned text, which a reused key is compared by.</summary>
     public static string Digest(string cleaned) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(cleaned)));

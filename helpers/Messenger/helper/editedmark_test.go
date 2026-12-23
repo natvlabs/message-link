@@ -66,7 +66,7 @@ func TestOrdinaryEditKeepsItsMarkThroughRefreshAndRestart(t *testing.T) {
 		t.Fatal("an edit count did not mark the message edited")
 	}
 	// And a stored copy restored over the refreshed message keeps the corrected words and mark.
-	fresh.addEncrypted(7, "m", 42, "first", "", 1000, false)
+	fresh.addKept(7, "m", 42, "first", "", 1000, false)
 	if edited(fresh) == 0 {
 		t.Fatal("re-adding the message dropped its edit")
 	}

@@ -17,11 +17,11 @@ namespace MessageLink.Server.Network;
 internal sealed record ServerPageBackups(ServerBackupService Service, Func<CancellationToken, Task<int>> SignedIn,
     Func<CancellationToken, Task<(int SignedOut, int Left, bool Failed)>> SignOutAll, Func<string, bool> Restart);
 
-// The Backups card, the restore from a backup with its review of the devices, and Reset server. Every step that changes
-// something asks for the page's password again, as a pairing code does; a restore and a reset ask for more (a
-// confirmation that the old server is off, the word RESET typed). The backup's password is never put in an address or a
-// page: between the choice of file and the review of the devices it waits in memory, under a random id, for ten
-// minutes.
+// The Backups card, the restore from a backup with its review of the devices, and Reset server. A backup holds every
+// conversation, so where backups go, their password, a restore and a reset ask for the page's password every time
+// (BackupRoutes); a restore and a reset ask for more (a confirmation that the old server is off, the word RESET typed).
+// The backup's password is never put in an address or a page: between the choice of file and the review of the devices
+// it waits in memory, under a random id, for ten minutes.
 internal sealed partial class ServerPage
 {
     private const int MaxBackupForm = 8 * 1024;
@@ -39,16 +39,26 @@ internal sealed partial class ServerPage
     // one button. GET of a form's own path goes home.
     private static IEnumerable<Route> BackupRoutes =>
     [
-        new("/backups", Verbs.Both, (page, call) => call.Post ? page.BackupsAsync(call.Context, call.Form!, call.Session) : Gone(call)) { Body = MaxBackupForm, Present = HasBackups, Place = "/manage/backups" },
-        new("/backups/location", Verbs.Get, (page, call) => page.LocationAsync(call)) { Present = HasBackups, Place = "/manage/backups" },
-        new("/backups/connect", Verbs.Both, (page, call) => page.ConnectAsync(call)) { Body = MaxBackupForm, Present = HasBackups, Place = "/manage/backups" },
-        new("/backups/browse", Verbs.Both, (page, call) => page.BrowseAsync(call)) { Body = MaxBackupForm, Present = HasBackups, Place = "/manage/backups" },
-        new("/backups/share", Verbs.Both, (page, call) => page.BrowseShareAsync(call)) { Body = MaxBackupForm, Present = HasBackups, Place = "/manage/backups" },
-        new("/backups/password", Verbs.Both, (page, call) => page.BackupPasswordAsync(call.Context, call.Form, call.Token)) { Body = MaxBackupForm, Present = HasBackups, Place = "/manage/backups" },
-        new("/restore", Verbs.Both, (page, call) => page.RestoreAsync(call.Context, call.Form, call.Token)) { Body = MaxBackupForm, Present = HasBackups, Place = "/manage/backups" },
-        new("/restore/review", Verbs.Both, (page, call) => call.Post ? page.RestoreReviewAsync(call.Context, call.Form!, call.Token) : Gone(call))
+        new("/backups", new Dictionary<string, PasswordRule>
+        {
+            ["folder"] = PasswordRule.EveryTimeAfterSetup("backup_location"),
+            ["share_held"] = PasswordRule.EveryTimeAfterSetup("backup_location"),
+            ["off"] = PasswordRule.UnlessRecent("backups_off"),
+            ["on"] = PasswordRule.None("backs up to the place and with the password already chosen"),
+            ["now"] = PasswordRule.None("backs up to the place and with the password already chosen"),
+            ["check"] = PasswordRule.None("reads the latest backup and says how it went"),
+            ["test"] = PasswordRule.None("writes a test file to the place already chosen"),
+            ["cancel"] = PasswordRule.None("leaves the server as it is"),
+        }, (page, call) => call.Post ? page.BackupsAsync(call) : Gone(call)) { Body = MaxBackupForm, Present = HasBackups, Place = "/manage/backups" },
+        new("/backups/location", (page, call) => page.LocationAsync(call)) { Present = HasBackups, Place = "/manage/backups" },
+        new("/backups/connect", new Dictionary<string, PasswordRule> { ["saved"] = PasswordRule.UnlessRecent("backup_connect"), ["sign_in"] = PasswordRule.UnlessRecent("backup_connect") }, (page, call) => page.ConnectAsync(call)) { Body = MaxBackupForm, Present = HasBackups, Place = "/manage/backups" },
+        new("/backups/browse", PasswordRule.UnlessRecent("backup_new_folder"), (page, call) => page.BrowseAsync(call)) { Body = MaxBackupForm, Present = HasBackups, Place = "/manage/backups" },
+        new("/backups/share", PasswordRule.UnlessRecent("backup_new_folder"), (page, call) => page.BrowseShareAsync(call)) { Body = MaxBackupForm, Present = HasBackups, Place = "/manage/backups" },
+        new("/backups/password", PasswordRule.EveryTimeAfterSetup("backup_password"), (page, call) => page.BackupPasswordAsync(call)) { Body = MaxBackupForm, Present = HasBackups, Place = "/manage/backups" },
+        new("/restore", PasswordRule.None("only reads a backup, with that backup's own password"), (page, call) => page.RestoreAsync(call.Context, call.Form, call.Token)) { Body = MaxBackupForm, Present = HasBackups, Place = "/manage/backups" },
+        new("/restore/review", PasswordRule.EveryTime("restore"), (page, call) => call.Post ? page.RestoreReviewAsync(call.Context, call.Form!, call.Token) : Gone(call))
             { Body = MaxBackupForm, Present = HasBackups, Place = "/manage/backups" },
-        new("/reset", Verbs.Both, (page, call) => page.ResetAsync(call.Context, call.Form, call.Token)) { Body = MaxBackupForm, Present = HasBackups },
+        new("/reset", PasswordRule.EveryTime("reset"), (page, call) => page.ResetAsync(call.Context, call.Form, call.Token)) { Body = MaxBackupForm, Present = HasBackups },
     ];
 
     private static bool HasBackups(ServerPage page) => page.backups is not null;
@@ -68,6 +78,8 @@ internal sealed partial class ServerPage
         "backup_folder_fixed" => "This server's backup folder is set where it was installed, so it can't be changed here.",
         "backup_folder_path" => "Enter a server name, a share name and a folder within that share. Don't use .. or a full path in the subfolder box.",
         "backup_folder_auth" => "The share refused that sign-in. Check the username, password and domain.",
+        "backup_folder_unproven" => ServerBackupStanding.Failure("unproven"),
+        "backup_folder_dfs" => ServerBackupStanding.Failure("dfs"),
         "backup_folder_share" => "That share wasn't found on the server. Check its name.",
         "backup_folder_unavailable" => "The file server didn't answer. Check its address and connection.",
         "backup_folder_busy" => "A backup or check is running. Wait for it to finish, then try again.",
@@ -127,6 +139,8 @@ internal sealed partial class ServerPage
         // A choice that took names the place, so it's clear which one did.
         if (done == "backup_folder" && service.Folder is { } now) body.Append(Notice("Backups go to " + now + " now."));
         else if (FolderWords(done) is { } folderSaid) body.Append(Notice(folderSaid));
+        // Elsewhere the page around the card says it.
+        else if (fromSteps && done == "backup_password") body.Append(Notice(DoneWords(done)!));
         if (ServerRestore.LastOutcome(service.Paths) is { } outcome && time.GetUtcNow() - outcome.At < TimeSpan.FromDays(2))
             body.Append(Notice(OutcomeWords(outcome)));
         // A reset or a restore chosen while the server could not start again by itself waits for the next start; it can
@@ -156,7 +170,7 @@ internal sealed partial class ServerPage
             ServerBackupStates.NoPassword => "Set a password to start. Backups are sealed with it, so a lost password means the backups are lost.",
             ServerBackupStates.Failing when status.Failure == "messenger" => "The last backup is incomplete. " +
                 (service.Settings.MessengerLeftOut == "not_connected" ? "A Messenger account wasn't connected." : "Messenger history couldn't be read.") + " Daily backups continue.",
-            ServerBackupStates.Failing => "The last backup failed. " + ServerBackupStanding.Failure(status.Failure) + (status.Failure == "auth" ? " Backups wait until you update the share sign-in." : " See the next backup time below."),
+            ServerBackupStates.Failing => "The last backup failed. " + ServerBackupStanding.Failure(status.Failure) + (ServerBackupStanding.SignInRefused(status.Failure) ? " Backups wait until you update the share sign-in." + (service.Unsaved ? " " + ServerBackupStanding.Failure("settings") : "") : " See the next backup time below."),
             _ when status.Stale => "No backup has worked for two days.",
             _ => null,
         };
@@ -187,7 +201,7 @@ internal sealed partial class ServerPage
         body.Append(LocationLine(fromSteps));
         // No password stops every backup: its line stands out, and its button is the page's main one.
         body.Append(Row("Backup password", "You need this password to restore a backup. Without it, the backups can't be opened.", status.HasPassword ? null : "Not set",
-            "<a class=\"button" + (status.HasPassword ? " quiet" : "") + "\" href=\"/backups/password\" aria-label=\"" + (status.HasPassword ? "Change the password" : "Set a password") + "\">"
+            "<a class=\"button" + (status.HasPassword ? " quiet" : "") + "\" href=\"/backups/password" + (fromSteps ? "?from=steps" : "") + "\" aria-label=\"" + (status.HasPassword ? "Change the password" : "Set a password") + "\">"
             + (status.HasPassword ? "Change…" : "Set password") + "</a>", warn: !status.HasPassword, id: "password", kind: status.HasPassword ? null : "need"));
         body.Append("</div><div class=\"sh\"><h2>Restore</h2></div><div class=\"box\">");
         // A restore goes only onto a server with no service signed in; one in use is reset first.
@@ -210,6 +224,7 @@ internal sealed partial class ServerPage
         "online_only" => "The latest backup is stored online only, so it wasn't checked.",
         "unsupported" => "The latest backup was made by a newer version.",
         "retired" => "The latest backup was made in an older format. The next backup replaces it.",
+        _ when ServerBackupStanding.OwnDisk(check) => "The latest backup wasn't checked. " + ServerBackupStanding.Failure(check),
         "unsaved" => "The check finished, but its result couldn't be saved. Check the server's disk space and permissions.",
         _ => "Not checked.",
     };
@@ -242,12 +257,12 @@ internal sealed partial class ServerPage
         _ => "The restore didn't finish, and nothing was changed. Try again.",
     };
 
-    // POST /backups: Back up now, Check latest, on and off. The sign-in is enough: none of them gives anything to
-    // anyone.
-    private async Task BackupsAsync(HttpContext context, IFormCollection form, string? session)
+    // POST /backups: Back up now, Check latest, on and off, and the place chosen.
+    private async Task BackupsAsync(Call call)
     {
+        var (context, form) = (call.Context, call.Form!);
         var service = backups!.Service;
-        switch (form["do"].ToString())
+        switch (call.Step.Button)
         {
             case "now":
                 var started = await service.RunAsync(context.RequestAborted).ConfigureAwait(false);
@@ -264,7 +279,9 @@ internal sealed partial class ServerPage
                 return;
             case "on":
             case "off":
-                try { service.SetEnabled(form["do"] == "on"); }
+                string AskOff(string? problem) => AskBody(context, "/backups", call.Token, "Turn off daily backups? The backups already made are kept.", "Turn off", problem, does: "off", cancel: "/manage/backups");
+                if (await PasswordAgainAsync(context, form, "Turn off daily backups", AskOff).ConfigureAwait(false) is null) return;
+                try { service.SetEnabled(call.Step.Button == "on"); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
                     await PlainAsync(context, 500, "The server couldn't save the backup schedule. Try again.").ConfigureAwait(false);
@@ -274,13 +291,17 @@ internal sealed partial class ServerPage
                 return;
             case "folder":
                 var typed = form["folder"].ToString();
-                var chosen = service.ChooseFolder(typed);
                 var fromSteps = form["from"].ToString() == "steps";
+                var (go, pass) = await PasswordForFolderAsync(call, LocationTitle,
+                    problem => AskLocation(context, call.Token, typed, "folder", Hidden("folder", typed) + Hidden("via", form["via"].ToString()), fromSteps, problem)).ConfigureAwait(false);
+                if (!go) return;
+                var chosen = service.ChooseFolder(typed);
                 log($"server page backup folder outcome={chosen}");
+                if (chosen is "chosen" or "chosen_settings" && pass is not null) passwordAgain.Spend(pass);
                 // Back to Backups when it took (or was kept without its schedule); else where the choice was made,
                 // saying why: the browser at that folder, or the location screen with what was typed still in its box.
                 Redirect(context.Response, chosen is "chosen" or "chosen_settings" ? CardWith(fromSteps, chosen == "chosen" ? null : chosen)
-                    : form["via"].ToString() == "browse" ? BrowseAt(typed, fromSteps, chosen) : LocationAt(fromSteps, chosen, typed));
+                    : form["via"].ToString() == "browse" ? BrowseAt(typed, fromSteps, chosen, pass) : LocationAt(fromSteps, chosen, typed, pass));
                 return;
             case "test":
                 // The location in use, checked as a new choice is; the answer is said on the location screen.
@@ -288,29 +309,28 @@ internal sealed partial class ServerPage
                 Redirect(context.Response, Address("/backups/location", ("tested", tested), ("from", StepsOf(form["from"].ToString() == "steps"))));
                 return;
             case "share_held":
-                await ChooseHeldShareAsync(context, form, session).ConfigureAwait(false);
-                return;
-            default:
-                Redirect(context.Response, "/");
+                await ChooseHeldShareAsync(call).ConfigureAwait(false);
                 return;
         }
     }
 
     // The backup's password, with the page's own: whoever sets it decides who can read every backup from now on.
-    private async Task BackupPasswordAsync(HttpContext context, IFormCollection? form, string token)
+    private async Task BackupPasswordAsync(Call call)
     {
         const string title = "Backup password";
+        var (context, form) = (call.Context, call.Form);
+        var fromSteps = call.Field("from") == "steps";
         string Ask(string? problem, string? field = null)
         {
             var body = new StringBuilder("<section>");
             if (problem is not null) body.Append(Problem(problem));
             body.Append(Para("Backups are sealed with this password. Without it nobody can read them, the server included: if it's lost, the backups are lost. Keep it somewhere safe, away from the server."))
                 .Append(Para("A new password is used from the next backup on; the backups made before stay sealed with the old one."))
-                .Append("<form method=\"post\" action=\"/backups/password\"><input type=\"hidden\" name=\"form\" value=\"").Append(Html(token)).Append("\">")
+                .Append(FormStart("/backups/password", call.Token, fromSteps))
                 .Append("<label for=\"backup\">Backup password (at least " + ServerBackupLimits.MinPassword + " characters)</label><input id=\"backup\" name=\"backup\" type=\"password\" autocomplete=\"new-password\" required minlength=\"" + ServerBackupLimits.MinPassword + "\"" + Invalid(field, "backup") + ">")
                 .Append("<label for=\"again\">The backup password again</label><input id=\"again\" name=\"again\" type=\"password\" autocomplete=\"new-password\" required minlength=\"" + ServerBackupLimits.MinPassword + "\"" + Invalid(field, "again") + ">")
-                .Append(PasswordAgainField(context, "backup_password", invalid: field == "password"))
-                .Append("<button type=\"submit\">Set the password</button><a class=\"cancel\" href=\"/\">Cancel</a></form>");
+                .Append(PasswordAgainField(context, "/backups/password", invalid: field == "password"))
+                .Append("<button type=\"submit\">Set the password</button><a class=\"cancel\" href=\"").Append(fromSteps ? Html(BackTo(true)) : "/").Append("\">Cancel</a></form>");
             return body.Append("</section>").ToString();
         }
         if (form is null)
@@ -329,14 +349,14 @@ internal sealed partial class ServerPage
             await PageAsync(context, StatusCodes.Status400BadRequest, title, Ask("The two backup passwords aren't the same.", "again")).ConfigureAwait(false);
             return;
         }
-        if (!await PasswordAgainAsync(context, form, "backup_password", title, problem => Ask(problem, "password")).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(context, form, title, problem => Ask(problem, "password")).ConfigureAwait(false) is null) return;
         try { await backups!.Service.SetPasswordAsync(chosen, context.RequestAborted).ConfigureAwait(false); }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
         {
             await PageAsync(context, StatusCodes.Status500InternalServerError, title, Ask("The server couldn't keep the password. Try again.")).ConfigureAwait(false);
             return;
         }
-        Redirect(context.Response, "/manage/backups?done=backup_password");
+        Redirect(context.Response, fromSteps ? "/welcome?step=backups&done=backup_password#backups" : "/manage/backups?done=backup_password");
     }
 
     // Restore, step one: which backup, its password, and that the old server is off. The file is read whole before
@@ -363,7 +383,7 @@ internal sealed partial class ServerPage
                 body.Append(Para(unavailable ? "The backup location couldn't be read. Check its connection and sign-in."
                     : service.Folder is null ? "Choose the folder or network share that holds your backup first."
                     : "No backup was found there. Copy the .msgbackup file into that location, or choose another location."));
-                return body.Append("<p><a href=\"/manage/backups\">Choose backup location</a></p></section>").ToString();
+                return body.Append("<p><a href=\"/backups/location\">Choose backup location</a></p></section>").ToString();
             }
             body.Append(Para("Choose a backup from the selected location, or copy a PC backup there first. A server's backup brings back its conversations, settings and devices; a PC's brings its Messenger history and choices, which are added once you sign in to those accounts here."))
                 .Append("<form method=\"post\" action=\"/restore\"><input type=\"hidden\" name=\"form\" value=\"").Append(Html(token)).Append("\">")
@@ -411,7 +431,8 @@ internal sealed partial class ServerPage
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
         {
-            await PageAsync(context, StatusCodes.Status500InternalServerError, title, Ask("The server couldn't read that file. Try again.")).ConfigureAwait(false);
+            await PageAsync(context, StatusCodes.Status500InternalServerError, title, Ask(failure is BackupDestinationException { Code: var code } && ServerBackupStanding.OwnDisk(code)
+                ? ServerBackupStanding.Failure(code) : "The server couldn't read that file. Try again.")).ConfigureAwait(false);
             return;
         }
         finally
@@ -422,13 +443,16 @@ internal sealed partial class ServerPage
         // before it is replaced, its copy discarded.
         var id = restoreChoices.Issue(new(name, password, preview, Path.GetFileName(preparedPath!)), Session(context.Request));
         log($"server page restore read outcome=ok kind={preview.Kind} devices={preview.Devices.Count}");
-        await PageAsync(context, StatusCodes.Status200OK, title, ReviewBody(context, token, id, preview, null)).ConfigureAwait(false);
+        await PageAsync(context, StatusCodes.Status200OK, title, ReviewBody(context, token, id, preview, null, null)).ConfigureAwait(false);
     }
 
     // Step two: every device the backup would bring back, with when it was last seen, each kept unless unticked; or all
-    // forgotten. Then the page's password.
-    private string ReviewBody(HttpContext context, string token, string id, RestorePreview preview, string? problem)
+    // forgotten. Then the page's password; one refused draws the page again as it was sent, so a device unticked stays
+    // so.
+    private string ReviewBody(HttpContext context, string token, string id, RestorePreview preview, IFormCollection? sent, string? problem)
     {
+        var kept = sent is null ? preview.Devices.Select(device => device.Id).ToHashSet(StringComparer.Ordinal) : KeptDevices(sent);
+        static string Checked(bool on) => on ? " checked" : "";
         var body = new StringBuilder("<section>");
         if (problem is not null) body.Append(Problem(problem));
         if (preview.MessengerLeftOut is "not_connected" or "failed")
@@ -446,18 +470,22 @@ internal sealed partial class ServerPage
             {
                 body.Append("<h2>Devices in the backup</h2><p class=\"quiet\">Each one ticked comes back and reconnects by itself. Untick a device you removed or no longer have; it would otherwise be let in again.</p><ul class=\"rows\">");
                 foreach (var device in preview.Devices)
-                    body.Append("<li><label class=\"grow\"><span><input type=\"checkbox\" name=\"keep\" value=\"").Append(Html(device.Id)).Append("\" checked> <strong>").Append(Html(device.Name)).Append("</strong></span>")
+                    body.Append("<li><label class=\"grow\"><span><input type=\"checkbox\" name=\"keep\" value=\"").Append(Html(device.Id)).Append('"').Append(Checked(kept.Contains(device.Id))).Append("> <strong>").Append(Html(device.Name)).Append("</strong></span>")
                         .Append("<span class=\"quiet\">").Append(device.LastSeen is { } seen ? "last connected " + Html(When(seen)) : "never connected").Append("</span></label></li>");
-                body.Append("</ul><p><label><input type=\"checkbox\" name=\"forget_all\" value=\"yes\"> Don't bring back any devices (each one asks to join again)</label></p>");
+                body.Append("</ul><p><label><input type=\"checkbox\" name=\"forget_all\" value=\"yes\"").Append(Checked(sent is not null && ForgetsAll(sent))).Append("> Don't bring back any devices (each one asks to join again)</label></p>");
             }
             body.Append(Para("A device that joined after this backup was made is refused and told to ask to join again. Every device starts its copy of your conversations over and keeps its drafts. The server's certificate comes back too, so your browser may warn about this page once."));
             body.Append(Para("The phone finds the server by its Tailscale name: if this is new hardware, remove the old machine in Tailscale first, or this one becomes messagelink-server-1."));
             body.Append(Para("The server page's saved password returns to the one in this backup. Use that password after the restart. A password set in the server's installation settings stays as it is."));
         }
-        body.Append(PasswordAgainField(context, PasswordAgain.Restore, invalid: problem is not null))
+        body.Append(PasswordAgainField(context, "/restore/review", invalid: problem is not null))
             .Append("<button type=\"submit\" class=\"danger\">Restore and start again</button><a class=\"cancel\" href=\"/\">Cancel</a></form>");
         return body.Append("</section>").ToString();
     }
+
+    private static HashSet<string> KeptDevices(IFormCollection review) => review["keep"].Select(value => value ?? "").ToHashSet(StringComparer.Ordinal);
+
+    private static bool ForgetsAll(IFormCollection review) => review["forget_all"] == "yes";
 
     // The choice applied: kept as a plan sealed with the server's key, and the server started again, which restores
     // before it opens anything.
@@ -472,14 +500,14 @@ internal sealed partial class ServerPage
             Redirect(context.Response, "/restore");
             return;
         }
-        if (!await PasswordAgainAsync(context, form, PasswordAgain.Restore, title, problem => ReviewBody(context, token, id, choice.Preview, problem)).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(context, form, title, problem => ReviewBody(context, token, id, choice.Preview, form, problem)).ConfigureAwait(false) is null) return;
         if (await backups!.SignedIn(context.RequestAborted).ConfigureAwait(false) > 0)
         {
             await PlainAsync(context, StatusCodes.Status409Conflict, "An account was signed in on this server meanwhile, so nothing was restored.").ConfigureAwait(false);
             return;
         }
-        var keep = form["keep"].Select(value => value ?? "").ToHashSet(StringComparer.Ordinal);
-        var forget = form["forget_all"] == "yes" ? ["*"] : choice.Preview.Devices.Where(device => !keep.Contains(device.Id)).Select(device => device.Id).ToList();
+        var keep = KeptDevices(form);
+        var forget = ForgetsAll(form) ? ["*"] : choice.Preview.Devices.Where(device => !keep.Contains(device.Id)).Select(device => device.Id).ToList();
         var service = backups.Service;
         // One staging at a time (the plan is written through one temporary file, so two at once could leave one's plan
         // under the other's answer), and the choice taken before it is staged: of two submissions of one choice, the
@@ -545,7 +573,7 @@ internal sealed partial class ServerPage
                     : GoogleOnReset + " The server's password and its name on your tailnet stay, so you can reach this page again."))
                 .Append("<form method=\"post\" action=\"/reset\"><input type=\"hidden\" name=\"form\" value=\"").Append(Html(token)).Append("\">")
                 .Append("<label for=\"word\">Type RESET to confirm</label><input id=\"word\" name=\"word\" autocomplete=\"off\" required" + Invalid(field, "word") + ">")
-                .Append(PasswordAgainField(context, PasswordAgain.Reset, invalid: field == "password"))
+                .Append(PasswordAgainField(context, "/reset", invalid: field == "password"))
                 .Append("<button type=\"submit\" class=\"danger\">Reset the server</button><a class=\"cancel\" href=\"/\">Cancel</a></form>");
             return body.Append("</section>").ToString();
         }
@@ -559,7 +587,7 @@ internal sealed partial class ServerPage
             await PageAsync(context, StatusCodes.Status400BadRequest, title, Ask("Type RESET, in capitals, to confirm.", "word")).ConfigureAwait(false);
             return;
         }
-        if (!await PasswordAgainAsync(context, form, PasswordAgain.Reset, title, problem => Ask(problem, "password")).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(context, form, title, problem => Ask(problem, "password")).ConfigureAwait(false) is null) return;
         var (signedOut, left, failed) = await backups!.SignOutAll(context.RequestAborted).ConfigureAwait(false);
         log($"server page reset signed_out={signedOut} left={left} failed={failed}");
         if (failed)

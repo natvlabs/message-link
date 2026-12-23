@@ -276,6 +276,8 @@ On Messenger and Instagram, press <kbd>Up</kbd> in an empty box to edit your lat
 
 Edits can't be empty. **Edited** appears immediately. A refusal restores the original. If Message Link can't confirm a change, it blocks further edits until you check.
 
+Very long messages can end with “The rest of this message is too long to show.” You can't edit those or forward their text.
+
 ### Safety nets {#safety-nets}
 
 If delivery is uncertain, Message Link won't resend on its own. Up to 100 sends can await confirmation.
@@ -323,11 +325,11 @@ On Windows, use **Save attachment** in the menu or **Save N photos** on hover. W
 ### Cards {#cards}
 
 - On Android, **+ → Contact** sends a contact card with name, numbers, email, company, address, website and photo. Notes stay private. Android 17 shares only the chosen contact. Earlier versions request contacts access once. Google Voice sends photos only.
-- **Files** show a type and **Download**. Programs and shortcuts appear as such even if mislabeled. Unnamed files show the type, such as **ZIP file**, and save as **Attachment** with the matching extension.
+- **Files** show a type and **Download**. The type is the ending of the file's name, so programs and shortcuts appear as such even if mislabeled. Unnamed files show the type, such as **ZIP file**, and save as **Attachment** with the matching extension.
 - **Links** show a preview unless you turn off *Link previews*. Recent previews include links sent from your phone. Update your server for place names in new Google Maps previews on Google Messages and Messenger.
-- **Preview privacy.** Fetching a preview can reveal your network address to the site before you open the chat. Message Link skips Spam and unknown senders. A sender is known if they're a phone contact (Google Messages) or you've written in the chat.
+- **Preview privacy.** Fetching a preview can reveal your network address to the site before you open the chat. Message Link skips Spam and unknown senders. A sender is known if they're a phone contact (Google Messages) or you've written in the chat. In Messenger, a Facebook reel or video or an Instagram link that is the only link in a message is fetched from Meta as it arrives, whoever sent it.
 - [Private reading](#private-reading) limits previews to your own links on that service. Facebook and Instagram posts shared in Messenger can still include previews supplied by Meta with the message.
-- If a link displays a different address from its destination, it appears as plain text.
+- HTML tags in a message appear as typed.
 - Open shared posts and reels in Instagram or Facebook. For Marketplace Assistant, select **Answer in Messenger**.
 
 ### Voice messages {#voice-messages}
@@ -396,6 +398,8 @@ Search, saved messages, reminders and the gallery highlight the exact message wi
 Message Link marks a chat read after half a second at the bottom with the window in front. Settings, New chat, the viewer and dialogs delay this until closed. Reading older search results doesn't count.
 
 It waits while the PC is locked, the screen saver is on or you've been idle for three minutes. After a notification or share brings the window forward, click, type or scroll first.
+
+On Android, a chat opened by a share or a text link from another app stays unread until you touch it or type.
 
 [Private reading](#private-reading), on by default, keeps read marks in Message Link. **Mark as unread** also applies only here.
 
@@ -573,7 +577,7 @@ Windows sign-out or restart saves drafts and closes Message Link without asking.
 
 `mlink` combines all services in one terminal feed. Press <kbd>Ctrl+`</kbd> in Message Link or type `mlink` in a terminal, including the Unraid container console.
 
-For a remote server, choose **Add a device → PC** on its page. Run `mlink join` with the link shown or use the server address and approve the device on that page. `mlink leave` forgets the server.
+For a remote server, choose **Add a device → PC** on its page. For your first device, choose **Use a join line instead** there and put the line in quotes after `mlink join`. You can also give `mlink join` the server address, then approve the device in a browser where you've already signed in to that page. `mlink leave` forgets the server.
 
 Start with `/help`. Try `/help talk` for messaging commands, `/help route` for one command or `/help word` to search. Add `--help` or `-h` to inspect a command safely, as in `/delete 3 --help`. Use the app to open chats, take the tour or pause notifications.
 
@@ -596,7 +600,7 @@ At `mlink>`, commands like `ls unread` work without a slash. Use the slash for `
 
 **Hermes** keeps earlier messages but starts fresh with `/new`. You can't quote, react, edit or remove messages. `/repeat weekdays 7:00 Morning brief` sends that prompt every weekday at 7 AM in the server's time zone. `/repeat` lists schedules and `/repeat cancel 2` stops one. Check **Scheduled:** and the status line for progress.
 
-When Hermes **wants to run** a command, review it and the reason in that conversation. `/approve` lets it run once. `/deny` prevents it. If several requests are pending, `/approve` lists them. Answer one with `/approve 2` or `/deny 2`.
+When Hermes **wants to run** a command, review it and the reason in that conversation. `/approve` lets it run once. `/deny` prevents it. If several requests are pending, or one arrived after you started typing, `/approve` lists them instead. Answer one with `/approve 2` or `/deny 2`.
 
 ### Managing conversations {#console-managing}
 
@@ -684,13 +688,17 @@ Open **Settings → Connections → Message Link Server** to check the address a
 
 #### Connecting this PC to a server elsewhere
 
-1. Enter the name or IP address and port, like `server.lan:8787`. **Connect** opens the server page in your browser.
-2. Approve this PC only if its short code matches the page and Message Link notice.
+For your first device, use a join line. On the server page, choose **Add a device → PC… → Use a join line instead**, enter the server password and select **Show the line**. Paste it into **Address** and choose **Connect**. The line carries the server's fingerprint, so this PC can't join another computer by mistake.
+
+To join with the address alone:
+
+1. Enter the name or IP address and port, like `server.lan:8787`, then choose **Connect**.
+2. In a browser where you've already signed in to the server page, choose **Review** and enter the code this PC shows. If that browser shows a new certificate warning, stop. Another computer may be answering in the server's place.
 3. Enter the page's **finish code** within 5 minutes. Nothing is saved until it matches.
 
 Join from the server's home network or through Tailscale. With Tailscale, approve from another device that can open the page. Requests expire after 10 minutes. **Cancel** withdraws yours.
 
-Alternatively, **Use a pairing code instead** takes the fingerprint and pairing code from the server page. Or paste a phone join link or join line into **Address**. To get a join line, open the server page, choose **Add a device → PC… → Use a join line instead**, enter the server password and select **Show the line**.
+Alternatively, **Use a pairing code instead** takes the fingerprint and pairing code from the server page. **Address** also takes a phone join link.
 
 Join requests require a page password. Until you set one, use the installation pairing code. Message Link saves the server after it responds. Change the address here or **Forget this server** to remove saved details. If someone removed this PC, rejoin with a new pairing code.
 
@@ -701,7 +709,7 @@ Under **Reach your server from anywhere**, choose **Set up**. **Hide** permanent
 - **Sign in to Tailscale** with the server's Tailscale account. Follow prompts for device approval or Tailnet Lock. To stay signed in, choose **Open this PC in Tailscale → Machine settings → Disable key expiry**.
 - Message Link uses the first connection that responds. Tailscale relay can be slower. For **Can't reach the server**, check the connection and Tailscale instructions, then **Find the server again**.
 - **Use another account** and **Sign out** remove this PC from the network. Until you reconnect, access works only at home.
-- **Sign in again** requires pairing again. For **Server was set up again**, forget it and rejoin. **Server needs an update** and **Message Link needs an update** tell you which to update.
+- **Sign in again** requires pairing again. For **Server certificate changed**, the server may have been set up again, or another computer may be answering in its place. Message Link doesn't open its page. [Check the new fingerprint](#server-page). If it matches, choose **Forget this server** and join again. If it doesn't, stop. **Server needs an update** and **Message Link needs an update** tell you which to update.
 
 #### Joining a phone
 
@@ -711,15 +719,26 @@ Under **Reach your server from anywhere**, choose **Set up**. **Hide** permanent
 
 To open text links from Phone and Contacts, tap **Choose app** → **Message Link** → **Always** if offered. If another app opens them, use **Open settings** to clear its defaults first. Your default SMS app stays the same. Choose **Skip** to do this later in **Settings → Messaging defaults → Open text message links**.
 
-#### The server's page
+#### The server's page {#server-page}
 
-Choose **Manage server…** in Connections → Server. From home, use `https://` followed by the server address and port 8787. Your browser may warn because the server creates its own certificate.
+Choose **Manage server…** in Connections → Server. From home, use `https://` followed by the server address and port 8787. Your browser warns on its first visit because the server creates its own certificate. Before you enter the setup code or password, open the certificate from the warning and compare its SHA-256 fingerprint with the `server page certificate` line in the server's log. For a server on a Windows PC, compare it with **Fingerprint** on the page that **Open server page** opens on that PC. If a browser you've used before warns again, stop and check.
 
 On first visit, enter the setup code shown at server startup and set the page password. The checklist keeps skipped steps for accounts, Tailscale, notifications, devices and backups. **Every joined device can read and send.** Managing the server requires the page password.
 
-The page asks for its password every time you add or approve a device, restore or reset the server, or set up notifications or a Tailscale OAuth client. Removing an account or a device asks for it unless you typed it in the last 10 minutes.
+The page asks for its password every time you:
 
-Match the code on the server page to the device and Message Link notice before approving. Enter the finish code on that device. Device **Details** shows the model, version and last address. Check the server fingerprint on the page.
+- add or approve a device
+- change the backup location or password
+- restore or reset the server
+- turn on Tailscale, sign in to it or change its account
+- open the server's browser to sign in to an account
+- set up notifications or a Tailscale OAuth client
+
+It asks once for each choice, even when the choice takes several pages. Removing an account or a device, setting up Hermes, deleting Hermes files, connecting to a file server, making a backup folder, and turning off backups or Tailscale ask for it unless you typed it in the last 10 minutes.
+
+During first setup, the password you choose also covers Tailscale, accounts and backups until you finish or leave setup, for up to 30 minutes. On the Windows PC that runs the server, a browser already signed in to the page isn't asked again.
+
+To approve a device, choose **Review** and enter the code that device shows. Three wrong codes end the request. Then enter the page's finish code on the device. Device **Details** shows the model, version and last address.
 
 Use **Tailscale** to sign in and check settings. **Fix it for me** can change them. With HTTPS Certificates enabled in Tailscale DNS, **Remote access** offers a **Secure address** without a certificate warning. **The server's Tailscale name appears in public certificate logs.**
 
@@ -802,7 +821,7 @@ Manage backups on the server page. The PC app makes no separate backups. **Setti
 
 The server writes one encrypted file daily. Under **Backups → Location**, browse or enter a folder path. Check the path and existing backup count before saving.
 
-**Network share** needs the file server, username, password and optional domain. Reopen a saved share under **Connect to a file server** without reentering its password.
+**Network share** needs the file server and the username, password and optional domain of an account on it. A share without a password isn't supported. Guest access doesn't work, even on a public share, because the server can't confirm which machine answered. Reopen a saved share under **Connect to a file server** without reentering its password.
 
 In Docker, use a mapped folder such as `/backups` outside the server's data and keys. Replacing the container loses unmapped local folders. Network shares need no mapping.
 
@@ -817,10 +836,11 @@ The server keeps the five newest backups and always retains the latest with Mess
 #### Password and checks
 
 - Choose **Set a password** and enter at least 12 characters twice. Older short passwords still work. **Forgot your backup password? Nobody can read those backups without it.** Choose **Back up now** for an immediate backup.
-- **Check now** reads the latest backup without restoring it.
+- **Check now** reads the latest backup without restoring it. Checking or restoring from a network share first copies the backup to the server's own disk, which needs room for it and 256 MB to spare.
 - If no backup has worked for two days, the server notifies your phone.
 - If a backup couldn't be written, the server tries again within an hour whenever a backup is due.
-- If a share refuses your sign-in, backups pause until you enter its credentials again. A share that is unavailable doesn't mean the backup is damaged.
+- If a share refuses your sign-in, backups pause until you enter an account that works. A share that is unavailable doesn't mean the backup is damaged.
+- If your backups went to a share as a guest, the first one after the update fails and backups pause. The server page says the file server didn't confirm the username and password. Backups already on the share stay there. On the file server, add an account with a password that can write to the share. Then choose **Backups → Location → Network share**, connect with that account and choose the same folder. If the new account has the username and password you entered before, choose **Test** instead.
 - A partial backup that is missing Messenger's history is kept and daily backups continue, but it doesn't count as a new good backup.
 
 #### Restoring
@@ -978,7 +998,7 @@ On the server's Hermes page, **Connect Hermes step by step** covers installation
 **Prepare Hermes**
 
 - Make the profiles in Hermes (`hermes profile create <name>`).
-- **Docker** requires `API_SERVER_HOST=0.0.0.0` in the container settings. Publish port 8642 if Message Link Server runs on another computer. For direct installations, the command updates `API_SERVER_HOST` in `.env` when needed and tells you.
+- **Docker** requires `API_SERVER_HOST=0.0.0.0` in the container settings. Publish port 8642 if Message Link Server runs on another computer. For direct installations, the command updates `API_SERVER_HOST` in `.env` when needed and tells you which addresses can reach Hermes.
 - **WSL** requires mirrored networking, including for a PC's own server. In WSL Settings, choose Networking → Mirrored.
 
 **Add an assistant**
@@ -996,7 +1016,7 @@ To type Hermes's address and an API key yourself, select **Set up manually inste
 
 Chats use profile names or **Hermes** for the default. Dots mean Hermes is working. Replies appear as it writes. **New conversation** clears the assistant's context but leaves earlier messages visible. **Repeats** send scheduled prompts in server time and notify you of answers.
 
-Replies support formatting. Tags and your own text appear as typed. Links open only when clicked. **Copy** includes formatting marks.
+Replies support formatting. Tags and your own text appear as typed. Links open only when clicked. A link that names a different site from the one it opens appears as plain text. **Copy** includes formatting marks.
 
 #### Can message you first
 
@@ -1020,7 +1040,7 @@ The line's **⋯** menu has **Set up again**, which shows a new command, and **T
 
 - Send files up to 100 MB each way. Pictures go directly in your message. Other files stay on the server. Hermes receives their names, downloads them when reading your message and opens them with its own tools.
 - Enable **Can message you first** to send files other than pictures or receive files. For older assistants, choose **Set up again** once from that setting's **⋯** menu.
-- Each incoming attachment counts as a message and can include text. You'll get a notification. When you reply, Hermes receives file names and sizes.
+- Each incoming attachment counts as a message, even if it fails to arrive, and can include text. You'll get a notification. When you reply, Hermes receives file names and sizes.
 - Files share 2 GB by default. When full, the chat names any file the server couldn't keep. Delete files or increase the limit to make room.
 
 Use **Hermes → Files** on the server page to filter, download or delete files and adjust **Space for files**. Files never open there. The list starts with 50 files. **Show more** loads another 50.
@@ -1035,6 +1055,8 @@ A PC's own server reaches Hermes on another computer through Tailscale.
 2. Install Tailscale on the computer that runs Hermes and sign in with the same account. That computer can then reach your other devices on Tailscale.
 3. Choose **Another computer** when you add the assistant or turn on **Can message you first**.
 
+**Encrypt the connection.** Over a plain `http` address, someone on the network could read your chats, change the command in an approval request or take the API key, which controls the assistant. The server's Hermes page tells you when this applies. If the server runs in Docker, first turn on Tailscale on its **Remote access** page. Then, in **Change assistants**, enter Hermes's Tailscale address instead. If Hermes doesn't answer there, set `API_SERVER_HOST` in Hermes's `.env` to that address or to `0.0.0.0`, and restart Hermes. If a reverse proxy serves Hermes over `https`, enter its `https` address and leave `API_SERVER_HOST` as it is. Hermes on the same computer or the same private Docker network needs no change.
+
 Keep the PC on and Message Link running to receive messages. Setup over Tailscale ties the assistant's code to the computer named under **Can message you first**. Other devices can't use it. To move Hermes, choose **Set up again** and run the new command there.
 
 #### Approving commands
@@ -1042,7 +1064,8 @@ Keep the PC on and Message Link running to receive messages. Setup over Tailscal
 When you get a notification, review **Hermes wants to run a command** for the command, reason and deadline. **Approve** lets it run once. **Deny** prevents it.
 
 - The first answer from any device counts. Without an answer, the command won't run. The default wait is 5 minutes.
-- If the command is too long or contains invisible characters, you can only deny it here. Review it in Hermes to approve.
+- **Approve** becomes available once you have had the whole command in view, from its start to its end. A long command shows how many lines it has. Scroll through it or select **Show more**. Long gaps appear as words, such as **⋯ 12 blank lines ⋯**.
+- If the command is missing, too long or contains invisible characters, you can only deny it here. Review it in Hermes to approve.
 - If delivery of your answer is uncertain, you can answer again while Hermes waits.
 
 #### When something goes wrong

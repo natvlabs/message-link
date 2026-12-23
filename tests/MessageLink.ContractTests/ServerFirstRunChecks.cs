@@ -26,6 +26,7 @@ internal static class ServerFirstRunChecks
         await RefusedAsync();
         await WalkthroughAsync();
         await SkippedStepsAsync();
+        await SetupPasswordAsync();
         await PhoneAsync();
         await DesktopCodesAsync();
         HuJsonEdits();
@@ -174,14 +175,14 @@ internal static class ServerFirstRunChecks
         private readonly List<HttpClient> browsers = [];
         public string Origin => $"https://127.0.0.1:{Host.Port}";
 
-        public static async Task<Site> StartAsync(string root, ManualClock clock, string? password = null, TailnetBoard? tailnet = null, HttpMessageHandler? tailscale = null, int accounts = 0, bool withBackups = false, bool desktop = false, bool push = false)
+        public static async Task<Site> StartAsync(string root, ManualClock clock, string? password = null, TailnetBoard? tailnet = null, HttpMessageHandler? tailscale = null, int accounts = 0, bool withBackups = false, bool desktop = false, bool push = false, TimeSpan? grace = null)
         {
             var site = new Site { Root = root, Clock = clock };
             Directory.CreateDirectory(root);
             site.Host = await NetworkServer.StartAsync(new ProtocolServices() with { Admin = new Admin(accounts) }, new OperationJournal(), "9.9.9",
                 new NetworkServerOptions(Path.Combine(root, "data"), new XorProtector(), site.Lines.Add)
                 {
-                    BindAddress = "127.0.0.1", Port = 0, KeysFolder = site.Keys, PagePassword = password, PasswordGrace = TimeSpan.Zero, Time = clock, MaxPendingPerAddress = 4, Tailnet = tailnet, FirstRun = true,
+                    BindAddress = "127.0.0.1", Port = 0, KeysFolder = site.Keys, PagePassword = password, PasswordGrace = grace ?? TimeSpan.Zero, Time = clock, MaxPendingPerAddress = 4, Tailnet = tailnet, FirstRun = true,
                     ShowCode = site.Shown.Add, TailscaleHandler = tailscale,
                     DesktopTrust = desktop, PushFolder = push ? Path.Combine(root, "push") : null,
                     Backups = withBackups ? new ServerPageBackups(new ServerBackupService(new ServerBackupPaths(Path.Combine(root, "data"), site.Keys),
@@ -471,6 +472,78 @@ internal static class ServerFirstRunChecks
         Console.WriteLine("PASS The walkthrough shows only the screens that can be done: I don't use a phone is kept and passes the phone's steps in the walk, Back, the numbering and the checklist, and a PC's server passes a phone, notifications and a PC until Tailscale is signed in");
     }
 
+    // The password chosen in setup stands for the steps setup leads through, each going back to the walkthrough, only
+    // until setup is finished or left: then they ask as anywhere else, and opening the walkthrough again changes
+    // nothing. A server started again in the middle asks for it once more.
+    private static async Task SetupPasswordAsync()
+    {
+        foreach (var leave in new[] { "/", "/manage/backups", "/manage/tailscale", "/log" })
+        {
+            var root = NewRoot();
+            var folder = Path.Combine(root, "chosen");
+            Directory.CreateDirectory(folder);
+            var clock = new ManualClock(new(2026, 10, 30, 12, 0, 0, TimeSpan.Zero));
+            var board = new TailnetBoard(false);
+            var signedOut = 0;
+            void Asking() => board.Set(new TailnetView("NeedsLogin", Login: "https://login.tailscale.com/a/0123abcd"));
+            var turns = true;
+            board.Turn = on => { if (turns) { board.SetEnabled(on); Asking(); } return turns; };
+            board.SignOut = () => { signedOut++; Asking(); return true; };
+            try
+            {
+                await using var site = await Site.StartAsync(root, clock, tailnet: board, withBackups: true, grace: TimeSpan.FromMinutes(10));
+                var session = await SetUpAsync(site);
+                static string FormTo(string body, string action) => Regex.Match(body, "<form method=\"post\" action=\"" + Regex.Escape(action) + "\".*?</form>", RegexOptions.Singleline).Value;
+                static bool Asks(string body) => body.Contains("autocomplete=\"current-password\"", StringComparison.Ordinal);
+                static bool FromSetup(string form) => form.Contains("<input type=\"hidden\" name=\"from\" value=\"welcome\">", StringComparison.Ordinal);
+                var token = TokenOf((await site.GetAsync("/welcome", session)).Body);
+                async Task<(string To, string Body, HttpStatusCode Status)> Post(string path, params (string Name, string Value)[] fields)
+                {
+                    var (response, body) = await site.PostAsync(path, fields.Append(("form", token)).ToDictionary(field => field.Item1, field => field.Item2), session);
+                    return (response.Headers.Location?.OriginalString ?? "", body, response.StatusCode);
+                }
+                // Tailscale: turned on (a try that fails says so there), its link shown, and another account chosen.
+                Check(FromSetup(FormTo((await site.GetAsync("/welcome?step=tailscale", session)).Body, "/tailnet/turn")), "turning Tailscale on leaves setup");
+                turns = false;
+                var failed = await Post("/tailnet/turn", ("do", "on"), ("from", "welcome"));
+                Check(failed.To == "/welcome?step=tailscale&done=tailnet_turn_failed" && (await site.GetAsync(failed.To, session)).Body.Contains("be turned on or off just now, so nothing changed", StringComparison.Ordinal), "a failed turn: " + failed.To);
+                turns = true;
+                var on = await Post("/tailnet/turn", ("do", "on"), ("from", "welcome"));
+                Check(on.To == "/welcome?step=tailscale" && (await site.GetAsync(on.To, session)).Body.Contains("0123abcd", StringComparison.Ordinal), "Tailscale turned on in setup: " + on.Status + " " + on.To);
+                board.Set(new TailnetView("Running", Name: "messages-server", Address: "100.64.0.10", Owner: "owner@example.com"));
+                Check((await site.GetAsync("/welcome?step=tailscale", session)).Body.Contains("href=\"/tailnet/signout?from=welcome\"", StringComparison.Ordinal), "another account leaves setup");
+                var (_, confirm) = await site.GetAsync("/tailnet/signout?from=welcome", session);
+                Check(!Asks(confirm) && FromSetup(FormTo(confirm, "/tailnet/signout")) && confirm.Contains("href=\"/welcome?step=tailscale\">Cancel</a>", StringComparison.Ordinal), "another account asked in setup, or leaves it");
+                var other = await Post("/tailnet/signout", ("from", "welcome"));
+                Check(signedOut == 1 && other.To == "/welcome?step=tailscale&done=tailnet_signed_out" && (await site.GetAsync(other.To, session)).Body.Contains("0123abcd", StringComparison.Ordinal), "another account in setup: " + other.To);
+                // Backups: the folder, then the password.
+                var chosen = await Post("/backups", ("do", "folder"), ("folder", folder), ("from", "steps"));
+                Check(chosen.To == "/welcome?step=backups&done=backup_folder#backups", "a folder in setup: " + chosen.Status + " " + chosen.To);
+                Check((await site.GetAsync("/welcome?step=backups", session)).Body.Contains("href=\"/backups/password?from=steps\"", StringComparison.Ordinal), "the backup password leaves setup");
+                var (_, sealing) = await site.GetAsync("/backups/password?from=steps", session);
+                Check(!Asks(sealing) && FormTo(sealing, "/backups/password").Contains("name=\"from\" value=\"steps\"", StringComparison.Ordinal) && sealing.Contains("href=\"/welcome?step=backups#backups\">Cancel</a>", StringComparison.Ordinal), "the backup password's screen leaves setup");
+                var set = await Post("/backups/password", ("backup", "backup password"), ("again", "backup password"), ("from", "steps"));
+                Check(set.To == "/welcome?step=backups&done=backup_password#backups" && (await site.GetAsync("/welcome?step=backups&done=backup_password", session)).Body.Contains("The backup password is set.", StringComparison.Ordinal), "the backup password in setup: " + set.Status + " " + set.To);
+                // Twelve minutes in, past an ordinary sign-in's grace, setup still asks for nothing; read about in
+                // between, or a restore looked at instead, it isn't left.
+                clock.Now += TimeSpan.FromMinutes(12);
+                foreach (var inside in new[] { "/manage/tailscale/about?from=welcome", "/restore", "/backups/location?from=steps", "/welcome?step=accounts" }) await site.GetAsync(inside, session);
+                Check(!Asks((await site.GetAsync("/tailnet/signout?from=welcome", session)).Body) && !Asks((await site.GetAsync("/tailnet/link?from=welcome", session)).Body), "setup asked before it was over");
+
+                await site.GetAsync(leave, session);
+                await site.GetAsync("/welcome", session);
+                foreach (var path in new[] { "/tailnet/signout?from=welcome", "/tailnet/link?from=welcome", "/backups/password?from=steps" })
+                    Check(Asks((await site.GetAsync(path, session)).Body), path + " didn't ask once setup was left by " + leave);
+                Check(!(await site.GetAsync("/welcome?step=tailscale", session)).Body.Contains("0123abcd", StringComparison.Ordinal), "the sign-in link outlived setup, left by " + leave);
+                var moved = await Post("/backups", ("do", "folder"), ("folder", folder), ("from", "steps"));
+                var off = await Post("/backups", ("do", "off"));
+                Check(moved.Status == HttpStatusCode.Unauthorized && off.Status == HttpStatusCode.Unauthorized && signedOut == 1, "setup's password outlived it, left by " + leave + ": " + moved.Status + " " + off.Status);
+            }
+            finally { Remove(root); }
+        }
+        Console.WriteLine("PASS The password chosen in setup stands for the steps setup leads through, each back to the walkthrough, only until setup is finished or left by any place in the page's list; then they ask as anywhere else");
+    }
+
     // ---- The walkthrough and the checklist ----
 
     private static async Task WalkthroughAsync()
@@ -529,6 +602,10 @@ internal static class ServerFirstRunChecks
                 && !checklist.Contains("MESSAGES_BACKUPS", StringComparison.Ordinal)
                 && checklist.Contains("href=\"/welcome?step=backups\"", StringComparison.Ordinal) && !checklist.Contains("notifications", StringComparison.Ordinal), checklist);
             Dump("home-checklist.html", home);
+            // Setup's password shows the link only while setup lasts: a sign-in's cookie alone never does.
+            clock.Now += TimeSpan.FromMinutes(31);
+            var (_, later) = await site.GetAsync("/welcome?step=tailscale", session);
+            Check(!later.Contains("0123abcd", StringComparison.Ordinal) && !later.Contains("class=\"qr", StringComparison.Ordinal) && later.Contains("Sign in to Tailscale…</button>", StringComparison.Ordinal), "the sign-in link outlived setup");
             board.Set(new TailnetView("Running", Name: "messages-server", Address: "100.64.0.10", Owner: "owner@example.com", Expiry: "off", Lock: "off", Rules: "yours", Users: 1));
             (_, home) = await site.GetAsync("/", session);
             Check(!home.Contains("href=\"/welcome?step=tailscale\"", StringComparison.Ordinal) && home.Contains("href=\"/welcome?step=phone\"", StringComparison.Ordinal), "the Tailscale line did not tick");
@@ -582,7 +659,7 @@ internal static class ServerFirstRunChecks
             Check(said.Contains("Message Link on another Windows PC asks this server to join, and you approve it here.", StringComparison.Ordinal)
                 && said.Contains("Install Message Link on the other PC<", StringComparison.Ordinal) && said.Contains("Connect from the other PC<", StringComparison.Ordinal)
                 && said.Contains("On the other PC, choose", StringComparison.Ordinal)
-                && said.Contains("The other PC's request shows on this page with a code. Approve it if the code matches the one on the other PC, then type the finish code it gives you into the other PC.", StringComparison.Ordinal),
+                && said.Contains("The other PC's request shows on this page. Choose Review and enter the code the other PC shows, then type the finish code this page gives you into the other PC.", StringComparison.Ordinal),
                 "Add a PC names the other PC on a Windows server");
         }
         finally { Remove(root); }
@@ -633,7 +710,7 @@ internal static class ServerFirstRunChecks
             var otherToken = TokenOf((await site.GetAsync("/", otherSession)).Body);
             var codesBefore = site.Shown.Count("^server pairing code=");
             var (borrowed, borrowedPage) = await site.PostAsync("/phone", new Dictionary<string, string> { ["form"] = otherToken, ["grant"] = grant }, otherSession);
-            Check(borrowed.StatusCode == HttpStatusCode.Unauthorized && borrowedPage.Contains("Enter the server password.", StringComparison.Ordinal) && site.Shown.Count("^server pairing code=") == codesBefore,
+            Check(borrowed.StatusCode == HttpStatusCode.Unauthorized && borrowedPage.Contains("autocomplete=\"current-password\"", StringComparison.Ordinal) && site.Shown.Count("^server pairing code=") == codesBefore,
                 "another session's grant made a code");
             var (kept, keptPage) = await site.PostAsync("/phone", new Dictionary<string, string> { ["form"] = token, ["grant"] = grant }, session);
             second = JoinLink.Parse(Read(Regex.Match(keptPage, "<div class=\"qr[^\"]*\"><svg.*?</svg>", RegexOptions.Singleline).Value))?.Code;
@@ -881,6 +958,8 @@ internal static class ServerFirstRunChecks
         {
             await using var site = await Site.StartAsync(root, clock, tailnet: board, tailscale: api);
             var session = await SetUpAsync(site);
+            // In setup the password just chosen is it for another Tailscale account; once setup is left it is typed.
+            Check(!(await site.GetAsync("/tailnet/signout", session)).Body.Contains("type=\"password\"", StringComparison.Ordinal), "setup asked for the password it was just given");
             var (_, home) = await site.GetAsync("/", session);
             var token = TokenOf(home);
             var card = Regex.Match((await site.GetAsync("/manage/tailscale", session)).Body, "<section[^>]*id=\"tailnet\".*?</section>", RegexOptions.Singleline).Value;
@@ -911,7 +990,7 @@ internal static class ServerFirstRunChecks
             Check(confirm.StatusCode == HttpStatusCode.OK && confirmBody.Contains("type=\"password\"", StringComparison.Ordinal) && signedOut == 0, "signed out without asking");
             clock.Now += PairingCodes.LongestWait;
             var (signOut, _) = await site.PostAsync("/tailnet/signout", new Dictionary<string, string> { ["form"] = token, ["password"] = Password }, session);
-            Check(signOut.StatusCode == HttpStatusCode.SeeOther && signOut.Headers.Location?.OriginalString == "/manage/tailscale?done=tailnet_signed_out" && signedOut == 1
+            Check(signOut.StatusCode == HttpStatusCode.SeeOther && signOut.Headers.Location?.OriginalString.StartsWith("/manage/tailscale?done=tailnet_signed_out&link=", StringComparison.Ordinal) == true && signedOut == 1
                 && site.Lines.All.Contains("server page tailnet sign_out outcome=asked"), signOut.StatusCode.ToString());
         }
         finally { Remove(root); }

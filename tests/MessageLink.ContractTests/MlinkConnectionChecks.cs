@@ -92,7 +92,8 @@ internal static class MlinkConnectionChecks
     private static async Task<string?> ApproveFirstAsync(NetworkServer host)
     {
         await Until(() => host.Joins.Waiting().Count > 0, "a join request waiting for approval");
-        return (await host.Joins.ApproveAsync(host.Joins.Waiting()[0].Id, "page")).FinishCode;
+        var id = host.Joins.Waiting()[0].Id;
+        return host.Joins.Approve(id, host.Joins.CodeOf(id), "page").FinishCode;
     }
 
     private static bool Contains(byte[] haystack, byte[] needle) => needle.Length > 0 && haystack.AsSpan().IndexOf(needle) >= 0;
@@ -244,7 +245,7 @@ internal static class MlinkConnectionChecks
         var saved = (await terminal.Store.ReadAsync())!;
         await terminal.Store.StoreAsync(saved with { Fingerprint = RandomNumberGenerator.GetBytes(32) }, token);
         Check(await ServerConnector.ConnectAsync(terminal.Context, search, CancellationToken.None) is null
-            && terminal.Text.Contains($"The server at {name} has a different certificate than the one this terminal trusts.", StringComparison.Ordinal), terminal.Text);
+            && terminal.Text.Contains($"The server at {name} has a different certificate than the one this terminal trusts. If its new fingerprint matches the one on the server, join it again: mlink join {name}", StringComparison.Ordinal), terminal.Text);
         await terminal.Store.StoreAsync(saved, token);
         // Removed on the server's page: a refused token is the plain sentence, with the way back.
         await host.Devices.RevokeAsync(id!);
@@ -457,16 +458,17 @@ internal static class MlinkConnectionChecks
         var joined = await JoinCommand.RunAsync(terminal.Context, name, new JoinOptions("Test terminal") { ConnectTimeout = Waits.Patience }, CancellationToken.None);
         await approving;
         Check(joined == 0 && terminal.Text.Contains($"Joined {name}, in place of old.lan. Run mlink to open your conversations.", StringComparison.Ordinal), terminal.Text);
-        Check(terminal.Text.Contains("On the server's page, approve \"Test terminal\". Check that it shows the code ", StringComparison.Ordinal)
+        Check(terminal.Text.Contains("On the server's page, approve \"Test terminal\" with this code: ", StringComparison.Ordinal)
             && terminal.Asked.Count == 1 && terminal.Asked[0].Contains("finish code", StringComparison.Ordinal), "the code to match, or the finish code, was not asked for");
-        // The way to the page that answers the request, at its requests to join.
+        // The way to the page that answers the request, at its requests to join: linked, as this server is on this machine
+        // (ServerSetupChecks has the others).
         Check(terminal.Text.Contains($"The server's page: https://127.0.0.1:{host.Port}/?section=join", StringComparison.Ordinal), "the server's page was not given");
         Check((await terminal.Store.ReadAsync())?.ServerId == host.Fingerprint, "the server that let the terminal in was not saved");
         Check(!Directory.Exists(earlierReplica), "the replaced server's replica was kept");
         Check(!terminal.Log().Any(line => line.Contains(finish.Task.Result!, StringComparison.Ordinal)), "the finish code was logged");
         await using (var link = await ServerConnector.ConnectAsync(terminal.Context, Nowhere(scratch.Sub("no-data")), CancellationToken.None))
             Check(link is { Client.IsConnected: true } && link.ServerId == host.Fingerprint, "the joined server was not connected");
-        Console.WriteLine("PASS mlink join with an address asks the server, shows the code to match and the name to approve, takes the finish code, then replaces the earlier server (and its replica) and says which");
+        Console.WriteLine("PASS mlink join with an address asks the server, shows the code and the name to approve, takes the finish code, then replaces the earlier server (and its replica) and says which");
 
         // A finish code that never matches: nothing is kept, and the server the terminal had stays.
         var before = File.ReadAllBytes(terminal.Store.BindingPath);

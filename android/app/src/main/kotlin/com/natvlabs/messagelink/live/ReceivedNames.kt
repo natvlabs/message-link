@@ -24,7 +24,9 @@ object ReceivedNames {
             (EXTENSIONS[type] ?: lookup(type)?.lowercase()?.takeIf { it != "bin" && isEnding(it) && it !in RUNNABLE })?.let { ".$it" }
         } ?: ""
         while (stem.length > 1 && (stem + typed).toByteArray(Charsets.UTF_8).size > NAME_BYTES)
-            stem = stem.substring(0, stem.length - if (stem.length >= 2 && stem[stem.length - 1].isLowSurrogate()) 2 else 1)
+            stem = stem.substring(0, stem.length - if (stem.length >= 2 && stem[stem.length - 1].isLowSurrogate()) 2 else 1).trimEnd('.', ' ')
+        // A cut can leave a name that had no ending with one ("….exe and more words"): its dot is written "_", or the file would open by that.
+        if (typed.isEmpty() && ending(stem) != null) stem = stem.lastIndexOf('.').let { stem.replaceRange(it, it + 1, "_") }
         return stem + typed
     }
 
@@ -42,22 +44,22 @@ object ReceivedNames {
         if (!isPlaceholder(name)) visible(name) else ending(saved(name, mime, lookup))?.let { it.uppercase() + " file" } ?: UNNAMED
 
     /**
-     * The type to open [saved] as: the declared one, unless it says nothing (none, or application/octet-stream), when the name's ending says it, from the
-     * shared table or [lookup] (the phone's MimeTypeMap). Null when neither knows.
+     * The type to open [saved] as, so that the app offered is one for the file its card shows: what its ending says, from the shared table or [lookup] (the
+     * phone's MimeTypeMap), and the generic type for an ending neither knows. The declared type speaks only for a name with no ending.
      */
-    fun viewType(mime: String?, saved: String, lookup: (String) -> String? = { null }): String? {
-        val type = baseType(mime)
-        if (type != null && type !in GENERIC) return type
-        val ending = ending(saved) ?: return type
-        return TYPES[ending] ?: lookup(ending) ?: type
-    }
+    fun viewType(mime: String?, saved: String, lookup: (String) -> String? = { null }): String =
+        (ending(saved)?.let { TYPES[it] ?: lookup(it) ?: GENERIC }) ?: baseType(mime) ?: GENERIC
 
-    /** The ending of [name], lower case and without its dot, when it reads as one: up to ten letters and digits, at least one a letter. */
+    /**
+     * The ending of [name], lower case and without its dot, after the trailing dots and spaces Windows drops, when it reads as one: up to ten letters and
+     * digits, at least one a letter, or one Windows runs ([RUNNABLE]), some of which are longer or have a dash.
+     */
     fun ending(name: String): String? {
-        val at = name.lastIndexOf('.')
+        val kept = name.trimEnd('.', ' ')
+        val at = kept.lastIndexOf('.')
         if (at < 0) return null
-        val ending = name.substring(at + 1)
-        return if (isEnding(ending)) ending.lowercase() else null
+        val ending = kept.substring(at + 1).lowercase()
+        return ending.takeIf { isEnding(it) || it in RUNNABLE }
     }
 
     private fun isEnding(value: String) = value.length in 1..10 && value.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' } && value.any { it.isLetter() }
@@ -88,7 +90,7 @@ object ReceivedNames {
 
     private fun baseType(mime: String?) = mime?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
 
-    private val GENERIC = setOf("application/octet-stream", "application/binary", "application/unknown", "*/*")
+    private const val GENERIC = "application/octet-stream"
 
     /**
      * The PC's table (FileTypes.cs), held to it by Fixtures/file-types.json (ReceivedNamesTest): each kind's endings, the first being what a save adds, and
@@ -116,7 +118,7 @@ object ReceivedNames {
         row("odp", saved = "application/vnd.oasis.opendocument.presentation"), row("epub", saved = "application/epub+zip"),
         row("txt", "log", saved = "text/plain"), row("csv", saved = "text/csv"), row("tsv", saved = "text/tab-separated-values"), row("md", saved = "text/markdown"),
         row("html", "htm", saved = "text/html"), row("ics", saved = "text/calendar"),
-        row("vcf", saved = listOf("text/x-vcard", "text/vcard", "text/directory")),
+        row("vcf", "vcard", saved = listOf("text/x-vcard", "text/vcard", "text/directory")),
         row("json", saved = "application/json"), row("xml", saved = listOf("application/xml", "text/xml")),
         row("apk", saved = "application/vnd.android.package-archive"),
         row("jar", saved = emptyList()),
@@ -130,6 +132,15 @@ object ReceivedNames {
         "exe", "scr", "com", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "msi", "msix", "appx", "appinstaller",
         "lnk", "url", "pif", "cpl", "reg", "jar", "iso", "img", "vhd", "vhdx", "dll", "sys", "chm", "scf", "application", "gadget", "msc",
         "ws", "psc1", "settingcontent-ms", "library-ms", "search-ms",
+        // The rest of the types Windows itself holds dangerous to open (its AssocIsDangerous).
+        "ade", "adp", "app", "appcontent-ms", "appref-ms", "asp", "bas", "cdxml", "cer", "cnt", "crt", "csh", "der", "fxp", "grp", "hlp", "hpj",
+        "inf", "ins", "isp", "its", "ksh", "mad", "maf", "mag", "mam", "maq", "mar", "mas", "mat", "mau", "mav", "maw", "mcf", "mda", "mdb",
+        "mde", "mdt", "mdw", "mdz", "msh", "msh1", "msh1xml", "msh2", "msh2xml", "mshxml", "msp", "mst", "msu", "ocx", "ops", "pcd", "pl", "plg",
+        "ppkg", "prf", "prg", "printerexport", "ps1xml", "ps2", "ps2xml", "psc2", "psd1", "psm1", "pssc", "pst", "sct", "shb", "shs", "theme",
+        "tmp", "udl", "vb", "vbp", "vsmacros", "vsw", "webpnp", "website", "wsb", "wsc", "xnk",
+        // And those it does not name but opens all the same: installers, theme packs, troubleshooters, remote desktops, Office add-ins, Java and Python.
+        "appxbundle", "msixbundle", "vsix", "vsto", "deskthemepack", "themepack", "diagcab", "diagcfg", "diagpkg", "jnlp", "osd", "rdp",
+        "searchconnector-ms", "xbap", "xla", "xlam", "xll", "wll", "py", "pyc", "pyo", "pyw", "pyz", "pyzw",
     )
 
     private fun row(vararg endings: String, saved: String) = endings.toList() to listOf(saved)

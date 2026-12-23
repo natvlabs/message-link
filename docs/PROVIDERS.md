@@ -651,6 +651,11 @@ names its own source.
   `{"error":{"message":"Invalid gateway API key (API_SERVER_KEY)","type":"gateway_auth_error","code":"gateway_auth_failed"}}`.
   An unknown profile gets 404 `{"error":"Unknown or unconfigured profile"}`, where the error is a string, not an
   object.
+- Hermes's API server speaks plain HTTP only. Over a home network, a key, a turn and an approval's command can be read
+  or changed on the way. `HermesClient.Unencrypted` says which addresses that is true of: http, except this computer, a
+  Tailscale address or name, and from a server in a container a name with no dot (another container) or
+  `host.docker.internal`. Outside a container a name with no dot is a computer on the network. The page and the
+  installer show one note, and nothing is refused for being unencrypted. https needs a proxy in front of Hermes.
 
 #### Keys and serving
 
@@ -847,6 +852,8 @@ Read in v0.22.7's source and v0.23.1's `api_server_openai_routes.py`.
   `execution_generation` when the request had one. Session authority refuses any other set of fields.
 - A 200 answer is `{"resolved": n}` without session authority and `{"status": "resolved" | "already_resolved"}` with
   it. A 409 (`approval_not_pending`, `approval_not_active` or `stale_generation`) means the command no longer waits.
+- A `prompt_id` never names a second command. Each held command gets a new random one, and a repeated one is refused
+  while the first waits (v0.23.6 `approval/gateway_wait.py`, `gateway/session_managed_worker.py`).
 - Hermes waits `approvals.timeout` (300 s by default) with the stream open, then refuses the command, because silence is
   not consent. So a client that drops the event sees the command refused.
 - The docs' api-server and security pages name only the endpoint and the MCP consent event. Answering an approval has
@@ -910,12 +917,23 @@ Reports let Hermes post to its thread outside a turn.
   a shared Docker network, for example a network both containers join, with the server at `messages-server:8787`.
 - The Windows server listens only on its own PC. A Hermes on another computer comes in through the Windows server's
   tailnet door, and the server reaches that Hermes through the door's outbound connection (`dial.go`).
+- While the door is closed, a tailnet Hermes (100.64.0.0/10, Tailscale's IPv6 range or `*.ts.net`) is reached only out of
+  the interface of Tailscale's own app on the server's machine, told by its name and its tailnet address together:
+  some internet providers give 100.64.0.0/10 to their customers. Otherwise it shows as unreachable and nothing is sent.
+  A server in Docker on a bridge network doesn't see the host's Tailscale interface, so it needs its own door.
 - Reports are turned on per profile on the server's page, which shows the connection code once. The code is `mlrc1.`
   followed by base64url JSON `{v:1, url, sha256, token}`. Clients pin `sha256`, the certificate's SHA-256, before
   sending a byte.
 - A report is an ordinary incoming message, unread and notified. It never starts a turn. It goes with the person's next
   message in a fixed wrapper, at most 5 reports and 4 KB of their words, until a turn that Hermes accepted has carried
   it. Seen live on a test profile, Hermes answered about a report carried this way.
+- Hermes is told only what the person could see. Characters nobody can see (`UnseenText`) are removed when a report
+  arrives. The wrapper leaves out the Markdown no client draws (`ReportWords`): link definitions and titles, addresses
+  of pictures and of links a client doesn't open, the words after a code fence, and table cells past the heading's. The
+  clients count those cells and end a table differently, so the fewest any of them draws are told
+  (`report-table-cases.json`, held to both clients' renderers). They are left out of a table too long to be drawn as one
+  too. The phone opens no named link in a table, so no link's address is told from a block with one. The message keeps
+  it all as posted.
 
 #### Files from Hermes
 
@@ -926,7 +944,9 @@ Reports let Hermes post to its thread outside a turn.
   part's `Content-Type` gives the file's type.
 - A file is 1 byte to 100 MB. A larger file gets 413 `file_too_large`, decided from the declared length alone when the
   request declares one. Other bad files get 400 `empty_file` or `invalid_file`.
-- A file counts as one report against the rate limits, and so does a file refused for lack of space. 507 `space_full`
+- A file counts as one report against the rate limits, and so does every upload the server started to take in, one that
+  broke off or was refused included. The limits are checked before the body is read, so a profile past them gets 429 and
+  never holds the one place a transfer has. A 503 `busy` doesn't count. 507 `space_full`
   means the 2 GB kept for all Hermes files, in both directions, can't hold it, and the thread gets a note naming the
   file. Nothing old is removed to make room. The limit is saved with Hermes's settings.
 - The server reads the file into memory, one file at a time, and never writes it to disk unencrypted. It keeps the file
@@ -1018,9 +1038,17 @@ Reports let Hermes post to its thread outside a turn.
   keep working. Otherwise it writes a new 64-hex key to the profile's `.env`. Nothing is written until every key is one
   Message Link can send. It checks the keys at Hermes's API server on that computer.
 - When Hermes's API server listens on loopback only and the server isn't on the same computer, the installer sets
-  `API_SERVER_HOST=0.0.0.0` in Hermes's own `.env` and says so, outside containers only. In a container it stops and
-  names the container's settings. That change, or a new key for the default profile, restarts Hermes once before the
-  keys are checked.
+  `API_SERVER_HOST` in Hermes's own `.env` and says so, outside containers only. In a container it stops and names the
+  container's settings. That change, or a new key for the default profile, restarts Hermes once before the keys are
+  checked.
+- Before anything carries a key, the installer checks that a listen address other than loopback or every address is this
+  computer's, by binding to it, and otherwise stops. After an address change, another device may have it. Each connection
+  with a key comes from that same address, so none is made once the address has left, however long Hermes takes to restart.
+- The installer sets this computer's one IPv4 address on the way to the server, which is where the server sees it come
+  from. It sets `0.0.0.0` when that isn't certain (the server answers at this computer's own address, or WSL's default
+  networking), when Hermes's API server already runs and something may use it at 127.0.0.1, or when the server has
+  assistants, which it reaches at its saved address. An address that isn't there yet when Hermes starts (Tailscale
+  still connecting) isn't fatal: v2026.9.24's `api_server.py` marks only a port in use as fatal, so Hermes tries again.
 - The installer never creates a profile.
 - The redemption carries `profiles`, a list of `{name, api_key, token_sha256}`, one per chosen profile, plus `hermes`
   and `peer_port`. `hermes` lists up to four `host:port` addresses;
@@ -1042,9 +1070,9 @@ Reports let Hermes post to its thread outside a turn.
   - `hermes_saved_unreachable`: nothing answered at the address the other assistants use.
   - `hermes_unreachable`: nothing answered anywhere.
 - On success, the profiles are added together, with no name of their own (renaming is under Change assistants), and
-  their reports are turned on, as in Setup in one command. The 200 answer carries `hermes`, the address used. The
-  profiles are saved under the settings' lock, built on the settings as they are at that moment. A 422 clears
-  the installer's pending tokens, so its next run asks again. Any other failure keeps them, a 503 after the profiles
+  their reports are turned on, as in Setup in one command. The 200 answer carries `hermes`, the address used, and
+  `note`, what the command says of an address that isn't encrypted. The profiles are saved under the settings' lock,
+  built on the settings as they are at that moment. A 422 clears the installer's pending tokens, so its next run asks again. Any other failure keeps them, a 503 after the profiles
   were saved included, and the next run finishes the same profiles. The code then stays valid until reports are on, even past its 10 minutes.
 
 #### Approval cards
@@ -1053,6 +1081,13 @@ Approval cards need protocol 32.
 
 - A command waiting for approval is a message of type `approval` in the thread, unread and notified. It shows the
   command, Hermes's reason, its deadline and its state.
+- Approve can be pressed only once the command's start and end have been in view inside the visible conversation, and a
+  long run of blank lines or spaces is said in words (`AgentApprovals`, held to `approval-command-cases.json` on both
+  clients). On Windows it counts only while the conversation is displayed (`VisibleRead.Displayed`): its window has focus,
+  and nothing covers it, a switch from another conversation included. `mlink`'s `/approve` alone answers only the
+  request last printed before the line was typed. One a pipe filtered out was not printed.
+- A command with a character nobody can see (`UnseenText`), or a request that names no command, can only be denied. A
+  saved request is judged again when it is held again after a restart or an upgrade.
 - Any device answers it with `accounts.hermes.answerApproval`, choosing `once` or `deny`, never `session` or `always`.
 - What it takes to answer is saved with the message, so a pending approval stays answerable across a server restart.
 - The approval closes when its run ends, when Hermes sends `approval.settled`, or when Hermes no longer lists it in

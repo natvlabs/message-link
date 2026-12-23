@@ -24,10 +24,10 @@ internal sealed partial class ServerPage
     // The notifications form alone carries files.
     private static IEnumerable<Route> PushRoutes =>
     [
-        new("/push", Verbs.Both, (page, call) => page.PushAsync(call.Context, call.Form, call.Token, page.pushes!))
+        new("/push", PasswordRule.EveryTime("push"), (page, call) => page.PushAsync(call.Context, call.Form, call.Token, page.pushes!))
             { Body = MaxUpload, Present = page => page.pushes is not null, Place = "/manage/notifications" },
-        new("/push/test", Verbs.Post, (page, call) => page.PushTestAsync(call.Context, call.Form!, page.pushes!))
-            { Present = page => page.pushes is not null, Place = "/manage/notifications" },
+        new("/push/test", PasswordRule.None("a test to a phone already added"), (page, call) => page.PushTestAsync(call.Context, call.Form!, page.pushes!))
+            { PostOnly = true, Present = page => page.pushes is not null, Place = "/manage/notifications" },
     ];
 
     // A project id as Google makes them, before it goes into a link; one read from files the server already kept is
@@ -121,7 +121,7 @@ internal sealed partial class ServerPage
             await PageAsync(context, StatusCodes.Status200OK, title, Ask(null, null)).ConfigureAwait(false);
             return;
         }
-        if (!await PasswordAgainAsync(context, form, PasswordAgain.Push, title, problem => Ask(new(problem), null)).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(context, form, title, problem => Ask(problem is null ? null : new(problem), null)).ConfigureAwait(false) is null) return;
 
         // Whichever files were given, in any order and under any field's name: each is told by what is in it.
         string? settings = null, account = null, project = null;
@@ -224,7 +224,7 @@ internal sealed partial class ServerPage
             .Append("<label class=\"drop\" id=\"drop\" for=\"files\"><span>Drop both files here, or <span class=\"button quiet small\">Choose files</span></span>")
             .Append("<input id=\"files\" name=\"files\" type=\"file\" accept=\".json,application/json\" multiple></label>")
             .Append("<ul id=\"found\" class=\"found\" aria-live=\"polite\"><li>google-services.json</li><li>Private key</li></ul>")
-            .Append(PasswordAgainField(context, PasswordAgain.Push))
+            .Append(PasswordAgainField(context, "/push"))
             .Append("<button type=\"submit\" id=\"turn-on\">").Append(replacing ? "Replace the files" : "Turn on notifications").Append("</button><a class=\"cancel\" href=\"").Append(fromSetup ? "/welcome?step=notifications" : "/").Append("\">Cancel</a></form>");
         body.Append("<details><summary>Can't create a private key?</summary>")
             .Append(Para("Your Google account belongs to an organization (Google Workspace, at work or school) whose policy forbids private key files. Make the Firebase project with a personal Google account instead, such as a gmail.com address, and start again from the first step."))

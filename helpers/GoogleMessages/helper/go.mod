@@ -11,6 +11,7 @@ require (
 	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	google.golang.org/protobuf v1.36.12
+	messagelink.local/hostpipe v0.0.0
 	messagelink.local/webfetch v0.0.0
 )
 
@@ -24,6 +25,9 @@ require (
 )
 
 replace go.mau.fi/mautrix-gmessages => ../../../third_party/mautrix-gmessages
+
+// What a helper may write to the app.
+replace messagelink.local/hostpipe => ../../hostpipe
 
 // The helpers' shared web fetcher.
 replace messagelink.local/webfetch => ../../webfetch

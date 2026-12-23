@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using MessageLink.App.Services.Backup;
+using MessageLink.Protocol;
+using MessageLink.Storage;
 
 namespace MessageLink.Server.Backup;
 
@@ -61,7 +63,7 @@ internal abstract class BackupLocation(BackupDestination saved)
 
     /// <summary>Copies one backup file out, for a restore to review and apply from a copy nothing else
     /// changes.</summary>
-    public abstract void Download(string name, Stream output, CancellationToken token);
+    public abstract void Download(string name, FileStream output, CancellationToken token);
 
     /// <summary>A backup here failed: a share holds its next sign-in for 30 seconds.</summary>
     public virtual void Failed() { }
@@ -140,7 +142,7 @@ internal sealed class LocalBackupLocation(BackupDestination saved) : BackupLocat
             (f.Attributes & FileAttributes.ReparsePoint) == 0).Select(f => new BackupListing(f.Name, f.Length, new DateTimeOffset(f.LastWriteTimeUtc)))
             .OrderByDescending(f => f.Written).ToArray();
 
-    public override void Download(string name, Stream output, CancellationToken token)
+    public override void Download(string name, FileStream output, CancellationToken token)
     {
         var source = ServerRestore.PathOf(Folder, name) ?? throw new IOException();
         using var input = File.OpenRead(source);
@@ -150,12 +152,19 @@ internal sealed class LocalBackupLocation(BackupDestination saved) : BackupLocat
 
 /// <summary>
 /// A folder on a file server, reached with the sign-in kept with it. One session per operation (the share drops idle
-/// ones), and a sign-in the file server refuses pauses backups (<paramref name="refused"/>) until a Test or a new
-/// choice proves it again (<paramref name="paused"/>): never a sign-in loop.
+/// ones), and a sign-in the file server refuses, or doesn't confirm, pauses backups (<paramref name="refused"/>, with why)
+/// until a Test or a new choice proves it again (<paramref name="paused"/> is why they wait): never a sign-in loop.
 /// </summary>
-internal sealed class ShareBackupLocation(BackupDestination saved, Func<IFileServer> server, FileServerSignIns signIns, string scratchRoot, TimeProvider time,
-    Func<bool> paused, Action<BackupLocation> refused) : BackupLocation(saved)
+internal sealed class ShareBackupLocation(BackupDestination saved, Func<IFileServer> server, FileServerSignIns signIns, string scratchRoot, Func<string, long?> freeSpace,
+    TimeProvider time, Func<string?> paused, Action<BackupLocation, string> refused) : BackupLocation(saved)
 {
+    // Left free on the server's own disk beside a copy: its conversations are written there too.
+    private const long Spare = 256L << 20;
+    // How much of a copy is written between looks at the room left.
+    private const long Stretch = 1L << 20;
+    // All the time one sweep or one prune gets, however many files there are. What is left waits for the next backup.
+    private static readonly TimeSpan Tidying = TimeSpan.FromMinutes(2);
+
     private readonly object gate = new();
     private DateTimeOffset? notBefore;
     private volatile int kept;
@@ -188,14 +197,22 @@ internal sealed class ShareBackupLocation(BackupDestination saved, Func<IFileSer
         // keep-alives, and a share that drops idle sessions (Windows after 15 minutes) would fail every long backup at
         // its publish.
         using (var first = Open(token))
-            foreach (var old in first.List().Where(f => BackupFolder.IsOwnTemporaryName(f.Name, install) && now - f.Written > TemporaryAge))
-                first.Delete(old.Name);
+        {
+            var old = first.List().Where(f => BackupFolder.IsOwnTemporaryName(f.Name, install) && now - f.Written > TemporaryAge).ToArray();
+            var delete = WhileTimeLasts(first.Delete);
+            foreach (var file in old)
+                try { delete(file.Name); }
+                catch (BackupDestinationException e) when (e.FileRefused) { }
+        }
         var scratch = Scratch();
         try
         {
             WrittenArchive written;
             try { written = write(scratch); }
-            catch (BackupFailedException e) when (e.Reason == "space") { throw new BackupFailedException("local_space", e); }
+            catch (BackupFailedException e) when (e.Reason is "space" or "folder" or "write" && e.InnerException is IOException or UnauthorizedAccessException)
+            {
+                throw OwnDisk.Failure(e.InnerException);
+            }
             progress?.Enter(ServerBackupSteps.Copying);
             using var share = Open(token);
             var files = share.List();
@@ -208,7 +225,7 @@ internal sealed class ShareBackupLocation(BackupDestination saved, Func<IFileSer
             }
             if (name is null) throw new IOException();
             share.Publish(written.Path, name);
-            var pruned = BackupFolder.Prune(files.Select(f => f.Name).Append(name), install, WhileAnswering(share.Delete), keep(written.Manifest, name));
+            var pruned = BackupFolder.Prune(files.Select(f => f.Name).Append(name), install, WhileAnswering(WhileTimeLasts(share.Delete)), keep(written.Manifest, name));
             kept = files.Count(f => BackupFolder.IsOwnBackupName(f.Name, install)) + 1 - pruned.Removed.Count;
             return new(written.Manifest, name, written.Bytes, pruned);
         }
@@ -217,9 +234,10 @@ internal sealed class ShareBackupLocation(BackupDestination saved, Func<IFileSer
 
     public override BackupCheckResult Check(BackupSettings current, string password, CancellationToken token)
     {
-        var scratch = Scratch();
+        string? scratch = null;
         try
         {
+            scratch = Scratch();
             using var share = Open(token);
             var files = share.List();
             kept = files.Count(f => BackupFolder.IsOwnBackupName(f.Name, current.Install!));
@@ -231,15 +249,20 @@ internal sealed class ShareBackupLocation(BackupDestination saved, Func<IFileSer
             // share's host fetch it first.
             if (entry.OnlineOnly) return new(BackupCheckOutcome.OnlineOnly, name);
             var local = Path.Combine(scratch, name);
-            try { using var output = File.Create(local); share.Download(name, output); }
+            try { using var output = OwnDisk.Run(() => File.Create(local)); Copy(share, entry, output); }
             // The share answered that another program holds it: in use, checked again shortly, and no reason to hold
             // off the share.
             catch (BackupDestinationException refused) when (refused.InUse) { return new(BackupCheckOutcome.InUse, name); }
             File.SetLastWriteTimeUtc(local, entry.Written.UtcDateTime);
             return BackupReadBack.Run(scratch, current.Install!, name, password, token, current.PasswordSetAt);
         }
+        // The server's own disk stopped it. The share isn't held off for that.
+        catch (BackupDestinationException own) when (ServerBackupStanding.OwnDisk(own.Code))
+        {
+            return new(own.Code == "local_space" ? BackupCheckOutcome.LocalSpace : BackupCheckOutcome.LocalDisk);
+        }
         catch (Exception e) when (e is not OperationCanceledException) { Failed(); return new(BackupCheckOutcome.Unavailable); }
-        finally { RemoveScratch(scratch); }
+        finally { if (scratch is not null) RemoveScratch(scratch); }
     }
 
     public override IReadOnlyList<BackupListing> Backups(CancellationToken token)
@@ -252,14 +275,38 @@ internal sealed class ShareBackupLocation(BackupDestination saved, Func<IFileSer
         catch (IOException) { Failed(); throw; }
     }
 
-    public override void Download(string name, Stream output, CancellationToken token)
+    public override void Download(string name, FileStream output, CancellationToken token)
     {
         try
         {
             using var share = Open(token);
-            share.Download(name, output);
+            Copy(share, share.List().FirstOrDefault(f => f.Name == name) ?? throw new BackupDestinationException("missing", fileRefused: true), output);
         }
-        catch { Failed(); throw; }
+        catch (Exception e) when (e is not BackupDestinationException { Code: var code } || !ServerBackupStanding.OwnDisk(code)) { Failed(); throw; }
+    }
+
+    // What is still to come of the file has to fit beside the room kept free, before the first byte and again as it is
+    // written: another copy, or anything else, may be filling the same disk. A disk that can't say how much room it has
+    // is taken to have none.
+    private void Copy(IShareSession share, BackupListing file, FileStream output)
+    {
+        var folder = Path.GetDirectoryName(output.Name)!;
+        var left = file.Bytes;
+        long looked;
+        void Look()
+        {
+            if (freeSpace(folder) is not { } free) throw new BackupDestinationException("local_disk");
+            if (left > free - Spare) throw new BackupDestinationException("local_space");
+            looked = left;
+        }
+        Look();
+        share.Download(file, new WriteStream(bytes =>
+        {
+            if (looked - left >= Stretch) Look();
+            try { output.Write(bytes); output.Flush(); }
+            catch (IOException e) { throw OwnDisk.Failure(e); }
+            left -= bytes.Length;
+        }));
     }
 
     public override void Failed() { lock (gate) notBefore = time.GetUtcNow() + TimeSpan.FromSeconds(30); }
@@ -267,17 +314,17 @@ internal sealed class ShareBackupLocation(BackupDestination saved, Func<IFileSer
 
     private IShareSession Open(CancellationToken token)
     {
-        if (paused()) throw new BackupDestinationException("auth");
+        if (paused() is { } why) throw new BackupDestinationException(why);
         lock (gate) if (notBefore > time.GetUtcNow()) throw new BackupDestinationException("unavailable");
         try { return server().Open(Saved, token); }
-        catch (BackupDestinationException e) when (e.Code == "auth") { refused(this); throw; }
+        catch (BackupDestinationException e) when (ServerBackupStanding.SignInRefused(e.Code)) { refused(this, e.Code); throw; }
         catch (IOException) { Failed(); throw; }
     }
 
     private string Scratch()
     {
         var scratch = Path.Combine(scratchRoot, "transfer-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(scratch);
+        OwnDisk.Run(() => Directory.CreateDirectory(scratch));
         return scratch;
     }
 
@@ -286,6 +333,18 @@ internal sealed class ShareBackupLocation(BackupDestination saved, Func<IFileSer
         // Contains only ciphertext the server created, with no child directories or links.
         try { foreach (var file in Directory.GetFiles(scratch)) File.Delete(file); Directory.Delete(scratch); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    // A share's delete that passes over every file asked for once the time is up, as one the share refuses is: the
+    // session goes on, and the share still counts as answering.
+    private Action<string> WhileTimeLasts(Action<string> delete)
+    {
+        var began = time.GetTimestamp();
+        return name =>
+        {
+            if (time.GetElapsedTime(began) >= Tidying) throw new BackupDestinationException("later", fileRefused: true);
+            delete(name);
+        };
     }
 
     /// <summary>
@@ -334,7 +393,7 @@ internal sealed class FileServerSignIns(TimeProvider time)
             catch (OperationCanceledException) { throw; }
             catch (Exception e)
             {
-                if (e is not BackupDestinationException { Code: not ("auth" or "unavailable") }) Hold();
+                if (e is not BackupDestinationException failure || failure.Code == "unavailable" || ServerBackupStanding.SignInRefused(failure.Code)) Hold();
                 throw;
             }
         }
@@ -346,6 +405,19 @@ internal sealed class FileServerSignIns(TimeProvider time)
     /// <summary>Holds the next sign-in for 30 seconds: a file server that refused the sign-in or didn't
     /// answer.</summary>
     public void Hold() => notBefore = time.GetUtcNow() + TimeSpan.FromSeconds(30);
+}
+
+/// <summary>Writing on the server's own disk beside a backup location: what fails there is said as that disk's
+/// (<see cref="ServerBackupStanding.OwnDisk"/>), never as the location's.</summary>
+internal static class OwnDisk
+{
+    public static T Run<T>(Func<T> work)
+    {
+        try { return work(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Failure(e); }
+    }
+
+    public static BackupDestinationException Failure(Exception e) => new(BackupFailedException.From(e, "write").Reason == "space" ? "local_space" : "local_disk");
 }
 
 /// <summary>What the server asks of a file server: its shares or a folder's folders, a new folder, and a session in one
@@ -361,7 +433,8 @@ internal interface IFileServer
 internal interface IShareSession : IDisposable
 {
     IReadOnlyList<BackupListing> List();
-    void Download(string name, Stream output);
+    /// <summary>Copies out a file as long as it was listed, or throws; never more than that.</summary>
+    void Download(BackupListing file, Stream output);
     void Publish(string local, string name);
     void Delete(string name);
     void Probe();

@@ -151,9 +151,8 @@ public static class ConversationTranscript
 
     private static string Content(ChatMessage message)
     {
-        var text = MessageText.PlainText(MetaAiMessages.Text(message) ?? "").Trim();
+        var text = (MetaAiMessages.Text(message) ?? "").Trim();
         var captions = PhotoPresentation.Captions(message);
-        if (captions.Length > 0) captions = MessageText.PlainText(captions).Trim();
         var labels = string.Join(" ", message.Attachments.Select(Attachment));
         var parts = new[] { labels, text, captions }.Where(part => part.Length > 0).ToArray();
         return parts.Length > 0 ? string.Join(" ", parts) : $"[{message.Type ?? "Message"}]";
@@ -162,7 +161,7 @@ public static class ConversationTranscript
     // The call card's own words (CallEventCard.Headline). A voicemail's transcript follows it; its recording does not.
     private static string Call(string kind, ChatMessage message)
     {
-        var text = MessageText.PlainText(message.Text ?? "").Trim();
+        var text = MessageText.PlainText(message).Trim();
         switch (kind)
         {
             case "voicemail":

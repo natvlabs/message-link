@@ -294,3 +294,35 @@ func TestReadsTheDescription(t *testing.T) {
 		}
 	}
 }
+
+// A page held to some hosts is not followed off them, by its own address or a redirect.
+func TestPageWithinStaysOnItsHosts(t *testing.T) {
+	for _, tc := range []struct {
+		start, redirect string
+		want            []string
+		ok              bool
+	}{
+		{"https://post.example/a", "", []string{"post.example"}, true},
+		{"https://post.example/a", "https://post.example/b", []string{"post.example", "post.example"}, true},
+		{"https://post.example/a", "https://stranger.example/b", []string{"post.example"}, false},
+		{"https://post.example/a", "https://10.0.0.7/b", []string{"post.example"}, false},
+		{"https://stranger.example/a", "", nil, false},
+	} {
+		var asked []string
+		fetcher := New(testTransport(func(req *http.Request) (*http.Response, error) {
+			asked = append(asked, req.URL.Hostname())
+			if len(asked) == 1 && tc.redirect != "" {
+				response := testResponse(req, http.StatusFound, "text/html", "")
+				response.Header.Set("Location", tc.redirect)
+				return response, nil
+			}
+			return testResponse(req, 200, "text/html", `<meta property="og:image" content="https://public.example/a.jpg">`), nil
+		}))
+		preview, err := fetcher.PageWithin(context.Background(), tc.start, func(address *url.URL) bool {
+			return address.Hostname() == "post.example" || address.Hostname() == "10.0.0.7"
+		})
+		if (err == nil && preview != nil) != tc.ok || strings.Join(asked, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("%s to %q: asked %v, %v", tc.start, tc.redirect, asked, err)
+		}
+	}
+}

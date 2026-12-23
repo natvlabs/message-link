@@ -34,7 +34,7 @@ public static class FileTypes
         new(["txt", "log"], "text/plain"), new(["csv"], "text/csv"), new(["tsv"], "text/tab-separated-values"), new(["md"], "text/markdown"),
         new(["html", "htm"], "text/html"), new(["ics"], "text/calendar"),
         // The phone opens a .vcf as text/x-vcard, the type Android's contacts app takes.
-        new(["vcf"], "text/vcard", ["text/x-vcard", "text/vcard", "text/directory"]),
+        new(["vcf", "vcard"], "text/vcard", ["text/x-vcard", "text/vcard", "text/directory"]),
         new(["json"], "application/json"), new(["xml"], "text/xml", ["application/xml", "text/xml"]),
         new(["apk"], "application/vnd.android.package-archive"),
         // Windows runs a .jar where Java is installed.

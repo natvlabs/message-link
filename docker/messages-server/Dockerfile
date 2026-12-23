@@ -12,32 +12,35 @@
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS gmessages-helper
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 # go.mod replaces go.mau.fi/mautrix-gmessages with ../../../third_party/mautrix-gmessages, and
-# messagelink.local/webfetch with ../../webfetch, so the tree keeps the repo's layout.
+# messagelink.local/hostpipe and webfetch with ../../hostpipe and ../../webfetch, so the tree keeps the repo's layout.
 COPY third_party/mautrix-gmessages/ /source/third_party/mautrix-gmessages/
+COPY helpers/hostpipe/ /source/helpers/hostpipe/
 COPY helpers/webfetch/ /source/helpers/webfetch/
 WORKDIR /source/helpers/GoogleMessages/helper
 COPY helpers/GoogleMessages/helper/go.mod helpers/GoogleMessages/helper/go.sum ./
 RUN go mod download && go mod verify
 COPY helpers/GoogleMessages/helper/ ./
 # The same tests helpers/GoogleMessages/Build.ps1 runs before it builds.
-RUN go test ./... messagelink.local/webfetch/... && go build -trimpath -o /out/gmessages-helper .
+RUN go test ./... messagelink.local/hostpipe messagelink.local/webfetch/... && go build -trimpath -o /out/gmessages-helper .
 
 # ---- Messenger helper (Go), built from its own source. ----------------------------------------------------------------------------------------
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS messenger-helper
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 COPY third_party/mautrix-meta/ /source/third_party/mautrix-meta/
+COPY helpers/hostpipe/ /source/helpers/hostpipe/
 COPY helpers/webfetch/ /source/helpers/webfetch/
 WORKDIR /source/helpers/Messenger/helper
 COPY helpers/Messenger/helper/go.mod helpers/Messenger/helper/go.sum ./
 RUN go mod download && go mod verify
 COPY helpers/Messenger/helper/ ./
-RUN go test ./... messagelink.local/webfetch/... go.mau.fi/mautrix-meta/pkg/messagix \
+RUN go test ./... messagelink.local/hostpipe messagelink.local/webfetch/... go.mau.fi/mautrix-meta/pkg/messagix \
  && go build -trimpath -o /out/messenger-helper .
 
 # ---- Instagram helper (Go), built from its own source. ----------------------------------------------------------------------------------------
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS instagram-helper
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 COPY third_party/mautrix-meta/ /source/third_party/mautrix-meta/
+COPY helpers/hostpipe/ /source/helpers/hostpipe/
 COPY helpers/webfetch/ /source/helpers/webfetch/
 WORKDIR /source/helpers/Instagram/helper
 COPY helpers/Instagram/helper/go.mod helpers/Instagram/helper/go.sum ./
@@ -46,16 +49,17 @@ COPY helpers/Instagram/helper/ ./
 RUN go test ./... \
  && go build -trimpath -o /out/instagram-helper .
 
-# ---- Google Voice helper (Go). It has no replace directive: its one library (go.mau.fi/mautrix-gvoice) is fetched and verified from go.sum, like the others' dependencies. ---------
+# ---- Google Voice helper (Go). Its one library (go.mau.fi/mautrix-gvoice) is fetched and verified from go.sum, like the others' dependencies. ---------
 # Started only beside the server's own Chrome (Google Voice on the server), which signs Voice in and renews it; one process per Voice account.
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS gvoice-helper
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
+COPY helpers/hostpipe/ /source/helpers/hostpipe/
 WORKDIR /source/helpers/GoogleVoice/helper
 COPY helpers/GoogleVoice/helper/go.mod helpers/GoogleVoice/helper/go.sum ./
 RUN go mod download && go mod verify
 COPY helpers/GoogleVoice/helper/ ./
 # The same tests helpers/GoogleVoice/Build.ps1 runs before it builds.
-RUN go test ./... && go build -trimpath -o /out/gvoice-helper .
+RUN go test ./... messagelink.local/hostpipe && go build -trimpath -o /out/gvoice-helper .
 
 # ---- Tailnet door (Go): the server's own node on the owner's tailnet (TailnetDoor.cs), run only with MESSAGES_TAILNET=1. -------
 # Tailscale's tsnet: userspace networking, so the container needs no capability or tun device for it. The licence files of every module it links (and
@@ -63,16 +67,18 @@ RUN go test ./... && go build -trimpath -o /out/gvoice-helper .
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS tailnet-door
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 WORKDIR /source/helpers/Tailnet/door
+# The local door the phone and the PC's helper share with it; go.mod finds it at ../localdoor.
+COPY helpers/Tailnet/localdoor/ /source/helpers/Tailnet/localdoor/
 COPY helpers/Tailnet/door/go.mod helpers/Tailnet/door/go.sum ./
 RUN go mod download && go mod verify
 COPY helpers/Tailnet/door/ ./
 # The tests helpers/Tailnet/Build-Linux.ps1 compiles; here they run.
-RUN go test ./... \
+RUN go test ./... messagelink.local/localdoor \
  && go build -trimpath -ldflags="-s -w" -o /out/messages-tailnet . \
  && mkdir -p /out/licenses/go && cp "$(go env GOROOT)/LICENSE" /out/licenses/go/ \
  && go list -deps -f '{{with .Module}}{{.Path}}@{{.Version}} {{.Dir}}{{end}}' . > /tmp/modules \
  && sort -u /tmp/modules | while read -r module dir; do \
-      if [ -z "$dir" ] || [ "${module%@*}" = "messagelink.local/tailnet-door" ]; then continue; fi; \
+      if [ -z "$dir" ] || [ "${module#messagelink.local/}" != "$module" ]; then continue; fi; \
       found=0; \
       for file in "$dir"/LICENSE* "$dir"/LICENCE* "$dir"/COPYING* "$dir"/NOTICE* "$dir"/PATENTS*; do \
         if [ -f "$file" ]; then mkdir -p "/out/licenses/$module" && cp "$file" "/out/licenses/$module/" || exit 1; found=1; fi; \
@@ -204,7 +210,8 @@ RUN set -eu; \
     curl -fsSL --proto '=https' --tlsv1.2 https://dl.google.com/linux/linux_signing_key.pub -o /tmp/google-signing.pub; \
     gpg --batch --no-default-keyring --keyring /tmp/google-all.gpg --import /tmp/google-signing.pub; \
     : > /tmp/google-chrome.gpg; \
-    for fpr in $CHROME_SIGNER_FPRS; do gpg --batch --no-default-keyring --keyring /tmp/google-all.gpg --export "$fpr" >> /tmp/google-chrome.gpg 2>/dev/null || true; done; \
+    for fpr in $CHROME_SIGNER_FPRS; do gpg --batch --no-default-keyring --keyring /tmp/google-all.gpg --export "$fpr" >> /tmp/google-chrome.gpg 2>/dev/null \
+      || { echo "Google's signing key could not be exported ($fpr)." >&2; exit 1; }; done; \
     [ -s /tmp/google-chrome.gpg ] || { echo "Google's signing key file holds none of the pinned keys ($CHROME_SIGNER_FPRS)." >&2; exit 1; }; \
     install -m 0644 /tmp/google-chrome.gpg /usr/share/keyrings/google-chrome.gpg; \
     echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list; \

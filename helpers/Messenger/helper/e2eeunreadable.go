@@ -139,7 +139,7 @@ func (a *adapter) placeUnreadable(jid int64, info waTypes.MessageInfo) {
 		key = jid
 	}
 	// A failure reported after the message was read, or again after a restart, must not cover what is already here.
-	if a.chats.holdsMessage(key, info.ID) {
+	if a.chats.holdsAnywhere(info.ID) {
 		return
 	}
 	a.chats.encryptedIdentity(key, jid, info.Chat.Server)
@@ -149,17 +149,14 @@ func (a *adapter) placeUnreadable(jid int64, info waTypes.MessageInfo) {
 		at = time.Now()
 	}
 	logf("e2ee unreadable shown chat=%s id=%s", tag(key), tagOf(info.ID))
-	touched := a.chats.addEncrypted(key, info.ID, sender, unreadableText, "", at.UnixMilli())
+	// The account's store, not the connection's: the wait can end after the connection has closed.
+	a.mu.Lock()
+	kept := a.kept
+	a.mu.Unlock()
+	touched := a.addEncrypted(kept, author{key, sender}, arrival{id: info.ID, text: unreadableText, at: at.UnixMilli()})
 	if touched.empty() {
 		return
 	}
-	a.mu.Lock()
-	kept := a.crypto
-	a.mu.Unlock()
-	if kept != nil {
-		ctx := context.Background()
-		kept.messages.saveIdentity(ctx, a.chats)
-		kept.messages.remember(ctx, key, info.ID, sender, unreadableText, "", at.UnixMilli())
-	}
+	kept.saveIdentity(context.Background(), a.chats)
 	a.out.write(response{Event: "changed", Result: touched})
 }

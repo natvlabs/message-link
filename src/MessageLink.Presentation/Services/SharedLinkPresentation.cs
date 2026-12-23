@@ -146,12 +146,8 @@ public static class SharedLinkPresentation
     }
 
     private static bool Hidden(System.Text.Rune value) => System.Text.Rune.IsControl(value) || System.Text.Rune.IsWhiteSpace(value) ||
-        RightToLeft(value) || System.Text.Rune.GetUnicodeCategory(value) is System.Globalization.UnicodeCategory.Format
-            or System.Globalization.UnicodeCategory.PrivateUse or System.Globalization.UnicodeCategory.OtherNotAssigned ||
-        // Ignorable characters outside the format category, which draw nothing either: the combining grapheme joiner,
-        // the Hangul fillers, Khmer's inherent vowels, the Mongolian and other variation selectors, and the braille blank.
-        value.Value is 0x034F or 0x115F or 0x1160 or 0x17B4 or 0x17B5 or (>= 0x180B and <= 0x180F) or 0x2800 or 0x3164
-            or (>= 0xFE00 and <= 0xFE0F) or 0xFFA0 or (>= 0xE0100 and <= 0xE01EF);
+        RightToLeft(value) || UnseenText.IsUnseen(value) || System.Text.Rune.GetUnicodeCategory(value) is
+            System.Globalization.UnicodeCategory.PrivateUse or System.Globalization.UnicodeCategory.OtherNotAssigned;
 
     // Hebrew, Arabic and the other right-to-left scripts, with their presentation forms and numerals.
     private static bool RightToLeft(System.Text.Rune value) => value.Value is (>= 0x0590 and <= 0x08FF) or (>= 0xFB1D and <= 0xFDFF)

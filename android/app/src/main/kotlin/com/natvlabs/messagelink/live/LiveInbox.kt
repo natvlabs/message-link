@@ -1418,8 +1418,9 @@ class LiveInbox(
 
     private fun missingPages(id: String) = isMerge(id) && missing(id).isNotEmpty()
 
-    fun close(id: String) = scope.launch {
-        if (gate.close(id)) {
+    /** [id] left the screen; [goesOn] when the same visit is about to go on (ReadGate.close). */
+    fun close(id: String, goesOn: Boolean = false) = scope.launch {
+        if (gate.close(id, goesOn)) {
             lookingChanged()
             dropWindow()
         }
@@ -1685,17 +1686,23 @@ class LiveInbox(
         return !plan.isEmpty
     }
 
-    /** [id] is about to open at another app's asking (an sms: link, the dialer's Message): not marked read until [touched]. Set before the screen opens it. */
-    fun holdRead(id: String) = gate.hold(id)
+    /**
+     * [id] was asked for, and is about to open unless it is open already: by another app (a share, an sms: link, the dialer's Message), it is not marked read
+     * until [touched]; by the person (a tapped notification or shortcut, a search result), nothing another app did holds it back any more. Said before the
+     * screen opens it.
+     */
+    fun asked(id: String, byAnotherApp: Boolean) = scope.launch { if (byAnotherApp) gate.hold(id) else endHold(id, "asked") }
 
     /** The person touched or typed in [id]: a hold from another app's link ends, and it is read as any open conversation is. */
     fun touched(id: String) {
         if (!gate.holds(id)) return
-        scope.launch {
-            if (!gate.touched(id)) return@launch
-            log("live read hold ended reason=touched")
-            readIfInFront(id)
-        }
+        scope.launch { endHold(id, "touched") }
+    }
+
+    private suspend fun endHold(id: String, why: String) {
+        if (!gate.touched(id)) return
+        log("live read hold ended reason=$why")
+        readIfInFront(id)
     }
 
     private suspend fun markReadNow(id: String, explicit: Boolean, wanted: () -> Boolean = { true }) {

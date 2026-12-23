@@ -180,22 +180,28 @@ internal sealed record LinuxGoogle(ChromiumGoogleBrowser Browser, string Profile
     /// <summary>
     /// At start, before anything can open a profile: every profile on the keys volume that nothing names any more is
     /// deleted. Each is a full Google sign-in, and they are left behind by a seeding the server stopped in the middle
-    /// of, by a data folder that was cleared (its pointer with it), or by a sign-in replaced while a delete could not
-    /// finish. Google Messages keeps only the profile its pointer names, and only while a pairing is saved. Google
-    /// Voice keeps the profiles its saved accounts name (<paramref name="voiceKept"/>, given when Voice runs here
-    /// beside the server's own Chrome) and loses only the others; a list that cannot be read deletes nothing. Where
-    /// Voice does not run (none given), none of its profiles is kept. Counts only.
+    /// of, or by a sign-in replaced while a delete could not finish. Those an earlier data folder left stay (its keys
+    /// volume given to a new, empty one): that folder may still name them. Google Messages keeps only the profile its
+    /// pointer names, and only while a pairing is saved. Google Voice keeps the profiles its saved accounts name
+    /// (<paramref name="voiceKept"/>, given when Voice runs here beside the server's own Chrome) and loses only the
+    /// others; a list that cannot be read deletes nothing. Where Voice does not run (none given), none of its profiles
+    /// is kept. Counts only.
     /// <para>
     /// Only what is positively known to be unreferenced is deleted. A pointer or a pairing that exists but cannot be
     /// read (a permission, a disk error, a pointer that does not hold an id) is not "nothing kept": deleting on it
     /// would destroy the one profile that can renew a pairing that still exists. The sweep of that service is then
     /// skipped whole, and said once (<c>browser sweep skipped reason=pointer_unreadable</c>).
     /// </para>
+    /// <para>
+    /// What stays is then cleared of typed text (<see cref="GoogleProfileSweep.Clear"/>).
+    /// </para>
     /// </summary>
     public static void SweepProfiles(Action<string> log, Func<IReadOnlySet<string>?>? voiceKept = null)
     {
+        // Written once, when this data folder first met these keys. A folder without it says nothing.
+        var since = File.GetLastWriteTimeUtc(Path.Combine(AppPaths.DataRoot, LinuxServerKeys.MarkerFile));
         var roots = Path.Combine(AppPaths.DataRoot, "ProviderAccounts");
-        if (!Directory.Exists(roots)) SweepMessages(GoogleSessionProfile.SessionPath, GoogleMessagesBrowserProfile.PointerPath, log);
+        if (!Directory.Exists(roots)) SweepMessages(GoogleSessionProfile.SessionPath, GoogleMessagesBrowserProfile.PointerPath, log, since);
         else
         {
             try
@@ -205,23 +211,24 @@ internal sealed record LinuxGoogle(ChromiumGoogleBrowser Browser, string Profile
                     .Select(path => new GoogleAccountBrowserProfile(path).PointerPath).Prepend(GoogleMessagesBrowserProfile.PointerPath);
                 var readable = true;
                 foreach (var pointer in pointers) { if (!ReadPointer(pointer, out var id)) { readable = false; break; } if (id is not null) kept.Add(id); }
-                if (readable) GoogleProfileSweep.Sweep(GoogleSignInProfile.MessagesService, kept, log);
+                if (readable) GoogleProfileSweep.Sweep(GoogleSignInProfile.MessagesService, kept, log, since);
                 else log("browser sweep skipped reason=pointer_unreadable");
             }
             catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { log("browser sweep skipped reason=pointer_unreadable"); }
         }
-        if (voiceKept is null) { GoogleProfileSweep.Sweep(GoogleSignInProfile.VoiceService, (string?)null, log); return; }
-        GoogleProfileSweep.SweepVoice(voiceKept(), log);
+        if (voiceKept is null) GoogleProfileSweep.Sweep(GoogleSignInProfile.VoiceService, (string?)null, log, since);
+        else GoogleProfileSweep.SweepVoice(voiceKept(), log, since);
+        foreach (var service in new[] { GoogleSignInProfile.MessagesService, GoogleSignInProfile.VoiceService }) GoogleProfileSweep.Clear(service, log);
     }
 
     /// <summary>Google Messages' half of <see cref="SweepProfiles"/>, given where the pairing and the pointer
     /// are.</summary>
-    internal static void SweepMessages(string sessionPath, string pointerPath, Action<string> log)
+    internal static void SweepMessages(string sessionPath, string pointerPath, Action<string> log, DateTime since = default)
     {
         var service = GoogleSignInProfile.MessagesService;
         if (Presence(sessionPath) is not { } paired) { log($"browser sweep skipped reason=session_unreadable service={service}"); return; }
         if (!ReadPointer(pointerPath, out var named)) { log($"browser sweep skipped reason=pointer_unreadable service={service}"); return; }
-        GoogleProfileSweep.Sweep(service, paired ? named : null, log);
+        GoogleProfileSweep.Sweep(service, paired ? named : null, log, since);
     }
 
     // Whether the file is there: true, false, or null when that cannot be told. File.Exists says false for a file it is

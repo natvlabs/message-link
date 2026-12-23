@@ -55,15 +55,32 @@ internal sealed partial class NetworkServer
             return;
         }
         if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = AgentReportRules.MaxFileBytes + FileFraming;
-        // Another file's body is being read: answered at once with 503, which says nothing was kept, rather than left
-        // waiting until the client gives up and can't tell whether it arrived.
-        if (!fileBodies.Wait(0))
-        {
-            await ReportAnswerAsync(context, StatusCodes.Status503ServiceUnavailable, "unavailable", "busy", tag).ConfigureAwait(false);
-            return;
-        }
+        // Taken in only once the reports' limits allow it (IAgentReports.DeliverFileAsync), so a token past them never
+        // holds the place. What went wrong here is said once the attempt is counted.
+        var (holding, caption, bytes) = (false, 0, 0);
+        Func<Task>? refusal = null;
         try
         {
+            AgentReportResult outcome;
+            try { outcome = await reports.DeliverFileAsync(hash, key, ReceiveAsync, context.RequestAborted).ConfigureAwait(false); }
+            catch (Exception failure) when (failure is not OperationCanceledException)
+            {
+                log($"hermes report outcome=failed kind=file error={failure.GetType().Name} tag={tag}");
+                outcome = new(AgentReportOutcome.Unavailable, Tag: tag);
+            }
+            await (refusal?.Invoke() ?? ReportOutcomeAsync(context, outcome, caption, bytes)).ConfigureAwait(false);
+        }
+        finally { if (holding) fileBodies.Release(); }
+
+        async Task<AgentReportUpload> ReceiveAsync()
+        {
+            // Another file's body is being read: answered at once with 503, which says nothing was kept, rather than
+            // left waiting until the client gives up and can't tell whether it arrived.
+            if (!(holding = fileBodies.Wait(0)))
+            {
+                refusal = () => ReportAnswerAsync(context, StatusCodes.Status503ServiceUnavailable, "unavailable", "busy", tag);
+                return new AgentReportUpload.Busy();
+            }
             ReadFile read;
             // The deadline is this body's only rate: Kestrel's own (240 B/s after 5 s) would refuse a stall first, with
             // no reason the client can read.
@@ -79,25 +96,18 @@ internal sealed partial class NetworkServer
                 catch (OperationCanceledException) when (deadline.Expired) { read = new(null, null, "too_slow"); }
                 catch (Exception failure) when (failure is OperationCanceledException or IOException or BadHttpRequestException)
                 {
-                    await ReportAnswerAsync(context, StatusCodes.Status400BadRequest, "refused", "body", tag).ConfigureAwait(false);
-                    return;
+                    refusal = () => ReportAnswerAsync(context, StatusCodes.Status400BadRequest, "refused", "body", tag);
+                    return new AgentReportUpload.Failed();
                 }
             }
             if (read.Error is { } error)
             {
-                await ReportErrorAsync(context, error == "file_too_large" ? StatusCodes.Status413PayloadTooLarge : StatusCodes.Status400BadRequest, error, tag).ConfigureAwait(false);
-                return;
+                refusal = () => ReportErrorAsync(context, error == "file_too_large" ? StatusCodes.Status413PayloadTooLarge : StatusCodes.Status400BadRequest, error, tag);
+                return new AgentReportUpload.Failed();
             }
-            AgentReportResult outcome;
-            try { outcome = await reports.DeliverFileAsync(hash, read.File!, read.Caption, key, context.RequestAborted).ConfigureAwait(false); }
-            catch (Exception failure) when (failure is not OperationCanceledException)
-            {
-                log($"hermes report outcome=failed kind=file error={failure.GetType().Name} tag={tag}");
-                outcome = new(AgentReportOutcome.Unavailable, Tag: tag);
-            }
-            await ReportOutcomeAsync(context, outcome, read.Caption?.Length ?? 0, read.File!.Bytes.Length).ConfigureAwait(false);
+            (caption, bytes) = (read.Caption?.Length ?? 0, read.File!.Bytes.Length);
+            return new AgentReportUpload.Received(read.File, read.Caption);
         }
-        finally { fileBodies.Release(); }
     }
 
     // What a file's body came to: the file and its caption, or the refusal's word.

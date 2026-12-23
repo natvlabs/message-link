@@ -4,6 +4,8 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using MessageLink.Core.Messaging;
+using MessageLink.Core.Services;
 
 namespace MessageLink.App.Services.Hermes;
 
@@ -124,6 +126,13 @@ public sealed class HermesClient(HttpClient http)
         return new UriBuilder(uri) { Path = path.Length == 0 ? "/" : path + "/" }.Uri;
     }
 
+    /// <summary>Whether what is sent to this address, API keys included, crosses a network unencrypted: http, unless it
+    /// stays on this computer, goes through Tailscale (which encrypts it) or, from a server in a container, names
+    /// another container on the same private network (a name with no dot).</summary>
+    public static bool Unencrypted(Uri address, bool inContainer) =>
+        address.Scheme == "http" && !address.IsLoopback && !TailnetAddresses.IsTailnetHost(address.Host)
+        && !(inContainer && (address.HostNameType == UriHostNameType.Dns && !address.Host.Contains('.') || address.Host == "host.docker.internal"));
+
     public static Uri Route(Uri baseAddress, string profile, string path) =>
         new(baseAddress, (profile == DefaultProfile ? "" : "p/" + profile + "/") + "v1/" + path);
 
@@ -143,7 +152,7 @@ public sealed class HermesClient(HttpClient http)
         {
             var root = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
             var first = (root?["data"] as JsonArray)?.FirstOrDefault();
-            return first?["id"]?.GetValue<string>() is { Length: > 0 and <= 100 } id && !HasHidden(id) ? id : null;
+            return first?["id"]?.GetValue<string>() is { Length: > 0 and <= 100 } id && !UnseenText.Any(id) ? id : null;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
         {
@@ -503,6 +512,8 @@ public sealed class HermesClient(HttpClient http)
         return Short(preview is { Length: > 0 } ? $"Using {tool}: {preview}" : $"Using {tool}");
     }
 
+    // Drawn in place of each character that doesn't show.
+    private const string Hidden = "\uFFFD";
     internal const int MaxCommandLength = 64_000, MaxDescriptionLength = 1_000;
 
     // approval.request and a status's pending_controls, as Hermes's session authority writes a prompt
@@ -513,25 +524,24 @@ public sealed class HermesClient(HttpClient http)
     {
         if (Id(Text(json["run_id"]) ?? runId) is not { } run || Id(Text(json["prompt_id"]) ?? Text(json["request_id"])) is not { } request) return null;
         long? generation = json["execution_generation"] is JsonValue g && g.TryGetValue<long>(out var number) ? number : null;
-        var command = Text(json["command"]) ?? "";
-        var cut = command.Length > MaxCommandLength;
-        if (cut) command = command[..MaxCommandLength] + "…";
-        // A command with characters that don't show (controls, bidi overrides, zero-width marks) could read as
-        // something other than what runs: they are drawn as U+FFFD and, like a command cut short, it can only be
-        // denied.
-        if (HasHidden(command)) { command = Visible(command); cut = true; }
-        var description = Text(json["description"]) is { Length: > 0 } said ? Visible(said.Length > MaxDescriptionLength ? said[..MaxDescriptionLength] + "…" : said) : null;
+        var (command, cut) = Shown(Text(json["command"]));
+        var description = Text(json["description"]) is { Length: > 0 } said ? UnseenText.Replace(said.Length > MaxDescriptionLength ? said[..MaxDescriptionLength] + "…" : said, Hidden) : null;
         TimeSpan? wait = json["timeout_s"] is JsonValue t && t.TryGetValue<double>(out var seconds) && double.IsFinite(seconds) && seconds > 0
             ? TimeSpan.FromSeconds(Math.Min(seconds, TimeSpan.FromDays(1).TotalSeconds)) : null;
         var advised = json["smart_denied"] is JsonValue s && s.TryGetValue<bool>(out var denied) && denied;
         return new(run, request, generation, command, description, wait, advised, cut);
     }
 
-    // Line breaks and tabs stay; any other control or format character (Cc, Cf: bidi overrides, zero-width marks) is
-    // hidden or reorders text.
-    private static bool Hidden(char c) => c is not ('\n' or '\r' or '\t') && (char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format);
-    internal static bool HasHidden(string text) => text.Any(Hidden);
-    internal static string Visible(string text) => HasHidden(text) ? string.Concat(text.Select(c => Hidden(c) ? '�' : c)) : text;
+    /// <summary>A command as it is shown, and whether that isn't all of it, so it can only be denied: one too long to keep
+    /// whole, one with characters that don't show (drawn as U+FFFD, or it could read as something other than what runs), and
+    /// one Hermes didn't name.</summary>
+    internal static (string Command, bool Cut) Shown(string? said)
+    {
+        var command = said ?? "";
+        var cut = command.Length > MaxCommandLength || string.IsNullOrWhiteSpace(command) || UnseenText.Any(command);
+        if (command.Length > MaxCommandLength) command = command[..MaxCommandLength] + "…";
+        return (UnseenText.Replace(command, Hidden), cut);
+    }
 
     // A run, prompt or admission id goes into a route and a body: Hermes's own shapes only (run_…, hex), nothing that
     // could be a path.

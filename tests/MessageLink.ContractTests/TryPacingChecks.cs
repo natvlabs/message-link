@@ -10,6 +10,7 @@ internal static class TryPacingChecks
     {
         Table();
         FullTable();
+        RefusedTries();
     }
 
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
@@ -66,11 +67,12 @@ internal static class TryPacingChecks
     }
 
     // A table full of sources still waiting: a new source waits, a known one keeps its place and its count, and room
-    // comes only from sources whose count is forgotten, for the password as for a code (dropping the source due soonest
-    // instead could clear a waiting one).
+    // comes only from sources whose count is forgotten (dropping the source due soonest instead could clear a waiting
+    // one). Both secrets share the table's rule. A source is remembered at most once a second and a code's is forgotten
+    // after a code's lifetime, so a code's quiet is made longer here to fill it.
     private static void FullTable()
     {
-        foreach (var rules in new[] { PacingRules.Code, PacingRules.Password })
+        foreach (var rules in new[] { PacingRules.Code with { Quiet = TimeSpan.FromHours(1) }, PacingRules.Password })
         {
             var clock = new ManualClock(new(2026, 11, 21, 12, 0, 0, TimeSpan.Zero));
             var pacing = new TryPacing(clock, rules);
@@ -86,11 +88,7 @@ internal static class TryPacingChecks
                 Wrong("waiting");
                 clock.Now += TryPacing.Wait(i + 1);
             }
-            // A code remembers a source from any try, even one not looked at, so the table fills at once; the password
-            // only from a wrong one, a second apart.
-            for (var i = 1; i < TryPacing.MaxSources; i++)
-                if (rules.RememberEveryTry) pacing.TryClaim("filler" + i, out _);
-                else Wrong("filler" + i);
+            for (var i = 1; i < TryPacing.MaxSources; i++) Wrong("filler" + i);
             Check(pacing.Count == TryPacing.MaxSources, $"{rules.QuietFrom}: full at {pacing.Count}");
             clock.Now += TryPacing.GlobalSpacing;
             Check(!pacing.TryClaim("new", out _) && pacing.Count == TryPacing.MaxSources, $"{rules.QuietFrom}: a new source while full is not looked at, and drops nobody");
@@ -104,5 +102,23 @@ internal static class TryPacingChecks
             Check(pacing.Count < TryPacing.MaxSources, $"{rules.QuietFrom}: the forgotten ones are dropped: {pacing.Count}");
         }
         Console.WriteLine($"PASS Pacing of guesses with {TryPacing.MaxSources} sources waiting: a new source is not looked at and drops nobody, a known one keeps its count, and room comes from forgotten sources, for codes and the password alike");
+    }
+
+    // A try made too soon is not looked at, so its source is not remembered either: a burst from more sources than the
+    // table holds leaves room for the next one.
+    private static void RefusedTries()
+    {
+        foreach (var rules in new[] { PacingRules.Code, PacingRules.Password })
+        {
+            var clock = new ManualClock(new(2026, 11, 21, 12, 0, 0, TimeSpan.Zero));
+            var pacing = new TryPacing(clock, rules);
+            Check(pacing.TryClaim("first", out var claim), $"{rules.QuietFrom}: the first is looked at");
+            pacing.Wrong(claim);
+            for (var i = 0; i < 2 * TryPacing.MaxSources; i++) Check(!pacing.TryClaim("burst" + i, out _), $"{rules.QuietFrom}: too soon after the first");
+            Check(pacing.Count == 1, $"{rules.QuietFrom}: refused tries are remembered: {pacing.Count}");
+            clock.Now += TryPacing.GlobalSpacing;
+            Check(pacing.TryClaim("person", out _), $"{rules.QuietFrom}: a new source after the burst is looked at");
+        }
+        Console.WriteLine("PASS Pacing of guesses: tries refused for coming too soon are not remembered, so a burst from many sources keeps nobody out");
     }
 }

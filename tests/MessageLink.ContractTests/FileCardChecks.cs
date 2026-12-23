@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using MessageLink.Core.Messaging;
 using MessageLink.Presentation.Services;
 
@@ -50,10 +51,47 @@ internal static class FileCardChecks
         Check(ContactCardFile.Parse("BEGIN:VCARD\nVERSION:3.0\nORG:Example Garden Co.\nEND:VCARD")?.Name == "Example Garden Co.");
         Check(ContactCardFile.Parse("BEGIN:VCARD\nVERSION:3.0\nTEL:555 010 0123\nEND:VCARD")?.Name == "555 010 0123");
         Check(ContactCardFile.Parse("BEGIN:VCARD\nVERSION:3.0\nEND:VCARD") is null && ContactCardFile.Parse("not a contact card") is null && ContactCardFile.Parse("") is null);
-        Check(ContactCardFile.Handles("Alex Morgan.VCF", null) && ContactCardFile.Handles("contact", "text/vcard") && !ContactCardFile.Handles("notes.txt", "text/plain"));
         Console.WriteLine("PASS Nameless cards fall back to company or number, and non-cards read as nothing");
 
+        SharedContactCards();
         ReusedBubbleMedia();
+    }
+
+    // Fixtures/contact-card-cases.json, which the phone's SharedContactTest reads too; and what only the PC shows, a card's numbers and addresses.
+    private static void SharedContactCards()
+    {
+        using var file = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot(), "tests", "MessageLink.ContractTests", "Fixtures", "contact-card-cases.json")));
+        var cases = file.RootElement.GetProperty("cases").EnumerateArray().ToArray();
+        Check(cases.Length >= 12);
+        foreach (var item in cases)
+        {
+            var name = item.GetProperty("name").GetString();
+            var card = string.Concat(item.GetProperty("lines").EnumerateArray().Select(line => line.ValueKind == JsonValueKind.String ? line.GetString() + "\r\n"
+                : string.Concat(Enumerable.Repeat(line.GetProperty("line").GetString() + "\r\n", line.GetProperty("times").GetInt32()))));
+            Check(card.Length <= ContactCardFile.ReadLimit);
+            var read = Quickly(card, name!);
+            if (read?.Name != item.GetProperty("expect").GetString()) throw new Exception($"\"{name}\" read as \"{read?.Name}\"");
+        }
+        foreach (var item in file.RootElement.GetProperty("files").EnumerateArray())
+        {
+            var (name, mime) = (item.GetProperty("name").GetString(), item.GetProperty("mime").GetString());
+            // As the card judges it (AttachmentCard): by the name it saves.
+            var card = AttachmentLabel.Category(ReceivedFiles.SaveName(name, mime, ReceivedFiles.Unnamed), mime) == FileCategory.Contact;
+            if (card != item.GetProperty("card").GetBoolean()) throw new Exception($"\"{name}\" sent as {mime} was {(item.GetProperty("card").GetBoolean() ? "no" : "a")} contact card");
+        }
+        Console.WriteLine($"PASS {cases.Length} contact cards give their names, folded lines undone, each read quickly (the phone holds the same cases)");
+
+        var crowded = Quickly("BEGIN:VCARD\nFN:Sam Rivera\n" + string.Concat(Enumerable.Range(0, 10_000).Select(i => $"TEL:{i}\nEMAIL:{i}@a.b\n")) + "END:VCARD", "a crowded card");
+        Check(crowded is { Phones.Count: 100, Emails.Count: 100 } && crowded.Phones[0] == "0" && crowded.Phones[99] == "99");
+        Console.WriteLine("PASS A contact card shows its first hundred numbers and addresses, however many it lists");
+    }
+
+    private static ContactCardFile? Quickly(string card, string name)
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var read = ContactCardFile.Parse(card);
+        if (timer.Elapsed > TimeSpan.FromSeconds(1)) throw new Exception($"\"{name}\" took {timer.ElapsedMilliseconds} ms to read");
+        return read;
     }
 
     // A bubble reused for the same message hands each of its controls the attachment at its place in the list the

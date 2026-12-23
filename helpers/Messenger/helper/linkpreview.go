@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"messagelink.local/hostpipe"
 	"messagelink.local/webfetch/linkpreview"
 )
 
@@ -39,6 +40,50 @@ func firstPreviewURL(text string) string {
 		}
 	}
 	return ""
+}
+
+// A Facebook reel or video, or an Instagram page, by its own address. It is fetched as the message arrives, whoever sent
+// it, so this alone says which links that covers. The services' click redirects are left out: they lead anywhere.
+func metaShare(link string) bool {
+	address, err := url.Parse(link)
+	if err != nil || !onMeta(address) {
+		return false
+	}
+	host := strings.ToLower(address.Hostname())
+	path := strings.ToLower(strings.Trim(address.Path, "/")) + "/"
+	switch {
+	case strings.HasPrefix(host, "l."), strings.HasPrefix(host, "lm."):
+		return false
+	case !strings.HasSuffix(host, "facebook.com"):
+		return true
+	}
+	for _, kind := range []string{"reel/", "reels/", "share/r/", "share/v/", "watch/"} {
+		if strings.HasPrefix(path, kind) {
+			return true
+		}
+	}
+	return false
+}
+
+func onMeta(address *url.URL) bool {
+	if address.Scheme != "https" || address.User != nil || address.Port() != "" && address.Port() != "443" {
+		return false
+	}
+	host := strings.ToLower(address.Hostname())
+	for _, own := range []string{"facebook.com", "instagram.com"} {
+		if host == own || strings.HasSuffix(host, "."+own) {
+			return true
+		}
+	}
+	return host == "fb.watch"
+}
+
+// A post's page is only ever Meta's to answer, so a redirect that leaves Meta ends the fetch.
+func fetchPreview(ctx context.Context, link string) (*linkpreview.Preview, error) {
+	if metaShare(link) {
+		return previews.PageWithin(ctx, link, onMeta)
+	}
+	return previews.Page(ctx, link)
 }
 
 func generatedLinkPreview(id string) bool { return strings.HasPrefix(id, linkPreviewPrefix) }
@@ -100,17 +145,18 @@ func newLinkPreviewJobs(a *adapter, ctx context.Context, fetch func(context.Cont
 }
 
 // Called only by an explicit ui.linkPreviews request: the selected conversation's, and the app's for a newly arrived
-// message whose words are a Facebook or Instagram share (IncomingPhotos), so its card is ready before the conversation
-// opens. History/archive/list reads never schedule website requests. The bounded queue and two workers leave the
-// serialized Messenger request pipe free.
-func (a *adapter) loadLinkPreviews(key int64, ids []string) {
+// message (arrived), so its card is ready before the conversation opens. Nobody has chosen to look at an arrived message
+// and its sender may be a stranger, so only a Facebook or Instagram share is fetched then: the page of any other link
+// would tell its owner this server's address. History/archive/list reads never schedule website requests. The bounded
+// queue and two workers leave the serialized Messenger request pipe free.
+func (a *adapter) loadLinkPreviews(key int64, ids []string, arrived bool) {
 	a.mu.Lock()
 	if a.previewJobs == nil {
 		ctx := a.lifetime
 		if ctx == nil {
 			ctx = context.Background()
 		}
-		a.previewJobs = newLinkPreviewJobs(a, ctx, previews.Page)
+		a.previewJobs = newLinkPreviewJobs(a, ctx, fetchPreview)
 	}
 	jobs := a.previewJobs
 	a.mu.Unlock()
@@ -123,7 +169,7 @@ func (a *adapter) loadLinkPreviews(key int64, ids []string) {
 			continue
 		}
 		link := firstPreviewURL(current.Text)
-		if link == "" {
+		if link == "" || arrived && !metaShare(link) {
 			continue
 		}
 		pictured := false
@@ -256,13 +302,14 @@ func (jobs *linkPreviewJobs) work() {
 	}
 }
 
+// originalText is the message's words as the app has them, here and below: a very long one's are cut.
 // Recheck the exact message after HTTP finishes. A deleted/edited message or a native preview arriving in the
 // meantime must not receive an obsolete or duplicate generated card.
 func (s *store) attachLinkPreview(key int64, id, originalText string, result *linkpreview.Preview) *attachment {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current := s.messages[key][id]
-	if current == nil || current.unsent || current.text != originalText || result == nil || result.ImageURL == "" {
+	if current == nil || current.unsent || hostpipe.Text(current.text) != originalText || result == nil || result.ImageURL == "" {
 		return nil
 	}
 	link := firstPreviewURL(originalText)
@@ -304,7 +351,7 @@ func (m *messageStore) rememberLinkPreview(ctx context.Context, key int64, id, o
 		return
 	}
 	body, err := messageBody.open(protectedBody)
-	if err != nil || body != originalText {
+	if err != nil || hostpipe.Text(body) != originalText {
 		return
 	}
 	sealed, err := attachmentTexts[:8].seal(item.name, item.mime, item.source, "", "", "", item.link, item.description)
@@ -341,8 +388,8 @@ func (a *adapter) retryLinkPreview(id string) {
 				}
 				a.chats.attached[messageID] = append(list[:index], list[index+1:]...)
 				delete(a.chats.media, id)
-				if !current.unsent && firstPreviewURL(current.text) == item.link {
-					target = &linkPreviewTarget{thread: key, id: messageID, text: current.text, link: item.link}
+				if text := hostpipe.Text(current.text); !current.unsent && firstPreviewURL(text) == item.link {
+					target = &linkPreviewTarget{thread: key, id: messageID, text: text, link: item.link}
 				}
 				break
 			}

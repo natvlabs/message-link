@@ -348,11 +348,15 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     val activity = LocalActivity.current
     DisposableEffect(chatId) {
         store.opened(chatId)
-        // Counted by the composer itself (it outlives the screen), as a screen made again can show it before this one goes.
+        // Counted by the composer itself (it outlives the screen), as a screen made again can show the conversation before this one goes.
         val composer = store.composerOf(chatId)
         composer.opened()
-        // Leaving shares the draft once the frame is done (ComposerSession.left), rather than when typing would have paused.
-        onDispose { composer.left(); store.closed(chatId, recreating = activity?.isChangingConfigurations == true) }
+        // Leaving ends the visit and shares the draft once the frame is done (ComposerSession.left), rather than when typing would have paused.
+        onDispose {
+            // A new activity's screen comes only after that frame.
+            val recreating = activity?.isChangingConfigurations == true
+            composer.left { store.closed(chatId, recreating) }
+        }
     }
     // The conversation's own settings: the same sheet as a long press in the list.
     var actions by remember { mutableStateOf(false) }
@@ -412,8 +416,8 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     LaunchedEffect(field) { snapshotFlow { field.text.toString() to reply }.drop(1).collect { (now, answering) -> composer.changed(now, answering) } }
     // What another app shared to this conversation waits in the composer for Send.
     LaunchedEffect(chatId, store.sharing, store.handings) {
-        val shared = store.takeShared(chatId) ?: return@LaunchedEffect
-        composer.share(shared.text, shared.files, shared.problem)?.let { snackbars.showSnackbar(it) }
+        // All of it before any problem is said, and each said past this effect, which another share starts again.
+        store.takeShared(chatId).mapNotNull { composer.share(it.text, it.files, it.problem) }.forEach { scope.launch { snackbars.showSnackbar(it) } }
     }
     val context = LocalContext.current
     val pickScope = rememberCoroutineScope()
@@ -931,9 +935,10 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     fun actionsFor(message: Message, options: MessageActionOptions?) = buildList {
         if (options?.canReply == true) add(MessageAction(Symbols.Reply, "Reply", "message.reply") { once { answer(message); closeMenu() } })
         wordsOf(message)?.let { words ->
-            if (options?.canEdit == true) add(MessageAction(Symbols.Edit, "Edit", "message.edit") { once { closeMenu(); beginEdit(message, words) } })
+            val own = ownWordsOf(message) ?: words
+            if (options?.canEdit == true && !isShortened(own)) add(MessageAction(Symbols.Edit, "Edit", "message.edit") { once { closeMenu(); beginEdit(message, own) } })
             add(MessageAction(Symbols.ContentCopy, "Copy", "message.copy") { once { copy(words); closeMenu() } })
-            add(MessageAction(Symbols.Forward, "Forward", "message.forward") { once { closeMenu(); store.receiveShare(words, emptyList()) } })
+            if (!isShortened(own)) add(MessageAction(Symbols.Forward, "Forward", "message.forward") { once { closeMenu(); store.receiveShare(own) } })
         }
         starAction(store, chatId, message) { star -> once { star(); closeMenu() } }?.let(::add)
         // Nothing can be done about a send the server can't account for, or a file that did not go, but read it and take it off the screen: its words can
@@ -1003,7 +1008,7 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                         picking.size, allow, bar,
                         onClose = { picked = null },
                         onCopy = { allow.words?.let { copy(it) }; picked = null },
-                        onForward = { val words = allow.words; picked = null; if (words != null) store.receiveShare(words, emptyList()) },
+                        onForward = { val words = allow.ownWords; picked = null; if (words != null) store.receiveShare(words) },
                         onDelete = { everyone -> deletingPicked = inOrder() to everyone },
                     )
                 } else TopAppBar(
@@ -1021,7 +1026,7 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = bar, scrolledContainerColor = bar),
                 )
             },
-            // A touch in the messages or the composer, never the bar (Back), reads a conversation another app opened (LiveInbox.holdRead).
+            // A touch in the messages or the composer, never the bar (Back), reads a conversation another app opened (LiveInbox.asked).
             bottomBar = { Column(Modifier.touches(chatId) { store.touched(chatId) }.background(surface)) {
                 // Sends another device made here that were turned down or may not have gone, as the server keeps them for every device.
                 if (chat.sendNotes.isNotEmpty() && picked == null) SendNotesBanner(chat.sendNotes, onDismiss = { store.dismissSendNotes(chat.sendNotes.map { it.operationId }) })
@@ -1420,7 +1425,7 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     }
 }
 
-/** The words a message carries, for Copy; null for one that has none (a photo alone, a voice message, a call). */
+/** The words a message shows, for Copy; null for one that has none (a photo alone, a voice message, a call). */
 
 internal fun wordsOf(message: Message): String? = when (val body = message.body) {
     is Body.Text -> body.text
@@ -1430,6 +1435,15 @@ internal fun wordsOf(message: Message): String? = when (val body = message.body)
     is Body.Code -> body.text
     is Body.Call, is Body.VoiceNote -> null
 }?.takeIf { it.isNotBlank() }
+
+/** The same words as they were sent, for what sends them again (Edit, Forward): with the characters its bubble leaves undrawn ([Message.ownText]). */
+internal fun ownWordsOf(message: Message): String? = wordsOf(message)?.let { shown -> message.ownText?.takeIf { it.isNotBlank() } ?: shown }
+
+/**
+ * Whether [words] are only the beginning of a message too long to be sent here whole, which ends with this line (the PC's ShortenedText). They are never
+ * sent as the message: an edit made from them would replace the whole of it for everyone, and a forward would pass on part of it.
+ */
+internal fun isShortened(words: String) = words.trimEnd().endsWith("[The rest of this message is too long to show.]")
 
 @Composable
 private fun Header(chat: Chat, ring: Color, onDetails: () -> Unit) {

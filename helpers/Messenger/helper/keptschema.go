@@ -134,6 +134,15 @@ var (
 		{name: "thread", decl: "INTEGER NOT NULL"},
 		{name: "at", decl: "INTEGER NOT NULL"},
 	}}
+	// Take-backs that came before their message, by who sent them and where: only that sender's message there is kept out
+	// (authorship.go). One goes when its message comes, or at the age a waiting receipt does. Apart from deleted_message,
+	// whose records keep a message out whoever sent it.
+	keptEarly = keptTable{name: "early_unsend", columns: []keptColumn{
+		{name: "message", decl: "TEXT NOT NULL"},
+		{name: "sender", decl: "INTEGER NOT NULL"},
+		{name: "thread", decl: "INTEGER NOT NULL"},
+		{name: "at", decl: "INTEGER NOT NULL"},
+	}, key: "PRIMARY KEY (message, sender, thread)"}
 	keptIdentities = keptTable{name: "thread_identity", columns: []keptColumn{
 		{name: "thread", decl: "INTEGER PRIMARY KEY"},
 		{name: "identity", decl: "BLOB NOT NULL", seal: cellBytes},
@@ -149,7 +158,7 @@ var (
 	}}
 
 	// In the order the store has always made them.
-	keptTables = []*keptTable{&keptMessages, &keptMedia, &keptShares, &keptAttachments, &keptReactions, &keptDeletions,
+	keptTables = []*keptTable{&keptMessages, &keptMedia, &keptShares, &keptAttachments, &keptReactions, &keptDeletions, &keptEarly,
 		&keptIdentities, &keptMappings, &keptContacts}
 
 	// What the store's plain tables and indexes beside them are. The indexes are what a deleted conversation's purge, a

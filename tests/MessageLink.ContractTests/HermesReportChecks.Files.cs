@@ -357,6 +357,24 @@ internal static partial class HermesReportChecks
             "the seventh refused file in a minute is limited");
         Check((await rig.MessagesAsync()).Count(m => m.Text?.StartsWith("The space for Hermes files is full", StringComparison.Ordinal) == true) == 6, "six lines, not seven");
         Console.WriteLine("PASS Hermes files: a file counts as one report against the reports' limits, and so does a file refused for want of space");
+        // So does one that was read and turned out to be no file, whatever was wrong with it; one refused because the
+        // place was taken wasn't read, and doesn't.
+        await rig.Backend.ConfigureAsync("http://hermes.test:8642", [new("mltest", null), new("default", "key-default")]);
+        var other = await rig.Backend.IssueReportTokenAsync("default");
+        rig.Backend.Threads.FilesLimit = 1000;
+        rig.Clock.Now += TimeSpan.FromMinutes(2);
+        for (var i = 0; i < 5; i++)
+            Check((await door.PostAsync(token, Upload([], "empty.bin", "application/octet-stream"), path: FilesPath)).Error(HttpStatusCode.BadRequest, "empty_file"), $"failed {i}");
+        await using (var holding = await Trickle.StartAsync(door, other))
+            Check((await door.PostAsync(token, Upload([5], "busy.bin", "application/octet-stream"), path: FilesPath)).Status == HttpStatusCode.ServiceUnavailable, "while another holds the place: 503");
+        await Until(async () => (await door.PostAsync(token, Upload([6], "retry.bin", "application/octet-stream"), path: FilesPath)).Delivered, "a retry after failures, the place free again, is the sixth");
+        // Past the limit, a token's upload is refused before any of it is read, so it never holds the place.
+        await using (var limited = await Trickle.StartAsync(door, token))
+        {
+            Check((await Within(limited.Answer)) is null or { Status: HttpStatusCode.TooManyRequests }, "the seventh is refused while it is still being sent");
+            Check((await door.PostAsync(other, Upload([7], "other.bin", "application/octet-stream"), path: FilesPath)).Delivered, "and another profile's file is taken at once");
+        }
+        Console.WriteLine("PASS Hermes files: a file that failed counts against the limits, one refused because the place was taken doesn't, and a token past the limits never takes the place");
     }
 
     private static async Task FilePartialAsync()

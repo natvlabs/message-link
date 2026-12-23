@@ -9,15 +9,13 @@ import com.natvlabs.messagelink.ui.theme.Mono
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.em
+import com.natvlabs.messagelink.model.LinkWords
 import com.natvlabs.messagelink.model.SharedLinks
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
-import org.commonmark.ext.gfm.tables.TableBlock
 import org.commonmark.ext.gfm.tables.TableCell
-import org.commonmark.ext.gfm.tables.TablesExtension
 import org.commonmark.ext.task.list.items.TaskListItemMarker
 import org.commonmark.ext.task.list.items.TaskListItemsExtension
 import org.commonmark.node.BlockQuote
@@ -31,7 +29,6 @@ import org.commonmark.node.HtmlBlock
 import org.commonmark.node.HtmlInline
 import org.commonmark.node.Image
 import org.commonmark.node.IndentedCodeBlock
-import org.commonmark.node.Link
 import org.commonmark.node.ListBlock
 import org.commonmark.node.ListItem
 import org.commonmark.node.Node
@@ -46,17 +43,20 @@ import org.commonmark.parser.Parser
 /**
  * A Hermes message's words as the bubble draws them: the Markdown Hermes writes, read by commonmark-java with GitHub's
  * tables, strikethrough and task lists, mapped to the bubble's own text styles. Raw HTML stays the words it is (the PC's
- * MessageText.IsLiteral); a picture is never loaded, its description stands in; a link is a link as a bare address is,
- * never previewed or opened by itself. Copy keeps the words as written. Written half way (a reply still coming in), it
- * still reads: an open code fence is code to the end, and an unclosed `**` shows as typed until it closes.
+ * HermesMarkdown.cs); a picture is never loaded, its description stands in; a link is a link as a bare address is,
+ * never previewed or opened by itself, and never under words that name another site ([LinkWords]). Copy keeps the words as
+ * written. Written half way (a reply still coming in), it still reads: an open code fence is code to the end, and an unclosed
+ * `**` shows as typed until it closes.
  */
 object HermesMarkdown {
-    private val parser = Parser.builder()
-        .extensions(listOf(TablesExtension.create(), StrikethroughExtension.builder().requireTwoTildes(true).build(), TaskListItemsExtension.create()))
+    // One for each message, whose tables share what it may draw (MessageTables).
+    private val parser get() = Parser.builder()
+        .customBlockParserFactory(MessageTables())
+        .extensions(listOf(StrikethroughExtension.builder().requireTwoTildes(true).build(), TaskListItemsExtension.create()))
         .build()
 
     /** What the words become: blocks in reading order. [ink] is the bubble's text colour, which links and code take their look from. */
-    fun blocksOf(text: String, ink: Color): List<MarkdownBlock> = blocks(parser.parse(text), Inks(ink), depth = 0)
+    fun blocksOf(text: String, ink: Color): List<MarkdownBlock> = blocks(parser.parse(LinkWords.spoken(text)), Inks(ink), depth = 0)
 
     /**
      * The words without their marks, a block a line (the PC's HermesMarkdown.PlainText): for the list's preview line, a reply's quote and a
@@ -103,7 +103,7 @@ object HermesMarkdown {
     private fun block(node: Node, inks: Inks, depth: Int): MarkdownBlock? = when (node) {
         // A lone pipe under a table is a row only just begun (a reply streaming in stopped at it), read on its own as a paragraph: a taller line, with a
         // gap above it, than the row it becomes, so the bubble would shrink when the row's words come. It shows nothing until then.
-        is Paragraph -> inline(node, inks).takeUnless { node.previous is TableBlock && it.text.trim() == "|" }?.let { MarkdownBlock.Words(it) }
+        is Paragraph -> inline(node, inks).takeUnless { node.previous is WrittenTable && it.text.trim() == "|" }?.let { MarkdownBlock.Words(it) }
         // Bold at the body's size: a reply's "## Summary" is a line of it, not a title over the bubble.
         is Heading -> MarkdownBlock.Words(AnnotatedString.Builder().apply { withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(inline(node, inks)) } }.toAnnotatedString())
         is FencedCodeBlock -> MarkdownBlock.Words(AnnotatedString(node.literal.orEmpty().removeSuffix("\n")), MarkdownBlock.Kind.Code)
@@ -132,66 +132,90 @@ object HermesMarkdown {
             }
             MarkdownBlock.Items(items, node.isTight)
         }
-        is TableBlock -> grid(node)
+        is WrittenTable -> grid(node) ?: MarkdownBlock.Words(AnnotatedString(node.lines.joinToString("\n")), MarkdownBlock.Kind.Code)
         is ThematicBreak -> MarkdownBlock.Rule
         else -> null
     }
 
-    private fun inline(parent: Node, inks: Inks): AnnotatedString = AnnotatedString.Builder().apply { children(parent, inks, linked = false) }.toAnnotatedString()
+    private fun inline(parent: Node, inks: Inks): AnnotatedString = Line(inks).apply { children(parent) }.drawn()
 
-    private fun AnnotatedString.Builder.children(parent: Node, inks: Inks, linked: Boolean) {
-        var node = parent.firstChild
-        while (node != null) {
-            inline(node, inks, linked)
-            node = node.next
+    // A link in a line: the characters [from, to) and what they open. [inside]: for one written in Markdown, the addresses in its own words; null for a bare one.
+    private class Link(val from: Int, val to: Int, val target: String, val inside: List<Link>?)
+
+    // A line of a block as its nodes come. Which links stand is told only once it is whole ([LinkWords]): words that name another site are shown as the words
+    // they are, an address in them linked to itself.
+    private class Line(private val inks: Inks) {
+        private val text = AnnotatedString.Builder()
+        private val links = ArrayList<Link>()
+        // Where each piece of it starts, for [LinkWords].
+        private val pieces = ArrayList<Int>()
+
+        fun drawn(): AnnotatedString {
+            val line = LinkWords(text.toAnnotatedString().text, pieces)
+            // A mail address opens a new mail to itself.
+            fun stands(link: Link) = link.inside == null && LinkWords.siteOf(link.target) == null || line.standFor(link.from, link.to, link.target)
+            for (link in links) (if (stands(link)) listOf(link) else link.inside.orEmpty().filter(::stands))
+                .forEach { text.addLink(LinkAnnotation.Url(it.target, inks.link), it.from, it.to) }
+            return text.toAnnotatedString()
         }
-    }
 
-    private fun AnnotatedString.Builder.inline(node: Node, inks: Inks, linked: Boolean) {
-        when (node) {
-            is Text -> if (linked) append(node.literal) else words(node.literal, inks)
-            is Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { children(node, inks, linked) }
-            is StrongEmphasis -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { children(node, inks, linked) }
-            is Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { children(node, inks, linked) }
-            is Code -> withStyle(inks.code) { append(node.literal) }
-            is Link -> {
-                val target = node.destination.orEmpty()
-                if (linked || !opens(target)) children(node, inks, linked)
-                else withLink(LinkAnnotation.Url(target, inks.link)) { children(node, inks, linked = true) }
+        fun children(parent: Node) {
+            var node = parent.firstChild
+            while (node != null) {
+                inline(node)
+                node = node.next
             }
-            // Never loaded: its description, or where it is when it has none.
-            is Image -> {
-                val alt = AnnotatedString.Builder().apply { children(node, inks, linked = true) }.toAnnotatedString()
-                if (alt.isNotEmpty()) append(alt) else append(node.destination.orEmpty())
+        }
+
+        private fun inline(node: Node) {
+            pieces += text.length
+            when (node) {
+                // An entity in the words is decoded by the parser, after the text itself was cleaned.
+                is Text -> words(LinkWords.spoken(node.literal))
+                is Emphasis -> text.withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { children(node) }
+                is StrongEmphasis -> text.withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { children(node) }
+                is Strikethrough -> text.withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { children(node) }
+                is Code -> text.withStyle(inks.code) { append(node.literal) }
+                is org.commonmark.node.Link -> {
+                    val from = text.length
+                    val target = node.destination.orEmpty()
+                    val opens = LinkWords.siteOf(target) != null
+                    val words = Line(inks).apply { children(node) }
+                    val shown = words.text.toAnnotatedString()
+                    if (opens && shown.isBlank()) text.append(target) else text.append(shown)
+                    if (!shown.isBlank()) words.pieces.mapTo(pieces) { from + it }
+                    val inside = words.links.map { Link(from + it.from, from + it.to, it.target, it.inside) }
+                    if (opens) links += Link(from, text.length, target, inside) else links += inside
+                }
+                // Never loaded: its description, or where it is when it has none.
+                is Image -> {
+                    val alt = Line(inks).apply { children(node) }.text.toAnnotatedString()
+                    if (alt.isNotEmpty()) text.append(alt) else text.append(node.destination.orEmpty())
+                }
+                is HtmlInline -> text.append(node.literal)
+                // A line break in a chat message is meant, as everywhere else in the app: kept rather than run into a space.
+                is SoftLineBreak, is HardLineBreak -> text.append('\n')
+                else -> children(node)
             }
-            is HtmlInline -> append(node.literal)
-            // A line break in a chat message is meant, as everywhere else in the app: kept rather than run into a space.
-            is SoftLineBreak, is HardLineBreak -> append('\n')
-            else -> children(node, inks, linked)
+        }
+
+        /** Plain words with their bare addresses linked, as every other bubble links them (Bubbles.kt's linked). */
+        private fun words(words: String) {
+            for (link in SharedLinks.inText(words)) {
+                pieces += text.length + link.start
+                links += Link(text.length + link.start, text.length + link.end, link.target, inside = null)
+            }
+            text.append(words)
         }
     }
-
-    /** Plain words with their bare addresses linked, as every other bubble links them (Bubbles.kt's linked). */
-    private fun AnnotatedString.Builder.words(text: String, inks: Inks) {
-        var at = 0
-        for (link in SharedLinks.inText(text)) {
-            append(text.substring(at, link.start))
-            withLink(LinkAnnotation.Url(link.target, inks.link)) { append(text.substring(link.start, link.end)) }
-            at = link.end
-        }
-        append(text.substring(at))
-    }
-
-    /** A link written in Markdown opens only where a bare one would: a web page or a mail address, never another app's scheme. */
-    private fun opens(target: String) =
-        target.startsWith("https://", ignoreCase = true) || target.startsWith("http://", ignoreCase = true) || target.startsWith("mailto:", ignoreCase = true)
 
     /**
      * A table as a monospace grid: each column as wide as its widest cell, the heading row ruled off. A reply's reveal counts the cells' characters and the
      * rule as one, never the padding: a wider cell coming in later widens every line above it, and counted padding would put the same count a line
-     * further up the grid, so a table still streaming in would lose a line.
+     * further up the grid, so a table still streaming in would lose a line. Null for a table with more cells than its message draws, and for one whose grid
+     * would be longer than [MAX_GRID], as a very wide cell pads every row: either shows the lines it was written in.
      */
-    private fun grid(table: TableBlock): MarkdownBlock.Words {
+    private fun grid(table: WrittenTable): MarkdownBlock.Words? {
         val rows = ArrayList<List<Pair<String, TableCell.Alignment?>>>()
         var header = -1
         fun walk(node: Node) {
@@ -215,6 +239,7 @@ object HermesMarkdown {
         walk(table)
         val columns = rows.maxOfOrNull { it.size } ?: 0
         val widths = IntArray(columns) { column -> rows.maxOf { it.getOrNull(column)?.first?.length ?: 0 } }
+        if (rows.isEmpty() || rows.size * (widths.sumOf { it.toLong() } + 3L * columns) > MAX_GRID) return null
         val text = StringBuilder()
         // For each character of the grid: a cell's own, padding that comes with the cell's character after it, or the rule's rest, which comes with its
         // first character.
@@ -251,6 +276,7 @@ object HermesMarkdown {
         return MarkdownBlock.Words(AnnotatedString(text.toString()), MarkdownBlock.Kind.Table, MarkdownBlock.Counted(at, counted))
     }
 
+    private const val MAX_GRID = 200_000
     private const val CELL = 'c'
     private const val PADDING = 'p'
     private const val RULE = 'r'

@@ -28,9 +28,15 @@ internal sealed class GoogleSignInResult : IAsyncDisposable
     // This is an opaque attempt identifier, not a filesystem path or an account identifier.
     public string ProfileId => profile.Id;
 
+    /// <summary>Whether the profile can be kept (<see cref="GoogleSignInProfile.ReadyToKeep()"/>), asked before anything
+    /// is saved that names it.</summary>
+    public bool ReadyToKeep() => ready = ready || profile.ReadyToKeep();
+    private bool ready;
+
     public void TransferProfileOwnership()
     {
         if (Volatile.Read(ref disposed) != 0) throw new ObjectDisposedException(nameof(GoogleSignInResult));
+        if (!ReadyToKeep()) throw new InvalidOperationException("sign_in_profile");
         Interlocked.Exchange(ref ownershipTransferred, 1);
     }
 
@@ -108,6 +114,16 @@ internal sealed class GoogleSignInProfile
         profile = new GoogleSignInProfile(id, profilePath, service);
         return true;
     }
+
+    /// <summary>
+    /// What every way of keeping a profile asks first, once its browser has closed: takes out the text a person typed
+    /// into the pages it showed (<see cref="ProfileScrub"/>) and says whether it is gone. False: the profile is not
+    /// kept.
+    /// </summary>
+    public bool ReadyToKeep() => ProfileScrub.Run(path);
+
+    /// <summary>The same for a caller with only the id. A profile that isn't there holds nothing.</summary>
+    internal static bool ReadyToKeep(string id, string service) => !TryGetPath(id, service, out var profilePath) || ProfileScrub.Run(profilePath);
 
     // The names of everything in one service's profiles folder, for a server that removes the profiles nothing names
     // any more. Names only; nothing here opens or follows them.

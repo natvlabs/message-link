@@ -22,7 +22,6 @@ internal static class OneTimeCodeChecks
             ("2FA code: 991823", "991823"),
             ("Your security code is 7731. Don't share it.", "7731"),
             ("Sign-in code 604317", "604317"),
-            ("<p>Your code is <b>318204</b></p>", "318204"),
             ("Login code 2019", "2019"),
             ("Order 20260924: verify pickup with code 4821", "4821"),
             ("Your authentication code is 000123", "000123"),

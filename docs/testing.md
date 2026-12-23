@@ -88,10 +88,12 @@ server assembly. A contract project build alone can leave those files missing or
 ## Windows checks
 
 **What it catches.** App code the harness can't compile because it needs Windows' own APIs: user-bound state
-protection, the pasted-photo encoder, the protected notification records, and the count of helpers left running from
-the install folder.
+protection, the pasted-photo encoder, the protected notification records, the count of helpers left running from
+the install folder, and the size a recording is decoded to for its waveform.
 
-**How to run it.** `dotnet run --project tools\MessageLink.WindowsChecks`, after changing one of those. It leaves its
+**How to run it.** `dotnet run --project tools\MessageLink.WindowsChecks`, after changing one of those. Add
+`-- recordings` to run only the waveform checks. Don't add a check that uses `MediaTranscoder` in a loop: Windows makes a
+graphics device for each of its jobs, and enough of them at once can take the display driver down. The full run leaves its
 scratch records under `.local\notification-store-check` in the folder it is run from.
 
 **What it leaves out.** Real data. It uses synthetic data and never reads the clipboard or the app's data folder.

@@ -283,7 +283,7 @@ internal static class ServerLimitsChecks
         Check(script.Contains("default_memory=\"4g\"; default_pids=2048", StringComparison.Ordinal), "the default limits changed");
         Check(script.Contains("MESSAGES_MEMORY", StringComparison.Ordinal) && script.Contains("MESSAGES_PIDS_LIMIT", StringComparison.Ordinal) && script.Contains("MESSAGES_CPUS", StringComparison.Ordinal));
         Check(Read("docker", "messages-server", "compose.yaml").Contains("pids_limit: 2048", StringComparison.Ordinal)
-            && Read("docker", "messages-server", "unraid", "messages-server.xml").Contains("--pids-limit=2048", StringComparison.Ordinal), "the compose file or the template carries no limit");
+            && Read("docker", "messages-server", "unraid", "ca", "templates", "messages-server.xml").Contains("--pids-limit=2048", StringComparison.Ordinal), "the compose file or the template carries no limit");
         Check(Read("docker", "messages-server", "README.md").Contains("## Limits", StringComparison.Ordinal));
         // The network server's own limits are set where Kestrel is configured.
         Check(Read("src", "MessageLink.Server.Network", "NetworkServer.cs").Contains("MaxConcurrentUpgradedConnections = options.MaxUpgradedConnections", StringComparison.Ordinal));

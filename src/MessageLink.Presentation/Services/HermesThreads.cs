@@ -29,7 +29,7 @@ public static class HermesThreads
 
     /// <summary>The outgoing prompt one of the server's repeats sent: drawn as a small label, not a bubble of the person's own.</summary>
     public static bool IsScheduledPrompt(ChatMessage message) => message.Type == "scheduled" && HermesIds.Owns(message.ChatId);
-    public static string ScheduledLabel(string? text) => "Scheduled: " + OneLine(MessageText.PlainText(MessageText.Literal(text ?? "")));
+    public static string ScheduledLabel(string? text) => "Scheduled: " + OneLine(MessageText.PlainText(text ?? ""));
 
     /// <summary>A profile's state in the words Settings shows.</summary>
     public static string StatusWord(string? status) => status switch

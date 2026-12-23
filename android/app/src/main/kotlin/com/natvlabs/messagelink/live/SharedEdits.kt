@@ -413,7 +413,7 @@ object DraftRows {
 
     /**
      * One line of the message a draft answers, as the PC words it for its reply (MessageItemViewModel.PreviewText), kept in the row for when the message
-     * is not loaded. The PC also reads the words as markup first (MessageText.PlainText); the phone draws them as they come, and keeps them so here.
+     * is not loaded.
      */
     fun replyPreview(message: ChatMessage): String {
         if (message.isDeleted) return "Message deleted"
@@ -435,7 +435,7 @@ object DraftRows {
             // A reply Hermes wrote is Markdown, read without its marks as the PC reads it (MessageText.IsMarkdown, Readable).
             isHermes(message.chatId) && !message.isOutgoing && !message.isHidden && !message.text.isNullOrBlank() ->
                 com.natvlabs.messagelink.ui.conversation.HermesMarkdown.plainText(message.text)
-            else -> message.text
+            else -> message.words
         }
         val text = (if (readable.isNullOrBlank()) mediaLabel ?: message.type ?: "Message" else readable).trimEnd('\n').replace('\r', ' ').replace('\n', ' ')
         return if (text.length > 160) text.substring(0, 160) + "…" else text

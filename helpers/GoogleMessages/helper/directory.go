@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
+	"slices"
 	"strings"
 )
 
@@ -88,13 +89,7 @@ func (a *adapter) directoryCall(ctx context.Context, r request) (any, string) {
 		if err != nil {
 			return nil, readErrorCode(err)
 		}
-		result := []viewChat{}
-		for _, c := range resp.GetConversations() {
-			if c.GetConversationID() != "" {
-				result = append(result, mapChat(c))
-			}
-		}
-		return result, ""
+		return mapChats(slices.DeleteFunc(resp.GetConversations(), func(c *gmproto.Conversation) bool { return c.GetConversationID() == "" })), ""
 	case "ui.contacts":
 		list, tries, err := readAllContacts(ctx, a.client.ListContactsPage)
 		if err != nil {

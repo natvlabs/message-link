@@ -19,9 +19,9 @@ public static class PhotoPresentation
     public static string Captions(ChatMessage message)
     {
         if (message.IsDeleted || message.IsHidden) return "";
-        var body = MessageText.PlainText(message.Text ?? "").Trim();
-        return string.Join("\n", message.Attachments.Select(a => a.Caption?.Trim())
-            .Where(c => !string.IsNullOrWhiteSpace(c) && !body.Contains(MessageText.PlainText(c!), StringComparison.Ordinal))
+        var body = MessageText.PlainText(message).Trim();
+        return string.Join("\n", message.Attachments.Select(a => MessageText.PlainText(a.Caption ?? "").Trim())
+            .Where(c => c.Length > 0 && !body.Contains(c, StringComparison.Ordinal))
             .Distinct(StringComparer.Ordinal));
     }
 

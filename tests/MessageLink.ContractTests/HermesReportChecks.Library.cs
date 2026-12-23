@@ -122,8 +122,12 @@ internal static partial class HermesReportChecks
         var (ask, askBody) = await GetAsync(door, ServerPage.FilesDeletePath + "?id=" + weeklyFile.Id + "&type=documents&sure=yes", cookie);
         Check(ask.StatusCode == HttpStatusCode.OK && askBody.Contains("Delete weekly.pdf?", StringComparison.Ordinal) && askBody.Contains("<input type=\"hidden\" name=\"type\" value=\"documents\">", StringComparison.Ordinal)
             && askBody.Contains("href=\"/manage/hermes/files?type=documents\">Cancel</a>", StringComparison.Ordinal) && rig.Backend.Threads.FindFile(weeklyFile.Id) is not null, "Delete asks first, even when an address says sure");
+        // Deleting can't be undone, so a sign-in's cookie alone doesn't.
+        var (unasked, unaskedBody) = await PostFormAsync(door, ServerPage.FilesDeletePath, new() { ["form"] = form, ["id"] = weeklyFile.Id, ["sure"] = "yes", ["type"] = "documents" }, cookie);
+        Check(unasked.StatusCode == HttpStatusCode.Unauthorized && unaskedBody.Contains("Delete weekly.pdf?", StringComparison.Ordinal) && unaskedBody.Contains("autocomplete=\"current-password\"", StringComparison.Ordinal)
+            && rig.Backend.Threads.FindFile(weeklyFile.Id) is not null, "a file deleted without the password: " + unasked.StatusCode);
         rig.Events.Clear();
-        var (deleted, _) = await PostFormAsync(door, ServerPage.FilesDeletePath, new() { ["form"] = form, ["id"] = weeklyFile.Id, ["sure"] = "yes", ["type"] = "documents" }, cookie);
+        var (deleted, _) = await PostFormAsync(door, ServerPage.FilesDeletePath, new() { ["form"] = form, ["id"] = weeklyFile.Id, ["sure"] = "yes", ["type"] = "documents", ["password"] = Password }, cookie);
         Check(deleted.StatusCode == HttpStatusCode.SeeOther && deleted.Headers.Location?.OriginalString == "/manage/hermes/files?type=documents&done=file_deleted", "deleted, back to the list as it was");
         Check(rig.Backend.Threads.FindFile(weeklyFile.Id) is null && !Kept(rig).Any(path => path.Contains(weeklyFile.Id, StringComparison.Ordinal))
             && rig.Backend.Threads.FilesUsage.Used == html.Length + png.Length, "its bytes gone and the space freed");
@@ -167,7 +171,7 @@ internal static partial class HermesReportChecks
                 && Regex.Match(askAllBody, "name=\"ids\" value=\"([^\"]*)\"").Groups[1].Value.Split(' ').Order(StringComparer.Ordinal).SequenceEqual(ids.Order(StringComparer.Ordinal))
                 && rig.Backend.Threads.ListFiles().Count == 54, "asked once for all of them, naming exactly those: " + askAll.StatusCode);
             var (allGone, _) = await PostFieldsAsync(door, ServerPage.FilesDeletePath,
-                [new("form", form), new("q", "bulk"), new("sure", "yes"), new("ids", string.Join(' ', ids))], cookie);
+                [new("form", form), new("q", "bulk"), new("sure", "yes"), new("ids", string.Join(' ', ids)), new("password", Password)], cookie);
             var bulkIds = bulk.Select(f => f.Id).ToHashSet();
             Check(allGone.Headers.Location?.OriginalString == "/manage/hermes/files?q=bulk&done=file_deleted" && rig.Backend.Threads.ListFiles().Count == 2, "every one deleted: " + allGone.Headers.Location);
             var bulkMessages = (await rig.MessagesAsync()).Where(m => m.Attachments.Any(a => a.Name?.StartsWith("bulk-", StringComparison.Ordinal) == true)).ToArray();
@@ -229,7 +233,7 @@ internal static partial class HermesReportChecks
         rig.Events.Clear();
         using (new FileStream(blob, FileMode.Open, FileAccess.Read, FileShare.None))
         {
-            var (blocked, _) = await PostFormAsync(door, ServerPage.FilesDeletePath, new() { ["form"] = form, ["id"] = held.Id, ["sure"] = "yes" }, cookie);
+            var (blocked, _) = await PostFormAsync(door, ServerPage.FilesDeletePath, new() { ["form"] = form, ["id"] = held.Id, ["sure"] = "yes", ["password"] = Password }, cookie);
             Check(blocked.Headers.Location?.ToString().Contains("done=file_delete_failed", StringComparison.Ordinal) == true && rig.Backend.Threads.FindFile(held.Id) is not null,
                 "a delete that couldn't remove the bytes says so, the file still listed");
         }

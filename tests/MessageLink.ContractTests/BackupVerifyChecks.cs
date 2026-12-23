@@ -305,7 +305,7 @@ internal static class BackupVerifyChecks
         // A latest backup found unreadable or in an older format stays so when a later look can't read it (in use,
         // online only): its replacement stays due within the hour. A newer backup in use is recorded as such.
         foreach (var found in new[] { "unreadable", "retired" })
-            foreach (var notRead in new[] { "busy", "online_only" })
+            foreach (var notRead in new[] { "busy", "online_only", "local_space", "local_disk" })
             {
                 var damaged = done.Verified(now.AddMinutes(-10), found);
                 Check(damaged.Verified(now, notRead) == damaged);

@@ -20,7 +20,23 @@ public sealed partial class ConversationView : IVisibleReadScreen
 
     /// <summary>The host's cover (Settings, New chat, the media viewer) was taken away. A message that arrived behind it
     /// was never considered, since nothing in the view moved; the read rule decides as for any other viewing activity.</summary>
-    internal async void Uncovered() => await visibleRead.UncoveredAsync();
+    internal async void Uncovered()
+    {
+        DisplayedAgain();
+        await visibleRead.UncoveredAsync();
+    }
+
+    /// <summary>Whether what this view holds is on someone's screen now (VisibleRead.Displayed).</summary>
+    internal bool IsDisplayed => visibleRead.Displayed;
+
+    // What a command waiting for approval showed while the conversation wasn't displayed never counted, and coming back may move nothing in its
+    // box: each says again what it shows, once the layout that the return brings has run.
+    private void DisplayedAgain() => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+    {
+        if (closed || MessageList.ItemsPanelRoot is not Microsoft.UI.Xaml.Controls.Panel panel) return;
+        foreach (var child in panel.Children)
+            if (child is Microsoft.UI.Xaml.Controls.ListViewItem { ContentTemplateRoot: Views.MessageBubble row }) row.CommandLaidOut();
+    });
 
     private VisibleRead CreateVisibleRead() => new(History, chats.Inbox, accessTokens, this, new VisibleReadPorts(
         Reads: () => App.Ports.ReadStateWriter,
@@ -38,6 +54,7 @@ public sealed partial class ConversationView : IVisibleReadScreen
     bool IVisibleReadScreen.OpeningSearchResult => openingSearchResult;
     bool IVisibleReadScreen.Active => windowActive;
     bool IVisibleReadScreen.Obscured => dialogOpen || IsObscured();
+    bool IVisibleReadScreen.Hidden => revealPending;
     bool IVisibleReadScreen.AtNewest =>
         IsCallEventCardShown || (messageScroller is not null && messageScroller.ScrollableHeight - messageScroller.VerticalOffset < 32);
 

@@ -23,6 +23,7 @@ import (
 
 	"go.mau.fi/mautrix-gvoice/pkg/libgv"
 	"go.mau.fi/mautrix-gvoice/pkg/libgv/gvproto"
+	"messagelink.local/hostpipe"
 )
 
 const protocolVersion = 1
@@ -71,7 +72,7 @@ func (o *output) write(r response) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.encoder.Encode(r) != nil {
+	if hostpipe.Send(o.encoder, r.ID, r) != nil {
 		os.Exit(2)
 	}
 }
@@ -749,7 +750,7 @@ func (a *adapter) detectChanges(ctx context.Context) {
 }
 
 func serve(in io.Reader, out io.Writer) {
-	o := &output{encoder: json.NewEncoder(out)}
+	o := &output{encoder: hostpipe.NewEncoder(out)}
 	a := newAdapter(o)
 	defer a.stop()
 	dispatch(in, o, a.callContext)

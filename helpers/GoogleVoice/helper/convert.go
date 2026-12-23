@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"go.mau.fi/mautrix-gvoice/pkg/libgv/gvproto"
+	"messagelink.local/hostpipe"
 )
 
 // What the app is told about a conversation. Phone numbers and names are shown in the app's own window, as the
@@ -121,6 +122,8 @@ func convertMessages(chatID string, messages []*gvproto.Message) []voiceMessage 
 		converted = append(converted, convertMessage(chatID, message))
 	}
 	slices.Reverse(converted)
+	// Google's token leads past the whole page, so none of it can be left for the next one.
+	hostpipe.Squeeze(converted, func(message *voiceMessage) []*string { return []*string{&message.Text} })
 	return converted
 }
 
@@ -142,7 +145,7 @@ func convertMessage(chatID string, message *gvproto.Message) voiceMessage {
 			converted.Kind = "voicemail"
 			converted.CallKind = "voicemail"
 			if transcript := transcriptText(message.GetTranscript()); transcript != "" {
-				converted.Text = "Voicemail: " + transcript
+				converted.Text = hostpipe.Text("Voicemail: " + transcript)
 			} else {
 				converted.Text = "Voicemail"
 			}
@@ -179,16 +182,16 @@ func convertMessage(chatID string, message *gvproto.Message) voiceMessage {
 		return converted
 	}
 	if mms := message.GetMMS(); mms != nil {
-		converted.Text = mms.GetText()
+		converted.Text = hostpipe.Text(mms.GetText())
 		if mms.GetSubject() != "" {
-			converted.Text = strings.TrimSpace(mms.GetSubject() + "\n" + mms.GetText())
+			converted.Text = hostpipe.Text(strings.TrimSpace(mms.GetSubject() + "\n" + mms.GetText()))
 		}
 		for _, attachment := range mms.GetAttachments() {
 			converted.Attachments = append(converted.Attachments, convertAttachment(attachment))
 		}
 		return converted
 	}
-	converted.Text = message.GetText()
+	converted.Text = hostpipe.Text(message.GetText())
 	return converted
 }
 

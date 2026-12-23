@@ -70,6 +70,13 @@ If Hermes can't reach the server, the command reports it. With Hermes and Messag
 put both containers on one user-defined Docker network (not the default bridge): a connection through a published
 port arrives from Docker's own address, which the server refuses.
 
+**The connection to Hermes.** Reports travel to the server encrypted and pinned to its key. The other way, the server
+reaches Hermes's API server at the address on its Hermes page, and a plain `http` address isn't encrypted: someone on
+the network between them could read your chats, change the command in an approval request or take the API key, which
+controls the assistant. On another computer, use its Tailscale address, which Tailscale encrypts, or an `https` address
+from a proxy in front of Hermes. If the server runs in Docker, first turn on Tailscale on its **Remote access** page. The
+page and the command say when the address in use isn't encrypted.
+
 On Unraid, make the network in a terminal, such as `docker network create messagelink`, and choose it as the network
 of both containers. Give it a name that starts with a letter: Unraid removes a network whose name starts with a number
 when Docker restarts. If Unraid hasn't kept a network made this way before, go to Settings, Docker, stop Docker, set

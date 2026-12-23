@@ -141,6 +141,14 @@ internal sealed class TailnetBoard(bool enabled, int port = MessageLink.Protocol
     /// <summary>The last report, or null before the door's first.</summary>
     public TailnetView? Latest => latest;
 
+    /// <summary>
+    /// The last report while it says the door lets in the server's owner's devices alone (its node runs and is untagged),
+    /// for what the page says or offers about the tailnet. Whether a connection is the server's owner's is never read
+    /// here, since a report can be older than the connection: the door says it with each one
+    /// (<see cref="RelayedDevice.Owners"/>).
+    /// </summary>
+    public TailnetView? OwnersOnly => latest is { Running: true, Tagged: false } view ? view : null;
+
     public void Set(TailnetView? view) => latest = view;
 
     /// <summary>

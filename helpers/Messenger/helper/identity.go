@@ -382,6 +382,11 @@ func (m *messageStore) saveIdentityChecked(ctx context.Context, s *store) (writt
 				return
 			}
 		}
+		// The same take-back can be waiting under both numbers: one is enough.
+		if !write(`UPDATE OR IGNORE early_unsend SET thread = ? WHERE thread = ?`, key, jid) ||
+			!write(`DELETE FROM early_unsend WHERE thread = ?`, jid) {
+			return
+		}
 		remapped[key] = true
 	}
 	for key, t := range s.threads {

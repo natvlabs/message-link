@@ -4,28 +4,34 @@ namespace MessageLink.Presentation.Services;
 
 public static class AttachmentLabel
 {
-    // A name with an extension this knows, or one Windows runs, says what it is by that extension: it is what Windows opens
-    // the file by, where the type is only what the sender declared. An .exe that calls itself application/pdf says EXE,
-    // never PDF. Any other extension ("Jane.Doe") leaves it to the type.
-    public static string Kind(string? name, string? mime)
+    // A name with an ending says what it is by that ending, known here or not: it is what Windows opens the file by, where the
+    // type is only what the sender declared. An .exe that calls itself application/pdf says EXE, never PDF, and a .xyz says
+    // XYZ. The type is asked only when the name has no ending.
+    public static string Kind(string? name, string? mime) => Category(name, mime) switch
     {
-        if (Runnable(name) is { } runs) return runs.ToUpperInvariant();
-        var extension = Extension(name);
-        if (extension is not null && ByName(extension) is var known && known != FileCategory.Other)
-            return extension == "pdf" ? "PDF" : known == FileCategory.Audio ? "Audio" : extension.ToUpperInvariant();
-        if(mime?.Equals("application/pdf",StringComparison.OrdinalIgnoreCase)==true) return "PDF";
-        if(mime?.StartsWith("audio/",StringComparison.OrdinalIgnoreCase)==true) return "Audio";
-        return extension?.ToUpperInvariant() ?? "File";
-    }
+        FileCategory.Audio => "Audio",
+        FileCategory.Pdf => "PDF",
+        _ => ReceivedFiles.Ending(name)?.ToUpperInvariant() ?? "File",
+    };
 
     // What Windows runs, installs, mounts or follows when the file is opened: programs, scripts, shortcuts, disk images, help
-    // files. Read as Windows reads it, so the longer ones and those with a dash, which Extension passes over, count too. The phone's ReceivedNames
-    // never takes one of these from its own type map (Fixtures/file-types.json, which FileTypeChecks writes).
+    // files. A card says any ending, listed here or not. What this list decides is which endings a declared type never adds
+    // to a name, and which count as an ending though Extension passes over them, being long or having a dash. The phone's
+    // ReceivedNames holds the same list (Fixtures/file-types.json, which FileTypeChecks writes).
     internal static readonly IReadOnlySet<string> RunnableExtensions = new HashSet<string>(StringComparer.Ordinal)
     {
         "exe", "scr", "com", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "msi", "msix", "appx", "appinstaller",
         "lnk", "url", "pif", "cpl", "reg", "jar", "iso", "img", "vhd", "vhdx", "dll", "sys", "chm", "scf", "application", "gadget", "msc",
         "ws", "psc1", "settingcontent-ms", "library-ms", "search-ms",
+        // The rest of the types Windows itself holds dangerous to open (its AssocIsDangerous).
+        "ade", "adp", "app", "appcontent-ms", "appref-ms", "asp", "bas", "cdxml", "cer", "cnt", "crt", "csh", "der", "fxp", "grp", "hlp", "hpj",
+        "inf", "ins", "isp", "its", "ksh", "mad", "maf", "mag", "mam", "maq", "mar", "mas", "mat", "mau", "mav", "maw", "mcf", "mda", "mdb",
+        "mde", "mdt", "mdw", "mdz", "msh", "msh1", "msh1xml", "msh2", "msh2xml", "mshxml", "msp", "mst", "msu", "ocx", "ops", "pcd", "pl", "plg",
+        "ppkg", "prf", "prg", "printerexport", "ps1xml", "ps2", "ps2xml", "psc2", "psd1", "psm1", "pssc", "pst", "sct", "shb", "shs", "theme",
+        "tmp", "udl", "vb", "vbp", "vsmacros", "vsw", "webpnp", "website", "wsb", "wsc", "xnk",
+        // And those it does not name but opens all the same: installers, theme packs, troubleshooters, remote desktops, Office add-ins, Java and Python.
+        "appxbundle", "msixbundle", "vsix", "vsto", "deskthemepack", "themepack", "diagcab", "diagcfg", "diagpkg", "jnlp", "osd", "rdp",
+        "searchconnector-ms", "xbap", "xla", "xlam", "xll", "wll", "py", "pyc", "pyo", "pyw", "pyz", "pyzw",
     };
     internal static string? Runnable(string? name)
     {
@@ -53,14 +59,13 @@ public static class AttachmentLabel
     public static string CardStatus(MessageAttachment attachment, string saved, bool canSave) =>
         AttachmentAvailability.IsDeleted(attachment) ? Deleted : Detail(saved, attachment.MimeType, attachment.Size) + (canSave ? "" : " · Unavailable");
 
-    // What sort of file this is, for the colour and symbol on its card. The extension decides first, because phones
-    // often send documents as application/octet-stream. One Windows runs decides too, whatever it is, so "statement.scr"
-    // that calls itself application/pdf never draws a PDF tile. The MIME type fills in for any other name: none, or an
-    // extension this does not know, so "Jane.Doe" sent as text/x-vcard is still a contact card.
+    // What sort of file this is, for the colour and symbol on its card. The name's ending decides, whether this knows it or
+    // not, so "statement.scr" that calls itself application/pdf never draws a PDF tile; phones also often send documents as
+    // application/octet-stream. The MIME type fills in only for a name with no ending. The phone tells a contact card the
+    // same way (SharedContact.isCard).
     public static FileCategory Category(string? name, string? mime)
     {
-        var byName = Extension(name) is { } extension ? ByName(extension) : FileCategory.Other;
-        if (byName != FileCategory.Other || Runnable(name) is not null) return byName;
+        if (ReceivedFiles.Ending(name) is { } ending) return ByName(ending);
         var type = (mime ?? "").ToLowerInvariant();
         return type switch
         {
@@ -94,7 +99,7 @@ public static class AttachmentLabel
             "xls" or "xlsx" or "xlsm" or "xlsb" or "csv" or "tsv" or "ods" or "numbers" => FileCategory.Spreadsheet,
             "ppt" or "pptx" or "pptm" or "pps" or "ppsx" or "odp" or "key" => FileCategory.Presentation,
             "zip" or "rar" or "7z" or "tar" or "gz" or "tgz" or "bz2" or "xz" or "zst" or "cab" => FileCategory.Archive,
-            "mp3" or "m4a" or "aac" or "wav" or "ogg" or "oga" or "opus" or "flac" or "amr" or "wma" or "aiff" or "mid" or "midi" => FileCategory.Audio,
+            "mp3" or "m4a" or "aac" or "wav" or "ogg" or "oga" or "opus" or "flac" or "amr" or "wma" or "aif" or "aiff" or "mid" or "midi" or "caf" or "3ga" or "awb" or "mka" or "weba" => FileCategory.Audio,
             _ when VideoExtensions.Contains(extension) => FileCategory.Video,
             _ when ImageExtensions.Contains(extension) => FileCategory.Image,
             "txt" or "md" or "log" or "text" => FileCategory.Text,

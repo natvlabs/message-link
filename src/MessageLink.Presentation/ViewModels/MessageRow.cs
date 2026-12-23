@@ -170,7 +170,7 @@ public sealed record MessageRow
         var readableText = MetaAiMessages.Text(message);
         var text = string.IsNullOrWhiteSpace(readableText) ? mediaLabel ?? message.Type ?? "Message" : readableText;
         text = (!string.IsNullOrWhiteSpace(readableText) && MessageText.IsMarkdown(message)
-            ? MessageText.Readable(message) : MessageText.PlainText(text)).Replace('\r', ' ').Replace('\n', ' ');
+            ? MessageText.Readable(message) : text).Replace('\r', ' ').Replace('\n', ' ');
         return text.Length > 160 ? text[..160] + "…" : text;
     }
 

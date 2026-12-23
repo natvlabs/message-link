@@ -14,7 +14,7 @@ $exe = @{ GoogleMessages = 'gmessages-helper.exe'; Messenger = 'messenger-helper
 $stamp = Join-Path $helper "bin\$exe.source-sha256"
 
 # The helper's own Go source and module files, plus each folder of this repository its go.mod replaces a module with:
-# helpers\webfetch, and the locally patched mautrix-meta or libgm.
+# helpers\hostpipe and helpers\webfetch, and the locally patched mautrix-meta or libgm.
 # Also the kinds of file //go:embed compiles in: the patched module's bloks package embeds minify.json and a captcha
 # .png and .ogg into both Meta helpers, and its database and config packages embed .sql and .yaml. A change to one of
 # those left the stamp as it was, and a helper carrying the old copy shipped. Instagram's web sign-in embeds a captcha .js

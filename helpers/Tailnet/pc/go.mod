@@ -52,6 +52,9 @@ require (
 	golang.zx2c4.com/wireguard/windows v1.0.1 // indirect
 	gvisor.dev/gvisor v0.0.0-20261117040555-0303b2605d5e // indirect
 	tailscale.com v1.106.7 // indirect
+	messagelink.local/localdoor v0.0.0 // indirect
 )
 
 replace messagelink.local/messages-android-tailnet => ../../../android/tailnet
+
+replace messagelink.local/localdoor => ../localdoor

@@ -67,8 +67,8 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
 
     private sealed record Status(string Word, string? Title, DateTimeOffset NextCheck, int Failures);
 
-    /// <param name="connect">Opens each connection to Hermes: the server's, which reaches a Hermes at a tailnet address
-    /// through its own tailnet door (<c>TailnetOutbound</c>). Without it, a plain socket.</param>
+    /// <param name="connect">Opens each connection to Hermes: the server's, which decides the way to a Hermes at a tailnet
+    /// address (<c>TailnetOutbound</c>). Without it, a plain socket.</param>
     public HermesBackend(IStateProtector protector, HermesStore? store = null, HttpClient? http = null, TimeProvider? clock = null, Action<string>? log = null,
         Func<System.Net.DnsEndPoint, CancellationToken, ValueTask<Stream>>? connect = null)
     {
@@ -95,6 +95,9 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
         // the door. Any other address keeps the machine's proxy.
         if (connect is not null)
         {
+            // Every request opens its own connection, so the way there is judged for each one: a kept connection would
+            // carry the key after the door closed or Tailscale stopped.
+            handler.PooledConnectionLifetime = TimeSpan.Zero;
             handler.Proxy = new TailnetBypass();
             handler.ConnectCallback = (context, cancellationToken) => connect(context.DnsEndPoint, cancellationToken);
         }

@@ -82,7 +82,7 @@ func seedBackupSource(t *testing.T, a *adapter) {
 	s.mu.Unlock()
 	kept.saveIdentity(ctx, s)
 	backupMust(t, kept.rememberChecked(ctx, 7, "m1", 555, "Private body one", "", 1000))
-	kept.rememberEdit(ctx, "m1", "Private body one edited", 1500)
+	kept.rememberEdit(ctx, author{7, 555}, "m1", "Private body one edited", 1500)
 	backupMust(t, kept.rememberChecked(ctx, 7, "m2", backupViewer, "Private body two", "m1", 2000))
 	kept.rememberMedia(ctx, 7, "m2", 2000, &attachment{id: "media-1", name: "Private photo.jpg", mime: "image/jpeg", size: 99,
 		width: 4, height: 3, link: "https://example.test/private-link"}, &secureMedia{transport: []byte{1, 2, 3, 4}, kind: "image"})
@@ -325,7 +325,7 @@ func TestBackupRoundTripRestoresHistoryIntoAFreshStore(t *testing.T) {
 		t.Fatalf("the restored history is incomplete: %+v", restored)
 	}
 	// Shown straight away, not only after the next sign-in, and announced so the app redraws those conversations.
-	if len(target.chats.history(7, 0)) != 3 || len(target.chats.history(8, 0)) != 1 || !target.chats.isRevoked("m5") {
+	if len(target.chats.history(7, 0)) != 3 || len(target.chats.history(8, 0)) != 1 || !target.chats.isTakenBack(author{7, 555}, "m5") {
 		t.Fatal("the imported history is not in the running helper's conversations")
 	}
 	if !strings.Contains(events.String(), `"event":"changed"`) || !strings.Contains(events.String(), `"m2"`) {

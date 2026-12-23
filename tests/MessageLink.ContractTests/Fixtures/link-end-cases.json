@@ -1,0 +1,19 @@
+{
+  "about": "Where an address written in a message ends: before a sentence's punctuation and before the brackets it closes but did not open. Words and link are strings, or parts of which one with times is repeated that often: an address may be as long as a message. For Windows (MessageText.Linked, MessageTextChecks) and Android (SharedLinks.inText, SharedLinksTest).",
+  "cases": [
+    { "case": "a full stop", "words": "https://site.example/a.", "link": "https://site.example/a" },
+    { "case": "a bracket it did not open", "words": "(https://site.example/a)", "link": "https://site.example/a" },
+    { "case": "brackets of its own", "words": "https://site.example/a(b)", "link": "https://site.example/a(b)" },
+    { "case": "its own, then the sentence's", "words": "(https://site.example/a(b)).", "link": "https://site.example/a(b)" },
+    { "case": "one it never closed", "words": "https://site.example/a((b)", "link": "https://site.example/a((b)" },
+    { "case": "one only opened", "words": "https://site.example/a(", "link": "https://site.example/a(" },
+    { "case": "square brackets", "words": "https://site.example/a[b]]]", "link": "https://site.example/a[b]" },
+    { "case": "round inside square", "words": "[(https://site.example/a)]", "link": "https://site.example/a)" },
+    { "case": "square inside round", "words": "([https://site.example/a])", "link": "https://site.example/a" },
+    { "case": "a stop between two", "words": "https://site.example/a).)", "link": "https://site.example/a)." },
+    { "case": "a bare address", "words": "(site.example/a)", "link": "site.example/a" },
+    { "case": "round brackets as long as a message", "words": ["https://site.example/a", { "part": ")", "times": 65000 }], "link": "https://site.example/a" },
+    { "case": "square brackets as long as a message", "words": ["https://site.example/a", { "part": "]", "times": 65000 }], "link": "https://site.example/a" },
+    { "case": "half of them opened", "words": ["https://site.example/a", { "part": "(", "times": 20000 }, { "part": ")", "times": 45000 }], "link": ["https://site.example/a", { "part": "(", "times": 20000 }, { "part": ")", "times": 20000 }] }
+  ]
+}

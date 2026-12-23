@@ -103,6 +103,10 @@ internal static class CommunityApplicationsChecks
         var templates = Directory.GetFiles(Path.Combine(folder, "templates"));
         Check(templates.Length == 1 && Path.GetFileName(templates[0]) == "messages-server.xml" && Directory.GetFiles(folder, "*.xml").Select(Path.GetFileName).SequenceEqual(["ca_profile.xml"]),
             "the template repository holds other templates");
+        // One Unraid template: a second one's settings drift from it, Chrome's sandbox included.
+        var others = Directory.GetFiles(Path.Combine(RepositoryRoot(), "docker"), "*.xml", SearchOption.AllDirectories)
+            .Where(file => XDocument.Load(file).Root!.Name == "Container" && file != templates[0]).Select(Path.GetFileName).ToArray();
+        Check(others.Length == 0, "another Unraid template: " + string.Join(" ", others));
         var template = XDocument.Load(templates[0]).Root!;
         Check((string?)template.Element("TemplateURL") == TemplateRepository + "templates/messages-server.xml", "TemplateURL is not the template's own address");
         Check(((string?)template.Element("Repository"))?.StartsWith("ghcr.io/natvlabs/messages-server:", StringComparison.Ordinal) == true);

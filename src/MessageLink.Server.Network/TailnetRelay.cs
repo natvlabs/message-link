@@ -8,6 +8,14 @@ using System.Text.RegularExpressions;
 namespace MessageLink.Server.Network;
 
 /// <summary>
+/// The tailnet device a relayed connection comes from. <paramref name="Owners"/>: the door let it in as one of the server's
+/// owner's own (relay.go's admit), said by the word at its line's end. The door decides it for each connection and ends
+/// the connection when its node changes hands, so it holds for as long as the connection does. A line without the word is
+/// anyone's.
+/// </summary>
+internal sealed record RelayedDevice(IPEndPoint Address, bool Owners);
+
+/// <summary>
 /// The relay listener's first line. The server's door on the server's owner's tailnet (<c>messages-tailnet</c>, a
 /// Tailscale node of its own in the container) passes each device's connection to a Unix socket only it can reach, byte
 /// for byte, after one PROXY protocol line (version 1, haproxy.org's proxy-protocol.txt) naming the device's tailnet
@@ -15,22 +23,24 @@ namespace MessageLink.Server.Network;
 /// per-address places, pairing and join pacing and the page's home-network rule see each tailnet device as itself
 /// rather than every one as the door.
 /// <para>Only tailnet addresses are taken (100.64.0.0/10 and Tailscale's fd7a:115c:a1e0::/48), in the protocol's exact
-/// form; anything else ends the connection.</para>
+/// form, with one word of the door's own allowed after it (<see cref="RelayedDevice.Owners"/>); anything else ends the
+/// connection.</para>
 /// </summary>
 internal static partial class TailnetRelay
 {
-    /// <summary>The protocol's longest line, its CRLF included.</summary>
-    public const int MaxLine = 107;
+    /// <summary>The door's longest line, its CRLF included: two whole IPv6 addresses, five-digit ports and the
+    /// word.</summary>
+    public const int MaxLine = 110;
 
-    [GeneratedRegex(@"^PROXY TCP4 (\d{1,3}(?:\.\d{1,3}){3}) (\d{1,3}(?:\.\d{1,3}){3}) ([1-9]\d{0,4}) ([1-9]\d{0,4})\r\n\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^PROXY TCP4 (\d{1,3}(?:\.\d{1,3}){3}) (\d{1,3}(?:\.\d{1,3}){3}) ([1-9]\d{0,4}) ([1-9]\d{0,4})( owner)?\r\n\z", RegexOptions.CultureInvariant)]
     private static partial Regex Four();
 
-    [GeneratedRegex(@"^PROXY TCP6 ([0-9A-Fa-f:]{2,39}) ([0-9A-Fa-f:]{2,39}) ([1-9]\d{0,4}) ([1-9]\d{0,4})\r\n\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^PROXY TCP6 ([0-9A-Fa-f:]{2,39}) ([0-9A-Fa-f:]{2,39}) ([1-9]\d{0,4}) ([1-9]\d{0,4})( owner)?\r\n\z", RegexOptions.CultureInvariant)]
     private static partial Regex Six();
 
-    /// <summary>The device's address and port from one whole line (CRLF included), or null for anything that is not a
-    /// tailnet device's line in the exact form.</summary>
-    public static IPEndPoint? Parse(ReadOnlySpan<byte> line)
+    /// <summary>The device one whole line (CRLF included) names, or null for anything that is not a tailnet device's line
+    /// in the exact form.</summary>
+    public static RelayedDevice? Parse(ReadOnlySpan<byte> line)
     {
         if (line.Length > MaxLine) return null;
         foreach (var b in line) if (b is < 0x20 or > 0x7E && b is not ((byte)'\r' or (byte)'\n')) return null;
@@ -44,7 +54,7 @@ internal static partial class TailnetRelay
         // IPAddress reads "100.64.1.010" as 100.64.1.10; only the plain form is the protocol's.
         if (family == AddressFamily.InterNetwork && (source.ToString() != match.Groups[1].Value || destination.ToString() != match.Groups[2].Value)) return null;
         if (!int.TryParse(match.Groups[3].Value, out var port) || port > IPEndPoint.MaxPort || !int.TryParse(match.Groups[4].Value, out var to) || to > IPEndPoint.MaxPort) return null;
-        return new IPEndPoint(source, port);
+        return new RelayedDevice(new IPEndPoint(source, port), match.Groups[5].Success);
     }
 
     /// <summary>The page socket beside <paramref name="relay"/>, in the same private folder: the door hands it the
@@ -53,10 +63,10 @@ internal static partial class TailnetRelay
 
     /// <summary>
     /// Reads the first line from <paramref name="input"/> and leaves everything after it (the device's TLS) for the
-    /// next reader. Null when the connection ends first, the line is longer than the protocol's, or it is not a tailnet
+    /// next reader. Null when the connection ends first, the line is longer than the door's, or it is not a tailnet
     /// device's.
     /// </summary>
-    public static async Task<IPEndPoint?> ReadAsync(PipeReader input, CancellationToken cancellationToken)
+    public static async Task<RelayedDevice?> ReadAsync(PipeReader input, CancellationToken cancellationToken)
     {
         while (true)
         {

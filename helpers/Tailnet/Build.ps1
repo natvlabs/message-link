@@ -36,6 +36,8 @@ function Build-Module([string]$Folder, [string]$Name, [string]$Output) {
     }
 }
 
+# The local door on 127.0.0.1 that both programs share.
+Build-Module (Join-Path $PSScriptRoot 'localdoor') 'Local door' $null
 Build-Module (Join-Path $PSScriptRoot 'door') 'Door' 'bin/windows-amd64/messages-tailnet.exe'
 Build-Module (Join-Path $root 'android\tailnet') 'Tailnet package' $null
 # The helper's version resource (pc\versioninfo, its own module, so none of it is linked in): Windows Firewall's prompt, Task Manager and

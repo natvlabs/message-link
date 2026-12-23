@@ -1,0 +1,14 @@
+{
+  "about": "Which tables of a Hermes message are drawn as tables, and which as the lines they were written in: a table pads every row to its heading's columns, so a short message could ask for millions of cells, and a message draws 2,000 at most, heading rows counted. Each message is these tables in turn, a paragraph between them: columns, rows with the heading's, quoted or not, every row after the heading holding one cell. For Windows (HermesMarkdown.cs, HermesMarkdownChecks) and Android (HermesMarkdown.kt, HermesMarkdownTest).",
+  "cases": [
+    { "case": "an ordinary table", "tables": [{ "columns": 4, "rows": 12 }], "drawn": ["table"] },
+    { "case": "as many cells as a message draws", "tables": [{ "columns": 40, "rows": 50 }], "drawn": ["table"] },
+    { "case": "one row more", "tables": [{ "columns": 40, "rows": 51 }], "drawn": ["lines"] },
+    { "case": "a heading as wide as a message draws", "tables": [{ "columns": 2000, "rows": 1 }], "drawn": ["table"] },
+    { "case": "a heading one column wider", "tables": [{ "columns": 2001, "rows": 1 }], "drawn": ["lines"] },
+    { "case": "a message's tables count together", "tables": [{ "columns": 40, "rows": 25 }, { "columns": 40, "rows": 25 }, { "columns": 1, "rows": 1 }], "drawn": ["table", "table", "lines"] },
+    { "case": "those in a quote among them", "tables": [{ "columns": 40, "rows": 25, "quoted": true }, { "columns": 40, "rows": 26 }], "drawn": ["table", "lines"] },
+    { "case": "a table shown as its lines leaves the cells for the next", "tables": [{ "columns": 40, "rows": 51 }, { "columns": 40, "rows": 50 }], "drawn": ["lines", "table"] },
+    { "case": "a message asking for sixty million", "tables": [{ "columns": 8000, "rows": 8000 }], "drawn": ["lines"] }
+  ]
+}

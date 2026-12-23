@@ -352,7 +352,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
     }
 
     private Held? Add(DateTimeOffset at, Func<long, bool, ConsoleLine?> make, ConsoleVerbosity level, ActivityEntry? entry,
-        ConsoleRecipient? to = null, ConsoleSendState state = ConsoleSendState.None)
+        ConsoleRecipient? to = null, ConsoleSendState state = ConsoleSendState.None, ChatMessage? shows = null)
     {
         var date = formatter.LocalDate(at);
         var withDate = false;
@@ -386,6 +386,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
             if (held.Day is { Visible: false, Removed: false } head) { Lines.Add(head.Vm); head.Visible = true; }
             Lines.Add(held.Vm);
             held.Visible = true;
+            if ((shows ?? entry?.Message) is { } message) RequestShown(message);
             Noticed(held);
         }
         Trim();
@@ -579,6 +580,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
     {
         lock (gate)
         {
+            if (currentInput.Length == 0 && !string.IsNullOrEmpty(text)) requestsRead = new(requestsShown);
             currentInput = text ?? "";
             // An edit (not the line being cleared on Enter) means a held look-alike is no longer the line it warned about.
             if (held is not null && currentInput.Length > 0 && currentInput.Trim() != held.Value.Text) held = null;

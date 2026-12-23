@@ -132,7 +132,7 @@ class ComposerSession(
         takeRoute(automatic(chat), picked = false)
     }
 
-    // The screens showing this composer now. Counted rather than flagged: a screen made again (a turn of the phone, one pane to two) can show it before
+    // The screens showing this conversation now. Counted rather than flagged: a screen made again (a turn of the phone, one pane to two) can show it before
     // the one it replaces goes, or go first in the same frame.
     private var screens = 0
 
@@ -145,12 +145,13 @@ class ComposerSession(
     }
 
     /**
-     * A screen showing the composer went. With none left once the frame is done, the composer has left: its draft is shared then, and the drafts no
-     * longer go by its route. Decided after the frame, as a screen replacing this one in the same frame shows it only after this one goes: told at once,
-     * a word given back between the two would be filed under the list's route.
+     * A screen showing the composer went. With none left once the frame is done, the conversation has left the screen ([gone]) and the composer with it: its
+     * draft is shared then, and the drafts no longer go by its route. Decided after the frame, as a screen replacing this one in the same frame shows it only
+     * after this one goes: told at once, a word given back between the two would be filed under the list's route, and a visit another app's link holds
+     * unread (ReadGate) would end on a phone unfolded.
      */
-    fun left() {
-        if (--screens == 0) afterFrame { if (screens == 0) port.composerLeft(chatId) }
+    fun left(gone: () -> Unit) {
+        if (--screens == 0) afterFrame { if (screens == 0) { gone(); port.composerLeft(chatId) } }
     }
 
     /** [next] in the box, as the app's words. At once, and with no activity told when it empties it: a typing note waiting checks the words before it goes. */

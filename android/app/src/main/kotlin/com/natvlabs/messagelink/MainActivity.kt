@@ -19,7 +19,6 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.IntentCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.viewModelScope
 import com.natvlabs.messagelink.push.Notifications
 import kotlinx.coroutines.launch
 
@@ -88,7 +87,7 @@ class MainActivity : ComponentActivity() {
         // (and so mark read) a conversation by asking.
         if (intent.action == Notifications.ACTION_OPEN) {
             if (intent.getStringExtra(Notifications.EXTRA_TOKEN) != Notifications.openToken(this)) return
-            intent.getStringExtra(Notifications.EXTRA_CHAT)?.let { store.requestOpen(it) }
+            intent.getStringExtra(Notifications.EXTRA_CHAT)?.let { store.requestOpen(it, OpenRequest.Via.Notification) }
             return
         }
         // A server's join code opened from outside (a camera app's "open", a link sent to the phone): the join screen takes it. Only the website's
@@ -116,8 +115,8 @@ class MainActivity : ComponentActivity() {
         // untyped until ShareIntake.kept sorts out the Uris.
         val offered: List<*> = if (intent.action == Intent.ACTION_SEND_MULTIPLE) IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
             else listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
-        // One of this app's conversations picked in the share sheet (Notifications.publishShareTargets). Only an id among the app's own shortcuts: another
-        // app naming a conversation would open it, and so mark it read.
+        // One of this app's conversations picked in the share sheet (Notifications.publishShareTargets). Only an id among the app's own shortcuts. Any
+        // app can still name one, so what opens this way isn't read until it is touched (OpenRequest).
         val to = intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)?.takeIf { id ->
             runCatching { ShortcutManagerCompat.getShortcuts(this, ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_CACHED).any { it.id == id } }
                 .getOrDefault(false)
@@ -133,22 +132,16 @@ class MainActivity : ComponentActivity() {
                 override fun savedHere() = savedHere(resolver, uri)
             }
         }
-        // Shares are handed on in the order they came, each after the one before. A share whose files ShareIntake asks Android about is sorted on
-        // another thread, as each asking is a call into Android and hundreds of them held the first frame for a second (#8); any other is sorted at
-        // once (the store's scope runs on the main thread immediately). The store's scope, so a share still being sorted outlives the activity.
-        val before = intake
-        intake = store.viewModelScope.launch {
-            before?.join()
+        // A share whose files ShareIntake asks Android about is sorted on another thread, as each asking is a call into Android and hundreds of them
+        // held the first frame for a second (#8); any other is sorted at once.
+        store.receiveShare(text, to) {
             val uris = if (!ShareIntake.asksAbout(offered, own, sdk)) ShareIntake.kept(offered, own, sdk, enough, facts)
                 else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ShareIntake.kept(offered, own, sdk, enough, facts) }
             // Counts only, for logcat: fewer kept than offered means ShareIntake refused some, or stopped at enough.
             if (offered.isNotEmpty()) android.util.Log.i("MessageLink", "share files offered=${offered.size} kept=${uris.size}")
-            store.receiveShare(text, uris, to)
+            uris
         }
     }
-
-    /** The share being sorted, if any: the next one waits for it (shared). */
-    private var intake: kotlinx.coroutines.Job? = null
 
     /**
      * Keeps Android's own splash up until the list this phone kept has been read, so the app opens on its conversations rather than on "Getting your
@@ -163,7 +156,7 @@ class MainActivity : ComponentActivity() {
                 val waited = SystemClock.uptimeMillis() - started
                 // A conversation asked for by a notification is waited for too, so the app opens on it rather than on the list, and Google Sans, so its
                 // words do not move as the font arrives.
-                val go = store.ready && !store.openFromOutside && com.natvlabs.messagelink.ui.theme.FontReady.ready || waited > SPLASH_MS
+                val go = store.ready && store.openRequest?.fromOutside != true && com.natvlabs.messagelink.ui.theme.FontReady.ready || waited > SPLASH_MS
                 if (!go) held++
                 if (go) {
                     content.viewTreeObserver.removeOnPreDrawListener(this)

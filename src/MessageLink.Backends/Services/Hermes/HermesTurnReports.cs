@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using MessageLink.Core.Services;
 
 namespace MessageLink.App.Services.Hermes;
 
@@ -69,9 +70,10 @@ internal sealed partial class HermesBackend
             HermesStoredFile[] sent = [.. report.Files ?? []];
             // Too little room left for any of an older report's words: they go unsent, though the snapshot still
             // answers it.
-            var words = Fit(report.Text ?? "", budget) ?? "";
+            var shown = ReportWords.Shown(report.Text ?? "");
+            var words = Fit(shown, budget) ?? "";
             // Once one report's words don't fit, no older report's words go either, but their files are still named.
-            if (words.Length == 0 && (report.Text ?? "").Length > 0) budget = 0;
+            if (words.Length == 0 && shown.Length > 0) budget = 0;
             if (words.Length == 0 && sent.Length == 0) continue;
             budget -= Encoding.UTF8.GetByteCount(words);
             carried.Add((report.ReportSeq, report.At, words, sent));
@@ -86,7 +88,7 @@ internal sealed partial class HermesBackend
             {
                 ["seq"] = r.Seq, ["at"] = r.At.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), ["text"] = r.Text,
             };
-            if (r.Files.Length > 0) item["files"] = r.Files.Select(f => new Dictionary<string, object> { ["name"] = f.Name ?? "file", ["bytes"] = f.Size }).ToArray();
+            if (r.Files.Length > 0) item["files"] = r.Files.Select(f => new Dictionary<string, object> { ["name"] = AgentReportRules.FileName(f.Name), ["bytes"] = f.Size }).ToArray();
             return item;
         }));
         return new(through, ReportsLead + "\n" + array + "\n" + ReportsTail + "\n" + (text ?? ""));
@@ -110,7 +112,7 @@ internal sealed partial class HermesBackend
         // wrapper.
         var array = JsonSerializer.Serialize(linked.Select(f => new Dictionary<string, object>
         {
-            ["name"] = f.Name ?? "file", ["type"] = f.MimeType, ["bytes"] = f.Size, ["command"] = "ml-report --get " + f.Id,
+            ["name"] = AgentReportRules.FileName(f.Name), ["type"] = f.MimeType, ["bytes"] = f.Size, ["command"] = "ml-report --get " + f.Id,
         }));
         return (string.IsNullOrEmpty(text) ? "" : text + "\n\n") + FilesLead + "\n" + array;
     }

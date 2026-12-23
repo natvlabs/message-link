@@ -171,7 +171,8 @@ public static class WholeHistoryLimits
     public const int MaxPage = 200;
     /// <summary>The newest messages a sync with no revision hands back when it does not say.</summary>
     public const int DefaultPage = 50;
-    /// <summary>The most changed messages a sync carries before it answers with a reset instead.</summary>
+    /// <summary>The most changed messages a sync carries before it answers with a reset instead, as it does past
+    /// <see cref="MaxAnswerBytes"/>.</summary>
     public const int MaxChanges = 500;
     /// <summary>The most messages a history event carries; more are announced as truncated and read with a
     /// sync.</summary>
@@ -182,8 +183,10 @@ public static class WholeHistoryLimits
     /// <summary>The most items (rows and messages) one feed answer carries when the client does not say, and the most
     /// it may ask for.</summary>
     public const int DefaultFeed = 500, MaxFeed = 2000;
-    /// <summary>About the most bytes of rows and messages one feed answer carries (a frame holds 4 MB).</summary>
-    public const int MaxFeedBytes = 1_500_000;
+    /// <summary>About the most bytes of rows and messages one history answer or event carries, whatever their number: a
+    /// client closes the connection over a frame past 4 MB. What was left out is said the way a count's limit says
+    /// it.</summary>
+    public const int MaxAnswerBytes = 1_500_000;
     /// <summary>The most copies one <see cref="ProtocolMethods.HistoryVerify"/> compares.</summary>
     public const int MaxVerify = 64;
 }

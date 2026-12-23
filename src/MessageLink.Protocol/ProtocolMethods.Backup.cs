@@ -33,7 +33,8 @@ public static partial class ProtocolMethods
 /// attempt's failure, when it failed after the newest good one (one of <see cref="ServerBackupFailures"/>);
 /// <paramref name="Check"/> what reading the newest back last found (<c>ok</c>, <c>unreadable</c>, <c>unsupported</c>,
 /// <c>retired</c> (an older format), <c>missing</c>, <c>old_password</c>, <c>busy</c> (in use by another program),
-/// <c>online_only</c>, <c>unavailable</c>), when it has been read back. <paramref name="Stale"/> says no good backup
+/// <c>online_only</c>, <c>unavailable</c>, or <c>local_space</c> and <c>local_disk</c> (the server's own disk couldn't
+/// take a copy of a share's backup to read)), when it has been read back. <paramref name="Stale"/> says no good backup
 /// was made in the last two days although backups are on. Fixed words, times and a count: nothing a person typed, and
 /// no path.
 /// </summary>
@@ -87,17 +88,20 @@ public static class ServerBackupStanding
 
     /// <summary>
     /// A failed attempt's reason, as a sentence. Beside <see cref="ServerBackupFailures"/>, the server writes the codes
-    /// a network share or its own disk gives (<c>auth</c>, <c>denied</c>, <c>share</c>, <c>missing</c>,
-    /// <c>unavailable</c>, <c>local_space</c>, <c>settings</c>).
+    /// a network share or its own disk gives (<c>auth</c>, <c>unproven</c>, <c>dfs</c>, <c>denied</c>, <c>share</c>,
+    /// <c>missing</c>, <c>unavailable</c>, <c>local_space</c>, <c>local_disk</c>, <c>settings</c>).
     /// </summary>
     public static string Failure(string? code) => code switch
     {
         ServerBackupFailures.Folder => "The backup folder isn't available.",
         ServerBackupFailures.Space => "The backup folder is full.",
         "local_space" => "The server's own disk is full. Free space there before trying again.",
+        "local_disk" => "The server couldn't write to its own disk, or tell how much space is left there. Check that disk before trying again.",
         ServerBackupFailures.Password => "The saved password can't be read. Set it again.",
         ServerBackupFailures.Messenger => "A partial backup was kept without Messenger history. It doesn't count as a complete backup.",
         "auth" => "The network share refused the saved sign-in. Enter its credentials again.",
+        "unproven" => "The file server didn't confirm the username and password, or let Message Link in as a guest. Use an account set up on the file server.",
+        "dfs" => "That share points to other servers (DFS). Choose a share on the server that holds the files.",
         "denied" => "The destination refused access. Check its permissions.",
         "share" or "missing" => "The share or folder wasn't found.",
         "unavailable" => "The file server didn't answer.",
@@ -105,6 +109,13 @@ public static class ServerBackupStanding
         ServerBackupFailures.Local => "The server's own data couldn't be read.",
         _ => "The backup couldn't be written.",
     };
+
+    /// <summary>Whether a failure is the file server's refusal of the saved sign-in, or its failure to confirm it: backups
+    /// wait until the sign-in is entered again or tested, so it is never offered in a loop.</summary>
+    public static bool SignInRefused(string? code) => code is "auth" or "unproven";
+
+    /// <summary>Whether a failure is the server's own disk's: the backup location answered.</summary>
+    public static bool OwnDisk(string? code) => code is "local_space" or "local_disk";
 }
 
 /// <summary>Whether a backup started: <paramref name="Refusal"/> (one of <see cref="ServerBackupFailures"/>) says why

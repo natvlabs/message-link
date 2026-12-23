@@ -24,10 +24,9 @@ internal static class HistoryParts
             ? message with { Delivery = message.Delivery with { SeenBy = new SortedDictionary<string, bool?>(message.Delivery.SeenBy.ToDictionary(), StringComparer.Ordinal) } }
             : message;
         var bytes = JsonSerializer.SerializeToUtf8Bytes(canonical, ProtocolJson.Options);
-        // Past what a row holds (megabytes of text): kept with its words cut short rather than left out, which would be
-        // a hole in the middle of the copy.
-        return bytes.Length <= MaxRowBytes ? bytes
-            : JsonSerializer.SerializeToUtf8Bytes(canonical with { Text = canonical.Text?[..Math.Min(canonical.Text.Length, 65_536)] }, ProtocolJson.Options);
+        // Past what a row holds (megabytes of text): kept as it is sent, with its words cut short, rather than left out,
+        // which would be a hole in the middle of the copy.
+        return bytes.Length <= MaxRowBytes ? bytes : JsonSerializer.SerializeToUtf8Bytes(HistoryBudget.Fit(canonical), ProtocolJson.Options);
     }
 
     public static ChatMessage? Message(HistoryRow row)

@@ -10,7 +10,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Dependency verification failed.' }
     & $go vet .
     if ($LASTEXITCODE -ne 0) { throw 'Helper vet failed.' }
-    & $go test ./...
+    & $go test ./... messagelink.local/hostpipe
     if ($LASTEXITCODE -ne 0) { throw 'Helper tests failed.' }
     & $go build -trimpath -o bin/gvoice-helper.exe .
     if ($LASTEXITCODE -ne 0) { throw 'Helper build failed.' }

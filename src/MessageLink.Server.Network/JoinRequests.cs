@@ -13,6 +13,9 @@ namespace MessageLink.Server.Network;
 /// asking again only after <see cref="SourceSpacing"/> (longer after an unanswered request), and any two let in
 /// <see cref="GlobalSpacing"/> apart. A request is shown only once its code is known and its wait arrived; an approval
 /// pairs on that connection only after acknowledgement.
+/// <para>Only the code typed from the asking device's own screen approves a request (<see cref="Approve"/>), so
+/// nothing this class hands out for display carries it: a code copied from the server's screen would approve whoever
+/// asked, and the finish code's proof sent then is worth something only to the device that was meant.</para>
 /// <para>Logs counts and fixed words only (<c>server join refused reason=</c>, sampled; <c>server join waiting</c>, and
 /// the session's <c>outcome=</c>): never a name, a code or an address.</para>
 /// </summary>
@@ -28,6 +31,8 @@ internal sealed class JoinRequests(TimeProvider time, Action<string> log, string
     /// end.</summary>
     public static readonly TimeSpan SourceSpacing = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan UnansweredSpacing = TimeSpan.FromMinutes(5);
+    /// <summary>How many wrong codes end a request (<see cref="Approve"/>).</summary>
+    public const int CodeTries = 3;
     /// <summary>How long an approved device has for its person to type the finish code (<see cref="JoinSession"/>).</summary>
     public static readonly TimeSpan FinishWait = TimeSpan.FromMinutes(5);
     private const int MaxSources = 1024;
@@ -35,6 +40,13 @@ internal sealed class JoinRequests(TimeProvider time, Action<string> log, string
     internal enum Admission { Admitted, Paced, Full }
 
     internal enum Outcome { Approved, Declined, Expired, Withdrawn }
+
+    /// <summary>What an approval came to: let in; a code that is not the device's, which may be typed again; one wrong
+    /// code too many, which ended the request; or no such request any more.</summary>
+    internal enum Answer { Approved, WrongCode, Ended, Gone }
+
+    /// <param name="FinishCode">What the device's person types next, when approved.</param>
+    internal sealed record Approval(Answer Answer, string? FinishCode = null);
 
     internal sealed class Request
     {
@@ -47,6 +59,8 @@ internal sealed class JoinRequests(TimeProvider time, Action<string> log, string
         public string Name { get; set; } = "";
         /// <summary>Set once both nonces are known; visibility also requires Waiting.</summary>
         public string? Code { get; set; }
+        /// <summary>Whole codes typed for it that were not <see cref="Code"/>.</summary>
+        public int WrongCodes { get; set; }
         public bool Waiting { get; set; }
         /// <summary>What the code and the finish code's proof cover besides the nonce above: the device's nonce and the
         /// certificate the server answered with.</summary>
@@ -166,7 +180,8 @@ internal sealed class JoinRequests(TimeProvider time, Action<string> log, string
         Changed?.Invoke();
     }
 
-    /// <summary>The requests the server's owner can answer now: with a code, not yet answered, not run out.</summary>
+    /// <summary>The requests the server's owner can answer now: with a code (which stays here), not yet answered, not run
+    /// out.</summary>
     public IReadOnlyList<JoinRequest> Waiting()
     {
         var now = time.GetUtcNow();
@@ -174,34 +189,50 @@ internal sealed class JoinRequests(TimeProvider time, Action<string> log, string
         {
             SweepLocked(now);
             return [.. open.Where(request => request.Waiting && request.Code is not null && !request.Decided.Task.IsCompleted)
-                .Select(request => new JoinRequest(request.Id, request.Name, request.Source, request.Asked, request.Expires, request.Code!))];
+                .Select(request => new JoinRequest(request.Id, request.Name, request.Source, request.Asked, request.Expires))];
         }
     }
 
-    /// <summary>
-    /// Lets the device in: answered at once with the finish code its person types; it is paired once they have.
-    /// </summary>
-    public Task<JoinApproved> ApproveAsync(string? id, string via, IReadOnlyList<string>? replaces = null) => Task.FromResult(Approve(id, via, replaces));
+    /// <summary>The code a waiting request's device shows, for the sample server and checks, which approve with nobody
+    /// to read the device. Never for the page or a client to show.</summary>
+    public string? CodeOf(string? id) => Answerable(id)?.Code;
 
-    private JoinApproved Approve(string? id, string via, IReadOnlyList<string>? replaces)
+    /// <summary>
+    /// Lets the device in when <paramref name="typed"/> is the code it shows (<see cref="JoinMatch.CodeMatches"/>):
+    /// answered at once with the finish code its person types; it is paired once they have. Any other code approves
+    /// nothing and makes no finish code or proof. Part of a code is not a try; the <see cref="CodeTries"/>th whole one
+    /// that is wrong turns the request away.
+    /// </summary>
+    public Approval Approve(string? id, string? typed, string via, IReadOnlyList<string>? replaces = null)
     {
         var request = Answerable(id);
-        if (request is null) return new(false);
-        string? finish;
+        if (request is null) return new(Answer.Gone);
+        Approval approval;
         // Under the gate, so two approvals at once (two of the page's tabs) cannot both make a code: the second finds
         // the first's answer and leaves its code alone. Made before the session can see the approval, so it proves the
         // code the server's owner was given; a refusal that wins meanwhile leaves a code nothing reads.
         lock (gate)
         {
-            if (request.Decided.Task.IsCompleted) return new(false);
-            finish = JoinMatch.FinishCode();
-            request.FinishCode = finish;
-            request.Replaces = replaces ?? [];
-            if (!request.Decided.TrySetResult(Outcome.Approved)) return new(false);
+            if (request.Decided.Task.IsCompleted) return new(Answer.Gone);
+            if (JoinMatch.CodeMatches(typed, request.Code))
+            {
+                request.FinishCode = JoinMatch.FinishCode();
+                request.Replaces = replaces ?? [];
+                if (!request.Decided.TrySetResult(Outcome.Approved)) return new(Answer.Gone);
+                approval = new(Answer.Approved, request.FinishCode);
+            }
+            else if (!JoinMatch.WholeCode(typed) || ++request.WrongCodes < CodeTries) approval = new(Answer.WrongCode);
+            else if (DeclineLocked(request)) approval = new(Answer.Ended);
+            else return new(Answer.Gone);
         }
-        log($"server join approved via={via}");
-        Changed?.Invoke();
-        return new(true, null, finish);
+        log(approval.Answer switch
+        {
+            Answer.Approved => $"server join approved via={via}",
+            Answer.Ended => "server join ended reason=wrong_codes",
+            _ => "server join code outcome=wrong",
+        });
+        if (approval.Answer != Answer.WrongCode) Changed?.Invoke();
+        return approval;
     }
 
     /// <summary>Turns the request away; the device is told so.</summary>
@@ -210,12 +241,19 @@ internal sealed class JoinRequests(TimeProvider time, Action<string> log, string
         var request = Answerable(id);
         lock (gate)
         {
-            if (request is null || !request.Decided.TrySetResult(Outcome.Declined)) return new(false);
-            lastAsk[request.SourceKey] = time.GetUtcNow() + UnansweredSpacing;
+            if (request is null || !DeclineLocked(request)) return new(false);
         }
         log($"server join declined via={via}");
         Changed?.Invoke();
         return new(true);
+    }
+
+    // Under the gate: turned away, and its source waits before it asks again.
+    private bool DeclineLocked(Request request)
+    {
+        if (!request.Decided.TrySetResult(Outcome.Declined)) return false;
+        lastAsk[request.SourceKey] = time.GetUtcNow() + UnansweredSpacing;
+        return true;
     }
 
     /// <summary>The connection is done: its place in the door is free, and a request still unanswered is

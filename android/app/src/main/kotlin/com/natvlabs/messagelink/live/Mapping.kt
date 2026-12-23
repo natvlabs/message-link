@@ -10,6 +10,7 @@ import com.natvlabs.messagelink.protocol.MessageAttachment
 import com.natvlabs.messagelink.model.Picture
 import com.natvlabs.messagelink.model.Route
 import com.natvlabs.messagelink.model.Service
+import com.natvlabs.messagelink.model.LinkWords
 import com.natvlabs.messagelink.model.SharedLinks
 import com.natvlabs.messagelink.model.Status
 import com.natvlabs.messagelink.protocol.ChatMessage
@@ -29,6 +30,9 @@ fun serviceOf(chatId: String): Service? = when {
 
 /** Hermes's scope (HermesIds.Scope): its chats are hermes:<profile>, its messages hermes:<profile>:<id>. */
 const val HERMES = "hermes:"
+
+/** A message's words as a bubble, a preview and a notification draw them; [ChatMessage.text] stays what the server sent, which a send is matched by and an edit starts from. */
+val ChatMessage.words: String? get() = text?.let(LinkWords::spoken)
 
 fun isHermes(chatId: String?) = chatId?.startsWith(HERMES) == true
 
@@ -51,7 +55,7 @@ fun wordOf(service: Service): String = when (service) {
  */
 fun hermesLineOf(message: ChatMessage): String? {
     if (!isHermes(message.chatId) || message.isDeleted) return null
-    val text = message.text?.trim().orEmpty()
+    val text = message.words?.trim().orEmpty()
     return when (message.type) {
         "system" -> text.ifEmpty { null }
         "scheduled" -> "Scheduled: " + cut(text.replace(Regex("\\s+"), " "), SCHEDULED_LABEL_MAX)
@@ -156,7 +160,7 @@ fun messageOf(message: ChatMessage, chat: ChatSummary?, displayId: String = mess
         Person(id, name, tintOf(id), faceOf(message.chatId, id, listed?.avatarUrl))
     }
     val attachment = message.attachments.firstOrNull()
-    val text = message.text?.takeIf { it.isNotBlank() }
+    val text = message.words?.takeIf { it.isNotBlank() }
     val hermesLine = hermesLineOf(message)
     val body: Body = when {
         hermesLine != null -> Body.Text(hermesLine)
@@ -179,7 +183,7 @@ fun messageOf(message: ChatMessage, chat: ChatSummary?, displayId: String = mess
         // A GIF is a picture whatever type it came as: an encrypted Messenger chat's arrives as a clip marked GifPlayback, which the server lists as a
         // "file" of video/mp4 (MessengerModels.Map); taken as a file it would draw as a file card rather than looping.
         attachment != null && (attachment.type == "img" || attachment.type == "video" || attachment.mimeType?.startsWith("video/") == true || attachment.isGif && attachment.id != null) -> Body.Photo(
-            0, attachment.caption ?: text,
+            0, attachment.caption?.let(LinkWords::spoken) ?: text,
             aspect = if ((attachment.width ?: 0.0) > 0 && (attachment.height ?: 0.0) > 0) (attachment.width!! / attachment.height!!).toFloat() else 4f / 3f,
             picture = attachment.id?.let { Picture(it, attachment) },
             // A shared reel or video plays (the PC's Play): the picture is its still. A GIF clip plays in the viewer too, and loops in place.
@@ -219,6 +223,8 @@ fun messageOf(message: ChatMessage, chat: ChatSummary?, displayId: String = mess
         answer = message.action?.takeIf { message.type != "system" && !message.isDeleted && it.title.isNotBlank() && it.url.startsWith("https://") }?.let { it.title to it.url },
         chatId = message.chatId,
         delivery = message.delivery.takeIf { message.isOutgoing && !message.isDeleted },
+        // The words the body shows, a photo's caption before the message's text.
+        ownText = ((body as? Body.Photo)?.let { attachment?.caption } ?: message.text).takeUnless { message.isDeleted || hermesLine != null },
         approval = message.approval?.takeIf { message.type == "approval" && isHermes(message.chatId) && !message.isOutgoing },
     )
 }
@@ -240,7 +246,7 @@ fun albumOf(message: ChatMessage, shown: Message): List<Message> {
         if (i == 0) shown.copy(readBy = emptyList())
         else shown.copy(
             id = shown.id + ALBUM_PART + i,
-            body = Body.Photo(0, null, aspect = aspectOf(item), picture = Picture(item.id!!, item), video = item.type == "video"),
+            body = Body.Photo(0, null, aspect = aspectOf(item), picture = Picture(item.id!!, item), video = item.type == "video"), ownText = null,
             reactions = emptyList(), replyTo = null, readBy = if (i == items.lastIndex) shown.readBy else emptyList(),
         )
     }

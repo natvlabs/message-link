@@ -6,7 +6,7 @@ namespace MessageLink.Server.Network;
 
 // Add a PC, in setup and from the Overview alike, so the two can't drift apart: the PC asks to join with this server's
 // address, and is approved in the page's own request box (JoinAsk), the one place that approves. The join line is the
-// fallback, folded under the steps, made only with the password (PasswordAgain.Pair, every time).
+// fallback, folded under the steps, made only with the password, every time.
 internal sealed partial class ServerPage
 {
     private const string PcTitle = "Add a PC";
@@ -25,7 +25,7 @@ internal sealed partial class ServerPage
             await PageAsync(context, StatusCodes.Status200OK, PcTitle, PcPage(context, token, fromSetup)).ConfigureAwait(false);
             return;
         }
-        if (!await PasswordAgainAsync(context, call.Form!, PasswordAgain.Pair, PcTitle, problem => PcPage(context, token, fromSetup, problem: problem)).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(context, call.Form!, PcTitle, problem => PcPage(context, token, fromSetup, problem: problem)).ConfigureAwait(false) is null) return;
         var code = pairing.Issue();
         await PageAsync(context, StatusCodes.Status200OK, PcTitle, PcPage(context, token, fromSetup, code: code)).ConfigureAwait(false);
     }
@@ -64,7 +64,7 @@ internal sealed partial class ServerPage
                 ? "Message Link on the other PC signs in to Tailscale itself. Choose Sign in to Tailscale on the same screen, with the same Tailscale account as this server, then choose Connect."
                 : "Then choose Connect.") + "</span>");
         PcStep(body, 3, "Approve it here",
-            "<span class=\"quiet\">" + Html(char.ToUpperInvariant(pc[0]) + pc[1..] + "'s request shows on this page with a code. Approve it if the code matches the one on " + pc + ", then type the finish code it gives you into " + pc + ".") + "</span>");
+            "<span class=\"quiet\">" + Html(char.ToUpperInvariant(pc[0]) + pc[1..] + "'s request shows on this page. Choose Review and enter the code " + pc + " shows, then type the finish code this page gives you into " + pc + ".") + "</span>");
         body.Append("</ol></div>");
 
         // The fallback: the three in one line, which the PC's server screen takes pasted into Address.
@@ -85,8 +85,8 @@ internal sealed partial class ServerPage
         else
         {
             if (problem is not null) body.Append(Notice(problem));
-            else if (AsksPassword(context, PasswordAgain.Pair)) body.Append(Para("Enter your server password."));
-            body.Append(PasswordForm(context, PasswordAgain.Pair, "/pair", token, "Show the line", before: fromSetup ? FromSetupField : "", folded: true, refused: problem is not null));
+            else if (AsksPassword(context, "/pair")) body.Append(Para("Enter your server password."));
+            body.Append(PasswordForm(context, "/pair", token, "Show the line", before: fromSetup ? FromSetupField : "", folded: true, refused: problem is not null));
         }
         return body.Append("</details></section>").ToString();
     }

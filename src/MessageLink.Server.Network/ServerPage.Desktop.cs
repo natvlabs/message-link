@@ -60,7 +60,7 @@ internal sealed partial class ServerPage
     // Its GET is the front page.
     private static IEnumerable<Route> DesktopRoutes =>
     [
-        new("/signin/desktop", Verbs.Both, (page, call) => call.Post ? page.DesktopSignInPostAsync(call.Context, call.Form!) : page.HomeAsync(call)),
+        new("/signin/desktop", PasswordRule.None("taken only from a browser on this PC, and Message Link does the sign-in"), (page, call) => call.Post ? page.DesktopSignInPostAsync(call.Context, call.Form!) : page.HomeAsync(call)),
     ];
 
     private const string DesktopElsewhere = "Open this server page in a browser on the PC that runs the server to connect accounts.";

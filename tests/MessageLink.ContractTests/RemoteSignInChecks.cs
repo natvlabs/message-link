@@ -267,6 +267,22 @@ internal static class RemoteSignInChecks
     }
 
     // The display's key, the server's own network, and what is scrubbed from a kept profile.
+    // What Chrome leaves in a profile a person signed in on: the text they typed, in its saved session and form stores,
+    // beside the cookies and settings the sign-in is.
+    internal static void SignedInOn(string profile)
+    {
+        Directory.CreateDirectory(Path.Combine(profile, "Default", "Sessions"));
+        Directory.CreateDirectory(Path.Combine(profile, "Default", "Network"));
+        foreach (var name in new[] { "Sessions/Session_1", "Sessions/Tabs_1", "Web Data", "History" }) File.WriteAllText(Path.Combine(profile, "Default", name), "typed-synthetic");
+        foreach (var name in new[] { "Default/Network/Cookies", "Default/Preferences", "Local State" }) File.WriteAllText(Path.Combine(profile, name), "signed-in-synthetic");
+    }
+
+    /// <summary>What <see cref="SignedInOn"/> left is there as a kept profile holds it: the sign-in whole, the typed
+    /// text gone.</summary>
+    internal static bool KeptClean(string profile) =>
+        !Directory.EnumerateFiles(profile, "*", SearchOption.AllDirectories).Any(file => File.ReadAllText(file) == "typed-synthetic")
+        && new[] { "Default/Network/Cookies", "Default/Preferences", "Local State" }.All(name => File.Exists(Path.Combine(profile, name)) && File.ReadAllText(Path.Combine(profile, name)) == "signed-in-synthetic");
+
     private static void Exposure()
     {
         var cookie = Enumerable.Range(1, 16).Select(i => (byte)i).ToArray();
@@ -300,7 +316,37 @@ internal static class RemoteSignInChecks
             ProfileScrub.Run(profile);
             Check(Directory.EnumerateFiles(profile, "*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(profile, file).Replace('\\', '/')).Order(StringComparer.Ordinal)
                 .SequenceEqual(new[] { "Default/Cookies", "Default/Network/Cookies", "Default/Preferences", "Local State" }), "the scrub removed or kept the wrong files");
-            ProfileScrub.Run(Path.Combine(folder, "nothing"));
+            // Only a confirmed absence is clean, and nothing is deleted through a link.
+            Check(ProfileScrub.Run(Path.Combine(folder, "nothing")), "a profile that is not there is not clean");
+            var outside = Path.Combine(folder, "outside");
+            Directory.CreateDirectory(Path.Combine(outside, "Sessions"));
+            foreach (var name in new[] { "Sessions/Session_1", "History" }) File.WriteAllText(Path.Combine(outside, name), "another folder's");
+            void Linked(string name, string link, string target)
+            {
+                var given = Path.Combine(folder, name);
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(given, link))!);
+                if (OperatingSystem.IsWindows()) Check(ServerHostChecks.MakeJunction(Path.Combine(given, link), target), "mklink /J failed");
+                else Directory.CreateSymbolicLink(Path.Combine(given, link), target);
+                try
+                {
+                    Check(!ProfileScrub.Run(given), $"a profile with a linked {link} was kept");
+                    Check(File.Exists(Path.Combine(outside, "Sessions", "Session_1")) && File.Exists(Path.Combine(outside, "History")), $"the scrub deleted through a linked {link}");
+                }
+                finally { if (Directory.Exists(Path.Combine(given, link))) Directory.Delete(Path.Combine(given, link)); }
+            }
+            Linked("linked-default", "Default", outside);
+            Linked("linked-sessions", Path.Combine("Default", "Sessions"), Path.Combine(outside, "Sessions"));
+            Linked("linked-nowhere", Path.Combine("Default", "Sessions"), Directory.CreateDirectory(Path.Combine(folder, "empty")).FullName);
+            var inTheWay = Path.Combine(folder, "in-the-way");
+            Directory.CreateDirectory(inTheWay);
+            File.WriteAllText(Path.Combine(inTheWay, "Default"), "not a folder");
+            Check(!ProfileScrub.Run(inTheWay), "a profile that can't be looked at was kept");
+            if (!OperatingSystem.IsWindows() && Environment.UserName != "root")
+            {
+                File.SetUnixFileMode(profile, UnixFileMode.None);
+                try { Check(!ProfileScrub.Run(profile), "a profile that can't be looked at was kept"); }
+                finally { File.SetUnixFileMode(profile, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+            }
         }
         finally { Directory.Delete(folder, true); }
 

@@ -20,7 +20,7 @@ func TestLinkPreviewExpiredImageRefreshesOnceThenKeepsLink(t *testing.T) {
 	})
 	const link = "https://example.test/reel"
 	a.chats.addEncrypted(7, "synthetic-expiring", 4, link, "", 1700)
-	a.loadLinkPreviews(7, []string{"synthetic-expiring"})
+	a.loadLinkPreviews(7, []string{"synthetic-expiring"}, false)
 	awaitPreviewSignal(t, events.changed)
 	first := a.chats.history(7, 0)[0].Media[0].ID
 	a.client = &messagix.Client{}
@@ -55,7 +55,7 @@ func TestLinkPreviewExpiredImageRefreshesOnceThenKeepsLink(t *testing.T) {
 	}
 	a.retryLinkPreview(first)
 	awaitPreviewSignal(t, events.changed)
-	a.loadLinkPreviews(7, []string{"synthetic-expiring"})
+	a.loadLinkPreviews(7, []string{"synthetic-expiring"}, false)
 	a.stop()
 	a.previewJobs.wg.Wait()
 	page := a.chats.history(7, 0)

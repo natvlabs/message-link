@@ -49,12 +49,6 @@ internal sealed record ServerScreenActions(
 
     /// <summary>A line or link was pasted into the address (what it filled in), or the address no longer is the pasted one (null).</summary>
     public Action<PastedServer?>? Pasted { get; init; }
-
-    /// <summary>
-    /// Whether the waiting request to join went through this PC's own Tailscale node: the browser has no way through it, so the server's page is not opened here
-    /// and the person approves on it from wherever they reach it.
-    /// </summary>
-    public Func<bool>? JoinedThroughTailscale { get; init; }
 }
 
 /// <summary>What the Tailscale card asks of the window.</summary>
@@ -494,11 +488,12 @@ internal sealed class ServerScreen
         var matchCode = new TextBlock { FontFamily = new FontFamily("Consolas"), FontSize = 30, CharacterSpacing = 150, IsTextSelectionEnabled = true, HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetLiveSetting(matchCode, AutomationLiveSetting.Polite);
         var match = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
-        // The browser opens by itself once the request is on the server; this is for a window closed since.
+        // Where the page may be opened (ServerPageAccess), the browser opens by itself once the request is on the server; this is for a window closed since.
         var openJoinPage = new HyperlinkButton { Content = ServerWords.OpenJoinPage, Padding = new Thickness(0) };
         openJoinPage.Click += (_, _) => actions.OpenJoinPage(address.Text);
-        var waitingBody = Body(ServerWords.WaitingBody);
-        match.Children.Add(waitingBody); match.Children.Add(matchCode); match.Children.Add(openJoinPage); match.Children.Add(Description(ServerWords.WaitingNote));
+        var waitingBody = Body("");
+        var caution = Body("");
+        match.Children.Add(waitingBody); match.Children.Add(matchCode); match.Children.Add(openJoinPage); match.Children.Add(caution); match.Children.Add(Description(ServerWords.WaitingNote));
         // Once approved: the finish code the server's owner sees, typed here (protocol 22), with a word when the last one did not match.
         var finishBox = new TextBox
         {
@@ -615,10 +610,12 @@ internal sealed class ServerScreen
                     matchCode.Text = shown;
                     waitingTitle.Text = ServerWords.Waiting;
                     match.Visibility = Visibility.Visible;
-                    var throughTailscale = actions.JoinedThroughTailscale?.Invoke() == true;
-                    waitingBody.Text = throughTailscale ? ServerWords.WaitingBodyTailscale : ServerWords.WaitingBody;
-                    openJoinPage.Visibility = throughTailscale ? Visibility.Collapsed : Visibility.Visible;
-                    if (!throughTailscale) actions.OpenJoinPage(address.Text);
+                    var approval = ServerSetup.WhileJoining(address.Text);
+                    waitingBody.Text = approval?.Approve ?? "";
+                    caution.Text = approval?.Caution ?? "";
+                    caution.Visibility = approval?.Caution is null ? Visibility.Collapsed : Visibility.Visible;
+                    openJoinPage.Visibility = approval?.Page is null ? Visibility.Collapsed : Visibility.Visible;
+                    actions.OpenJoinPage(address.Text);
                 }), AskFinish, stop.Token);
                 typing = null;
                 asking = null;

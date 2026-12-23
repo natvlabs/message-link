@@ -16,12 +16,12 @@ internal sealed partial class ServerPage
 
     private static IEnumerable<Route> LogRoutes =>
     [
-        new("/log", Verbs.Get, async (page, call) =>
+        new("/log", async (page, call) =>
         {
             call.Response.Headers.ContentSecurityPolicy = LogPolicy;
             await PageAsync(call.Context, StatusCodes.Status200OK, "Log", await page.LogBodyAsync(call.Context.RequestAborted).ConfigureAwait(false)).ConfigureAwait(false);
         }) { Place = "/log" },
-        new(LogTailPath, Verbs.Get, (page, call) => page.LogTailAsync(call.Context)),
+        new(LogTailPath, (page, call) => page.LogTailAsync(call.Context)),
     ];
 
     // The end of the log, whole lines only.

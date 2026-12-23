@@ -51,6 +51,20 @@ class RowSummaryTest {
     }
 
     @Test
+    fun aWholeMessageIsReadForAReactionQuickly() {
+        val file = File("../../tests/MessageLink.ContractTests/Fixtures/row-summary-cases.json")
+        val wordings = Json.parseToJsonElement(file.readText()).jsonObject.getValue("wordings").jsonArray.map { it.jsonObject }
+        assertTrue("the wordings are there", wordings.size >= 10)
+        wordings.forEachIndexed { index, wording ->
+            fun spaced(part: String) = wording.getValue(part).jsonPrimitive.content.replace("{spaces}", " ".repeat(4000))
+            val message = Message("m", outgoing = false, sender = null, service = Service.GoogleMessages, route = null, body = Body.Text(spaced("text")), at = Instant.EPOCH)
+            val started = System.nanoTime()
+            assertEquals("wording $index", spaced("words"), RowSummary.words(message, group = false, members = emptyList()))
+            assertTrue("wording $index took too long", System.nanoTime() - started < 1_000_000_000)
+        }
+    }
+
+    @Test
     fun aRowsMemberNamesKeepThisAccountsOwn() {
         val group = com.natvlabs.messagelink.protocol.ChatSummary(id = "google-direct:group", title = "Group", type = "group", participants = listOf(
             com.natvlabs.messagelink.protocol.ChatParticipant("me", "Alex Moore", isSelf = true), com.natvlabs.messagelink.protocol.ChatParticipant("c", "Alex Chen")))

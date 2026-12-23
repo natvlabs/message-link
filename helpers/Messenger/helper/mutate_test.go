@@ -24,7 +24,7 @@ func editableStore() *store {
 
 func TestEditChangesTheWordsAndSaysWhatToRedraw(t *testing.T) {
 	s := editableStore()
-	touched := s.applyEdit(7, "a", "corrected", 300)
+	touched := s.applyEdit(author{7, 1}, "a", "corrected", 300)
 	if s.messages[7]["a"].text != "corrected" || s.messages[7]["a"].editedAt != 300 {
 		t.Fatalf("the message reads %q edited=%d", s.messages[7]["a"].text, s.messages[7]["a"].editedAt)
 	}
@@ -32,15 +32,15 @@ func TestEditChangesTheWordsAndSaysWhatToRedraw(t *testing.T) {
 		t.Fatalf("the edit asked to redraw %+v", touched)
 	}
 	// The same edit arriving again — Facebook repeats itself — is not a change and must not redraw the conversation.
-	if again := s.applyEdit(7, "a", "corrected", 300); !again.empty() {
+	if again := s.applyEdit(author{7, 1}, "a", "corrected", 300); !again.empty() {
 		t.Fatalf("a repeated edit redrew %+v", again)
 	}
 	// An edit for a message this build has never seen invents nothing.
-	if unknown := s.applyEdit(7, "missing", "text", 400); !unknown.empty() {
+	if unknown := s.applyEdit(author{7, 1}, "missing", "text", 400); !unknown.empty() {
 		t.Fatalf("an unknown message was edited into existence: %+v", unknown)
 	}
 	// Correcting the newest message corrects what the conversation list shows for it.
-	s.applyEdit(7, "b", "theirs, corrected", 500)
+	s.applyEdit(author{7, 2}, "b", "theirs, corrected", 500)
 	if s.threads[7].snippet != "theirs, corrected" {
 		t.Fatalf("the list still says %q", s.threads[7].snippet)
 	}
@@ -75,7 +75,7 @@ func TestRemovingAnEncryptedMessageSaysItIsGone(t *testing.T) {
 	s := editableStore()
 	s.attach("a", &attachment{id: "e2ee:a", name: "Photo"})
 	s.files["e2ee:a"] = &secureMedia{kind: "image"}
-	touched := s.removeEncrypted(7, "a")
+	touched := s.removeEncrypted(author{7, 1}, "a")
 	if _, still := s.messages[7]["a"]; still {
 		t.Fatal("the message is still in the conversation")
 	}
@@ -86,7 +86,7 @@ func TestRemovingAnEncryptedMessageSaysItIsGone(t *testing.T) {
 		t.Fatalf("the removal was reported as %+v", touched)
 	}
 	// Taking back something already gone reports nothing rather than a phantom deletion.
-	if again := s.removeEncrypted(7, "a"); !again.empty() {
+	if again := s.removeEncrypted(author{7, 1}, "a"); !again.empty() {
 		t.Fatalf("a second removal reported %+v", again)
 	}
 }
