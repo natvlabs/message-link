@@ -453,8 +453,10 @@ internal static partial class DraftOwnerChecks
         SignedIn(A);
         Check(Ids(staged, Group) == "as A");
         // Chosen as A and ready only once B is signed in: not B's. Files an Edit took back are nowhere else, so they wait for A.
-        var chosenAsA = staged.PlaceFor(Group);
+        // So too for a person chosen as A whose conversation is known only once it opens (Forward, a share); one that names its account is the same whoever is in.
+        var chosenAsA = staged.PlaceFor(Group); var places = staged.PlacesNow();
         SignedIn(B);
+        Check(!staged.IsStill(places(Group)) && staged.Add(places(Group), [Photo("late")]) == StagedAttachments<StagedAttachment>.AccountChanged && staged.IsStill(places("google-direct:g")));
         Check(staged.Add(chosenAsA, [Photo("late")]) == StagedAttachments<StagedAttachment>.AccountChanged && Ids(staged, Group) == "as B");
         Check(staged.Keep(chosenAsA, [Photo("taken back")]) && Ids(staged, Group) == "as B");
         SignedIn(A);

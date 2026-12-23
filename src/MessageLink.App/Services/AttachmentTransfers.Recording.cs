@@ -73,8 +73,10 @@ public sealed partial class AttachmentTransfers
         catch (Exception) { return (RecordingStaged.Kept, VoiceNoteRules.KeptFailed); }
     }
 
-    /// <summary>Where a recording begun now is to be added when it ends.</summary>
+    /// <summary>Where files being got ready from now on, or a recording begun now, are to be added (<see cref="StagingPlace"/>).</summary>
     public StagingPlace PlaceFor(string chatId) => staged.PlaceFor(chatId);
+    /// <inheritdoc cref="StagedAttachments{T}.PlacesNow"/>
+    public Func<string, StagingPlace> PlacesNow() => staged.PlacesNow();
 
     private (RecordingStaged, string?)? Refusal(string chatId, bool ignoreBusy = false) =>
         VoiceNoteRules.StageRefusal(currentChat != chatId, !ignoreBusy && IsBusy,

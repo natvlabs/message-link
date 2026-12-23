@@ -181,7 +181,7 @@ internal static partial class DraftOwnerChecks
     private static async Task FailedReadThenSecondWindowAsync()
     {
         const string X = "google-direct:failed-read";
-        foreach (var savedSince in new[] { false, true })
+        foreach (var (savedSince, saveFails) in new[] { (false, false), (true, false), (false, true) })
         {
             var f = Fixture();
             var profile = (await f.State.ProfileAsync())!;
@@ -194,6 +194,8 @@ internal static partial class DraftOwnerChecks
             f.Store.FailRead = null;
             BookCheck(failed && main.Text == "");
             main.Type("Typed since");
+            // A save that fails replaced nothing: what could not be read is still there to join.
+            if (saveFails) { f.Store.FailWrite = _ => true; BookCheck(!await book.FlushAsync(X, main)); f.Store.FailWrite = null; }
             if (savedSince) { BookCheck(await book.FlushAsync(X, main)); main.Type("Typed since, and more"); }
             await window.OpenAsync(X);
             var expected = savedSince ? "Typed since, and more" : "Saved before" + Environment.NewLine + "Typed since";

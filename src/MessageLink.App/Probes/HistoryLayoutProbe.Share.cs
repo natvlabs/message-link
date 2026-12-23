@@ -27,7 +27,7 @@ internal sealed partial class HistoryLayoutProbe
                 var (view, history, composer, transfers, outbox, backend) = scene;
                 composer.Text = "A generated draft";
                 var target = backend.Chat.Id;
-                var outcome = await ShareHandOff.StageAsync(new ConversationView.ShareComposer(view, shown => history.ActiveChatId == shown), target, share, TimeProvider.System);
+                var outcome = await ShareHandOff.StageAsync(new ConversationView.ShareComposer(view, transfers.PlacesNow(), shown => history.ActiveChatId == shown), target, share, TimeProvider.System);
                 await Task.Delay(300); view.UpdateLayout();
                 Check(outcome == ShareOutcome.Staged, $"The share ended {outcome}, not staged.");
                 Check(transfers.PhotoPreviews.Count == 1 && view.ProbeStagedTiles.Count == 1,
@@ -38,7 +38,7 @@ internal sealed partial class HistoryLayoutProbe
                 report.AppendLine("PASS share: a photo and a link from Send to are staged in the chosen conversation's composer and nothing is sent");
 
                 // A second share while one photo is staged: another photo joins it, as a second drop would.
-                var again = await ShareHandOff.StageAsync(new ConversationView.ShareComposer(view, shown => history.ActiveChatId == shown), target,
+                var again = await ShareHandOff.StageAsync(new ConversationView.ShareComposer(view, transfers.PlacesNow(), shown => history.ActiveChatId == shown), target,
                     ShareInspection.Inspect(new ShareRequest([photo]) { Offered = 1 }), TimeProvider.System);
                 Check(again == ShareOutcome.Staged && transfers.PhotoPreviews.Count == 2 && backend.Submissions == 0,
                     $"A second shared photo ended {again} with {transfers.PhotoPreviews.Count} staged.");
@@ -48,7 +48,7 @@ internal sealed partial class HistoryLayoutProbe
                 // From the Share sheet: a web link and text, typed into the message box after the draft, link first.
                 composer.Text = "";
                 var sheet = ShareInspection.Inspect(ShareRequest.FromSheet(new([], WebLink: "https://example.com/sheet", Text: "Generated words")));
-                var typed = await ShareHandOff.StageAsync(new ConversationView.ShareComposer(view, shown => history.ActiveChatId == shown), target, sheet, TimeProvider.System);
+                var typed = await ShareHandOff.StageAsync(new ConversationView.ShareComposer(view, transfers.PlacesNow(), shown => history.ActiveChatId == shown), target, sheet, TimeProvider.System);
                 Check(typed == ShareOutcome.Staged && composer.Text == "https://example.com/sheet\rGenerated words" && transfers.PhotoPreviews.Count == 0,
                     $"The Share sheet's link and text ended {typed} with \"{composer.Text}\".");
                 Check(backend.Submissions == 0 && backend.TextSubmissions == 0 && outbox.ForChat(target).Count == 0, "The Share sheet's text was sent.");

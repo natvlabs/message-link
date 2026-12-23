@@ -684,10 +684,15 @@ public sealed partial class ComposerDrafts
 
     // Storing a draft that is empty leaves a row behind for every conversation ever opened; removing it keeps the saved
     // drafts to the conversations that actually have one.
-    private Task SaveDraftAsync(string profile, string id, SavedDraft draft)
+    private async Task SaveDraftAsync(string profile, string id, SavedDraft draft)
     {
-        if (!IsEmpty(draft)) { unreadableDrafts.Remove(id); return privateState!.WriteAsync(profile, SharedCategories.Draft.Category, id, draft); }
-        return unreadableDrafts.Contains(id) ? Task.CompletedTask : privateState!.RemoveAsync(profile, SharedCategories.Draft.Category, id);
+        if (!IsEmpty(draft))
+        {
+            await privateState!.WriteAsync(profile, SharedCategories.Draft.Category, id, draft);
+            // Only now is what could not be read replaced: a write that failed leaves it to be read, and joined, later.
+            unreadableDrafts.Remove(id);
+        }
+        else if (!unreadableDrafts.Contains(id)) await privateState!.RemoveAsync(profile, SharedCategories.Draft.Category, id);
     }
 
     // ---- Drafts shared with a server's other clients ----

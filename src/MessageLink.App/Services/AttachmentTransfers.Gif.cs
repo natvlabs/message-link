@@ -6,11 +6,11 @@ namespace MessageLink.App.Services;
 
 public sealed partial class AttachmentTransfers
 {
-    public async Task<bool> StageGifAsync(CatalogGif gif, IGifCatalog catalog, string target, ProfileEpoch at, CancellationToken token)
+    public async Task<bool> StageGifAsync(CatalogGif gif, IGifCatalog catalog, StagingPlace place, ProfileEpoch at, CancellationToken token)
     {
+        var target = place.ChatId;
         if (IsBusy || currentChat != target || RefusedWhileRecording()) return false;
         if (!staged.HasRoom(target)) { Status = StagedAttachments<Photo>.NoRoom; return false; }
-        var place = staged.PlaceFor(target);
         using var hold = holds.Begin();
         var bytes = await catalog.DownloadAsync(gif.Original, token);
         var permission = await backend.GetFilePermissionAsync(target, StagedAttachment.Picture(bytes, "image/gif"), token);

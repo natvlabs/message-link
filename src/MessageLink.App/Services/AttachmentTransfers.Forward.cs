@@ -37,11 +37,11 @@ public sealed partial class AttachmentTransfers
     /// Stages forwarded photos in this conversation's composer, with the same limits and service check as a paste. False
     /// when nothing was added; the composer then says why.
     /// </summary>
-    public async Task<bool> StageForwardedAsync(string chatId, IReadOnlyList<ForwardedPhoto> items)
+    public async Task<bool> StageForwardedAsync(StagingPlace place, IReadOnlyList<ForwardedPhoto> items)
     {
+        var chatId = place.ChatId;
         if (!CanSend || currentChat != chatId || RefusedWhileRecording() || items.Count == 0) return false;
         if (!staged.HasRoom(chatId)) { Status = StagedAttachments<Photo>.NoRoom; return false; }
-        var place = staged.PlaceFor(chatId);
         using var hold = holds.Begin(); Advisory(items.Count == 1 ? "Preparing the forwarded photo..." : "Preparing the forwarded photos...");
         try
         {

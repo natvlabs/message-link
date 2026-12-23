@@ -45,6 +45,7 @@ public sealed partial class MainWindow
         }
         finally { dialogLease.Dispose(); }
         if (chosen is null || closed) { AppLog.Write("forward cancelled"); return; }
+        var places = Transfers.PlacesNow();
         IReadOnlyList<ForwardedPhoto>? pictures = null;
         if (photos.Count > 0)
         {
@@ -76,8 +77,8 @@ public sealed partial class MainWindow
         }
         if (pictures is null) { await StageForwardAsync(view, target, text!, where); return; }
         var started = Stopwatch.StartNew();
-        var composer = new ConversationView.ShareComposer(view, shown => ForwardTargetShown(view, shown));
-        var outcome = await ShareHandOff.StageAsync(composer, target, () => view.StageForwardedPhotosAsync(pictures), text, TimeProvider.System);
+        var composer = new ConversationView.ShareComposer(view, places, shown => ForwardTargetShown(view, shown));
+        var outcome = await ShareHandOff.StageAsync(composer, target, () => view.StageForwardedPhotosAsync(pictures, places), text, TimeProvider.System);
         AppLog.Write(outcome == ShareOutcome.Staged
             ? $"forward staged kind=photos count={pictures.Count} text={text is not null} target={where} ms={started.ElapsedMilliseconds}"
             : $"forward not staged reason={Word(outcome)} kind=photos count={pictures.Count} target={where}");

@@ -74,7 +74,7 @@ public sealed partial class ConversationView
         {
             if (e.DataView.Contains(StandardDataFormats.StorageItems))
                 // Reading a large file happens after the drag source has been released, once the dropped items are in hand.
-                await Transfers.StageDroppedAsync(chatId, async () => { try { return await e.DataView.GetStorageItemsAsync(); } finally { Release(); } });
+                await Transfers.StageDroppedAsync(Transfers.PlaceFor(chatId), async () => { try { return await e.DataView.GetStorageItemsAsync(); } finally { Release(); } });
             else await Transfers.PastePhotoAsync(e.DataView);
         }
         catch (Exception) { Composer.Status = MessageLink.Presentation.Services.AttachmentDrop.Unreadable; }

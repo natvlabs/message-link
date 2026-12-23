@@ -98,8 +98,9 @@ public sealed partial class ConversationView
         if (History.SendChatId is not { } target) return "Open a conversation first.";
         if (ReadGifKey() is null) return Composer.Status;
         using var lifetime = new CancellationTokenSource();
+        var place = Transfers.PlaceFor(target);
         var at = await ProfileEpochs.ReadAsync(accessTokens);
-        if (await Transfers.StageGifAsync(gif, App.Ports.GifCatalog, target, at, lifetime.Token)) return null;
+        if (await Transfers.StageGifAsync(gif, App.Ports.GifCatalog, place, at, lifetime.Token)) return null;
         return string.IsNullOrEmpty(Transfers.Status) ? "Could not attach this GIF." : Transfers.Status;
     }
 

@@ -63,7 +63,16 @@ public sealed class StagedAttachments<T>(DraftOwners? owners = null) where T : S
     }
 
     /// <summary>Where files prepared from now on are to be staged.</summary>
-    public StagingPlace PlaceFor(string chatId) => new(chatId, KeyOf(chatId));
+    public StagingPlace PlaceFor(string chatId) => PlacesNow()(chatId);
+
+    /// <summary>
+    /// The places of whoever is signed in now, for a person chosen before the conversation is open: which of a merged person's conversations takes the files is known only then.
+    /// </summary>
+    public Func<string, StagingPlace> PlacesNow()
+    {
+        var account = owners?.Messenger;
+        return chatId => new(chatId, KeyOf(chatId, account));
+    }
 
     /// <summary>Whether the account signed in is still the one a place was given for.</summary>
     public bool IsStill(StagingPlace place) => KeyOf(place.ChatId) == place.Key;
@@ -161,9 +170,10 @@ public sealed class StagedAttachments<T>(DraftOwners? owners = null) where T : S
 
     private List<T>? Find(string? chatId) => chatId is not null && KeyOf(chatId) is { } key ? items.GetValueOrDefault(key) : null;
 
-    private string? KeyOf(string chatId)
+    private string? KeyOf(string chatId) => KeyOf(chatId, owners?.Messenger);
+    private string? KeyOf(string chatId, string? account)
     {
         if (owners is null || !DraftOwners.Partitioned(chatId)) return chatId;
-        return owners.Messenger is { } scope ? chatId + "\nowner:" + scope : null;
+        return account is { } scope ? chatId + "\nowner:" + scope : null;
     }
 }

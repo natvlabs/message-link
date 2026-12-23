@@ -104,10 +104,10 @@ public sealed partial class AttachmentTransfers : ObservableObject, MessageLink.
 
     // Dropped photos are staged in their original order and sent with Enter. Multiple non-image files remain refused.
     // read gives what was dropped; it runs under the drop's hold (AttachmentDrop), so the window stays open until the files are staged.
-    public async Task StageDroppedAsync(string chatId, Func<Task<IReadOnlyList<IStorageItem>>> read)
+    public async Task StageDroppedAsync(StagingPlace place, Func<Task<IReadOnlyList<IStorageItem>>> read)
     {
+        var chatId = place.ChatId;
         if (!CanSend || currentChat != chatId || RefusedWhileRecording()) return;
-        var place = staged.PlaceFor(chatId);
         var said = await AttachmentDrop.StageAsync<StorageFile>(holds.Begin,
             async () => (await read()).Select(item => item as StorageFile).ToArray(),
             () => currentChat == chatId,
