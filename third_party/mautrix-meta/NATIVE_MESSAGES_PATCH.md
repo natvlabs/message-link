@@ -1,7 +1,7 @@
 # Pinned Messenger library source
 
-This is the source of `go.mau.fi/mautrix-meta v0.2612.1-0.20261217213421-3fd0a309bb89` (upstream `main` at 3fd0a30,
-2026-12-17), exported from the upstream repository. It remains AGPL-3.0; upstream `LICENSE` and `LICENSE.exceptions`
+This is the source of `go.mau.fi/mautrix-meta v0.2612.1-0.20261223023547-fcd011b4fe66` (upstream `main` at fcd011b,
+2026-12-22), exported from the upstream repository. It remains AGPL-3.0; upstream `LICENSE` and `LICENSE.exceptions`
 are retained, and `go.mod` and `go.sum` are upstream's own except that they ask for the brotli and compress releases that fix
 GO-2026-6888 and GO-2026-6865, which the helpers build with. The helpers' `go.mod` files replace that module with this
 directory so fresh clones build the same patched source.
@@ -42,6 +42,23 @@ Limited to `pkg/messagix/syncManager.go`, `pkg/messagix/client.go`, `pkg/messagi
   sign-in that met one, with no account check, as `connection_failed`, which the app retries within its own limits.
 
 ## Syncing
+
+2026-12-23, from 3fd0a30 to fcd011b. Three files conflicted, each beside a local change: `graphql.go` (no account
+notice reload), `http.go` (`SendOnce`) and `syncManager.go` (`databaseSnapshot`). The local changes are the same as
+before, and `go.mod` is unchanged.
+
+When Facebook rate-limits a mailbox read, messagix now waits 1 minute and doubles the wait up to 15 minutes. It used to
+drop the update, and the next sequence bump could read again after 30 s. It now tries the read again by itself once the
+wait is over, and a read stops when its connection ends. A conversation is marked up to date only after its rows were
+passed on, so a connection that ends in between no longer hides that change.
+
+messagix also reports changed cookies with `CookiesUpdatedEvent`. The Messenger helper ignores it, because the server
+already saves the session each time it connects. instameow does not report them. The shorter life of cached connection
+state (#847), the Messenger Lite user agent, Instagram header cards and the bridge's own connect retries are in paths
+the helpers do not run.
+
+The Messenger helper pins `whatsmeow` at 64f7de6 for new protocol definitions, WhatsApp scheduled messages and an event
+buffer cleanup limited to the signed-in device. The device store schema is unchanged.
 
 2026-12-19, from 3cf90c9 to 3fd0a30. Both helpers use the updated page parser, which checks bitmap indexes before
 allocating space for them. Instagram's typing stream now decodes patch values sent as either JSON or a JSON string.
@@ -187,4 +204,4 @@ upstream's `go.mod`, then `go get` the new pseudo-version (and the packages it n
 run `go mod tidy` on the Messenger helper. The helper build scripts run these package tests through the helpers'
 dependency graphs. Remove the replacement only after verifying upstream supplies equivalent safety.
 
-Source: https://github.com/mautrix/meta/tree/3fd0a309bb8999230d7d351b83f29037ec34276a
+Source: https://github.com/mautrix/meta/tree/fcd011b4fe660b27dc3b0745b7f8d01a2eed8d68
