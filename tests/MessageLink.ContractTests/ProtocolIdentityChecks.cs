@@ -310,10 +310,11 @@ internal static class ProtocolIdentityChecks
 
     private static async Task ProfileAsync()
     {
-        if (!AppPaths.IsIsolated) { Console.WriteLine("SKIP The Google profile on real files (set MESSAGELINK_DATA_ROOT)"); return; }
+        // An earlier suite can leave some of these (a saved session of another service leaves the marker): set aside, and
+        // put back for the suites after this one.
         string[] files = [GoogleSessionProfile.SessionPath, KeptFile, Path.Combine(Path.GetDirectoryName(GoogleSessionProfile.SessionPath)!, "unpaired-profile.marker")];
-        if (files.Any(File.Exists)) { Console.WriteLine("SKIP The Google profile on real files (the data root already holds a pairing)"); return; }
         Directory.CreateDirectory(Path.GetDirectoryName(GoogleSessionProfile.SessionPath)!);
+        var before = files.Select(file => (File: file, Bytes: File.Exists(file) ? File.ReadAllBytes(file) : null)).ToList();
         string KeyOf(string device) => GoogleLocalProfile.DeviceProfile("\"" + device + "\"");
         async Task WriteSession(string device, string account, int revision)
         {
@@ -323,6 +324,7 @@ internal static class ProtocolIdentityChecks
         }
         try
         {
+            foreach (var file in files) File.Delete(file);
             // A read that failed is not kept: the next call reads again, instead of failing until a file changes.
             var protector = new Plain();
             var profile = new GoogleSessionProfile(protector);
@@ -415,7 +417,11 @@ internal static class ProtocolIdentityChecks
             stop.Cancel();
             await Within(running);
         }
-        finally { foreach (var file in files) try { File.Delete(file); } catch (IOException) { } }
+        finally
+        {
+            foreach (var (file, bytes) in before)
+                if (bytes is null) File.Delete(file); else File.WriteAllBytes(file, bytes);
+        }
         Console.WriteLine("PASS The Google profile never keeps a failed read, keeps its last key through a failure the files did not announce, ignores a session rewrite and follows the kept record; Google stays paired when the key cannot be read; a sign-in refreshes the host's identity at once");
     }
 
