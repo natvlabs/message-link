@@ -302,26 +302,34 @@ internal static class ViewModelFixChecks
 
     // Removing a reconnected service's summaries walks the messages in one pass, not once per conversation, and leaves
     // the same. A thousand conversations near the catalog's capacity take a walk per conversation about 170 ms here and
-    // one pass a few; the bound sits well clear of both, so it fails on the walk and not on a busy machine.
+    // one pass a few; the bound sits well clear of both. The fastest of three runs is held to it, each over a catalog
+    // filled anew: a paused thread or a collection spoils one run, the walk all of them.
     private static void CheckReconnectInvalidation()
     {
-        var catalog = new LocalSearchCatalog();
-        var generation = catalog.SetProfile(new ProfileEpochs(_ => Task.FromResult<string?>("profile")).Current);
         var summaries = Enumerable.Range(0, 1000).Select(n => Chat($"messenger:{n}", minutes: n))
             .Concat(Enumerable.Range(0, 10).Select(n => Chat($"instagram:{n}", minutes: n))).ToArray();
-        catalog.Observe(summaries, generation);
-        catalog.Observe(summaries.SelectMany(chat => Enumerable.Range(0, chat.Id.StartsWith("messenger:", StringComparison.Ordinal) ? 19 : 5)
-            .Select(n => Message(chat.Id, "m" + n))).ToArray(), generation);
-        Check(catalog.Search(new("", SearchKind.Messages), default).Count == 1000 * 19 + 10 * 5);
-        var timer = System.Diagnostics.Stopwatch.StartNew();
-        catalog.Invalidate(new(RealtimeKind.Connected, Scope: "messenger:"));
-        timer.Stop();
-        var left = catalog.Search(new("", SearchKind.Messages), default);
-        Check(left.Count == 10 * 5 && left.All(hit => hit.Chat.Id.StartsWith("instagram:", StringComparison.Ordinal)));
-        var conversations = catalog.Search(new("Person", SearchKind.Conversations), default);
-        Check(conversations.Count == 10 && conversations.All(hit => hit.Chat.Id.StartsWith("instagram:", StringComparison.Ordinal)));
-        Check(timer.ElapsedMilliseconds < 50);
-        Console.WriteLine($"PASS A reconnect removes its service from local search in one pass over the messages ({timer.ElapsedMilliseconds} ms for 1,000 conversations)");
+        var messages = summaries.SelectMany(chat => Enumerable.Range(0, chat.Id.StartsWith("messenger:", StringComparison.Ordinal) ? 19 : 5)
+            .Select(n => Message(chat.Id, "m" + n))).ToArray();
+        var ms = Enumerable.Range(0, 3).Min(_ => RemoveMs());
+        Check(ms < 50, $"removing a service from local search took {ms:0} ms at its fastest");
+        Console.WriteLine($"PASS A reconnect removes its service from local search in one pass over the messages ({ms:0} ms for 1,000 conversations)");
+
+        double RemoveMs()
+        {
+            var catalog = new LocalSearchCatalog();
+            var generation = catalog.SetProfile(new ProfileEpochs(_ => Task.FromResult<string?>("profile")).Current);
+            catalog.Observe(summaries, generation);
+            catalog.Observe(messages, generation);
+            Check(catalog.Search(new("", SearchKind.Messages), default).Count == 1000 * 19 + 10 * 5);
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            catalog.Invalidate(new(RealtimeKind.Connected, Scope: "messenger:"));
+            var took = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            var left = catalog.Search(new("", SearchKind.Messages), default);
+            Check(left.Count == 10 * 5 && left.All(hit => hit.Chat.Id.StartsWith("instagram:", StringComparison.Ordinal)));
+            var conversations = catalog.Search(new("Person", SearchKind.Conversations), default);
+            Check(conversations.Count == 10 && conversations.All(hit => hit.Chat.Id.StartsWith("instagram:", StringComparison.Ordinal)));
+            return took;
+        }
     }
 
     private static async Task<(ChatListViewModel Model, MergedConversations Merges, Reader Reader)> MergedList(bool secondAccount)
@@ -337,8 +345,8 @@ internal static class ViewModelFixChecks
         await model.RefreshCommand.ExecuteAsync(null);
         return (model, merges, reader);
     }
-    private static void Check(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
-    { if (!value) throw new Exception($"View model fix assertion failed at line {line}"); }
+    private static void Check(bool value, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    { if (!value) throw new Exception($"View model fix assertion failed at line {line}{(what is null ? "" : " " + what)}"); }
     private static ChatMessage Message(string chat, string id) => new(id, chat, "p", "Person", At, id, id + " " + chat.Split(':')[^1], "TEXT",
         false, false, false, null, null, [], [], new(null, null, null, null, new Dictionary<string, bool?>()));
     private static ChatSummary Chat(string id, int minutes, bool hidden = false) => new(id, "a", "Person " + id, "Network", "single", At.AddMinutes(minutes), 0,
