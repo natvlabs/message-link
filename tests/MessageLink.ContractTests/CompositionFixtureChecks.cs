@@ -128,12 +128,13 @@ internal static class CompositionFixtureChecks
         foreach (var name in start.Environment.Keys.Where(name => name.StartsWith("MESSAGELINK_", StringComparison.OrdinalIgnoreCase)).ToList()) start.Environment.Remove(name);
         start.Environment["MESSAGELINK_DATA_ROOT"] = root;
         using var process = Process.Start(start)!;
-        using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        // Only for one that never ends: the budget per check says when it is slow.
+        using var bound = new CancellationTokenSource(Patience);
         try { await process.WaitForExitAsync(bound.Token); }
         catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-            throw new Exception($"Assertion failed at CompositionFixtureChecks.cs the window's {mode} inventory did not end within 4 s");
+            throw new Exception($"Assertion failed at CompositionFixtureChecks.cs the window's {mode} inventory did not end within {Patience.TotalSeconds:0} s");
         }
         Check(process.ExitCode == 0 && File.Exists(file), $"the window's {mode} inventory ended with {process.ExitCode} and no list");
         var lines = File.ReadAllLines(file).Where(line => line.Length > 0).ToList();
