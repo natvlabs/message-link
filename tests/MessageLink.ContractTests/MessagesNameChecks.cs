@@ -81,7 +81,7 @@ internal static class MessagesNameChecks
         var tray = Source(@"src\MessageLink.App\MainWindow.Tray.cs");
         var body = tray[tray.IndexOf("internal async Task QuitForCommandAsync()", StringComparison.Ordinal)..];
         body = body[..body.IndexOf("\n    }", StringComparison.Ordinal)];
-        Check(!body.Contains("ConfirmLeaveAsync", StringComparison.Ordinal) && !body.Contains("BringToFront", StringComparison.Ordinal) &&
+        Check(!body.Contains("ReadyToLeaveAsync", StringComparison.Ordinal) && !body.Contains("BringToFront", StringComparison.Ordinal) &&
             body.Contains("quit command refused reason={early}", StringComparison.Ordinal) && body.Contains("LeaveWay.ToolQuit", StringComparison.Ordinal) &&
             body.Contains("CloseWithConversationWindowsAsync(surface: false)", StringComparison.Ordinal));
         // A person's Quit, from the jump list, is the tray's: it shows what is keeping it open. --quit, for tools,

@@ -235,7 +235,7 @@ internal static class WindowsServerChecks
         var run = Source("src", "MessageLink.Server.Windows", "ServerRun.cs");
         // Started beside the restore, after the pipe, only for a server that connects; stopped within the pipe's own
         // bound.
-        Check(run.IndexOf("if (!await ServeAsync(composed, shell)) return;", StringComparison.Ordinal) < run.IndexOf("networking = Task.Run(() => StartNetworkAsync(composed));", StringComparison.Ordinal)
+        Check(InOrder(run, "if (!await ServeAsync(composed, shell)) return;", "networking = Task.Run(() => StartNetworkAsync(composed));")
             && run.Contains("await Task.WhenAll(pipeStop, networkStop).WaitAsync(budget.Sends + PipeServer.WorstStop);", StringComparison.Ordinal), "the network's start or stop");
         Console.WriteLine("PASS MessageLinkServer.exe opens its network door on 127.0.0.1 after the pipe, beside the restore, and closes it within the pipe's own bound");
     }
@@ -304,7 +304,7 @@ internal static class WindowsServerChecks
         // The flag is set only once the quit is going ahead, so a cancelled Stop leaves the next plain Quit a plain
         // one.
         var quit = tray[tray.IndexOf("private async void QuitFromTray(bool stopServer)", StringComparison.Ordinal)..];
-        Check(quit.IndexOf("ConfirmLeaveAsync", StringComparison.Ordinal) < quit.IndexOf("StopServerOnQuit = true", StringComparison.Ordinal), "the stop is decided before the quit is confirmed");
+        Check(InOrder(quit, "await ReadyToLeaveAsync(", "StopServerOnQuit = true"), "the stop is decided before the quit is confirmed");
         Console.WriteLine("PASS On a PC that runs its own server the tray offers its page, Close Message Link (the app only) and Quit Message Link and server (both); other PCs see neither");
 
         // The server's own icon: Open Message Link, Manage server, Quit Message Link Server, and a tooltip of counts.
@@ -322,7 +322,7 @@ internal static class WindowsServerChecks
             MessageLink.Presentation.Services.TrayMenuModel.ServerTip(4) == "Message Link Server is running · 4 accounts connected", "the server's tooltip");
         // The two find each other by their hidden windows: the app announces its tray window, the server looks for it,
         // watches that process, and hides its icon meanwhile.
-        Check(tray.Contains("if (tray.Added) TrayPresence.AnnounceToServer();", StringComparison.Ordinal) && tray.IndexOf("new TrayIcon(", StringComparison.Ordinal) < tray.IndexOf("TrayPresence.AnnounceToServer();", StringComparison.Ordinal),
+        Check(tray.Contains("if (tray.Added) TrayPresence.AnnounceToServer();", StringComparison.Ordinal) && InOrder(tray, "new TrayIcon(", "TrayPresence.AnnounceToServer();"),
             "the app does not tell the server its window is there");
         // Only an icon the shell took counts: the window carries the title the server finds only while its icon is
         // added, and every change is announced.
@@ -362,8 +362,7 @@ internal static class WindowsServerChecks
         var stop = protocol[protocol.IndexOf("private async Task StopLocalAsync", StringComparison.Ordinal)..];
         // The link stops restarting servers first; the window's sends are waited for; only then is the server asked to
         // stop, and only for the tray's Stop.
-        Check(stop.IndexOf("seams?.Link?.Quitting();", StringComparison.Ordinal) < stop.IndexOf("LocalQuit.RunAsync", StringComparison.Ordinal)
-            && stop.IndexOf("LocalQuit.RunAsync", StringComparison.Ordinal) < stop.IndexOf("if (StopServerOnQuit && ProtocolMode.Current.OwnServer) await StopOwnServerAsync(budget);", StringComparison.Ordinal),
+        Check(InOrder(stop, "seams?.Link?.Quitting();", "LocalQuit.RunAsync", "if (StopServerOnQuit && ProtocolMode.Current.OwnServer) await StopOwnServerAsync(budget);"),
             "the server is stopped before the window's sends");
         var own = Source("src", "MessageLink.App", "App.OwnServer.cs");
         Check(own.Contains("new ProcessStartInfo(executable, \"--quit\")", StringComparison.Ordinal) && own.Contains("if (code != 2 || clock.Elapsed >= budget.Sends) break;", StringComparison.Ordinal),
@@ -649,4 +648,18 @@ internal static class WindowsServerChecks
     }
 
     internal static string Source(params string[] parts) => File.ReadAllText(Path.Combine([RepositoryRoot(), .. parts]));
+
+    /// <summary>Whether <paramref name="text"/> holds all of <paramref name="parts"/>, the first of each in this order.
+    /// One that is missing fails, where comparing two indexes takes its -1 for the earliest and passes.</summary>
+    internal static bool InOrder(string text, params string[] parts)
+    {
+        var last = -1;
+        foreach (var part in parts)
+        {
+            var at = text.IndexOf(part, StringComparison.Ordinal);
+            if (at <= last) return false;
+            last = at;
+        }
+        return true;
+    }
 }
