@@ -9,8 +9,8 @@ using MessageLink.WindowsPlatform;
 // Google's sign-in renewal inside MessageLinkServer.exe. The browser itself is WebView2 and the thread is Windows',
 // which the harness cannot start, so what is checked here is what is plain C#: the queue contract the browser runs
 // through (the same file the app and the server compile), the server's answers to the keeper, and, in the files, that
-// the keeper starts only with --restore, that the Windows library names no WinUI or App SDK, and that the app's adapter
-// is the pass-through it must be. The thread, the context and the browser themselves are checked by
+// the keeper starts only with --restore and that the app's adapter is the pass-through it must be (that the Windows
+// library names no WinUI or App SDK is ProtocolStateChecks'). The thread, the context and the browser are checked by
 // `MessageLinkServer.exe --browser-selftest`.
 internal static class ServerSignInChecks
 {

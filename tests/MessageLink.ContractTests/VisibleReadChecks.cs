@@ -154,6 +154,15 @@ internal static class VisibleReadChecks
         late.Read.HistorySettled();
         await late.Read.ScheduleAsync();
         Check(late.Reads.Marks.Count == 1);
+        // Google's is held before it is shown, which would undo Mark unread at once.
+        var google = Chat("google-direct:sal", "Google Messages", 5, unread: 1) with { IsMarkedUnread = true };
+        await using var shown = await Fixture.OpenAsync([google], google);
+        Check(shown.Read.ServiceConnected(ProviderScopes.Google));
+        await shown.Read.ScheduleAsync();
+        Check(shown.Reads.Marks.Count == 0 && shown.Chats.Inbox.AllLoadedChats.Single().IsMarkedUnread);
+        shown.Read.HistorySettled();
+        await shown.Read.ScheduleAsync();
+        Check(shown.Reads.Marks.Count == 1 && !shown.Chats.Inbox.AllLoadedChats.Single().IsMarkedUnread);
         Console.WriteLine("PASS A read waits for the reload its service's connection starts, also one made as the read settles, and is told once it settles");
     }
 

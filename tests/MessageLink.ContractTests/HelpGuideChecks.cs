@@ -8,7 +8,7 @@ using MessageLink.Presentation.ViewModels;
 // The in-app guide and the first-run tour: the Markdown reader, and the guide shipped in the app held to the app itself
 // — every shortcut on the Ctrl+/ sheet is documented, every link and tour stop lands, and no internal name reaches a
 // page a person reads. The console's commands are held to mlink's own /help, which the guide's chapter points to. No
-// other suite reads the guide.
+// other suite checks what the guide says.
 internal static class HelpGuideChecks
 {
     public static async Task RunAsync()

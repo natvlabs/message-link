@@ -163,8 +163,8 @@ internal static class PushChecks
         Check(said.Whole, "a plain message's push holds it whole");
 
         // Not again for a receipt, nor for a conversation muted at the service (as Messenger reports one), muted in
-        // Message Link (a chatpref row, as the PC and the phone write one), snoozed in Message Link, or in a muted
-        // merge. Each is judged with the phone in the background, so nothing else holds it back.
+        // Message Link (a chatpref row, as the PC and the phone write one), snoozed in Message Link, filed as spam, or in
+        // a muted merge. Each is judged with the phone in the background, so nothing else holds it back.
         events.Append(new RealtimeEvent(RealtimeKind.MessageChanged, dad, [message.Id], IsNewMessage: false, ReceiptOnly: true));
         var crew = SampleWorld.Messenger("crew");
         chats.Mutes[crew] = new ServiceMute(null);
@@ -175,11 +175,14 @@ internal static class PushChecks
         var pharmacy = SampleWorld.Google("pharmacy");
         rows.Snoozed(pharmacy, DateTimeOffset.UtcNow.AddHours(1));
         Arrives(pharmacy, "Snoozed in Messages");
+        var book = SampleWorld.Google("book");
+        world.Change(book, chat => chat.Spam = true);
+        Arrives(book, "Filed as spam");
         var (danielle, greg) = (SampleWorld.Messenger("danielle"), SampleWorld.Messenger("greg"));
         rows.Merged(new MergedConversation("merged:push-check", "Danielle and Greg", [await provider.GetChatAsync(danielle), await provider.GetChatAsync(greg)], Muted: true));
         await Handled(Arrives(danielle, "In a muted merge"), "the quiet ones");
-        Check(transport.Sent.Count == 1, $"no push for a receipt, a conversation muted at the service or in Message Link, snoozed, or in a muted merge, got {transport.Sent.Count}");
-        Console.WriteLine("PASS A new message goes to a phone not in front as one urgent push of one size sealed to its key, and not for a receipt, a mute at the service or in Message Link, a snooze or a muted merge, each judged with the phone in the background");
+        Check(transport.Sent.Count == 1, $"no push for a receipt, a conversation muted at the service or in Message Link, snoozed, filed as spam, or in a muted merge, got {transport.Sent.Count}");
+        Console.WriteLine("PASS A new message goes to a phone not in front as one urgent push of one size sealed to its key, and not for a receipt, a mute at the service or in Message Link, a snooze, spam or a muted merge, each judged with the phone in the background");
 
         // A service mute set aside in Message Link (Value false, Until naming that mute) notifies; so does an arrival
         // in a conversation archived at its service, which the arrival returns to the inbox, and in an Instagram
