@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"maps"
+	"errors"
 	"net/http"
 	"slices"
 
@@ -26,12 +26,26 @@ func newSessionClient(cookies map[string]string, authUser string) *libgv.Client 
 	client := libgv.NewClient(cookies)
 	// A send goes out once; recovery itself never sends, but a recovered client must retain that guarantee.
 	client.HTTP.Transport = &sendGuard{}
+	client.HTTP.CheckRedirect = keepSignInOnHost
 	// libgv's initial account is "0". An empty selector means "keep the library default", not an empty
 	// X-Goog-AuthUser header; clearing it makes Google reject otherwise valid fresh and restored sessions.
 	if authUser != "" {
 		client.AuthUser = authUser
 	}
 	return client
+}
+
+// A redirect is followed without the account's cookies and signature unless it stays on the host asked, over HTTPS. Go
+// itself would pass them on to any host below that one, and over plain HTTP.
+func keepSignInOnHost(next *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if next.URL.Scheme != "https" || next.URL.Host != via[0].URL.Host {
+		next.Header.Del("Cookie")
+		next.Header.Del("Authorization")
+	}
+	return nil
 }
 
 func (a *adapter) account(ctx context.Context, client *libgv.Client) (*gvproto.RespGetAccount, error) {
@@ -127,12 +141,20 @@ func (a *adapter) replaceCurrent(old, next *libgv.Client) bool {
 	a.client = next
 	running := a.realtime != nil
 	a.mu.Unlock()
-	cookies := next.GetCookies()
-	a.noteCookies(cookies)
-	a.out.write(response{Event: "cookies", Result: map[string]any{"cookies": maps.Clone(cookies), "generation": cookieGeneration}})
+	a.handOverCookies(next.GetCookies(), cookieGeneration)
 	if running {
 		a.stopRealtime()
 		a.startRealtime()
 	}
 	return true
+}
+
+// The app saves these, so the next launch signs in with what Google last issued. A set without a cookie the sign-in
+// needs is one an answer from Google ended: the app keeps the last good set, as upstream does.
+func (a *adapter) handOverCookies(cookies map[string]string, generation uint64) {
+	a.noteCookies(cookies)
+	if slices.ContainsFunc(sessionCookies, func(name string) bool { return cookies[name] == "" }) {
+		return
+	}
+	a.out.write(response{Event: "cookies", Result: map[string]any{"cookies": cookies, "generation": generation}})
 }

@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 
 	"go.mau.fi/mautrix-gvoice/pkg/libgv"
 )
 
 // What a renewed sign-in must carry to be taken: the Google-account session libgv signs its requests with, and the
 // timestamp cookie whose renewal is the point of handing it over.
-var replaceRequired = []string{"SID", "HSID", "SSID", "APISID", "SAPISID", "__Secure-1PSID", "__Secure-1PSIDTS"}
+var replaceRequired = append(slices.Clone(sessionCookies), "__Secure-1PSID", "__Secure-1PSIDTS")
 
 // cookies.replace takes a sign-in the app renewed from its kept browser profile, before Google's two hours ran out, in
 // place of the current one: no new helper and no new login, and realtime reconnects once. The cookies are checked first
