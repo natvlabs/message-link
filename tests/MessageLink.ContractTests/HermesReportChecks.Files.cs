@@ -250,8 +250,8 @@ internal static partial class HermesReportChecks
             "drawn as a file's card, named without its path");
         Check((await rig.Backend.ReadImageAsync(attachment)).SequenceEqual(pdf), "and read back byte for byte");
         Check(Kept(rig).Length == 1 && File.ReadAllBytes(Kept(rig)[0]).AsSpan().IndexOf("weekly report"u8) < 0, "kept sealed");
-        Check((await rig.Backend.GetChatAsync(Chat)).UnreadCount == 1
-            && rig.Events.Any(e => e.Kind == RealtimeKind.MessageChanged && e.IsNewMessage == true && e.Ids!.Contains(message.Id)), "unread and notified");
+        Check((await rig.Backend.GetChatAsync(Chat)).UnreadCount == 1, "unread");
+        await Until(() => rig.Events.Any(e => e.Kind == RealtimeKind.MessageChanged && e.IsNewMessage == true && e.Ids!.Contains(message.Id)), "and notified");
         Check(door.AllLogs().Contains($"hermes report outcome=delivered kind=file bytes={pdf.Length} tag=", StringComparison.Ordinal), door.AllLogs());
 
         // A picture is drawn as one, and a name with no extension's worth of trouble keeps its words.

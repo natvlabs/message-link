@@ -134,7 +134,7 @@ internal static partial class HermesReportChecks
         var message = (await rig.MessagesAsync()).Single(m => m.Attachments.Any(a => a.Name == "weekly.pdf"));
         Check(message.Attachments.Single() is { Type: "file", Availability: AttachmentAvailability.Deleted, Id: null, SourceUrl: null, MimeType: null, Size: null } && message.Type == "file",
             "the message stays, its file's card saying deleted: " + System.Text.Json.JsonSerializer.Serialize(message.Attachments));
-        Check(rig.Events.Any(e => e.Kind == RealtimeKind.MessageChanged && e.Ids!.Contains(message.Id)), "every client is told");
+        await Until(() => rig.Events.Any(e => e.Kind == RealtimeKind.MessageChanged && e.Ids!.Contains(message.Id)), "every client is told");
         // mlink: a caption keeps its words and still says the file under it was deleted.
         Check(MessageLink.Presentation.Services.ConsoleLineFormatter.Words(message with { Text = "the plan" }) == "the plan (File deleted)", "mlink with a caption");
         Check((await PostFormAsync(door, ServerPage.FilesDeletePath, new() { ["form"] = form, ["id"] = weeklyFile.Id, ["sure"] = "yes" }, cookie)).Response.Headers.Location?

@@ -47,9 +47,10 @@ internal static partial class HermesReportChecks
         await FilesAsync();
     }
 
-    private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
+    // Named by the caller's own file: this suite is in several.
+    private static void Check(bool value, string? what = null, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        if (!value) throw new Exception($"Assertion failed at HermesReportChecks.cs:{line}{(what is null ? "" : " " + what)}");
+        if (!value) throw new Exception($"Assertion failed at {Path.GetFileName(file)}:{line}{(what is null ? "" : " " + what)}");
     }
 
     // ---- Rigs ----
@@ -743,6 +744,7 @@ internal static partial class HermesReportChecks
         var note = (await rig.MessagesAsync()).Single(m => m.Text == HermesBackend.TooManyReports);
         Check(note.Type == "system" && !note.IsOutgoing, "the note is a line of ours");
         Check((await rig.Backend.GetChatAsync(Chat)).UnreadCount == 6, "the note adds no unread");
+        await Until(() => rig.Events.Any(e => e.Ids?.Contains(note.Id) == true), "the note told");
         Check(rig.Events.Where(e => e.Ids?.Contains(note.Id) == true).All(e => e.IsNewMessage != true), "the note is never told as new");
         // Half an hour later, over again: still the one note.
         rig.Clock.Now += TimeSpan.FromMinutes(30);

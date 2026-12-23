@@ -66,7 +66,7 @@ internal static class HermesRunChecks
         rig.Hermes.HoldBeforeEnd.SetResult();
         await Until(async () => (await Replies(rig)).SingleOrDefault() is { Text: "All fine." }, "the answer");
         Check((await Replies(rig)).Single().Id != narration!.Id, "the answer is a message of its own");
-        Check(rig.Events.Any(e => e.Kind == RealtimeKind.MessageDeleted && e.Ids?.Contains(narration.Id) == true), "the narration's removal told");
+        await Until(() => rig.Events.Any(e => e.Kind == RealtimeKind.MessageDeleted && e.Ids?.Contains(narration.Id) == true), "the narration's removal told");
         await Until(() => rig.Log.Any(l => l.StartsWith("hermes reply outcome=stop", StringComparison.Ordinal) && l.Contains(" narration_chars=13", StringComparison.Ordinal)),
             "the dropped words logged as a count");
     }
