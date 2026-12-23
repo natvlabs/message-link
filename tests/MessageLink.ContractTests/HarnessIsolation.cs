@@ -150,6 +150,8 @@ internal sealed class PassCounter(TextWriter inner) : TextWriter
     public void Restart() { lock (timing) previous = System.Diagnostics.Stopwatch.GetTimestamp(); }
     public volatile string? Tag;
     public List<(string Line, TimeSpan Took)> Slow { get; } = [];
+    /// <summary>The checks left out and why, as their SKIP lines say.</summary>
+    public List<string> Skipped { get; } = [];
     public (string Line, TimeSpan Took) Longest { get; private set; } = ("", TimeSpan.Zero);
     /// <summary>The output itself, for lines another process already counted and timed (a shard's).</summary>
     public TextWriter Inner => inner;
@@ -165,6 +167,7 @@ internal sealed class PassCounter(TextWriter inner) : TextWriter
             // A protocol suite run over a real pipe or TCP+TLS (ProtocolRig) says so on its lines.
             if (Tag is { } tag) value = "PASS " + tag + " " + value[5..];
         }
+        if (value is not null && value.StartsWith("SKIP ", StringComparison.Ordinal)) lock (timing) Skipped.Add(value[5..]);
         if (value is not null && (value.StartsWith("PASS ", StringComparison.Ordinal) || value.StartsWith("FAIL ", StringComparison.Ordinal)))
             lock (timing)
             {

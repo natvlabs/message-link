@@ -180,6 +180,9 @@ internal static class HarnessRun
         if (failures.Count > 0) Console.WriteLine($"{failures.Count} FAILED, first: {failures[0]}");
         if (outcome.Slow.Count > 0) Console.WriteLine($"{outcome.Slow.Count} SLOW: no check may take over {PassCounter.Budget.TotalSeconds:0} s. Shorten the timer under test (Quick.cs).");
         if (failures.Count > 0 || outcome.Slow.Count > 0) return 1;
+        // Beside the result, so a pass does not hide a check that never ran. A line of its own: the Checks workflow
+        // matches the ALL line whole.
+        if (outcome.Skipped.Count > 0) Console.WriteLine($"{outcome.Skipped.Count} SKIPPED: {string.Join(" | ", outcome.Skipped)}");
         if (Only.Active)
         {
             if (outcome.Matched.Count == 0) { Console.WriteLine($"ONLY {string.Join(",", Only.Words)} matched no suite or check."); return 2; }
@@ -213,6 +216,7 @@ internal sealed class Outcome
     public int Passes { get; set; }
     public List<string> Failed { get; set; } = [];
     public List<Timed> Slow { get; set; } = [];
+    public List<string> Skipped { get; set; } = [];
     public List<Timed> Timings { get; set; } = [];
     public List<string> Matched { get; set; } = [];
     public List<string> Ran { get; set; } = [];
@@ -223,6 +227,7 @@ internal sealed class Outcome
         Passes = HarnessIsolation.Passes.Count,
         Failed = [.. Suite.Failed],
         Slow = [.. HarnessIsolation.Passes.Slow.Select(slow => new Timed(slow.Line, slow.Took.TotalSeconds))],
+        Skipped = [.. HarnessIsolation.Passes.Skipped],
         Timings = [.. Suite.Timings.Select(timing => new Timed(timing.Name, timing.Took.TotalSeconds))],
         Matched = [.. Only.Matched],
         Ran = [.. Suite.Ran],
@@ -234,6 +239,7 @@ internal sealed class Outcome
         Passes = parts.Sum(part => part.Passes),
         Failed = [.. parts.SelectMany(part => part.Failed)],
         Slow = [.. parts.SelectMany(part => part.Slow)],
+        Skipped = [.. parts.SelectMany(part => part.Skipped)],
         Timings = [.. parts.SelectMany(part => part.Timings)],
         Matched = [.. parts.SelectMany(part => part.Matched).Distinct()],
         Ran = [.. parts.SelectMany(part => part.Ran)],
