@@ -9,7 +9,7 @@ namespace MessageLink.App;
 
 // Settings → Appearance → Background (DarkBackgrounds). The dark theme's surface brushes in App.xaml are shared
 // instances, so recolouring them here repaints every window that uses them at once; it runs before the first window
-// is made and again whenever the choice changes. The light and high-contrast dictionaries are never touched.
+// is made and again whenever the choice changes. Dialogs take the same brushes. Light and high contrast are never touched.
 internal static class ThemeSurfaces
 {
     private static DispatcherQueue? queue;
@@ -28,9 +28,26 @@ internal static class ThemeSurfaces
     public static void Start()
     {
         queue = DispatcherQueue.GetForCurrentThread();
+        DressDialogs();
         Apply();
         // A backup restore saves off the interface thread; brushes are changed only on it.
         AppPreferences.Changed += () => { if (queue.HasThreadAccess) Apply(); else queue.TryEnqueue(Apply); };
+    }
+
+    // A dialog is the list's color behind its words and the conversation's behind its buttons. Merged rather than written in
+    // App.xaml's theme dictionaries, which WinUI searches only after its own controls' resources. The empty dictionaries keep
+    // Windows' dialog colors in the other themes: a theme with none here could fall back to the dark one.
+    private static void DressDialogs()
+    {
+        var dressed = new ResourceDictionary();
+        dressed.ThemeDictionaries["Dark"] = new ResourceDictionary
+        {
+            ["ContentDialogTopOverlay"] = Dark["ShellSurfaceBrush"],
+            ["ContentDialogBackground"] = DarkHistoryBrush,
+        };
+        dressed.ThemeDictionaries["Light"] = new ResourceDictionary();
+        dressed.ThemeDictionaries["HighContrast"] = new ResourceDictionary();
+        ThemeResources.Merge(dressed);
     }
 
     private static void Apply()

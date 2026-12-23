@@ -123,7 +123,7 @@ internal static class BubbleColourProbeChecks
             var view = new BubbleColoursView();
             var dialogSurface = new Border { Width = 500, Padding = new Thickness(24), Child = view, RequestedTheme = theme,
                 HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
-                Background = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(255, 0x2B, 0x2B, 0x2B) : Windows.UI.Color.FromArgb(255, 0xF9, 0xF9, 0xF9)) };
+                Background = dark ? (Brush)ThemeResources.Theme(true)["ShellSurfaceBrush"] : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xF9, 0xF9, 0xF9)) };
             root.Children.Clear(); root.Children.Add(dialogSurface);
             await Task.Delay(120); root.UpdateLayout();
             var previews = view.ProbeRows();

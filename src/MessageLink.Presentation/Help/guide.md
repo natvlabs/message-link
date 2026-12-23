@@ -768,7 +768,7 @@ Choose the [default for new texts](#new-chats-and-groups) or enable [Undo send](
 
 ### Appearance {#settings-appearance}
 
-The theme follows Windows until you choose another and restart. In dark mode, **Background** changes the list, conversation and incoming messages together. Set outgoing **Message colors** by service or route. Colors adjust for readability.
+The theme follows Windows until you choose another and restart. In dark mode, **Background** changes the list, conversation, incoming messages and dialogs together. Set outgoing **Message colors** by service or route. Colors adjust for readability.
 
 [Freeze pins](#pins) or turn off service icons (<kbd>Ctrl+Shift+I</kbd>), [link previews](#cards) or [delivery status as text](#receipts).
 

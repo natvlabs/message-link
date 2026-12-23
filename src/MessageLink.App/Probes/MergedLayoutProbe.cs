@@ -27,6 +27,8 @@ internal sealed class MergedLayoutProbe : App
             System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "merged-layout-probe-result.txt"), e.Exception.ToString());
             e.Handled = true; Environment.ExitCode = 1; Exit();
         };
+        // As the app does, before any window: dialogs take the chosen background from here.
+        ThemeSurfaces.Start();
         var backend = new SafeBackend();
         var tokens = new Tokens();
         var outbox = new Outbox(backend);
@@ -277,6 +279,7 @@ internal sealed class MergedLayoutProbe : App
                 await Part("labels", () => LabelLayoutProbeChecks.RunAsync(root, report));
                 await Part("switcher", () => RecentSwitcherProbeChecks.RunAsync(root, report));
                 await Part("startup", () => StartupConversationLayoutProbeChecks.RunAsync(root, report));
+                await Part("dialogs", () => DialogSurfaceProbeChecks.RunAsync(root, report));
                 await Part("saved", () => SavedMessagesLayoutProbeChecks.RunAsync(root, report));
                 await Part("search", () => SearchLayoutProbeChecks.RunAsync(root, report));
                 await Part("links", () => SharedLinksLayoutProbeChecks.RunAsync(root, window, report));
@@ -287,7 +290,7 @@ internal sealed class MergedLayoutProbe : App
                 await Part("hovertime", () => HoverTimeProbeChecks.RunAsync(root, report));
                 await Part("rows", () => ChatRowProbeChecks.RunAsync(root, report));
                 await Part("loading", () => StartupDotProbeChecks.RunAsync(root, report));
-                if (ran == 0) { Environment.ExitCode = 1; report.AppendLine($"FAIL no part named {string.Join(",", only)}: merged, instagram, pindrop, labels, switcher, startup, saved, search, links, cards, colours, stream, hovertime, rows, loading"); }
+                if (ran == 0) { Environment.ExitCode = 1; report.AppendLine($"FAIL no part named {string.Join(",", only)}: merged, instagram, pindrop, labels, switcher, startup, dialogs, saved, search, links, cards, colours, stream, hovertime, rows, loading"); }
             }
             catch (Exception error) { Environment.ExitCode = 1; report.AppendLine(error.ToString()); }
             finally
