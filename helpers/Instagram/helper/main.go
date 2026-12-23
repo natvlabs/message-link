@@ -15,7 +15,7 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 )
 
-const libraryVersion = "mautrix-meta v0.2612.1-0.20261217213421-3fd0a309bb89"
+const libraryVersion = "mautrix-meta v0.2612.1-0.20261223023547-fcd011b4fe66"
 
 type request struct {
 	ID     int             `json:"id"`
