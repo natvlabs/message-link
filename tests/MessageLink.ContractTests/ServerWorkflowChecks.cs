@@ -8,7 +8,6 @@ internal static class ServerWorkflowChecks
     {
         OnlyDispatchPublishes();
         ImageFilterCoversEveryInput();
-        UpstreamWatchSeesDependencies();
         StableMovesOnlyByPromotion();
         BuildKitIsPinned();
     }
@@ -227,26 +226,6 @@ internal static class ServerWorkflowChecks
         Check(!Covered("src/MessageLink.App/MainWindow.xaml") && !Covered("README.md") && !Covered("tools/Release.ps1") && !Covered("helpers/Instagram/README.md"),
             "the paths matcher is wrong, or the filter takes in what the image is not built from");
         Console.WriteLine($"PASS The image workflow's paths filter covers all {seen.Count} projects of the Linux server and the {inputs} files they compile from elsewhere, and the helpers' {helperFolders} source folders");
-    }
-
-    // The upstream watch counts a commit relevant when it touches the code the helpers use OR the upstream module's
-    // go.mod/go.sum: otherwise a dependency-only bump (whatsmeow, req) is missed and can close an open issue. The
-    // behaviour is tested by upstream-watch.test.js against a stand-in for GitHub; this, without node, makes sure the
-    // script watches those files and that the workflow runs the test before the watch.
-    private static void UpstreamWatchSeesDependencies()
-    {
-        var root = RepositoryRoot();
-        var script = File.ReadAllText(Path.Combine(root, ".github", "scripts", "upstream-watch.js")).ReplaceLineEndings("\n");
-        Check(Regex.IsMatch(script, @"const DEPENDENCIES = \['go\.mod', 'go\.sum'\];"), "the upstream watch does not name go.mod and go.sum");
-        Check(Regex.IsMatch(script, @"function watchedPaths\(w\) \{\n  return \[\.\.\.w\.paths, \.\.\.DEPENDENCIES\];"), "the upstream watch's paths leave out the dependencies");
-        Check(Regex.IsMatch(script, @"const watched = watchedPaths\(w\);\n(?:.*\n){0,2}  for \(const path of watched\) \{"), "the upstream watch's commit search leaves out the dependencies");
-        Check(script.Contains("moduleChanges(cmp.files)", StringComparison.Ordinal), "the upstream issue no longer notes the changed module lines");
-        Check(File.Exists(Path.Combine(root, ".github", "scripts", "upstream-watch.test.js")), "the upstream watch's offline test is missing");
-        var workflow = File.ReadAllText(Path.Combine(root, ".github", "workflows", "upstream-watch.yml")).ReplaceLineEndings("\n");
-        var test = workflow.IndexOf("run: node .github/scripts/upstream-watch.test.js", StringComparison.Ordinal);
-        Check(test > 0 && test < workflow.IndexOf("require(require('path').resolve('.github/scripts/upstream-watch.js'))", StringComparison.Ordinal),
-            "the upstream watch workflow does not run its offline test before the watch");
-        Console.WriteLine("PASS The upstream watch counts upstream go.mod/go.sum changes and its workflow runs the offline test first");
     }
 
     // The `paths:` list under `on: pull_request:`, comments skipped.

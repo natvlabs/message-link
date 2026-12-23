@@ -27,8 +27,7 @@ updates:
         patterns: ["SkiaSharp", "SkiaSharp.*"]
   # The Messenger helper is left out on purpose: Dependabot tidies go.mod, and tidying that module moves or bumps a
   # dozen modules at once (its file is deliberately untidy; dependencies are added there by hand). Its shared ones move
-  # with the Instagram helper's, which uses the same third_party copy; the weekly Go watch (go-watch.yml) runs govulncheck
-# over it.
+  # with the Instagram helper's, which uses the same third_party copy, and GitHub's vulnerability alerts still read it.
   - package-ecosystem: gomod
     directory: /helpers/GoogleMessages/helper
     schedule: { interval: weekly }
