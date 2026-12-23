@@ -27,7 +27,7 @@ internal static class ComposerExtrasChecks
         await DisposedSwitchAsync();
         await RenewingPermissionAsync();
         await SendLengthInBytesAsync();
-        await UnloadedReleaseAsync();
+        await UnloadedSaveAsync();
         await RestoredReplyBindingAsync();
         await UndoWaitLeavesADraftAsync();
     }
@@ -275,10 +275,9 @@ internal static class ComposerExtrasChecks
         public Task<ChatMessage> ResolveMessageAsync(string chatId, string messageId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    // Popping a conversation out from the list menu releases it from the main composer, which may never have loaded it.
-    // The release leaves alone a draft it never held, rather than writing the composer's empty copy over the draft
-    // saved on disk.
-    private static async Task UnloadedReleaseAsync()
+    // Saving a conversation the composer never loaded leaves its draft alone, rather than writing the composer's empty
+    // copy over the one saved on disk.
+    private static async Task UnloadedSaveAsync()
     {
         var store = new Store();
         var state = new PrivateState(store, new FakeTokens("synthetic-profile"));
@@ -288,7 +287,7 @@ internal static class ComposerExtrasChecks
         using var outbox = new Outbox(sender, []);
         using var composer = new ComposerViewModel(sender, outbox, null, state) { IsLive = true };
         await composer.SelectAsync("messenger:open");
-        Check(await composer.ReleaseAsync("messenger:elsewhere"));
+        Check(await composer.FlushDraftAsync("messenger:elsewhere"));
         Check(await state.ReadAsync<object>(profile, "draft", "messenger:elsewhere") is not null);
         // One it did load and the user emptied is still cleared.
         await composer.SelectAsync("messenger:elsewhere");
@@ -296,7 +295,7 @@ internal static class ComposerExtrasChecks
         composer.Text = "";
         await composer.SelectAsync("messenger:open");
         Check(await state.ReadAsync<object>(profile, "draft", "messenger:elsewhere") is null);
-        Console.WriteLine("PASS Releasing a conversation the composer never loaded keeps its saved draft; an emptied one it loaded is cleared");
+        Console.WriteLine("PASS Saving a conversation the composer never loaded keeps its saved draft; an emptied one it loaded is cleared");
     }
 
     // A send check that fails because the provider is renewing its sign-in is not a refusal: it is said quietly, as a

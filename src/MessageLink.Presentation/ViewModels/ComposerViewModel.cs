@@ -220,8 +220,6 @@ public sealed partial class ComposerViewModel : ObservableObject, INoticeSource,
         // What is held for a Messenger conversation is shown only under the account it was written as (the lookup below
         // settles which account is signed in; this is the last one known).
         Text = id is not null && book.HeldAsSignedInAccount(id) ? book.WordsOf(id) : "";
-        // What the box shows from here on is set by the drafts as they open it; anything else in it then was typed meanwhile, and is kept.
-        var shown = Text;
         NotifyReply();
         SendCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanSendOrQueue));
@@ -233,7 +231,7 @@ public sealed partial class ComposerViewModel : ObservableObject, INoticeSource,
         if (selectionVersion != draftSelection) return;
         if (!holdsEnded) { book.Holding(this, id); book.Holding(opening, null); }
         // The drafts open it: as the Messenger account signed in now, with the saved draft read the first time.
-        var opened = await book.OpenAsync(this, id, shown, () => selectionVersion == draftSelection);
+        var opened = await book.OpenAsync(this, id, () => selectionVersion == draftSelection);
         if (selectionVersion != draftSelection) return;
         chatId = id;
         restoringDraft = false;
@@ -249,34 +247,33 @@ public sealed partial class ComposerViewModel : ObservableObject, INoticeSource,
             try { await SelectAsync(id); } finally { reopening = false; }
             return;
         }
-        // What was carried over, or typed while this ran, is now the known account's, and saved as its own at the next pause.
+        // What was carried over is now the known account's, and saved as its own at the next pause.
         if (opened.Save) ScheduleDraftSave();
         await RefreshPermissionAsync();
         // A notice that came with words put back here while no box held the conversation (ComposerDrafts.Notice): after the send check, whose hint would replace it.
         if (id is not null && chatId == id && book.TakeNotice(id) is { } notice) Status = notice;
     }
-    // Before this composer's window closes: save its draft and let go of the box. False when it could not be saved, and the box then holds it again.
-    //
+    /// <summary>
+    /// Before this composer's window closes: saves the open conversation's draft and lets go of the box. False when it could not be saved, and the box then
+    /// holds it again. A merged conversation's other members were saved as they were left, or are held for every window (<see cref="ComposerDrafts"/>).
+    /// </summary>
     // The list's hold on it (ComposerDrafts.Holding) is deliberately kept here until the composer is disposed, as the window closes: the row then shows its draft once.
-    public async Task<bool> ReleaseAsync(string id)
+    public async Task<bool> ReleaseAsync()
     {
-        var releasingCurrent = id == chatId;
+        if (chatId is not { } id) return true;
         var releaseVersion = draftSelection;
-        if (releasingCurrent)
-        {
-            EndEdit();
-            queuedSend = null;
-            IsReady = false;
-            allowed = false;
-            generation++;
-            permissionRequest?.Cancel();
-            IsChecking = false;
-            // From here this box shows nothing of it (Holds): what comes back during the save joins the draft, not this box.
-            lettingGo = id;
-            SayNoticeAfterCheck();
-            SendCommand.NotifyCanExecuteChanged();
-            OnPropertyChanged(nameof(CanSendOrQueue));
-        }
+        EndEdit();
+        queuedSend = null;
+        IsReady = false;
+        allowed = false;
+        generation++;
+        permissionRequest?.Cancel();
+        IsChecking = false;
+        // From here this box shows nothing of it (Holds): what comes back during the save joins the draft, not this box.
+        lettingGo = id;
+        SayNoticeAfterCheck();
+        SendCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanSendOrQueue));
         bool saved;
         try
         {
@@ -285,43 +282,27 @@ public sealed partial class ComposerViewModel : ObservableObject, INoticeSource,
             if (book.Parks(id)) saved = false;
         }
         finally { if (lettingGo == id) lettingGo = null; }
-        if (!saved || releaseVersion != draftSelection)
+        if (releaseVersion != draftSelection) return false;
+        if (!saved)
         {
-            if (releasingCurrent && releaseVersion == draftSelection && chatId == id)
-            {
-                // Kept: the box shows the words again, with any that came back to the draft while it was saved.
-                SetBoxQuietly(book.WordsOf(id));
-                // A reply that came back while it was let go did not tell this box.
-                NotifyReply();
-                IsReady = true;
-                await RefreshPermissionAsync();
-                if (book.TakeNotice(id) is { } notice) Status = notice;
-            }
+            // Kept: the box shows the words again, with any that came back to the draft while it was saved.
+            SetBoxQuietly(book.WordsOf(id));
+            // A reply that came back while it was let go did not tell this box.
+            NotifyReply();
+            IsReady = true;
+            await RefreshPermissionAsync();
+            if (book.TakeNotice(id) is { } notice) Status = notice;
             return false;
         }
-        if (releasingCurrent)
-        {
-            draftSelection++;
-            chatId = null;
-            HasConversation = false;
-            SetBoxQuietly("");
-            NotifyReply();
-        }
+        draftSelection++;
+        chatId = null;
+        HasConversation = false;
+        SetBoxQuietly("");
+        NotifyReply();
         await book.ReleasedAsync(id, alone);
         return true;
     }
 
-    /// <summary>
-    /// Lets go of every conversation of a hand-off (a merged conversation's members), the one open here first, so the box is let go before any wait: with another
-    /// first, a photo could be sent to the open one while that one's draft is saved, and be kept from the hand-off. False when any could not be saved.
-    /// </summary>
-    public async Task<bool> ReleaseAsync(IReadOnlyCollection<string> ids)
-    {
-        var open = chatId;
-        var released = true;
-        foreach (var id in ids.Where(id => id == open).Concat(ids.Where(id => id != open)).ToArray()) released &= await ReleaseAsync(id);
-        return released;
-    }
     /// <summary>The open conversation's words start on their way out (<see cref="WordsLeaving"/>). Null when they already are, from any window, or none is open.</summary>
     public WordsLeaving? LeaveWords() => chatId is { } id && Holds(id) ? book.Leave(this, id) : null;
 

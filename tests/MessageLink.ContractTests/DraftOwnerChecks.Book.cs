@@ -9,7 +9,6 @@ internal static partial class DraftOwnerChecks
     public static async Task RunBookAsync()
     {
         await TwoWindowsShowOneDraftAsync();
-        await TwoWindowsOpenAtOnceAsync();
         // Two composers at work at once are on the one interface thread, as the app's are.
         using (var ui = new UiThread()) await ui.Run(async () => { await AccountSwitchWithTwoWindowsAsync(); await WordsComeBackToTheirAccountAsync(); await FailedReadThenSecondWindowAsync(); return true; });
         await HeldSendReturnsToAConversationNoBoxHoldsAsync();
@@ -105,20 +104,6 @@ internal static partial class DraftOwnerChecks
         main.Type("After the window closed");
         BookCheck(window.Text == both && await book.FlushAsync(X, main) && (await Row())?.Text == "After the window closed");
         main.Close();
-    }
-
-    // Two boxes open one conversation at once (a window restored as the main window opens it): what is typed in the first
-    // while the second waits for it is in both.
-    private static async Task TwoWindowsOpenAtOnceAsync()
-    {
-        const string X = "google-direct:opened-at-once";
-        var f = Fixture();
-        var book = new ComposerDrafts(f.Owners);
-        var main = new Box(book, f); var window = new Box(book, f);
-        await f.State.WriteAsync((await f.State.ProfileAsync())!, "draft", X, new Draft("Saved before", null, null));
-        await Task.WhenAll(main.OpenAsync(X), window.OpenAsync(X));
-        BookCheck(main.Text == "Saved before" && window.Text == "Saved before");
-        main.Close(); window.Close();
     }
 
     // The Messenger account changes while both windows show the same thread. Neither shows, saves or keeps the first
@@ -303,7 +288,6 @@ internal static partial class DraftOwnerChecks
         public string Text = "";
         public bool Guarded { get; set; }
         string? IDraftBox.Open => Open;
-        string IDraftBox.Box => Text;
         public void Take(string words) => Text = words;
         public void LeavingChanged() { }
         public int RepliesHeard;
@@ -318,9 +302,8 @@ internal static partial class DraftOwnerChecks
             var previous = Open;
             Open = null;
             Text = id is not null && book.HeldAsSignedInAccount(id) ? book.WordsOf(id) : "";
-            var shown = Text;
             if (previous is not null) await book.FlushAsync(previous, this);
-            await book.OpenAsync(this, id, shown, () => true);
+            await book.OpenAsync(this, id, () => true);
             Open = id;
         }
         public void Type(string text) { Text = text; book.Typed(this, Open!, text); }

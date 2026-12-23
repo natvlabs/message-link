@@ -205,7 +205,7 @@ public sealed partial class MainWindow
     }
 
     // A service was signed out: every merged conversation that always sent with one of its conversations goes back to the
-    // usual rule and says so once (MergedConversations.EndPinsAsync). An open one is told now; any other when next opened.
+    // usual rule and says so once (MergedConversations.EndPinsAsync). An open one is told as the merges change (SyncViewModel.FollowMerges); any other when next opened.
     internal async Task EndRoutePinsAsync(Func<ChatSummary, bool> signedOut, string service)
     {
         try
@@ -213,11 +213,6 @@ public sealed partial class MainWindow
             var ended = await Merges.EndPinsAsync(signedOut);
             if (ended.Count == 0 || closed) return;
             AppLog.Write($"merged route pins ended reason=signed-out service={service} count={ended.Count}");
-            foreach (var id in ended)
-            {
-                if (History.ActiveChatId == id) History.RefreshAutomaticSendRoute();
-                conversationWindows.ViewFor(id)?.History.RefreshAutomaticSendRoute();
-            }
         }
         catch (Exception) { AppLog.Write($"merged route pins end failed service={service}"); }
     }

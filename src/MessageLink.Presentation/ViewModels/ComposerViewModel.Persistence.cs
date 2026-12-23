@@ -53,7 +53,6 @@ public sealed partial class ComposerViewModel : IDraftBox
     // ---- What the drafts ask of the box ----
 
     string? IDraftBox.Open => chatId is { } id && Holds(id) ? id : null;
-    string IDraftBox.Box => Text;
     bool IDraftBox.Guarded => editing is null && InputFocused;
     void IDraftBox.Take(string words)
     {

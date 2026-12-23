@@ -28,7 +28,7 @@ public sealed partial class MainWindow
 
     private void InitializeChatMenu()
     {
-        void MergesChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(() => { if (!closed) Chats.Inbox.Publish(); });
+        void MergesChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(() => { if (closed) return; Chats.Inbox.Publish(); Sync.FollowMerges(); });
         var merges = Merges;
         merges.Changed += MergesChanged;
         void CallsSettled(object? sender, IReadOnlyList<ChatSummary> calls) => DispatcherQueue.TryEnqueue(() => { if (!closed) _ = TellSettledCallsAsync(calls); });

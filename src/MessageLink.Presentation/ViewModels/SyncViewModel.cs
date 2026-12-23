@@ -158,6 +158,15 @@ public sealed partial class SyncViewModel(FeedBatcher feed, IMessageSender sende
     }
     public void Detach(ConversationViewModel other) => windows.RemoveAll(window => ReferenceEquals(window.History, other));
     private (ConversationViewModel History, ComposerViewModel Composer)[] Conversations() => [(history, composer), .. windows];
+    /// <summary>
+    /// The merges changed, here or on another device: every open merged conversation shows the service chosen, always used or signed out of. One with
+    /// something held for its service (words, a reply, files, a recording) keeps it.
+    /// </summary>
+    public void FollowMerges()
+    {
+        foreach (var (open, _) in Conversations())
+            if (open.IsMerged) open.RefreshAutomaticSendRoute();
+    }
     private void SetLive(bool value)
     {
         foreach (var (_, open) in Conversations())
@@ -208,11 +217,7 @@ public sealed partial class SyncViewModel(FeedBatcher feed, IMessageSender sende
         public TimeSpan? HoldRetry => historyCarried.Count > 0 || historyResync ? sync.HistoryRetry : null;
 
         // A pinned route in an open merged conversation follows at once (MergedConversations.NeedsSignIn).
-        public void SignInChanged()
-        {
-            foreach (var (open, _) in sync.Conversations())
-                if (open.IsMerged) open.RefreshAutomaticSendRoute();
-        }
+        public void SignInChanged() => sync.FollowMerges();
 
         public void Offline(IReadOnlyList<RealtimeEvent> batch)
         {

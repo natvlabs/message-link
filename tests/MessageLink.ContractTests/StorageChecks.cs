@@ -233,11 +233,11 @@ internal static class StorageChecks
             using (var window = new ComposerViewModel(sender, outbox, privateState: state))
             {
                 await main.SelectAsync("chat"); main.Text = "handed over";
-                Check(await main.ReleaseAsync("chat") && !main.HasConversation);
+                Check(await main.ReleaseAsync() && !main.HasConversation);
                 await window.SelectAsync("chat"); Check(window.Text == "handed over");
                 window.Text = "edited in window"; Check(await window.FlushDraftsAsync());
                 await main.SelectAsync("second"); main.Text = "other draft"; Check(await main.FlushDraftsAsync());
-                Check(await window.ReleaseAsync("chat"));
+                Check(await window.ReleaseAsync());
                 await main.SelectAsync("chat"); Check(main.Text == "edited in window");
                 main.Text = "saved draft"; Check(await main.FlushDraftsAsync());
             }
@@ -259,7 +259,7 @@ internal static class StorageChecks
             using (var composer = new ComposerViewModel(sender, outbox, privateState: new PrivateState(failingStore, new FakeTokens("failed-handoff"))))
             {
                 await composer.SelectAsync("handoff"); composer.Text = "keep this draft"; failingStore.FailWrites = true;
-                Check(!await composer.ReleaseAsync("handoff"));
+                Check(!await composer.ReleaseAsync());
                 Check(composer.HasConversation && composer.IsReady && composer.Text == "keep this draft");
             }
             Pass("failed draft persistence aborts handoff and keeps the in-memory owner");

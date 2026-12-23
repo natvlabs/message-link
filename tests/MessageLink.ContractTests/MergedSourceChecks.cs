@@ -18,6 +18,7 @@ internal static class MergedSourceChecks
         await FilterSendOutsideShowsAllAsync();
         await AlsoOnGatingAsync();
         await PinnedRouteAsync();
+        await ChoiceReachesEveryWindowAsync();
         await PinnedRouteFirstFrameAsync();
         await PinEndsWhenMemberLeavesAsync();
         await PinEndsOnSignOutAsync();
@@ -403,6 +404,36 @@ internal static class MergedSourceChecks
         Console.WriteLine("PASS Choosing another service ends a pin; clearing it keeps the service as an ordinary choice until the next incoming message");
     }
 
+    // A merged conversation open in the main window and one of its own. The service chosen, or always used, in one is the
+    // other's too, so both boxes write the same draft, except where words are typed for the service it has.
+    private static async Task ChoiceReachesEveryWindowAsync()
+    {
+        var f = new Fixture();
+        var (a, b, c) = f.Three("cw");
+        f.Backend.Rows[a.Id].Add(Message(a.Id, "a1", 1)); f.Backend.Rows[b.Id].Add(Message(b.Id, "b1", 2)); f.Backend.Rows[c.Id].Add(Message(c.Id, "c1", 3));
+        await f.Merges.MergeAsync("Two windows", [a, b, c]);
+        using var chats = new ChatListViewModel(new InboxState(f.Reader));
+        using var outbox = new Outbox(f.Backend, []);
+        using var main = new ConversationViewModel(f.Reader, new ConversationCache(), merges: f.Merges);
+        using var window = new ConversationViewModel(f.Reader, new ConversationCache(), merges: f.Merges);
+        using var composer = new ComposerViewModel(f.Backend, outbox); using var windowComposer = new ComposerViewModel(f.Backend, outbox);
+        using var sync = new SyncViewModel(Quick.Feed(new QueuedFeed(), f.Backend, chats.Inbox, outbox), f.Backend, main, composer);
+        sync.Attach(window, windowComposer);
+        var typed = false;
+        main.CanChangeAutomaticRoute = () => !typed; window.CanChangeAutomaticRoute = () => true;
+        f.Merges.Changed += (_, _) => sync.FollowMerges();
+        await main.OpenAsync(a); await window.OpenAsync(a);
+        Check(main.SendChatId == c.Id && window.SendChatId == c.Id);
+        await window.OpenMemberAsync(window.Members.Single(m => m.Id == b.Id));
+        Check(window.SendChatId == b.Id && main.SendChatId == b.Id);
+        await main.SetRoutePinnedAsync(main.Members.Single(m => m.Id == a.Id), true);
+        Check(main.SendChatId == a.Id && window.SendChatId == a.Id && window.SelectedMember?.IsPinned == true);
+        typed = true;
+        await window.OpenMemberAsync(window.Members.Single(m => m.Id == c.Id));
+        Check(window.SendChatId == c.Id && main.SendChatId == a.Id && main.Members.All(m => !m.IsPinned));
+        Console.WriteLine("PASS The service chosen in one window of a merged conversation is the other's too, unless words are typed there");
+    }
+
     // The composer names a pinned route before any history is read; without a pin it waits for the history.
     // Looked at while every page is held: the reads themselves begin at the click, before the composer changes at all.
     private static async Task PinnedRouteFirstFrameAsync()
@@ -415,6 +446,8 @@ internal static class MergedSourceChecks
         {
             f.Backend.Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var opening = plain.OpenAsync(a);
+            // The merges change meanwhile, here or on another device: it waits all the same.
+            plain.RefreshAutomaticSendRoute();
             var unread = plain.SendChatId;
             f.Backend.Answer.SetResult(); f.Backend.Answer = null;
             await opening;
@@ -432,7 +465,20 @@ internal static class MergedSourceChecks
         Check(named == b.Id && pinned.SendChatId == b.Id);
         // Named once: no other service, and no empty route, on the way.
         Check(routes.Where(route => route is not null).Distinct().SequenceEqual([b.Id]) && routes.SkipWhile(route => route is null).All(route => route == b.Id));
-        Console.WriteLine("PASS A pinned route is the composer's from before the history is read and never changes on the way; unpinned waits as before");
+        // Another service always used, then one chosen, in the other window while the history is read: named at once, as the box can be typed in already.
+        f.Backend.Answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var slow = new ConversationViewModel(f.Reader, new ConversationCache(), merges: f.Merges);
+        var slowOpening = slow.OpenAsync(a);
+        await f.Merges.PinSendingRouteAsync(id, c.Id);
+        slow.RefreshAutomaticSendRoute();
+        var repinned = slow.SendChatId;
+        await f.Merges.RememberSendingRouteAsync(id, a.Id);
+        slow.RefreshAutomaticSendRoute();
+        var chosen = slow.SendChatId;
+        f.Backend.Answer.SetResult(); f.Backend.Answer = null;
+        await slowOpening;
+        Check(repinned == c.Id && chosen == a.Id && slow.SendChatId == a.Id);
+        Console.WriteLine("PASS A pinned route is the composer's from before the history is read and changes on the way only as the person chooses another; unpinned waits as before");
     }
 
     // The pinned conversation leaving the merge (by hand or with a Google reset) ends the pin and says so once.

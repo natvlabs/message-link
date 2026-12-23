@@ -154,7 +154,15 @@ public sealed partial class ConversationViewModel
         // Replies temporarily select their original source without replacing the saved manual choice.
         SetSendChat(id); return true;
     }
-    public void RefreshAutomaticSendRoute() => RefreshMergedRoutes();
+    /// <summary>
+    /// The route again, as the merge and what is held say now. While the history is still being read, only a service the person pinned or chose is taken: the
+    /// previews alone would be a guess, and the history decides when it lands.
+    /// </summary>
+    public void RefreshAutomaticSendRoute()
+    {
+        if (current is null && IsMerged && merges is not null && MergedAnswer(RouteChoices()) is { FromPreviews: true }) return;
+        RefreshMergedRoutes();
+    }
 
     /// <summary>
     /// What Send asks before this conversation's next message goes by the selected route (<see cref="RouteConfirmation"/>); null sends at once.

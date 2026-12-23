@@ -28,7 +28,6 @@ internal static class ComposerWindowChecks
         await OneEditOfARowAsync();
         await NoFilesSentWhileLettingGoAsync();
         await UncertainEditWarnsWhereTheWordsLandAsync();
-        await MergedHandOffLetsTheOpenOneGoFirstAsync();
         await EditReturningWhileTheWindowClosesAsync();
         await EditWithFilesReadsThemInsideTheEditAsync();
         await WarningOutlastsTheSendCheckAsync();
@@ -140,29 +139,6 @@ internal static class ComposerWindowChecks
         Console.WriteLine("PASS Composer windows: a sent message edited in one window leaves the draft to the other, and shows it as it is when the edit ends");
     }
 
-    // A merged conversation's window lets each member go in turn. With the open member (B) after another (A), the
-    // composer would stay ready for B while A's draft is saved, and a photo could be sent to B from a window about to
-    // close. The open one goes first, so files stop before any wait.
-    private static async Task MergedHandOffLetsTheOpenOneGoFirstAsync()
-    {
-        using var rig = await Rig.CreateAsync();
-        using var composer = Composer(rig, new ComposerDrafts());
-        await composer.SelectAsync(Other);
-        var save = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        rig.Store.GateOnly = "draft:";
-        rig.Store.GateReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        rig.Store.Gate = save.Task;
-        // The other member's words are being saved (put back by a send that did not go), so its turn waits.
-        composer.RestoreSubmittedText(Chat, "member words");
-        await Within(rig.Store.GateReached.Task);
-        var letting = composer.ReleaseAsync([Chat, Other]);
-        Check(!composer.CanSendFiles, "files could be sent to the open member while another member's draft was saved");
-        rig.Store.Gate = null;
-        save.SetResult();
-        Check(await letting && !composer.CanSendFiles && !composer.HasConversation, "the merged conversation was not let go");
-        Console.WriteLine("PASS Composer windows: a merged conversation's window lets its open member go first, so no file is sent while the others are saved");
-    }
-
     // An uncertain Edit returns while its window saves the draft to close. The words join the draft and the warning is kept
     // for the next window to show it, rather than said in the one closing.
     private static async Task EditReturningWhileTheWindowClosesAsync()
@@ -183,7 +159,7 @@ internal static class ComposerWindowChecks
         rig.Store.GateOnly = "draft:";
         rig.Store.GateReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
         rig.Store.Gate = save.Task;
-        var letting = popout.ReleaseAsync(Chat);
+        var letting = popout.ReleaseAsync();
         await Within(rig.Store.GateReached.Task);
         link.Plan(Verb.Edit, Answer.LostUnreached);
         Check(await popout.EditScheduledAsync(item.Id) == 0, "the uncertain Edit gave no words back");
@@ -247,7 +223,7 @@ internal static class ComposerWindowChecks
         var edit = link.HoldNext(Verb.Edit);
         var editing = popout.EditScheduledAsync(item.Id);
         await Within(edit.Reached);
-        Check(await popout.ReleaseAsync(Chat), "the window could not let the conversation go");
+        Check(await popout.ReleaseAsync(), "the window could not let the conversation go");
         popout.Dispose();
         var check = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         rig.Sender.PermissionGate = check.Task;
@@ -308,14 +284,14 @@ internal static class ComposerWindowChecks
         rig.Store.GateOnly = "draft:";
         rig.Store.GateReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
         rig.Store.Gate = save.Task;
-        var letting = composer.ReleaseAsync(Chat);
+        var letting = composer.ReleaseAsync();
         await Within(rig.Store.GateReached.Task);
         Check(!composer.CanSendFiles, "files could be sent while the window saved its draft to close");
         rig.Store.FailOnce = true;
         save.SetResult();
         Check(!await letting && composer.CanSendFiles, "a window whose draft could not be saved stays open, and could not send its files");
         rig.Store.Gate = null;
-        Check(await composer.ReleaseAsync(Chat) && !composer.CanSendFiles, "files could be sent after the window let the conversation go");
+        Check(await composer.ReleaseAsync() && !composer.CanSendFiles, "files could be sent after the window let the conversation go");
         Console.WriteLine("PASS Composer windows: no photo or file is sent from a window while it lets its conversation go, or after; a window kept open by its draft sends again");
     }
 
@@ -344,7 +320,7 @@ internal static class ComposerWindowChecks
             await Within(edit.Reached);
             // The window closes as ConversationWindow does: its composer lets the conversation go and is disposed. The
             // main window writes it again, before or after the Edit returns.
-            Check(await popout.ReleaseAsync(Chat), "the window could not let the conversation go");
+            Check(await popout.ReleaseAsync(), "the window could not let the conversation go");
             popout.Dispose();
             if (openedFirst) await main.SelectAsync(Chat);
             edit.Release();

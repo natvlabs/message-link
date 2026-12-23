@@ -31,7 +31,6 @@ internal static partial class DraftOwnerChecks
         await UnfiledWordsSurviveAQuitAsync(nextRun: true);
         await FilingAgainDoesNotRepeatWordsAsync();
         await ListLineIsNotStaleAfterAnAccountChangeAsync();
-        await TypingDuringAReselectIsKeptAsync();
         await MarkerIsReadOncePerRunAsync();
         await FailedSaveOnAnAccountChangeKeepsTheWordsAsync();
         await UnreadableDraftIsNotReplacedByFiledWordsAsync();
@@ -667,40 +666,6 @@ internal static partial class DraftOwnerChecks
         await Task.Delay(50);
         Check(index.For(Group) is null);
         Console.WriteLine("PASS A draft cleared this session does not come back to the list when the Messenger account changes and returns");
-    }
-
-    // The conversation is opened again for an account change: what is typed while that runs is kept, joined to the new
-    // account's own draft, instead of being replaced by it.
-    private static async Task TypingDuringAReselectIsKeptAsync()
-    {
-        var f = Fixture();
-        var profile = (await f.State.ProfileAsync())!;
-        f.Identity.Messenger = A; await f.Owners.RefreshAsync();
-        await f.State.WriteAsync(DraftOwners.FileUnder(profile, Group, B), "draft", Group, new Draft("Saved for B", null, null));
-        using var composer = f.Composer();
-        await composer.SelectAsync(Group);
-        composer.Text = "A's words";
-        // A keystroke arrives while B's draft is being read.
-        void TypeWhenRead(string account, string words)
-        {
-            var row = PrivateState.KeyOf(DraftOwners.FileUnder(profile, Group, account), "draft", Group);
-            f.Store.OnRead = key => { if (key != row) return; f.Store.OnRead = null; composer.Text = words; };
-        }
-        TypeWhenRead(B, "typed meanwhile");
-        f.Identity.Messenger = B; await f.Owners.RefreshAsync();
-        await Until(() => composer.IsReady);
-        Check(composer.Text == "Saved for B" + Environment.NewLine + "typed meanwhile");
-        Check(await f.State.ReadAsync<Draft>(DraftOwners.FileUnder(profile, Group, A), "draft", Group) is { Text: "A's words" });
-        // Back to the first account, with another keystroke on the way: both are there, and the typed words are saved
-        // as its.
-        TypeWhenRead(A, "and more");
-        f.Identity.Messenger = A; await f.Owners.RefreshAsync();
-        await Until(() => composer.IsReady && composer.Text.Contains("A's words"));
-        Check(composer.Text == "A's words" + Environment.NewLine + "and more" && f.Sender.Sends == 0);
-        Check(await composer.FlushDraftAsync(Group));
-        Check(await f.State.ReadAsync<Draft>(DraftOwners.FileUnder(profile, Group, A), "draft", Group) is { } mine && mine.Text == composer.Text);
-        Check(await f.State.ReadAsync<Draft>(DraftOwners.FileUnder(profile, Group, B), "draft", Group) is { } theirs && theirs.Text == "Saved for B" + Environment.NewLine + "typed meanwhile");
-        Console.WriteLine("PASS Words typed while a conversation is opened again for an account change are kept beside the account's own draft");
     }
 
     // Whether a profile's draft owners were attributed is looked up once a run, not at every load of the list; again

@@ -11,8 +11,6 @@ internal interface IDraftBox
 {
     /// <summary>The conversation this box shows now, or null (none, one still being opened, or one being let go).</summary>
     string? Open { get; }
-    /// <summary>What the box shows this moment, typed or not; while a conversation opens, what was typed meanwhile is told from it.</summary>
-    string Box { get; }
     /// <summary>The caret is in the box with no edit there: another device's draft never replaces these words.</summary>
     bool Guarded { get; }
     /// <summary>Shows the conversation's words, in the box or, while a sent message is edited there, as the words set aside. Not typing: nothing comes back from it.</summary>
@@ -135,10 +133,8 @@ public sealed partial class ComposerDrafts
 
     /// <summary>Whether a save is wanted or failed: words typed and not yet stored, or words of another account not stored.</summary>
     internal bool AllSaved => unsaved.Count == 0 && parked.Count == 0;
-    internal bool HasParked => parked.Count > 0;
     internal bool Parks(string id) => parked.Keys.Any(key => key.Id == id);
     internal bool Stores => privateState is not null;
-    internal bool Filing => draftProfile is not null;
 
     // The profile a conversation's draft is filed under. A Messenger conversation's also names the account it was written as,
     // so the same thread under another account is another row; with that account not known there is nowhere to file it.
@@ -146,9 +142,6 @@ public sealed partial class ComposerDrafts
         draftProfile is null ? null
         : owners is null || !DraftOwners.Partitioned(id) ? draftProfile
         : draftScopes.TryGetValue(id, out var scope) ? DraftOwners.FileUnder(draftProfile, id, scope) : null;
-
-    /// <summary>The account a conversation's words were written as, for one whose id names none; null otherwise or not known.</summary>
-    internal string? ScopeOf(string id) => draftScopes.GetValueOrDefault(id);
 
     // Words that came back to a Messenger conversation never opened here (an undone send) are the signed-in account's,
     // which is looked up now. One that was opened without its account known stays unfiled.
@@ -380,7 +373,7 @@ public sealed partial class ComposerDrafts
 
     /// <summary>
     /// What opening a conversation found: whether the box still opens it (no later choice overtook it), and whether its
-    /// words are to be saved at the next pause (carried from no account, or typed while it opened).
+    /// words are to be saved at the next pause (carried from no account).
     /// </summary>
     internal readonly record struct Opened(bool Current, bool Save);
 
@@ -390,16 +383,16 @@ public sealed partial class ComposerDrafts
     /// read the first time. The box shows each step; <paramref name="current"/> says whether it is still the box's choice.
     /// Two boxes opening one conversation do so one after the other: the second finds it as the first left it.
     /// </summary>
-    internal async Task<Opened> OpenAsync(IDraftBox box, string? id, string shown, Func<bool> current)
+    internal async Task<Opened> OpenAsync(IDraftBox box, string? id, Func<bool> current)
     {
-        if (id is null) return await OpenNowAsync(box, id, shown, current);
+        if (id is null) return await OpenNowAsync(box, id, current);
         var before = openings.GetValueOrDefault(id);
         var opening = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         openings[id] = opening.Task;
         try
         {
             if (before is not null) await before;
-            return current() ? await OpenNowAsync(box, id, shown, current) : default;
+            return current() ? await OpenNowAsync(box, id, current) : default;
         }
         finally
         {
@@ -409,12 +402,8 @@ public sealed partial class ComposerDrafts
     }
     private readonly Dictionary<string, Task> openings = [];
 
-    private async Task<Opened> OpenNowAsync(IDraftBox box, string? id, string shown, Func<bool> current)
+    private async Task<Opened> OpenNowAsync(IDraftBox box, string? id, Func<bool> current)
     {
-        // <paramref name="shown"/> is what the box was set to show as the choice was made; anything else in it when it is set
-        // again was typed (or pasted) meanwhile, and is kept: joined to the draft, as words typed while the account was unknown are.
-        var extra = "";
-        string Typed() => box.Box == shown ? "" : shown.Length > 0 && box.Box.StartsWith(shown, StringComparison.Ordinal) ? box.Box[shown.Length..] : box.Box;
         // A Messenger conversation is opened as the account signed in now. What is held for it from another account is
         // saved under that one first, and let go.
         string? scope = null;
@@ -439,8 +428,7 @@ public sealed partial class ComposerDrafts
                 else { draftScopes[id!] = scope; unfiledOnly.Remove(id!); awaitingMerge.Remove(id!); }
             }
         }
-        extra = Typed();
-        box.Take(shown = JoinWords(id is null ? "" : WordsOf(id), extra));
+        box.Take(id is null ? "" : WordsOf(id));
         // Nothing is stored, so there is no draft to join them to and nothing for a save to replace.
         if (carried && privateState is null) { draftScopes[id!] = scope!; awaitingMerge.Remove(id!); unfiledOnly.Remove(id!); }
         try
@@ -476,13 +464,8 @@ public sealed partial class ComposerDrafts
             box.ReportStorage("Couldn't bring back the saved draft: Message Link couldn't read it on this PC.");
         }
         if (!current()) return default;
-        if (id is not null)
-        {
-            extra = JoinWords(extra, Typed());
-            box.Take(JoinWords(WordsOf(id), extra));
-            SetWords(id, box.Box, typedIn: box);
-        }
-        return new(true, carried || extra.Length > 0);
+        if (id is not null) box.Take(WordsOf(id));
+        return new(true, carried);
     }
 
     /// <summary>
@@ -680,7 +663,6 @@ public sealed partial class ComposerDrafts
         if (left.Count == 0) waiting.Remove(message.ChatId);
         return true;
     }
-    internal bool Waits(string id) => waiting.ContainsKey(id);
 
     // Storing a draft that is empty leaves a row behind for every conversation ever opened; removing it keeps the saved
     // drafts to the conversations that actually have one.
@@ -878,7 +860,7 @@ public sealed partial class ComposerDrafts
         if (draftProfile is null) return !HoldsWords;
         CancelPending(id);
         // A conversation never loaded here has no draft here, only the one saved on disk: capturing it would read as empty
-        // and the write would erase that saved draft (popping a conversation out from the list menu would).
+        // and the write would erase that saved draft.
         if (!Boxed(id) && !loadedDrafts.Contains(id) && !texts.ContainsKey(id) && !replies.ContainsKey(id) && !waiting.ContainsKey(id)) return true;
         await EnsureOwnersAsync([id]);
         var draft = CaptureDraft(id);

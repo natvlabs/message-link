@@ -549,10 +549,7 @@ public sealed partial class ConversationWindow : Window
         closing = true;
         try
         {
-            var targets = MessageLink.Presentation.Services.MergedConversations.IsMerged(ChatId)
-                ? View.History.CurrentChat?.MemberChatIds ?? [] : new[] { ChatId };
-            var released = await Composer.ReleaseAsync(targets);
-            if (!released)
+            if (!await Composer.ReleaseAsync())
             {
                 Composer.Status = "The draft could not be saved, so this window stayed open.";
                 return false;
