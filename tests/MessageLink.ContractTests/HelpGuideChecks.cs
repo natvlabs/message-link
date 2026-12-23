@@ -1,12 +1,14 @@
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using MessageLink.App.Services.Move;
 using MessageLink.Presentation.Help;
 using MessageLink.Presentation.Services;
 using MessageLink.Presentation.ViewModels;
 
 // The in-app guide and the first-run tour: the Markdown reader, and the guide shipped in the app held to the app itself
 // — every shortcut on the Ctrl+/ sheet is documented, every link and tour stop lands, and no internal name reaches a
-// page a person reads. The console's commands are held to mlink's own /help, which the guide's chapter points to.
+// page a person reads. The console's commands are held to mlink's own /help, which the guide's chapter points to. No
+// other suite reads the guide.
 internal static class HelpGuideChecks
 {
     public static async Task RunAsync()
@@ -97,6 +99,15 @@ internal static class HelpGuideChecks
             string.Join("\n", console.Blocks.Select(HelpGuide.PlainText)).Contains("mlink", StringComparison.Ordinal));
         // Marking everything read is a command a person looks for by name.
         Check(string.Join("\n", console!.Blocks.Select(HelpGuide.PlainText)).Contains("/read all", StringComparison.Ordinal), "the console chapter doesn't name /read all");
+        // What a person with a server of their own comes here for, by section and one term rather than by sentence, so
+        // the guide can be reworded: Tailscale away from home, forgetting a server by its button's name, and what
+        // Tailscale's own servers learn.
+        string Section(string id) => string.Join("\n", (guide.ChapterOf(id)?.Blocks ?? []).SkipWhile(b => b is not HelpBlock.Heading h || h.Id != id).Skip(1)
+            .TakeWhile(b => b is not HelpBlock.Heading { Level: 3 }).Select(HelpGuide.PlainText));
+        foreach (var (section, term) in new[] { ("messages-server", "Tailscale"), ("messages-server", "Tailnet Lock"), ("messages-server", ServerWords.Forget), ("own-server", "Tailscale") })
+            Check(Section(section).Contains(term, StringComparison.Ordinal), $"the guide's {section} section doesn't mention {term}");
+        Check(Section("what-leaves").Split('\n').Any(line => line.Contains("Tailscale", StringComparison.Ordinal) && line.Contains("coordination server", StringComparison.OrdinalIgnoreCase)),
+            "the guide's privacy text doesn't say what Tailscale's coordination servers learn");
         // People read it: no internal names, no notes for the developer.
         foreach (var word in new[] { "Beeper", "UNCONFIRMED", "TODO", "helper.log", "mautrix", ".cs:", "ViewModel" })
             Check(!text.Contains(word, StringComparison.Ordinal), "the guide says " + word);
@@ -105,7 +116,7 @@ internal static class HelpGuideChecks
         Check(guide.Search("send later").FirstOrDefault()?.Chapter.Id == "writing-and-sending");
         Check(guide.Search("pair again").Any(r => r.Chapter.Id is "services" or "troubleshooting" or "basics"));
         Check(guide.Chapters.Select(c => c.Id).Distinct().Count() == guide.Chapters.Count);
-        Console.WriteLine($"PASS Help guide shipped: {guide.Chapters.Count} chapters, links land, every shortcut documented, the console chapter there, no internal names");
+        Console.WriteLine($"PASS Help guide shipped: {guide.Chapters.Count} chapters, links land, every shortcut documented, the console chapter, Tailscale and forgetting a server there, no internal names");
     }
 
     // mlink's /help names every console command, in its index and in its group; what the console left to the app is

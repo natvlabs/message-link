@@ -185,8 +185,10 @@ with `global.json`. Record the results on the PR.
   - A behavior change needs focused checks that show the new behavior.
   - Shared, high-risk or uncertain changes need the full local contract harness with Python and the other
     applicable checks above, once on the final code combined with current `main`.
-  - Ordinary prose and a version bump alone need no app run. Check links and examples in guides. Shipped help
-    is an input to `HelpGuideChecks`. Android-only changes use the Android checks above.
+  - Ordinary prose and a version bump alone need no app run. Check links and examples in guides. Only
+    `HelpGuideChecks` reads the in-app guide. Android-only changes use the Android checks above.
+  - Other Markdown the harness reads, with its `--only` words: `docs/protocol.md` is `ProtocolDoc`, `SECURITY.md` is
+    `SecurityPage`, `THIRD_PARTY_NOTICES.md` is `HermesClient` and the server README is `ServerLimits,SpaceReset`.
 - **Reuse a pass** when the inputs are unchanged. If either branch moves, check the diff and rerun the
   checks the changed inputs need.
 - **After merging**, do not repeat the suite or probes for landing or packaging.

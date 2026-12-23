@@ -6,7 +6,6 @@ using MessageLink.App.Services.Move;
 using MessageLink.Client;
 using MessageLink.Core.Services;
 using MessageLink.Server;
-using MessageLink.Presentation.Help;
 using MessageLink.Protocol;
 using JoinRequests = MessageLink.Server.Network.JoinRequests;
 using static NetworkRig;
@@ -452,10 +451,7 @@ internal static class ServerSetupChecks
         foreach (var sentence in all)
             foreach (var word in forbidden)
                 Check(!sentence.Contains(word, StringComparison.OrdinalIgnoreCase), $"\"{sentence}\" says {word}");
-        var guide = HelpGuide.Load().AllText;
-        Check(guide.Contains("Using a Message Link Server", StringComparison.Ordinal) && guide.Contains(ServerWords.Forget, StringComparison.Ordinal)
-            && guide.Contains("Connect", StringComparison.Ordinal), "the guide does not describe the dialog");
-        Console.WriteLine("PASS The screen's words are plain (no internal names) and the guide describes it");
+        Console.WriteLine("PASS The screen's words are plain (no internal names)");
     }
 
     private static void Wiring()
