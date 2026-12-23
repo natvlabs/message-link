@@ -1429,6 +1429,9 @@ internal static partial class ServerScheduledChecks
     private static async Task ManyNumberedRowsNamedAsync()
     {
         using var host = new Host();
+        // This server's own load ends before there are rows to name. Still running, it would name some of them itself
+        // and move them under the next server's writes.
+        await host.Scheduled!.StartAsync();
         string Key(string id) => SharedCategories.Scheduled.KeyOf(Profile, id);
         var items = Enumerable.Range(0, SharedLimits.PageRows + 1)
             .Select(i => new ScheduledSend($"host:scheduled:many-{i:D4}", Chat, Words, Start.AddDays(2), Start.AddDays(-1))).ToList();
@@ -1451,6 +1454,8 @@ internal static partial class ServerScheduledChecks
     private static async Task NumberedRowsNamedAsync()
     {
         using var host = new Host();
+        // Loaded before there are any rows, so it is the next server that names them.
+        await host.Scheduled!.StartAsync();
         var late = new ScheduledSend("host:scheduled:numbered", Chat, Words, Start.AddMinutes(-30), Start.AddDays(-1), State: ScheduledSendState.NotSent, Reason: ScheduledSendReason.Late);
         var waiting = new ScheduledSend("host:scheduled:numbered-later", Chat, Words, Start.AddDays(2), Start.AddDays(-1));
         string Key(string id) => SharedCategories.Scheduled.KeyOf(Profile, id);
