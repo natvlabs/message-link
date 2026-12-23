@@ -292,8 +292,12 @@ class Profiles(unittest.TestCase):
         self.env.start()
         for name in ("API_SERVER_HOST", "API_SERVER_PORT"):
             os.environ.pop(name, None)
+        # Not in WSL, wherever these run: a computer there opens every address.
+        self.wsl = mock.patch.object(setup, "wsl_nat", return_value=False)
+        self.wsl.start()
 
     def tearDown(self):
+        self.wsl.stop()
         self.env.stop()
         shutil.rmtree(os.path.dirname(self.home), ignore_errors=True)
 

@@ -1444,6 +1444,15 @@ case " $* " in
 esac
 exit 64
 '''
+# What the kernel allows, so no result depends on the machine the checks run on. RESTRICTED=1 is Ubuntu's default since 24.04.
+KERNEL_CAT = r'''#!/bin/sh
+case "$1" in
+    /proc/sys/user/max_user_namespaces) echo 1000 ;;
+    /proc/sys/kernel/unprivileged_userns_clone) echo 1 ;;
+    /proc/sys/kernel/apparmor_restrict_unprivileged_userns) echo "${RESTRICTED:-0}" ;;
+    *) exec /bin/cat "$@" ;;
+esac
+'''
 # What dpkg says of a package that is not whole: removed with its settings left, and an install that ended midway.
 NOT_WHOLE = ['deinstall ok config-files', 'install ok half-installed', 'install reinstreq half-installed', 'install ok unpacked']
 CHROME_LIST = 'deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main\n'
@@ -1618,7 +1627,7 @@ class UpdateChecks(unittest.TestCase):
             self.assertEqual(len(re.findall(r'^[^#\n]*\bdpkg(?:-query)? -', script, re.M)), 1, 'only the helper asks dpkg')
 
     def run_google_step(self, installed, sources, prepare=None, **environment):
-        """install.sh's own Google step, as the update runs it, with apt, dpkg, curl and gpg stand-ins and its paths in a temporary folder."""
+        """install.sh's own Google step, as the update runs it, with apt, dpkg, curl, gpg and kernel stand-ins and its paths in a temporary folder."""
         install = (ROOT / 'docker/messages-server/systemd/install.sh').read_text()
         between = lambda start, end: install[install.index(start):install.index(end)]
         helper = re.search(r'^packages_installed\(\) \{\n.*?^\}\n', install, re.M | re.S)
@@ -1642,7 +1651,7 @@ class UpdateChecks(unittest.TestCase):
             down = '#!/bin/sh\n[ -z "${DOWN:-}" ] || exit 100\n'
             for name, source in {'apt-get': down, 'curl': down + 'while [ "$1" != -o ]; do shift; done; echo "$2" >> "$FETCHED"; echo key > "$2"\n',
                                  'mktemp': '#!/bin/sh\n[ -z "${NO_TEMP:-}" ] || exit 1\nexec /usr/bin/mktemp "$@"\n', 'gpg': GPG,
-                                 'dpkg-query': DPKG_QUERY,
+                                 'dpkg-query': DPKG_QUERY, 'cat': KERNEL_CAT,
                                  'google-chrome-stable': '#!/bin/sh\necho Google Chrome 101\n'}.items():
                 (commands / name).write_text(source)
                 (commands / name).chmod(0o755)
@@ -1669,6 +1678,15 @@ class UpdateChecks(unittest.TestCase):
                 if goes_in:
                     self.assertEqual('WARNING' in result.stderr, down == '1', result.stderr)
         self.assertEqual(self.run_google_step(needs + ' google-chrome-stable', [])[1], ['google-chrome.list'])
+
+    def test_a_kernel_that_restricts_chromes_sandbox_is_said_and_the_release_goes_in(self):
+        needs = 'xvfb libxcb-xtest0 util-linux curl gnupg fonts-liberation google-chrome-stable'
+        for restricted in ['0', '1']:
+            with self.subTest(restricted=restricted):
+                result, _ = self.run_google_step(needs, ['google-chrome.sources'], RESTRICTED=restricted)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('the release goes in', result.stdout)
+                self.assertEqual('user namespaces' in result.stderr, restricted == '1', result.stderr)
 
     def test_a_package_that_is_not_whole_is_not_taken_for_installed_while_apt_is_down(self):
         whole = {name: 'install ok installed' for name in 'xvfb libxcb-xtest0 util-linux curl gnupg fonts-liberation google-chrome-stable'.split()}
