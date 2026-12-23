@@ -55,7 +55,10 @@ internal static class GooglePlaceholderChecks
         Check(Drain(backend).Count == 0, "the discarded placeholder came out at the limit");
         CheckDropped(backend, "stop");
 
-        // A picture from someone new: held while it downloads, then everything in order once it is whole.
+        // A picture from someone new: held while it downloads, then everything in order once it is whole. The picture ends
+        // this hold, never the limit, so the limit is out of reach of a stall.
+        var limit = backend.ArrivalHoldLimit;
+        backend.ArrivalHoldLimit = TimeSpan.FromMinutes(1);
         Message(backend, "b1", "new", "INCOMING_AUTO_DOWNLOADING", now);
         Message(backend, "m2", "new", "TOMBSTONE_ONE_ON_ONE_SMS_CREATED", now);
         Chat(backend, "new", now);
@@ -66,21 +69,20 @@ internal static class GooglePlaceholderChecks
             events.Select(e => e.Kind).SequenceEqual([RealtimeKind.MessageChanged, RealtimeKind.MessageChanged, RealtimeKind.ChatChanged, RealtimeKind.MessageChanged]),
             "the held conversation was not released whole and in order");
         Check(events[0].IsNewMessage == true, "the released first message lost its new-message mark, so it would not notify");
+        backend.ArrivalHoldLimit = limit;
 
         // One that never settles is let out at the limit; a plain text from someone new is never held.
         Message(backend, "c1", "slow", "INCOMING_AUTO_DOWNLOADING", now);
         Check(Drain(backend).Count == 0);
-        // Fixed: the placeholder's hold limit is real time, and it has to run out.
-        await Task.Delay(300);
-        Check(Drain(backend).Count == 1, "an unsettled conversation was never let out");
+        events = await Until(() => Drain(backend), found => found.Count > 0, "an unsettled conversation let out at the limit");
+        Check(events.Count == 1, "an unsettled conversation was let out more than once");
         Message(backend, "d1", "text", "INCOMING_COMPLETE", now);
         Check(Drain(backend).Count == 1, "a whole first message was held");
 
         // A placeholder the clients already saw (the hold had run out) is taken back when its message moves.
         Message(backend, "e1", "late", "INCOMING_AUTO_DOWNLOADING", now);
-        // Fixed: the placeholder's hold limit is real time, and it has to run out.
-        await Task.Delay(300);
-        Check(Drain(backend).Count == 1);
+        events = await Until(() => Drain(backend), found => found.Count > 0, "the placeholder shown at the limit");
+        Check(events.Count == 1, "the placeholder was shown more than once");
         Message(backend, "e1", "group", "INCOMING_COMPLETE", now, update: true);
         events = Drain(backend);
         Check(events.Any(e => e is { Kind: RealtimeKind.ChatDeleted, ChatId: "google-direct:late" }), "a placeholder already shown was not taken back");
