@@ -1918,6 +1918,9 @@ internal static partial class WholeHistoryChecks
             await Until(() => (service.ReadsOf(X) == reads + 1), "the open's retry reads at its own time");
             Console.WriteLine("PASS A refresh queued while an open's read fails waits for the budget; the open's retry reads at its own time");
 
+            // The service counts a read as it starts. An open in the moment the read settles finds the conversation
+            // read just now and queues nothing, so the next waits for the line written after that.
+            await Until(() => { lock (lines) return lines.Any(line => line.Contains(" reason=open outcome=joined ", StringComparison.Ordinal)); }, "the retry's read settles");
             reads = service.ReadsOf(X);
             hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             // Stale only once a millisecond has passed since the last read (OpenRefreshAfter is zero here).
@@ -1971,7 +1974,9 @@ internal static partial class WholeHistoryChecks
             service.Emit(new RealtimeEvent(RealtimeKind.MessageChanged, X, null));
             await Until(() => (service.ReadsOf(X) == reads + 1), "the background refresh reads within the budget");
             Volatile.Write(ref budget, false);
-            // Fixed: the walker re-queues work the budget refuses, so no state says the retry was put off.
+            // Counted as it starts; only once it has settled does it retire the retry.
+            await Until(() => history.Queued == 0, "the refresh's read settles and retires the open's retry");
+            // Fixed: past the retry's time, when one kept somewhere would read.
             await Task.Delay(1400);
             Check(service.ReadsOf(X) == reads + 1 && history.Queued == 0, "an open's retry read again after a refresh had read the conversation, past the spent budget");
             await history.GetMessagesAsync(X);
