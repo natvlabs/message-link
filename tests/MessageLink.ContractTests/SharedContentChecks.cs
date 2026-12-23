@@ -55,8 +55,8 @@ internal static class SharedContentChecks
         Check(groups.Select(group => group.Items.Count).SequenceEqual([1, 2]) && groups[0].Heading == "Today" && groups[1].Heading == PhotoGalleryGrouping.Heading(older.Timestamp, now));
         // Read again: a reaction changes the message and not its tile, a picture the phone has finished downloading does.
         var again = SharedMedia.Collect([older with { Text = "edited" }, sentAgain]);
-        Check(again.Zip(all).All(pair => pair.First.Draws(pair.Second)));
-        Check(!all[0].Draws(all[0] with { Attachment = all[0].Attachment with { Availability = "preview" } }) && !all[0].Draws(all[1]));
+        Check(again.Select(item => item.Drawn).SequenceEqual(all.Select(item => item.Drawn)));
+        Check(all[0].Drawn != (all[0] with { Attachment = all[0].Attachment with { Availability = "preview" } }).Drawn && all[0].Drawn != all[1].Drawn);
         Console.WriteLine("PASS Shared media lists a picture carried by two messages once, with its newest message, under its day's heading");
     }
     // A list that is matched to what is wanted keeps the rows both have, whatever came, went or moved.
@@ -68,7 +68,7 @@ internal static class SharedContentChecks
         int To(params string[] wanted)
         {
             changes = 0;
-            CollectionReordering.Match(listed, wanted, (row, wants) => row == wants, wants => wants);
+            CollectionReordering.Match(listed, wanted, row => row, wants => wants, wants => wants);
             Check(listed.SequenceEqual(wanted));
             return changes;
         }
@@ -79,17 +79,38 @@ internal static class SharedContentChecks
         To("e", "d", "c", "a", "new");
         To("x", "c", "y");
         Check(To() == 3);
-        // One row gone from a long list costs a few passes over it, not one for each row.
-        var numbers = new System.Collections.ObjectModel.ObservableCollection<int>(Enumerable.Range(0, 1000));
-        var compared = 0;
-        CollectionReordering.Match(numbers, [.. Enumerable.Range(1, 999)], (row, wants) => { compared++; return row == wants; }, wants => wants);
-        Check(numbers.SequenceEqual(Enumerable.Range(1, 999)) && compared < 5000);
-        // The rows themselves are kept through a reversal, not made again: a row can know a download under way.
-        object[] first = [new(), new(), new()];
-        var rows = new System.Collections.ObjectModel.ObservableCollection<(int Id, object Row)>([(1, first[0]), (2, first[1]), (3, first[2])]);
-        CollectionReordering.Match<(int Id, object Row), int>(rows, [3, 2, 4, 1], (row, id) => row.Id == id, id => (Id: id, Row: new object()));
-        Check(rows.Select(row => row.Id).SequenceEqual([3, 2, 4, 1]) && rows[0].Row == first[2] && rows[1].Row == first[1] && rows[3].Row == first[0]);
+        // Two that look the same are two rows, whichever goes.
+        To("b", "a", "a"); To("a", "b"); To("a", "b", "a", "a"); To("a", "a", "b");
+        // Any list from any other, against the plainest rule: the wanted order, and every row that could stay is the object it was.
+        var random = new Random(7);
+        for (var round = 0; round < 2000; round++)
+        {
+            int[] before = [.. Enumerable.Range(0, random.Next(9)).Select(_ => random.Next(6))], after = [.. Enumerable.Range(0, random.Next(9)).Select(_ => random.Next(6))];
+            var rows = new System.Collections.ObjectModel.ObservableCollection<Row>(before.Select(id => new Row(id)));
+            var first = rows.ToArray();
+            CollectionReordering.Match(rows, after, row => row.Id, id => id, id => new Row(id));
+            Check(rows.Select(row => row.Id).SequenceEqual(after) && rows.Distinct().Count() == after.Length);
+            Check(rows.Count(first.Contains) == after.GroupBy(id => id).Sum(group => Math.Min(group.Count(), before.Count(id => id == group.Key))));
+        }
+        // A long list is walked a few times over, however it is filtered or turned, never once for each of its rows.
+        var numbers = new System.Collections.ObjectModel.ObservableCollection<Counted>(Enumerable.Range(0, 1000).Select(n => new Counted(n)));
+        foreach (var wanted in new[] { Enumerable.Range(1, 999), Enumerable.Range(1, 999).Where(n => n % 2 == 0), Enumerable.Range(0, 1000), Enumerable.Range(0, 1000).Reverse() })
+        {
+            Counted[] next = [.. wanted.Select(n => new Counted(n))];
+            Counted.Compared = 0;
+            CollectionReordering.Match(numbers, next, row => row, row => row, row => row);
+            Check(numbers.Select(row => row.Id).SequenceEqual(next.Select(row => row.Id)) && Counted.Compared < 20_000);
+        }
         Console.WriteLine("PASS A shared content list keeps the rows it still wants when earlier ones arrive or one goes");
+    }
+    private sealed class Row(int id) { public int Id => id; }
+    private readonly struct Counted(int id) : IEquatable<Counted>
+    {
+        public static int Compared;
+        public int Id => id;
+        public bool Equals(Counted other) { Compared++; return Id == other.Id; }
+        public override bool Equals(object? other) => other is Counted counted && Equals(counted);
+        public override int GetHashCode() => Id;
     }
     private static void Check(bool value) { if (!value) throw new InvalidOperationException("Shared content contract failed."); }
 }

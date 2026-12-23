@@ -250,7 +250,7 @@ internal sealed class SavedMessagesView : Grid
     {
         var selected = Selected;
         // Matched, so unsaving one message leaves the list where the reader had it.
-        CollectionReordering.Match(rows, saved.Where(s => SavedMessages.Matches(s, query.Text)).ToArray(), (row, wants) => row.Saved == wants, wants => new(wants));
+        CollectionReordering.Match(rows, saved.Where(s => SavedMessages.Matches(s, query.Text)).ToArray(), row => row.Saved, wants => wants, wants => new(wants));
         list.SelectedItem = rows.FirstOrDefault(row => row.Saved == selected);
         status.Text = rows.Count == 0 ? saved.Count == 0 ? "Use Save in a message's menu to keep it here. Saved items appear for accounts signed in on this PC."
             : "No saved messages match your search." : $"{rows.Count} saved {(rows.Count == 1 ? "message" : "messages")}";

@@ -5,9 +5,8 @@ namespace MessageLink.Presentation.Services;
 /// <summary>A picture or clip somebody shared, and the message it came in. <see cref="Key"/> names the picture itself.</summary>
 public sealed record SharedMediaItem(string Key, MessageAttachment Attachment, ChatMessage Message, bool IsVideo)
 {
-    /// <summary>Whether the other draws the same tile. A reaction or a receipt changes the message and not its picture.</summary>
-    public bool Draws(SharedMediaItem other) =>
-        Key == other.Key && Attachment == other.Attachment && MessageIdentity.Key(Message) == MessageIdentity.Key(other.Message);
+    /// <summary>What its tile is drawn from. A reaction or a receipt changes the message and not its picture.</summary>
+    public (string Message, MessageAttachment Attachment) Drawn => (MessageIdentity.Key(Message), Attachment);
 }
 
 /// <summary>The items under one heading of the gallery, in the order given.</summary>

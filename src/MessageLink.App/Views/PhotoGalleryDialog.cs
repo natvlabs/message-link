@@ -553,9 +553,9 @@ internal sealed partial class PhotoGalleryDialog
 
         // Matched rather than replaced, so earlier photos arriving leave the drawn ones and the reader's place alone.
         var sections = SharedMedia.Group(wanted, DateTimeOffset.Now);
-        CollectionReordering.Match(groups, sections, (group, wants) => group.Heading == wants.Heading, wants => new(wants.Heading, wants.Items));
+        CollectionReordering.Match(groups, sections, group => group.Heading, wants => wants.Heading, wants => new(wants.Heading, wants.Items));
         for (var index = 0; index < sections.Count; index++)
-            CollectionReordering.Match(groups[index], sections[index].Items, (item, wants) => item.Draws(wants), wants => wants);
+            CollectionReordering.Match(groups[index], sections[index].Items, item => item.Drawn, wants => wants.Drawn, wants => wants);
 
         kinds.Visibility = holdsVideo ? Visibility.Visible : Visibility.Collapsed;
         earlier.Visibility = hasMore ? Visibility.Visible : Visibility.Collapsed;

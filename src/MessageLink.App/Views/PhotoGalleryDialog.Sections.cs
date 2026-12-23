@@ -74,7 +74,7 @@ internal sealed partial class PhotoGalleryDialog
         var items = SharedContent.Collect(messages.Values, section);
         if (oldestFirst) items = items.Reverse().ToArray();
         var listed = section == SharedContentKind.Links ? links : files;
-        CollectionReordering.Match(listed, items, (row, wants) => row.Draws(wants), wants => wants);
+        CollectionReordering.Match(listed, items, row => row.Drawn, wants => wants.Drawn, wants => wants);
         LetFileRowsGo();
         kinds.Visibility = Visibility.Collapsed;
         earlier.Visibility = hasMore ? Visibility.Visible : Visibility.Collapsed;
