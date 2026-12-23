@@ -166,13 +166,13 @@ internal static partial class HermesReportChecks
 
         /// <summary>A client whose every connection comes through the relay socket, as the tailnet device <paramref
         /// name="device"/>.</summary>
-        public HttpClient Relayed(string device = "100.101.102.103") => Pinned(async (_, cancellationToken) =>
+        public HttpClient Relayed(string device = "100.101.102.103", bool owners = true) => Pinned(async (_, cancellationToken) =>
         {
             var unix = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             await unix.ConnectAsync(new UnixDomainSocketEndPoint(Relay!), cancellationToken);
             var stream = new NetworkStream(unix, ownsSocket: true);
-            await stream.WriteAsync(Encoding.ASCII.GetBytes(device.Contains(':')
-                ? "PROXY TCP6 " + device + " fd7a:115c:a1e0::5 50000 8787\r\n" : "PROXY TCP4 " + device + " 100.64.0.5 50000 8787\r\n"), cancellationToken);
+            await stream.WriteAsync(Encoding.ASCII.GetBytes((device.Contains(':')
+                ? "PROXY TCP6 " + device + " fd7a:115c:a1e0::5 50000 8787" : "PROXY TCP4 " + device + " 100.64.0.5 50000 8787") + (owners ? " owner\r\n" : "\r\n")), cancellationToken);
             return stream;
         });
 
@@ -285,7 +285,7 @@ internal static partial class HermesReportChecks
 
     private static void Rendering()
     {
-        string Shown(ChatMessage message) => string.Concat(MessageText.Parse(MessageText.Markup(message)).Select(run => run.Text));
+        string Shown(ChatMessage message) => string.Concat(Runs(message).Select(run => run.Text));
         IReadOnlyList<MessageTextRun> Runs(ChatMessage message) => MessageText.Parse(MetaAiMessages.Text(message)!);
 
         var anchor = Row(Chat, "<a href=\"https://x\">y</a>");
@@ -299,19 +299,14 @@ internal static partial class HermesReportChecks
         Check(bare.Any(run => run.Link?.AbsoluteUri == "https://example.com/" && run.Text == "https://example.com") && string.Concat(bare.Select(r => r.Text)) == "See https://example.com for more",
             "a bare address in a Hermes row is still a link");
         Check(MessageText.PlainText(anchor) == "<a href=\"https://x\">y</a>", "copy, notifications and search show the row as typed");
-        // Every other service's rows are still read as HTML.
-        var other = Row("messenger:123", "<b>loud</b> &amp; <a href=\"https://example.org/\">link</a>");
-        var runs = MessageText.Parse(MessageText.Markup(other));
-        Check(runs.Any(run => run.Bold && run.Text == "loud") && runs.Any(run => run.Link?.AbsoluteUri == "https://example.org/" && run.Text == "link")
-            && string.Concat(runs.Select(r => r.Text)) == "loud & link", "a non-Hermes row stopped parsing HTML");
-        Check(MessageText.PlainText(other) == "loud & link", "a non-Hermes row's plain text");
         // mlink prints the same literal words.
         Check(ConsoleLineFormatter.Words(anchor) == "<a href=\"https://x\">y</a>", "mlink: " + ConsoleLineFormatter.Words(anchor));
         Check(ConsoleLineFormatter.Words(Row(Chat, "Tom &amp; Jerry")) == "Tom &amp; Jerry", "mlink decoded an entity");
-        Check(ConsoleLineFormatter.Words(other) == "loud & link", "mlink stopped reading HTML for other services");
+        Check(ConsoleLineFormatter.Words(Row("messenger:123", "<b>loud</b> &amp; more")) == "<b>loud</b> &amp; more", "mlink read another service's words as markup");
         // A right-to-left override never reaches a row: it is taken out on the way in.
+        Check(AgentReportRules.Clean("a\u200Bb\U000E0061c\u3164\r\n\u2764\uFE0F") == "abc\n\u2764\uFE0F" && AgentReportRules.FileName("Inv\u200Foice\U000E0061.pdf") == "Invoice.pdf", "nothing nobody can see");
         Check(AgentReportRules.Clean("pay‮gpj.exe⁦x⁩") == "paygpj.exex" && AgentReportRules.Clean("a\u0001b\u007Fc\td\r\ne\rf") == "abc\td\ne\nf", "the cleaning");
-        Console.WriteLine("PASS Hermes reports: a Hermes row is shown as typed (an anchor, an entity and <b> stay text, a bare address stays a link) in the bubble, copy and mlink; other services' rows still read HTML");
+        Console.WriteLine("PASS Hermes reports: a Hermes row is shown as typed (an anchor, an entity and <b> stay text, a bare address stays a link) in the bubble, copy and mlink");
     }
 
     // ---- The door ----
@@ -514,6 +509,12 @@ internal static partial class HermesReportChecks
         Check((await HermesSetupChecks.RedeemAsync(door, again.Code, home)).Status == HttpStatusCode.OK && rig.Backend.ReportTokenPlace(AgentReportRules.Hash(home)) is AgentReportPlace.Home,
             "set up again at home");
         Check((await door.PostAsync(home, Text("home again"))).Delivered && (await door.PostAsync(home, Text("through the door"), via: fromHermes)).Refused, "the home code's place");
+        // A reverse proxy at home has a home address whoever it speaks for: neither a report nor the page through one.
+        void ByProxy(HttpRequestMessage request) => request.Headers.TryAddWithoutValidation("X-Forwarded-For", "192.0.2.1");
+        Check((await door.SendAsync(HttpMethod.Get, "/login", null)).Status == HttpStatusCode.OK && !door.AllLogs().Contains("reason=proxied", StringComparison.Ordinal), "the page at home");
+        Check((await door.PostAsync(home, Text("through a proxy"), ByProxy)).Refused && (await door.SendAsync(HttpMethod.Get, "/login", null, edit: ByProxy)).Status == HttpStatusCode.NotFound
+            && door.AllLogs().Contains("server network refused reason=proxied", StringComparison.Ordinal), "a proxy on the home network");
+        Check(!(await rig.MessagesAsync()).Any(m => m.Text == "through a proxy"), "a proxied report reached the thread");
         // A setup from the home network at an address in Tailscale's IPv6 range (a host running Tailscale itself) stays
         // a home one: the tie is kept, never guessed.
         var direct = rig.Backend.IssueSetupCode("mltest");
@@ -534,7 +535,7 @@ internal static partial class HermesReportChecks
         var taggedBoard = Untagged(new TailnetView("Running", Tagged: true, Devices: [new("hermes-vm", [Hermes])]));
         await using (var tagged = await Door.StartAsync(rig, relay: true, tailnet: taggedBoard))
         {
-            using var throughTagged = tagged.Relayed(Hermes);
+            using var throughTagged = tagged.Relayed(Hermes, owners: false);
             var code = rig.Backend.IssueSetupCode("mltest");
             Check((await HermesSetupChecks.ProbeAsync(tagged, code.Code, via: throughTagged)).Refused
                 && (await HermesSetupChecks.RedeemAsync(tagged, code.Code, AgentReportRules.NewToken(), via: throughTagged)).Refused, "a setup through a tagged door");

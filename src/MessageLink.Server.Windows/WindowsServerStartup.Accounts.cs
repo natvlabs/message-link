@@ -55,8 +55,7 @@ internal static partial class WindowsServerStartup
                     // pairing once the sign-in has its turn (GoogleSignInPlan).
                     await backend.SignInAsync(cookies, progress, token, pairIfRenewalCannot: true);
                     if (!Valid()) throw new InvalidOperationException("account_removed");
-                    await backend.Files.BrowserProfile.KeepAsync(result);
-                    keptProfile = backend.Files.BrowserProfile.Id == result.ProfileId;
+                    keptProfile = await backend.Files.BrowserProfile.KeepAsync(result);
                     account.Kind.SignedIn(account);
                 }
                 else

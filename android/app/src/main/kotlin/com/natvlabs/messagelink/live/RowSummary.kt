@@ -20,8 +20,9 @@ object RowSummary {
     /** The line's [kind] and [words], [newest], the message a message line words, and the row's [time]; null when the list gives it none. */
     data class Line(val kind: Kind, val words: String, val newest: Message?, val time: Instant?)
 
-    // Google's reaction previews look like: 😂 to " Unfortunate looking ".
-    private val reaction = Regex("^(\\S{1,16}) to [\"“]\\s*(.*?)\\s*[\"”]$")
+    // Google's reaction previews look like: 😂 to " Unfortunate looking ". Everything between the outer quotes is one group, trimmed after the match: a
+    // pattern that also sought the spaces inside the quotes would try every way to split a long run of them, and a message can be nothing else.
+    private val reaction = Regex("^(\\S{1,16}) to [\"“]([\\s\\S]*)[\"”]$")
 
     fun of(chat: Chat, view: InboxView = InboxView.All): Line {
         val newest = chat.newest
@@ -52,14 +53,15 @@ object RowSummary {
     fun words(message: Message, group: Boolean, members: List<String>): String {
         val text = messageWords(message)
         val sender = if (group && !message.outgoing) sender(message.sender?.name, members) else null
-        val match = reaction.matchEntire(text)
-        if (match != null && match.groupValues[1].none { it.isLetterOrDigit() }) {
+        reaction.matchEntire(text)?.destructured?.let { (emoji, inside) ->
+            val quoted = inside.trim()
+            if (emoji.any { it.isLetterOrDigit() } || '\n' in quoted) return@let
             val who = when {
                 message.outgoing -> "You reacted "
                 sender != null -> "$sender reacted "
                 else -> "Reacted "
             }
-            return "$who${match.groupValues[1]} to “${match.groupValues[2]}”"
+            return "$who$emoji to “$quoted”"
         }
         return when {
             message.outgoing -> "You: $text"

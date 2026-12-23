@@ -6,6 +6,7 @@ require (
 	go.mau.fi/mautrix-gvoice v0.2612.1-0.20261222153708-600ec40e07f4
 	go.mau.fi/util v0.12.0
 	google.golang.org/protobuf v1.36.12
+	messagelink.local/hostpipe v0.0.0
 )
 
 require (
@@ -17,3 +18,6 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
+
+// What a helper may write to the app.
+replace messagelink.local/hostpipe => ../../hostpipe

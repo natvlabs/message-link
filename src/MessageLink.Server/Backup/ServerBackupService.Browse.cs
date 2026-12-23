@@ -1,4 +1,5 @@
 using MessageLink.App.Services.Backup;
+using MessageLink.Storage;
 
 namespace MessageLink.Server.Backup;
 
@@ -28,8 +29,10 @@ internal sealed partial class ServerBackupService
     private static readonly TimeSpan DriveWait = TimeSpan.FromSeconds(2);
 
     /// <summary>The folders at one place; an empty one is the start. A place that isn't there opens the nearest one
-    /// above it that is.</summary>
-    public FolderListing BrowseFolders(string? place)
+    /// above it that is. A network path names a file server by itself, and Windows signs in to whichever it is given, so
+    /// one opens only with <paramref name="network"/>, but for the share the folder in use is on; else it is "network"
+    /// and nothing is reached.</summary>
+    public FolderListing BrowseFolders(string? place, bool network)
     {
         place = place?.Trim().Trim('"');
         if (string.IsNullOrEmpty(place)) return Start("ok");
@@ -40,6 +43,8 @@ internal sealed partial class ServerBackupService
             full = Path.GetFullPath(place);
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return Start("not_full"); }
+        if (!network && OperatingSystem.IsWindows() && Path.GetPathRoot(full) is { } share && share.StartsWith(@"\\", StringComparison.Ordinal)
+            && !string.Equals(share, Path.GetPathRoot(LocalFolder), StringComparison.OrdinalIgnoreCase)) return Start("network");
         // A typo (/backup for /backups) is said, not silently swapped for the folder above it.
         var outcome = "ok";
         while (!Directory.Exists(full))
@@ -185,7 +190,7 @@ internal sealed partial class ServerBackupService
             // waits at most the same two seconds, since a network mount whose server is gone never answers. One that
             // doesn't answer in time is listed without its free space, unless its path is the server's own.
             var mounts = (Mounts() ?? []).Select(mount => (Mount: mount, Facts: Task.Run(() =>
-                Directory.Exists(mount) && !Inside(mount, paths.Data) && !Inside(mount, paths.Keys) ? (Show: true, Free: FreeAt(mount)) : (Show: false, Free: (long?)null)))).ToArray();
+                Directory.Exists(mount) && !Inside(mount, paths.Data) && !Inside(mount, paths.Keys) ? (Show: true, Free: DiskSpace.Free(mount)) : (Show: false, Free: (long?)null)))).ToArray();
             Task.WaitAll(mounts.Select(mount => (Task)mount.Facts).ToArray(), DriveWait);
             foreach (var (mount, facts) in mounts)
             {
@@ -219,13 +224,6 @@ internal sealed partial class ServerBackupService
     {
         var boundary = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         return path == boundary || path.StartsWith(boundary + "/", StringComparison.Ordinal);
-    }
-
-    // The free space where a Linux folder is (statvfs), or null when it can't be told.
-    private static long? FreeAt(string folder)
-    {
-        try { return new DriveInfo(folder).AvailableFreeSpace; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
     // Linux's mounted folders, or null where there are none to tell apart (Windows).

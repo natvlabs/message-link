@@ -28,24 +28,24 @@ internal static partial class ServerBackupChecks
         hidden.Attributes |= FileAttributes.Hidden;
         File.WriteAllText(Path.Combine(place, "a file.txt"), "not a folder");
 
-        var listed = service.BrowseFolders(place);
+        var listed = service.BrowseFolders(place, network: true);
         Check(listed.Outcome == "ok" && listed.Place == place && listed.Up == root, "place " + listed.Place + " up " + listed.Up);
         Check(listed.Folders.Select(f => f.Name).SequenceEqual(["Alpha", "beta"]) && listed.Folders[0].Path == Path.Combine(place, "Alpha"),
             "listed: " + string.Join(", ", listed.Folders.Select(f => f.Name)));
-        Check(service.BrowseFolders(place + Path.DirectorySeparatorChar).Place == place, "a trailing separator is another place");
+        Check(service.BrowseFolders(place + Path.DirectorySeparatorChar, network: true).Place == place, "a trailing separator is another place");
 
-        var nearest = service.BrowseFolders(Path.Combine(place, "Alpha", "not there", "deeper"));
+        var nearest = service.BrowseFolders(Path.Combine(place, "Alpha", "not there", "deeper"), network: true);
         Check(nearest.Outcome == "nearest" && nearest.Place == Path.Combine(place, "Alpha"), "a missing place didn't open the nearest one, saying so: " + nearest.Place);
         // Sorted before the most are cut: the first by name, whatever order the disk keeps them in.
         var many = Path.Combine(place, "many");
         foreach (var n in Enumerable.Range(0, BackupFolderBrowser.Most + 5).Reverse()) Directory.CreateDirectory(Path.Combine(many, $"f{n:0000}"));
-        var cut = service.BrowseFolders(many);
+        var cut = service.BrowseFolders(many, network: true);
         Check(cut.More && cut.Folders.Count == BackupFolderBrowser.Most && cut.Folders[0].Name == "f0000" && cut.Folders[^1].Name == $"f{BackupFolderBrowser.Most - 1:0000}", "the most shown aren't the first by name");
-        Check(service.BrowseFolders(Path.Combine(paths.Data, "inside")) is { Outcome: "internal", Place: null }, "the server's own data was browsed");
-        Check(service.BrowseFolders("relative") is { Outcome: "not_full", Place: null } && service.BrowseFolders(null) is { Outcome: "ok", Place: null });
+        Check(service.BrowseFolders(Path.Combine(paths.Data, "inside"), network: true) is { Outcome: "internal", Place: null }, "the server's own data was browsed");
+        Check(service.BrowseFolders("relative", network: true) is { Outcome: "not_full", Place: null } && service.BrowseFolders(null, network: true) is { Outcome: "ok", Place: null });
 
         // The start: the drives on Windows, the mapped folders then the whole tree on Linux.
-        var start = service.BrowseFolders("");
+        var start = service.BrowseFolders("", network: true);
         if (OperatingSystem.IsWindows()) Check(start.Folders.Any(f => string.Equals(f.Path, Path.GetPathRoot(root), StringComparison.OrdinalIgnoreCase)), "the start lacks the system drive");
         else Check(start.Folders[^1].Path == "/", "the start lacks the whole tree");
 
@@ -59,10 +59,10 @@ internal static partial class ServerBackupChecks
         {
             // Another spelling of the server's own folder is known by its final path, as the file system names it; a
             // device path is refused outright.
-            Check(service.BrowseFolders(paths.Data.ToUpperInvariant()) is { Outcome: "internal", Place: null } && service.MakeFolder(paths.Data.ToUpperInvariant(), "x") == "internal"
+            Check(service.BrowseFolders(paths.Data.ToUpperInvariant(), network: true) is { Outcome: "internal", Place: null } && service.MakeFolder(paths.Data.ToUpperInvariant(), "x") == "internal"
                 && string.Equals(ServerBackupService.FinalPath(paths.Data.ToUpperInvariant()), paths.Data, StringComparison.Ordinal), "another spelling of the server's own folder: " + ServerBackupService.FinalPath(paths.Data.ToUpperInvariant()));
-            Check(service.BrowseFolders(@"\\?\" + paths.Data) is { Outcome: "not_full", Place: null } && service.MakeFolder(@"\\?\" + paths.Data, "x") == "missing"
-                && service.ChooseFolder(@"\\?\" + paths.Data) == "not_full" && service.ChooseFolder(@"\??\" + paths.Data) == "not_full" && service.BrowseFolders(@"\??\" + paths.Data).Place is null
+            Check(service.BrowseFolders(@"\\?\" + paths.Data, network: true) is { Outcome: "not_full", Place: null } && service.MakeFolder(@"\\?\" + paths.Data, "x") == "missing"
+                && service.ChooseFolder(@"\\?\" + paths.Data) == "not_full" && service.ChooseFolder(@"\??\" + paths.Data) == "not_full" && service.BrowseFolders(@"\??\" + paths.Data, network: true).Place is null
                 && !Directory.Exists(Path.Combine(paths.Data, "x")), "a device path reached the server's own folder");
         }
 
@@ -88,7 +88,7 @@ internal static partial class ServerBackupChecks
         var stamp = new DateTime(2026, 11, 20, 3, 0, 0, DateTimeKind.Utc);
         File.SetLastWriteTimeUtc(older, stamp.AddDays(-19));
         File.SetLastWriteTimeUtc(newer, stamp);
-        var found = service.BrowseFolders(place).Backups;
+        var found = service.BrowseFolders(place, network: true).Backups;
         Check(found is { Count: 2 } && found.Newest == new DateTimeOffset(stamp), $"backups found: {found?.Count} newest {found?.Newest}");
     }
 

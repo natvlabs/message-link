@@ -105,10 +105,14 @@ fun MessageLinkApp() {
         val settle = rememberCoroutineScope()
 
         fun open(id: String) {
+            // The one already open stays as it is: made again, its visit would end, and with it what holds back its read (ReadGate).
+            if (backStack.lastOrNull() == ConversationKey(id)) return
             // Opening another conversation replaces the one open rather than stacking behind it.
             if (backStack.lastOrNull() is ConversationKey) backStack.removeAt(backStack.lastIndex)
             backStack.add(ConversationKey(id))
         }
+        // The person's own choice of a conversation, by its row or its name.
+        fun pick(id: String) { store.picked(id); open(id) }
 
         // Tailscale's sign-in page opens in a Custom Tab over the app, from the first screen, the inbox when Tailscale signed the phone out, or
         // Settings; the app comes back by itself once the node is signed in (InboxStore.returnFromSignIn). Only a web page: the link comes from Tailscale's
@@ -160,7 +164,7 @@ fun MessageLinkApp() {
                         InboxScreen(
                             store = store,
                             selectedId = if (twoPane) (backStack.lastOrNull() as? ConversationKey)?.id else null,
-                            onOpen = { open(it.id) },
+                            onOpen = { pick(it.id) },
                             onNewChat = { newChat = true },
                             onClose = { if (backStack.lastOrNull() is ConversationKey) backStack.removeAt(backStack.lastIndex) },
                             onSettings = { backStack.add(SettingsKey) },
@@ -176,16 +180,16 @@ fun MessageLinkApp() {
             )
             // Moves the playing voicemail along, wherever it is shown.
             Playbacks.Driver()
-            if (newChat) NewChatSheet(store, onPick = { store.promote(it); open(it); newChat = false; newChatTyped = "" }, onDismiss = { newChat = false; newChatTyped = "" }, typed = newChatTyped)
+            if (newChat) NewChatSheet(store, onPick = { store.promote(it); pick(it); newChat = false; newChatTyped = "" }, onDismiss = { newChat = false; newChatTyped = "" }, typed = newChatTyped)
             // A number the dialer's Message (or an sms: link) asked to text: its Google Messages conversation once connected, or New chat with the number
             // typed in when that cannot open (the sample, no Google Messages account, the server said no).
             val connected = store.link is com.natvlabs.messagelink.protocol.Link.Connected
             LaunchedEffect(store.texting, connected) {
                 val to = store.texting ?: return@LaunchedEffect
                 if (store.mode is Mode.Live && !connected) return@LaunchedEffect
-                val id = if (store.mode is Mode.Live) store.openTexting(to) else null
+                val opened = store.mode is Mode.Live && store.openTexting(to)
                 store.textingDone()
-                if (id != null) open(id) else { newChatTyped = to.number; newChat = true }
+                if (!opened) { newChatTyped = to.number; newChat = true }
             }
             // An open conversation that became part of a merge (merged from its own screen, or on the PC) follows it in place: its own row is gone, and
             // its screen would draw nothing until backed out of.
@@ -213,19 +217,16 @@ fun MessageLinkApp() {
             // A tapped notification's conversation, once the list has it: in place, with no slide over a list the person never asked to see. The
             // transition is picked as the scene changes, a frame or two on, so it is let go of after that.
             // Keyed on the list's id for it, read from the list as it is: a refreshed list of the same size that now has it opens it too. Asked
-            // for once: openRequestDone lets the request go.
-            val askedId = store.openRequest?.let(store::listIdOf)
-            LaunchedEffect(store.openRequest, askedId) {
-                store.openRequest ?: return@LaunchedEffect
-                askedId?.let { id ->
-                    val outside = store.openFromOutside
-                    // For the diary: asked before open() changes what is last.
-                    val animated = !outside && openSlides(twoPane, backStack.lastOrNull(), id)
-                    if (outside) instant = true
-                    open(id)
-                    store.openRequestDone(animated)
-                    if (outside) settle.launch { repeat(3) { androidx.compose.runtime.withFrameNanos { } }; instant = false }
-                }
+            // for once: openingRequest lets the request go.
+            val listed = store.listedRequest
+            LaunchedEffect(listed) {
+                val (request, id) = listed ?: return@LaunchedEffect
+                val outside = request.fromOutside
+                // Before open(): the inbox is to know who asked for it first (LiveInbox.asked), and for the diary what is last has not changed yet.
+                if (!store.openingRequest(request, id, animated = !outside && openSlides(twoPane, backStack.lastOrNull(), id))) return@LaunchedEffect
+                if (outside) instant = true
+                open(id)
+                if (outside) settle.launch { repeat(3) { androidx.compose.runtime.withFrameNanos { } }; instant = false }
             }
             // Notifications, asked for once, when the server first takes this phone's push address. Counted as asked only once answered: a phone that
             // signs up while the app is behind another (pushes turned on from the PC) would never be shown the question, as Android
@@ -248,7 +249,12 @@ fun MessageLinkApp() {
                 notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
             // Something shared from another app: which conversation it goes to; it then waits in that composer.
-            store.sharing?.let { shared -> com.natvlabs.messagelink.ui.ShareSheet(store, shared, onPick = { store.shareTo(it); open(it) }, onDismiss = { store.dropShare() }) }
+            store.sharing?.let { shared ->
+                androidx.compose.runtime.key(shared) {
+                    LaunchedEffect(Unit) { store.shareAsked(shared) }
+                    com.natvlabs.messagelink.ui.ShareSheet(store, shared, onPick = { store.shareTo(it); pick(it) }, onDismiss = { store.dropShare() })
+                }
+            }
         }
         }
     }

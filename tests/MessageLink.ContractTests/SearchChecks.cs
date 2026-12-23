@@ -10,7 +10,7 @@ internal static class SearchChecks
         var chat = new ChatSummary("c", "a", "Test", "Unknown network", "unknown", null, 0, false, false, false, false, null, null, [], null, null, ChatCapabilities.Unknown, [], 0);
         var hit = new SearchHit(chat, new ChatMessage("m", "c", "", null, DateTimeOffset.Parse("2026-09-09T12:00:00Z"), "1", "<b>Hello</b>", null,
             false, false, false, null, null, [], [], new(null, null, null, null, new Dictionary<string, bool?>())));
-        Check(new SearchResultViewModel(hit).Text == "Hello"); Pass("Native plain text preview");
+        Check(new SearchResultViewModel(hit).Text == "<b>Hello</b>"); Pass("A result shows a message's words as typed");
         var calls = 0;
         using (var vm = new SearchViewModel(new Fake((_, _, _) => { calls++; return Task.FromResult(new Page<SearchHit>([hit], true, "same", null)); })))
         {

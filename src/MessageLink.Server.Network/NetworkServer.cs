@@ -132,6 +132,7 @@ internal sealed partial class NetworkServer : IAsyncDisposable
     private readonly Action? flush;
     private readonly Timer pairingCheck;
     private readonly ServerPage? page;
+    private readonly bool inContainer;
     private WebApplication? app;
     // The tailnet relay's connections wait in a door of their own: machines on the home network that hold the port's
     // places can't keep the phones out. The page socket's browsers wait in a third, so a browser on the PC that also
@@ -191,6 +192,7 @@ internal sealed partial class NetworkServer : IAsyncDisposable
         var setup = options.FirstRun
             ? new ServerPageSetup(options.ShowCode, options.Tailnet is not null ? new TailscaleAdmin(keys, options.Protector, log, options.TailscaleHandler) : null)
             : null;
+        inContainer = options.InContainer ?? File.Exists("/.dockerenv");
         var parts = new ServerPageParts(keys, devices, pairing, joins, () => Fingerprint, options.Time, log)
         {
             Password = options.PagePassword, Admin = admin, VoiceLinks = options.VoiceLinks, Logs = logs, Tailnet = options.Tailnet, Pushes = pushes, History = history, Backups = options.Backups, Setup = setup,
@@ -201,7 +203,7 @@ internal sealed partial class NetworkServer : IAsyncDisposable
             Hermes = options.Hermes, Reports = options.Reports, ListenPort = () => Port, PublicKeyPin = ReportInstaller.PublicKeyPin(certificate),
             // In a container, Hermes in another container on the same network reaches the server by its container name,
             // which the setup command tries.
-            InContainer = options.InContainer ?? File.Exists("/.dockerenv"),
+            InContainer = inContainer,
         };
         page = ServerPage.Create(options.PageParts?.Invoke(parts) ?? parts);
         // A browser can't pin the page's self-signed certificate, so an impostor's warning would look like the real
@@ -511,7 +513,7 @@ internal sealed partial class NetworkServer : IAsyncDisposable
     // strictly and within the handshake's time, and a connection without a good one is dropped.
     private async Task RelayAsync(ConnectionContext connection, ConnectionDelegate next, bool pageDoor = false)
     {
-        IPEndPoint? device;
+        RelayedDevice? device;
         using (var limit = new CancellationTokenSource(HandshakeTimeout))
         {
             try { device = await TailnetRelay.ReadAsync(connection.Transport.Input, limit.Token).ConfigureAwait(false); }
@@ -522,8 +524,8 @@ internal sealed partial class NetworkServer : IAsyncDisposable
             Drop(connection, "relay");
             return;
         }
-        connection.RemoteEndPoint = device;
-        connection.Items[RelayKey] = true;
+        connection.RemoteEndPoint = device.Address;
+        connection.Items[RelayKey] = device;
         if (pageDoor) connection.Items[PageDoorKey] = true;
         await next(connection).ConfigureAwait(false);
     }
@@ -658,7 +660,7 @@ internal sealed partial class NetworkServer : IAsyncDisposable
             await ClosedAsync(channel).ConfigureAwait(false);
             return;
         }
-        var relayed = Relayed(context);
+        var relayed = Relayed(context) is not null;
         await ServeDeviceAsync(decision.Device!, channel, ticket?.Arrived, relayed, relayed ? null : PlainAddress(context.Connection.RemoteIpAddress)).ConfigureAwait(false);
     }
 
@@ -730,40 +732,39 @@ internal sealed partial class NetworkServer : IAsyncDisposable
     /// <summary>Whether a request came through the door's page socket: a browser on the tailnet's own name, with
     /// Tailscale's certificate.</summary>
     internal static bool ThroughPageDoor(HttpContext context) => context.Features.Get<IConnectionItemsFeature>()?.Items.ContainsKey(PageDoorKey) == true;
-    private static bool Relayed(HttpContext context) => context.Features.Get<IConnectionItemsFeature>()?.Items.ContainsKey(RelayKey) == true;
-    // The private relay socket authenticates the tailnet path before TLS; an address or HTTP header cannot do that.
-    // Only while the door says its node is untagged: a tagged node relays every untagged device on the tailnet,
-    // anyone's (relay.go's admit), so what it relays is not the server's owner's network. A relayed connection is never
-    // judged by its address: Tailscale's IPv6 range is unique-local, which the home check takes as the LAN.
-    private bool FromTrustedNetwork(HttpContext context) => Relayed(context) ? options.Tailnet?.Latest is { Tagged: false } : FromHome(context);
+    // The tailnet device a request's connection was relayed from, or null for one that came to the port.
+    private static RelayedDevice? Relayed(HttpContext context) =>
+        context.Features.Get<IConnectionItemsFeature>()?.Items.TryGetValue(RelayKey, out var device) == true ? device as RelayedDevice : null;
+    // The private relay socket authenticates the tailnet path before TLS; an address or HTTP header cannot do that. Only
+    // the server's owner's devices, as the door said with the connection. A relayed connection is never judged by its
+    // address: Tailscale's IPv6 range is unique-local, which the home check takes as the LAN.
+    private bool FromTrustedNetwork(HttpContext context) => !BehindProxy(context) && (Relayed(context) is { } device ? device.Owners : FromHome(context));
 
-    // Where a report or its setup comes from: the tailnet device the door named (the relay makes it the connection's
-    // address, TailnetRelay), the home network, or neither. Through the door only while it says its node is untagged: a
-    // tagged node can't tell the server's owner's devices from anyone's (relay.go's admit lets every untagged device in),
-    // and only the server's owner's may report. The device is every address the door names for it now, at a setup and at
-    // each report, so a report over its other address family is still its own, even when the door learned that address
-    // after the setup.
+    // Where a report or its setup comes from: the tailnet device the door named with the connection, the home network, or
+    // neither. Through the door only from one it let in as the server's owner's, since only those may report. The device
+    // is every address the door names for it now, at a setup and at each report, so a report over its other address family
+    // is still its own, even when the door learned that address after the setup.
     private MessageLink.Core.Services.AgentReportPlace? ReportPlace(HttpContext context)
     {
-        if (!Relayed(context)) return FromHome(context) ? MessageLink.Core.Services.AgentReportPlace.Home.Network : null;
-        if (context.Connection.RemoteIpAddress is not { } device || !MessageLink.Core.Services.TailnetAddresses.Contains(device)
-            || options.Tailnet?.Latest is not { Running: true, Tagged: false } view)
-            return null;
-        return new MessageLink.Core.Services.AgentReportPlace.TailnetDevice(view.DeviceAddresses(device));
+        if (BehindProxy(context)) return null;
+        if (Relayed(context) is not { } device) return FromHome(context) ? MessageLink.Core.Services.AgentReportPlace.Home.Network : null;
+        if (!device.Owners) return null;
+        var address = device.Address.Address;
+        return new MessageLink.Core.Services.AgentReportPlace.TailnetDevice(options.Tailnet?.Latest?.DeviceAddresses(address) ?? [address]);
     }
 
     // A request that came through a reverse proxy (SWAG, Nginx Proxy Manager, Cloudflare's tunnel) arrives from the
-    // proxy's private address whoever sent it, so the home check would let the internet in. The server is never meant
-    // to sit behind one; a request that says it did is refused.
-    private bool FromHome(HttpContext context)
+    // proxy's private address whoever sent it, so the home check would let the internet in; one on the owner's tailnet
+    // does the same through the door. The server is never meant to sit behind one; a request that says it did is
+    // refused, whichever way it came. The door adds none of these headers.
+    private bool BehindProxy(HttpContext context)
     {
-        if (ServerPage.Proxied(context.Request))
-        {
-            if (Interlocked.Exchange(ref proxiedLogged, 1) == 0) log("server network refused reason=proxied");
-            return false;
-        }
-        return (options.HomeCheck ?? ServerPage.FromHome)(context.Connection.RemoteIpAddress);
+        if (!ServerPage.Proxied(context.Request)) return false;
+        if (Interlocked.Exchange(ref proxiedLogged, 1) == 0) log("server network refused reason=proxied");
+        return true;
     }
+
+    private bool FromHome(HttpContext context) => (options.HomeCheck ?? ServerPage.FromHome)(context.Connection.RemoteIpAddress);
     private int proxiedLogged;
 
     private async Task RefuseAsync(HttpContext context, int status, string reason, string? word = null)

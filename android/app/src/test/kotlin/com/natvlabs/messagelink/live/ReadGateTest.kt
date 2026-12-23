@@ -128,7 +128,6 @@ class ReadGateTest {
         gate.hold("dad")
         gate.open("dad")
         gate.close("dad")
-        assertTrue("left, until the next visit", gate.holds("dad"))
         gate.open("dad")
         assertFalse("opened again", gate.holds("dad"))
         assertFalse(gate.heldBack("dad", explicit = false))
@@ -150,9 +149,62 @@ class ReadGateTest {
         gate.hold("dad")
         assertTrue(gate.heldBack("dad", explicit = false))
         gate.open("dad")
-        assertTrue("the visit the link opened", gate.heldBack("dad", explicit = false))
+        assertTrue("its screen made again", gate.heldBack("dad", explicit = false))
+        gate.close("dad")
         gate.open("dad")
-        assertFalse(gate.heldBack("dad", explicit = false))
+        assertFalse("a later visit", gate.heldBack("dad", explicit = false))
+        // Shared to while on screen, with no screen made again: the hold is this visit's, not the next one's.
+        gate.hold("dad")
+        gate.close("dad")
+        gate.open("dad")
+        assertFalse("a later visit", gate.heldBack("dad", explicit = false))
+    }
+
+    /** A hold belongs to the visit: the screen made again, or the conversation becoming a merge's row while it is open, ends nothing the person began. */
+    @Test
+    fun aHoldGoesOnWithItsVisit() {
+        val member = "google:becca"
+        gate.hold(member)
+        gate.open(member)
+        gate.close(member, goesOn = true)
+        gate.open(member)
+        assertTrue("the screen made again", gate.heldBack(member, explicit = false))
+        // Merged while open, its old screen gone before the merge's comes.
+        gate.close(member, goesOn = true)
+        gate.open(merge)
+        assertTrue("the merge it became", gate.heldBack(merge, explicit = false))
+        assertFalse(gate.readsEarly(merge))
+        gate.close(merge)
+        gate.open(merge)
+        assertFalse("a later visit", gate.heldBack(merge, explicit = false))
+        // The merge's screen first, and the old one gone after it.
+        gate.hold(member)
+        gate.open(member)
+        gate.open(merge)
+        gate.close(member, goesOn = true)
+        assertTrue(gate.heldBack(merge, explicit = false))
+        assertTrue("touched in the merge", gate.touched(merge))
+        assertFalse(gate.heldBack(merge, explicit = false))
+        // The other way: a merge opened held, taken apart to one of its members.
+        gate.hold(merge)
+        gate.open(merge)
+        gate.open("instagram:becca")
+        assertTrue(gate.heldBack("instagram:becca", explicit = false))
+        // Another conversation is no part of the visit, whatever its screen says as it goes.
+        gate.close("instagram:becca", goesOn = true)
+        gate.open("dad")
+        gate.open("instagram:becca")
+        assertFalse(gate.heldBack("instagram:becca", explicit = false))
+    }
+
+    /** What the person asked for by name (a tapped notification) is read, though the list shows the held one under the merge it has just become. */
+    @Test
+    fun askedForAsTheMergeItBecameEndsTheHold() {
+        gate.hold("google:becca")
+        gate.open("google:becca")
+        assertTrue(gate.touched(merge))
+        gate.open(merge)
+        assertFalse(gate.heldBack(merge, explicit = false))
     }
 
     @Test

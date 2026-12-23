@@ -1,11 +1,14 @@
+using MessageLink.App;
+
 namespace MessageLink.Server.Linux;
 
 /// <summary>
 /// A copy of Chrome's profile folder, so that a sign-in can be made on the copy and replace the original only when the
 /// phone has accepted it (Chrome on the server). Made while Chrome is closed, so the copy is whole. Left out: the
 /// caches (large, and rebuilt), the display's key and number, the lock and socket Chrome leaves for the next start, the
-/// server's own cookie copies, and the browser's home (its caches; the launcher makes it again). Symbolic links are
-/// never followed or copied. Every folder and file is the server account's alone.
+/// server's own cookie copies, the browser's home (its caches; the launcher makes it again), and what a kept profile is
+/// cleared of (<see cref="ProfileScrub"/>). Symbolic links are never followed or copied. Every folder and file is the
+/// server account's alone.
 /// </summary>
 internal static class ChromeProfileCopy
 {
@@ -26,7 +29,7 @@ internal static class ChromeProfileCopy
         else Directory.CreateDirectory(to, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         foreach (var file in from.EnumerateFiles())
         {
-            if (SkippedFiles.Contains(file.Name, StringComparer.Ordinal) || file.Attributes.HasFlag(FileAttributes.ReparsePoint) || file.LinkTarget is not null) continue;
+            if (SkippedFiles.Contains(file.Name, StringComparer.Ordinal) || ProfileScrub.Removes(from.Name, file.Name) || file.Attributes.HasFlag(FileAttributes.ReparsePoint) || file.LinkTarget is not null) continue;
             using var input = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.None };
             if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
@@ -35,7 +38,7 @@ internal static class ChromeProfileCopy
         }
         foreach (var folder in from.EnumerateDirectories())
         {
-            if (SkippedFolders.Contains(folder.Name, StringComparer.Ordinal) || folder.Attributes.HasFlag(FileAttributes.ReparsePoint) || folder.LinkTarget is not null) continue;
+            if (SkippedFolders.Contains(folder.Name, StringComparer.Ordinal) || ProfileScrub.Removes(from.Name, folder.Name) || folder.Attributes.HasFlag(FileAttributes.ReparsePoint) || folder.LinkTarget is not null) continue;
             CopyFolder(folder, Path.Combine(to, folder.Name), top: false);
         }
     }

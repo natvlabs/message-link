@@ -554,7 +554,8 @@ sys.exit(code)
                 Check(run.Exit == 0 && run.Out.TrimEnd().EndsWith("Done. addtest is ready in Message Link and can message you first.", StringComparison.Ordinal)
                     && run.Out.Contains("Adding addtest to Message Link.", StringComparison.Ordinal) && !run.Out.Contains(PromptText, StringComparison.Ordinal)
                     && run.Out.Contains("addtest: .env: API_SERVER_KEY set to a new key.", StringComparison.Ordinal)
-                    && run.Out.Contains("Message Link added addtest and reaches Hermes at http://hermes.test:8642/", StringComparison.Ordinal), $"one left: {run.Exit} {run.Out}");
+                    && run.Out.Contains("Message Link added addtest and reaches Hermes at http://hermes.test:8642/", StringComparison.Ordinal)
+                    && run.Out.ReplaceLineEndings("\n").Contains("\n" + ServerPage.HermesUnencrypted + "\n", StringComparison.Ordinal), $"one left: {run.Exit} {run.Out}");
                 var env = one.Read(".env", "addtest");
                 var key = Regex.Match(env, "^API_SERVER_KEY=([0-9a-f]{64})$", RegexOptions.Multiline).Groups[1].Value;
                 Check(key.Length == 64 && env.StartsWith("OPENAI_API_KEY=sk-test-not-real\nAPI_SERVER_KEY=", StringComparison.Ordinal) && !run.Out.Contains(key, StringComparison.Ordinal), "the new key in .env, never printed");

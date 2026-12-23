@@ -133,7 +133,7 @@ internal static class ServerAttentionChecks
     {
         var all = Fine with
         {
-            Joins = [new JoinRequest("j1", "Work PC", "100.64.0.5", Now, Now.AddMinutes(10), "4821")],
+            Joins = [new JoinRequest("j1", "Work PC", "100.64.0.5", Now, Now.AddMinutes(10))],
             Unconnected = [new UnconnectedAccount(ServerAccountProviders.Messenger, "Messenger", "Sam", "/signin/messenger?account=a&b"), new UnconnectedAccount(ServerAccountProviders.Instagram, "Instagram", null, null)],
             Tailnet = new TailnetView("NeedsMachineAuth"),
             Phones = [new PushPhone("Galaxy", PushPhoneStates.Failing, 1)],
@@ -145,7 +145,7 @@ internal static class ServerAttentionChecks
         var items = Of(all).Items;
         // The page's order: who's asking, accounts, Tailscale, phones, backup, Chrome, Hermes.
         Check(string.Join(",", items.Select(item => item.Kind)) == "join,account,account,tailscale,phone,backup,chrome,hermes", string.Join(",", items.Select(item => item.Kind)));
-        Check(items[0] is { Title: "Work PC wants to join", Value: "Code 4821", Href: "/joins/approve?id=j1", Button: "Review" });
+        Check(items[0] is { Title: "Work PC wants to join", Value: "From 100.64.0.5", Href: "/joins/approve?id=j1", Button: "Review" });
         Check(items[1] is { Title: "Messenger isn't connected", Detail: "Sam", Href: "/signin/messenger?account=a&b", Button: "Sign in", Provider: ServerAccountProviders.Messenger });
         // A service this server can't sign in to here gets no button.
         Check(items[2] is { Title: "Instagram isn't connected", Href: null });

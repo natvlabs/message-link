@@ -428,7 +428,7 @@ fun MediaViewer(
             val more = buildList {
                 if (body.picture != null) {
                     add(MessageAction(Symbols.Forward, "Forward", "viewer.forward") {
-                        scope.launch { forward(store, body, onForwarding = onClose)?.let { snackbars.showSnackbar(it) } }
+                        scope.launch { forward(store, shown, body, onForwarding = onClose)?.let { snackbars.showSnackbar(it) } }
                     })
                     add(MessageAction(Symbols.Share, "Share", "viewer.share") { scope.launch { share(store, body)?.let { snackbars.showSnackbar(it) } } })
                     if (!body.video) add(MessageAction(Symbols.ContentCopy, "Copy image", "viewer.copy") { scope.launch { copyImage(store, body)?.let { snackbars.showSnackbar(it) } } })
@@ -1004,12 +1004,13 @@ private suspend fun save(store: InboxStore, message: Message, body: Body.Photo):
 
 // Into another conversation, as a share into Message Link arrives (its caption too): the viewer closes on the
 // conversations to pick from. Null when it went, otherwise why not.
-private suspend fun forward(store: InboxStore, body: Body.Photo, onForwarding: () -> Unit): String? {
+private suspend fun forward(store: InboxStore, message: Message, body: Body.Photo, onForwarding: () -> Unit): String? {
     val picture = body.picture ?: return "This can't be forwarded."
     val file = store.originalOf(picture) ?: return "Couldn't forward this. Try again when Message Link Server is connected."
     val context: Context = store.getApplication()
     onForwarding()
-    store.receiveShare(body.caption.orEmpty(), listOf(FileProvider.getUriForFile(context, context.packageName + ".files", file)))
+    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+    store.receiveShare(ownWordsOf(message)?.takeUnless(::isShortened).orEmpty()) { listOf(uri) }
     return null
 }
 

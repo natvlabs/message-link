@@ -77,7 +77,7 @@ public sealed class VideoDiskCache(string path, IStateProtector protector, long 
         try
         {
             var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-            if ((available ?? FreeSpace)(folder) is not long free || free < 1024L * Chunk + bytes) return false;
+            if ((available ?? DiskSpace.Free)(folder) is not long free || free < 1024L * Chunk + bytes) return false;
             using var db = Open(create: true);
             using var cmd = db.CreateCommand();
             cmd.CommandText = """
@@ -101,16 +101,6 @@ public sealed class VideoDiskCache(string path, IStateProtector protector, long 
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or SqliteException) { return false; }
         finally { writes.Release(); }
     }
-
-    // Ask about the cache folder itself, including a mounted volume below a drive root.
-    private static long? FreeSpace(string folder)
-    {
-        if (!OperatingSystem.IsWindows()) return new DriveInfo(folder).AvailableFreeSpace;
-        return GetDiskFreeSpaceExW(folder, out var bytes, out _, out _) ? bytes : null;
-    }
-
-    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
-    private static extern bool GetDiskFreeSpaceExW(string path, out long available, out long total, out long free);
 
     private static byte[] Header(string id, string stamp, int total, int number) =>
         Encoding.ASCII.GetBytes(FormattableString.Invariant($"video-1/{id}/{stamp}/{total}/{number}/"));

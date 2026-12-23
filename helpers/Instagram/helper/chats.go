@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"sort"
@@ -11,6 +12,7 @@ import (
 
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
+	"messagelink.local/hostpipe"
 )
 
 // The first methods that answer with conversation content rather than counts: stage 5 draws these in the app.
@@ -743,10 +745,7 @@ func mapThread(thread *slidetypes.ThreadInfo, self int64, queried string, media 
 		chat.Pinned = *thread.IsPin
 	}
 	if newest := lastMessage(thread); newest != nil {
-		chat.Preview = newest.TextBody
-		if chat.Preview == "" {
-			chat.Preview = newest.IGDSnippet
-		}
+		chat.Preview = hostpipe.Text(cmp.Or(newest.TextBody, newest.IGDSnippet))
 		if chat.At == 0 {
 			chat.At = newest.TimestampMS.UnixMilli()
 		}
@@ -791,13 +790,13 @@ func messageBody(message *slidetypes.Message, threadID string, self int64) uiMes
 		ID:       message.ID,
 		ChatID:   threadID,
 		Sender:   strconv.FormatInt(message.SenderFBID, 10),
-		Text:     message.TextBody,
+		Text:     hostpipe.Text(message.TextBody),
 		At:       message.TimestampMS.UnixMilli(),
 		Outgoing: message.SenderFBID == self,
 		ReplyTo:  message.RepliedToMessageID,
 		Kind:     messageKind(message.Content.TypeName),
 		// Instagram's own words for what this is, which is what the conversation list already shows as a preview.
-		Snippet: message.IGDSnippet,
+		Snippet: hostpipe.Text(message.IGDSnippet),
 	}
 	if message.Sender != nil {
 		mapped.Name = message.Sender.Name
@@ -821,7 +820,7 @@ func messageBody(message *slidetypes.Message, threadID string, self int64) uiMes
 	// Without them the app had nothing to draw and showed its own placeholder, "[admin]".
 	if admin, ok := message.Content.Content.(*slidetypes.MessageContentAdminText); ok {
 		if mapped.Text == "" {
-			mapped.Text = adminWords(admin)
+			mapped.Text = hostpipe.Text(adminWords(admin))
 		}
 		mapped.ReactionLog = admin.IsReactionActionLog
 	}
@@ -1036,7 +1035,19 @@ func (a *readOnlyAdapter) uiChats(ctx context.Context, raw json.RawMessage) (any
 			}
 		}
 	}
-	return a.chats.list(params.Count), ""
+	chats := a.chats.list(params.Count)
+	// The store's own chats are shared, so a shortened one is a copy.
+	hostpipe.Squeeze(chats, func(chat **uiChat) []*string {
+		own := **chat
+		*chat = &own
+		if own.Last == nil {
+			return []*string{&own.Preview}
+		}
+		last := *own.Last
+		own.Last = &last
+		return []*string{&own.Preview, &last.Text, &last.Snippet}
+	})
+	return chats, ""
 }
 
 func (a *readOnlyAdapter) uiChat(ctx context.Context, raw json.RawMessage) (any, string) {
@@ -1136,6 +1147,8 @@ func (a *readOnlyAdapter) uiMessages(ctx context.Context, raw json.RawMessage) (
 		result.Messages = append(result.Messages, mapMessage(edge.Node, params.ChatID, self, a.media))
 	}
 	sort.SliceStable(result.Messages, func(a, b int) bool { return result.Messages[a].At < result.Messages[b].At })
+	// Instagram's cursor leads past the whole page, so none of it can be left for the next one.
+	hostpipe.Squeeze(result.Messages, func(message *uiMessage) []*string { return []*string{&message.Text, &message.Snippet} })
 	result.HasMore = page.PageInfo.HasNextPage && page.PageInfo.EndCursor != ""
 	if result.HasMore {
 		result.Cursor = page.PageInfo.EndCursor

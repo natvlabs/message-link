@@ -29,7 +29,7 @@ class ReceivedNamesTest {
             val name = row["name"]!!.jsonPrimitive.contentOrNull
             val mime = row["mime"]!!.jsonPrimitive.contentOrNull
             // Row numbers only in what a failure says.
-            assertEquals("row $index saved", row["saved"]!!.jsonPrimitive.content, ReceivedNames.saved(name, mime))
+            assertEquals("row $index saved", (row["phone"] ?: row["saved"]!!).jsonPrimitive.content, ReceivedNames.saved(name, mime))
             assertEquals("row $index shown", row["shown"]!!.jsonPrimitive.content, ReceivedNames.shown(name, mime))
         }
     }
@@ -73,16 +73,46 @@ class ReceivedNamesTest {
     }
 
     @Test
-    fun opensAGenericFileByItsEnding() {
+    fun opensAFileByItsNamesEndingAndNotTheTypeItsSenderDeclared() {
         assertEquals("application/zip", ReceivedNames.viewType("application/octet-stream", "Attachment.zip"))
         assertEquals("application/pdf", ReceivedNames.viewType(null, "Lease.PDF"))
-        assertEquals("text/x-vcard", ReceivedNames.viewType("application/octet-stream", "Alex Morgan.vcf"))
         assertEquals("application/x-thing", ReceivedNames.viewType("application/octet-stream", "a.thing") { if (it == "thing") "application/x-thing" else null })
-        assertEquals("application/octet-stream", ReceivedNames.viewType("application/octet-stream", "notes"))
-        assertEquals(null, ReceivedNames.viewType(null, "notes"))
-        // A declared type that says something is kept.
+        // What the tile shows and what opens it agree, whatever the type says.
+        assertEquals("image/jpeg", ReceivedNames.viewType("image/png", "photo.jpg"))
+        assertEquals("application/vnd.android.package-archive", ReceivedNames.viewType("application/pdf", "Lease.apk"))
+        // An ending nobody knows opens as no particular type; nor does the declared one stand in for it.
+        assertEquals("application/octet-stream", ReceivedNames.viewType("application/pdf", "Invoice.rdp"))
+        assertEquals("application/octet-stream", ReceivedNames.viewType(null, "Invoice.xyz"))
+    }
+
+    @Test
+    fun opensAFileWithNoEndingByItsDeclaredType() {
         assertEquals("application/zip", ReceivedNames.viewType("application/zip; name=x", "Attachment"))
-        assertEquals("image/png", ReceivedNames.viewType("image/png", "photo.jpg"))
+        assertEquals("application/octet-stream", ReceivedNames.viewType("application/octet-stream", "notes"))
+        assertEquals("application/octet-stream", ReceivedNames.viewType(null, "notes"))
+    }
+
+    @Test
+    fun ordinaryFilesFromTheServicesOpenAsWhatTheyAre() {
+        // Name and type as they come, then the type the saved copy opens as.
+        listOf(
+            Triple("Lease.pdf", "application/pdf", "application/pdf"),
+            Triple("IMG_2041.JPG", "image/jpeg", "image/jpeg"),
+            Triple("IMG_2041.heic", "application/octet-stream", "image/heic"),
+            Triple("Lease", "application/pdf", "application/pdf"),
+            Triple("Screenshot 2026.10.14", "image/png", "image/png"),
+            Triple("3f2a9c1e8b7d4e6fa0c1d2e3f4a5b6c7", "application/pdf", "application/pdf"),
+            Triple(null, "image/jpeg", "image/jpeg"),
+            Triple("Alex Morgan.vcf", "text/vcard", "text/x-vcard"),
+            Triple("Alex Morgan.vcf", "text/x-vcard", "text/x-vcard"),
+            Triple("Alex Morgan.vcf", "text/directory", "text/x-vcard"),
+            Triple("Alex Morgan.vcard", "application/octet-stream", "text/x-vcard"),
+            Triple("Alex Morgan", "text/vcard", "text/x-vcard"),
+            Triple("Alex Morgan", "text/x-vcard", "text/x-vcard"),
+            Triple("A. Morgan", "text/directory", "text/x-vcard"),
+        ).forEach { (name, mime, opened) ->
+            assertEquals("$name sent as $mime", opened, ReceivedNames.viewType(mime, ReceivedNames.saved(name, mime)))
+        }
     }
 
     @Test
@@ -94,6 +124,8 @@ class ReceivedNamesTest {
         // Wide characters are cut to what a file name holds, never through a pair.
         val wide = ReceivedNames.saved(String(Character.toChars(0x1F600)).repeat(90) + ".zip", null)
         assertTrue(wide.endsWith(".zip") && wide.toByteArray().size <= 200 && !wide.dropLast(4).last().isHighSurrogate())
+        // Nor do the bytes cut away leave an ending, or the dot of one, where there was none.
+        assertEquals("界".repeat(65) + "_exe", ReceivedNames.saved("界".repeat(65) + ".exe.語", null))
     }
 
     @Test

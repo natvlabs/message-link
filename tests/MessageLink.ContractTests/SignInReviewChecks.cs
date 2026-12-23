@@ -48,7 +48,7 @@ internal static class SignInReviewChecks
 
     // Something that makes deleting a saved-session file fail: an exclusive open on Windows, a read-only folder
     // elsewhere.
-    private static IDisposable Block(string sessionsFolder, string file)
+    internal static IDisposable Block(string sessionsFolder, string file)
     {
         if (OperatingSystem.IsWindows()) return new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         File.SetUnixFileMode(sessionsFolder, UnixFileMode.UserRead | UnixFileMode.UserExecute);

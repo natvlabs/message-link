@@ -13,6 +13,7 @@ setup/install.sh parses in every POSIX shell found here (sh, dash, busybox sh). 
 import importlib.util
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -291,8 +292,12 @@ class Profiles(unittest.TestCase):
         self.env.start()
         for name in ("API_SERVER_HOST", "API_SERVER_PORT"):
             os.environ.pop(name, None)
+        # Not in WSL, wherever these run: a computer there opens every address.
+        self.wsl = mock.patch.object(setup, "wsl_nat", return_value=False)
+        self.wsl.start()
 
     def tearDown(self):
+        self.wsl.stop()
         self.env.stop()
         shutil.rmtree(os.path.dirname(self.home), ignore_errors=True)
 
@@ -327,14 +332,101 @@ class Profiles(unittest.TestCase):
                 setup.pick(["a", "b"], None, False)
         self.assertEqual((str(stop.exception), stop.exception.exit_code), ("", setup.CHOOSE))
 
-    def listen(self, env, local_server=False, container=False):
+    def listen(self, env, server="192.168.1.10", container=False, first=True, way=None, answers=None):
+        """What open_listen does with this .env. ``way``: this computer's address and the server's on the way to it (none:
+        no way there). ``answers``: what Hermes's API server here says without a key (none: it doesn't run)."""
+        udp = mock.MagicMock()
+        udp.__enter__.return_value = udp
+        if way is None:
+            udp.connect.side_effect = OSError("no way there")
+        else:
+            udp.getsockname.return_value, udp.getpeername.return_value = (way[0], 50000), (way[1], 8787)
         path = os.path.join(self.home, ".env")
         if env is not None:
             with open(path, "w", encoding="utf-8", newline="") as file:
                 file.write(env)
-        with mock.patch.object(setup, "say"):
-            opened = setup.open_listen(local_server, container)
+        with mock.patch.object(setup, "say") as say, mock.patch.object(setup.socket, "socket", return_value=udp), \
+                mock.patch.object(setup, "ask_api", return_value=answers):
+            opened = setup.open_listen((server, 8787), container, first)
+        self.said = " ".join(call.args[0] for call in say.call_args_list)
         return opened, setup.read_text(path) if os.path.exists(path) else None
+
+    def test_a_listen_address_that_is_another_devices_now_gets_no_key(self):
+        path = os.path.join(self.home, ".env")
+        # 192.0.2.7 is a documentation address: no computer has it.
+        for listen in ("192.0.2.7", "2001:db8::7", "[2001:db8::7]", "no-such-host.invalid"):
+            env = "API_SERVER_HOST=%s\nAPI_SERVER_KEY=%s\n" % (listen, "k" * 20)
+            with open(path, "w", encoding="utf-8", newline="") as file:
+                file.write(env)
+            with self.subTest(listen=listen), mock.patch.object(setup.http.client, "HTTPConnection") as connection, \
+                    self.assertRaises(setup.Stop) as stop:
+                setup.check_keys({"default": setup.plan_key("default", path)}, {"default": False}, None, False)
+            connection.assert_not_called()
+            self.assertIn("API_SERVER_HOST in Hermes's .env (%s)" % path, str(stop.exception))
+            self.assertEqual((stop.exception.exit_code, setup.read_text(path)), (2, env))
+
+    def test_a_name_is_asked_at_its_address_here(self):
+        with open(os.path.join(self.home, ".env"), "w", encoding="utf-8") as file:
+            file.write("API_SERVER_HOST=hermes-host\n")
+        found = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0)) for address in ("192.0.2.7", "127.0.0.1")]
+        with mock.patch.object(setup.socket, "getaddrinfo", return_value=found):
+            self.assertEqual(setup.api_listen(), ("127.0.0.1", 8642, False))
+
+    def test_an_address_that_leaves_while_hermes_restarts_gets_no_key(self):
+        path = os.path.join(self.home, ".env")
+        env = "API_SERVER_HOST=192.0.2.7\nAPI_SERVER_KEY=%s\n" % ("k" * 20)
+        with open(path, "w", encoding="utf-8", newline="") as file:
+            file.write(env)
+        reached = []
+
+        def connect(address, timeout, source):
+            """As the real one, less the network: 192.0.2.7 is no computer's, so a connection from it fails here."""
+            if source:
+                with socket.socket() as way:
+                    way.bind(source)
+            reached.append(address)
+            raise ConnectionRefusedError
+
+        # This computer's when it is looked at first, and no longer when the key is about to go.
+        with mock.patch.object(setup, "own_address", side_effect=["192.0.2.7", None]), \
+                mock.patch.object(socket, "create_connection", connect), self.assertRaises(setup.Stop) as stop:
+            setup.check_keys({"default": "k" * 20}, {"default": False}, None, False)
+        self.assertEqual(reached, [])
+        self.assertIn("is set to listen at 192.0.2.7, which isn't this computer's address now", str(stop.exception))
+        self.assertEqual((stop.exception.exit_code, setup.read_text(path)), (2, env))
+
+    def test_an_ipv6_address_keeps_its_scope(self):
+        with open(os.path.join(self.home, ".env"), "w", encoding="utf-8") as file:
+            file.write("API_SERVER_HOST=fe80::7%lan\n")
+        found = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fe80::7", 0, 0, 12))]
+        with mock.patch.object(socket, "getaddrinfo", return_value=found), mock.patch.object(socket, "socket"):
+            host, port, _ = setup.api_listen()
+            with mock.patch.object(socket, "create_connection", side_effect=ConnectionRefusedError) as connect:
+                self.assertIsNone(setup.ask_api(host, port, "default", "k" * 20))
+        self.assertEqual(connect.call_args.args[0], ("fe80::7%12", 8642))
+        self.assertEqual(connect.call_args.args[2], ("fe80::7", 0, 0, 12))
+
+    def test_a_loopback_api_server_opens_to_the_servers_way_only(self):
+        for here, there in (("192.168.1.20", "192.168.1.10"), ("100.64.0.7", "100.64.0.5")):
+            with self.subTest(here=here):
+                self.assertEqual(self.listen("A=1\n", way=(here, there)), (True, "A=1\nAPI_SERVER_HOST=%s\n" % here))
+                self.assertIn("API_SERVER_HOST set to %s, the address Message Link's server reaches this computer at" % here, self.said)
+
+    def test_every_address_when_one_would_not_do(self):
+        lan = ("192.168.1.20", "192.168.1.10")
+        key = "API_SERVER_KEY=%s\n" % ("k" * 20)
+        for name, env, more in (
+                ("the server on this computer, in a container", "", {"way": ("192.168.1.20", "192.168.1.20")}),
+                ("loopback", "", {"way": ("127.0.0.1", "127.0.0.2")}),
+                ("no address of its own yet", "", {"way": ("169.254.3.4", "169.254.3.5")}),
+                ("the server has other assistants", "", {"way": lan, "first": False}),
+                ("the API server has its key", key, {"way": lan}),
+                ("the API server answers", "", {"way": lan, "answers": 401})):
+            with self.subTest(name):
+                self.assertEqual(self.listen(env, **more), (True, env + "API_SERVER_HOST=0.0.0.0\n"))
+                self.assertIn("Every device on this computer's networks can reach it too", self.said)
+        with mock.patch.object(setup, "wsl_nat", return_value=True):
+            self.assertEqual(self.listen("", way=lan), (True, "API_SERVER_HOST=0.0.0.0\n"))
 
     def test_a_loopback_api_server_is_opened_outside_containers(self):
         self.assertEqual(self.listen("A=1\n"), (True, "A=1\nAPI_SERVER_HOST=0.0.0.0\n"))
@@ -345,7 +437,7 @@ class Profiles(unittest.TestCase):
         # Already listening wider, or the server on this computer, which reaches loopback.
         self.assertEqual(self.listen("API_SERVER_HOST=0.0.0.0\n"), (False, "API_SERVER_HOST=0.0.0.0\n"))
         self.assertEqual(self.listen("API_SERVER_HOST=192.168.1.20\n"), (False, "API_SERVER_HOST=192.168.1.20\n"))
-        self.assertEqual(self.listen("A=1\n", local_server=True), (False, "A=1\n"))
+        self.assertEqual(self.listen("A=1\n", server="127.0.0.1"), (False, "A=1\n"))
 
     def test_in_a_container_it_says_what_to_change_and_changes_nothing(self):
         with self.assertRaises(setup.Stop) as stop:

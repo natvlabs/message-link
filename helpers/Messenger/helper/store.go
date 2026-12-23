@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
+	"messagelink.local/hostpipe"
 )
 
 // Messenger sends state as incremental table rows rather than a conversation list, so the helper keeps the current
@@ -173,7 +174,9 @@ type store struct {
 	// Conversations whose preview stayed Facebook's bare "text" this run, logged once each (view).
 	previewNoted map[int64]bool
 	// Revoked stanza IDs remain rejected even if a delayed encrypted delivery arrives.
-	revoked  map[string]bool
+	revoked map[string]bool
+	// Take-backs that came before their message: message id, then who sent the take-back and where, then when (authorship.go).
+	early    map[string]map[author]int64
 	media    map[string]*attachment
 	attached map[string][]*attachment
 	// Where an encrypted conversation's files can be fetched from, by attachment id. Those do not arrive with a url
@@ -253,7 +256,7 @@ func newStore() *store {
 	return &store{threads: map[int64]*thread{}, contacts: map[int64]string{}, pictures: map[int64]string{},
 		messages: map[int64]map[string]*message{}, media: map[string]*attachment{}, attached: map[string][]*attachment{},
 		files: map[string]*secureMedia{}, shares: map[shareMessageKey]*shareRows{}, reactions: map[string]map[int64]string{}, fromStore: map[int64]bool{}, rev: map[int64]int{}, pages: map[int64]map[int64]bool{}, refreshTries: map[int64]map[int64]int{},
-		sent: map[string]string{}, tried: map[int64]bool{}, hybrid: map[int64]int64{}, pairings: map[int64]int{}, unanswered: map[int64]bool{}}
+		early: map[string]map[author]int64{}, sent: map[string]string{}, tried: map[int64]bool{}, hybrid: map[int64]int64{}, pairings: map[int64]int{}, unanswered: map[int64]bool{}}
 }
 
 // People in the most recent conversations whose picture Facebook has not sent, newest conversations first. Asking is
@@ -708,7 +711,7 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 				row.AdminMsgCtaId != 0, strings.TrimSpace(row.AdminMsgCtaTitle) != "", ctaTypeWord(row.AdminMsgCtaType),
 				row.TextHasLinks, columnPositions(row.Unrecognized))
 		}
-		if s.revoked[row.MessageId] {
+		if s.takenBack(author{row.ThreadKey, row.SenderId}, row.MessageId) {
 			continue
 		}
 		if previous := s.messages[row.ThreadKey][row.MessageId]; previous != nil && previous.aiUpdatedAt > 0 {
@@ -1447,7 +1450,7 @@ func (s *store) viewMarked(key int64, current *message, readMark []string) viewM
 	visible := media[:0]
 	generated := false
 	for _, item := range media {
-		if generatedLinkPreview(item.ID) && (current.unsent || item.Link != firstPreviewURL(current.text)) {
+		if generatedLinkPreview(item.ID) && (current.unsent || item.Link != firstPreviewURL(hostpipe.Text(current.text))) {
 			continue
 		}
 		generated = generated || generatedLinkPreview(item.ID)
@@ -1480,8 +1483,8 @@ func (s *store) viewMarked(key int64, current *message, readMark []string) viewM
 		ChatID:   strconv.FormatInt(key, 10),
 		Sender:   strconv.FormatInt(current.sender, 10),
 		Name:     s.contacts[current.sender],
-		Text:     text,
-		At:       time.UnixMilli(current.timestamp).UTC(),
+		Text:     hostpipe.Text(text),
+		At:       hostpipe.Time(time.UnixMilli(current.timestamp)),
 		Outgoing: s.self != 0 && current.sender == s.self,
 		Deleted:  current.unsent,
 		ReplyTo:  current.replyTo,
@@ -1494,7 +1497,7 @@ func (s *store) viewMarked(key int64, current *message, readMark []string) viewM
 		Reactions: s.reactionsFor(current.id),
 		SeenBy:    s.readersOf(key, current),
 		ReadMark:  readMark,
-		EditedAt:  current.editedAt,
+		EditedAt:  hostpipe.Time(time.UnixMilli(current.editedAt)).UnixMilli(),
 		Delivered: s.deliveredTo(key, current),
 		SeenAt:    s.seenAt(key, current),
 		Choices:   current.choices,
@@ -1797,11 +1800,11 @@ func (s *store) view(current *thread) viewChat {
 		ID:              strconv.FormatInt(current.key, 10),
 		Title:           title,
 		Participants:    participants,
-		Preview:         snippet,
+		Preview:         hostpipe.Text(snippet),
 		PreviewSender:   previewSenderID,
 		PreviewName:     previewName,
 		PreviewOutgoing: previewOutgoing,
-		At:              time.UnixMilli(current.lastActivity).UTC(),
+		At:              hostpipe.Time(time.UnixMilli(current.lastActivity)),
 		// A watermark of zero means Messenger has not said; treat that as read rather than inventing unread chats.
 		Unread: current.readAt > 0 && current.lastActivity > current.readAt && !previewOutgoing,
 		ReadAt: current.readAt,
@@ -1933,21 +1936,45 @@ func (s *store) messageEncrypted(key int64, id string) bool {
 	return current != nil && current.encrypted
 }
 
-// One received or restored message. Restored ordinary history retains its own channel.
-func (s *store) addEncrypted(key int64, id string, sender int64, text, replyTo string, at int64, channel ...bool) *changes {
+// One message from the encrypted connection, sent or received. An id already held is replaced only by its author, and
+// has one place: a message held under its conversation's encrypted number moves to where it is now delivered. The
+// conversation it leaves stays, even empty: Facebook's next pairing row joins the rest of it (apply).
+func (s *store) addEncrypted(key int64, id string, sender int64, text, replyTo string, at int64) *changes {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.revoked[id] {
+	by := author{key, sender}
+	held, current := s.heldMessage(key, id)
+	if current != nil && !by.mayChange(held, s.hybrid) {
+		logf("e2ee message refused chat=%s id=%s reason=not_author", tag(key), tagOf(id))
 		return &changes{}
 	}
-	if previous := s.messages[key][id]; previous != nil && previous.aiUpdatedAt > 0 && previous.sender != sender {
+	touched := s.addLocked(key, id, current, sender, text, replyTo, at, true)
+	if current != nil && held.thread != key && !touched.empty() {
+		delete(s.messages[held.thread], id)
+		s.staleLocked(held.thread)
+		left := strconv.FormatInt(held.thread, 10)
+		touched.Chats = append(touched.Chats, left)
+		touched.Deleted = map[string][]string{left: {id}}
+	}
+	return touched
+}
+
+// One message out of the kept store or a backup, which hold an id once. Ordinary history retains its own channel.
+func (s *store) addKept(key int64, id string, sender int64, text, replyTo string, at int64, encrypted bool) *changes {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.addLocked(key, id, s.messages[key][id], sender, text, replyTo, at, encrypted)
+}
+
+// Call with the lock held. previous is the message as it is held now, if it is.
+func (s *store) addLocked(key int64, id string, previous *message, sender int64, text, replyTo string, at int64, encrypted bool) *changes {
+	if s.takenBack(author{key, sender}, id) {
 		return &changes{}
 	}
-	encrypted := len(channel) == 0 || channel[0]
 	next := &message{id: id, encrypted: encrypted, sender: sender, text: text, replyTo: replyTo, timestamp: at}
 	if encrypted && sender == metaAIMessengerID && sender != s.self {
 		next.aiUpdatedAt = at
-		if previous := s.messages[key][id]; previous != nil {
+		if previous != nil {
 			previousUpdateAt := previous.aiUpdatedAt
 			if previousUpdateAt == 0 {
 				previousUpdateAt = previous.timestamp
@@ -1969,7 +1996,7 @@ func (s *store) addEncrypted(key int64, id string, sender int64, text, replyTo s
 				next.replyTo = replyTo
 			}
 		}
-	} else if previous := s.messages[key][id]; previous != nil && previous.sender == sender && !previous.unsent && previous.editedAt > 0 {
+	} else if previous != nil && previous.sender == sender && !previous.unsent && previous.editedAt > 0 {
 		// The same message again (a restore landing after a refetch, a repeated delivery) is still the corrected one:
 		// an edit is always later than the message it corrects, so its words and mark stand.
 		next.text, next.editedAt = previous.text, previous.editedAt
@@ -1984,7 +2011,7 @@ func (s *store) addEncrypted(key int64, id string, sender int64, text, replyTo s
 		if text != "" {
 			current.snippet = text
 		}
-	} else if previous := s.messages[key][id]; previous != nil && previous.text == unreadableText && at == current.lastActivity && text != "" {
+	} else if previous != nil && previous.text == unreadableText && at == current.lastActivity && text != "" {
 		// A resend that decrypted after all, in place of the line that stood for it: same message, same time.
 		current.snippet = text
 	}
@@ -2007,6 +2034,14 @@ func (s *store) holdsMessage(key int64, id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.messages[key][id] != nil
+}
+
+// Whether any conversation holds a message under this id.
+func (s *store) holdsAnywhere(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, _, held := s.messageAnywhere(id)
+	return held
 }
 
 // Call with the lock held. One person's reaction to one message; an empty one takes theirs away.
@@ -2281,14 +2316,20 @@ func (s *store) messageAnywhere(id string) (int64, *message, bool) {
 }
 
 // A message whose words have changed. Returns what to redraw, so the conversation shows the correction without
-// being refetched. An edit that names a message this build has never seen changes nothing rather than inventing one.
-func (s *store) applyEdit(key int64, id, text string, at int64) *changes {
+// being refetched. An edit that names a message this build has never seen changes nothing rather than inventing one,
+// and is not kept for later: a message that comes after its edit shows its first words.
+func (s *store) applyEdit(by author, id, text string, at int64) *changes {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, ok := s.messages[key][id]
-	if !ok || current.unsent {
+	held, current := s.heldMessage(by.thread, id)
+	if current == nil || current.unsent {
 		return &changes{}
 	}
+	if !by.mayChange(held, s.hybrid) {
+		logf("e2ee edit refused chat=%s about=%s reason=not_author", tag(by.thread), tagOf(id))
+		return &changes{}
+	}
+	key := held.thread
 	if current.aiUpdatedAt > 0 && (at < current.aiUpdatedAt || at < current.editedAt) {
 		return &changes{}
 	}
@@ -2308,15 +2349,39 @@ func (s *store) applyEdit(key int64, id, text string, at int64) *changes {
 }
 
 // A message taken back, with the conversation told what to remove. `forget` does the same thing silently, for
-// restoring; this is the live version.
-func (s *store) removeEncrypted(key int64, id string) *changes {
+// restoring; this is the live version, and only for the message's author.
+func (s *store) removeEncrypted(by author, id string) *changes {
 	s.mu.Lock()
-	s.revokeID(id)
-	found := false
-	if thread, ok := s.messages[key]; ok {
-		_, found = thread[id]
-		delete(thread, id)
+	defer s.mu.Unlock()
+	held, current := s.heldMessage(by.thread, id)
+	if current == nil {
+		s.noteEarly(by, id, receiptClock())
+		return &changes{}
 	}
+	if !by.mayChange(held, s.hybrid) {
+		logf("e2ee revoke refused chat=%s about=%s reason=not_author", tag(by.thread), tagOf(id))
+		return &changes{}
+	}
+	s.revokeID(id)
+	return s.dropLocked(held.thread, id)
+}
+
+// Takes away a message that was shown before the store could say its id was somebody else's. The id is not taken back:
+// it is still that message's.
+func (s *store) withdraw(by author, id string) *changes {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	held, current := s.heldMessage(by.thread, id)
+	if current == nil || !by.mayChange(held, s.hybrid) {
+		return &changes{}
+	}
+	logf("e2ee message withdrawn chat=%s id=%s reason=not_author", tag(held.thread), tagOf(id))
+	return s.dropLocked(held.thread, id)
+}
+
+// Call with the lock held. A message and what hangs on it, out of memory, with the conversation told what to remove.
+func (s *store) dropLocked(key int64, id string) *changes {
+	delete(s.messages[key], id)
 	s.staleLocked(key)
 	for _, item := range s.attached[id] {
 		delete(s.media, item.id)
@@ -2324,10 +2389,6 @@ func (s *store) removeEncrypted(key int64, id string) *changes {
 	}
 	delete(s.attached, id)
 	delete(s.reactions, id)
-	s.mu.Unlock()
-	if !found {
-		return &changes{}
-	}
 	chat := strconv.FormatInt(key, 10)
 	return &changes{Chats: []string{chat}, Deleted: map[string][]string{chat: {id}}}
 }

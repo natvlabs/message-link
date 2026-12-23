@@ -945,6 +945,34 @@ else:
 '''
 
 
+class GuideChecks(unittest.TestCase):
+    """README.md's own commands and links."""
+
+    guide = (ROOT / 'docker/messages-server/README.md').read_text(encoding='utf-8')
+
+    # A template saved by an earlier install names where that server's data is. Replaced, the container would start on empty data beside its old keys.
+    def test_the_by_hand_template_never_replaces_a_saved_one(self):
+        section = self.guide.split('## Run it by hand\n')[1].split('\n## ')[0]
+        command = next(block for block in re.findall(r'```sh\n(.*?)```', section, re.DOTALL) if 'templates-user' in block)
+        with tempfile.TemporaryDirectory(prefix='messages-by-hand-') as temp:
+            command = command.replace('/boot/config/plugins/dockerMan/templates-user', temp)
+            saved = Path(temp) / 'my-messages-server.xml'
+            subprocess.run(['sh', '-c', command], cwd=ROOT, check=True)
+            self.assertIn('<Repository>messages-server:local</Repository>', saved.read_text())
+            saved.write_text('the template an earlier install saved')
+            again = subprocess.run(['sh', '-c', command], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(saved.read_text(), 'the template an earlier install saved')
+            self.assertIn('my-messages-server.xml', again.stderr)
+
+    # GitHub numbers a repeated heading's later ones, so a link to its plain name lands on the first.
+    def test_each_link_within_the_guide_names_one_heading(self):
+        text = re.sub(r'```.*?```', '', self.guide, flags=re.DOTALL)
+        slugs = [re.sub(r'[^\w\- ]', '', heading.lower()).replace(' ', '-') for heading in re.findall(r'^#+ (.+)$', text, re.MULTILINE)]
+        for link in sorted(set(re.findall(r'\]\(#([^)]+)\)', text))):
+            with self.subTest(link):
+                self.assertEqual(slugs.count(link), 1)
+
+
 class LinuxPackageChecks(unittest.TestCase):
     """docker/messages-server/release: the Linux package made from an image's /app, and its release. Docker and gh are stand-ins."""
 
@@ -1364,12 +1392,86 @@ if not served.exists():
     sys.exit(22)
 shutil.copyfile(served, target)
 '''
+# apt as update.sh meets it (read from apt 3.2.0): an update given a source file that is gone, turned off or unreachable says so at most in a warning
+# and exits 0, unless Error-Mode is any; indextargets names the repositories a source file has turned on.
+UPDATE_APT = r'''#!/usr/bin/env python3
+import os, pathlib, re, sys
+options = dict(o.split('=', 1) for flag, o in zip(sys.argv, sys.argv[1:]) if flag == '-o')
+words = [a for flag, a in zip(sys.argv, sys.argv[1:]) if not a.startswith('-') and flag not in ('-o', '--format')]
+apt = pathlib.Path(os.environ['APT_ROOT'])
+fetched = apt / 'fetched'
+def repositories():
+    source = apt / options['Dir::Etc::sourcelist']
+    if not source.exists():
+        return []
+    text = source.read_text()
+    if source.suffix == '.list':
+        return re.findall(r'^deb (?:\[[^]]*\] )?(\S+)', text, re.M)
+    return [] if re.search(r'^Enabled: no$', text, re.M) else re.findall(r'^URIs: (\S+)', text, re.M)
+if words[0] == 'indextargets':
+    print(''.join(repository + '\n' for repository in repositories()), end='')
+elif words[0] == 'update':
+    if os.environ.get('APT_OFFLINE'):
+        print('W: Failed to fetch', file=sys.stderr)
+        sys.exit(100 if options.get('APT::Update::Error-Mode') == 'any' else 0)
+    if any('dl.google.com/linux/chrome' in repository for repository in repositories()):
+        fetched.touch()
+elif '-s' in sys.argv:
+    if os.environ.get('APT_BROKEN'):
+        sys.exit(100)
+    if fetched.exists():
+        print('Inst google-chrome-stable [100-1] (101-1 Google LLC:stable [amd64])')
+else:
+    (apt / 'upgraded').touch()
+'''
+# STATUSES: name=status for each package dpkg knows, one a line, in dpkg's own words.
+DPKG_QUERY = r'''#!/usr/bin/env python3
+import os, sys
+known = dict(line.split('=', 1) for line in os.environ['STATUSES'].splitlines())
+assert sys.argv[1:4] == ['-W', '-f', '${Status}\\n'], sys.argv
+for name in sys.argv[4:]:
+    if name in known:
+        print(known[name])
+    else:
+        print('dpkg-query: no packages found matching ' + name, file=sys.stderr)
+sys.exit(0 if all(name in known for name in sys.argv[4:]) else 1)
+'''
+# IMPORT and EXPORT: what each exits with, after writing what it writes; EXPORTED: that, a key's bytes unless given.
+GPG = r'''#!/bin/sh
+case " $* " in
+    *" --import "*) exit "${IMPORT:-0}" ;;
+    *" --export "*) printf '%s' "${EXPORTED-key}"; exit "${EXPORT:-0}" ;;
+esac
+exit 64
+'''
+# What the kernel allows, so no result depends on the machine the checks run on. RESTRICTED=1 is Ubuntu's default since 24.04.
+KERNEL_CAT = r'''#!/bin/sh
+case "$1" in
+    /proc/sys/user/max_user_namespaces) echo 1000 ;;
+    /proc/sys/kernel/unprivileged_userns_clone) echo 1 ;;
+    /proc/sys/kernel/apparmor_restrict_unprivileged_userns) echo "${RESTRICTED:-0}" ;;
+    *) exec /bin/cat "$@" ;;
+esac
+'''
+# What dpkg says of a package that is not whole: removed with its settings left, and an install that ended midway.
+NOT_WHOLE = ['deinstall ok config-files', 'install ok half-installed', 'install reinstreq half-installed', 'install ok unpacked']
+CHROME_LIST = 'deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main\n'
+# What Chrome's own package leaves in place of that file.
+CHROME_SOURCES = '''### THIS FILE IS AUTOMATICALLY CONFIGURED ###
+X-Repolib-Name: Google Chrome
+Types: deb
+URIs: https://dl.google.com/linux/chrome-stable/deb/
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /usr/share/keyrings/google-chrome.gpg
+'''
 
 
 class UpdateChecks(unittest.TestCase):
     """systemd/update.sh on a stand-in host: its paths in a temporary folder, id, systemctl and curl stand-ins, the package's signature checked for real."""
 
-    def run_update(self, version, installed='0.1.600', allow_older=False, built=2_000_000_000, installed_built=None):
+    def run_update(self, version, installed='0.1.600', allow_older=False, built=2_000_000_000, installed_built=None, sources=None, release=True, **apt_environment):
         import hashlib
         import re
         with tempfile.TemporaryDirectory(prefix='messages-update-check-') as temp:
@@ -1379,7 +1481,7 @@ class UpdateChecks(unittest.TestCase):
             public = ' '.join((root / 'key.pub').read_text().split()[:2])
             script = UPDATE_SCRIPT.read_text()
             script = re.sub(r"^signer='[^']*'$", lambda _: "signer='" + public + "'", script, flags=re.M)
-            for host in ['/opt/messages-server', '/etc/messages-server/update', '/var/tmp', '/etc/systemd/system']:
+            for host in ['/opt/messages-server', '/etc/messages-server/update', '/var/tmp', '/etc/systemd/system', '/etc/apt']:
                 script = script.replace(host, str(root / host.lstrip('/')))
             (root / 'update.sh').write_text(script)
             (root / 'var/tmp').mkdir(parents=True)
@@ -1393,7 +1495,7 @@ class UpdateChecks(unittest.TestCase):
                 (app / '.package-built').write_text(str(installed_built) + '\n')
             settings = root / 'etc/messages-server/update'
             settings.parent.mkdir(parents=True)
-            settings.write_text('MESSAGES_RELEASE_URL=https://example.test/messages-server-linux-x64.tar.gz\n' + ('MESSAGES_ALLOW_OLDER=1\n' if allow_older else ''))
+            settings.write_text('MESSAGES_RELEASE_URL=' + ('https://example.test/messages-server-linux-x64.tar.gz' if release else '') + '\n' + ('MESSAGES_ALLOW_OLDER=1\n' if allow_older else ''))
             # The package: one top folder whose install.sh says it ran, signed as package-linux.sh signs it.
             folder = root / 'build' / ('messages-server-' + version + '-linux-x64')
             folder.mkdir(parents=True)
@@ -1412,11 +1514,24 @@ class UpdateChecks(unittest.TestCase):
             commands = root / 'commands'
             commands.mkdir()
             for name, source in {'curl': UPDATE_CURL, 'id': '#!/bin/sh\necho 0\n',
-                                 'systemctl': '#!/bin/sh\n[ "$1" = is-active ] && exit 3\nexit 0\n'}.items():
+                                 'systemctl': '#!/bin/sh\n[ "$1" = is-active ] && exit 3\nexit 0\n',
+                                 'apt-get': UPDATE_APT, 'dpkg-query': DPKG_QUERY, 'google-chrome-stable': '#!/bin/sh\necho Google Chrome 101\n'}.items():
                 (commands / name).write_text(source)
                 (commands / name).chmod(0o755)
-            result = subprocess.run(['sh', str(root / 'update.sh')], env={'PATH': str(commands) + ':/usr/bin:/bin', 'SERVED': str(served)},
+            # With sources, Google is on here and these are apt's source files.
+            apt = root / 'etc/apt'
+            (apt / 'sources.list.d').mkdir(parents=True)
+            if sources is not None:
+                dropin = root / 'etc/systemd/system/messages-server.service.d/google.conf'
+                dropin.parent.mkdir(parents=True)
+                dropin.write_text('')
+                for name, text in sources.items():
+                    (apt / 'sources.list.d' / name).write_text(text)
+            result = subprocess.run(['sh', str(root / 'update.sh')],
+                                    env={'PATH': str(commands) + ':/usr/bin:/bin', 'SERVED': str(served), 'APT_ROOT': str(apt),
+                                         'STATUSES': 'google-chrome-stable=install ok installed', **apt_environment},
                                     capture_output=True, text=True, timeout=30)
+            self.chrome_upgraded = (apt / 'upgraded').exists()
             ran = (root / 'installed').read_text().strip() if (root / 'installed').exists() else None
             return result, ran
 
@@ -1458,6 +1573,178 @@ class UpdateChecks(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIsNone(ran)
                 self.assertIn('not three numbers', result.stderr)
+
+    def test_a_newer_chrome_is_found_through_the_source_file_in_use(self):
+        # Chrome's package replaces install.sh's .list with a .sources file, and leaves a .list that names other repositories too with Chrome's turned off.
+        for label, sources in [("install.sh's", {'google-chrome.list': CHROME_LIST}), ("the package's", {'google-chrome.sources': CHROME_SOURCES}),
+                               ('both', {'google-chrome.sources': CHROME_SOURCES, 'google-chrome.list': '# ' + CHROME_LIST + 'deb https://example.test/ stable main\n'}),
+                               ("the package's turned off", {'google-chrome.sources': CHROME_SOURCES + 'Enabled: no\n', 'google-chrome.list': CHROME_LIST})]:
+            with self.subTest(label):
+                result, _ = self.run_update('0.1.600', release=False, sources=sources)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(self.chrome_upgraded, result.stdout)
+                self.assertNotIn('newest stable', result.stdout)
+
+    def test_chrome_is_never_called_the_newest_without_a_refresh(self):
+        for label, sources, environment in [('no source', {}, {}), ('turned off', {'google-chrome.sources': CHROME_SOURCES + 'Enabled: no\n'}, {}),
+                                            ('another repository', {'google-chrome.list': 'deb https://example.test/ stable main\n'}, {}),
+                                            ('unreachable', {'google-chrome.sources': CHROME_SOURCES}, {'APT_OFFLINE': '1'}),
+                                            ('apt cannot say', {'google-chrome.sources': CHROME_SOURCES}, {'APT_BROKEN': '1'})]:
+            with self.subTest(label):
+                result, _ = self.run_update('0.1.600', release=False, sources=sources, **environment)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertFalse(self.chrome_upgraded)
+                self.assertNotIn('newest stable', result.stdout)
+                self.assertIn('Chrome', result.stderr)
+
+    # The release is checked and ready, and Chrome's update can fail night after night: it must not hold the server's own updates back too.
+    def test_a_failing_chrome_update_keeps_the_release_and_fails_the_run(self):
+        for label, sources, environment, said in [('no source', {}, {}, 'install.sh --google'),
+                                                  ('unreachable', {'google-chrome.sources': CHROME_SOURCES}, {'APT_OFFLINE': '1'}, 'could not refresh'),
+                                                  ('apt cannot say', {'google-chrome.sources': CHROME_SOURCES}, {'APT_BROKEN': '1'}, 'could not say')]:
+            with self.subTest(label):
+                result, ran = self.run_update('0.1.601', sources=sources, **environment)
+                self.assertEqual(ran, 'messages-server-0.1.601-linux-x64', result.stderr)
+                self.assertIn('installed messages-server-0.1.601-linux-x64', result.stdout)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.chrome_upgraded)
+                self.assertIn(said, result.stderr)
+
+    def test_a_chrome_that_is_not_whole_is_not_updated(self):
+        for status in NOT_WHOLE:
+            with self.subTest(status):
+                result, _ = self.run_update('0.1.600', release=False, sources={'google-chrome.sources': CHROME_SOURCES}, STATUSES='google-chrome-stable=' + status)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(self.chrome_upgraded)
+                self.assertIn('nothing to do', result.stdout)
+
+    def test_both_scripts_ask_whether_a_package_is_installed_the_same_way(self):
+        scripts = [(ROOT / 'docker/messages-server/systemd' / name).read_text() for name in ['install.sh', 'update.sh']]
+        helpers = [re.search(r'^packages_installed\(\) \{\n.*?^\}\n', script, re.M | re.S) for script in scripts]
+        self.assertTrue(all(helpers))
+        self.assertEqual(helpers[0].group(0), helpers[1].group(0))
+        for script in scripts:
+            self.assertEqual(len(re.findall(r'^[^#\n]*\bdpkg(?:-query)? -', script, re.M)), 1, 'only the helper asks dpkg')
+
+    def run_google_step(self, installed, sources, prepare=None, **environment):
+        """install.sh's own Google step, as the update runs it, with apt, dpkg, curl, gpg and kernel stand-ins and its paths in a temporary folder."""
+        install = (ROOT / 'docker/messages-server/systemd/install.sh').read_text()
+        between = lambda start, end: install[install.index(start):install.index(end)]
+        helper = re.search(r'^packages_installed\(\) \{\n.*?^\}\n', install, re.M | re.S)
+        with tempfile.TemporaryDirectory(prefix='messages-google-step-') as temp:
+            root = Path(temp)
+            step = (helper.group(0) if helper else '') + between('apt_updated=no\n', 'if [ -n "$missing" ]') + between('# Google: official Google Chrome', 'if ! getent passwd messages-server')
+            for host in ['/etc/apt', '/usr/share/keyrings']:
+                step = step.replace(host, str(root / host.lstrip('/')))
+                (root / host.lstrip('/')).mkdir(parents=True)
+            listed = root / 'etc/apt/sources.list.d'
+            listed.mkdir()
+            for name in sources:
+                (listed / name).write_text(CHROME_SOURCES)
+            if prepare is not None:
+                prepare(root)
+            (root / 'chrome-policy.json').write_text('{}')
+            (root / 'install.sh').write_text('set -eu\nfail() { echo "install.sh: $*" >&2; exit 1; }\ngoogle=on\nhere="' + str(root) + '"\npolicy="' + str(root / 'policy/p.json')
+                                             + '"\nchrome_signer=synthetic\n' + step + 'echo the release goes in\n')
+            commands = root / 'commands'
+            commands.mkdir()
+            down = '#!/bin/sh\n[ -z "${DOWN:-}" ] || exit 100\n'
+            for name, source in {'apt-get': down, 'curl': down + 'while [ "$1" != -o ]; do shift; done; echo "$2" >> "$FETCHED"; echo key > "$2"\n',
+                                 'mktemp': '#!/bin/sh\n[ -z "${NO_TEMP:-}" ] || exit 1\nexec /usr/bin/mktemp "$@"\n', 'gpg': GPG,
+                                 'dpkg-query': DPKG_QUERY, 'cat': KERNEL_CAT,
+                                 'google-chrome-stable': '#!/bin/sh\necho Google Chrome 101\n'}.items():
+                (commands / name).write_text(source)
+                (commands / name).chmod(0o755)
+            statuses = {name: 'install ok installed' for name in installed.split()} if isinstance(installed, str) else installed
+            result = subprocess.run(['sh', str(root / 'install.sh')], env={'PATH': str(commands) + ':/usr/bin:/bin', 'FETCHED': str(root / 'fetched'),
+                                                                           'STATUSES': '\n'.join(name + '=' + status for name, status in statuses.items()), **environment},
+                                    capture_output=True, text=True, timeout=30)
+            self.keyring = (root / 'usr/share/keyrings/google-chrome.gpg').exists()
+            self.fetched_to = (root / 'fetched').read_text().splitlines() if (root / 'fetched').exists() else []
+            return result, sorted(path.name for path in listed.iterdir())
+
+    # update.sh hands a release over to its install.sh, whose Google step meets the same repositories that just failed.
+    def test_a_release_goes_in_with_apt_or_googles_repository_down(self):
+        needs = 'xvfb libxcb-xtest0 util-linux curl gnupg fonts-liberation'
+        for label, installed, sources, down, goes_in in [("up", needs + ' google-chrome-stable', ['google-chrome.sources'], '', True),
+                                                         ('down', needs + ' google-chrome-stable', ['google-chrome.sources'], '1', True),
+                                                         ("down, with no source", needs + ' google-chrome-stable', [], '1', True),
+                                                         # The first install, or a release that needs something new: it can't run without it.
+                                                         ('down, with no Chrome', needs, ['google-chrome.sources'], '1', False),
+                                                         ('down, with something missing', needs.replace('xvfb ', '') + ' google-chrome-stable', ['google-chrome.sources'], '1', False)]:
+            with self.subTest(label):
+                result, _ = self.run_google_step(installed, sources, DOWN=down)
+                self.assertEqual(result.returncode == 0 and 'the release goes in' in result.stdout, goes_in, result.stdout + result.stderr)
+                if goes_in:
+                    self.assertEqual('WARNING' in result.stderr, down == '1', result.stderr)
+        self.assertEqual(self.run_google_step(needs + ' google-chrome-stable', [])[1], ['google-chrome.list'])
+
+    def test_a_kernel_that_restricts_chromes_sandbox_is_said_and_the_release_goes_in(self):
+        needs = 'xvfb libxcb-xtest0 util-linux curl gnupg fonts-liberation google-chrome-stable'
+        for restricted in ['0', '1']:
+            with self.subTest(restricted=restricted):
+                result, _ = self.run_google_step(needs, ['google-chrome.sources'], RESTRICTED=restricted)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('the release goes in', result.stdout)
+                self.assertEqual('user namespaces' in result.stderr, restricted == '1', result.stderr)
+
+    def test_a_package_that_is_not_whole_is_not_taken_for_installed_while_apt_is_down(self):
+        whole = {name: 'install ok installed' for name in 'xvfb libxcb-xtest0 util-linux curl gnupg fonts-liberation google-chrome-stable'.split()}
+        for name in whole:
+            for status in NOT_WHOLE:
+                with self.subTest(name=name, status=status):
+                    result, _ = self.run_google_step({**whole, name: status}, ['google-chrome.sources'], DOWN='1')
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertNotIn('the release goes in', result.stdout)
+        # One an administrator holds at its version is as installed as any.
+        result, _ = self.run_google_step({**whole, 'google-chrome-stable': 'hold ok installed'}, ['google-chrome.sources'], DOWN='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    # A step that fails is said and leaves nothing behind, though its callers answer the failure (which turns set -e off).
+    def test_a_repository_that_can_not_be_added_leaves_nothing(self):
+        needs = 'xvfb libxcb-xtest0 util-linux curl gnupg fonts-liberation'
+        full = lambda root: (root / 'etc/apt/sources.list.d/google-chrome.list').symlink_to('/dev/full')
+        no_keyrings = lambda root: (root / 'usr/share/keyrings').rmdir()
+        for label, prepare, environment in [('no temporary folder', None, {'NO_TEMP': '1'}), ('no keyring folder', no_keyrings, {}), ('the disk is full', full, {})]:
+            with self.subTest(label):
+                result, listed = self.run_google_step(needs, [], prepare, **environment)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('Chrome was not installed', result.stderr)
+                self.assertEqual(listed, [])
+                self.assertFalse([path for path in self.fetched_to if path.count('/') < 2], 'the key went outside the temporary folder')
+                if environment:
+                    # Beside an installed Chrome it is only said, and the release goes in.
+                    result, listed = self.run_google_step(needs + ' google-chrome-stable', [], prepare, **environment)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('was not added back', result.stderr)
+                    self.assertEqual(listed, [])
+
+    def test_only_a_whole_export_of_the_pinned_key_becomes_the_keyring(self):
+        needs = 'xvfb libxcb-xtest0 util-linux curl gnupg fonts-liberation'
+        for label, environment, kept in [('whole', {}, True), ('an import that skipped another key', {'IMPORT': '2'}, True),
+                                         ('part written, then failed', {'EXPORT': '2'}, False), ('the pinned key absent', {'EXPORTED': ''}, False)]:
+            with self.subTest(label):
+                result, listed = self.run_google_step(needs, [], **environment)
+                self.assertEqual(self.keyring, kept)
+                self.assertEqual(listed, ['google-chrome.list'] if kept else [])
+                self.assertEqual(result.returncode == 0, kept, result.stderr)
+                if not kept:
+                    self.assertIn("Google's signing key file could not be read, or does not hold the pinned key", result.stderr)
+
+    # The image makes the same keyring in its own build step, from a list of pinned keys, of which some may be absent.
+    def test_the_image_takes_only_a_whole_export_too(self):
+        image = (ROOT / 'docker/messages-server/Dockerfile').read_text()
+        step = image[image.index('    : > /tmp/google-chrome.gpg;'):image.index('    install -m 0644 /tmp/google-chrome.gpg')].replace('\\\n', '')
+        for label, environment, built in [('whole', {}, True), ('part written, then failed', {'EXPORT': '2'}, False), ('none of them there', {'EXPORTED': ''}, False)]:
+            with self.subTest(label), tempfile.TemporaryDirectory(prefix='messages-image-key-') as temp:
+                root = Path(temp)
+                (root / 'gpg').write_text(GPG)
+                (root / 'gpg').chmod(0o755)
+                result = subprocess.run(['sh', '-c', 'set -eu\n' + step.replace('/tmp/', temp + '/') + '\necho made'], capture_output=True, text=True, timeout=30,
+                                        env={'PATH': temp + ':/usr/bin:/bin', 'CHROME_SIGNER_FPRS': 'FIRST SECOND', **environment})
+                self.assertEqual(result.returncode == 0 and 'made' in result.stdout, built, result.stderr)
+                if not built:
+                    self.assertIn("Google's signing key", result.stderr)
 
     # A host installed before the move to this repository follows the new address once install.sh runs again.
     def test_install_moves_the_earlier_repositorys_address_and_keeps_others(self):

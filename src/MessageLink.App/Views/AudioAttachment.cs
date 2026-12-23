@@ -1,28 +1,24 @@
-using System.Buffers.Binary;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using MessageLink.App.Services;
 using MessageLink.Core.Messaging;
 using Windows.Media.Core;
-using Windows.Media.MediaProperties;
 using Windows.Media.Playback;
-using Windows.Media.Transcoding;
 using Windows.Storage.Streams;
 
 namespace MessageLink.App.Views;
 
 // A recording that plays inside its message, such as a Google Voice voicemail. It is read when it comes on screen
 // (PrepareAsync) for its waveform, except where its provider's recordings wait for Play. The protected media cache
-// supplies it to an in-memory player, and the same bytes are decoded in memory to an 8 kHz mono PCM waveform. One
+// supplies it to an in-memory player, and the same bytes are decoded in memory for the waveform (RecordingWaveform). One
 // recording plays at a time and no plaintext audio file is created.
 public sealed class AudioAttachment : UserControl
 {
     private const int DefaultBarCount = 48;
-    // What the waveform transcode asks for, and therefore what the decoded samples mean.
-    private const int WaveformSampleRate = 8000;
     // A wider player earns more bars: the bars cap at 3px inside star-sized columns, so stretching the same 48 across
-    // a full card would scatter them. The decode buckets samples into whatever this is.
+    // a full card would scatter them.
     private readonly int barCount;
     private static WeakReference<AudioAttachment>? current;
     private MessageAttachment attachment;
@@ -43,7 +39,7 @@ public sealed class AudioAttachment : UserControl
     private MediaSource? playing;
     private IRandomAccessStream? audio;
     private CancellationTokenSource? loading;
-    private CancellationTokenSource? waveformLoading;
+    private readonly OnScreenRead waveformRead = new();
     private bool updatingPosition;
     private int pulseStep;
     private readonly string label;
@@ -165,18 +161,14 @@ public sealed class AudioAttachment : UserControl
             PauseOthers();
             current = new(this);
             started.Play();
-            waveformLoading?.Cancel();
-            waveformLoading?.Dispose();
-            waveformLoading = new CancellationTokenSource();
-            _ = DecodeWaveformAsync(bytes, waveformLoading.Token);
-        }
-        catch (OperationCanceledException) { Release(); }
-        catch (Exception) { Release(); if (IsLoaded) time.Text = "Unavailable"; }
-        finally
-        {
-            if (ReferenceEquals(loading, operation)) loading = null;
+            _ = waveformRead.ReplaceAsync(token => DecodeWaveformAsync(bytes, token));
+            loading = null;
             SetBusy(false);
         }
+        // Released meanwhile (scrolled away): by now the row may be playing or preparing for another visit, which this one's end must not touch.
+        catch (Exception) when (loading != operation) { }
+        catch (OperationCanceledException) { Release(); }
+        catch (Exception) { Release(); if (IsLoaded) time.Text = "Unavailable"; }
     }
 
     // Fetched and decoded when the message comes on screen, so the waveform and the length are there before anybody
@@ -189,17 +181,12 @@ public sealed class AudioAttachment : UserControl
     // read with a request of its own, never by fetching its audio. A recording from a provider that says its recordings
     // wait for Play (ProviderMedia) is still left alone: an Instagram voice message, where every download is a request
     // of the user's real account and the length Instagram gives already shows.
-    private bool prepared;
     private static readonly SemaphoreSlim voicemailFetches = new(1, 1);
-    private async Task PrepareAsync()
+    private Task PrepareAsync()
     {
-        if (prepared || MessageLink.Presentation.Services.ProviderMedia.RecordingWaitsForPlay(attachment.Id) || player is not null || loading is not null) return;
-        prepared = true;
-        waveformLoading?.Cancel();
-        waveformLoading?.Dispose();
-        var operation = waveformLoading = new CancellationTokenSource();
-        var token = operation.Token;
-        try
+        if (MessageLink.Presentation.Services.ProviderMedia.RecordingWaitsForPlay(attachment.Id) || player is not null || loading is not null) return Task.CompletedTask;
+        // Where it fails, the flat waveform and the name remain; Play says anything there is to say.
+        return waveformRead.StartAsync(async token =>
         {
             byte[] bytes;
             if (!attachment.IsVoiceNote) bytes = await App.Ports.MediaReader.ReadImageAsync(attachment, token);
@@ -211,12 +198,7 @@ public sealed class AudioAttachment : UserControl
             }
             token.ThrowIfCancellationRequested();
             await DecodeWaveformAsync(bytes, token);
-        }
-        // Scrolled away from, or Play got there first. Neither is a failure, and a row that comes back deserves
-        // another go — a recording that genuinely cannot be fetched does not, or every recycle would try it again.
-        catch (OperationCanceledException) { prepared = false; }
-        catch (ObjectDisposedException) { prepared = false; }
-        catch (Exception) { /* The flat waveform and the name remain; Play says anything there is to say. */ }
+        });
     }
 
     private void Speed_Click(object sender, RoutedEventArgs args)
@@ -231,83 +213,13 @@ public sealed class AudioAttachment : UserControl
 
     private async Task DecodeWaveformAsync(byte[] bytes, CancellationToken token)
     {
-        try
-        {
-            using var source = await StreamOf(bytes, token);
-            using var decoded = new InMemoryRandomAccessStream();
-            var profile = MediaEncodingProfile.CreateWav(AudioEncodingQuality.Low);
-            profile.Audio = AudioEncodingProperties.CreatePcm(WaveformSampleRate, 1, 16);
-            var transcoder = new MediaTranscoder();
-            var prepared = await transcoder.PrepareStreamTranscodeAsync(source, decoded, profile).AsTask(token);
-            if (!prepared.CanTranscode) return;
-            await prepared.TranscodeAsync().AsTask(token);
-            token.ThrowIfCancellationRequested();
-            decoded.Seek(0);
-            using var reader = new DataReader(decoded.GetInputStreamAt(0));
-            var size = checked((uint)decoded.Size);
-            await reader.LoadAsync(size).AsTask(token);
-            var wav = new byte[size];
-            reader.ReadBytes(wav);
-            var decodedLevels = RmsLevels(wav, barCount);
-            var length = WavDuration(wav);
-            if (decodedLevels is null || token.IsCancellationRequested) return;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (token.IsCancellationRequested || !IsLoaded) return;
-                Array.Copy(decodedLevels, levels, barCount);
-                // The length, once it is known, replaces the name under the waveform — which is what a phone shows
-                // there. Only while nothing is playing: the player writes position and duration into the same line.
-                if (length is { } ran && player is null) time.Text = Clock(ran);
-                UpdateWaveform(player?.PlaybackSession);
-            });
-        }
-        catch (Exception) { /* The intentionally flat fallback remains usable when a codec cannot decode this file. */ }
-    }
-
-    // Where the samples begin and how many there are, or nothing when this is not the PCM the transcode was asked
-    // for. Shared, because the waveform and the length of the recording are the same two numbers read twice.
-    private static (int Offset, int Samples)? Pcm(byte[] wav)
-    {
-        if (wav.Length < 44 || !wav.AsSpan(0, 4).SequenceEqual("RIFF"u8) || !wav.AsSpan(8, 4).SequenceEqual("WAVE"u8)) return null;
-        var offset = 12;
-        while (offset <= wav.Length - 8)
-        {
-            var length = BinaryPrimitives.ReadInt32LittleEndian(wav.AsSpan(offset + 4, 4));
-            if (length < 0 || offset + 8L + length > wav.Length) return null;
-            if (wav.AsSpan(offset, 4).SequenceEqual("data"u8))
-                return length / 2 is var samples && samples > 0 ? (offset + 8, samples) : null;
-            offset += 8 + length + (length & 1);
-        }
-        return null;
-    }
-
-    // How long the recording runs, from the decoded samples rather than from anything the provider said — Google
-    // Messages sends a media type and a size and no duration at all.
-    internal static TimeSpan? WavDuration(byte[] wav, int sampleRate = WaveformSampleRate) =>
-        Pcm(wav) is { } pcm && sampleRate > 0 ? TimeSpan.FromSeconds(pcm.Samples / (double)sampleRate) : null;
-
-    internal static double[]? RmsLevels(byte[] wav, int barCount = DefaultBarCount)
-    {
-        if (Pcm(wav) is not { } found) return null;
-        var (dataOffset, samples) = found;
-        var result = new double[barCount];
-        var peak = 0d;
-        for (var bar = 0; bar < barCount; bar++)
-        {
-            var start = Math.Min(samples - 1, bar * samples / barCount);
-            var end = Math.Max(start + 1, Math.Min(samples, (bar + 1) * samples / barCount));
-            double sum = 0;
-            for (var sample = start; sample < end; sample++)
-            {
-                var value = BinaryPrimitives.ReadInt16LittleEndian(wav.AsSpan(dataOffset + sample * 2, 2)) / 32768d;
-                sum += value * value;
-            }
-            result[bar] = Math.Sqrt(sum / (end - start));
-            peak = Math.Max(peak, result[bar]);
-        }
-        if (peak <= 0) return Enumerable.Repeat(0.18, barCount).ToArray();
-        for (var i = 0; i < result.Length; i++) result[i] = Math.Clamp(result[i] / peak, 0.12, 1);
-        return result;
+        // With no waveform (RecordingWaveform) the flat one and the name remain, and the recording plays all the same.
+        if (await RecordingWaveform.ReadAsync(bytes, barCount, token) is not { } wave || token.IsCancellationRequested || !IsLoaded) return;
+        Array.Copy(wave.Levels, levels, barCount);
+        // The length, once it is known, replaces the name under the waveform, which is what a phone shows
+        // there. Only while nothing is playing: the player writes position and duration into the same line.
+        if (player is null) time.Text = Clock(wave.Length);
+        UpdateWaveform(player?.PlaybackSession);
     }
 
     private static async Task<InMemoryRandomAccessStream> StreamOf(byte[] bytes, CancellationToken token)
@@ -393,9 +305,9 @@ public sealed class AudioAttachment : UserControl
     private void Release()
     {
         loading?.Cancel();
-        waveformLoading?.Cancel();
-        waveformLoading?.Dispose();
-        waveformLoading = null;
+        loading = null;
+        SetBusy(false);
+        waveformRead.Stop();
         pulse.Stop();
         var stopped = player;
         player = null;

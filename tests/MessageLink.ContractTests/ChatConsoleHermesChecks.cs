@@ -221,12 +221,72 @@ internal static partial class ChatConsoleChecks
         // A command cut short is only denied.
         var cut = Held("hermes:default:00000000000000c3", "rm -rf /tmp/three", AgentApprovalStates.Pending, T0.AddSeconds(3)) is var c ? c with { Approval = c.Approval! with { Cut = true } } : null!;
         env.Host.Saved[HermesChat] = new(hermes, [done, first with { Approval = first.Approval! with { State = AgentApprovalStates.Approved } }, cut], null, false, new HashSet<string>());
-        HermesCheck(ConsoleLineFormatter.Words(cut).EndsWith(" · " + AgentApprovals.CutText + " · /deny", StringComparison.Ordinal));
+        await env.ArriveAsync(hermes, cut);
+        HermesCheck(ConsoleLineFormatter.Words(cut).EndsWith(" · " + AgentApprovals.CutText(cut.Approval!) + " · /deny", StringComparison.Ordinal));
         await session.SubmitAsync("/approve");
-        HermesCheck(Bodies(session).Last() == AgentApprovals.CutText);
+        HermesCheck(Bodies(session).Last() == AgentApprovals.CutText(cut.Approval!));
         env.Host.NextApproval = new(ConsoleActionOutcome.Done, AgentApprovalStates.Denied);
         await session.SubmitAsync("/deny");
         lock (env.Host.HermesCalls) HermesCheck(env.Host.HermesCalls.Count == 5 && env.Host.HermesCalls[^1] == ("deny", HermesChat + "|" + cut.Id));
+        // A request that came while the person typed, after the one they had read was settled, is never answered unread:
+        // it is listed, and its number answers it.
+        ChatMessage At(int n, string command) => Held($"hermes:default:00000000000000d{n}", command, AgentApprovalStates.Pending, T0.AddSeconds(10 + n));
+        var (read, late) = (At(1, "ls"), At(2, "rm -rf /tmp/late"));
+        await env.ArriveAsync(hermes, read);
+        session.InputChanged("/");
+        await env.ArriveAsync(hermes, late);
+        env.Host.Saved[HermesChat] = new(hermes, [late], null, false, new HashSet<string>());
+        session.InputChanged("/approve");
+        await session.SubmitAsync("/approve");
+        lock (env.Host.HermesCalls) HermesCheck(env.Host.HermesCalls.Count == 5, "the one that came while typing isn't answered");
+        HermesCheck(Bodies(session) is var asked && asked.Any(b => b == "1 request waits in Hermes") && asked.Any(b => b == "1  rm -rf /tmp/late") && asked.Last() == "/approve 1 answers it.",
+            "it is shown instead");
+        env.Host.NextApproval = new(ConsoleActionOutcome.Done, AgentApprovalStates.Approved);
+        session.InputChanged("");
+        session.InputChanged("/approve");
+        await session.SubmitAsync("/approve");
+        lock (env.Host.HermesCalls) HermesCheck(env.Host.HermesCalls.Count == 6 && env.Host.HermesCalls[^1] == ("approve", HermesChat + "|" + late.Id), "once it has been shown, it is the one /approve answers");
+        // One never printed here is listed too, and /msgs shows one as an arrival does.
+        late = late with { Approval = late.Approval! with { State = AgentApprovalStates.Approved } };
+        var quiet = At(3, "curl example.com");
+        env.Host.Saved[HermesChat] = new(hermes, [late, quiet], null, false, new HashSet<string>());
+        session.InputChanged("");
+        session.InputChanged("/deny");
+        await session.SubmitAsync("/deny");
+        HermesCheck(Bodies(session).Last() == "/deny 1 answers it.");
+        await session.SubmitAsync("/deny 1");
+        lock (env.Host.HermesCalls) HermesCheck(env.Host.HermesCalls.Count == 7 && env.Host.HermesCalls[^1] == ("deny", HermesChat + "|" + quiet.Id));
+        var inMsgs = At(4, "uptime");
+        env.Host.Saved[HermesChat] = new(hermes, [late, inMsgs], null, false, new HashSet<string>());
+        await session.SubmitAsync("/msgs");
+        session.InputChanged("");
+        session.InputChanged("/deny");
+        await session.SubmitAsync("/deny");
+        lock (env.Host.HermesCalls) HermesCheck(env.Host.HermesCalls.Count == 8 && env.Host.HermesCalls[^1] == ("deny", HermesChat + "|" + inMsgs.Id));
+        // What a pipe filtered out was never on the screen, so it isn't what /approve answers; a line the pipe let through is.
+        var piped = At(5, "curl example.org");
+        env.Host.Saved[HermesChat] = new(hermes, [late, piped], null, false, new HashSet<string>());
+        foreach (var hidden in new[] { "/msgs Hermes | grep dinner", "/msgs Hermes | wc" })
+        {
+            await session.SubmitAsync(hidden);
+            session.InputChanged("");
+            session.InputChanged("/deny");
+            await session.SubmitAsync("/deny");
+            lock (env.Host.HermesCalls) HermesCheck(env.Host.HermesCalls.Count == 8, "one filtered out isn't answered after " + hidden);
+            HermesCheck(Bodies(session).Last() == "/deny 1 answers it.", "it is listed");
+            piped = piped with { Id = piped.Id[..^1] + (hidden.EndsWith("wc", StringComparison.Ordinal) ? "7" : "6") };
+            env.Host.Saved[HermesChat] = new(hermes, [late, piped], null, false, new HashSet<string>());
+        }
+        foreach (var let in new[] { "/msgs Hermes | grep example.org", "/msgs Hermes | nl" })
+        {
+            await session.SubmitAsync(let);
+            session.InputChanged("");
+            session.InputChanged("/deny");
+            await session.SubmitAsync("/deny");
+            lock (env.Host.HermesCalls) HermesCheck(env.Host.HermesCalls[^1] == ("deny", HermesChat + "|" + piped.Id), "one let through is, after " + let);
+            piped = piped with { Id = piped.Id[..^1] + "8" };
+            env.Host.Saved[HermesChat] = new(hermes, [late, piped], null, false, new HashSet<string>());
+        }
         await session.SubmitAsync("/approve | grep x");
         HermesCheck(Bodies(session).Last().StartsWith("/approve changes a conversation or a message", StringComparison.Ordinal));
         await session.SubmitAsync("/approve one");

@@ -11,6 +11,8 @@ internal static class HermesMarkdownChecks
         Inline();
         Safety();
         Streaming();
+        LargeTables();
+        AngleBrackets();
         Console.WriteLine("PASS Hermes Markdown: paragraphs, headings, nested and numbered lists, quotes, fenced code, tables and rules; bold, italic, strike, code and links; raw HTML and entities stay words, links open only http(s) and never under another site's name; every prefix of a streamed reply reads");
     }
 
@@ -23,6 +25,63 @@ internal static class HermesMarkdownChecks
     private static string Shape(IReadOnlyList<MarkdownBlock> blocks) => string.Join(" | ", blocks.Select(b =>
         $"{b.Kind}{(b.Depth > 0 ? "@" + b.Depth : "")}{(b.Quote > 0 ? ">" + b.Quote : "")}{(b.Marker is null ? "" : "[" + b.Marker + "]")}:" +
         (b.Kind == MarkdownBlockKind.Code ? b.Code : b.Kind == MarkdownBlockKind.Table ? string.Join(";", b.Rows!.Select(r => string.Join(",", r.Select(Words)))) : Words(b.Runs))));
+
+    // Fixtures/hermes-table-cases.json, which the phone's HermesMarkdownTest reads too.
+    private static void LargeTables()
+    {
+        using var file = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot(), "tests", "MessageLink.ContractTests", "Fixtures", "hermes-table-cases.json")));
+        var cases = file.RootElement.GetProperty("cases").EnumerateArray().ToArray();
+        Check(cases.Length >= 9);
+        foreach (var item in cases)
+        {
+            var name = item.GetProperty("case").GetString()!;
+            var tables = item.GetProperty("tables").EnumerateArray().Select(table =>
+            {
+                var (columns, rows) = (table.GetProperty("columns").GetInt32(), table.GetProperty("rows").GetInt32());
+                var lines = new[] { "|" + string.Concat(Enumerable.Repeat("h|", columns)), "|" + string.Concat(Enumerable.Repeat("-|", columns)) }.Concat(Enumerable.Repeat("|x|", rows - 1)).ToArray();
+                return (Lines: string.Join('\n', lines), Quoted: table.TryGetProperty("quoted", out var quoted) && quoted.GetBoolean(), Columns: columns, Rows: rows);
+            }).ToArray();
+            var text = string.Join("\n\nwords\n\n", tables.Select(table => table.Quoted ? "> " + table.Lines.Replace("\n", "\n> ") : table.Lines));
+            Check(text.Length <= 65536, name);
+            var drawn = Quickly(text, name).Where(block => block.Kind != MarkdownBlockKind.Paragraph).ToArray();
+            Check(drawn.Length == tables.Length, name);
+            foreach (var (block, table, expected) in drawn.Zip(tables, item.GetProperty("drawn").EnumerateArray().Select(drawn => drawn.GetString())))
+            {
+                Check(block.Quote == (table.Quoted ? 1 : 0), name);
+                Check(block.Kind == (expected == "table" ? MarkdownBlockKind.Table : MarkdownBlockKind.Code), name + " was drawn as " + block.Kind);
+                if (expected == "table") Check(block.Rows!.Count == table.Rows && block.Rows.All(row => row.Count == table.Columns), name);
+                else Check(block.Code == table.Lines, name + " lost some of its lines");
+            }
+        }
+        Console.WriteLine($"PASS {cases.Length} Hermes tables: a message draws 2,000 cells at most, and a table past that shows its lines as written (the phone holds the same cases)");
+    }
+
+    private static void AngleBrackets()
+    {
+        var address = "https://example.org/";
+        Check(HermesMarkdown.Inline($"a < b <{address}> c > d <{address}x>").Where(run => run.Link is not null).Select(run => run.Text).SequenceEqual([address, address + "x"]), "an address after a lone <");
+        Check(Words(HermesMarkdown.Inline($"<{address}")) == "<" + address, "an open <");
+        var longest = address + new string('a', 2000 - address.Length);
+        Check(HermesMarkdown.Inline($"<{longest}>").Single() is { Link: not null } link && link.Text == longest, "the longest address in angle brackets");
+        foreach (var text in new[] { new string('<', 65000) + ">", new string('<', 65000), string.Concat(Enumerable.Repeat("<http://a.b/", 5400)) + ">", string.Concat(Enumerable.Repeat(new string('<', 1999) + ">", 32)) })
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            Check(Quickly(text, "angle brackets").Count == 1);
+            // Copying what lies between a "<" and a ">" far away is what makes such a message slow: it took gigabytes for this one.
+            var taken = (GC.GetAllocatedBytesForCurrentThread() - before) >> 20;
+            Check(taken < 300, $"angle brackets took {taken} MB");
+        }
+        Check(Words(HermesMarkdown.Inline($"<{longest}a>")) == $"<{longest}a>", "an address longer than a link may be");
+        Console.WriteLine("PASS An address in angle brackets is a link, and a message of nothing but angle brackets is read quickly");
+    }
+
+    private static IReadOnlyList<MarkdownBlock> Quickly(string text, string name)
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var blocks = HermesMarkdown.Parse(text);
+        Check(timer.ElapsedMilliseconds < 1000, $"\"{name}\" took {timer.ElapsedMilliseconds} ms");
+        return blocks;
+    }
 
     private static void Blocks()
     {

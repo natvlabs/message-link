@@ -1,5 +1,5 @@
 {
-  "about": "What a received file is called (the endings a type names are FileTypes' rows, Fixtures/file-types.json). saved: the name a save suggests on the PC (ReceivedFiles.SaveName with Attachment for no name) and the name the phone hands other apps (ReceivedNames.saved); shown: what a file card says. Held by the harness's UntrustedContentChecks and the phone's ReceivedNamesTest. Made-up names only.",
+  "about": "What a received file is called (the endings a type names are FileTypes' rows, Fixtures/file-types.json). saved: the name a save suggests on the PC (ReceivedFiles.SaveName with Attachment for no name) and the name the phone hands other apps (ReceivedNames.saved); shown: what a file card says. phone: the phone's saved name where its file system, which counts bytes, holds less than the PC's. A name cut short never gains an ending it did not have. Held by the harness's UntrustedContentChecks and the phone's ReceivedNamesTest. Made-up names only.",
   "rows": [
     { "name": "3f2a9c1e8b7d4e6fa0c1d2e3f4a5b6c7", "mime": "application/zip", "saved": "Attachment.zip", "shown": "ZIP file" },
     { "name": "3f2a9c1e-8b7d-4e6f-a0c1-d2e3f4a5b6c7.zip", "mime": "application/octet-stream", "saved": "Attachment.zip", "shown": "ZIP file" },
@@ -10,6 +10,7 @@
     { "name": null, "mime": "application/pdf", "saved": "Attachment.pdf", "shown": "PDF file" },
     { "name": "", "mime": null, "saved": "Attachment", "shown": "Attachment" },
     { "name": "   ", "mime": "text/plain", "saved": "Attachment.txt", "shown": "TXT file" },
+    { "name": "Statement.settingcontent-ms", "mime": "application/pdf", "saved": "Statement.settingcontent-ms", "shown": "Statement.settingcontent-ms" },
     { "name": ".zip", "mime": "application/zip", "saved": "Attachment.zip", "shown": "ZIP file" },
     { "name": "Holiday photos.zip", "mime": "application/zip", "saved": "Holiday photos.zip", "shown": "Holiday photos.zip" },
     { "name": "Holiday photos", "mime": "application/zip", "saved": "Holiday photos.zip", "shown": "Holiday photos" },
@@ -79,6 +80,12 @@
     { "name": "Report", "mime": "audio/midi", "saved": "Report.mid", "shown": "Report" },
     { "name": "Report", "mime": "text/tab-separated-values", "saved": "Report.tsv", "shown": "Report" },
     { "name": "3f2a9c1e8b7d4e6fa0c1d2e3f4a5b6c7", "mime": "audio/flac", "saved": "Attachment.flac", "shown": "FLAC file" },
-    { "name": "Report", "mime": "application/java-archive", "saved": "Report", "shown": "Report" }
+    { "name": "Report", "mime": "application/java-archive", "saved": "Report", "shown": "Report" },
+    { "name": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong.exe with more words after it", "mime": null, "saved": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong_exe", "shown": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong.exe with more words after it" },
+    { "name": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong.exeLongLongLong", "mime": "application/octet-stream", "saved": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong_exe", "shown": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong.exeLongLongLong" },
+    { "name": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong.ex. and more", "mime": null, "saved": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong_ex", "shown": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong.ex. and more" },
+    { "name": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong.exe with more words after it", "mime": "application/pdf", "saved": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong.exe.pdf", "shown": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong.exe with more words after it" },
+    { "name": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong.exe", "mime": null, "saved": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong.exe", "shown": "LongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLongLong.exe" },
+    { "name": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界.exe語", "mime": null, "saved": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界.exe語", "shown": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界.exe語", "phone": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界_exe" }
   ]
 }

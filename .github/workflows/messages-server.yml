@@ -31,7 +31,9 @@ on:
       - 'helpers/GoogleMessages/helper/**'
       - 'helpers/GoogleVoice/helper/**'
       - 'helpers/Tailnet/door/**'
-      # What the Google Messages, Messenger and Instagram helpers share.
+      - 'helpers/Tailnet/localdoor/**'
+      # What the helpers share: all four, then all but Google Voice's.
+      - 'helpers/hostpipe/**'
       - 'helpers/webfetch/**'
       - 'third_party/mautrix-meta/**'
       - 'third_party/mautrix-gmessages/**'

@@ -24,6 +24,7 @@ internal static class VoiceServerChecks
     {
         await CookieStoreAsync();
         await SignInAsync();
+        await KeptWithoutTypedTextAsync();
         await RenewalAsync();
         await SweepAsync();
         await WiringAsync();
@@ -479,6 +480,34 @@ internal static class VoiceServerChecks
         Console.WriteLine("PASS A Google Voice account's renewal and recovery (its browser port's refresh) close Chrome, start it on that account's own profile at voice.google.com, read the store as Voice's until the timestamp cookie changed (a complete jar with none is the answer at the first look), hand the cookies on, and put Chrome back on the Messages profile whatever happened; a thin, empty or unreadable store, a profile that is not a Voice one, a busy display and a Chrome that will not start are the words the account already knows, and Messages' renewal is unchanged");
     }
 
+    // The real accounts behind the server's sign-in: an account is added on a profile without the text the person typed,
+    // and not at all on one it can't be taken out of.
+    private static async Task KeptWithoutTypedTextAsync()
+    {
+        await CleanUpAsync();
+        await using var voice = new VoiceAccountsRig(_ => Task.FromResult("+12125550123"));
+        foreach (var blocked in new[] { true, false })
+        {
+            await using var rig = new Rig();
+            var run = rig.Core.ForVoice(voice.Port).SignInAsync(new RemoteSignInRequest(rig.Owner, "op-voice", false, 0, 0), rig.Output, rig.Emoji, CancellationToken.None);
+            await rig.Ready();
+            var profile = rig.VoiceProfile;
+            SignedInOn(profile);
+            var sessions = Path.Combine(profile, "Default", "Sessions");
+            using (blocked ? SignInReviewChecks.Block(sessions, Path.Combine(sessions, "Session_1")) : null)
+            {
+                rig.Cookies.Set(ScriptedCookies.VoiceJar());
+                var failure = await Catch(() => Within(run));
+                Check(blocked ? failure is InvalidOperationException { Message: "sign_in_profile" } : failure is null, failure?.GetType().Name + " " + failure?.Message);
+            }
+            Check(voice.Accounts.Accounts.Count == (blocked ? 0 : 1) && voice.Given.Count == (blocked ? 0 : 1), blocked ? "an account was added on a profile that still holds typed text" : "the account was not added");
+            if (!blocked) Check(KeptClean(profile), "the account's profile holds typed text, or not the whole sign-in");
+        }
+        Directory.Delete(voice.Folder(GoogleVoiceAccounts.KeyFor("+12125550123")), true);
+        await CleanUpAsync();
+        Console.WriteLine("PASS A Google Voice account is added on a profile without the text typed into its pages and with the whole sign-in, or not at all");
+    }
+
     // ---- The start's sweep ----
 
     private static async Task SweepAsync()
@@ -506,12 +535,40 @@ internal static class VoiceServerChecks
             // not (Voice is unavailable there) keeps none.
             orphan = GoogleSignInProfile.CreateAttempt(service);
             lines.Clear();
+            // Every profile kept before typed text was taken out of one loses it here, before any Chrome runs.
+            var messages = await KeptMessagesAsync();
+            var pairing = GoogleSessionProfile.SessionPath;
+            var stoodIn = !File.Exists(pairing);
+            if (stoodIn) { Directory.CreateDirectory(Path.GetDirectoryName(pairing)!); File.WriteAllText(pairing, "synthetic"); }
+            foreach (var profile in saved.Append(messages)) SignedInOn(profile.Path);
             LinuxGoogle.SweepProfiles(lines.Add, () => new HashSet<string>(saved.Select(profile => profile.Id), StringComparer.Ordinal));
             Check(saved.All(Alive) && !Alive(orphan), string.Join(" | ", lines));
+            Check(saved.All(profile => KeptClean(profile.Path)), "a Voice profile kept from before holds typed text, or not the whole sign-in");
+            if (stoodIn) File.Delete(pairing);
+            Check(KeptClean(messages.Path), "the Messages profile kept from before holds typed text, or not the whole sign-in");
             LinuxGoogle.SweepProfiles(lines.Add, () => null);
             Check(saved.All(Alive), "a list that could not be read deleted a profile");
             LinuxGoogle.SweepProfiles(lines.Add);
             Check(saved.All(profile => !Alive(profile)), "a host that does not run Voice kept its profiles");
+            // A data folder that met these keys only after a profile was last used never named it: a new folder beside
+            // an older keys volume must not take the older folder's sign-ins, at this start or a later one.
+            var marker = Path.Combine(AppPaths.DataRoot, LinuxServerKeys.MarkerFile);
+            var earlier = new[] { GoogleSignInProfile.CreateAttempt(service), GoogleSignInProfile.CreateAttempt(GoogleSignInProfile.MessagesService) };
+            bool Kept() => earlier.All(profile => Directory.Exists(profile.Path));
+            File.WriteAllText(marker, "synthetic");
+            try
+            {
+                foreach (var profile in earlier) Directory.SetLastWriteTimeUtc(profile.Path, File.GetLastWriteTimeUtc(marker).AddMinutes(-1));
+                lines.Clear();
+                LinuxGoogle.SweepProfiles(lines.Add);
+                LinuxGoogle.SweepProfiles(lines.Add, () => new HashSet<string>());
+                Check(Kept(), "a new data folder deleted an older one's sign-ins: " + string.Join(" | ", lines));
+                // One used since the two met is this data folder's own, and goes when nothing names it.
+                File.SetLastWriteTimeUtc(marker, DateTime.UtcNow.AddHours(-1));
+                LinuxGoogle.SweepProfiles(lines.Add);
+                Check(earlier.All(profile => !Directory.Exists(profile.Path)), "a profile nothing names was kept: " + string.Join(" | ", lines));
+            }
+            finally { File.Delete(marker); }
         }
         finally { File.Delete(stray); await CleanUpAsync(); }
 

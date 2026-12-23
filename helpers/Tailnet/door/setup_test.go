@@ -160,7 +160,7 @@ func TestPassPairing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	d := &door{dial: func() (net.Conn, error) { return net.Dial("unix", socket) }}
-	d.self.Store(&identity{user: 7})
+	d.admitAs(identity{user: 7})
 	d.who = func(context.Context, netip.AddrPort) (identity, error) { return identity{user: 7}, nil }
 	go d.serve(ctx, tailnet, d.dial, &d.open, maxConnections)
 

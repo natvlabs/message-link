@@ -110,14 +110,11 @@ func (a *adapter) sendEncryptedMedia(ctx context.Context, key int64, staged []by
 	// Described by the same reader that describes an arriving file, from the message that was actually sent. What the
 	// conversation shows for it, and how it is fetched again after a restart, is then one path rather than two.
 	item, held, _ := encryptedMedia(content, id)
-	touched := a.chats.addEncrypted(key, id, a.chats.viewer(), text, "", at)
+	sent := arrival{id: id, text: text, at: at}
 	if item != nil && held != nil {
-		a.chats.attachSecure(key, id, at, item, held)
+		sent.files = []encryptedShareMedia{{item, held}}
 	}
-	crypto.messages.remember(ctx, key, id, a.chats.viewer(), text, "", at)
-	if item != nil && held != nil {
-		crypto.messages.rememberMedia(ctx, key, id, at, item, held)
-	}
+	touched := a.addEncrypted(crypto.messages, author{key, a.chats.viewer()}, sent)
 	a.out.write(response{Event: "changed", Result: touched})
 	a.readAfterSend(key, at)
 	logf("sendMedia chat=%s encrypted accepted message=%s drawn=%v", tag(key), tagOf(id), item != nil && held != nil)
@@ -187,15 +184,11 @@ func (a *adapter) sendEncryptedMediaBatch(ctx context.Context, key int64, staged
 			return nil, "send_failed"
 		}
 		at := encryptedSendTimestamp(receipt.Timestamp, started)
-		a.chats.addEncrypted(key, id, a.chats.viewer(), "", "", at)
-		item, held, _ := encryptedMedia(content, id)
-		if item != nil && held != nil {
-			a.chats.attachSecure(key, id, at, item, held)
+		sent := arrival{id: id, at: at}
+		if item, held, _ := encryptedMedia(content, id); item != nil && held != nil {
+			sent.files = []encryptedShareMedia{{item, held}}
 		}
-		crypto.messages.remember(ctx, key, id, a.chats.viewer(), "", "", at)
-		if item != nil && held != nil {
-			crypto.messages.rememberMedia(ctx, key, id, at, item, held)
-		}
+		a.addEncrypted(crypto.messages, author{key, a.chats.viewer()}, sent)
 		last = at
 		ids = append(ids, id)
 	}

@@ -52,9 +52,21 @@ internal sealed partial class NetworkServer
             response.Headers.CacheControl = "no-store";
             response.ContentType = "text/plain; charset=utf-8";
             response.ContentLength = bytes.Length;
-            await response.Body.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
-            await response.CompleteAsync().ConfigureAwait(false);
-            log($"hermes setup outcome=installer file={(path == SetupShellPath ? "sh" : "py")}");
+            var file = path == SetupShellPath ? "sh" : "py";
+            // Anyone can ask for it, so a reader that stalls is dropped as a file's is, and not every download is
+            // logged.
+            using var deadline = new TransferDeadline(context.RequestAborted, FileReadLimit, FilePace);
+            try
+            {
+                await deadline.WriteAsync(response.Body, bytes).ConfigureAwait(false);
+                await response.CompleteAsync().ConfigureAwait(false);
+                SampledLog("installer " + file, $"hermes setup outcome=installer file={file}");
+            }
+            catch (OperationCanceledException) when (deadline.Expired)
+            {
+                SampledLog("installer too_slow", $"hermes setup outcome=too_slow file={file}");
+                context.Abort();
+            }
             return;
         }
         var authorization = request.Headers.Authorization;
@@ -192,8 +204,8 @@ internal sealed partial class NetworkServer
                 await ReportAnswerAsync(context, StatusCodes.Status204NoContent, "ready", null, outcome.Tag).ConfigureAwait(false);
                 break;
             case AgentSetupOutcome.Done:
-                // The address the server reaches Hermes at, for an add code's command to say.
-                await ReportJsonAsync(context, StatusCodes.Status200OK, new { status = "on", hermes = outcome.Hermes }).ConfigureAwait(false);
+                // The address the server reaches Hermes at, and what to know of it, for an add code's command to say.
+                await ReportJsonAsync(context, StatusCodes.Status200OK, new { status = "on", hermes = outcome.Hermes, note = ServerPage.HermesNote(outcome.Hermes, inContainer) }).ConfigureAwait(false);
                 break;
             case AgentSetupOutcome.HermesRefused:
                 // Nothing changed and the code still waits: the command says what to change, with the addresses tried

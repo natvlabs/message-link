@@ -42,6 +42,7 @@ internal sealed partial class ServerBackupService : IServerBackup
     private readonly TimeProvider time;
     private readonly SemaphoreSlim running = new(1, 1);
     private readonly object gate = new();
+    private bool unsaved;
     private BackupSettings settings;
     private DateTimeOffset? waitingForMessenger;
     private ServerBackupStatus? lastRaised;
@@ -172,6 +173,10 @@ internal sealed partial class ServerBackupService : IServerBackup
     public (string Step, double Done)? Progress => busy && progress is { } now ? (now.Step, now.Done) : null;
     public BackupSettings Settings { get { lock (gate) return settings; } }
 
+    /// <summary>The latest change to the settings couldn't be saved. Said beside a refused sign-in, which stays the
+    /// status's failure.</summary>
+    public bool Unsaved { get { lock (gate) return unsaved; } }
+
     public Task<ServerBackupStatus> StatusAsync(CancellationToken cancellationToken = default) => Task.FromResult(Status());
 
     /// <summary>How the backup stands now (<see cref="ServerBackupStatus"/>).</summary>
@@ -193,7 +198,7 @@ internal sealed partial class ServerBackupService : IServerBackup
         // backup's, and the check is not shown until that one is read back (an older format found, then Back up now,
         // must not say the new backup is in it). A passing check stays, as the weekly one stands for the backups since.
         var superseded = current.LastVerifyResult is not (null or "ok") && current.LastVerifiedAt is { } checkedAt && current.LatestWrite is { } written && written > checkedAt;
-        return new ServerBackupStatus(state, current.Enabled, hasFolder, hasPassword, current.LastSuccess, AuthenticationBlocked ? null : current.NextDue(now, hasPassword), current.LastBytes,
+        return new ServerBackupStatus(state, current.Enabled, hasFolder, hasPassword, current.LastSuccess, SignInRefusal is not null ? null : current.NextDue(now, hasPassword), current.LastBytes,
             current.LastFailed ? current.LastFailure : null, current.LastFailed ? current.LastFailureAt : null, superseded ? null : current.LastVerifyResult, superseded ? null : current.LastVerifiedAt,
             IsStale(current, now, hasFolder, hasPassword), kept);
     }
@@ -205,7 +210,7 @@ internal sealed partial class ServerBackupService : IServerBackup
 
     public Task<ServerBackupStarted> RunAsync(CancellationToken cancellationToken = default)
     {
-        if (AuthenticationBlocked) return Task.FromResult(new ServerBackupStarted(false, "auth"));
+        if (SignInRefusal is { } refused) return Task.FromResult(new ServerBackupStarted(false, refused));
         if (location is null) return Task.FromResult(new ServerBackupStarted(false, ServerBackupFailures.NoFolder));
         if (!HasPassword) return Task.FromResult(new ServerBackupStarted(false, ServerBackupFailures.NoPassword));
         // The slot is taken before the answer, so a second start while this one runs is told busy rather than Started
@@ -244,7 +249,7 @@ internal sealed partial class ServerBackupService : IServerBackup
         {
             // The password WAS kept. Preserve that truthful result; its timestamp survives the same restart as its
             // bytes.
-            lock (gate) settings = ChangedPassword(settings) with { LastFailure = "settings", LastFailureAt = at };
+            NoteUnsaved(ChangedPassword);
             log("server backup password settings=unsaved");
         }
         log("server backup password set");
@@ -306,14 +311,14 @@ internal sealed partial class ServerBackupService : IServerBackup
             while (!token.IsCancellationRequested)
             {
                 await PendingAsync(token).ConfigureAwait(false);
-                if (!AuthenticationBlocked && Settings.VerifyIsDue(time.GetUtcNow(), HasPassword, verifyNotBefore))
+                if (SignInRefusal is null && Settings.VerifyIsDue(time.GetUtcNow(), HasPassword, verifyNotBefore))
                 {
                     var result = await VerifyAsync(scheduled: true, token).ConfigureAwait(false);
                     verifyNotBefore = result is "busy" or "password" or "unsaved" ? time.GetUtcNow() + BackupSettings.VerifyRetry : null;
                 }
                 var now = time.GetUtcNow();
                 var deferred = false;
-                if (!AuthenticationBlocked && Settings.NextDue(now, HasPassword) is { } due && due <= now)
+                if (SignInRefusal is null && Settings.NextDue(now, HasPassword) is { } due && due <= now)
                 {
                     if (messenger is { Saved: true, Connected: false } || messenger?.AdditionalAccounts.Values.Any(a => a.Saved && !a.Connected) == true)
                     {
@@ -329,7 +334,7 @@ internal sealed partial class ServerBackupService : IServerBackup
                 }
                 await TellIfStaleAsync(token).ConfigureAwait(false);
                 Raise();
-                var next = AuthenticationBlocked ? null : Settings.NextScheduled(time.GetUtcNow(), HasPassword, verifyNotBefore);
+                var next = SignInRefusal is not null ? null : Settings.NextScheduled(time.GetUtcNow(), HasPassword, verifyNotBefore);
                 var wait = !deferred && next is { } at && at - time.GetUtcNow() is var until && until < Poll ? until : Poll;
                 var least = Poll < TimeSpan.FromMinutes(1) ? Poll : TimeSpan.FromMinutes(1);
                 await Task.Delay(wait < least ? least : wait, time, token).ConfigureAwait(false);
@@ -377,7 +382,7 @@ internal sealed partial class ServerBackupService : IServerBackup
         var trigger = scheduled ? "schedule" : "manual";
         var watch = Stopwatch.StartNew();
         string? skipped = null;
-        var unsaved = false;
+        var unrecorded = false;
         BackupCheckResult? result;
         try
         {
@@ -405,8 +410,8 @@ internal sealed partial class ServerBackupService : IServerBackup
                     try { Update(current => current.Verified(time.GetUtcNow(), found.Result)); }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
-                        lock (gate) settings = settings with { LastFailure = "settings", LastFailureAt = time.GetUtcNow() };
-                        unsaved = true;
+                        NoteUnsaved(current => current);
+                        unrecorded = true;
                     }
                     return found;
                 }
@@ -429,7 +434,7 @@ internal sealed partial class ServerBackupService : IServerBackup
             log($"server backup verify skipped reason=busy trigger={trigger}");
             return "busy";
         }
-        if (unsaved)
+        if (unrecorded)
         {
             log("server backup settings outcome=unsaved");
             return "unsaved";
@@ -440,7 +445,7 @@ internal sealed partial class ServerBackupService : IServerBackup
 
     private async Task<BackupRun> BackUpAsync(bool scheduled, CancellationToken token)
     {
-        if (AuthenticationBlocked) return new(false, $"auth", 0, null);
+        if (SignInRefusal is { } refused) return new(false, refused, 0, null);
         if (!await running.WaitAsync(checking ? TimeSpan.FromMinutes(2) : TimeSpan.Zero, CancellationToken.None).ConfigureAwait(false)) return new(false, $"busy", 0, null);
         return await BackUpHoldingAsync(scheduled, token).ConfigureAwait(false);
     }
@@ -496,12 +501,12 @@ internal sealed partial class ServerBackupService : IServerBackup
         }
         catch (Exception e)
         {
-            location?.Failed();
             var reason = e is BackupFailedException failed ? failed.Reason : e is BackupDestinationException remote ? remote.Code : "write";
+            if (!ServerBackupStanding.OwnDisk(reason)) location?.Failed();
             try { Update(current => current with { LastFailure = reason, LastFailureAt = time.GetUtcNow() }); }
             catch (Exception save) when (save is IOException or UnauthorizedAccessException)
             {
-                lock (gate) settings = settings with { LastFailure = "settings", LastFailureAt = time.GetUtcNow() };
+                NoteUnsaved(current => current);
                 log("server backup settings outcome=unsaved");
             }
             log($"server backup failed reason={reason} type={(e is BackupFailedException { InnerException: { } inner } ? inner.GetType().Name : e.GetType().Name)} trigger={trigger} ms={watch.ElapsedMilliseconds}");
@@ -616,9 +621,23 @@ internal sealed partial class ServerBackupService : IServerBackup
             Directory.CreateDirectory(paths.Backup);
             (next with { Folder = null }).Save(paths.BackupSettings);
             settings = next;
+            unsaved = false;
         }
         Raise();
     }
+
+    // A change that couldn't be saved is still true of this run, and the failed save is the latest failure, unless a
+    // refused sign-in still stands after the change: backups wait for that one, and must go on waiting.
+    private void NoteUnsaved(Func<BackupSettings, BackupSettings> change)
+    {
+        lock (gate)
+        {
+            var next = change(settings) with { Folder = Folder };
+            settings = ServerBackupStanding.SignInRefused(next.LastFailure) ? next : next with { LastFailure = "settings", LastFailureAt = time.GetUtcNow() };
+            unsaved = true;
+        }
+    }
+
     // The status, to whoever listens, when any of it changed.
     private void Raise()
     {

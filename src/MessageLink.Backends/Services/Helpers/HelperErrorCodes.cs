@@ -31,6 +31,8 @@ internal static class HelperErrorCodes
         ["offline_only"] = NotStarted,
         ["observation_only"] = NotStarted,
         ["internal_error"] = No,
+        // The reply itself was longer than HelperConnection.OutputLine (helpers/hostpipe): the call ran to its end.
+        ["reply_too_long"] = No,
         // The checks every helper makes before asking the service. Messenger's mark read of an encrypted conversation
         // sends its receipts before it finds itself signed out (markread.go).
         ["invalid_input"] = Yes,

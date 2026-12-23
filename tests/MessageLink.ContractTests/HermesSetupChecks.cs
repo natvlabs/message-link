@@ -281,6 +281,14 @@ internal static class HermesSetupChecks
         }
         Check((await door.SendAsync(HttpMethod.Get, NetworkServer.SetupShellPath + "?x", null)).Refused && (await door.SendAsync(HttpMethod.Post, NetworkServer.SetupShellPath, null)).Refused,
             "the installer with a query or by POST");
+        for (var i = 0; i < 5; i++) await door.Client.GetByteArrayAsync(NetworkServer.SetupPythonPath);
+        Check(door.AllLogs().Split('\n').Count(line => line.Contains("hermes setup outcome=installer file=py", StringComparison.Ordinal)) == 1, "six downloads, one line");
+        // A download that outlasts the transfer's limit is dropped.
+        door.Host.FileReadLimit = TimeSpan.Zero;
+        var whole = true;
+        try { await door.Client.GetByteArrayAsync(NetworkServer.SetupPythonPath); }
+        catch (HttpRequestException) { whole = false; }
+        Check(!whole, "a download past its limit is cut off");
         Check(ReportInstaller.PublicKeyPin(System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificate(Certificate(door))) == door.Host.PublicKeyPin, "the key pin is the served certificate's");
         Console.WriteLine("PASS Hermes setup installer: install.sh and install.py served as built, Unix line endings, the Python after the shell's marker, every placed file the repository's byte for byte");
     }

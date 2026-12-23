@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using MessageLink.App.Services.Backup;
+using MessageLink.Protocol;
+using MessageLink.Storage;
 
 namespace MessageLink.Server.Backup;
 
@@ -15,16 +17,17 @@ internal sealed partial class ServerBackupService
 
     /// <summary>The file server shares are reached through: SMB, or the harness's own.</summary>
     internal IFileServer FileServer { get; init; } = new SmbFileServer();
+    internal Func<string, long?> FreeSpace { get; init; } = DiskSpace.Free;
     // Made with the service, before any location: every sign-in to a file server, browsed, chosen or tested, waits on
     // this one.
     private readonly FileServerSignIns signIns;
     public bool DestinationUnreadable => destinationUnreadable;
 
     private BackupLocation Located(BackupDestination saved) => saved.Kind == "smb"
-        ? new ShareBackupLocation(saved, () => FileServer, signIns, paths.Backup, time, () => AuthenticationBlocked,
+        ? new ShareBackupLocation(saved, () => FileServer, signIns, paths.Backup, folder => FreeSpace(folder), time, () => SignInRefusal,
             // Only while it is still the location in use: a Restore list begun before another was chosen must not pause
             // the new one's backups.
-            refusedBy => { if (ReferenceEquals(location, refusedBy)) RecordFailure("auth"); })
+            (refusedBy, why) => { if (ReferenceEquals(location, refusedBy)) RecordRefusal(why); })
         : new LocalBackupLocation(saved);
 
     private void LoadDestination(string? mapped)
@@ -135,12 +138,12 @@ internal sealed partial class ServerBackupService
             destinationUnreadable = false;
             // A different destination has not received a good backup yet. Retain the per-account retention anchors.
             BackupSettings Selected(BackupSettings current) => same ? current with { DestinationId = chosen.Id,
-                LastFailure = current.LastFailure == "auth" ? null : current.LastFailure, LastFailureAt = current.LastFailure == "auth" ? null : current.LastFailureAt } : ForDestination(current, chosen.Id);
+                LastFailure = ServerBackupStanding.SignInRefused(current.LastFailure) ? null : current.LastFailure, LastFailureAt = ServerBackupStanding.SignInRefused(current.LastFailure) ? null : current.LastFailureAt } : ForDestination(current, chosen.Id);
             try { Update(Selected); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 log("server backup settings outcome=unsaved");
-                lock (gate) settings = Selected(settings) with { Folder = Folder, LastFailure = "settings", LastFailureAt = time.GetUtcNow() };
+                NoteUnsaved(Selected);
                 return "chosen_settings";
             }
             log("server backup destination outcome=chosen");
@@ -172,13 +175,13 @@ internal sealed partial class ServerBackupService
                 // The saved sign-in refused: the scheduled backup would only be refused too, so backups wait for it as
                 // they do when a backup is refused; a share that didn't answer holds the backup's next try as a failed
                 // backup does.
-                if (code == "auth") RecordFailure("auth");
+                if (ServerBackupStanding.SignInRefused(code)) RecordRefusal(code);
                 else if (code == "unavailable") tested.Failed();
                 log($"server backup test outcome={code}");
                 return code;
             }
             tested.Answered();
-            if (Settings.LastFailure == "auth")
+            if (SignInRefusal is not null)
                 try { Update(current => current with { LastFailure = null, LastFailureAt = null }); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { lock (gate) settings = settings with { LastFailure = null, LastFailureAt = null }; }
             log("server backup test outcome=ok");
@@ -187,11 +190,12 @@ internal sealed partial class ServerBackupService
         finally { running.Release(); }
     }
 
-    // A failure kept even when the settings can't be saved, as the status's latest word.
-    private void RecordFailure(string reason)
+    // A refused sign-in, kept even when the settings can't be saved.
+    private void RecordRefusal(string reason)
     {
-        try { Update(current => current with { LastFailure = reason, LastFailureAt = time.GetUtcNow() }); }
-        catch (Exception save) when (save is IOException or UnauthorizedAccessException) { lock (gate) settings = settings with { LastFailure = reason, LastFailureAt = time.GetUtcNow() }; }
+        BackupSettings Refused(BackupSettings current) => current with { LastFailure = reason, LastFailureAt = time.GetUtcNow() };
+        try { Update(Refused); }
+        catch (Exception save) when (save is IOException or UnauthorizedAccessException) { NoteUnsaved(Refused); }
     }
 
     private static bool SameLocation(BackupDestination chosen, BackupDestination? previous) => previous is not null && chosen.Kind == previous.Kind &&
@@ -199,8 +203,9 @@ internal sealed partial class ServerBackupService
             string.Equals(chosen.Share, previous.Share, StringComparison.OrdinalIgnoreCase) && string.Equals(chosen.Subfolder, previous.Subfolder, StringComparison.Ordinal) :
             string.Equals(chosen.Local, previous.Local, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
 
-    // Only a share refuses a sign-in, so only a share's backups are ever paused by one.
-    private bool AuthenticationBlocked => Settings.LastFailure == "auth";
+    // Why the share's sign-in was refused, while backups wait for it. Only a share refuses one, so only a share's
+    // backups are ever paused.
+    private string? SignInRefusal => Settings.LastFailure is { } why && ServerBackupStanding.SignInRefused(why) ? why : null;
 
     // The protected destination is the commit point. If its settings save was interrupted, a new process must not
     // attribute the previous location's successful backup to this one.
@@ -220,11 +225,11 @@ internal sealed partial class ServerBackupService
         if (!BackupDestination.Segment(name) || !name.EndsWith(BackupFile.Extension, StringComparison.OrdinalIgnoreCase)) throw new IOException();
         var source = location ?? throw new IOException();
         var downloads = Path.Combine(paths.Restore, "downloads");
-        Directory.CreateDirectory(downloads);
+        OwnDisk.Run(() => Directory.CreateDirectory(downloads));
         var local = Path.Combine(downloads, Guid.NewGuid().ToString("N") + BackupFile.Extension);
         try
         {
-            using var output = new FileStream(local, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var output = OwnDisk.Run(() => new FileStream(local, FileMode.CreateNew, FileAccess.Write, FileShare.None));
             source.Download(name, output, token);
             output.Flush(true);
             // The copy's name on the disk too: a restore that has to start again reads it at a later start.

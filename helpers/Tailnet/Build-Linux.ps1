@@ -14,7 +14,7 @@ Push-Location (Join-Path $PSScriptRoot 'door')
 try {
     & $Go mod verify
     if ($LASTEXITCODE -ne 0) { throw 'Dependency verification failed.' }
-    & $Go test -count=1 .
+    & $Go test -count=1 . messagelink.local/localdoor
     if ($LASTEXITCODE -ne 0) { throw 'Door tests failed.' }
     $env:GOOS = 'linux'
     $env:GOARCH = 'amd64'

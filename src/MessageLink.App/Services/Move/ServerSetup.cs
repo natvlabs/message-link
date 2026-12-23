@@ -1,3 +1,4 @@
+using MessageLink.Client;
 using MessageLink.Protocol;
 
 namespace MessageLink.App.Services.Move;
@@ -246,8 +247,9 @@ internal static class ServerSetup
             return new(outcome, server);
         }
     }
-    /// <summary>The server's page at the request this PC just made; it signs in first if it must. Null for an address that can't be one.</summary>
-    public static Uri? JoinPageUri(string? address) => SocketFor(address) is { } socket ? new UriBuilder("https", socket.Host, socket.Port) { Query = "section=join" }.Uri : null;
+
+    /// <summary>What this PC says, and may open, while its request to join waits (<see cref="ServerPageAccess"/>). Null for an address that can't be one.</summary>
+    public static JoinApproval? WhileJoining(string? address) => SocketFor(address) is { } socket ? ServerPageAccess.WhileJoining(socket, "this PC") : null;
 
     /// <summary>Whether this is a whole finish code, as the server's page shows and copies it.</summary>
     public static bool WholeFinishCode(string? text) => text?.Trim() is { Length: 7 } code && code[3] == '-' && code.Where((_, index) => index != 3).All(char.IsAsciiLetterOrDigit);

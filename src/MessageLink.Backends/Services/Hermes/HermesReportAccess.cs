@@ -65,9 +65,9 @@ internal sealed class HermesReportAccess(HermesStore store, TimeProvider clock, 
     private readonly Dictionary<string, DateTimeOffset> tooManyNoted = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<DateTimeOffset>> checks = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> lastReports = new(StringComparer.Ordinal);
-    // Files refused for want of space in the last day, in memory: each counts against the reports' limits (a restart
+    // Files taken in that added no report in the last day, in memory: each counts against the reports' limits (a restart
     // forgets them, as it does the checks).
-    private readonly Dictionary<string, List<DateTimeOffset>> filesRefused = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<DateTimeOffset>> filesLost = new(StringComparer.Ordinal);
 
     /// <summary>A code waiting to be used: a reports code for its <see cref="Profile"/>, or an add code (no profile
     /// until a use binds it to <see cref="Profiles"/>).</summary>
@@ -141,7 +141,7 @@ internal sealed class HermesReportAccess(HermesStore store, TimeProvider clock, 
         tooManyNoted.Remove(profile);
         checks.Remove(profile);
         lastReports.Remove(profile);
-        filesRefused.Remove(profile);
+        filesLost.Remove(profile);
     }
 
     private bool HasLocked(string profile) => profiles.Contains(profile, StringComparer.Ordinal);
@@ -292,21 +292,22 @@ internal sealed class HermesReportAccess(HermesStore store, TimeProvider clock, 
         }
     }
 
-    /// <summary>A file from <paramref name="profile"/> was refused for want of space.</summary>
-    public void FileRefused(string profile, DateTimeOffset at)
+    /// <summary>A file from <paramref name="profile"/> was taken in and added no report.</summary>
+    public void FileLost(string profile, DateTimeOffset at)
     {
         lock (sync)
         {
-            if (!filesRefused.TryGetValue(profile, out var times)) filesRefused[profile] = times = [];
+            if (!HasLocked(profile)) return;
+            if (!filesLost.TryGetValue(profile, out var times)) filesLost[profile] = times = [];
             times.RemoveAll(time => at - time >= TimeSpan.FromDays(1));
             times.Add(at);
         }
     }
 
-    /// <summary>When files from <paramref name="profile"/> were refused for want of space, in the last day.</summary>
-    public IReadOnlyList<DateTimeOffset> FilesRefused(string profile)
+    /// <summary>When files from <paramref name="profile"/> were taken in and added no report, in the last day.</summary>
+    public IReadOnlyList<DateTimeOffset> FilesLost(string profile)
     {
-        lock (sync) return filesRefused.TryGetValue(profile, out var times) ? [.. times] : [];
+        lock (sync) return filesLost.TryGetValue(profile, out var times) ? [.. times] : [];
     }
 
     /// <summary>A report arrived (or, at load, the thread's last one had).</summary>

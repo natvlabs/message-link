@@ -34,7 +34,7 @@ internal static partial class ServerPageChecks
             Check(page.Contains("choose <strong>Connect to a Message Link Server</strong>, or open <span class=\"path\"><b>Settings</b><i>›</i><b>Connections</b><i>›</i><b>Message Link Server</b></span>", StringComparison.Ordinal)
                 && !page.Contains("→", StringComparison.Ordinal), "the PC's way in, drawn as a path");
             Check(page.Contains($"<div class=\"copybox\"><span class=\"copy\">{address}</span><button type=\"button\" class=\"quiet small\" data-copy-code=\"{address}\">Copy</button></div>", StringComparison.Ordinal), "the address to copy");
-            Check(WebUtility.HtmlDecode(page).Contains("The PC's request shows on this page with a code. Approve it if the code matches the one on the PC, then type the finish code it gives you into the PC.", StringComparison.Ordinal), "step 3");
+            Check(WebUtility.HtmlDecode(page).Contains("The PC's request shows on this page. Choose Review and enter the code the PC shows, then type the finish code this page gives you into the PC.", StringComparison.Ordinal), "step 3");
             var fallback = Fallback(page);
             Check(fallback.StartsWith("<details class=\"fallback\"><summary>Use a join line instead</summary>", StringComparison.Ordinal) && fallback.Contains("Enter your server password.", StringComparison.Ordinal)
                 && fallback.Contains("type=\"password\"", StringComparison.Ordinal) && !fallback.Contains("autofocus", StringComparison.Ordinal) && fallback.Contains(">Show the line</button>", StringComparison.Ordinal)
@@ -77,13 +77,13 @@ internal static partial class ServerPageChecks
         var socket = new Uri($"wss://127.0.0.1:{site.Host.Port}{NetworkEndpoint.Target}");
         var code = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var asking = NetworkEndpoint.JoinAsync(socket, "Office PC", "0.0.0-test", shownCode => code.TrySetResult(shownCode), finishCode: (_, _) => Task.FromResult<string?>(null));
-        var askedCode = await Within(code.Task);
+        await Within(code.Task);
         await Until(() => site.Host.Joins.Waiting().Count > 0, "the request to reach the page");
         var (_, open) = await site.GetAsync("/welcome?step=pc", cookie);
         var (_, watchBody) = await site.GetAsync(ServerPage.JoinWatchPath, cookie);
         using (var watched = JsonDocument.Parse(watchBody))
             Check(open.Contains("<div id=\"join-ask\" class=\"box\" hidden></div><script>", StringComparison.Ordinal) && open.Contains("<h2>Add a PC</h2>", StringComparison.Ordinal)
-                && watched.RootElement.GetProperty("asking").EnumerateArray().Single().GetProperty("code").GetString() == askedCode
+                && watched.RootElement.GetProperty("asking").EnumerateArray().Single().GetProperty("name").GetString() == "Office PC"
                 && !open.Replace(ServerPage.JoinScript, "", StringComparison.Ordinal).Contains("/joins/approve?id=", StringComparison.Ordinal), "the request box on the open step");
         // Turned away here, the PC stops asking.
         await site.PostAsync("/joins/deny", new Dictionary<string, string> { ["form"] = token, ["id"] = site.Host.Joins.Waiting().Single().Id }, cookie);

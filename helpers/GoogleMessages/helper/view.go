@@ -2,6 +2,7 @@ package main
 
 import (
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
+	"messagelink.local/hostpipe"
 	"strings"
 	"time"
 )
@@ -97,7 +98,17 @@ func mapChat(c *gmproto.Conversation) viewChat {
 	if title == "" {
 		title = "Conversation"
 	}
-	return viewChat{expectedTransport(c), c.GetType().String(), c.GetDefaultOutgoingID(), strings.HasPrefix(c.GetLatestMessage().GetLatestMessageStatus().GetStatus().String(), "OUTGOING_"), c.GetReadOnly(), c.GetConversationID(), title, participants, c.GetLatestMessage().GetDisplayContent(), time.UnixMicro(c.GetLastMessageTimestamp()).UTC(), c.GetUnread(), c.GetIsGroupChat(), chatArchived(c), chatHidden(c), avatarColor(c), previewSender(c), chatSpam(c)}
+	return viewChat{expectedTransport(c), c.GetType().String(), c.GetDefaultOutgoingID(), strings.HasPrefix(c.GetLatestMessage().GetLatestMessageStatus().GetStatus().String(), "OUTGOING_"), c.GetReadOnly(), c.GetConversationID(), title, participants, hostpipe.Text(c.GetLatestMessage().GetDisplayContent()), hostpipe.Time(time.UnixMicro(c.GetLastMessageTimestamp())), c.GetUnread(), c.GetIsGroupChat(), chatArchived(c), chatHidden(c), avatarColor(c), previewSender(c), chatSpam(c)}
+}
+
+// A list of conversations that fits one reply.
+func mapChats(list []*gmproto.Conversation) []viewChat {
+	chats := make([]viewChat, 0, len(list))
+	for _, c := range list {
+		chats = append(chats, mapChat(c))
+	}
+	hostpipe.Squeeze(chats, func(chat *viewChat) []*string { return []*string{&chat.Preview} })
+	return chats
 }
 
 func previewSender(c *gmproto.Conversation) string {
@@ -185,7 +196,7 @@ func mapMessage(m *gmproto.Message) viewMessage {
 			media = append(media, mediaDescriptor(m, p, i))
 		}
 	}
-	return viewMessage{m.GetReplyMessage().GetMessageID(), reactions, media, m.GetTmpID(), m.GetMessageID(), m.GetConversationID(), m.GetParticipantID(), strings.Join(parts, "\n"), time.UnixMicro(m.GetTimestamp()).UTC(), m.GetMessageStatus().GetStatus().String(), messageTransport(m), groupReaders(m.GetMessageStatus()), messageEncrypted(m)}
+	return viewMessage{m.GetReplyMessage().GetMessageID(), reactions, media, m.GetTmpID(), m.GetMessageID(), m.GetConversationID(), m.GetParticipantID(), hostpipe.Text(strings.Join(parts, "\n")), hostpipe.Time(time.UnixMicro(m.GetTimestamp())), m.GetMessageStatus().GetStatus().String(), messageTransport(m), groupReaders(m.GetMessageStatus()), messageEncrypted(m)}
 }
 
 // Who has read a group message, read the way upstream reads it (pkg/connector/handlegmessages.go): only for a message

@@ -17,6 +17,7 @@ import android.provider.ContactsContract.CommonDataKinds.StructuredPostal
 import android.provider.ContactsContract.CommonDataKinds.Website
 import android.provider.ContactsPickerSessionContract
 import androidx.activity.result.contract.ActivityResultContract
+import com.natvlabs.messagelink.live.ReceivedNames
 import com.natvlabs.messagelink.model.OutgoingFile
 
 /**
@@ -71,13 +72,8 @@ object SharedContact {
         override fun parseResult(resultCode: Int, intent: Intent?): Uri? = intent?.data?.takeIf { resultCode == Activity.RESULT_OK }
     }
 
-    /** Whether a file is a contact card, by its type or, when a service names none, its ending. */
-    fun isCard(name: String?, mimeType: String?): Boolean {
-        val type = mimeType?.substringBefore(';')?.trim()?.lowercase()
-        if (type == "text/vcard" || type == "text/x-vcard" || type == "text/directory") return true
-        val lower = name?.lowercase() ?: return false
-        return lower.endsWith(".vcf") || lower.endsWith(".vcard")
-    }
+    /** Whether a file is a contact card: by the ending of the name it is saved and opened under, which its type gives only when it has none of its own. */
+    fun isCard(name: String?, mimeType: String?): Boolean = ReceivedNames.ending(ReceivedNames.saved(name, mimeType)).let { it == "vcf" || it == "vcard" }
 
     /**
      * The name a card is shown by until the card itself is read: its file name without the ending. Phones name the file
@@ -100,8 +96,7 @@ object SharedContact {
         var formatted: String? = null
         var structured: String? = null
         var cards = 0
-        for (line in unfold(text.removePrefix("﻿"))) {
-            val colon = valueStart(line)
+        for ((line, colon) in unfold(text.removePrefix("﻿"))) {
             if (colon <= 0) continue
             val head = line.substring(0, colon).split(';')
             val property = head[0].substringAfterLast('.').trim().uppercase()
@@ -120,33 +115,40 @@ object SharedContact {
     }
 
     // RFC 6350 folds a long line by starting the next with a space or tab. vCard 2.1's quoted-printable ends a broken line with "=" instead, and the next
-    // starts in column one.
-    private fun unfold(text: String): List<String> {
-        val lines = mutableListOf<String>()
+    // starts in column one. Each line comes with where its value begins: after the first colon outside a quoted parameter (vCard 4 quotes TYPE lists), -1 when
+    // there is none. A line can be folded into tens of thousands of pieces, so each piece is looked at once, as it is added, and never the whole line again.
+    private fun unfold(text: String): List<Pair<String, Int>> {
+        val lines = mutableListOf<Pair<String, Int>>()
         val current = StringBuilder()
-        var softBreak = false
-        for (raw in text.lines()) {
-            if (current.isNotEmpty() && (softBreak || (raw.isNotEmpty() && (raw[0] == ' ' || raw[0] == '\t')))) {
-                if (softBreak) current.setLength(current.length - 1)
-                current.append(if (softBreak) raw else raw.substring(1))
-            } else {
-                if (current.isNotEmpty()) lines += current.toString()
-                current.setLength(0); current.append(raw)
-            }
-            val line = current.toString()
-            softBreak = line.endsWith('=') && valueStart(line) > 0 && line.substring(0, valueStart(line)).contains("QUOTED-PRINTABLE", ignoreCase = true)
-        }
-        if (current.isNotEmpty()) lines += current.toString()
-        return lines
-    }
-
-    // The value begins after the first colon outside a quoted parameter (vCard 4 quotes TYPE lists).
-    private fun valueStart(line: String): Int {
+        var colon = -1
         var quoted = false
-        for (i in line.indices) {
-            if (line[i] == '"') quoted = !quoted else if (line[i] == ':' && !quoted) return i
+        var quotedPrintable = false
+        fun add(piece: String) {
+            var i = 0
+            while (colon < 0 && i < piece.length) {
+                if (piece[i] == '"') quoted = !quoted else if (piece[i] == ':' && !quoted) colon = current.length + i
+                i++
+            }
+            val found = colon >= current.length
+            current.append(piece)
+            if (found) quotedPrintable = current.substring(0, colon).contains("QUOTED-PRINTABLE", ignoreCase = true)
         }
-        return -1
+        for (raw in text.lines()) {
+            if (quotedPrintable && current.last() == '=') {
+                current.setLength(current.length - 1)
+                add(raw)
+            } else if (current.isNotEmpty() && raw.isNotEmpty() && (raw[0] == ' ' || raw[0] == '\t')) add(raw.substring(1))
+            else {
+                if (current.isNotEmpty()) lines += current.toString() to colon
+                current.setLength(0)
+                colon = -1
+                quoted = false
+                quotedPrintable = false
+                add(raw)
+            }
+        }
+        if (current.isNotEmpty()) lines += current.toString() to colon
+        return lines
     }
 
     private fun quotedPrintable(value: String, charset: String?): String {

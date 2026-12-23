@@ -6,7 +6,9 @@ namespace MessageLink.App;
 /// <summary>
 /// At a server's start, before anything opens a profile: the kept Google browser profiles nothing names any more are
 /// deleted. Each is a full Google sign-in. Only what is positively known to be unreferenced goes; a list of what is
-/// named that can't be read deletes nothing. The Linux and Windows servers both sweep through here. Counts only.
+/// named that can't be read deletes nothing. A profile last used before <c>since</c>, when the data folder first met the
+/// place the profiles are in, stays too: another data folder's sign-in is not known here, only not named here. The Linux
+/// and Windows servers both sweep through here. Counts only.
 /// </summary>
 internal static class GoogleProfileSweep
 {
@@ -20,15 +22,16 @@ internal static class GoogleProfileSweep
 
     /// <summary>Google Voice's sweep, given the profile ids its saved sessions name (null: they could not be read, so
     /// nothing is deleted).</summary>
-    internal static void SweepVoice(IReadOnlySet<string>? named, Action<string> log)
+    internal static void SweepVoice(IReadOnlySet<string>? named, Action<string> log, DateTime since = default)
     {
         if (named is null) { log($"browser sweep skipped reason=sessions_unreadable service={GoogleSignInProfile.VoiceService}"); return; }
-        Sweep(GoogleSignInProfile.VoiceService, named, log);
+        Sweep(GoogleSignInProfile.VoiceService, named, log, since);
     }
 
-    internal static void Sweep(string service, string? keep, Action<string> log) => Sweep(service, keep is null ? new HashSet<string>() : new HashSet<string>(StringComparer.Ordinal) { keep }, log);
+    internal static void Sweep(string service, string? keep, Action<string> log, DateTime since = default) =>
+        Sweep(service, keep is null ? new HashSet<string>() : new HashSet<string>(StringComparer.Ordinal) { keep }, log, since);
 
-    internal static void Sweep(string service, IReadOnlySet<string> keep, Action<string> log)
+    internal static void Sweep(string service, IReadOnlySet<string> keep, Action<string> log, DateTime since = default)
     {
         if (GoogleSignInProfile.RootIsLink(service)) { log($"browser sweep skipped reason=linked service={service}"); return; }
         int kept = 0, removed = 0, left = 0, other = 0;
@@ -37,7 +40,8 @@ internal static class GoogleProfileSweep
             if (keep.Contains(name)) { kept++; continue; }
             // Only what is shaped as a profile is ever deleted (TryOpen's rules: an opaque id, a real folder, never a
             // link).
-            if (!GoogleSignInProfile.TryOpen(name, out _, service)) { other++; continue; }
+            if (!GoogleSignInProfile.TryOpen(name, out var profile, service)) { other++; continue; }
+            if (Directory.GetLastWriteTimeUtc(profile!.Path) < since) { kept++; continue; }
             // One try: one held open (a browser not yet let go) waits for the next start rather than holding this one
             // up.
             GoogleSignInProfile.DeleteAsync(name, service, attempts: 1).GetAwaiter().GetResult();
@@ -45,5 +49,17 @@ internal static class GoogleProfileSweep
             else removed++;
         }
         if (kept + removed + left + other > 0) log($"server google profiles service={service} kept={kept} removed={removed} left={left} other={other}");
+    }
+
+    /// <summary>
+    /// Takes the typed text out of every profile there is (<see cref="GoogleSignInProfile.ReadyToKeep()"/>), for those
+    /// kept before keeping one did. At the server's start, before any browser runs on them. One it can't be taken out of
+    /// stays, since it is still the account's sign-in, and is tried again at the next start.
+    /// </summary>
+    internal static void Clear(string service, Action<string> log)
+    {
+        if (GoogleSignInProfile.RootIsLink(service)) return;
+        var left = GoogleSignInProfile.Names(service).Count(name => !GoogleSignInProfile.ReadyToKeep(name, service));
+        if (left > 0) log($"server google profiles service={service} not_scrubbed={left}");
     }
 }

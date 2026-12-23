@@ -32,14 +32,14 @@ func TestNewestMessageTimeStaysTrue(t *testing.T) {
 		case choice < 4 || len(ids) == 0:
 			id := fmt.Sprintf("m%d", step)
 			ids = append(ids, id)
-			s.addEncrypted(9, id, 2, "synthetic", "", at, false)
+			s.addKept(9, id, 2, "synthetic", "", at, false)
 		case choice < 6:
 			id := ids[random.Intn(len(ids))]
 			s.apply(&table.LSTable{LSUpsertMessage: []*table.LSUpsertMessage{{ThreadKey: 9, MessageId: id, SenderId: 2, TimestampMs: at, Text: "again", IsUnsent: random.Intn(3) == 0}}})
 		case choice < 8:
 			s.forget(9, ids[random.Intn(len(ids))])
 		default:
-			s.removeEncrypted(9, ids[random.Intn(len(ids))])
+			s.removeEncrypted(author{9, 2}, ids[random.Intn(len(ids))])
 		}
 		s.mu.Lock()
 		cached, scanned := s.latestMessageTimestampLocked(9), scannedNewest(s, 9)

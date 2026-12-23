@@ -137,17 +137,18 @@ internal sealed class SampleHost : IAsyncDisposable
             }).ConfigureAwait(false);
         if (pageBackups is not null) await SamplePage.SeedAsync(network, pageBackups).ConfigureAwait(false);
         var host = new SampleHost(network, server, world, provider, shared, say, hermes, hermesTyping);
-        if (options.AutoApprove) network.Joins.Changed += () => _ = host.ApproveWaitingAsync();
+        if (options.AutoApprove) network.Joins.Changed += host.ApproveWaiting;
         return host;
     }
 
     // Each request with a code is let in, and both codes are said: the matching code the phone shows, and the finish code its person types.
-    private async Task ApproveWaitingAsync()
+    private void ApproveWaiting()
     {
         foreach (var request in network.Joins.Waiting())
         {
-            var approved = await network.Joins.ApproveAsync(request.Id, "sample").ConfigureAwait(false);
-            if (approved.Approved) say($"Request to join from \"{request.DeviceName}\": its code is {request.Code}. Type the finish code {approved.FinishCode} on it.");
+            var code = network.Joins.CodeOf(request.Id);
+            if (network.Joins.Approve(request.Id, code, "sample").FinishCode is { } finish)
+                say($"Request to join from \"{request.DeviceName}\": its code is {code}. Type the finish code {finish} on it.");
         }
     }
 

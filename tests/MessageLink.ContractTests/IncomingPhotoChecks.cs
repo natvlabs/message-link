@@ -75,6 +75,11 @@ internal static class IncomingPhotoChecks
         var words = new Peek();
         words.Rows["facebook"] = Message("facebook") with { Text = "look https://www.facebook.com/share/r/synthetic/." };
         words.Rows["instagram"] = Message("instagram") with { Text = "https://www.instagram.com/reel/synthetic/" };
+        words.Rows["behind"] = Message("behind") with { Text = "https://example.com/page https://www.instagram.com/reel/synthetic/" };
+        // An older server's helper may read these addresses differently, so none of them is asked for.
+        words.Rows["beside"] = Message("beside") with { Text = "HTTPS://www.instagram.com/reel/synthetic/ https://example.com/page" };
+        words.Rows["inside"] = Message("inside") with { Text = "HTTPS://www.instagram.com/reel/https://example.com/page" };
+        words.Rows["unended"] = Message("unended") with { Text = "https://www.instagram.com\u00a0.example.com/page" };
         words.Rows["elsewhere"] = Message("elsewhere") with { Text = "https://example.com/reel/synthetic" };
         words.Rows["carded"] = Message("carded", Photo("carded") with { Link = "https://www.facebook.com/share/r/synthetic/" }) with { Text = "https://www.facebook.com/share/r/synthetic/" };
         // A card of words alone, as Messenger maps a share Facebook sent with no picture: no id, no source, a link.
@@ -84,13 +89,13 @@ internal static class IncomingPhotoChecks
         var wordsDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var carding = new IncomingPhotos(words, (photo, _) => { if (photo.Id == "end") wordsDone.TrySetResult(); return Task.CompletedTask; },
             requestCard: (chat, id, _) => { asked.Add(chat + "/" + id); return Task.CompletedTask; });
-        carding.Offer(Batch(Changed("facebook"), Changed("instagram"), Changed("elsewhere"), Changed("carded"), Changed("worded"), Changed("facebook"), Changed("end")));
+        carding.Offer(Batch(Changed("facebook"), Changed("instagram"), Changed("elsewhere"), Changed("behind"), Changed("beside"), Changed("inside"), Changed("unended"), Changed("carded"), Changed("worded"), Changed("facebook"), Changed("end")));
         using (var lifetime = new CancellationTokenSource())
         {
             var running = carding.RunAsync(lifetime.Token); await Within(wordsDone.Task); lifetime.Cancel(); await running;
         }
         Check(asked.SequenceEqual(["synthetic-chat/facebook", "synthetic-chat/instagram", "synthetic-chat/worded"]));
-        Console.WriteLine("PASS a Facebook or Instagram address with no card, or a card of words alone, is asked for its card once; other links and pictured cards are not");
+        Console.WriteLine("PASS a Facebook or Instagram address with no card, or a card of words alone, is asked for its card once; other links, a message with more than one address and pictured cards are not");
 
         var retried = new Peek { MissingFirst = 2 }; retried.Rows["late"] = Message("late", Photo("late"));
         var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

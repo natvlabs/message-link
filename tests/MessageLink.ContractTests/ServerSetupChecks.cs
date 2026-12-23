@@ -3,10 +3,12 @@ using System.Text;
 using System.Text.RegularExpressions;
 using MessageLink.App.Services;
 using MessageLink.App.Services.Move;
+using MessageLink.Client;
 using MessageLink.Core.Services;
 using MessageLink.Server;
 using MessageLink.Presentation.Help;
 using MessageLink.Protocol;
+using JoinRequests = MessageLink.Server.Network.JoinRequests;
 using static NetworkRig;
 using static TestKit;
 using static StateImportChecks;
@@ -235,10 +237,13 @@ internal static class ServerSetupChecks
         // wait for that arrival, since a nonce alone makes no notice.
         var waiting = await Until(() => paired.CallAsync<IReadOnlyList<JoinRequest>>(ProtocolMethods.DevicesJoinRequests, CancellationToken.None), list => list.Count > 0, "this PC's request to reach the paired device");
         var request = waiting.Single();
-        Check(request.Code == code && request.DeviceName == "Test PC" && await store.ReadAsync() is null, "a paired device did not see this PC's request");
+        Check(request.Code == JoinRequest.CodeOnDevice && request.DeviceName == "Test PC" && await store.ReadAsync() is null, "a paired device did not see this PC's request");
+        // What a joined PC says about it, and what a released one makes of the code's place.
+        Check(ServerAdminWords.JoinNotice("Test PC") == "Test PC is asking to join your Message Link Server. Check the code on its screen, then approve or deny it on the server's page."
+            && $"showing the code {request.Code}." == "showing the code on its screen.", "the joined PC's notice");
         // Approved: the page is given the finish code, and this PC saves nothing until it is typed here.
-        var approval = await Within(server.Host.Joins.ApproveAsync(request.Id, "page"));
-        Check(approval is { Approved: true, FinishCode: { } } && await store.ReadAsync() is null && !joining.IsCompleted, "the approval joined before the finish code was typed");
+        var approval = server.Host.Joins.Approve(request.Id, code, "page");
+        Check(approval is { Answer: JoinRequests.Answer.Approved, FinishCode: { } } && await store.ReadAsync() is null && !joining.IsCompleted, "the approval joined before the finish code was typed");
         finish.SetResult(approval.FinishCode);
         var joined = await Within(joining);
         Check(joined is { Outcome: JoinOutcome.Connected, Server: not null } && (await store.ReadAsync())!.ServerId == fingerprint && joined.Sentence == "Joined.", joined.Outcome.ToString());
@@ -278,9 +283,91 @@ internal static class ServerSetupChecks
             && log.All.All(line => !line.Contains(code, StringComparison.Ordinal) && !line.Contains(approval.FinishCode!, StringComparison.Ordinal) && !line.Contains("127.0.0.1", StringComparison.Ordinal)
                 && !line.Contains(fingerprint, StringComparison.OrdinalIgnoreCase)),
             string.Join(" | ", log.All));
-        Check(ServerSetup.JoinPageUri("server.lan:8787")?.ToString() == "https://server.lan:8787/?section=join" && ServerSetup.JoinPageUri("not a server address") is null, "the join page's address");
+        // Where to approve it: a page this PC opens only for a server on this PC. For any other address, a Tailscale name
+        // included, a browser that already knows the page, and when to stop.
+        Check(ServerSetup.WhileJoining("127.0.0.1:9000") == new JoinApproval(new Uri("https://127.0.0.1:9000/?section=join"), "On the server's page, approve this PC with this code:", null)
+            && ServerSetup.WhileJoining("[::1]")?.Page?.ToString() == "https://[::1]:8787/?section=join" && ServerSetup.WhileJoining("not a server address") is null, "joining this PC's own server");
+        foreach (var elsewhere in new[] { "server.lan:8787", "192.168.1.20", "0.0.0.0", "localhost.lan", "server.example.ts.net", "100.64.0.5" })
+            Check(ServerSetup.WhileJoining(elsewhere) == new JoinApproval(null, "In a browser where you've already signed in to the server's page, approve this PC with this code:",
+                "If that browser shows a new certificate warning, stop. Another computer may be answering in the server's place."), "joining " + elsewhere);
+        await PinnedPagesAsync();
         Check(ServerSetup.WholeFinishCode("ABC-D2F") && ServerSetup.WholeFinishCode(" ABC-D2F ") && !ServerSetup.WholeFinishCode("ABC-D2") && !ServerSetup.WholeFinishCode("ABCD2FG") && !ServerSetup.WholeFinishCode(null), "a whole finish code");
         Console.WriteLine("PASS Ask to join takes the address as typed, shows the code the page approves, then keeps the key and saves the server as Connect does; every other end (declined, ran out, not offered, nobody to approve, not at home, busy, failed, not reached, given up) saves nothing and has its own sentence; nothing logged names the server or the code");
+    }
+
+    // A pinned server's page opens only once the pinned certificate has answered at the page's own address: not while
+    // this PC refuses what answers there, and not after the connection's state moved on from that (a try that failed
+    // otherwise, a restart). An address that doesn't answer is said as that, never as a changed certificate.
+    private static async Task PinnedPagesAsync()
+    {
+        await using var server = new Server();
+        await server.StartAsync();
+        static Task<PinnedPage?> PageAsync(RemoteSettings saved, RemoteSettings? running, ServerConnectionState? connection, string? section = null, TimeSpan? wait = null) =>
+            RemoteServer.PageOfAsync(saved, running, () => connection, section, wait);
+        var refused = ServerConnectionState.AfterFailure(new CertificateMismatchException(), null);
+        Check(refused.Refusal == ServerRefusal.Certificate, "another certificate is not a refusal of it");
+        var connected = ServerConnectionState.ConnectedAt(ProtocolVersion.Current);
+        var changed = new PinnedPage(null, "The server's page wasn't opened because its certificate changed: forget this server and join it again "
+            + "only if the new fingerprint matches the one on the server, as Help (F1) shows.");
+        var notReached = new PinnedPage(null, "The server's page wasn't opened because this PC can't reach the server at its address. Open it from the server's network, or check that the server is running.");
+        // The address answers with another certificate than this one was paired with.
+        var other = new RemoteSettings(server.Socket, NetworkEndpoint.ParseFingerprint(Pin), null);
+        Check(await PageAsync(other, other, refused) == changed, "while refused");
+        Check(await PageAsync(other, other, ServerConnectionState.WaitingToRetry) == changed, "after a try that failed otherwise");
+        Check(await PageAsync(other, other, ServerConnectionState.Connecting) == changed, "after a restart");
+        Check(await PageAsync(other, null, null, "join") == changed, "with no connection");
+        // Connected to the server another way (through Tailscale, away from home), so its certificate didn't change:
+        // the address is another device's here.
+        Check(await PageAsync(other, other, connected) == notReached, "another device at its address, away from home");
+
+        // The right certificate answers: the page, once the connection no longer says refused.
+        var saved = new RemoteSettings(server.Socket, server.Pin, null);
+        var page = new PinnedPage(new Uri($"https://127.0.0.1:{server.Host.Port}/?section=a%26b"), null);
+        foreach (var state in new[] { null, ServerConnectionState.Connecting, connected, ServerConnectionState.WaitingToRetry, ServerConnectionState.RefusedFor(ServerRefusal.DeviceToken),
+            ServerConnectionState.RefusedFor(ServerRefusal.ServerOutdated), ServerConnectionState.RefusedFor(ServerRefusal.AppOutdated) })
+            Check(await PageAsync(saved, saved, state, "a&b") == page, $"the right certificate while {state?.Phase} {state?.Refusal}");
+        Check(await PageAsync(saved, saved, refused) == changed, "a refusal the connection still holds");
+        // A fingerprint or an address saved since: the old connection's refusal isn't about it, and it is checked itself.
+        Check((await PageAsync(saved, other, refused, "a&b")) == page, "joined again since, with its new certificate");
+        Check((await PageAsync(saved, saved with { Socket = new Uri("wss://127.0.0.1:1/v1/socket") }, refused, "a&b")) == page, "its address changed since");
+        Check(await PageAsync(other, saved, connected) == changed, "another fingerprint saved since, which the address doesn't have");
+        Check(await PageAsync(new RemoteSettings(null, null, null), saved, refused) is null, "no server named");
+        Check(server.Host.Connections == 0 && server.Host.Refused == 0, "checking the address sent the server a request");
+
+        // The connection is refused while the check is on its way to the right certificate: the refusal, not the answer,
+        // decides.
+        var gate = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        gate.Start();
+        try
+        {
+            var through = saved with { Socket = new Uri($"wss://127.0.0.1:{((System.Net.IPEndPoint)gate.LocalEndpoint).Port}/v1/socket") };
+            var now = ServerConnectionState.WaitingToRetry;
+            var asked = RemoteServer.PageOfAsync(through, through, () => Volatile.Read(ref now));
+            using var near = await Within(gate.AcceptTcpClientAsync());
+            Check(!asked.IsCompleted, "the check answered before the server did");
+            Volatile.Write(ref now, refused);
+            using var far = new System.Net.Sockets.TcpClient();
+            await far.ConnectAsync(System.Net.IPAddress.Loopback, server.Host.Port);
+            var relayed = Task.WhenAll(near.GetStream().CopyToAsync(far.GetStream()), far.GetStream().CopyToAsync(near.GetStream()));
+            Check(await Within(asked) == changed, "refused while the check was under way");
+            near.Close();
+            far.Close();
+            try { await Within(relayed); } catch (Exception failure) when (failure is IOException or ObjectDisposedException) { }
+        }
+        finally { gate.Stop(); }
+
+        // Nothing listens there, or something takes the connection and never answers.
+        await server.StopAsync();
+        Check(await PageAsync(saved, saved, ServerConnectionState.WaitingToRetry) == notReached, "a server that is off");
+        var silent = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        silent.Start();
+        try
+        {
+            var stalled = saved with { Socket = new Uri($"wss://127.0.0.1:{((System.Net.IPEndPoint)silent.LocalEndpoint).Port}/v1/socket") };
+            Check(await Within(PageAsync(stalled, stalled, ServerConnectionState.Connecting, wait: TimeSpan.FromMilliseconds(200))) == notReached, "an address that never answers");
+        }
+        finally { silent.Stop(); }
+        Console.WriteLine("PASS A pinned server's page opens only once its certificate answers at the page's address, after a failed retry or a restart too, and not when the connection is refused meanwhile; another certificate and no answer each have a sentence, and nothing is sent to what answers");
     }
 
     private static async Task LaunchModeAsync()

@@ -12,7 +12,8 @@ namespace MessageLink.Server;
 /// <item>Message Link makes a one-time code, writes its SHA-256 and an expiry to <c>&lt;root&gt;\Server\page-once</c>, and opens <c>https://127.0.0.1:&lt;port&gt;/login?once=&lt;code&gt;</c>
 /// in a window of its own that trusts the page's self-signed certificate by that fingerprint alone (<see cref="IsPageCertificate"/>), so no browser asks whether to
 /// go on; in the user's browser when the server wrote no fingerprint.</item>
-/// <item>The page takes a code once (the file goes with it), within <see cref="Lifetime"/>, compared in fixed time, and signs that browser in as its password would.</item>
+/// <item>The page takes a code once (the file goes with it), within <see cref="Lifetime"/>, compared in fixed time, and signs that browser in as its password would. A wrong one
+/// leaves the file, so nothing else on the PC can use up the code before its own window opens.</item>
 /// </list>
 /// The data folder is the user's own (only that user and the system can open it), so whoever can write the file could already read everything the server keeps; the
 /// code itself is never written anywhere but the browser's address, and never logged.
@@ -90,24 +91,48 @@ internal static class LocalPageLink
     }
 
     /// <summary>
-    /// Whether <paramref name="code"/> is the one Message Link made, still good. A code is taken once: the file is
-    /// removed whatever the answer, so a wrong guess spends the real code too (Message Link makes a new one each time
-    /// the page is opened).
+    /// Whether <paramref name="code"/> is the one Message Link made, still good. The right code is taken once: its file
+    /// goes, and one that can't be removed isn't taken. A wrong one changes nothing: the code is 32 random bytes good
+    /// for two minutes, so guesses need no other limit. One past its time goes whatever is asked. Message Link replaces
+    /// the file from its own process at any moment, so only the record that was read is removed: a code replaced
+    /// meanwhile is no longer good, and the new one stays. <paramref name="read"/> is for a check, told between the two.
     /// </summary>
-    public static bool TryRedeem(string dataRoot, string? code, DateTimeOffset now)
+    public static bool TryRedeem(string dataRoot, string? code, DateTimeOffset now, Action? read = null)
     {
         if (code is not { Length: > 0 and <= 64 }) return false;
         var path = OncePath(dataRoot);
-        Once? stored;
+        // One at a time, so of several requests with the right code only one finds the file.
+        lock (Redeeming)
+        {
+            try
+            {
+                if (!File.Exists(path) || new FileInfo(path).Length > 512) return false;
+                var record = File.ReadAllBytes(path);
+                if (JsonSerializer.Deserialize<Once>(record) is not { Version: 1, Hash.Length: 64 } stored) return false;
+                var late = now.ToUnixTimeMilliseconds() > stored.Expires;
+                if (!late && !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Hash(code)), Encoding.ASCII.GetBytes(stored.Hash))) return false;
+                read?.Invoke();
+                return TryRemove(path, record) && !late;
+            }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or JsonException) { return false; }
+        }
+    }
+
+    private static readonly Lock Redeeming = new();
+
+    // Removes the file only while it still holds `record`. Moved aside first, which takes whichever file is there in one
+    // step, then compared: one that isn't the record goes back, unless a newer one took its place already.
+    private static bool TryRemove(string path, byte[] record)
+    {
+        var aside = path + "." + Guid.NewGuid().ToString("N");
+        File.Move(path, aside);
         try
         {
-            if (!File.Exists(path) || new FileInfo(path).Length > 512) return false;
-            stored = JsonSerializer.Deserialize<Once>(File.ReadAllBytes(path));
+            if (File.ReadAllBytes(aside).AsSpan().SequenceEqual(record)) return true;
+            if (!File.Exists(path)) File.Move(aside, path);
+            return false;
         }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or JsonException) { stored = null; }
-        try { File.Delete(path); } catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { return false; }
-        if (stored is not { Version: 1, Hash.Length: 64 } || now.ToUnixTimeMilliseconds() > stored.Expires) return false;
-        return CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Hash(code)), Encoding.ASCII.GetBytes(stored.Hash));
+        finally { File.Delete(aside); }
     }
 
     /// <summary>

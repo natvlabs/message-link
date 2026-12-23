@@ -223,6 +223,7 @@ public sealed partial class ConversationView
         ProbeRevealedAt = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
         layoutWatch?.Revealed(Motion.Enabled ? RevealSlide : TimeSpan.Zero);
+        DisplayedAgain();
         // Shown outright when there is nothing to fade with: FadeIn does nothing with animation effects off, and the
         // list was hidden by opacity, so leaving it to the fade would leave it hidden for good.
         if (!Motion.Enabled)

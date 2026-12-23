@@ -104,7 +104,9 @@ two places at once.
 `messages-server-update.timer` runs each night at about 03:00. It takes the newest stable release from the address in
 `/etc/messages-server/update` (`MESSAGES_RELEASE_URL=`) and checks the download against its `.sha256` and its
 signature before anything is stopped. With Google on, it also takes the newest stable Google Chrome, stopping the
-server while Chrome is replaced.
+server while Chrome is replaced. When apt can't refresh Google's Chrome repository or has none turned on, the server's
+own release still goes in, but the run ends as failed and the journal says why. `install.sh --google` adds the
+repository back when it is missing.
 
 `install.sh` writes the stable release's address to that file when the file is new, and keeps a file it finds. An
 empty address leaves the server as it is. A release older than the installed one is refused; `MESSAGES_ALLOW_OLDER=1`

@@ -52,7 +52,7 @@ internal static class Connecting
         var (sentence, word) = client.Refused ? (VersionSentence($"Message Link Server at {saved.Name}"), "version") : attempts.Last switch
         {
             ServerRestoredException => ($"{saved.Name} was restored from an earlier backup and doesn't know this terminal. Join it again: mlink join {saved.Name}", "restored"),
-            CertificateMismatchException => ($"The server at {saved.Name} has a different certificate than the one this terminal trusts. If the server was set up again, join it again: mlink join {saved.Name}", "certificate"),
+            CertificateMismatchException => ($"The server at {saved.Name} has a different certificate than the one this terminal trusts. If its new fingerprint matches the one on the server, join it again: mlink join {saved.Name}", "certificate"),
             UnauthorizedAccessException => ($"This terminal is no longer allowed on {saved.Name}. Join it again: mlink join {saved.Name}", "refused"),
             DeviceNotPairedException => ($"This terminal's key for {saved.Name} can't be read. Join it again: mlink join {saved.Name}", "unpaired"),
             _ => ($"Message Link Server at {saved.Name} can't be reached. Check that it's running, and that this computer can reach it.", "unreachable"),

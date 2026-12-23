@@ -25,6 +25,13 @@ signer='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICfG0/0uNDU1x5BHlik1LrWyFLf7QfSvHtsi
 
 say() { echo "update: $*"; }
 fail() { echo "update: $*" >&2; exit 1; }
+# Whether every package named is installed whole. dpkg -s also succeeds for one that was removed with its settings left, and for
+# one whose install ended midway. A package held at its version is installed. install.sh has the same function.
+packages_installed() {
+    for package_name in "$@"; do
+        dpkg-query -W -f '${Status}\n' "$package_name" 2>/dev/null | grep -qxE '(install|hold) ok installed' || return 1
+    done
+}
 
 [ "$(id -u)" -eq 0 ] || fail "run it as root."
 [ -x "$app/messages-server" ] || fail "Message Link Server is not installed in $app."
@@ -127,11 +134,32 @@ else
 fi
 
 # ---- A newer Google Chrome, when Google is on. ----
+# Whatever fails here can go on failing every night, so it fails the run at its end and the server's own release still goes
+# in below.
+# Only Chrome's own source is refreshed, so another repository's failure can't hold Chrome back. install.sh writes it as
+# google-chrome.list and Chrome's package moves it to google-chrome.sources, so apt is asked which of them has Google's
+# repository turned on: a source that is gone or turned off refreshes nothing and is no error to apt, and neither is an
+# unreachable repository without Error-Mode.
 chrome=no
-if [ -e "$dropin" ] && command -v apt-get >/dev/null 2>&1 && dpkg -s google-chrome-stable >/dev/null 2>&1; then
-    apt-get update -qq -o Dir::Etc::sourcelist=sources.list.d/google-chrome.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 \
-        || fail "could not reach Google's Chrome repository; nothing was updated."
-    if apt-get -s install --only-upgrade google-chrome-stable 2>/dev/null | grep -q '^Inst google-chrome-stable'; then
+chromefailed=no
+chrome_failed() { chromefailed=yes; echo "update: $*" >&2; }
+chrome_apt() { command=$1; source=$2; shift 2; apt-get "$command" -o Dir::Etc::sourcelist="sources.list.d/$source" -o Dir::Etc::sourceparts=- "$@"; }
+if [ -e "$dropin" ] && command -v apt-get >/dev/null 2>&1 && packages_installed google-chrome-stable; then
+    chromesource=""
+    for file in google-chrome.sources google-chrome.list; do
+        # shellcheck disable=SC2016 # $(REPO_URI) is apt's own field
+        if chrome_apt indextargets "$file" --no-release-info --format '$(REPO_URI)' 2>/dev/null | grep -q '^https://dl\.google\.com/linux/chrome'; then
+            chromesource=$file
+            break
+        fi
+    done
+    if [ -z "$chromesource" ]; then
+        chrome_failed "apt has no Google Chrome repository turned on in /etc/apt/sources.list.d, so Chrome is not updated; install.sh --google adds it when it is missing."
+    elif ! chrome_apt update "$chromesource" -qq -o APT::Get::List-Cleanup=0 -o APT::Update::Error-Mode=any; then
+        chrome_failed "could not refresh Google's Chrome repository, so Chrome is not updated."
+    elif ! plan=$(apt-get -s install --only-upgrade google-chrome-stable 2>/dev/null); then
+        chrome_failed "apt could not say whether a newer Google Chrome is ready, so Chrome is not updated."
+    elif printf '%s\n' "$plan" | grep -q '^Inst google-chrome-stable'; then
         chrome=yes
         say "a newer Google Chrome is ready."
     else
@@ -140,6 +168,7 @@ if [ -e "$dropin" ] && command -v apt-get >/dev/null 2>&1 && dpkg -s google-chro
 fi
 
 if [ -z "$package" ] && [ "$chrome" = no ]; then
+    [ "$chromefailed" = no ] || exit 1
     say "nothing to do."
     exit 0
 fi
@@ -151,15 +180,13 @@ if systemctl is-active --quiet messages-server; then
     stopped=yes
     systemctl stop messages-server
 fi
-chromefailed=no
 if [ "$chrome" = yes ]; then
     # The lock wait covers apt-daily or unattended-upgrades holding dpkg at the same hour. A failed upgrade keeps the
     # Chrome that was installed, and the release and the start below still run.
     if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o DPkg::Lock::Timeout=300 --only-upgrade google-chrome-stable; then
         say "Google Chrome is now $(google-chrome-stable --version 2>/dev/null || echo unknown)."
     else
-        chromefailed=yes
-        echo "update: Google Chrome did not upgrade; it keeps the version it had." >&2
+        chrome_failed "Google Chrome did not upgrade; it keeps the version it had."
     fi
 fi
 if [ -n "$package" ]; then

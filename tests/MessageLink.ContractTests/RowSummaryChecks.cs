@@ -41,6 +41,18 @@ internal static class RowSummaryChecks
         }
         Console.WriteLine($"PASS Row summary: {cases.Length} cases, a row's line (who is typing, a draft, the newest message, reactions and senders worded) and its time, the list's (the phone holds the same table)");
 
+        var wordings = file.RootElement.GetProperty("wordings").EnumerateArray().ToArray();
+        Check(wordings.Length >= 10, "the wordings are there");
+        for (var i = 0; i < wordings.Length; i++)
+        {
+            string Spaced(string part) => wordings[i].GetProperty(part).GetString()!.Replace("{spaces}", new string(' ', 4000), StringComparison.Ordinal);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var words = RowSummary.Format(false, Spaced("text"));
+            Check(words == Spaced("words"), $"wording {i} said \"{words}\"");
+            Check(timer.Elapsed < TimeSpan.FromSeconds(1), $"wording {i} took {timer.ElapsedMilliseconds} ms");
+        }
+        Console.WriteLine($"PASS Row summary: {wordings.Length} wordings of a whole message, a reaction among them, each read quickly however long (the phone holds the same)");
+
         // The window's row asks the rule: a draft, then someone typing over it, and the line typing covers kept beneath.
         var at = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
         var said = Message(JsonDocument.Parse("""{ "id": "a", "text": "See you soon", "at": "2026-12-01T10:00:00Z" }""").RootElement);

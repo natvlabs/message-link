@@ -281,7 +281,8 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
             // whole with the rows it wrote unread.
             var state = heldChat.State;
             var held = await copy.HeldBeforeAsync(heldChat.ChatId, state, before, limit + 1, cancellationToken).ConfigureAwait(false);
-            return new(held.TakeLast(limit).ToArray(), held.Count > limit, state.Complete);
+            var fitting = HistoryBudget.Newest(held.TakeLast(limit).ToArray());
+            return new(fitting, held.Count > fitting.Count, state.Complete);
         }
         var chat = await copy.FilledAsync(request.ChatId, cancellationToken).ConfigureAwait(false);
         var page = await copy.OlderPageAsync(chat, before, limit, cancellationToken).ConfigureAwait(false);
@@ -317,11 +318,11 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
             return await RowsFromAsync(0, reset: true, limit, clock, cancellationToken).ConfigureAwait(false);
         }
         await FeedSettledAsync(cancellationToken).ConfigureAwait(false);
-        var read = await db.ReadFeedAsync(since, limit, WholeHistoryLimits.MaxFeedBytes, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var read = await db.ReadFeedAsync(since, limit, WholeHistoryLimits.MaxAnswerBytes, cancellationToken: cancellationToken).ConfigureAwait(false);
         var changes = new List<HistoryChange>(read.Chats.Count);
         foreach (var chat in read.Chats)
         {
-            var messages = chat.Messages.Where(row => !row.Removed).Select(Message).OfType<ChatMessage>().ToArray();
+            var messages = chat.Messages.Where(row => !row.Removed).Select(Message).OfType<ChatMessage>().Select(HistoryBudget.Fit).ToArray();
             var removed = chat.Messages.Where(row => row.Removed).Select(row => row.MessageId).ToArray();
             changes.Add(new(chat.ChatId, copy.Revision(chat.From), copy.Revision(chat.To), messages, removed));
         }
@@ -343,7 +344,7 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
 
     private async Task<HistoryFeedResult> RowsFromAsync(long from, bool reset, int limit, long clock, CancellationToken cancellationToken)
     {
-        var read = await db.ReadFeedAsync(from, limit, WholeHistoryLimits.MaxFeedBytes, rowsOnly: true, cancellationToken).ConfigureAwait(false);
+        var read = await db.ReadFeedAsync(from, limit, WholeHistoryLimits.MaxAnswerBytes, rowsOnly: true, cancellationToken).ConfigureAwait(false);
         var (served, gone) = Rows(read.Rows);
         log($"history feed reset=1 rows={served.Count} gone={gone.Count} more={(read.More ? 1 : 0)} ms={Ms(clock)}");
         // Rows that left the list are nothing to a list being replaced, but one carrying on still needs them.
@@ -357,7 +358,8 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
         foreach (var row in read)
         {
             if (row.Payload is null) { gone.Add(row.ChatId); continue; }
-            try { if (JsonSerializer.Deserialize<ChatSummary>(row.Payload, ProtocolJson.Options) is { } summary) served.Add(summary); }
+            // Shortened only when the row is more than an answer by itself, which an earlier version could keep.
+            try { if (JsonSerializer.Deserialize<ChatSummary>(row.Payload, ProtocolJson.Options) is { } summary) served.AddRange(HistoryBudget.Shorten([summary])); }
             catch (JsonException) { }
         }
         return (served, gone);
@@ -394,7 +396,7 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
     }
 
     // ---- IChatReader: the list as the services give it, each row's last message from the copy; a conversation's pages
-    // from the copy ----
+    // from the copy, cut to what an answer carries (only clients page one here) ----
 
     public Task<Page<ChatSummary>> GetChatsAsync(string? olderThan = null, CancellationToken cancellationToken = default) =>
         rows.PageForClientAsync(olderThan, cancellationToken);
@@ -521,6 +523,12 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
 
     public async Task EditAsync(string chatId, string messageId, string? originalText, string text, CancellationToken cancellationToken = default)
     {
+        // An edit made from shortened words would replace the whole message with them, for everyone. Released apps still
+        // offer it. One that doesn't say what it started from is judged by the line its words may still end with, and by
+        // the copy it was given.
+        if (ShortenedText.Is(text) || ShortenedText.Is(originalText
+            ?? (await copy.HeldMessageAsync(chatId, messageId, CancellationToken.None).ConfigureAwait(false) is { } held ? HistoryBudget.Fit(held).Text : null)))
+            throw new SendException(false, $"This message is too long to edit here.");
         await (mutations ?? throw new NotSupportedException()).EditAsync(chatId, messageId, originalText, text, cancellationToken).ConfigureAwait(false);
         copy.Edited(chatId, messageId, text);
         copy.Confirm(chatId, messageId);

@@ -5,6 +5,7 @@ import (
 
 	"go.mau.fi/mautrix-gvoice/pkg/libgv"
 	"go.mau.fi/mautrix-gvoice/pkg/libgv/gvproto"
+	"messagelink.local/hostpipe"
 )
 
 // Voice answers a conversation list 20 conversations at a time, with the next page's token in the answer's field 2 and
@@ -69,6 +70,12 @@ func (a *adapter) chatPage(ctx context.Context, client *libgv.Client, cursor str
 		a.watermarked = true
 	}
 	a.mu.Unlock()
+	hostpipe.Squeeze(page.Chats, func(chat *voiceChat) []*string {
+		if chat.Preview == nil {
+			return nil
+		}
+		return []*string{&chat.Preview.Text}
+	})
 	return page, nil
 }
 

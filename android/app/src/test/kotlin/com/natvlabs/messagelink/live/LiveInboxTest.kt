@@ -1974,6 +1974,7 @@ class LiveInboxTest {
         val olivia = inbox.findContacts(google, "oliv").single()
         assertEquals("Olivia Hart", olivia.name)
         val opened = inbox.startDirect(olivia) as LiveInbox.Started.Opened
+        assertTrue("listed by the time it is answered, so what waits for the list opens it at once", inbox.chats.value.any { it.id == opened.id })
         inbox.until("Olivia's conversation, empty") { list -> list.any { it.id == opened.id && it.messages.isEmpty() } }
         // The same person again opens the same conversation.
         assertEquals(opened, inbox.startDirect(olivia))
@@ -2592,7 +2593,7 @@ class LiveInboxTest {
         inbox.start()
         inbox.until("the inbox") { list -> list.any { it.id == dad } && list.any { it.id == "messenger:tommy" } }
         inbox.writesIn(dad, "From a link")
-        inbox.holdRead(dad)
+        inbox.asked(dad, byAnotherApp = true)
         inbox.open(dad)
         inbox.until("Dad opened") { list -> list.single { it.id == dad }.loaded }
         said(logs, "the read held back") { it == "live read held back reason=outside" }
@@ -2622,7 +2623,7 @@ class LiveInboxTest {
         inbox.start()
         inbox.until("the inbox") { list -> list.any { it.id == dad } && list.any { it.id == tommy } }
         inbox.writesIn(dad, "From a link")
-        inbox.holdRead(dad)
+        inbox.asked(dad, byAnotherApp = true)
         inbox.open(dad)
         inbox.until("Dad opened") { list -> list.single { it.id == dad }.loaded }
         said(logs, "the read held back") { it == "live read held back reason=outside" }
@@ -2634,12 +2635,67 @@ class LiveInboxTest {
         inbox.writesIn(dad, "Another link")
         inbox.writesIn(tommy, "Meanwhile")
         val since = reads.size
-        inbox.holdRead(dad)
+        inbox.asked(dad, byAnotherApp = true)
         inbox.open(tommy)
         readAt(saved, reads, since, tommy, "another conversation opened")
         inbox.close(tommy).join()
         inbox.open(dad)
         readAt(saved, reads, since, dad, "opened after another")
+        inbox.close()
+    }
+
+    /** Its screen made again, or a merge taking it in while it is open, is the same visit: still not read until the person touches it, and read on the next one. */
+    @Test
+    fun aHoldGoesOnThroughAScreenMadeAgainAndAMerge() = runBlocking {
+        val saved = joined()
+        val reads = Collections.synchronizedList(mutableListOf<String>())
+        val inbox = LiveInbox(scope, saved, "0.1-test", readOnPhone = { id, _ -> reads += id })
+        val dad = "google-direct:dad"
+        inbox.start()
+        inbox.until("the inbox") { list -> list.any { it.id == dad } && list.any { it.id == "messenger:danielle" } }
+        inbox.writesIn(dad, "From a link")
+        inbox.asked(dad, byAnotherApp = true)
+        inbox.open(dad)
+        inbox.until("Dad opened") { list -> list.single { it.id == dad }.loaded }
+        inbox.close(dad, goesOn = true)
+        inbox.open(dad)
+        notRead(saved, reads, 0, dad, "the screen made again")
+        inbox.merge(listOf(dad, "messenger:danielle"), "Both")
+        val merge = inbox.until("merged") { list -> list.any { chat -> chat.merged && chat.members.any { it.chatId == dad } } }
+            .single { chat -> chat.merged && chat.members.any { it.chatId == dad } }.id
+        inbox.close(dad, goesOn = true)
+        inbox.open(merge)
+        inbox.until("the merge opened") { list -> list.single { it.id == merge }.loaded }
+        notRead(saved, reads, 0, dad, "become a merge")
+        assertTrue("the merge read", merge !in reads)
+        inbox.touched(merge)
+        withTimeout(10_000) { while (merge !in reads.toList() || unreadOnServer(saved, dad) != 0) delay(50) }
+        inbox.close()
+    }
+
+    /** A notification tapped for a conversation another app opened is the person asking for it: it is read. One another app opens after that is held again. */
+    @Test
+    fun theLastToAskForAConversationSaysWhetherItIsRead() = runBlocking {
+        val saved = joined()
+        val logs = Collections.synchronizedList(mutableListOf<String>())
+        val reads = Collections.synchronizedList(mutableListOf<String>())
+        val inbox = LiveInbox(scope, saved, "0.1-test", log = logs::add, readOnPhone = { id, _ -> reads += id })
+        val dad = "google-direct:dad"
+        inbox.start()
+        inbox.until("the inbox") { list -> list.any { it.id == dad } }
+        inbox.writesIn(dad, "From a link")
+        inbox.asked(dad, byAnotherApp = true)
+        inbox.open(dad)
+        inbox.until("Dad opened") { list -> list.single { it.id == dad }.loaded }
+        said(logs, "the read held back") { it == "live read held back reason=outside" }
+        // Already open, so nothing opens it again.
+        inbox.asked(dad, byAnotherApp = false)
+        said(logs, "the hold ended") { it == "live read hold ended reason=asked" }
+        readAt(saved, reads, 0, dad, "asked for by the person")
+        val since = reads.size
+        inbox.asked(dad, byAnotherApp = true)
+        inbox.writesIn(dad, "After a share")
+        notRead(saved, reads, since, dad, "shared to after that")
         inbox.close()
     }
 

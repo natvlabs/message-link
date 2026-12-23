@@ -387,13 +387,32 @@ internal static class WindowsServerChecks
         Check(!File.ReadAllText(LocalPageLink.OncePath(root)).Contains(code, StringComparison.Ordinal), "the code itself was written down");
         Check(LocalPageLink.TryRedeem(root, code, now.AddSeconds(5)), "the code was refused");
         Check(!LocalPageLink.TryRedeem(root, code, now.AddSeconds(6)), "a code was taken twice");
-        // A wrong guess spends the real code; an old one is refused.
-        var second = LocalPageLink.Issue(root, now)!;
-        Check(!LocalPageLink.TryRedeem(root, "wrong", now) && !LocalPageLink.TryRedeem(root, second[(second.IndexOf("once=", StringComparison.Ordinal) + 5)..], now), "a wrong guess left the code good");
-        var third = LocalPageLink.Issue(root, now)!;
-        Check(!LocalPageLink.TryRedeem(root, third[(third.IndexOf("once=", StringComparison.Ordinal) + 5)..], now + LocalPageLink.Lifetime + TimeSpan.FromSeconds(1)), "an expired code was taken");
+        // A wrong guess leaves the real code good, so nobody on this PC can keep Message Link from opening its page by
+        // guessing; an old one is refused, and its file goes with it.
+        static string CodeOf(string address) => address[(address.IndexOf("once=", StringComparison.Ordinal) + 5)..];
+        var second = CodeOf(LocalPageLink.Issue(root, now)!);
+        Check(!LocalPageLink.TryRedeem(root, "wrong", now) && !LocalPageLink.TryRedeem(root, new string('A', 43), now), "a wrong guess was taken");
+        Check(LocalPageLink.TryRedeem(root, second, now) && !LocalPageLink.TryRedeem(root, second, now), "a wrong guess spent the code, or it was taken twice");
+        // Sent many times at once, it signs in one browser.
+        var raced = CodeOf(LocalPageLink.Issue(root, now)!);
+        var taken = 0;
+        Parallel.For(0, 16, _ => { if (LocalPageLink.TryRedeem(root, raced, now)) Interlocked.Increment(ref taken); });
+        Check(taken == 1, "one code signed in " + taken);
+        // Message Link makes a code in its own process, so it can replace the one being taken at any moment: the new
+        // one is left as it is, and the one it replaced is no longer good.
+        var replacing = CodeOf(LocalPageLink.Issue(root, now)!);
+        string? newer = null;
+        var stale = LocalPageLink.TryRedeem(root, replacing, now, read: () => newer = CodeOf(LocalPageLink.Issue(root, now)!));
+        Check(!stale && newer is not null && LocalPageLink.TryRedeem(root, newer, now), "taking a code spent the one that replaced it");
+        // An expired one goes, and never with the one that replaced it.
+        var expired = CodeOf(LocalPageLink.Issue(root, now)!);
+        var later = now + LocalPageLink.Lifetime + TimeSpan.FromSeconds(1);
+        Check(!LocalPageLink.TryRedeem(root, expired, later, read: () => newer = CodeOf(LocalPageLink.Issue(root, later)!)) && LocalPageLink.TryRedeem(root, newer, later), "an old code's removal took the one that replaced it");
+        var third = CodeOf(LocalPageLink.Issue(root, now)!);
+        Check(!LocalPageLink.TryRedeem(root, third, now + LocalPageLink.Lifetime + TimeSpan.FromSeconds(1)) && !File.Exists(LocalPageLink.OncePath(root)), "an expired code was taken, or kept");
+        Check(Directory.GetFiles(Path.Combine(root.Path, "Server")).Select(Path.GetFileName).SequenceEqual([LocalPageLink.PortFile]), "a spent code left a file behind");
         Check(!LocalPageLink.TryRedeem(root, null, now) && !LocalPageLink.TryRedeem(root, new string('a', 65), now));
-        Console.WriteLine("PASS Message Link opens its own server's page with a one-time code: only its hash is kept, taken once within two minutes, and a wrong guess spends it");
+        Console.WriteLine("PASS Message Link opens its own server's page with a one-time code: only its hash is kept, taken once within two minutes however many ask at once, and a wrong guess leaves it good");
         PageWindow();
     }
 

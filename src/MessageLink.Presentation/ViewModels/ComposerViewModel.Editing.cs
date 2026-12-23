@@ -51,7 +51,7 @@ public sealed partial class ComposerViewModel
             EndEdit();
         }
         queuedSend = null;
-        var original = MessageText.PlainText(message.Text ?? "");
+        var original = MessageText.OwnText(message);
         editing = new(message, epoch, Math.Min(maxLength, TextLimit.Default), original, Text);
         SetBoxQuietly(savedEdit ?? original);
         NotifyEditing();

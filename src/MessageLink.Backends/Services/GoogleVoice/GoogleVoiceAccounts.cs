@@ -200,6 +200,7 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
         if (!browser.HasProfile(profileId)) throw new InvalidOperationException("profile_missing");
         try
         {
+            if (!GoogleSignInProfile.ReadyToKeep(profileId, GoogleSignInProfile.VoiceService)) throw new InvalidOperationException("sign_in_profile");
             var account = await StartAsync(new SavedSession("", cookies, profileId), null, null, cancellationToken);
             // A new sign-in, with a new profile: whatever stopped early renewal for this account does not apply to it.
             lock (early) early.Remove(account.Key);
@@ -647,7 +648,7 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
         {
             cookies = await account.SessionCookiesAsync(cancellationToken);
             profile = await browser.CreateProfileAsync(cookies, cancellationToken);
-            if (profile is null) return account;
+            if (profile is null || !profile.ReadyToKeep()) return account;
             var replacement = await StartAsync(new SavedSession(account.Number!, profile.Cookies, profile.ProfileId), account.Key,
                 account, cancellationToken);
             profile.TransferProfileOwnership();

@@ -28,9 +28,6 @@ internal sealed class ServerPlaceHooks
 /// <summary>This PC's own standing with its server: its saved server, its connection, its Tailscale node and its preferences.</summary>
 internal class LiveServerPlace(ServerPlaceHooks hooks) : IServerPlace
 {
-    // The routes the last request to join was made over: which one carried it decides whether the server's page can open in this PC's browser.
-    private ServerDialer? joinRoutes;
-
     protected ServerPlaceHooks Hooks => hooks;
 
     /// <summary>The one place connect, join, change address, pair again and forget find what this PC keeps for its server.</summary>
@@ -55,7 +52,6 @@ internal class LiveServerPlace(ServerPlaceHooks hooks) : IServerPlace
 
     public virtual ServerConnectionState? Connection => hooks.ClientConnection();
     public virtual string? Route => RemoteServer.ConnectedRoute;
-    public bool JoinedThroughTailscale => Volatile.Read(ref joinRoutes)?.LastRoute == RemoteServer.RouteTailnet;
 
     public virtual bool TailnetAllowed => PcTailnet.Allowed;
     public virtual NodeReading? Node => PcTailnet.Current is { } node ? new(node.Phase, node.Status, node.Unreadable, route => node.PathAsync(route.Name, route.NodeId)) : null;
@@ -84,14 +80,8 @@ internal class LiveServerPlace(ServerPlaceHooks hooks) : IServerPlace
     {
         if (hooks.Mode().Mode != HostingMode.Local) { hooks.Log("server join refused reason=sample"); return new JoinResult(JoinOutcome.NotReached); }
         var keys = Keys();
-        Volatile.Write(ref joinRoutes, null);
         return await ServerSetup.JoinAsync(address, keys.Store, keys.Token, keys.Binding, Version, hooks.DeviceName(), hooks.Log, showCode, finishCode,
-            cancellationToken: cancellationToken, tailnet: tailnet, dial: (socket, route) =>
-            {
-                var routes = Dial(socket, route);
-                Volatile.Write(ref joinRoutes, routes);
-                return routes;
-            });
+            cancellationToken: cancellationToken, tailnet: tailnet, dial: Dial);
     }
 
     public virtual Task<AddressOutcome> ChangeAddressAsync(string typed)

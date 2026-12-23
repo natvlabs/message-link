@@ -102,20 +102,6 @@ type execer interface {
 // The wrappers each write on their own, for every caller that is not writing a batch. The encrypted connection writes
 // to this same store without holding the lock applyTable holds, so a batch must be a value passed down and never a
 // field here: a message arriving mid-batch would otherwise join a transaction that might roll back.
-func (m *messageStore) rememberChecked(ctx context.Context, thread int64, id string, sender int64, body, replyTo string, at int64, channel ...bool) error {
-	if m == nil {
-		return errors.New("no store")
-	}
-	return m.rememberCheckedOn(ctx, m.db, thread, id, sender, body, replyTo, at, channel...)
-}
-
-func (m *messageStore) rememberAI(ctx context.Context, thread int64, id string, from *store) {
-	if m == nil {
-		return
-	}
-	m.rememberAIOn(ctx, m.db, thread, id, from)
-}
-
 func (m *messageStore) rememberOrdinaryAI(ctx context.Context, thread int64, id string, from *store) {
 	if m == nil {
 		return
@@ -395,7 +381,8 @@ func (m *messageStore) restoreAttachments(ctx context.Context, into *store) {
 	}
 }
 
-// A message taken back stays taken back. The stored copy is removed and the deletion itself recorded, so restoring
+// A message Facebook's ordinary connection says is gone, whoever sent it; an encrypted take-back is unsend's
+// (authorship.go). It stays taken back. The stored copy is removed and the deletion itself recorded, so restoring
 // cannot resurrect it.
 //
 // One transaction, the record first. As separate statements, a write landing between the deletes and the record (an
@@ -418,7 +405,14 @@ func (m *messageStore) forgetIn(ctx context.Context, thread int64, id string) er
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO deleted_message (id, thread, at) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+	if err := forgetOn(ctx, tx, thread, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func forgetOn(ctx context.Context, on execer, thread int64, id string) error {
+	if _, err := on.ExecContext(ctx, `INSERT INTO deleted_message (id, thread, at) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING`,
 		id, thread, time.Now().UnixMilli()); err != nil {
 		return err
 	}
@@ -429,38 +423,48 @@ func (m *messageStore) forgetIn(ctx context.Context, thread int64, id string) er
 		`DELETE FROM message_attachment WHERE message = ?`,
 		`DELETE FROM encrypted_reaction WHERE message = ?`,
 	} {
-		if _, err := tx.ExecContext(ctx, statement, id); err != nil {
+		if _, err := on.ExecContext(ctx, statement, id); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // One person's reaction to one message, kept. An empty emoji is the reaction being taken away.
-func (m *messageStore) rememberReaction(ctx context.Context, thread int64, messageID string, actor int64, emoji string) {
+// errNotAuthor means the message is in another conversation (authorship.go).
+func (m *messageStore) rememberReaction(ctx context.Context, thread int64, messageID string, actor int64, emoji string) error {
 	if m == nil || messageID == "" || actor == 0 {
-		return
+		return nil
 	}
 	var err error
+	elsewhere := `EXISTS (SELECT 1 FROM encrypted_message WHERE id = ? AND NOT ` + sameConversation("?") + `)`
 	if emoji == "" {
-		_, err = m.db.ExecContext(ctx, `DELETE FROM encrypted_reaction WHERE message = ? AND actor = ?`, messageID, actor)
+		_, err = m.db.ExecContext(ctx, `DELETE FROM encrypted_reaction WHERE message = ? AND actor = ? AND NOT `+elsewhere,
+			messageID, actor, messageID, thread, thread)
 	} else {
 		sealed, protectErr := reactionEmoji.seal(emoji)
 		if protectErr != nil {
 			logf("a reaction could not be protected")
-			return
+			return protectErr
 		}
-		_, err = m.db.ExecContext(ctx,
-			`INSERT INTO encrypted_reaction (message, actor, thread, emoji) VALUES (?, ?, ?, ?)
+		var written sql.Result
+		written, err = m.db.ExecContext(ctx,
+			`INSERT INTO encrypted_reaction (message, actor, thread, emoji) SELECT ?, ?, ?, ? WHERE NOT `+elsewhere+`
 			 ON CONFLICT(message, actor) DO UPDATE SET emoji = excluded.emoji`,
-			messageID, actor, thread, sealed)
+			messageID, actor, thread, sealed, messageID, thread, thread)
+		if err == nil {
+			if count, counted := written.RowsAffected(); counted == nil && count == 0 {
+				return errNotAuthor
+			}
+		}
 	}
 	if err != nil {
 		logf("a reaction could not be kept")
 	}
+	return err
 }
 
-func (m *messageStore) rememberMedia(ctx context.Context, thread int64, messageID string, at int64, item *attachment, held *secureMedia) {
+func (m *messageStore) rememberMediaOn(ctx context.Context, on execer, thread int64, messageID string, at int64, item *attachment, held *secureMedia) {
 	if m == nil || item == nil || held == nil {
 		return
 	}
@@ -470,10 +474,11 @@ func (m *messageStore) rememberMedia(ctx context.Context, thread int64, messageI
 		logf("e2ee attachment could not be protected")
 		return
 	}
-	_, err := m.db.ExecContext(ctx,
+	_, err := on.ExecContext(ctx,
 		`INSERT INTO encrypted_media (id, message, thread, name, mime, size, width, height, video, animated, kind, transport, at, link)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(id) DO UPDATE SET transport = excluded.transport, kind = excluded.kind, link = excluded.link`,
+		 ON CONFLICT(id) DO UPDATE SET transport = excluded.transport, kind = excluded.kind, link = excluded.link,
+		  thread = CASE WHEN encrypted_media.message = excluded.message THEN excluded.thread ELSE encrypted_media.thread END`,
 		item.id, messageID, thread, sealed[0], sealed[1], item.size, item.width, item.height,
 		item.video, item.animated, sealed[2], transport, at, sealed[3])
 	m.wrote(thread)
@@ -482,37 +487,46 @@ func (m *messageStore) rememberMedia(ctx context.Context, thread int64, messageI
 	}
 }
 
-func (m *messageStore) remember(ctx context.Context, thread int64, id string, sender int64, body, replyTo string, at int64, channel ...bool) {
-	if err := m.rememberChecked(ctx, thread, id, sender, body, replyTo, at, channel...); err != nil {
-		logf("e2ee message could not be kept")
-	}
-}
-
-// Persist the accepted row, including its update watermark, rather than the incoming partial envelope.
-func (m *messageStore) rememberAIOn(ctx context.Context, on execer, thread int64, id string, from *store) {
+// Persist the accepted row, including its update watermark, rather than the incoming partial envelope. A later copy
+// already kept stands, which is no failure.
+func (m *messageStore) rememberAIOn(ctx context.Context, on execer, thread int64, id string, from *store) error {
 	from.mu.Lock()
 	current := from.messages[thread][id]
 	if current == nil {
 		from.mu.Unlock()
-		return
+		return nil
 	}
 	row := *current
 	from.mu.Unlock()
 	sealed, protectErr := messageTexts[:2].seal(row.text, row.replyTo)
 	if protectErr != nil {
 		logf("meta ai accepted message could not be protected")
-		return
+		return protectErr
 	}
-	_, err := on.ExecContext(ctx, `INSERT INTO encrypted_message (id, thread, sender, body, reply, at, encrypted, ai_updated_at, edited_at)
+	written, err := on.ExecContext(ctx, `INSERT INTO encrypted_message (id, thread, sender, body, reply, at, encrypted, ai_updated_at, edited_at)
 		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM deleted_message WHERE id = ?)
 		ON CONFLICT(id) DO UPDATE SET thread = excluded.thread, body = excluded.body,
 		 reply = excluded.reply, encrypted = excluded.encrypted, ai_updated_at = excluded.ai_updated_at, edited_at = excluded.edited_at
-		WHERE excluded.ai_updated_at >= encrypted_message.ai_updated_at AND excluded.edited_at >= encrypted_message.edited_at`,
+		WHERE excluded.ai_updated_at >= encrypted_message.ai_updated_at AND excluded.edited_at >= encrypted_message.edited_at
+		 AND `+authored("excluded.thread", "excluded.sender"),
 		id, thread, row.sender, sealed[0], sealed[1], row.timestamp, row.encrypted, row.aiUpdatedAt, row.editedAt, id)
 	m.wrote(thread)
 	if err != nil {
 		logf("meta ai accepted message could not be kept")
+		return err
 	}
+	if count, err := written.RowsAffected(); err != nil || count > 0 {
+		return err
+	}
+	// Nothing written: asked by a write that changes nothing, as an import asks (importMessage).
+	same, err := on.ExecContext(ctx, `UPDATE encrypted_message SET thread = thread WHERE id = ? AND `+authored("?", "?"), id, row.sender, thread, thread)
+	if err != nil {
+		return err
+	}
+	if count, err := same.RowsAffected(); err != nil || count > 0 {
+		return err
+	}
+	return errNotAuthor
 }
 
 // Save provider body and its separate card projection in one statement.
@@ -578,7 +592,7 @@ func (m *messageStore) rememberEditedOn(ctx context.Context, on execer, thread i
 
 // Corrected words, against the copy already written down. Without this the message would come back saying what it
 // said before the edit at the next start, which is the same fault the deletion record exists to prevent.
-func (m *messageStore) rememberEdit(ctx context.Context, id, text string, at int64) {
+func (m *messageStore) rememberEdit(ctx context.Context, by author, id, text string, at int64) {
 	if m == nil || id == "" {
 		return
 	}
@@ -588,13 +602,16 @@ func (m *messageStore) rememberEdit(ctx context.Context, id, text string, at int
 		return
 	}
 	if _, err := m.db.ExecContext(ctx, `UPDATE encrypted_message SET body = ?, edited_at = ? WHERE id = ?
-		AND (ai_updated_at = 0 OR (? >= ai_updated_at AND ? >= edited_at))`, sealed, at, id, at, at); err != nil {
+		AND (ai_updated_at = 0 OR (? >= ai_updated_at AND ? >= edited_at)) AND `+authored("?", "?"),
+		sealed, at, id, at, at, by.sender, by.thread, by.thread); err != nil {
 		logf("an edit could not be kept")
 	}
 }
 
 // The same, for callers that cannot treat a failed write as nothing happening — a migration that deletes its source
-// has to know whether the copy arrived.
+// has to know whether the copy arrived. An encrypted message replaces only its author's own; an ordinary row is Facebook's
+// word on who sent it, and replaces what is held as it does in memory. An encrypted message delivered again keeps its
+// edited words, as there (addLocked): it brings its first ones.
 func (m *messageStore) rememberCheckedOn(ctx context.Context, on execer, thread int64, id string, sender int64, body, replyTo string, at int64, channel ...bool) error {
 	if m == nil {
 		return errors.New("no store")
@@ -604,12 +621,21 @@ func (m *messageStore) rememberCheckedOn(ctx context.Context, on execer, thread 
 	if err != nil {
 		return err
 	}
-	_, err = on.ExecContext(ctx,
+	written, err := on.ExecContext(ctx,
 		`INSERT INTO encrypted_message (id, thread, sender, body, reply, at, encrypted) VALUES (?, ?, ?, ?, ?, ?, ?)
-	 ON CONFLICT(id) DO UPDATE SET thread = excluded.thread, body = excluded.body, reply = excluded.reply, at = excluded.at, encrypted = excluded.encrypted`,
+	 ON CONFLICT(id) DO UPDATE SET thread = excluded.thread, sender = excluded.sender, reply = excluded.reply,
+	  body = CASE WHEN excluded.encrypted = 1 AND encrypted_message.edited_at > 0 THEN encrypted_message.body ELSE excluded.body END,
+	  at = excluded.at, encrypted = excluded.encrypted
+	 WHERE excluded.encrypted = 0 OR `+authored("excluded.thread", "excluded.sender"),
 		id, thread, sender, sealed[0], sealed[1], at, encrypted)
 	m.wrote(thread)
-	return err
+	if err != nil {
+		return err
+	}
+	if count, err := written.RowsAffected(); err == nil && count == 0 {
+		return errNotAuthor
+	}
+	return nil
 }
 
 // Everything kept, back into the conversations it belongs to.
@@ -626,6 +652,7 @@ func (m *messageStore) restore(ctx context.Context, into *store) int {
 			time.Since(started).Milliseconds())
 	}()
 	m.restoreIdentity(ctx, into)
+	m.restoreEarly(ctx, into)
 	rows, err := m.db.QueryContext(ctx, `SELECT thread, id, sender, body, reply, at, encrypted, ai_updated_at, edited_at, edits, card_text, notice FROM encrypted_message ORDER BY at`)
 	if err != nil {
 		logf("e2ee kept messages could not be read")
@@ -646,7 +673,7 @@ func (m *messageStore) restore(ctx context.Context, into *store) int {
 			continue
 		}
 		body, replyTo, cardText := plain[0], plain[1], plain[2]
-		into.addEncrypted(thread, id, sender, body, replyTo, at, encrypted)
+		into.addKept(thread, id, sender, body, replyTo, at, encrypted)
 		if aiUpdatedAt > 0 || editedAt > 0 || cardText != "" || notice {
 			into.mu.Lock()
 			if current := into.messages[thread][id]; current != nil {
@@ -798,11 +825,15 @@ func (a *adapter) keepMessages(ctx context.Context, touched *changes) (cost keep
 		for _, id := range ids {
 			if sender, body, replyTo, at, ok := a.chats.rawMessage(key, id); ok {
 				if sender == metaAIMessengerID && a.chats.messageEncrypted(key, id) {
-					kept.rememberAIOn(ctx, tx, key, id, a.chats)
+					if kept.rememberAIOn(ctx, tx, key, id, a.chats) != nil {
+						continue
+					}
 				} else if sender == metaAIMessengerID && sender != a.chats.viewer() {
 					kept.rememberOrdinaryAIOn(ctx, tx, key, id, a.chats)
 				} else if e := kept.rememberCheckedOn(ctx, tx, key, id, sender, body, replyTo, at, a.chats.messageEncrypted(key, id)); e != nil {
+					// Nor may its pictures be, below: the store may hold somebody else's message under this id.
 					logf("e2ee message could not be kept")
+					continue
 				} else {
 					kept.rememberNoticeOn(ctx, tx, key, id, a.chats)
 					kept.rememberEditedOn(ctx, tx, key, id, a.chats)
@@ -907,7 +938,7 @@ func (m *messageStore) absorb(ctx context.Context, path string, into *store) int
 		outcomes[outcome]++
 		// A row already kept was restored at login, with any edit since; only a new one joins its conversation here.
 		if outcome == absorbAdded {
-			into.addEncrypted(h.thread, h.id, h.sender, h.body, "", h.at)
+			into.addKept(h.thread, h.id, h.sender, h.body, "", h.at, true)
 		}
 	}
 	if len(all) > 0 {
@@ -998,9 +1029,9 @@ func keptCellsOpen(columns sealedTexts, cells ...[]byte) bool {
 
 // One reaction, written down alongside the message it belongs to. Reactions on the encrypted connection arrive once
 // and are never replayed as history, so the only copy is the one kept here.
-func (a *adapter) remember(ctx context.Context, key int64, messageID string, actor int64, emoji string) {
+func (a *adapter) remember(ctx context.Context, key int64, messageID string, actor int64, emoji string) error {
 	a.mu.Lock()
 	kept := a.kept
 	a.mu.Unlock()
-	kept.rememberReaction(ctx, key, messageID, actor, emoji)
+	return kept.rememberReaction(ctx, key, messageID, actor, emoji)
 }

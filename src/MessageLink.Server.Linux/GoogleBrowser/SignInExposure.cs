@@ -117,47 +117,6 @@ internal sealed class SignInGuard
 }
 
 /// <summary>
-/// What a browser keeps of a page it has shown that a kept profile does not need. A real Chrome, measured by the smoke
-/// run (<c>--chromium-signin-smoke</c>), keeps the text typed into a form field in its saved session
-/// (<c>Default/Sessions</c>, for restoring the tab) even with autofill and password saving off in <c>Preferences</c>;
-/// its history, autofill, saved-login, top-sites and address-prediction stores could hold an address or a typed value
-/// too. After the browser has closed, before the profile is kept, these are removed. The cookie store,
-/// <c>Local State</c> and <c>Preferences</c> (all a renewal loads) stay. Deleting is best effort: a file that cannot be
-/// deleted is left, and the profile is still private to the server's account on the keys volume.
-/// </summary>
-internal static class ProfileScrub
-{
-    private static readonly string[] FilePrefixes =
-        ["History", "Web Data", "Login Data", "Top Sites", "Visited Links", "Shortcuts", "Network Action Predictor", "Favicons", "Last Session", "Last Tabs", "Current Session", "Current Tabs", "Affiliation Database"];
-
-    private static bool Stored(string name) => FilePrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal));
-
-    /// <summary>
-    /// Removes every store on its own (one that cannot be deleted does not stop the others), then looks again and says
-    /// whether none is left. False means the profile may still hold typed form state, or that it could not be looked at
-    /// to tell: the caller does not keep it.
-    /// </summary>
-    public static bool Run(string profileFolder)
-    {
-        var folder = Path.Combine(profileFolder, "Default");
-        var sessions = Path.Combine(folder, "Sessions");
-        Attempt(() => { if (Directory.Exists(sessions)) Directory.Delete(sessions, true); });
-        List<string> files;
-        try { files = Directory.Exists(folder) ? [.. Directory.EnumerateFiles(folder).Where(file => Stored(Path.GetFileName(file)))] : []; }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { return false; }
-        foreach (var file in files) Attempt(() => File.Delete(file));
-        try { return !Directory.Exists(sessions) && !(Directory.Exists(folder) && Directory.EnumerateFiles(folder).Any(file => Stored(Path.GetFileName(file)))); }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { return false; }
-    }
-
-    private static void Attempt(Action delete)
-    {
-        try { delete(); }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { }
-    }
-}
-
-/// <summary>
 /// Whether the server shares its network namespace with the machine it runs on (<c>docker run --network host</c>). The
 /// sign-in's browser listens for DevTools on 127.0.0.1, which in a container of its own is reachable only from that
 /// container; on the host's it is reachable from every process on the machine, and a process that reads

@@ -4,11 +4,20 @@ import com.natvlabs.messagelink.model.Body
 import com.natvlabs.messagelink.model.LinkSite
 import com.natvlabs.messagelink.model.SharedLinks
 import com.natvlabs.messagelink.ui.conversation.linkAspect
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class SharedLinksTest {
     // A Facebook reel whose description is the middle of its title: drawn under it, the words would show twice.
@@ -53,6 +62,26 @@ class SharedLinksTest {
     @Test fun fileNamesAndDottedProseAreNotLinks() {
         listOf("Invoice Number_12345.pdf", "report.pdf", "IMG_0042.jpeg", "Budget.final.xlsx", "ok.thanks see you", "e.g. this", "v1.2.3").forEach {
             assertEquals(it, emptyList<Pair<String, String>>(), linksIn(it))
+        }
+    }
+
+    /** The PC's cases (MessageTextChecks). */
+    @Test fun anAddressEndsWhereItDoesOnThePc() {
+        fun text(value: JsonElement): String = when (value) {
+            is JsonPrimitive -> value.content
+            is JsonArray -> value.joinToString("") { text(it) }
+            else -> value.jsonObject.let { it.getValue("part").jsonPrimitive.content.repeat(it.getValue("times").jsonPrimitive.int) }
+        }
+        val fixture = File("../../tests/MessageLink.ContractTests/Fixtures/link-end-cases.json")
+        val cases = Json.parseToJsonElement(fixture.readText()).jsonObject.getValue("cases").jsonArray.map { it.jsonObject }
+        assertTrue(cases.size >= 14)
+        for (case in cases) {
+            val name = case.getValue("case").jsonPrimitive.content
+            val words = text(case.getValue("words"))
+            val started = System.nanoTime()
+            val links = linksIn(words)
+            assertTrue("$name took too long", System.nanoTime() - started < 1_000_000_000)
+            assertTrue(name, links.single().first == text(case.getValue("link")))
         }
     }
 

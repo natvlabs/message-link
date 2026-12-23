@@ -110,8 +110,9 @@ internal sealed class HistoryCopy
 
     /// <summary>
     /// What a copy of the conversation held at <paramref name="since"/> needs: the changes after it, or, when it can't
-    /// be patched (no revision, another epoch, one from before the conversation's last reset, too many changes, or a
-    /// reset written while they were read), the newest <paramref name="limit"/> messages to start over from.
+    /// be patched (no revision, another epoch, one from before the conversation's last reset, more changes than one
+    /// answer carries, or a reset written while they were read), the newest <paramref name="limit"/> messages to start
+    /// over from, as many of them as one answer carries.
     /// </summary>
     public async Task<HistorySyncResult> SinceAsync(HeldChat chat, string? since, int limit, CancellationToken cancellationToken)
     {
@@ -131,9 +132,10 @@ internal sealed class HistoryCopy
                 // was read is no patch then, and the answer starts the copy over instead.
                 bool crossed;
                 lock (chat.Numbers) crossed = chat.ResetSeq != resetSeq;
-                if (!crossed)
-                    return new(Revision(seq), false, changed.Where(row => !row.Removed).Select(Message).OfType<ChatMessage>().ToArray(),
-                        changed.Where(row => row.Removed).Select(row => row.MessageId).ToArray(), MoreOlder: true, state.Complete);
+                var messages = changed.Where(row => !row.Removed).Select(Message).OfType<ChatMessage>().Select(HistoryBudget.Fit).ToArray();
+                // Only part of the changes would leave the copy at a revision it doesn't have.
+                if (!crossed && HistoryBudget.Fits(messages))
+                    return new(Revision(seq), false, messages, changed.Where(row => row.Removed).Select(row => row.MessageId).ToArray(), MoreOlder: true, state.Complete);
             }
         }
         // Numbers first again: what is read after them is at least as new.
@@ -171,7 +173,8 @@ internal sealed class HistoryCopy
         if (seq > revision) return new(copy.ChatId, HistoryCopyOutcomes.Behind, 0);
         if (state.Floor is { } floor && oldest.CompareTo(floor) < 0) return new(copy.ChatId, HistoryCopyOutcomes.Unknown, 0);
         var stored = await db.ReadAtOrAfterAsync(copy.ChatId, copy.OldestTimestamp.ToUnixTimeMilliseconds(), copy.Count + 256, cancellationToken).ConfigureAwait(false);
-        var span = stored.Select(Message).OfType<ChatMessage>().Where(message => Position.Of(message).CompareTo(oldest) >= 0).ToArray();
+        // As a client was given them.
+        var span = stored.Select(Message).OfType<ChatMessage>().Where(message => Position.Of(message).CompareTo(oldest) >= 0).Select(HistoryBudget.Fit).ToArray();
         // Read while it may have changed: compared only if the conversation is still where the copy is.
         lock (chat.Numbers) seq = chat.Seq;
         // Far more held over the copy's span than it has is a difference too.
@@ -615,8 +618,9 @@ internal sealed class HistoryCopy
         {
             var state = chat.State;
             var rows = await HeldBeforeAsync(chat.ChatId, state, before, limit + 1, cancellationToken).ConfigureAwait(false);
-            if (rows.Count > limit) return (rows.TakeLast(limit).ToArray(), true, state.Complete);
-            if (state.Complete || pages >= MaxOlderPages) return (rows, !state.Complete, state.Complete);
+            var page = HistoryBudget.Newest(rows.TakeLast(limit).ToArray());
+            if (page.Count < rows.Count) return (page, true, state.Complete);
+            if (state.Complete || pages >= MaxOlderPages) return (page, !state.Complete, state.Complete);
             // A read that had the conversation's turn first (a whole read, another page's) may have moved the floor
             // while this one waited for it: what is held is read again then. Answered from the read before it, a page
             // asked during a whole read would come back empty and say there was nothing older. Only what bounds what is
@@ -626,7 +630,7 @@ internal sealed class HistoryCopy
                 // Forgotten while it waited (deleted on the service, its account signed out): what it read before is
                 // gone from the store, and none of it is served.
                 if (chat.Forgotten) return ([], false, false);
-                if (Below(chat.State) == Below(state)) return (rows, !state.Complete, state.Complete);
+                if (Below(chat.State) == Below(state)) return (page, !state.Complete, state.Complete);
             }
             pages++;
         }
@@ -708,7 +712,8 @@ internal sealed class HistoryCopy
     {
         var messages = await ReadOrderedAsync(chatId, state, long.MinValue, long.MaxValue, newestFirst: true, limit + 1, _ => true, cancellationToken)
             .ConfigureAwait(false);
-        return (messages.TakeLast(limit).ToArray(), messages.Count > limit || !state.Complete);
+        var page = HistoryBudget.Newest(messages.TakeLast(limit).ToArray());
+        return (page, messages.Count > page.Count || !state.Complete);
     }
 
     // The held messages at or after a moment, oldest first: the first `limit`, or with `newestFirst` the newest that
@@ -883,7 +888,8 @@ internal sealed class HistoryCopy
         {
             var changed = written.Put.ToHashSet(StringComparer.Ordinal);
             var messages = puts.Where(message => changed.Contains(message.Id)).DistinctBy(message => message.Id).ToArray();
-            var truncated = reset || messages.Length > WholeHistoryLimits.MaxEventMessages;
+            // Whole or not at all: the server reads these too (ServerUnsettledSends).
+            var truncated = reset || messages.Length > WholeHistoryLimits.MaxEventMessages || !HistoryBudget.Fits(messages);
             sequence.AppendHistory(new HistoryChange(chat.ChatId, Revision(from), Revision(written.Seq), truncated ? [] : messages, truncated ? [] : written.Removed,
                 reset, truncated));
             if (found)

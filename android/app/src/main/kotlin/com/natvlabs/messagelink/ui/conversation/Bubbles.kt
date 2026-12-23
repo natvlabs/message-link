@@ -687,12 +687,9 @@ private fun FileCard(body: Body.File, fill: Color, outgoing: Boolean, ink: Color
                     opening = false
                     if (file == null) { note = "Couldn't get this file. Try again when Message Link Server is connected."; return@launch }
                     val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
-                    // A card known only by its ending is offered to the Contacts app by the type it takes; any other file sent with a type that says
-                    // nothing (application/octet-stream) by the type its ending names, so the app that takes a zip or a PDF is the one offered.
-                    val type = if (card && !SharedContact.isCard(null, media.attachment.mimeType)) "text/x-vcard"
-                        else com.natvlabs.messagelink.live.MediaFiles.viewTypeOf(media, file)
+                    // By the name the file has now, so the app offered is one for what the card shows: Contacts for a contact card, whatever type it came as.
                     val view = android.content.Intent(android.content.Intent.ACTION_VIEW)
-                        .setDataAndType(uri, type ?: "application/octet-stream")
+                        .setDataAndType(uri, com.natvlabs.messagelink.live.MediaFiles.viewTypeOf(media, file))
                         .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     try {
                         context.startActivity(android.content.Intent.createChooser(view, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))

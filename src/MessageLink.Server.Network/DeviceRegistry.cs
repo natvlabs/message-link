@@ -263,9 +263,12 @@ internal sealed class DeviceRegistry
             throw;
         }
         log($"server device revoked id={id}");
-        // Told from now on that it was removed, not that the server was restored.
-        if (Restored is { } mark) await mark.NoteRevokedAsync(removed.Hash).ConfigureAwait(false);
+        // Told from now on that it was removed, not that the server was restored; and its connections close (Revoked) before
+        // that is written, so a slow disk can't keep them open.
+        var mark = Restored;
+        mark?.NoteRevoked(removed.Hash);
         Revoked?.Invoke(id);
+        if (mark is not null) await mark.KeepAsync().ConfigureAwait(false);
         return true;
     }
 

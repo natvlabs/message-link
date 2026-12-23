@@ -16,8 +16,8 @@ internal sealed record SavedMessageRow(SavedMessage Saved)
     internal static string Reminder(SavedMessage saved) =>
         saved.RemindAt is { } at ? " · Reminder " + ScheduledSendRows.When(at, DateTimeOffset.UtcNow)
         : saved.RemindedAt is { } done ? " · Reminded " + ScheduledSendRows.When(done, DateTimeOffset.UtcNow) : "";
-    public string Preview => MessageText.PlainText(string.IsNullOrWhiteSpace(Saved.Message.Text)
-        ? SavedMessages.AttachmentSummary(Saved) : MessageText.Markup(Saved.Message));
+    public string Preview => string.IsNullOrWhiteSpace(Saved.Message.Text)
+        ? MessageText.PlainText(SavedMessages.AttachmentSummary(Saved)) : MessageText.PlainText(Saved.Message);
 }
 
 // Reading bookmarks never opens a conversation or emits a read receipt. Only the explicit

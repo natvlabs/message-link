@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using MessageLink.Core.Messaging;
 
 namespace MessageLink.Presentation.Services;
 
@@ -12,8 +13,9 @@ public sealed record ConsoleFilter(string Name, IReadOnlyList<string> Args);
 /// <summary>One command of a chain with the filters its output goes through.</summary>
 public sealed record ConsolePipeline(ConsoleJoin Join, string Command, IReadOnlyList<ConsoleFilter> Filters);
 
-/// <summary>A line of command output: its inks, and whether it reports a failure.</summary>
-public sealed record ConsoleOutLine(IReadOnlyList<ConsoleSpan> Spans, bool Error = false)
+/// <summary>A line of command output: its inks, whether it reports a failure, and the message it shows, if one, which is
+/// shown only once the line reaches the screen.</summary>
+public sealed record ConsoleOutLine(IReadOnlyList<ConsoleSpan> Spans, bool Error = false, ChatMessage? Shows = null)
 {
     public string Text { get; } = string.Concat(Spans.Select(span => span.Text));
     public static ConsoleOutLine Plain(string text, ConsoleTone tone = ConsoleTone.Default) => new([new ConsoleSpan(text, tone)]);
@@ -135,7 +137,7 @@ public static class ConsoleShell
                     break;
                 case "nl":
                     current = [.. current.Select((line, i) => new ConsoleOutLine(
-                        [new ConsoleSpan($"{i + 1,5}  ", ConsoleTone.Dim), .. line.Spans], line.Error))];
+                        [new ConsoleSpan($"{i + 1,5}  ", ConsoleTone.Dim), .. line.Spans], line.Error, line.Shows))];
                     break;
                 case "cowsay":
                     current = [.. Cow(string.Join(" ", current.Select(line => line.Text.Trim())).Trim()).Select(row => ConsoleOutLine.Plain(row))];
@@ -178,7 +180,7 @@ public static class ConsoleShell
                 at = found + pattern.Length;
             }
         }
-        return new ConsoleOutLine(spans, line.Error);
+        return new ConsoleOutLine(spans, line.Error, line.Shows);
     }
 
     /// <summary>A cow, saying it, wrapped at 40 columns.</summary>

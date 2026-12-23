@@ -38,7 +38,7 @@ internal sealed partial class ServerPage
         var reports = Reports!;
         var name = HermesNames(agent).Name;
         var title = state.On ? "Set up " + name + " again" : "Let " + name + " message you first";
-        string Ask(string? problem) => AskBody(context, "reports_setup", "/hermes/reports", token,
+        string Ask(string? problem) => AskBody(context, "/hermes/reports", token,
             (state.On ? "A new setup command for " + name + ". Once it runs, the earlier setup stops working. "
                 : name + " can start a conversation when a task finishes or needs your answer. You run one command where Hermes runs. ")
             + "Enter the server's password again, since this lets Hermes send messages to this conversation.", "Show the command", problem,
@@ -53,7 +53,7 @@ internal sealed partial class ServerPage
             await PageAsync(context, StatusCodes.Status400BadRequest, title, Ask(ChooseSystem)).ConfigureAwait(false);
             return;
         }
-        if (!await PasswordAgainAsync(context, form, "reports_setup", title, Ask).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(context, form, title, Ask).ConfigureAwait(false) is null) return;
         if (AnswerOf(form, system) is not { } answer)
         {
             await PageAsync(context, StatusCodes.Status400BadRequest, title, Ask(TailnetFirst)).ConfigureAwait(false);
@@ -102,7 +102,7 @@ internal sealed partial class ServerPage
     private IReadOnlyList<string>? TailnetSetupAddresses()
     {
         // Untagged only: a tagged door takes no report or setup through it (NetworkServer.ReportPlace).
-        if (tailnet is not { Enabled: true, Latest: { Running: true, Tagged: false, Address: { Length: > 0 } address } view }) return null;
+        if (tailnet is not { Enabled: true, OwnersOnly: { Address: { Length: > 0 } address } view }) return null;
         var port = ":" + tailnet.Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
         string[] found = [address + port, .. view.DnsName is { Length: > 0 } dns ? [dns + port] : Array.Empty<string>()];
         return [.. found.Where(candidate => CommandSafe.IsMatch(candidate))];

@@ -8,11 +8,20 @@ import android.provider.ContactsContract.CommonDataKinds.StructuredName
 import android.provider.ContactsContract.CommonDataKinds.StructuredPostal
 import android.provider.ContactsContract.CommonDataKinds.Website
 import com.natvlabs.messagelink.contacts.SharedContact.Row
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 // A contact shared from the phone, written as a vCard 3.0 from the rows the picker or the provider hands over: every field once, escaped and folded as
 // the format wants, and nothing the rows did not hold.
@@ -118,12 +127,36 @@ class SharedContactTest {
         }
     }
 
+    /** The cases the PC's ContactCardFile is held to as well (the harness's FileCardChecks). */
     @Test
-    fun aCardIsKnownByItsTypeOrItsEnding() {
-        assertTrue(SharedContact.isCard("Jane.VCF", null))
+    fun namesCardsAsThePcDoes() {
+        // Gradle runs unit tests from the app module's folder.
+        val file = File("../../tests/MessageLink.ContractTests/Fixtures/contact-card-cases.json")
+        val cases = Json.parseToJsonElement(file.readText()).jsonObject.getValue("cases").jsonArray.map { it.jsonObject }
+        assertTrue("the cases are there", cases.size >= 12)
+        for (case in cases) {
+            val name = case.getValue("name").jsonPrimitive.content
+            val card = case.getValue("lines").jsonArray.joinToString("") { line ->
+                if (line is JsonObject) (line.getValue("line").jsonPrimitive.content + "\r\n").repeat(line.getValue("times").jsonPrimitive.int)
+                else line.jsonPrimitive.content + "\r\n"
+            }
+            val started = System.nanoTime()
+            assertEquals(name, case.getValue("expect").jsonPrimitive.content, SharedContact.nameIn(card))
+            assertTrue("$name took too long", System.nanoTime() - started < 1_000_000_000)
+        }
+    }
+
+    @Test
+    fun aCardIsKnownByItsEndingOrElseItsType() {
+        val file = File("../../tests/MessageLink.ContractTests/Fixtures/contact-card-cases.json")
+        val files = Json.parseToJsonElement(file.readText()).jsonObject.getValue("files").jsonArray.map { it.jsonObject }
+        assertTrue("the files are there", files.size >= 10)
+        for (sent in files) {
+            val name = sent.getValue("name").jsonPrimitive.contentOrNull
+            val type = sent.getValue("mime").jsonPrimitive.contentOrNull
+            assertEquals("$name sent as $type", sent.getValue("card").jsonPrimitive.boolean, SharedContact.isCard(name, type))
+        }
         assertTrue(SharedContact.isCard(null, "text/x-vcard; charset=utf-8"))
         assertTrue(SharedContact.isCard("contact", SharedContact.TYPE))
-        assertFalse(SharedContact.isCard("notes.txt", "text/plain"))
-        assertFalse(SharedContact.isCard(null, null))
     }
 }

@@ -94,8 +94,8 @@ internal sealed partial class ServerPage
     /// gave the code may choose the password.</summary>
     public const string SetupCookie = "messages-server-setup";
 
-    /// <summary>How long a right setup code holds for choosing the password, and a phone's code page for making new
-    /// codes without the password again.</summary>
+    /// <summary>How long a right setup code holds for choosing the password, the password chosen stands for the steps
+    /// setup leads through while it is open, and a phone's code page makes new codes without the password again.</summary>
     public static readonly TimeSpan SetupWindow = TimeSpan.FromMinutes(30);
 
     /// <summary>The front page's checklist, hidden for good once the server's owner hides it, kept with the
@@ -151,11 +151,19 @@ internal sealed partial class ServerPage
     // one), and the walkthrough's.
     private static IEnumerable<Route> SetupRoutes =>
     [
-        new("/setup", Verbs.Both, (page, call) => Gone(call)) { Stage = Stage.Open },
-        new("/setup/password", Verbs.Both, (page, call) => Gone(call)) { Stage = Stage.Open },
-        .. new[] { "/welcome", "/welcome/no-phone", "/phone", "/checklist/hide", "/checklist/show" }.Select(path =>
-            new Route(path, Verbs.Both, (page, call) => page.WalkthroughAsync(call.Context, call.Path, call.Form, call.Token))),
+        new("/setup", SetupStep, (page, call) => Gone(call)) { Stage = Stage.Open },
+        new("/setup/password", SetupStep, (page, call) => Gone(call)) { Stage = Stage.Open },
+        .. new[]
+        {
+            (Path: "/welcome", Step: PasswordRule.None("a screen, whose own address does nothing")),
+            (Path: "/welcome/no-phone", Step: PasswordRule.None("passes a step of setup")),
+            (Path: "/phone", Step: PasswordRule.EveryTime("phone")),
+            (Path: "/checklist/hide", Step: PasswordRule.None("a list on the front page")),
+            (Path: "/checklist/show", Step: PasswordRule.None("a list on the front page")),
+        }.Select(route => new Route(route.Path, route.Step, (page, call) => page.WalkthroughAsync(call.Context, call.Path, call.Form, call.Token))),
     ];
+
+    private static PasswordRule SetupStep => PasswordRule.None("before the password is chosen; does nothing once it is");
 
     private static Task Gone(Call call)
     {
@@ -310,7 +318,7 @@ internal sealed partial class ServerPage
         context.Response.Cookies.Delete(SetupCookie, new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/setup" });
         var expires = time.GetUtcNow() + SessionLifetime;
         var signedIn = NewSession(expires);
-        passwordAgain.Typed(signedIn, SetupWindow);
+        passwordAgain.Chosen(signedIn, SetupWindow);
         context.Response.Cookies.Append(CookieName, signedIn, Cookie(expires));
         log("server page sign_in outcome=signed_in");
         Redirect(context.Response, "/welcome");
@@ -347,7 +355,7 @@ internal sealed partial class ServerPage
                 if (Array.IndexOf(SetupProgress.Steps, step) < 0) step = SetupProgress.Steps[0];
                 lastStep = step;
                 var (body, waiting) = await StepBodyAsync(step, token, context.Request, context.RequestAborted).ConfigureAwait(false);
-                await PageAsync(context, StatusCodes.Status200OK, StepTitle(step), body, refresh: waiting ? 5 : null, refreshTo: "/welcome?step=" + step).ConfigureAwait(false);
+                await PageAsync(context, StatusCodes.Status200OK, StepTitle(step), body, refresh: waiting ? 5 : null, refreshTo: step == "tailscale" ? TailnetAt(TailnetPass(context.Request), walkthrough: true) : "/welcome?step=" + step).ConfigureAwait(false);
                 return;
             default:
                 Redirect(context.Response, "/");
@@ -396,7 +404,8 @@ internal sealed partial class ServerPage
             case "tailscale":
                 if (tailnet is not null)
                 {
-                    TailnetCard(body, tailnet, token, walkthrough: true);
+                    if (TailnetNotice(request.Query["done"].ToString()) is { } said) body.Append(Notice(said));
+                    TailnetCard(body, tailnet, token, request.HttpContext, walkthrough: true);
                     // Looks again while a step is left, so turning key expiry off in Tailscale ticks here by itself.
                     waiting = TailnetWaiting || tailnet.Latest is { AllDone: false };
                 }
@@ -419,7 +428,7 @@ internal sealed partial class ServerPage
                 {
                     body.Append(Para("Message Link on your phone joins by scanning a code from this page: no codes to type or match. Install Message Link on the phone first."))
                         .Append(Para("The code holds a one-time pairing code, so the server's password is asked for before it's shown."))
-                        .Append(PasswordForm(request.HttpContext, PasswordAgain.Phone, "/phone", token, "Show the code", before: FromSetupField));
+                        .Append(PasswordForm(request.HttpContext, "/phone", token, "Show the code", before: FromSetupField));
                 }
                 body.Append("</section>");
                 break;
@@ -540,7 +549,7 @@ internal sealed partial class ServerPage
     {
         const string title = "Add a phone";
         var fromSetup = FromSetup(context.Request, form);
-        string Ask(string? problem) => AskBody(context, PasswordAgain.Phone, "/phone", token, "The code lets a phone read every conversation on the server" + AskedAgain(context, PasswordAgain.Phone), "Show the code", problem, before: fromSetup ? FromSetupField : "");
+        string Ask(string? problem) => AskBody(context, "/phone", token, "The code lets a phone read every conversation on the server" + AskedAgain(context, "/phone"), "Show the code", problem, before: fromSetup ? FromSetupField : "");
         var progress = Progress();
         if (progress.DesktopJoinUnavailable)
         {
@@ -563,11 +572,11 @@ internal sealed partial class ServerPage
         // screen) is asked for it.
         if (session is null || !phoneGrants.TryUse(grant, session, out _))
         {
-            if (!await PasswordAgainAsync(context, form, PasswordAgain.Phone, title, Ask).ConfigureAwait(false)) return;
+            if (await PasswordAgainAsync(context, form, title, Ask).ConfigureAwait(false) is null) return;
             grant = session is null ? "" : phoneGrants.Issue(true, session);
         }
         var code = pairing.Issue();
-        var view = tailnet?.Latest is { Running: true, Tagged: false } running ? running : null;
+        var view = tailnet?.OwnersOnly;
         // The home network's address only when the browser came that way: through the tailnet the page's address is the
         // server's tailnet name, already in the code.
         var remote = context.Connection.RemoteIpAddress;

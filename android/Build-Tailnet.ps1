@@ -1,4 +1,4 @@
-# Builds app\libs\tailnet.aar, the app's own Tailscale node (tailnet\), with gomobile, when its Go
+# Builds app\libs\tailnet.aar, the app's own Tailscale node (tailnet\ and the local door it shares, helpers\Tailnet\localdoor), with gomobile, when its Go
 # source changed since the last build: a content hash of the source and of this script's bind settings is kept beside the
 # .aar. Build.ps1 and Test-Protocol.ps1 run it first. Go, gomobile and the JDK come from the main checkout's .local, also in
 # a worktree (by full path, never a junction: the repository guide), and the NDK from %LOCALAPPDATA%\MessagesBuild.
@@ -10,6 +10,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Not inside the repository.' }
 $local = Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($common))) '.local'
 $tools = Join-Path $local 'toolchains'
 $source = Join-Path $here 'tailnet'
+$localDoor = Join-Path $here '..\helpers\Tailnet\localdoor'
 $libs = Join-Path $here 'app\libs'
 $aar = Join-Path $libs 'tailnet.aar'
 $stamp = "$aar.source-sha256"
@@ -22,10 +23,12 @@ $sha = [Security.Cryptography.SHA256]::Create()
 function Hex([byte[]]$bytes) { [BitConverter]::ToString($bytes).Replace('-', '') }
 $listing = New-Object Text.StringBuilder
 [void]$listing.Append(($bind -join ' ') + "`n")
-[string[]]$files = @([IO.Directory]::GetFiles($source) | Where-Object { [IO.Path]::GetExtension($_) -eq '.go' -or [IO.Path]::GetFileName($_) -in 'go.mod', 'go.sum' } |
-    ForEach-Object { [IO.Path]::GetFileName($_) })
-[Array]::Sort($files, [StringComparer]::Ordinal)
-foreach ($file in $files) { [void]$listing.Append("$file`n$(Hex $sha.ComputeHash([IO.File]::ReadAllBytes((Join-Path $source $file))))`n") }
+foreach ($folder in $source, $localDoor) {
+    [string[]]$files = @([IO.Directory]::GetFiles($folder) | Where-Object { [IO.Path]::GetExtension($_) -eq '.go' -or [IO.Path]::GetFileName($_) -in 'go.mod', 'go.sum' } |
+        ForEach-Object { [IO.Path]::GetFileName($_) })
+    [Array]::Sort($files, [StringComparer]::Ordinal)
+    foreach ($file in $files) { [void]$listing.Append("$file`n$(Hex $sha.ComputeHash([IO.File]::ReadAllBytes((Join-Path $folder $file))))`n") }
+}
 # The compiler counts: a security release of Go changes nothing listed above, so without it the old build reads as up to date and stays.
 [void]$listing.Append("go`n$((& (Join-Path $tools 'go\bin\go.exe') version) -join ' ')`n")
 $current = Hex $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($listing.ToString()))

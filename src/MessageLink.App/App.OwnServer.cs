@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using MessageLink.App.Services;
 using MessageLink.Core.Services;
+using MessageLink.Presentation.Services;
 
 namespace MessageLink.App;
 
@@ -56,12 +57,18 @@ public partial class App
     {
         try
         {
-            // A server elsewhere: its own address, where the page asks for its password.
+            // A server elsewhere, which this PC has pinned: its own address, where the page asks for its password, once its certificate answers there.
             if (ProtocolMode.Current.Remote || !ProtocolMode.Current.OwnServer)
             {
-                var socket = RemoteServer.CurrentSettings(new MessageLink.WindowsPlatform.WindowsStateProtector()).Socket;
-                AppLog.Write($"server page open outcome={(socket is null ? "no_server" : "opened")}");
-                if (socket is not null) await Windows.System.Launcher.LaunchUriAsync(new UriBuilder("https", socket.Host, socket.Port) { Query = section is null ? "" : "section=" + Uri.EscapeDataString(section) }.Uri);
+                var elsewhere = await RemoteServer.PageOfAsync(RemoteServer.CurrentSettings(new MessageLink.WindowsPlatform.WindowsStateProtector()), RemoteServer.Running, () => Ports.Seams?.Client.Connection, section);
+                AppLog.Write($"server page open outcome={elsewhere switch { null => "no_server", { Instead: MessageLink.Client.ServerPageAccess.CertificateChanged } => "certificate_refused", { Page: null } => "not_reached", _ => "opened" }}");
+                if (elsewhere?.Page is { } open) await Windows.System.Launcher.LaunchUriAsync(open);
+                else if (elsewhere?.Instead is { } instead && window is { } shown)
+                {
+                    // Asked for with no window on screen (--manage-server): Settings, where the server is forgotten, and no conversation, which showing would read.
+                    if (!shown.AppWindow.IsVisible) await shown.OpenFromShellAsync(new("server_page", new(LaunchAction.Settings)));
+                    shown.ShowActionNotice(instead);
+                }
                 return;
             }
             // A server just starting (a fresh start, Manage server at sign-in, a new install) hasn't opened its page yet, and page.json is still its last run's or not

@@ -29,9 +29,9 @@ public static class ForwardContent
     // or sent in it. Forwarding out of one is the person's own choice and stays.
     public static bool IsTarget(ChatSummary chat) => !HermesThreads.Is(chat);
 
-    // The words that go with them: the message's text as plain text, or none.
+    // The words that go with them: the message's own, or none. Only the beginning of a message isn't it.
     public static string? Text(ChatMessage message) =>
-        message.IsDeleted || message.IsHidden || string.IsNullOrWhiteSpace(message.Text) ? null : MessageText.PlainText(message);
+        message.IsDeleted || message.IsHidden || string.IsNullOrWhiteSpace(message.Text) || ShortenedText.Is(message.Text) ? null : MessageText.OwnText(message);
 
     // What the picture really is, by its first bytes, over what the service called it: a staged photo is sent with this
     // type, and a service told the wrong one can refuse the picture or show it broken. Null when it is not a picture the

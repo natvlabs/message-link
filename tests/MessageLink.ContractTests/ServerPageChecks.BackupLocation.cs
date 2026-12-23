@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using MessageLink.App.Services.Backup;
+using MessageLink.Protocol;
 using MessageLink.Server.Backup;
 using MessageLink.Server.Network;
 
@@ -25,7 +27,8 @@ internal static partial class ServerPageChecks
         var backups = new ServerPageBackups(service, _ => Task.FromResult(0), _ => Task.FromResult((0, 0, false)), _ => false);
         try
         {
-            await using var site = await Site.StartAsync(Password, backups: backups);
+            // As on the PC's own server, whose browser isn't asked for the password again: CopiedCookieAsync has the asking.
+            await using var site = await Site.StartAsync(Password, backups: backups, desktopTrust: true);
             var (other, _) = await SignedInAsync(site);
             var (cookie, token) = await SignedInAsync(site);
             string Encoded(string text) => Uri.EscapeDataString(text);
@@ -94,11 +97,11 @@ internal static partial class ServerPageChecks
 
             // Connect: an incomplete sign-in is said there, with what was typed kept; a refused one comes back there
             // with the server and username, never the password.
-            var partial = await site.PostAsync("/backups/connect", new Dictionary<string, string> { ["form"] = token, ["server"] = "nas", ["user"] = "", ["share_password"] = "" }, cookie);
+            var partial = await site.PostAsync("/backups/connect", new Dictionary<string, string> { ["form"] = token, ["do"] = "sign_in", ["server"] = "nas", ["user"] = "", ["share_password"] = "" }, cookie);
             Check(partial.Response.StatusCode == HttpStatusCode.BadRequest && partial.Body.Contains("value=\"nas\"", StringComparison.Ordinal) && partial.Body.Contains("Enter the file server", StringComparison.Ordinal), "incomplete");
             // The sign-in is held and the list opens by its own address (Back and Reload never send the password
             // again).
-            var refusedPost = await site.PostAsync("/backups/connect", new Dictionary<string, string> { ["form"] = token, ["server"] = "nas", ["user"] = "me", ["domain"] = "HOME",
+            var refusedPost = await site.PostAsync("/backups/connect", new Dictionary<string, string> { ["form"] = token, ["do"] = "sign_in", ["server"] = "nas", ["user"] = "me", ["domain"] = "HOME",
                 ["share_password"] = "wrong secret", ["from"] = "steps" }, cookie);
             var refusedAt = refusedPost.Response.Headers.Location?.OriginalString ?? "";
             Check(refusedPost.Response.StatusCode == HttpStatusCode.SeeOther && Regex.IsMatch(refusedAt, "^/backups/share\\?id=[0-9a-f]{64}&from=steps$") && !refusedAt.Contains("secret", StringComparison.Ordinal), "held: " + refusedAt);
@@ -112,11 +115,17 @@ internal static partial class ServerPageChecks
             // The refused sign-in lists nothing again: it is typed afresh.
             Check((await site.GetAsync(refusedAt, cookie)).Response.Headers.Location?.OriginalString == "/backups/connect?id=" + refusedId + "&done=expired&from=steps", "a refused sign-in was kept");
             Check(asked.Count(a => a.Password == "wrong secret") == 1, "a refused sign-in was tried again");
+            // One the file server only lets in as a guest comes back there too, saying to use an account.
+            serviceClock.Now += TimeSpan.FromSeconds(31);
+            var guestPost = await site.PostAsync("/backups/connect", new Dictionary<string, string> { ["form"] = token, ["do"] = "sign_in", ["server"] = "nas", ["user"] = "me", ["share_password"] = "guest secret" }, cookie);
+            var guest = await site.GetAsync(guestPost.Response.Headers.Location?.OriginalString ?? "/", cookie);
+            var (_, guestAgain) = await site.GetAsync(guest.Response.Headers.Location?.OriginalString ?? "/", cookie);
+            Check(guestAgain.Contains("Use an account set up on the file server", StringComparison.Ordinal), "a guest sign-in isn't explained on Connect");
             serviceClock.Now += TimeSpan.FromSeconds(31);
 
             // Signed in: the shares, then a share's folders, each opened by an id that holds the sign-in, never the
             // sign-in itself.
-            var sharesPost = await site.PostAsync("/backups/connect", new Dictionary<string, string> { ["form"] = token, ["server"] = "127.0.0.1", ["user"] = "me", ["domain"] = "",
+            var sharesPost = await site.PostAsync("/backups/connect", new Dictionary<string, string> { ["form"] = token, ["do"] = "sign_in", ["server"] = "127.0.0.1", ["user"] = "me", ["domain"] = "",
                 ["share_password"] = "share secret", ["from"] = "steps" }, cookie);
             var shares = await site.GetAsync(sharesPost.Response.Headers.Location?.OriginalString ?? "/", cookie);
             var id = Regex.Match(shares.Body, "id=([0-9a-f]{64})").Groups[1].Value;
@@ -148,7 +157,7 @@ internal static partial class ServerPageChecks
             // share that doesn't answer holds every sign-in to a file server for 30 seconds; one held back was never
             // tried, so it stays held, and its list offers to try again rather than sending its password back to be
             // typed.
-            var waitPost = await site.PostAsync("/backups/connect", new Dictionary<string, string> { ["form"] = token, ["server"] = "127.0.0.1", ["user"] = "me", ["share_password"] = "share secret" }, cookie);
+            var waitPost = await site.PostAsync("/backups/connect", new Dictionary<string, string> { ["form"] = token, ["do"] = "sign_in", ["server"] = "127.0.0.1", ["user"] = "me", ["share_password"] = "share secret" }, cookie);
             var waitAt = waitPost.Response.Headers.Location?.OriginalString ?? "";
             var waitId = Regex.Match(waitAt, "id=([0-9a-f]{64})").Groups[1].Value;
             var down = await site.GetAsync("/backups/share?id=" + id + "&share=down", cookie);
@@ -228,13 +237,14 @@ internal static partial class ServerPageChecks
         var saved = new BackupDestination("smb", Server: "127.0.0.1", Share: "backups", Subfolder: "Message Link", User: "saved-user", Domain: "", Password: "saved secret", Id: Guid.NewGuid().ToString("N"));
         File.WriteAllBytes(Path.Combine(paths.Backup, "destination.protected"), await protector.ProtectAsync(JsonSerializer.SerializeToUtf8Bytes(saved)));
         var fileServer = new MadeUpFileServer();
-        var service = new ServerBackupService(paths, protector, null, null, "9.9.9", _ => { }) { FileServer = fileServer };
+        var service = new ServerBackupService(paths, protector, null, null, "9.9.9", _ => { }) { FileServer = fileServer, FreeSpace = _ => 0 };
         Check(service.SavedShare is { User: "saved-user", Password: "saved secret", Id: null }, "the saved share wasn't read");
         var asked = fileServer.Asked;
         var backups = new ServerPageBackups(service, _ => Task.FromResult(0), _ => Task.FromResult((0, 0, false)), _ => false);
         try
         {
-            await using var site = await Site.StartAsync(Password, backups: backups);
+            // As on the PC's own server, whose browser isn't asked for the password again: CopiedCookieAsync has the asking.
+            await using var site = await Site.StartAsync(Password, backups: backups, desktopTrust: true);
             var (cookie, token) = await SignedInAsync(site);
             var (_, card) = await site.GetAsync("/manage/backups", cookie);
             Check(card.Contains("<small class=\"mono\">\\\\127.0.0.1\\backups\\Message Link</small></div><span class=\"v\">Network share</span>", StringComparison.Ordinal), "the card's share");
@@ -258,6 +268,23 @@ internal static partial class ServerPageChecks
             var shares = await site.GetAsync(at, cookie);
             Check(shares.Response.StatusCode == HttpStatusCode.OK && shares.Body.Contains("Signed in as saved-user", StringComparison.Ordinal) && shares.Body.Contains(">backups<", StringComparison.Ordinal)
                 && !shares.Body.Contains("saved secret", StringComparison.Ordinal) && asked[^1] is { Server: "127.0.0.1", User: "saved-user", Password: "saved secret", Share: "", Subfolder: "" }, "the share in use's file server");
+            // A restore the server's own disk has no room for says so, rather than that the file couldn't be read.
+            fileServer.Holds = "one" + BackupFile.Extension;
+            var noRoom = await site.PostAsync("/restore", new Dictionary<string, string> { ["form"] = token, ["file"] = fileServer.Holds, ["backup"] = "backup password", ["off"] = "yes" }, cookie);
+            Check(noRoom.Body.Contains(WebUtility.HtmlEncode(ServerBackupStanding.Failure("local_space")), StringComparison.Ordinal), "a restore without room on the server's disk wasn't explained");
+            fileServer.Holds = null;
+            // A refused sign-in, and settings that then can't be saved: both are said.
+            await service.SetPasswordAsync("backup password");
+            fileServer.Refuses = true;
+            Check((await service.BackUpNowAsync()).Failure == "auth", "the saved sign-in wasn't refused");
+            File.Delete(paths.BackupSettings);
+            Directory.CreateDirectory(paths.BackupSettings);
+            Check(await service.CheckNowAsync() == "unsaved", "the check was saved");
+            var (_, both) = await site.GetAsync("/manage/backups", cookie);
+            Check(both.Contains(WebUtility.HtmlEncode(ServerBackupStanding.Failure("auth")), StringComparison.Ordinal) && both.Contains(WebUtility.HtmlEncode(ServerBackupStanding.Failure("settings")), StringComparison.Ordinal),
+                "a refused sign-in and a failed save weren't both said");
+            Directory.Delete(paths.BackupSettings);
+            fileServer.Refuses = false;
             // Test: the share in use is tried with its saved sign-in. Here nothing answers, which is said; a second
             // Test within 30 seconds waits rather than signing in again.
             Check(location.Contains("aria-label=\"Test the network share\">Test</button>", StringComparison.Ordinal), "no Test on the share in use");
@@ -280,7 +307,8 @@ internal static partial class ServerPageChecks
 
     // A made-up file server, reached through the service as a real one is: its shares, the folders in "backups", and
     // two backups in "backups\Message Link". Only its two passwords sign in, the share "down" never answers, and no
-    // session opens, so a choice or a Test of a share fails as one whose server is off.
+    // session opens unless it Answers or Holds a file, so else a choice or a Test of a share fails as one whose server
+    // is off.
     private sealed class MadeUpFileServer : IFileServer
     {
         public List<BackupDestination> Asked { get; } = [];
@@ -289,6 +317,7 @@ internal static partial class ServerPageChecks
         public ShareListing Browse(BackupDestination signIn, CancellationToken token)
         {
             lock (Asked) Asked.Add(signIn);
+            if (signIn.Password == "guest secret") throw new BackupDestinationException("unproven");
             if (signIn.Password is not ("share secret" or "saved secret")) throw new BackupDestinationException("auth");
             if (signIn.Share == "down") throw new BackupDestinationException("unavailable");
             return signIn.Share is "" ? new ShareListing("ok", ["backups", "media"])
@@ -302,6 +331,39 @@ internal static partial class ServerPageChecks
             return name == "refuse me" ? throw new BackupDestinationException("auth") : "made";
         }
 
-        public IShareSession Open(BackupDestination share, CancellationToken token) => throw new BackupDestinationException("unavailable");
+        public int Opened;
+        /// <summary>A chosen share answers, holding no backups; else nothing does.</summary>
+        public bool Answers { get; init; }
+        // The one backup a session lists, which nothing copies out.
+        public string? Holds { get; set; }
+        // The saved sign-in is refused.
+        public bool Refuses { get; set; }
+
+        public IShareSession Open(BackupDestination share, CancellationToken token)
+        {
+            Interlocked.Increment(ref Opened);
+            if (Refuses) throw new BackupDestinationException("auth");
+            return Holds is { } name ? new Session(name) : Answers ? new EmptyShare() : throw new BackupDestinationException("unavailable");
+        }
+
+        private sealed class EmptyShare : IShareSession
+        {
+            public IReadOnlyList<BackupListing> List() => [];
+            public void Download(BackupListing file, Stream output) => throw new BackupDestinationException("unavailable");
+            public void Publish(string local, string name) { }
+            public void Delete(string name) { }
+            public void Probe() { }
+            public void Dispose() { }
+        }
+
+        private sealed class Session(string name) : IShareSession
+        {
+            public IReadOnlyList<BackupListing> List() => [new(name, 1000, DateTimeOffset.UtcNow)];
+            public void Download(BackupListing file, Stream output) => throw new NotSupportedException();
+            public void Publish(string local, string name) => throw new NotSupportedException();
+            public void Delete(string name) => throw new NotSupportedException();
+            public void Probe() => throw new NotSupportedException();
+            public void Dispose() { }
+        }
     }
 }

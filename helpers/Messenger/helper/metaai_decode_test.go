@@ -61,7 +61,7 @@ func TestAIReplyWireDecodeUpdatePersistenceAndDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &adapter{chats: newStore(), crypto: &encrypted{messages: db}, out: &output{encoder: json.NewEncoder(io.Discard)}}
+	a := &adapter{chats: newStore(), kept: db, crypto: &encrypted{messages: db}, out: &output{encoder: json.NewEncoder(io.Discard)}}
 	a.chats.setSelf(1)
 	assertReply := func(s *store, expected string) {
 		t.Helper()
@@ -95,14 +95,14 @@ func TestAIReplyWireDecodeUpdatePersistenceAndDeletion(t *testing.T) {
 	back := newStore()
 	back.setSelf(1)
 	db.restore(ctx, back)
-	a.chats, a.crypto.messages = back, db
+	a.chats, a.kept, a.crypto.messages = back, db, db
 	assertReply(back, "Synthetic complete answer\nSecond line")
 	a.applyEncrypted(aiReplyEvent(t, "Stale after restart", 1500))
 	assertReply(back, "Synthetic complete answer\nSecond line")
-	back.applyEdit(7, "synthetic-ai", "Synthetic edited answer", 3000)
-	db.rememberEdit(ctx, "synthetic-ai", "Synthetic edited answer", 3000)
-	back.applyEdit(7, "synthetic-ai", "Stale edit", 2500)
-	db.rememberEdit(ctx, "synthetic-ai", "Stale edit", 2500)
+	back.applyEdit(author{7, metaAIMessengerID}, "synthetic-ai", "Synthetic edited answer", 3000)
+	db.rememberEdit(ctx, author{7, metaAIMessengerID}, "synthetic-ai", "Synthetic edited answer", 3000)
+	back.applyEdit(author{7, metaAIMessengerID}, "synthetic-ai", "Stale edit", 2500)
+	db.rememberEdit(ctx, author{7, metaAIMessengerID}, "synthetic-ai", "Stale edit", 2500)
 	assertReply(back, "Synthetic edited answer")
 	edited := newStore()
 	db.restore(ctx, edited)
@@ -110,8 +110,8 @@ func TestAIReplyWireDecodeUpdatePersistenceAndDeletion(t *testing.T) {
 	a.applyEncrypted(aiReplyEvent(t, "Late original after edit", 4000))
 	assertReply(edited, "Synthetic edited answer")
 	back = edited
-	back.removeEncrypted(7, "synthetic-ai")
-	db.forget(ctx, 7, "synthetic-ai")
+	back.removeEncrypted(author{7, metaAIMessengerID}, "synthetic-ai")
+	_ = db.unsend(ctx, author{7, metaAIMessengerID}, "synthetic-ai")
 	a.applyEncrypted(aiReplyEvent(t, "Late deleted answer", 4000))
 	if len(back.historyBefore(7, 0, 10)) != 0 {
 		t.Fatal("late delivery resurrected deleted AI reply")

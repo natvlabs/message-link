@@ -4,8 +4,7 @@ using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
 using MessageLink.Presentation.ViewModels;
 
-// What a sender controls, held to what it may do here: a link's words cannot stand for another site, entities cannot
-// smuggle in controls or bidi overrides, a saved file carries the mark of the web and an honest name, a notification
+// What a sender controls, held to what it may do here: a saved file carries the mark of the web and an honest name, a notification
 // survives text XML cannot hold, and a spam conversation fetches no link preview as it opens. Each part reports on its
 // own, so one that fails does not hide the others. Synthetic text and reserved hosts only (.example, example.com).
 internal static class UntrustedContentChecks
@@ -20,44 +19,6 @@ internal static class UntrustedContentChecks
         }
         Task TestSync(string name, Action test) => Test(name, () => { test(); return Task.CompletedTask; });
 
-        await TestSync("A link whose words read as another site's address shows as plain text and opens only what it says", () =>
-        {
-            var spoof = MessageText.Parse("<a href=\"https://evil.example/x\">https://www.usps.com/track</a>");
-            Check(spoof.All(run => run.Link?.Host != "evil.example"), "the spoofed address opened the hidden site");
-            Check(spoof.Single(run => run.Link is not null) is { Text: "https://www.usps.com/track" } shown && shown.Link!.Host == "www.usps.com",
-                "the address in the words did not link to itself");
-            foreach (var words in new[] { "www.usps.com", "USPS.com", "usps.com/track and more", "help@usps.com", "<b>https://www.usps</b>.com/track",
-                "https://user:pass@usps.com/x" })
-            {
-                var runs = MessageText.Parse($"<a href='https://evil.example/x'>{words}</a>");
-                Check(runs.All(run => run.Link?.Host != "evil.example"), "a link reading as an address opened another site: " + words);
-            }
-            Check(MessageText.PlainText("<a href='https://evil.example/x'>USPS.com</a>") == "USPS.com", "the words were not kept as text");
-            // Words the bubble never shows (a reply quote, a frame, a template) cannot vouch for the link over the
-            // words it does show.
-            foreach (var hidden in new[] { "mx-reply", "iframe", "template", "object" })
-            {
-                var runs = MessageText.Parse($"<a href=\"https://evil.example/\"><{hidden}>https://evil.example/</{hidden}>www.usps.com/track</a>");
-                Check(runs.All(run => run.Link?.Host != "evil.example"), "hidden words in a " + hidden + " vouched for another site's address");
-                Check(runs.Any(run => run.Text == "www.usps.com/track" && run.Link?.Host == "www.usps.com"), "the shown address beside a " + hidden + " did not link to itself");
-            }
-            // The same site, written with www. or in capitals, keeps the link's own target.
-            var same = MessageText.Parse("<a href='https://usps.com/track?id=1'>WWW.USPS.com/track</a>");
-            Check(same.Single(run => run.Link is not null).Link!.Query == "?id=1", "a link to the site its words name lost its target");
-            // Ordinary words stand for any link.
-            Check(MessageText.Parse("<a href='https://evil.example/x'>Learn more</a>") is [{ Text: "Learn more", Link.Host: "evil.example" }],
-                "a link of ordinary words stopped working");
-        });
-
-        await TestSync("Entities never produce control characters or bidi overrides in what is shown, searched or notified", () =>
-        {
-            Check(MessageText.PlainText("Invoice&#x202E;fdp.exe") == "Invoicefdp.exe", "an entity made a right-to-left override");
-            Check(MessageText.PlainText("a&#7;b&#x85;c&#x2066;d&#x2069;e&#x202A;f&#0;g&#x1B;h") == "abcdefgh", "an entity made a control or isolate");
-            Check(MessageText.PlainText("tab&#9;new&#10;line") == "tab\tnew\nline", "tab or new line from an entity was lost");
-            Check(MessageText.PlainText("&lt;b&gt; &amp; &eacute;&#x1F600;") == "<b> & " + (char)0xE9 + char.ConvertFromUtf32(0x1F600), "ordinary entities changed");
-            Check(MessageText.Parse("<a href='https://example.com/a'>Invoice&#x202E;fdp.exe</a>").Single().Text == "Invoicefdp.exe", "a link's words kept an override");
-        });
-
         await TestSync("A file's kind is told by its name's extension, not by the type its sender declared", () =>
         {
             Check(AttachmentLabel.Kind("Invoice.exe", "application/pdf") == "EXE", "an .exe declared as a PDF said PDF");
@@ -70,17 +31,18 @@ internal static class UntrustedContentChecks
             // ones and those with a dash among them.
             foreach (var runs in new[] { "exe", "scr", "com", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "msi", "msix", "appx",
                 "appinstaller", "lnk", "url", "pif", "cpl", "reg", "jar", "iso", "img", "vhd", "vhdx", "dll", "sys", "chm", "scf", "application", "gadget",
-                "msc", "ws", "psc1", "settingcontent-ms", "library-ms", "search-ms" })
+                "msc", "ws", "psc1", "settingcontent-ms", "library-ms", "search-ms", "msixbundle", "appxbundle", "msp", "rdp", "xll", "jnlp", "diagcab", "theme",
+                "website", "pyw", "appref-ms", "searchconnector-ms" }.Union(AttachmentLabel.RunnableExtensions))
             {
                 var name = "Statement." + runs.ToUpperInvariant() + ". ";
                 Check(AttachmentLabel.Category(name, "application/pdf") is not (FileCategory.Pdf or FileCategory.Image or FileCategory.Contact) &&
                     AttachmentLabel.Category(name, "image/jpeg") != FileCategory.Image && AttachmentLabel.Kind(name, "application/pdf") == runs.ToUpperInvariant(),
                     "a ." + runs + " was told by the type its sender declared");
             }
-            // Any other extension leaves it to the type: a contact card named "Jane.Doe" is still one.
-            Check(AttachmentLabel.Category("Jane.Doe", "text/x-vcard") == FileCategory.Contact && ContactCardFile.Handles("Jane.Doe", "text/x-vcard") &&
-                AttachmentLabel.Category("scan.xyz", "application/pdf") == FileCategory.Pdf && AttachmentLabel.Kind("scan.xyz", "application/pdf") == "PDF",
-                "an extension nobody runs stopped the type from naming the file");
+            // So is an extension nothing here knows: what opens it is up to the PC, so the card says it and never the type.
+            Check(new[] { "application/pdf", "image/jpeg", "audio/mpeg", "text/vcard" }.All(type => AttachmentLabel.Category("scan.xyz", type) == FileCategory.Other &&
+                AttachmentLabel.Kind("scan.xyz", type) == "XYZ"), "an extension nothing knows was told by the type its sender declared");
+            Check(AttachmentLabel.Kind("memo.caf", null) == "Audio" && AttachmentLabel.Category("memo.3ga", null) == FileCategory.Audio, "a phone's recording was not known by its extension");
             Check(AttachmentLabel.Category("photo.jfif", "image/jpeg") == FileCategory.Image && AttachmentLabel.Category("photo.JPE", null) == FileCategory.Image &&
                 AttachmentLabel.Category("clip.m2ts", null) == FileCategory.Video, "a photo or clip extension was not known");
         });

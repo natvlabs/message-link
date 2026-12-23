@@ -6,6 +6,7 @@ require (
 	golang.org/x/mobile v0.0.0-20261011034528-197770444867
 	golang.org/x/sys v0.51.0
 	gvisor.dev/gvisor v0.0.0-20261117040555-0303b2605d5e
+	messagelink.local/localdoor v0.0.0
 	tailscale.com v1.106.7
 )
 
@@ -54,3 +55,5 @@ require (
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	golang.zx2c4.com/wireguard/windows v1.0.1 // indirect
 )
+
+replace messagelink.local/localdoor => ../../helpers/Tailnet/localdoor

@@ -23,8 +23,8 @@ public static partial class ProtocolMethods
     /// <summary>Gives a paired device a new name (protocol <see cref="ProtocolVersion.ServerAdmin"/>): a device may
     /// rename itself; another device is renamed on the server's page.</summary>
     public const string DevicesRename = "devices.rename";
-    /// <summary>The devices asking to join now, each with the code it shows (protocol
-    /// <see cref="ProtocolVersion.JoinRequests"/>); the server's owner only.</summary>
+    /// <summary>The devices asking to join now, so that a joined device can say so (protocol
+    /// <see cref="ProtocolVersion.JoinRequests"/>); the server's page answers them.</summary>
     public const string DevicesJoinRequests = "devices.joinRequests";
     /// <summary>Lets a device that asked to join in: it is paired and handed its token on its own connection. The
     /// server's owner only.</summary>
@@ -53,10 +53,15 @@ public static partial class ProtocolMethods
 
 /// <summary>
 /// A device asking to join (<c>devices.joinRequests</c>): the name it gave, the network address it asked from (so a
-/// stranger stands out), when it asked and until when the request holds, and <paramref name="Code"/>, which the asking
-/// device shows too (<see cref="JoinMatch"/>): approve only when the two match.
+/// stranger stands out), when it asked and until when the request holds.
 /// </summary>
-public sealed record JoinRequest(string Id, string DeviceName, string Source, DateTimeOffset Asked, DateTimeOffset Expires, string Code);
+/// <param name="Code">Never the code: only the asking device shows that, and the server's owner types it from there
+/// (<see cref="JoinMatch"/>). Released clients print this after "showing the code", so it is <see cref="CodeOnDevice"/>;
+/// a server from before this one sends the code itself. A client doesn't show it.</param>
+public sealed record JoinRequest(string Id, string DeviceName, string Source, DateTimeOffset Asked, DateTimeOffset Expires, string Code = JoinRequest.CodeOnDevice)
+{
+    public const string CodeOnDevice = "on its screen";
+}
 
 public sealed record JoinIdParams(string Id);
 

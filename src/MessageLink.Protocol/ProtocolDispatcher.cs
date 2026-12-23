@@ -187,11 +187,20 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
 
     // A feed ends between its frames, never inside one: a write given up half way ends the connection (WebSocketFrameChannel),
     // and with it every call on it. One the client never reads ends with the connection.
-    private async Task SendOfFeedAsync(EventFrame frame, CancellationToken ended)
+    // False, with nothing sent, for a frame no client would read.
+    private async Task<bool> SendOfFeedAsync(EventFrame frame, CancellationToken ended)
     {
         ended.ThrowIfCancellationRequested();
-        await channel.SendAsync(Frames.Serialize(frame), CancellationToken.None).ConfigureAwait(false);
+        var text = Frames.Serialize(frame);
+        if (!Sendable(text)) return false;
+        await channel.SendAsync(text, CancellationToken.None).ConfigureAwait(false);
+        return true;
     }
+
+    // The other end closes the connection over a longer frame, and would ask for the same on the next one. What an
+    // answer holds is bounded where it is made (WholeHistoryLimits, SharedLimits); this is for one that isn't.
+    private static bool Sendable(string text) => text.Length <= WebSocketFrameChannel.MaxMessageBytes / 3
+        || System.Text.Encoding.UTF8.GetByteCount(text) <= WebSocketFrameChannel.MaxMessageBytes;
 
     private async Task PumpAsync(EventSubscription subscription, Task begin, FeedPosition sent, CancellationToken cancellationToken)
     {
@@ -218,7 +227,14 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
                         : item.Shared is { } shared ? ProtocolJson.ToElement(SharedFor(shared))
                         : ProtocolJson.ToElement(item.Event!));
                 if (!Compatible()) return;
-                await SendOfFeedAsync(frame, cancellationToken).ConfigureAwait(false);
+                // Replayed to every client that resumes before it, an event no client can read would end each connection
+                // again. A resync in its place, and the state that follows every one, have them read what it said.
+                if (!await SendOfFeedAsync(frame, cancellationToken).ConfigureAwait(false))
+                {
+                    await SendOfFeedAsync(new EventFrame(item.Seq, subscription.Epoch, EventKinds.Resync), cancellationToken).ConfigureAwait(false);
+                    if (services.Events?.LatestState is { } now)
+                        await SendOfFeedAsync(new EventFrame(item.Seq, subscription.Epoch, EventKinds.State, ProtocolJson.ToElement(now)), cancellationToken).ConfigureAwait(false);
+                }
                 // Only now is the frame in the channel ahead of whatever is written next, which is what an answer that
                 // waits for it needs.
                 sent.Advance(item.Seq);
@@ -469,6 +485,8 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
                     OperationJournal.Fingerprint(request.Method, request.Params), mutation.Call, source.Token, mutation.SendChatId, sendText: mutation.SendText).ConfigureAwait(false));
             }
             else response = Frames.SerializeResult(request.Id, await route.Run!(services, Journal, request, source.Token).ConfigureAwait(false));
+            // The server's own failure, which a client reads as unknown for a mutation: this one ran.
+            if (!Sendable(response)) throw new InvalidDataException("An answer longer than a frame.");
         }
         catch (Exception exception)
         {
@@ -641,11 +659,16 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
     {
         [ProtocolMethods.BackendDiscover] = OfServer<IChatBackend, BackendInfo>(s => s.Backend, async (services, port, ct) => { await WaitForServerGoogleAsync(services, ct).ConfigureAwait(false); return await port.DiscoverAsync(ct).ConfigureAwait(false); }),
         [ProtocolMethods.AccountsList] = OfServer<IChatBackend, IReadOnlyList<ChatAccount>>(s => s.Backend, async (services, port, ct) => { await WaitForServerGoogleAsync(services, ct).ConfigureAwait(false); return await port.GetAccountsAsync(ct).ConfigureAwait(false); }),
-        [ProtocolMethods.ChatsList] = Of<IChatReader, ChatsListParams, Page<ChatSummary>>(s => s.Chats, (port, p, ct) => port.GetChatsAsync(p.OlderThan, ct)),
+        [ProtocolMethods.ChatsList] = Of<IChatReader, ChatsListParams, Page<ChatSummary>>(s => s.Chats, async (port, p, ct) =>
+        {
+            var page = await port.GetChatsAsync(p.OlderThan, ct).ConfigureAwait(false);
+            return page with { Items = HistoryBudget.Shorten(page.Items) };
+        }),
         [ProtocolMethods.ChatsSync] = new(typeof(ChatsSyncParams), typeof(ChatsSyncResult), null, Own: async (connection, request, _, ct) =>
         {
             var sync = connection.SyncService ?? throw new NotSupportedException();
-            return JsonSerializer.SerializeToUtf8Bytes(await sync.ReadAsync(ReadParams<ChatsSyncParams>(request), ct).ConfigureAwait(false), ProtocolJson.Options);
+            var result = await sync.ReadAsync(ReadParams<ChatsSyncParams>(request), ct).ConfigureAwait(false);
+            return JsonSerializer.SerializeToUtf8Bytes(result with { Items = HistoryBudget.Shorten(result.Items) }, ProtocolJson.Options);
         }),
         [ProtocolMethods.HistorySync] = WholeHistoryRoute<HistorySyncParams, HistorySyncResult>((port, p, ct) => port.SyncAsync(p, ct)),
         [ProtocolMethods.HistoryOlder] = WholeHistoryRoute<HistoryOlderParams, HistoryOlderResult>((port, p, ct) => port.OlderAsync(p, ct)),
@@ -658,12 +681,18 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
         [ProtocolMethods.ChatsSendPermission] = Of<IMessageSender, ChatIdParams, SendPermission>(s => s.Sender, (port, p, ct) => port.GetSendPermissionAsync(p.ChatId, ct)),
         [ProtocolMethods.ChatsAttachmentPermission] = Of<IAttachmentBackend, ChatIdParams, SendPermission>(s => s.Attachments, (port, p, ct) => port.GetPermissionAsync(p.ChatId, ct)),
         [ProtocolMethods.ChatsCanMarkRead] = Of<IReadStateWriter, ChatIdParams, bool>(s => s.ReadState, (port, p, ct) => port.CanMarkReadAsync(p.ChatId, ct)),
-        [ProtocolMethods.MessagesPage] = Of<IChatReader, MessagesPageParams, Page<ChatMessage>>(s => s.Chats, (port, p, ct) => port.GetMessagesAsync(p.ChatId, p.OlderThan, ct)),
-        [ProtocolMethods.MessagesResolve] = Of<IMessageSender, MessageIdParams, ChatMessage>(s => s.Sender, (port, p, ct) => port.ResolveMessageAsync(p.ChatId, p.MessageId, ct)),
-        [ProtocolMethods.MessagesPeek] = Of<IMessagePeek, MessageIdParams, ChatMessage?>(s => s.Peek, (port, p, ct) => port.PeekAsync(p.ChatId, p.MessageId, ct).AsTask()),
-        [ProtocolMethods.MessagesPeekWhole] = Of<IMessagePeek, MessageIdParams, ChatMessage?>(s => s.Peek, (port, p, ct) => port.PeekWholeAsync(p.ChatId, p.MessageId, ct).AsTask()),
+        [ProtocolMethods.MessagesPage] = Of<IChatReader, MessagesPageParams, Page<ChatMessage>>(s => s.Chats, async (port, p, ct) =>
+        {
+            // Cut already when it came from the server's copy. A service's own page has the service's cursor, for what is
+            // past all of it: none of it can be left for the next one.
+            var page = await port.GetMessagesAsync(p.ChatId, p.OlderThan, ct).ConfigureAwait(false);
+            return page with { Items = HistoryBudget.Shorten(page.Items) };
+        }),
+        [ProtocolMethods.MessagesResolve] = Of<IMessageSender, MessageIdParams, ChatMessage>(s => s.Sender, async (port, p, ct) => HistoryBudget.Fit(await port.ResolveMessageAsync(p.ChatId, p.MessageId, ct).ConfigureAwait(false))),
+        [ProtocolMethods.MessagesPeek] = Of<IMessagePeek, MessageIdParams, ChatMessage?>(s => s.Peek, async (port, p, ct) => await port.PeekAsync(p.ChatId, p.MessageId, ct).ConfigureAwait(false) is { } message ? HistoryBudget.Fit(message) : null),
+        [ProtocolMethods.MessagesPeekWhole] = Of<IMessagePeek, MessageIdParams, ChatMessage?>(s => s.Peek, async (port, p, ct) => await port.PeekWholeAsync(p.ChatId, p.MessageId, ct).ConfigureAwait(false) is { } message ? HistoryBudget.Fit(message) : null),
         [ProtocolMethods.MessagesActionOptions] = Of<IMessageActions, MessageIdParams, MessageActionOptions>(s => s.Actions, (port, p, ct) => port.GetOptionsAsync(p.ChatId, p.MessageId, ct)),
-        [ProtocolMethods.HistoryHeld] = Of<IHistoryWindowReader, HistoryHeldParams, HeldHistory?>(s => s.History, (port, p, ct) => port.ReadHeldAsync(p.ChatId, p.After, p.Limit, ct)),
+        [ProtocolMethods.HistoryHeld] = Of<IHistoryWindowReader, HistoryHeldParams, HeldHistory?>(s => s.History, async (port, p, ct) => await port.ReadHeldAsync(p.ChatId, p.After, p.Limit, ct).ConfigureAwait(false) is { } held ? HistoryBudget.Newest(held) : null),
         [ProtocolMethods.ContactsOptions] = Of<IContactBackend, AccountIdParams, ContactOptions>(s => s.Contacts, (port, p, ct) => port.GetContactOptionsAsync(p.AccountId, ct)),
         [ProtocolMethods.ContactsFind] = Of<IContactBackend, ContactsFindParams, IReadOnlyList<ContactPerson>>(s => s.Contacts, (port, p, ct) => port.FindContactsAsync(p.AccountId, p.Query, ct)),
         [ProtocolMethods.ContactsFrequent] = Of<IFrequentContacts, AccountIdParams, IReadOnlyList<ContactPerson>?>(s => s.FrequentContacts, (port, p, ct) => port.GetFrequentContactsAsync(p.AccountId, ct)),

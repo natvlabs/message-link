@@ -324,13 +324,10 @@ internal sealed class ChromeRemoteSignIn(PersistentChrome chrome, IChromeCookieS
 
             // Accepted. Chrome is closed, so the profile it wrote is whole and nothing runs on a folder that is about
             // to be replaced; the working profile becomes the kept one (the old one is deleted after the pointer is
-            // moved); Chrome starts again on it. If the pointer cannot be written, the kept profile stands and Chrome
-            // returns to it below.
+            // moved). If the pointer cannot be written, the kept profile stands.
             await chrome.StopAsync().ConfigureAwait(false);
             await using (var keep = new GoogleSignInResult(new Dictionary<string, string>(run.Cookies!, StringComparer.Ordinal), working))
-                await Profile.KeepAsync(keep).ConfigureAwait(false);
-            swapped = GoogleMessagesBrowserProfile.Id == working.Id;
-            if (swapped) await chrome.EnsureAsync(working.Path, CancellationToken.None).ConfigureAwait(false);
+                swapped = await Profile.KeepAsync(keep).ConfigureAwait(false);
             run.Outcome = "ok";
             log($"google remote_signin completed chrome=yes kept={(swapped ? "yes" : "no")} sidts={run.Lifetime} shown={(run.Screen?.Frames > 0 ? "yes" : "no")} frames={run.Screen?.Frames ?? 0} mouse={session.MouseSeen} applied={session.MouseApplied} ms={run.Watch.ElapsedMilliseconds}");
         }
@@ -350,16 +347,13 @@ internal sealed class ChromeRemoteSignIn(PersistentChrome chrome, IChromeCookieS
             run.Cookies?.Clear();
             if (!swapped)
             {
-                // Not accepted (or not kept): the working profile goes with the Chrome that wrote it, and the kept one,
-                // which was never touched, is what Chrome runs on again.
+                // Not accepted (or not kept): the working profile goes with the Chrome that wrote it, and the kept one was
+                // never touched.
                 await chrome.StopAsync().ConfigureAwait(false);
                 await working.DeleteAsync().ConfigureAwait(false);
-                if (kept is not null && GoogleSignInProfile.TryOpen(kept.Id, out _, GoogleSignInProfile.MessagesService))
-                {
-                    try { await chrome.EnsureAsync(kept.Path, CancellationToken.None).ConfigureAwait(false); }
-                    catch (Exception failure) { log($"google chrome start=failed type={failure.GetType().Name}"); }
-                }
             }
+            // Then Chrome is where it belongs, whichever account this was: on the first account's profile, if one is kept.
+            await MessagesChrome.ResumeAsync(chrome, log).ConfigureAwait(false);
         }
     }
 

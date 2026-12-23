@@ -399,6 +399,7 @@ func (m *messageStore) forgetThread(ctx context.Context, key int64) int64 {
 		`DELETE FROM message_attachment WHERE thread = ?`,
 		`DELETE FROM encrypted_reaction WHERE thread = ?`,
 		`DELETE FROM deleted_message WHERE thread = ?`,
+		`DELETE FROM early_unsend WHERE thread = ?`,
 		forgetThreadWatermarks,
 		forgetThreadWaiting,
 	} {

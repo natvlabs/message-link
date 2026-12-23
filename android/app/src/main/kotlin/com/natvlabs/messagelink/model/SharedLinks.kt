@@ -34,17 +34,31 @@ object SharedLinks {
         val explicit = match.value.startsWith("http://", ignoreCase = true) || match.value.startsWith("https://", ignoreCase = true)
         // A suffix inside another kind of address is not a web link of its own.
         if (!explicit && text.getOrNull(at - 1) == ':' && text.substring(0, at - 1).takeLastWhile(Char::isLetter).lowercase() in OtherSchemes) return@mapNotNull null
-        var address = match.value.trimEnd('.', ',', ';', ':', '!', '?')
-        while (address.endsWith(')') && address.count { it == ')' } > address.count { it == '(' }) address = address.dropLast(1)
-        while (address.endsWith(']') && address.count { it == ']' } > address.count { it == '[' }) address = address.dropLast(1)
+        val address = text.substring(at, WrittenAddress(text, at).end(match.range.last + 1))
         val target = if (explicit) address else "https://$address"
-        if (opensAsWebPage(target)) TextLink(at, at + address.length, target) else null
+        if (LinkWords.siteOf(target) != null) TextLink(at, at + address.length, target) else null
     }.toList()
 
-    // As MessageText.WebLink: an address with a host and no credentials, which are the old way of dressing one site up as another.
-    private fun opensAsWebPage(address: String): Boolean {
-        val host = address.substringAfter("://").takeWhile { it !in "/?#" }
-        return host.isNotEmpty() && !host.startsWith(':') && '@' !in host && '\\' !in host
+    /**
+     * An address written in [text] from [from] on, and where it ends: the punctuation after one, and the brackets closed after it that it never opened, belong to
+     * the sentence around it. Asked again further on, it counts only the brackets since, so a line of many pieces is read in one pass.
+     */
+    class WrittenAddress(private val text: String, private val from: Int) {
+        private var read = from
+        private var round = 0
+        private var square = 0
+
+        /** Where the address ends if nothing after [to] is part of it; [to] never goes back. */
+        fun end(to: Int): Int {
+            while (read < to) when (text[read++]) { ')' -> round++; '(' -> round--; ']' -> square++; '[' -> square-- }
+            var end = to
+            while (end > from && text[end - 1] in ".,;:!?") end--
+            var extra = round
+            while (extra-- > 0 && end > from && text[end - 1] == ')') end--
+            extra = square
+            while (extra-- > 0 && end > from && text[end - 1] == ']') end--
+            return end
+        }
     }
 
     /** The address's host without "www." or "m.", as a card's last line names it; the address itself when it has none. */

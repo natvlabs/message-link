@@ -35,9 +35,6 @@ internal sealed class ServerStanding(IServerPlace place, Action<string> log) : I
     /// <summary>The route the connection to the server went over (home, the Tailscale app, this PC's node); null when there is none.</summary>
     public string? Route => place.Route;
 
-    /// <summary>Joining a server elsewhere went over this PC's own node, so the server's page cannot open in this PC's browser.</summary>
-    public bool JoinedThroughTailscale => place.JoinedThroughTailscale;
-
     /// <summary>Raised from whatever thread saw this PC's Tailscale node or the finder change, once <see cref="Follow"/> has been called.</summary>
     public event Action? TailnetMoved;
 
@@ -149,9 +146,10 @@ internal sealed class ServerStanding(IServerPlace place, Action<string> log) : I
 
     public void Forget() => place.Forget();
 
+    /// <summary>The page the request to join <paramref name="address"/> is approved on, where it may be opened (<see cref="ServerSetup.WhileJoining"/>).</summary>
     public void OpenJoinPage(string address)
     {
-        if (ServerSetup.JoinPageUri(address) is { } page) place.OpenJoinPage(page);
+        if (ServerSetup.WhileJoining(address)?.Page is { } page) place.OpenJoinPage(page);
     }
 
     public void OpenTailnetPage(Uri page) => place.OpenTailnetPage(page);
@@ -214,7 +212,6 @@ internal interface IServerPlace
     Task<ServerReading> ReadAsync();
     ServerConnectionState? Connection { get; }
     string? Route { get; }
-    bool JoinedThroughTailscale { get; }
 
     bool TailnetAllowed { get; }
     NodeReading? Node { get; }

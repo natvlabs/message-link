@@ -90,7 +90,7 @@ public sealed partial class ProtocolDispatcher
         var port = services.History ?? throw new NotSupportedException();
         var window = await port.ReadWindowAsync(parameters.ChatId, parameters.At, parameters.Older, parameters.Newer, cancellationToken).ConfigureAwait(false);
         var token = window.Refreshed is { } refreshing ? refreshes.Hold(refreshing) : null;
-        return JsonSerializer.SerializeToUtf8Bytes(new HistoryWindowReply(window.Messages, window.MoreOlder, window.MoreNewer, token), ProtocolJson.Options);
+        return JsonSerializer.SerializeToUtf8Bytes(new HistoryWindowReply(HistoryBudget.Shorten(window.Messages), window.MoreOlder, window.MoreNewer, token), ProtocolJson.Options);
     }
 
     private async Task<byte[]> RefreshWindowAsync(RequestFrame request, CancellationToken cancellationToken)
@@ -104,7 +104,7 @@ public sealed partial class ProtocolDispatcher
             // The fresher rows did not come in time: the window stands as it was drawn.
             catch (TimeoutException) { }
         }
-        return JsonSerializer.SerializeToUtf8Bytes(new WindowRefreshed(rows), ProtocolJson.Options);
+        return JsonSerializer.SerializeToUtf8Bytes(new WindowRefreshed(HistoryBudget.Shorten(rows)), ProtocolJson.Options);
     }
 
     /// <summary>

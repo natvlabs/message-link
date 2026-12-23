@@ -13,6 +13,7 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
 	"go.mau.fi/mautrix-meta/pkg/messagix/cookies"
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
+	"messagelink.local/hostpipe"
 )
 
 const libraryVersion = "mautrix-meta v0.2612.1-0.20261223023547-fcd011b4fe66"
@@ -38,7 +39,7 @@ type output struct {
 func (o *output) write(r response) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.encoder.Encode(r)
+	return hostpipe.Send(o.encoder, r.ID, r)
 }
 
 type summary struct {
@@ -141,7 +142,7 @@ func (a *adapter) handle(ctx context.Context, event slidetypes.ClientEvent) erro
 }
 
 func run(in io.Reader, out io.Writer) error {
-	o := &output{encoder: json.NewEncoder(out)}
+	o := &output{encoder: hostpipe.NewEncoder(out)}
 	a := &adapter{out: o}
 	return dispatch(in, o, a.call, nil, nil)
 }

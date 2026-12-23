@@ -7,9 +7,14 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import com.natvlabs.messagelink.ui.theme.Mono
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class HermesMarkdownTest {
     private fun blocks(text: String) = HermesMarkdown.blocksOf(text, Color.Black)
@@ -25,6 +30,23 @@ class HermesMarkdownTest {
         assertEquals(FontStyle.Italic, text.styled("italic").single().fontStyle)
         assertEquals(TextDecoration.LineThrough, text.styled("gone").single().textDecoration)
         assertEquals(Mono, text.styled("code").single().fontFamily)
+    }
+
+    /** What the server tells Hermes of a report's tables is drawn here too: the PC's harness (HermesTurnReportChecks) holds the same table to the PC's renderer. */
+    @Test fun whatHermesIsToldOfATableIsDrawn() {
+        val cases = Json.parseToJsonElement(File("../../tests/MessageLink.ContractTests/Fixtures/report-table-cases.json").readText()).jsonObject.getValue("cases").jsonArray
+        assertTrue("the table is there", cases.size >= 10)
+        for (case in cases.map { it.jsonObject }) {
+            val drawn = HermesMarkdown.plainText(case.getValue("posted").jsonPrimitive.content)
+            for (word in Regex("[a-z0-9]+").findAll(case.getValue("told").jsonPrimitive.content)) assertTrue("${case["name"]}: ${word.value}", word.value in drawn)
+        }
+    }
+
+    // Why a report's link with an entity in its words isn't told to Hermes (ReportWords): the entity is read here, and the name it makes is another site's.
+    @Test fun anEntityMakesANameOfAnotherSite() {
+        val text = words("[usps&#46;example](https://evil.example/x)").text
+        assertEquals("usps.example", text.text)
+        assertEquals(0, text.getLinkAnnotations(0, text.length).size)
     }
 
     @Test fun oneTildeIsATilde() = assertEquals("about ~5 minutes~", words("about ~5 minutes~").text.text)
@@ -111,6 +133,41 @@ class HermesMarkdownTest {
         val table = words("| Name |\n|:--|\n| a |\n|")
         assertEquals(MarkdownBlock.Kind.Table, table.kind)
         assertEquals("Name\n----\na", table.text.text)
+    }
+
+    /** The PC's cases (HermesMarkdownChecks). */
+    @Test fun aMessageDrawsSoManyCellsAndShowsTheRestAsWritten() {
+        val fixture = File("../../tests/MessageLink.ContractTests/Fixtures/hermes-table-cases.json")
+        val cases = Json.parseToJsonElement(fixture.readText()).jsonObject.getValue("cases").jsonArray.map { it.jsonObject }
+        assertTrue(cases.size >= 9)
+        for (case in cases) {
+            val name = case.getValue("case").jsonPrimitive.content
+            val tables = case.getValue("tables").jsonArray.map { it.jsonObject }
+            val lines = tables.map { table ->
+                val columns = table.getValue("columns").jsonPrimitive.content.toInt()
+                (listOf("|" + "h|".repeat(columns), "|" + "-|".repeat(columns)) + List(table.getValue("rows").jsonPrimitive.content.toInt() - 1) { "|x|" }).joinToString("\n")
+            }
+            val quoted = tables.map { it["quoted"]?.jsonPrimitive?.content == "true" }
+            val text = lines.zip(quoted) { table, quote -> if (quote) "> " + table.replace("\n", "\n> ") else table }.joinToString("\n\nwords\n\n")
+            val drawn = quickly(text, name).filterIndexed { index, _ -> index % 2 == 0 }
+                .map { (if (it is MarkdownBlock.Quote) it.blocks.single() else it) as MarkdownBlock.Words }
+            assertEquals(name, case.getValue("drawn").jsonArray.map { if (it.jsonPrimitive.content == "table") MarkdownBlock.Kind.Table else MarkdownBlock.Kind.Code }, drawn.map { it.kind })
+            for ((block, written) in drawn.zip(lines)) if (block.kind == MarkdownBlock.Kind.Code) assertTrue("$name lost some of its lines", block.text.text == written)
+        }
+    }
+
+    /** Every cell of a column is padded to its widest, so one long cell is as costly as many: few cells, and a grid of millions of characters. */
+    @Test fun aTableWithAVeryWideCellShowsAsWritten() {
+        fun table(width: Int) = "|h|h|\n|-|-|\n|" + "x".repeat(width) + "|x|" + "\n|x|x|".repeat(97)
+        val wide = quickly(table(20_000), "a very wide cell").single() as MarkdownBlock.Words
+        assertEquals(MarkdownBlock.Kind.Code, wide.kind)
+        assertEquals(table(20_000), wide.text.text)
+        assertEquals(MarkdownBlock.Kind.Table, (quickly(table(1_000), "a wide cell").single() as MarkdownBlock.Words).kind)
+    }
+
+    private fun quickly(text: String, name: String): List<MarkdownBlock> {
+        val started = System.nanoTime()
+        return blocks(text).also { assertTrue("$name took too long", System.nanoTime() - started < 1_000_000_000) }
     }
 
     @Test fun lengthCountsShownCharacters() {

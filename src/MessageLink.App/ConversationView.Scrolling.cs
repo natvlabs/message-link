@@ -153,11 +153,23 @@ public sealed partial class ConversationView
         // A jump to a quote reading older pages is not the reader returning to the end, even while the rows it keeps in
         // place still sit there.
         // The bottom of a window of older history is not the end of the conversation.
-        else if (!args.IsIntermediate && !extentChanged && !followLatest && !quoteJumping && !History.IsInWindow &&
-            messageScroller.ScrollableHeight - messageScroller.VerticalOffset < 1) followLatest = true;
+        else if (!args.IsIntermediate && !extentChanged && ReachedEnd) followLatest = true;
         DatePill_ViewChanged();
         UpdateJumpButton();
     }
+    private bool ReachedEnd => !followLatest && !quoteJumping && !History.IsInWindow &&
+        messageScroller is { } viewer && viewer.ScrollableHeight - viewer.VerticalOffset < 1;
+
+    /// <summary>A button in a message is about to scroll the history for the reader: their own scroll, as the wheel's is. It may turn out to move
+    /// only something inside the message, and then no scroll of the history ends to follow the newest message again: this looks once
+    /// the movement is over.</summary>
+    internal void ScrollForReader()
+    {
+        NoteUserScroll(); StopFollowingForUser();
+        readerScrollEnd ??= OwnTimer((_, _) => { if (!closed && ReachedEnd) { followLatest = true; UpdateJumpButton(); } }, TimeSpan.FromMilliseconds(500));
+        readerScrollEnd.Stop(); readerScrollEnd.Start();
+    }
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? readerScrollEnd;
     private void UserScroll(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
     { NoteUserScroll(); StopFollowingForUser(); }
     private void TouchpadScroll(object? sender, object args)

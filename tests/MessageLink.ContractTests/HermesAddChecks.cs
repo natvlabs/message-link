@@ -174,7 +174,7 @@ internal static class HermesAddChecks
     private static async Task AddressesAsync()
     {
         await using var rig = await Rig.StartAsync();
-        await using var door = await Door.StartAsync(rig);
+        await using var door = await Door.StartAsync(rig, container: true);
         rig.Hermes.Keys[Fresh] = FreshKey;
         // Nothing answers at the address an assistant already uses: no other address is tried, so a slow Hermes never
         // moves every assistant, and their keys.
@@ -206,7 +206,7 @@ internal static class HermesAddChecks
         // Hermes moved before the first assistant: the first address that takes the key is kept.
         rig.Hermes.DownHosts.TryRemove("hermes-agent", out _);
         var on = await AddRedeemAsync(door, issued.Code, Fresh, FreshKey, AgentReportRules.NewToken(), ["hermes-agent:8642"]);
-        Check(on.Status == HttpStatusCode.OK && on.Field("hermes") == "http://hermes-agent:8642/" && rig.Backend.State.Address == "http://hermes-agent:8642/"
+        Check(on.Status == HttpStatusCode.OK && on.Field("hermes") == "http://hermes-agent:8642/" && on.Field("note") is null && rig.Backend.State.Address == "http://hermes-agent:8642/"
             && rig.Backend.State.Agents.Select(a => a.Name).SequenceEqual([Fresh]), "moved to the address that answered");
 
         // Ten uses that reach Hermes without adding the profile, then the code is spent.
@@ -262,10 +262,11 @@ internal static class HermesAddChecks
         var problem = await Watch();
         Check(refused.Status == (HttpStatusCode)422 && problem.GetProperty("state").GetString() == "waiting"
             && problem.GetProperty("problem").GetString()!.Contains("didn't accept Other's API key", StringComparison.Ordinal), "waiting, with why: " + problem);
-        Check((await AddRedeemAsync(door, code, [Chosen(Fresh, FreshKey, AgentReportRules.NewToken()), Chosen(Other, OtherKey, AgentReportRules.NewToken())])).Status == HttpStatusCode.OK, "redeemed");
+        var redeemed = await AddRedeemAsync(door, code, [Chosen(Fresh, FreshKey, AgentReportRules.NewToken()), Chosen(Other, OtherKey, AgentReportRules.NewToken())]);
+        Check(redeemed.Status == HttpStatusCode.OK && redeemed.Field("note") == ServerPage.HermesUnencrypted, "redeemed, with what the command says of an http address: " + redeemed);
         var done = await Watch();
         Check(done.GetProperty("state").GetString() == "done" && done.GetProperty("title").GetString() == "Added"
-            && done.GetProperty("under").GetString() == "Fresh and Other are ready in Message Link and can message you first. This server reaches Hermes at hermes.test:8642.", "done: " + done);
+            && done.GetProperty("under").GetString() == "Fresh and Other are ready in Message Link and can message you first. This server reaches Hermes at hermes.test:8642. " + ServerPage.HermesUnencrypted, "done: " + done);
         (_, card) = await HermesReportChecks.GetAsync(door, "/manage/hermes", cookie);
         Check(card.Contains(">Fresh", StringComparison.Ordinal) && card.Contains(">Other", StringComparison.Ordinal), "the new assistants on the card");
         // Change assistants saved from a form drawn before they were added (its only line mltest's): they had no line

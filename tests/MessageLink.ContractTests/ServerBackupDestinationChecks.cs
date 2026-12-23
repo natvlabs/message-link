@@ -83,6 +83,10 @@ internal static partial class ServerBackupChecks
         Check(afterCrash.Folder == newFolder && afterCrash.Settings.LastSuccess is null && afterCrash.Settings.LastName is null);
         Console.WriteLine("PASS A changed destination with interrupted settings persistence cannot inherit the old location's good backup after restart");
         await ShareLocationAsync(root);
+        await OwnDiskAsync(root);
+        await OwnDiskUnwritableAsync(root);
+        await ShareLeftoversAsync(root);
+        await RefusedAndUnsavedAsync(root);
     }
 
     // A share in use, through the same location seam a real file server's SMB is behind: a backup published there under
@@ -138,6 +142,17 @@ internal static partial class ServerBackupChecks
         clock.Now += TimeSpan.FromSeconds(31);
         Check(await service.TestDestinationAsync(default) == "ok" && (await service.BackUpNowAsync()).Succeeded && service.Status().Kept == 2, "Test didn't resume the share's backups");
 
+        // A saved share that only ever let the server in as a guest: said as that, and paused like a refused password.
+        clock.Now += TimeSpan.FromSeconds(1);
+        share.Unproven = true;
+        Check(await service.BackUpNowAsync() is { Succeeded: false, Failure: "unproven" } && (await service.RunAsync()).Refusal == "unproven" && service.Status() is { Failure: "unproven", Next: null }
+            && ServerBackupStanding.Failure("unproven").Contains("account set up on the file server", StringComparison.Ordinal), "a guest share didn't pause backups, or didn't say why");
+        signIns = share.SignIns;
+        Check(await service.CheckNowAsync() == "unavailable" && service.Status().Failure == "unproven" && share.SignIns == signIns, "a paused guest share was signed in to again");
+        share.Unproven = false;
+        clock.Now += TimeSpan.FromSeconds(31);
+        Check(await service.TestDestinationAsync(default) == "ok" && service.Status().Failure is null, "Test didn't resume a share that now has the account");
+
         // A share that stops answering: the backup fails and the next one within 30 seconds is not tried against it.
         share.Answering = false;
         Check(await service.BackUpNowAsync() is { Succeeded: false, Failure: "unavailable" });
@@ -158,16 +173,238 @@ internal static partial class ServerBackupChecks
         Console.WriteLine("PASS A share's backup is published, counted, read back and copied out for a restore; a refused sign-in pauses backups until Test, and one that stops answering holds the next try");
     }
 
+    // The server's own disk, not the share, stops a copy: refused before the first byte or part way as others fill the
+    // disk, nothing left behind, said as what it is, and the share is used again at once.
+    private static async Task OwnDiskAsync(string root)
+    {
+        const long spare = 256L << 20;
+        const int size = 20 << 20;
+        var made = await MakeServerAsync(root, "share-own-disk");
+        var share = new MemoryShare();
+        long? room = long.MaxValue;
+        var service = new ServerBackupService(made.Paths, made.Protector, null, new Messenger(), "9.9.9", _ => { }, new ManualClock(DateTimeOffset.UtcNow))
+        {
+            FileServer = share,
+            FreeSpace = _ => room - Interlocked.Read(ref share.Copied),
+        };
+        await service.SetPasswordAsync(Password);
+        Check(await service.ChooseSmbAsync("nas", "backups", "", "me", "", "share secret", default) == "chosen" && (await service.BackUpNowAsync()).Succeeded);
+        var latest = share.Files.Keys.Single();
+        const string large = "large" + BackupFile.Extension;
+        share.Files[large] = new byte[size];
+        async Task<string> Copied(string name)
+        {
+            try { service.DiscardPrepared(Path.GetFileName(await service.PrepareRestoreAsync(name, default))); return "ok"; }
+            catch (BackupDestinationException e) { return e.Code; }
+        }
+        bool Clean() => Directory.GetFiles(Path.Combine(made.Paths.Restore, "downloads")).Length == 0 && Directory.GetDirectories(made.Paths.Backup, "transfer-*").Length == 0;
+
+        foreach (var (left, code) in new[] { (spare, "local_space"), ((long?)null, "local_disk") })
+        {
+            room = left;
+            share.Copied = 0;
+            var (signIns, downloads) = (share.SignIns, share.Downloads);
+            Check(await Copied(latest) == code && await service.CheckNowAsync() == code && await service.CheckNowAsync() == code && Clean(), $"a copy without room wasn't refused as {code}");
+            Check(share.Downloads == downloads && share.SignIns == signIns + 3, $"a refusal as {code} asked for the file, or held off the share");
+            Check(service.Status() is { Check: var check, CheckedAt: { } at } && check == code && service.Settings.NextVerifyDue(at) == at + BackupSettings.VerifyRetry
+                && MessageLink.Server.Network.ServerPage.CheckWords(code) == "The latest backup wasn't checked. " + ServerBackupStanding.Failure(code), $"{code} wasn't kept and said as itself");
+        }
+        Check(ServerBackupStanding.Failure("local_disk") is var words && !words.Contains("full", StringComparison.Ordinal) && words != ServerBackupStanding.Failure("other"), "unknown room is said as a full disk");
+        room = long.MaxValue;
+        share.Copied = 0;
+        Check(await service.CheckNowAsync() == "ok" && await Copied(large) == "ok", "the check or a restore stayed refused once there was room");
+
+        // Something else fills the disk while the copy runs.
+        share.Copied = 0;
+        room = spare + size;
+        share.OnCopied = () => { if (share.Copied > size / 2) room = spare; };
+        Check(await Copied(large) == "local_space" && share.Copied < size && Clean(), "a copy went on after the disk filled up");
+        share.OnCopied = null;
+
+        // Two at once, each of which fits alone: both are past the first look before either has written anything.
+        share.Copied = 0;
+        room = spare + size * 3 / 2;
+        using (var both = new Barrier(2))
+        {
+            share.OnDownload = () => both.SignalAndWait(TimeSpan.FromSeconds(4));
+            var outcomes = await Task.WhenAll(Copied(large), Copied(large));
+            Check(outcomes.Contains("local_space") && share.Copied <= size * 3 / 2 + (2 << 20) && Clean(), "two copies together used the room kept free: " + string.Join(", ", outcomes));
+        }
+        Console.WriteLine("PASS A copy from a share stops before the server's own disk runs low, alone or beside another, is said as that disk's and never holds off the share");
+    }
+
+    // The server's own disk can't make the file or the folder a copy or a new backup is written to: said as that disk's
+    // wherever it happens, and the share, which answered, is used again at once.
+    private static async Task OwnDiskUnwritableAsync(string root)
+    {
+        var made = await MakeServerAsync(root, "share-own-disk-unwritable");
+        var share = new MemoryShare();
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var service = new ServerBackupService(made.Paths, made.Protector, null, new Messenger(), "9.9.9", _ => { }, clock) { FileServer = share, FreeSpace = _ => long.MaxValue };
+        await service.SetPasswordAsync(Password);
+        Check(await service.ChooseSmbAsync("nas", "backups", "", "me", "", "share secret", default) == "chosen" && (await service.BackUpNowAsync()).Succeeded);
+
+        // The check's file.
+        share.OnOpen = () => { foreach (var folder in Directory.GetDirectories(made.Paths.Backup, "transfer-*")) Directory.Delete(folder); };
+        var signIns = share.SignIns;
+        Check(await service.CheckNowAsync() == "local_disk" && service.Status().Check == "local_disk", "a check whose file couldn't be made wasn't said as the server's disk");
+        share.OnOpen = null;
+        Check(await service.CheckNowAsync() == "ok" && share.SignIns == signIns + 2, "a check whose file couldn't be made held off the share");
+
+        // A restore's file.
+        var downloads = Path.Combine(made.Paths.Restore, "downloads");
+        if (Directory.Exists(downloads)) Directory.Delete(downloads);
+        Directory.CreateDirectory(made.Paths.Restore);
+        File.WriteAllText(downloads, "in the way");
+        string? code = null;
+        try { await service.PrepareRestoreAsync(share.Files.Keys.Single(), default); }
+        catch (IOException e) { code = (e as BackupDestinationException)?.Code; }
+        File.Delete(downloads);
+        Check(code == "local_disk", "a restore whose file couldn't be made wasn't said as the server's disk");
+
+        // A new backup's folder.
+        var aside = made.Paths.Backup + "-aside";
+        share.OnOpen = () => { share.OnOpen = null; Directory.Move(made.Paths.Backup, aside); File.WriteAllText(made.Paths.Backup, "in the way"); };
+        signIns = share.SignIns;
+        var failed = await service.BackUpNowAsync();
+        File.Delete(made.Paths.Backup);
+        Directory.Move(aside, made.Paths.Backup);
+        Check(failed is { Succeeded: false, Failure: "local_disk" }, "a backup without its folder wasn't said as the server's disk: " + failed.Failure);
+        Check((await service.BackUpNowAsync()).Succeeded && share.SignIns == signIns + 3, "a backup the server's disk stopped held off the share");
+
+        // The check's folder, and an archive that fills the disk, at the location itself.
+        var blocked = Path.Combine(root, "scratch-in-the-way");
+        File.WriteAllText(blocked, "in the way");
+        ShareBackupLocation At(string scratch) => new(new BackupDestination("smb", Password: "share secret"), () => share, new FileServerSignIns(clock), scratch, _ => long.MaxValue, clock, () => null, (_, _) => { });
+        Check(At(blocked).Check(service.Settings, Password, default).Outcome == BackupCheckOutcome.LocalDisk, "a check whose folder couldn't be made wasn't said as the server's disk");
+        string? Written(Exception failure)
+        {
+            try { At(made.Paths.Backup).Write("ab12", clock.Now, _ => throw BackupFailedException.From(failure, "write"), (_, _) => [], null, default); return null; }
+            catch (BackupDestinationException e) { return e.Code; }
+            catch (BackupFailedException e) { return e.Reason; }
+        }
+        // Windows' and Linux's words for a full disk, and Linux's for a used up quota.
+        foreach (var full in new[] { unchecked((int)0x80070070), unchecked((int)0x80070027), 28, 122 })
+            Check(Written(new IOException("full", full)) == "local_space", $"a full disk ({full:x}) wasn't said as one");
+        Check(Written(new UnauthorizedAccessException()) == "local_disk" && Written(new InvalidOperationException()) == "write", "a disk that can't be written wasn't said as one");
+        Console.WriteLine("PASS The server's own disk failing to make a copy's or a backup's file or folder is said as that disk's, full or not, and never holds off the share");
+    }
+
+    // Thousands of leftovers or old backups on a slow share: removing them has one time limit each, what is left waits
+    // for the next backup, and the backup itself is unharmed. A leftover the share refuses to remove is passed over.
+    private static async Task ShareLeftoversAsync(string root)
+    {
+        var made = await MakeServerAsync(root, "share-leftovers");
+        var share = new MemoryShare();
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var service = new ServerBackupService(made.Paths, made.Protector, null, new Messenger(), "9.9.9", _ => { }, clock) { FileServer = share };
+        await service.SetPasswordAsync(Password);
+        Check(await service.ChooseSmbAsync("nas", "backups", "", "me", "", "share secret", default) == "chosen" && (await service.BackUpNowAsync()).Succeeded);
+        var install = service.Settings.Install!;
+        string Old(int minute) => BackupFolder.FileName(new DateTime(2026, 1, 1).AddMinutes(minute), install, 1);
+        int Leftovers() => share.Files.Keys.Count(name => name.EndsWith(".tmp", StringComparison.Ordinal));
+        for (var i = 0; i < 40; i++)
+        {
+            share.Files[BackupFolder.TemporaryPath(Old(i))] = [];
+            share.Files[Old(i)] = [];
+        }
+        share.Undeletable = share.Files.Keys.First(name => name.EndsWith(".tmp", StringComparison.Ordinal));
+        share.OnDelete = () => clock.Now += TimeSpan.FromSeconds(15);
+        var began = clock.Now;
+        Check(await service.BackUpNowAsync() is { Succeeded: true }, "leftovers failed the backup");
+        var kept = service.Status().Kept;
+        Check(clock.Now - began <= TimeSpan.FromMinutes(5) && Leftovers() is > 25 and < 40 && kept is > 25 and < 42, $"removing leftovers took {clock.Now - began}");
+        // The share answered throughout, so the next backup goes to it at once and takes up the rest.
+        var left = Leftovers();
+        Check((await service.BackUpNowAsync()).Succeeded && Leftovers() < left && service.Status().Kept < kept, "the next backup didn't go on with what was left");
+        share.OnDelete = null;
+        Check((await service.BackUpNowAsync()).Succeeded && Leftovers() == 1 && share.Files.ContainsKey(share.Undeletable) && service.Status().Kept <= BackupFolder.Keep + 1, "what was left wasn't removed in the end");
+        Console.WriteLine("PASS Sweeping and pruning a share each stop at one time limit without failing the backup, pass over a file it refuses, and go on at the next backup");
+    }
+
+    // Backups wait for a refused sign-in even when the server can't save its settings: nothing but a new sign-in, a new
+    // location or a Test that works ends the wait, or the schedule would offer the refused one again and again.
+    private static async Task RefusedAndUnsavedAsync(string root)
+    {
+        var made = await MakeServerAsync(root, "share-refused-unsaved");
+        var share = new MemoryShare();
+        var clock = new ScheduleClock(DateTimeOffset.UtcNow);
+        var service = new ServerBackupService(made.Paths, made.Protector, null, new Messenger(), "9.9.9", _ => { }, clock) { FileServer = share, FirstCheck = TimeSpan.Zero };
+        await service.SetPasswordAsync(Password);
+        Check(await service.ChooseSmbAsync("nas", "backups", "", "me", "", "share secret", default) == "chosen" && (await service.BackUpNowAsync()).Succeeded);
+        async Task Unsaved(Func<Task> work)
+        {
+            var saved = File.ReadAllBytes(made.Paths.BackupSettings);
+            File.Delete(made.Paths.BackupSettings);
+            Directory.CreateDirectory(made.Paths.BackupSettings);
+            try { await work(); }
+            finally { Directory.Delete(made.Paths.BackupSettings); File.WriteAllBytes(made.Paths.BackupSettings, saved); }
+        }
+        // A minute on each side, past the hold a refused sign-in leaves.
+        async Task Refuse(string password)
+        {
+            clock.Now += TimeSpan.FromMinutes(1);
+            share.Password = password;
+            Check(await service.BackUpNowAsync() is { Succeeded: false, Failure: "auth" }, "the sign-in wasn't refused");
+            clock.Now += TimeSpan.FromMinutes(1);
+        }
+
+        // The share's new password, then another location: the old refusal is over, saved or not.
+        await Refuse("second secret");
+        await Unsaved(async () => Check(await service.ChooseSmbAsync("nas", "backups", "", "me", "", "second secret", default) == "chosen_settings"
+            && service.Status() is { Failure: "settings", Next: not null }, "the share's new password didn't end the wait"));
+        Check((await service.BackUpNowAsync()).Succeeded && !service.Unsaved, "the share's new password didn't resume backups");
+        await Refuse("third secret");
+        await Unsaved(async () => Check(await service.ChooseSmbAsync("nas", "elsewhere", "", "me", "", "third secret", default) == "chosen_settings"
+            && service.Status() is { Failure: "settings", Next: not null }, "another location didn't end the wait"));
+        Check((await service.BackUpNowAsync()).Succeeded, "another location didn't resume backups");
+
+        // Refused during a backup that can't save it either.
+        clock.Now += TimeSpan.FromMinutes(1);
+        share.Password = "fourth secret";
+        await Unsaved(async () => Check(await service.BackUpNowAsync() is { Failure: "auth" } && service.Status() is { Failure: "auth", Next: null } && service.Unsaved, "a refusal that couldn't be saved didn't pause backups"));
+        clock.Now += TimeSpan.FromMinutes(1);
+        Check(await service.ChooseSmbAsync("nas", "elsewhere", "", "me", "", "fourth secret", default) == "chosen" && (await service.BackUpNowAsync()).Succeeded);
+
+        // Refused and saved, then a check and a new backup password that can't be. Last, as the schedule's end is the
+        // service's.
+        await Refuse("fifth secret");
+        await Unsaved(async () =>
+        {
+            var signIns = share.SignIns;
+            Check(await service.CheckNowAsync() == "unsaved" && service.Unsaved, "a check that couldn't be saved didn't say so");
+            Check(service.Status() is { Failure: "auth", Next: null }, "a check that couldn't be saved ended the wait for a refused sign-in");
+            await service.SetPasswordAsync(Password + " two");
+            Check(service.Status() is { Failure: "auth", Next: null } && service.Unsaved, "a backup password that couldn't be saved ended the wait for the share's sign-in");
+            using var stop = new CancellationTokenSource();
+            var loop = service.RunScheduleAsync(stop.Token);
+            for (var hour = 0; hour < 30; hour++)
+            {
+                var timer = await Within(clock.PollAsync());
+                clock.Now += TimeSpan.FromHours(1);
+                timer.Fire();
+            }
+            await Within(clock.PollAsync());
+            stop.Cancel();
+            await loop;
+            Check(share.SignIns == signIns, $"the schedule offered the refused sign-in {share.SignIns - signIns} times");
+        });
+        Console.WriteLine("PASS A refused sign-in keeps backups waiting when the server can't save its settings, which is said too, until the share gets a new sign-in or another location is chosen");
+    }
+
     // One share's folder in memory, signed in with one password.
     private sealed class MemoryShare : IFileServer
     {
         public readonly Dictionary<string, byte[]> Files = new(StringComparer.OrdinalIgnoreCase);
         public string Password = "share secret";
-        public bool Answering = true;
+        public bool Answering = true, Unproven;
         public int SignIns, Downloads;
+        // Bytes copied out, in pieces as a real share gives them.
+        public long Copied;
+        public Action? OnDownload, OnCopied, OnDelete;
         // A file another program holds open (the share answers with a sharing violation), and one its host keeps online
         // only.
-        public string? Held, OnlineOnly;
+        public string? Held, OnlineOnly, Undeletable;
         public Action? OnOpen;
 
         public ShareListing Browse(BackupDestination signIn, CancellationToken token) => new("ok", []);
@@ -178,21 +415,33 @@ internal static partial class ServerBackupChecks
             SignIns++;
             OnOpen?.Invoke();
             if (!Answering) throw new BackupDestinationException("unavailable");
+            if (Unproven) throw new BackupDestinationException("unproven");
             if (share.Password != Password) throw new BackupDestinationException("auth");
             return new Session(this);
         }
 
         private sealed class Session(MemoryShare share) : IShareSession
         {
-            public IReadOnlyList<BackupListing> List() => [.. share.Files.Select(file => new BackupListing(file.Key, file.Value.Length, DateTimeOffset.UtcNow, file.Key == share.OnlineOnly))];
-            public void Download(string name, Stream output)
+            public IReadOnlyList<BackupListing> List() => [.. share.Files.Select(file => new BackupListing(file.Key, file.Value.Length, DateTimeOffset.UtcNow - (file.Key.EndsWith(".tmp", StringComparison.Ordinal) ? TimeSpan.FromDays(1) : TimeSpan.Zero), file.Key == share.OnlineOnly))];
+            public void Download(BackupListing file, Stream output)
             {
-                share.Downloads++;
-                if (name == share.Held) throw SmbBackupDestination.Refusal(SMBLibrary.NTStatus.STATUS_SHARING_VIOLATION);
-                output.Write(share.Files.TryGetValue(name, out var bytes) ? bytes : throw new BackupDestinationException("missing", true));
+                Interlocked.Increment(ref share.Downloads);
+                share.OnDownload?.Invoke();
+                if (file.Name == share.Held) throw SmbBackupDestination.Refusal(SMBLibrary.NTStatus.STATUS_SHARING_VIOLATION);
+                foreach (var piece in (share.Files.TryGetValue(file.Name, out var bytes) ? bytes : throw new BackupDestinationException("missing", true)).Chunk(1 << 16))
+                {
+                    output.Write(piece);
+                    Interlocked.Add(ref share.Copied, piece.Length);
+                    share.OnCopied?.Invoke();
+                }
             }
             public void Publish(string local, string name) => share.Files.Add(name, File.ReadAllBytes(local));
-            public void Delete(string name) => share.Files.Remove(name);
+            public void Delete(string name)
+            {
+                share.OnDelete?.Invoke();
+                if (name == share.Undeletable) throw SmbBackupDestination.Refusal(SMBLibrary.NTStatus.STATUS_SHARING_VIOLATION);
+                share.Files.Remove(name);
+            }
             public void Probe() { }
             public void Dispose() { }
         }

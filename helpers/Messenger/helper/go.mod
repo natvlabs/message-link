@@ -11,6 +11,7 @@ require (
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.51.0
 	google.golang.org/protobuf v1.36.12
+	messagelink.local/hostpipe v0.0.0
 	messagelink.local/webfetch v0.0.0
 	modernc.org/sqlite v1.58.0
 )
@@ -72,6 +73,9 @@ replace github.com/imroc/req/v3 => github.com/beeper/req/v3 v3.0.0-2026111202063
 
 // Pinned source with cursor/thread-range synchronization; see third_party/mautrix-meta/NATIVE_MESSAGES_PATCH.md.
 replace go.mau.fi/mautrix-meta => ../../../third_party/mautrix-meta
+
+// What a helper may write to the app.
+replace messagelink.local/hostpipe => ../../hostpipe
 
 // The helpers' shared web fetcher.
 replace messagelink.local/webfetch => ../../webfetch

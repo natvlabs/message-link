@@ -1,0 +1,36 @@
+{
+  "about": "How a command Hermes holds for approval is drawn, and when Approve can be pressed. Held by the PC's AgentApprovals (HermesApprovalChecks) and the phone's Approvals (ApprovalsTest). \"commands\": the command as sent, as drawn (a long run of blank lines or spaces said in words, so nothing after it goes unnoticed) and its number of lines. \"views\": what the box holding the command reports, in order (the command's height, the box's, how far it is scrolled in it, and the top and bottom of what the conversation shows of the box, which reach past its edges when all of it shows); whether Approve can be pressed then; the words beside the box, for a command that may be approved here and one that may not; whether the card says to scroll up; and the part of the command the button beside it brings into view next.",
+  "commands": [
+    {"name": "one line", "command": "ls -la", "shown": "ls -la", "lines": 1},
+    {"name": "a line break at its end is no line of its own", "command": "ls -la\n", "shown": "ls -la", "lines": 1},
+    {"name": "two blank lines stay", "command": "a\n\n\nb", "shown": "a\n\n\nb", "lines": 4},
+    {"name": "three are said", "command": "a\n\n\n\nb", "shown": "a\n⋯ 3 blank lines ⋯\nb", "lines": 5},
+    {"name": "lines of spaces and tabs are blank", "command": "a\n  \n\t\n  \n\nrm -rf ~", "shown": "a\n⋯ 4 blank lines ⋯\nrm -rf ~", "lines": 6},
+    {"name": "blank lines at the start and the end", "command": "\n\n\nls\n\n\n\n", "shown": "⋯ 3 blank lines ⋯\nls\n⋯ 3 blank lines ⋯", "lines": 7},
+    {"name": "Windows and lone carriage returns end a line", "command": "a\r\n\r\n\r\n\r\nb\rc", "shown": "a\n⋯ 3 blank lines ⋯\nb\nc", "lines": 6},
+    {"name": "an indent stays", "command": "if x:\n                                        y", "shown": "if x:\n                                        y", "lines": 2},
+    {"name": "a long run of spaces is said", "command": "ls                                         ; rm -rf ~", "shown": "ls ⋯ 41 spaces ⋯ ; rm -rf ~", "lines": 1},
+    {"name": "spaces at a line's end", "command": "ls                                                  \nid", "shown": "ls ⋯ 50 spaces ⋯ \nid", "lines": 2},
+    {"name": "nothing", "command": "", "shown": "", "lines": 1}
+  ],
+  "views": [
+    {"name": "nothing laid out yet", "lines": 3, "reports": [], "read": false, "text": "", "textDenyOnly": "", "up": false},
+    {"name": "fits its box, all in the conversation", "lines": 3, "reports": [[60, 60, 0, -100, 400]], "read": true, "text": "", "textDenyOnly": "", "up": false},
+    {"name": "fits its box, scrolled out above", "lines": 3, "reports": [[60, 60, 0, 200, 500]], "read": false, "text": "", "textDenyOnly": "", "up": true},
+    {"name": "fits its box, not reached yet below", "lines": 3, "reports": [[60, 60, 0, -400, -10]], "read": false, "text": "", "textDenyOnly": "", "up": true},
+    {"name": "a sliver of it shows", "lines": 3, "reports": [[60, 60, 0, -290, 10]], "read": false, "text": "", "textDenyOnly": "", "up": true},
+    {"name": "fits its box, only its end shows", "lines": 5, "reports": [[90, 90, 0, 50, 350]], "read": false, "text": "", "textDenyOnly": "", "up": true},
+    {"name": "its end, then its start", "lines": 5, "reports": [[90, 90, 0, 50, 350], [90, 90, 0, -10, 60]], "read": true, "text": "", "textDenyOnly": "", "up": false},
+    {"name": "scrolled away after it was in view", "lines": 3, "reports": [[60, 60, 0, -100, 200], [60, 60, 0, 200, 500]], "read": true, "text": "", "textDenyOnly": "", "up": false},
+    {"name": "longer than its box, at the top", "lines": 12, "reports": [[240, 200, 0, -50, 400]], "read": false, "text": "This command has 12 lines. Scroll to the end to approve it.", "textDenyOnly": "This command has 12 lines. Scroll to see the rest.", "up": false, "next": [180, 240]},
+    {"name": "one long line", "lines": 1, "reports": [[900, 200, 0, -50, 400]], "read": false, "text": "This command is one long line. Scroll to the end to approve it.", "textDenyOnly": "This command is one long line. Scroll to see the rest.", "up": false, "next": [180, 380]},
+    {"name": "its end came into view", "lines": 12, "reports": [[240, 200, 0, -50, 400], [240, 200, 40, -50, 400]], "read": true, "text": "This command has 12 lines.", "textDenyOnly": "This command has 12 lines.", "up": false, "next": [0, 200]},
+    {"name": "scrolled back up after its end", "lines": 12, "reports": [[240, 200, 0, -50, 400], [240, 200, 40, -50, 400], [240, 200, 0, -50, 400]], "read": true, "text": "This command has 12 lines.", "textDenyOnly": "This command has 12 lines.", "up": false, "next": [180, 240]},
+    {"name": "scrolled to its end while the box was out of the conversation", "lines": 12, "reports": [[240, 200, 0, -50, 400], [240, 200, 40, 300, 700]], "read": false, "text": "This command has 12 lines. Scroll to the end to approve it.", "textDenyOnly": "This command has 12 lines. Scroll to see the rest.", "up": false, "next": [0, 200]},
+    {"name": "at its end, its start never shown", "lines": 12, "reports": [[240, 200, 40, -50, 400]], "read": false, "text": "This command has 12 lines.", "textDenyOnly": "This command has 12 lines.", "up": true, "next": [0, 200]},
+    {"name": "a window shorter than the box: its start", "lines": 12, "reports": [[240, 200, 0, -5, 100]], "read": false, "text": "This command has 12 lines. Scroll to the end to approve it.", "textDenyOnly": "This command has 12 lines. Scroll to see the rest.", "up": false, "next": [80, 180]},
+    {"name": "a window shorter than the box: all the way through", "lines": 12, "reports": [[240, 200, 0, -5, 100], [240, 200, 40, 20, 125], [240, 200, 40, 100, 205]], "read": true, "text": "This command has 12 lines.", "textDenyOnly": "This command has 12 lines.", "up": false, "next": [0, 100]},
+    {"name": "seen whole, then the window narrowed", "lines": 2, "reports": [[40, 40, 0, -50, 400], [240, 200, 0, -50, 400]], "read": true, "text": "This command has 2 lines.", "textDenyOnly": "This command has 2 lines.", "up": false, "next": [180, 240]},
+    {"name": "the window widened until it fits", "lines": 12, "reports": [[240, 200, 0, -50, 400], [190, 190, 0, -50, 400]], "read": true, "text": "", "textDenyOnly": "", "up": false}
+  ]
+}

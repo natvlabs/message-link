@@ -8,9 +8,10 @@ using MessageLink.Protocol;
 namespace MessageLink.Server.Network;
 
 // The page's paths. Each section declares its own once (Route): the methods it takes, how large a signed-in browser's
-// form may be, what answers it, whether the part of the server it needs is there, and which entry of the page's list it
-// lights. What the door serves, the 405s, the form's size and the dispatch all come from that one table;
-// ServerPageRouteChecks holds every path's facts.
+// form may be, whether each step it does asks for the password again (PasswordRule), what answers it, whether the part of
+// the server it needs is there, and which entry of the page's list it lights. What the door serves, the 405s, the form's
+// size, the password drawn on a form and checked on what it sends, and the dispatch all come from that one table;
+// ServerPageChecks holds every path's facts.
 internal sealed partial class ServerPage
 {
     [Flags]
@@ -27,14 +28,42 @@ internal sealed partial class ServerPage
         public HttpRequest Request => Context.Request;
         public HttpResponse Response => Context.Response;
         public bool Post => Form is not null;
+        /// <summary>What a POST's form does, found once by the dispatch: what answers it goes by this, never by the
+        /// form's button.</summary>
+        public PageStep Step => StepOf(Context);
         // A value from the form on a POST, from the query on a GET.
         public string Field(string name) => (Post ? Form![name] : Request.Query[name]).ToString();
     }
 
-    /// <param name="Verbs">The methods it takes; any other is answered 405 before a form is read.</param>
-    /// <param name="Answer">What answers it, once the method, the form and the sign-in are through.</param>
-    private sealed record Route(string Path, Verbs Verbs, Func<ServerPage, Call, Task> Answer)
+    /// <summary>One thing a path's form does: its button's word (<c>do</c>; "" on a path that does one thing) and what
+    /// it asks for.</summary>
+    private sealed record PageStep(string Button, PasswordRule Rule);
+
+    /// <summary>One path of the page. It takes a form only when made with what that form's steps ask for, so no step can
+    /// be added without saying so.</summary>
+    private sealed record Route
     {
+        /// <summary>A path that only shows something.</summary>
+        public Route(string path, Func<ServerPage, Call, Task> answer) => (Path, Answer) = (path, answer);
+
+        /// <summary>A path whose form does one thing.</summary>
+        public Route(string path, PasswordRule step, Func<ServerPage, Call, Task> answer) : this(path, answer) => Steps = Table([new("", step)]);
+
+        /// <summary>A path whose form does what its button says (<c>do</c>): any other button does nothing.</summary>
+        public Route(string path, IReadOnlyDictionary<string, PasswordRule> steps, Func<ServerPage, Call, Task> answer) : this(path, answer) => Steps = Table(steps.Select(step => new PageStep(step.Key, step.Value)));
+
+        private static FrozenDictionary<string, PageStep> Table(IEnumerable<PageStep> steps) => steps.ToFrozenDictionary(step => step.Button, StringComparer.Ordinal);
+
+        public string Path { get; }
+        /// <summary>What answers it, once the method, the form and the sign-in are through.</summary>
+        public Func<ServerPage, Call, Task> Answer { get; }
+        /// <summary>What its form can do, by its button (`do`; "" when it does one thing); null for one that takes no
+        /// form.</summary>
+        public FrozenDictionary<string, PageStep>? Steps { get; }
+        /// <summary>It takes a form alone, with nothing to show at its address.</summary>
+        public bool PostOnly { get; init; }
+        /// <summary>The methods it takes; any other is answered 405 before a form is read.</summary>
+        public Verbs Verbs => Steps is null ? Verbs.Get : PostOnly ? Verbs.Post : Verbs.Both;
         public Stage Stage { get; init; } = Stage.SignedIn;
         /// <summary>The most a signed-in browser's form may send here; anyone else's is held to
         /// <see cref="MaxBody"/>.</summary>
@@ -45,6 +74,11 @@ internal sealed partial class ServerPage
         public string Place { get; init; } = "/";
 
         public bool Takes(bool get) => (Verbs & (get ? Verbs.Get : Verbs.Post)) != 0;
+
+        /// <summary>The step a form with <paramref name="buttons"/> does; null unless it names exactly one of the
+        /// path's (a path with one step needs no name).</summary>
+        public PageStep? Step(Microsoft.Extensions.Primitives.StringValues buttons) =>
+            Steps is null ? null : Steps.GetValueOrDefault("") ?? (buttons is [{ } button] ? Steps.GetValueOrDefault(button) : null);
     }
 
     private static readonly Lazy<FrozenDictionary<string, Route>> Routes = new(() =>
@@ -54,6 +88,23 @@ internal sealed partial class ServerPage
 
     /// <summary>Whether a request is one of the page's (any other path stays the door's 404).</summary>
     public static bool Serves(string? path) => path is not null && Routes.Value.ContainsKey(path);
+
+    /// <summary>What every step of the page asks for, by its path and its form's button, for the checks.</summary>
+    internal static IEnumerable<(string Path, string Button, PasswordRule Rule)> StepRules =>
+        Routes.Value.Values.SelectMany(route => (route.Steps ?? FrozenDictionary<string, PageStep>.Empty).Values.Select(step => (route.Path, step.Button, step.Rule)));
+
+    // What the form that posts to `action` (its query aside) with `button` asks for.
+    private static PasswordRule RuleAt(string action, string? button)
+    {
+        var path = action.IndexOf('?') is var query and >= 0 ? action[..query] : action;
+        return Routes.Value.GetValueOrDefault(path)?.Step(button)?.Rule ?? throw new InvalidOperationException("no_such_step");
+    }
+
+    // What the form being answered does: found once, by the dispatch, so what answers it and what checks its password
+    // can't take it for another.
+    private const string StepItem = "page-step";
+
+    private static PageStep StepOf(HttpContext context) => context.Items[StepItem] as PageStep ?? throw new InvalidOperationException("no_step");
 
     /// <summary>Every path's facts, for the checks: its methods, stage, form size, whether it can be absent, and its
     /// entry.</summary>
@@ -69,25 +120,25 @@ internal sealed partial class ServerPage
 
     private static IEnumerable<Route> CoreRoutes =>
     [
-        new(LogoPath, Verbs.Get, (page, call) => AssetAsync(call.Context, Logo.Value, "image/png", "max-age=86400")) { Stage = Stage.Asset },
-        new(PicturesPath, Verbs.Get, (page, call) => AssetAsync(call.Context, Pictures.Value, "image/png", "max-age=86400")) { Stage = Stage.Asset },
-        new(FontPath, Verbs.Get, (page, call) => AssetAsync(call.Context, Font.Value, "font/woff2", "max-age=31536000, immutable")) { Stage = Stage.Asset },
-        new("/login", Verbs.Both, (page, call) => page.LoginAsync(call)) { Stage = Stage.Open },
-        new("/", Verbs.Get, (page, call) => page.HomeAsync(call)),
-        new("/logout", Verbs.Post, (page, call) =>
+        new(LogoPath, (page, call) => AssetAsync(call.Context, Logo.Value, "image/png", "max-age=86400")) { Stage = Stage.Asset },
+        new(PicturesPath, (page, call) => AssetAsync(call.Context, Pictures.Value, "image/png", "max-age=86400")) { Stage = Stage.Asset },
+        new(FontPath, (page, call) => AssetAsync(call.Context, Font.Value, "font/woff2", "max-age=31536000, immutable")) { Stage = Stage.Asset },
+        new("/login", PasswordRule.EveryTime("sign_in"), (page, call) => page.LoginAsync(call)) { Stage = Stage.Open },
+        new("/", (page, call) => page.HomeAsync(call)),
+        new("/logout", PasswordRule.None("ends every sign-in and gives none"), (page, call) =>
         {
             var kept = page.SignOutEverywhere();
             call.Response.Cookies.Delete(CookieName, Cookie(DateTimeOffset.UnixEpoch));
             Redirect(call.Response, kept ? "/login" : "/login?signed_out=unsaved");
             return Task.CompletedTask;
-        }),
-        new("/pair", Verbs.Both, (page, call) => page.PairAsync(call)),
-        new("/devices/details", Verbs.Get, (page, call) => page.DeviceDetailsAsync(call.Context, call.Request.Query["id"].ToString())),
-        new("/devices/remove", Verbs.Both, (page, call) => page.RemoveDeviceAsync(call.Context, call.Field("id"), call.Form, call.Token)),
-        new("/devices/rename", Verbs.Both, (page, call) => page.RenameDeviceAsync(call.Context, call.Field("id"), call.Form, call.Token)),
-        new("/accounts/voice-links", Verbs.Post, (page, call) => page.SetVoiceLinksAsync(call)),
-        new("/accounts/remove", Verbs.Both, (page, call) => page.RemoveAccountAsync(call.Context, call.Field("id"), call.Form, call.Token)),
-        new("/mirror", Verbs.Post, (page, call) => page.MirrorAsync(call)) { Place = "/manage/sync" },
+        }) { PostOnly = true },
+        new("/pair", PasswordRule.EveryTime("pair"), (page, call) => page.PairAsync(call)),
+        new("/devices/details", (page, call) => page.DeviceDetailsAsync(call.Context, call.Request.Query["id"].ToString())),
+        new("/devices/remove", PasswordRule.UnlessRecent("remove"), (page, call) => page.RemoveDeviceAsync(call.Context, call.Field("id"), call.Form, call.Token)),
+        new("/devices/rename", PasswordRule.None("a new name gives nobody anything"), (page, call) => page.RenameDeviceAsync(call.Context, call.Field("id"), call.Form, call.Token)),
+        new("/accounts/voice-links", PasswordRule.None("a switch for an account already here"), (page, call) => page.SetVoiceLinksAsync(call)) { PostOnly = true },
+        new("/accounts/remove", PasswordRule.UnlessRecent("remove_account"), (page, call) => page.RemoveAccountAsync(call.Context, call.Field("id"), call.Form, call.Token)),
+        new("/mirror", PasswordRule.None("the check the server makes by itself every half hour"), (page, call) => page.MirrorAsync(call)) { PostOnly = true, Place = "/manage/sync" },
     ];
 
     private static async Task AssetAsync(HttpContext context, byte[] bytes, string type, string cache)
@@ -168,6 +219,7 @@ internal sealed partial class ServerPage
         var section = Section((post ? form!["section"] : request.Query["section"]).ToString());
         if (route is { Stage: Stage.Open })
         {
+            if (post) context.Items[StepItem] = route.Step(form!["do"]);
             Answering?.Invoke(route.Path);
             await route.Answer(this, new(context, route.Path, form, "", session, section)).ConfigureAwait(false);
             return;
@@ -202,6 +254,19 @@ internal sealed partial class ServerPage
         {
             Redirect(response, "/");
             return;
+        }
+        // A place of the page's list, opened: setup is finished, or was left for it. What setup leads through is none
+        // of them.
+        if (get && route.Path == route.Place) passwordAgain.SetupOver(session);
+        if (post)
+        {
+            // A form that names none of its path's steps, or more than one, does nothing.
+            if (route.Step(form!["do"]) is not { } step)
+            {
+                Redirect(response, "/");
+                return;
+            }
+            context.Items[StepItem] = step;
         }
         await route.Answer(this, call).ConfigureAwait(false);
     }

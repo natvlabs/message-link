@@ -79,8 +79,9 @@ import (
 // Deliberately not in it: e2ee.db (the device identity and Signal sessions — restored anywhere else they clone this
 // computer's device), encrypted.on, the session and its cookies, the archive walk markers, the store's own rebuild
 // mark (vacuum_owed), rows hung on a message that
-// is not there to show them, and receipts still waiting for a message this computer never had (receipt_waiting),
-// which are given up after a week anyway.
+// is not there to show them, receipts still waiting for a message this computer never had (receipt_waiting), which are
+// given up after a week anyway, and take-backs waiting the same way (early_unsend): Messenger redelivers such a message
+// only to the device the backup leaves out.
 const backupFormat = "messagelink.messenger.history"
 const backupVersion = 1
 
@@ -1038,6 +1039,7 @@ func closeRows(rows *sql.Rows) error {
 //   - a deletion the backup knows of removes the message here too and is recorded, so it stays deleted;
 //   - a conversation, person or pairing known here keeps what it has, and the backup only fills gaps — except a later
 //     conversation deletion, whose cutoff is applied;
+//   - nothing of a message comes back when somebody else's message is held under its id here (authorship.go).
 //   - reactions come back only with a message that came back. One already here keeps its own, because a reaction
 //     taken away leaves no record that could show the backup's copy is stale;
 //   - a read or delivery position only ever moves forward, here as live, and only in a conversation held here.
@@ -1136,7 +1138,9 @@ type importPlan struct {
 	attachments map[string][][]byte
 	reactions   map[int64][]byte
 	// What actually went in, for putting back on screen.
-	inserted         bool
+	inserted bool
+	// What its waiting take-backs came to, for memory to settle once the page is committed.
+	early            earlyOutcome
 	addedMedia       []*backupMedia
 	addedAttachments []*backupAttachment
 	addedShare       bool
@@ -1230,6 +1234,9 @@ func (a *adapter) importPage(ctx context.Context, kept *messageStore, page *back
 	committed = true
 	// Imported messages may sit inside a deleted conversation's purged range.
 	kept.forgetPurges()
+	for _, plan := range plans {
+		a.chats.settleEarly(plan.message.ID, plan.early)
+	}
 	for _, id := range forgotten {
 		if key, found := a.chats.forgetDeleted(id); found {
 			shown.deleted(key, id)
@@ -1419,8 +1426,19 @@ func (a *adapter) importMessage(ctx context.Context, tx *sql.Tx, plan *importPla
 		return nil
 	}
 	plan.key = a.chats.canonicalThread(m.Thread, m.Encrypted)
+	by := author{plan.key, m.Sender}
+	if !a.chats.mayImport(by, m.ID, m.Encrypted) {
+		refuse()
+		return nil
+	}
 	if plan.state == planInsert {
-		if cutoff := a.chats.cutoffOf(plan.key); (cutoff > 0 && m.At <= cutoff) || a.chats.isRevoked(m.ID) {
+		plan.early = a.chats.meetEarly(by, m.ID)
+		if plan.early != earlyNone {
+			if err := settleEarlyOn(ctx, tx, by, m.ID, plan.early); err != nil {
+				return err
+			}
+		}
+		if cutoff := a.chats.cutoffOf(plan.key); (cutoff > 0 && m.At <= cutoff) || a.chats.isTakenBack(by, m.ID) {
 			plan.state = planRefused
 			refuse()
 			return nil
@@ -1436,21 +1454,23 @@ func (a *adapter) importMessage(ctx context.Context, tx *sql.Tx, plan *importPla
 		if count, _ := written.RowsAffected(); count > 0 {
 			plan.inserted = true
 			sections.Messages.Added++
-		} else {
-			// Something arrived since the page was planned: a deletion refuses it, anything else means it is here now.
-			var gone int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM deleted_message WHERE id = ?`, m.ID).Scan(&gone); err != nil {
-				return err
-			}
-			if gone > 0 {
-				plan.state = planRefused
-				refuse()
-				return nil
-			}
-			plan.state = planExisting
-			sections.Messages.Skipped++
 		}
-	} else {
+	}
+	// Here already, or since the page was planned. Asked before anything that hangs on it, and asked by a write that
+	// changes nothing, since a transaction that begins by reading is refused its write when another is under way
+	// (authorship.go). No row answers for a message somebody else's id holds, and for one deleted meanwhile.
+	if !plan.inserted {
+		same, err := tx.ExecContext(ctx, `UPDATE encrypted_message SET thread = thread
+			WHERE id = ? AND (encrypted = 0 AND ? = 0 OR `+authored("?", "?")+`)`, m.ID, m.Encrypted, m.Sender, plan.key, plan.key)
+		if err != nil {
+			return err
+		}
+		if count, _ := same.RowsAffected(); count == 0 {
+			plan.state = planRefused
+			refuse()
+			return nil
+		}
+		plan.state = planExisting
 		sections.Messages.Skipped++
 	}
 	for index := range m.Media {
@@ -1539,12 +1559,12 @@ func (a *adapter) importMessage(ctx context.Context, tx *sql.Tx, plan *importPla
 // message was added.
 func (a *adapter) showImported(plan *importPlan, shown *importChanges) bool {
 	m := plan.message
-	fresh := plan.inserted && !a.chats.hasMessage(plan.key, m.ID)
+	fresh := plan.inserted && !a.chats.holdsAnywhere(m.ID)
 	if fresh {
 		// A message put in beneath a reader's face can take the face over, and a receipt waiting for it settles and
 		// moves positions (settleWaitingReceipts). The rows either changes are redrawn with it.
 		faces := a.chats.facesFrom(plan.key, m.At)
-		if touched := a.chats.addEncrypted(plan.key, m.ID, m.Sender, m.Body, m.Reply, m.At, m.Encrypted); touched.empty() {
+		if touched := a.chats.addKept(plan.key, m.ID, m.Sender, m.Body, m.Reply, m.At, m.Encrypted); touched.empty() {
 			fresh = false
 		} else {
 			for chat, ids := range touched.Receipts {
@@ -1590,7 +1610,7 @@ func (a *adapter) showImported(plan *importPlan, shown *importChanges) bool {
 			if text == "" {
 				text = m.Body
 			}
-			a.chats.addEncrypted(plan.key, m.ID, m.Sender, text, m.Reply, m.At)
+			a.chats.addKept(plan.key, m.ID, m.Sender, text, m.Reply, m.At, true)
 			for _, media := range items {
 				if media.item != nil {
 					a.chats.attachSecure(plan.key, m.ID, m.At, media.item, media.held)
@@ -1839,10 +1859,19 @@ func (s *store) cutoffOf(key int64) int64 {
 	return 0
 }
 
-func (s *store) isRevoked(id string) bool {
+// Whether a backup's message can be the one held under its id, when one is. Facebook gives ordinary messages their ids, so
+// two of those are the same message; any other is its author's alone (authorship.go).
+func (s *store) mayImport(by author, id string, encrypted bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.revoked[id]
+	held, current := s.heldMessage(by.thread, id)
+	return current == nil || !encrypted && !current.encrypted || by.mayChange(held, s.hybrid)
+}
+
+func (s *store) isTakenBack(by author, id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.takenBack(by, id)
 }
 
 func (s *store) hasMessage(key int64, id string) bool {

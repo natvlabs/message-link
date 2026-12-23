@@ -94,7 +94,7 @@ try {
                 if ($LASTEXITCODE -ne 0) { throw 'The door''s modules could not be listed.' }
                 foreach ($line in ($modules | Where-Object { $_ } | Sort-Object -Unique -Culture '')) {
                     $module, $dir = $line.Split(' ', 2)
-                    if (-not $dir -or $module.StartsWith('messagelink.local/tailnet-door@', [StringComparison]::Ordinal)) { continue }
+                    if (-not $dir -or $module.StartsWith('messagelink.local/', [StringComparison]::Ordinal)) { continue }
                     $files = @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -match '^(LICEN[CS]E|COPYING|NOTICE|PATENTS)' })
                     if ($files.Count -eq 0) { throw "Tailnet door: no licence file in $module." }
                     $into = Join-Path $tailnetLicences ($module.Replace('/', '\'))

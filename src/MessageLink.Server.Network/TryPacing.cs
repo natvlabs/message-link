@@ -59,6 +59,8 @@ internal sealed class TryPacing(TimeProvider time, PacingRules rules)
         claim = default;
         lock (gate)
         {
+            // Before the table: a try refused here is not remembered, so a burst from many sources can't fill it.
+            if (now < nextAnywhere) return false;
             if (sources.TryGetValue(source, out var from))
             {
                 if (Forgotten(from, now)) from.Wrong = 0;
@@ -72,7 +74,7 @@ internal sealed class TryPacing(TimeProvider time, PacingRules rules)
                 }
                 if (rules.RememberEveryTry) sources[source] = from = new Source { Last = now, Next = now };
             }
-            if (now < nextAnywhere || from is not null && now < from.Next) return false;
+            if (from is not null && now < from.Next) return false;
             nextAnywhere = now + GlobalSpacing;
             if (from is not null) from.Last = now;
             claim = new(source, now, nextAnywhere);

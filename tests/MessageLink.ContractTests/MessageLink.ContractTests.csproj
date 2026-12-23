@@ -35,6 +35,7 @@
     <Compile Include="../../src/MessageLink.App/Services/AppPresence.cs" Link="AppPresence.cs" />
     <Compile Include="../../src/MessageLink.App/Services/ShownJumpList.cs" Link="ShownJumpList.cs" />
     <Compile Include="../../src/MessageLink.App/Services/AppBusy.cs" Link="AppBusy.cs" />
+    <Compile Include="../../src/MessageLink.App/Services/OnScreenRead.cs" Link="OnScreenRead.cs" />
     <Compile Include="../../src/MessageLink.App/Services/EmoticonReplacement.cs" Link="EmoticonReplacement.cs" />
     <Compile Include="../../src/MessageLink.App/Services/NotificationActivationArguments.cs" Link="NotificationActivationArguments.cs" />
     <Compile Include="../../src/MessageLink.App/Services/NotificationAccountScope.cs" Link="NotificationAccountScope.cs" />

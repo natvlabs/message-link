@@ -128,7 +128,7 @@ internal static class ServerHostChecks
         }
     }
 
-    private static bool MakeJunction(string link, string target)
+    internal static bool MakeJunction(string link, string target)
     {
         var start = new System.Diagnostics.ProcessStartInfo("cmd.exe") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add("/c");

@@ -128,7 +128,7 @@ internal static partial class ServerBackupChecks
         await RestoredMark.WriteAsync(path, protector, now, now.AddDays(-1));
         var mark = (await RestoredMark.LoadAsync(path, protector))!;
         var hashes = Enumerable.Range(0, 24).Select(i => SHA256.HashData(BitConverter.GetBytes(i))).ToArray();
-        await Task.WhenAll(hashes.Select(hash => Task.Run(() => mark.NoteRevokedAsync(hash))));
+        await Task.WhenAll(hashes.Select(hash => Task.Run(async () => { mark.NoteRevoked(hash); await mark.KeepAsync(); })));
         var kept = (await RestoredMark.LoadAsync(path, protector))!;
         Check(hashes.All(hash => !kept.RefusesAsRestored(hash, now)) && !File.Exists(path + ".tmp"), "a removal made at the same time as another was lost");
         Console.WriteLine("PASS Devices removed at the same time after a restore are all kept as removed");

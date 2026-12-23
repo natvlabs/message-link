@@ -4,6 +4,8 @@ using System.Text.Json.Nodes;
 using MessageLink.App.Services.Hermes;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
+using MessageLink.Presentation.Services;
+using MessageLink.Presentation.ViewModels;
 using static HermesChecks;
 
 // Hermes's approvals: a command Hermes holds arrives in the run's events as approval.request and is answered at
@@ -17,6 +19,7 @@ internal static class HermesApprovalChecks
     public static async Task RunAsync()
     {
         Parsing();
+        Shown();
         await ApproveAsync();
         await DenyAsync();
         await NoLongerWaitingAsync();
@@ -25,13 +28,15 @@ internal static class HermesApprovalChecks
         await TurnEndAsync();
         await UnknownAsync();
         await OneAnswerAtATimeAsync();
+        Console.WriteLine("PASS HermesApproval: parsed, approved once or denied, no longer waiting, expired, closed, unknown and one answer at a time");
         await RestartAsync();
         await CutAsync();
+        await SavedByAnEarlierVersionAsync();
         await UnsaidWaitAsync();
         await AnswerOutAtDeadlineAsync();
         await UnknownThenDeadlineAsync();
         await WireAsync();
-        Console.WriteLine("PASS HermesApproval: parsed, shown, approved once or denied, no longer waiting, expired, closed, unknown, restart and the wire");
+        Console.WriteLine("PASS HermesApproval: held again after a restart, judged again when an earlier version saved it, denied only when not all shown, unsaid waits, late answers and the wire");
     }
 
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
@@ -100,6 +105,26 @@ internal static class HermesApprovalChecks
             var tricked = One(Request(command: "ls" + hidden + " -la"))!;
             Check(tricked.Cut && tricked.Command.Contains('�') && !tricked.Command.Contains(hidden[0]), "a hidden character is shown and the command can only be denied");
         }
+        // Outside the basic plane, and letters drawn as nothing: tag letters spelling words, a Hangul filler, the braille
+        // blank, a selector with no emoji under it, a joiner between ordinary letters.
+        foreach (var hidden in new[] { "\U000E0072\U000E006D", "\U000E0001", "\u3164", "\uFFA0", "\u2800", "\u115F", "\u034F", "\uFE0F", "\U000E0100", "\u200D", "\u2028" })
+        {
+            var tricked = One(Request(command: "ls" + hidden + " -la"))!;
+            Check(tricked.Cut && tricked.Command.Contains('\uFFFD') && !tricked.Command.Contains(hidden, StringComparison.Ordinal),
+                $"U+{char.ConvertToUtf32(hidden, 0):X4} is shown as hidden and the command can only be denied");
+        }
+        // What an emoji or a script needs to be drawn as it is hides nothing.
+        foreach (var drawn in new[] { "\u2764\uFE0F", "\U0001F468\u200D\U0001F469\u200D\U0001F467", "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", "1\uFE0F\u20E3",
+            "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645" })
+        {
+            var ordinary = One(Request(command: "echo " + drawn))!;
+            Check(!ordinary.Cut && ordinary.Command == "echo " + drawn, $"U+{char.ConvertToUtf32(drawn, 0):X4} and what goes with it stay as written");
+        }
+        Check(One(Request(command: "echo \U0001F3F4\U000E0072\U000E006D\U000E007F"))!.Cut, "tag letters that name no flag are hidden words");
+        // A request that names no command is one nobody can read: denied only, in words of its own.
+        foreach (var none in new[] { "", " \t\n" }) Check(One(Request(command: none))!.Cut, "no command is denied only");
+        Check(AgentApprovals.CutText(new("", null, AgentApprovalStates.Pending, Cut: true)) == HermesBackend.NoCommandRefusal
+            && AgentApprovals.CutText(new("ls…", null, AgentApprovalStates.Pending, Cut: true)) == HermesBackend.CutRefusal, "the client's words are the server's");
         var lines = One(Request(command: "cd /tmp\n\tls -la"))!;
         Check(!lines.Cut && lines.Command == "cd /tmp\n\tls -la", "line breaks and tabs are kept and approvable");
         Check(One(Request(timeout: null))!.Wait is null, "no timeout_s: Hermes's wait is unknown, never assumed");
@@ -111,6 +136,67 @@ internal static class HermesApprovalChecks
         var deny = JsonNode.Parse(HermesClient.ApprovalBody(fenced!, approve: false))!.AsObject();
         Check(deny.Select(p => p.Key).SequenceEqual(["request_id", "execution_generation", "choice"]) && deny["choice"]!.GetValue<string>() == "deny"
             && deny["execution_generation"]!.GetValue<long>() == 3, "exactly the fields session authority takes, with its generation");
+    }
+
+    // How the command is drawn and when Approve can be pressed: the table the phone's ApprovalsTest holds its own to, and
+    // the row a window binds.
+    private static void Shown()
+    {
+        using var file = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot(), "tests", "MessageLink.ContractTests", "Fixtures", "approval-command-cases.json")));
+        var commands = file.RootElement.GetProperty("commands").EnumerateArray().ToArray();
+        var views = file.RootElement.GetProperty("views").EnumerateArray().ToArray();
+        Check(commands.Length >= 10 && views.Length >= 8, "the table is there");
+        foreach (var item in commands)
+        {
+            var (shown, lines) = AgentApprovals.Command(Approval(item.GetProperty("command").GetString()!));
+            Check(shown == item.GetProperty("shown").GetString() && lines == item.GetProperty("lines").GetInt32(), $"\"{item.GetProperty("name").GetString()}\" drawn \"{shown}\", {lines} lines");
+        }
+        foreach (var item in views)
+        {
+            var lines = item.GetProperty("lines").GetInt32();
+            var row = Row(Approval(string.Join('\n', Enumerable.Repeat("x", lines))));
+            var denyOnly = Row(Approval(string.Join('\n', Enumerable.Repeat("x", lines))) with { Cut = true });
+            var reports = item.GetProperty("reports").EnumerateArray().Select(r => r.EnumerateArray().Select(n => n.GetDouble()).ToArray())
+                .Select(r => new CommandBox(r[0], r[1], r[2], r[3], r[4])).ToArray();
+            foreach (var report in reports)
+                foreach (var told in new[] { row, denyOnly }) told.CommandInView(report);
+            Check(row.ApprovalRead == item.GetProperty("read").GetBoolean() && row.ApprovalLength == item.GetProperty("text").GetString()
+                && denyOnly.ApprovalLength == item.GetProperty("textDenyOnly").GetString(), $"\"{item.GetProperty("name").GetString()}\" read {row.ApprovalRead}, \"{row.ApprovalLength}\"");
+            Check((row.ApprovalStatus == AgentApprovals.ReadFirstText) == item.GetProperty("up").GetBoolean() && denyOnly.ApprovalStatus != AgentApprovals.ReadFirstText,
+                $"\"{item.GetProperty("name").GetString()}\" says \"{row.ApprovalStatus}\"");
+            if (item.TryGetProperty("next", out var next))
+                Check(AgentApprovals.Next(reports[^1]) == (next[0].GetDouble(), next[1].GetDouble()), $"\"{item.GetProperty("name").GetString()}\" goes on to {AgentApprovals.Next(reports[^1])}");
+        }
+        // The row tells its view of a change once, and not of a report that changes nothing.
+        var changing = Row(Approval("ls"));
+        var heard = new List<string?>();
+        changing.PropertyChanged += (_, change) => heard.Add(change.PropertyName);
+        changing.CommandInView(new(240, 200, 0, -50, 400));
+        changing.CommandInView(new(240, 200, 10, -40, 410));
+        Check(changing.Revision == 1 && !changing.ApprovalRead, "one change");
+        changing.CommandInView(new(240, 200, 40, -50, 400));
+        Check(changing.Revision == 2 && changing.ApprovalRead && heard.Contains(nameof(MessageItemViewModel.ApprovalRead)), "and the end");
+        // An answer on its way holds its own request's buttons and no other's, and what it came to is said with it, until the request stands otherwise.
+        var other = Row(Approval("id"));
+        other.CommandInView(new(20, 20, 0, -50, 400));
+        Check(!Row(Approval("ls")).BeginApprovalAnswer(approve: true), "a command not in view yet isn't approved");
+        Check(changing.BeginApprovalAnswer(approve: true) && changing is { CanPressApprove: false, CanPressDeny: false } && other is { CanPressApprove: true, CanPressDeny: true },
+            "only the one answered waits");
+        Check(!changing.BeginApprovalAnswer(approve: false), "one answer at a time");
+        changing.EndApprovalAnswer("Hermes isn't reachable. Try again.");
+        Check(changing is { CanPressApprove: true, CanPressDeny: true, ApprovalError: "Hermes isn't reachable. Try again." } && !other.HasApprovalError, "back, and said on its own card");
+        changing.UpdateFrom(Row(Approval("ls") with { State = AgentApprovalStates.Denied }).Row);
+        Check(!changing.HasApprovalError, "answered elsewhere since");
+        // An answer that may not have arrived stays said beside where to look.
+        Check(AgentApprovals.Status(Approval("ls") with { State = AgentApprovalStates.Unknown }, DateTimeOffset.UtcNow, TimeZoneInfo.Utc, new CommandView(false, false, true))
+            == "Your answer may not have reached Hermes. Answer again while it waits. " + AgentApprovals.ReadFirstText, "both said");
+        Console.WriteLine($"PASS HermesApproval command: {commands.Length} commands drawn whole and {views.Length} ways through one, Approve only once it has been in view in the conversation (the phone holds the same table)");
+
+        static AgentApproval Approval(string command) => new(command, null, AgentApprovalStates.Pending, DateTimeOffset.UtcNow.AddHours(1));
+        static MessageItemViewModel Row(AgentApproval approval) => new(
+            new ChatMessage("hermes:mltest:1", "hermes:mltest", "hermes:mltest:agent", "Hermes", DateTimeOffset.UtcNow, "1", "", "approval", false, false, false,
+                null, null, [], [], new(null, null, null, null, new Dictionary<string, bool?>())) { Approval = approval },
+            null, new ChatSummary("hermes:mltest", "hermes", "Hermes", "Hermes", "single", null, 0, false, false, false, false, null, null, [], null, null, ChatCapabilities.Unknown, [], 0), new Dictionary<string, ChatMessage>());
     }
 
     private static async Task ApproveAsync()
@@ -301,6 +387,35 @@ internal static class HermesApprovalChecks
         Check(await rig.Backend.AnswerApprovalAsync("hermes:mltest", card.Id, approve: false) == AgentApprovalStates.Denied
             && rig.Hermes.Approvals.Single().Body.Contains("\"choice\":\"deny\"", StringComparison.Ordinal), "denied");
         rig.Hermes.HoldBeforeEnd.SetResult();
+    }
+
+    // A request an earlier version saved is judged again when it is held again, as this one judges a new one: its marks and
+    // its refusal are saved with it, so every client shows them.
+    private static async Task SavedByAnEarlierVersionAsync()
+    {
+        foreach (var (command, shown, refusal) in new[]
+        {
+            ("ls \u2060-la", "ls \uFFFD-la", HermesBackend.CutRefusal), ("", "", HermesBackend.NoCommandRefusal), ("ls -la", "ls -la", null),
+        })
+        {
+            await using var rig = await Rig.StartAsync();
+            rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            rig.Hermes.Script = _ => Turn(Request(command: command));
+            var card = await HeldAsync(rig);
+            await rig.Backend.CloseAsync();
+            var store = new HermesStore(rig.Root, rig.Sealer);
+            var thread = (await store.ReadThreadAsync("mltest"))!;
+            await store.SaveThreadAsync(thread with { Messages = [.. thread.Messages.Select(m => m.Id == card.Id ? m with { Approval = m.Approval! with { Command = command, Cut = false } } : m)] });
+            rig.Boot();
+            await Until(() => rig.Log.Any(l => l.StartsWith("hermes run resumed kind=message", StringComparison.Ordinal) && l.EndsWith("approvals=1", StringComparison.Ordinal)), "held again");
+            var again = (await StateAsync(rig, card.Id))!;
+            Check(again.Command == shown && again.Cut == refusal is not null && again.State == AgentApprovalStates.Pending, $"\"{command}\" held as \"{again.Command}\", cut {again.Cut}");
+            string? said = null;
+            try { await rig.Backend.AnswerApprovalAsync("hermes:mltest", card.Id, approve: true); } catch (ArgumentException refused) { said = refused.Message; }
+            Check(said == refusal && rig.Hermes.Approvals.Length == (refusal is null ? 1 : 0), $"\"{command}\" approved: {said}");
+            if (refusal is not null) Check(await rig.Backend.AnswerApprovalAsync("hermes:mltest", card.Id, approve: false) == AgentApprovalStates.Denied, "Deny is taken");
+            rig.Hermes.HoldBeforeEnd.SetResult();
+        }
     }
 
     // Hermes didn't say how long it waits: nothing guesses. The card waits with no deadline and closes with the turn.

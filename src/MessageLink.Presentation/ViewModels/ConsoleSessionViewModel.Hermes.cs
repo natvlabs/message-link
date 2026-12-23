@@ -42,12 +42,24 @@ public sealed partial class ConsoleSessionViewModel
 
     // The last list /approve or /deny printed: its conversation and the requests' message ids, in the order it numbered them.
     private (string Chat, string[] Ids)? approvalRefs;
+    // The request last printed here for each conversation, and the same as it was when the line now in the prompt was started: /approve alone answers only
+    // that one, never one that arrived while the person typed. Null until something is typed (a line handed over whole).
+    private readonly Dictionary<string, string> requestsShown = new(StringComparer.Ordinal);
+    private Dictionary<string, string>? requestsRead;
 
-    // A command Hermes holds for approval in the conversation the prompt shows: the only one waiting, or the one numbered when several wait. Approve runs it
-    // once; nothing broader is offered. Read from the server's copy, which carries how each request stands; asked once, never retried.
+    // Under the gate.
+    private void RequestShown(ChatMessage message)
+    {
+        if (AgentApprovals.IsRequest(message)) requestsShown[message.ChatId] = message.Id;
+    }
+
+    // A command Hermes holds for approval in the conversation the prompt shows: the only one waiting when it is the one last shown, or else the one numbered.
+    // Approve runs it once; nothing broader is offered. Read from the server's copy, which carries how each request stands; asked once, never retried.
     private async Task HermesAnswerAsync(string verb, string rest)
     {
         if (HermesThread(verb) is not { } chatId) return;
+        string? read;
+        lock (gate) (read, requestsRead) = ((requestsRead ?? requestsShown).GetValueOrDefault(chatId), null);
         int? number = null;
         if (rest.Length > 0)
         {
@@ -81,19 +93,23 @@ public sealed partial class ConsoleSessionViewModel
         else
         {
             if (waiting.Length == 0) { Fail($"Nothing in {HermesTitle(chatId)} is waiting for your approval."); return; }
-            if (waiting.Length > 1)
+            if (waiting.Length > 1 || waiting[0].Message.Id != read)
             {
-                lock (gate) approvalRefs = (chatId, [.. waiting.Select(m => m.Message.Id)]);
-                Out(new ConsoleSpan($"{ConsoleCells.Count(waiting.Length, "request")} wait in {HermesTitle(chatId)}", ConsoleTone.Strong));
+                lock (gate)
+                {
+                    approvalRefs = (chatId, [.. waiting.Select(m => m.Message.Id)]);
+                }
+                Out(new ConsoleSpan($"{ConsoleCells.Count(waiting.Length, "request")} {(waiting.Length == 1 ? "waits" : "wait")} in {HermesTitle(chatId)}", ConsoleTone.Strong));
                 for (var i = 0; i < waiting.Length; i++)
-                    Out(new ConsoleSpan((i + 1).ToString(CultureInfo.InvariantCulture).PadRight(3), ConsoleTone.Accent), new ConsoleSpan(waiting[i].Message.Approval!.Command));
-                Out($"/{verb} 1 answers the first.", ConsoleTone.Dim);
+                    Emit(new([new ConsoleSpan((i + 1).ToString(CultureInfo.InvariantCulture).PadRight(3), ConsoleTone.Accent), new ConsoleSpan(AgentApprovals.Command(waiting[i].Message.Approval!).Shown)],
+                        Shows: waiting[i].Message));
+                Out(waiting.Length == 1 ? $"/{verb} 1 answers it." : $"/{verb} 1 answers the first.", ConsoleTone.Dim);
                 return;
             }
             request = waiting[0].Message;
         }
         // A command cut short is never approved here: what would run isn't all shown. The server refuses it too.
-        if (verb == "approve" && request.Approval!.Cut) { Fail(AgentApprovals.CutText); return; }
+        if (verb == "approve" && request.Approval!.Cut) { Fail(AgentApprovals.CutText(request.Approval)); return; }
         ConsoleApprovalResult result;
         try { result = await host.AnswerHermesApprovalAsync(request.ChatId, request.Id, verb == "approve"); }
         catch (Exception) { result = new(ConsoleActionOutcome.Unknown); }

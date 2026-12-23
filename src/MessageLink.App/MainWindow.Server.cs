@@ -269,7 +269,6 @@ public sealed partial class MainWindow
             {
                 Tailnet = standing.TailnetOffered(view) ? TailnetActions() : null,
                 Pasted = standing.Pasted,
-                JoinedThroughTailscale = () => standing.JoinedThroughTailscale,
             }, newCopy: view.Page != read.Page, elsewhere: elsewhere);
             serverScreen = screen;
             FollowTailnet();

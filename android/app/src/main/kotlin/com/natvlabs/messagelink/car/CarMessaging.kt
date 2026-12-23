@@ -28,6 +28,7 @@ import com.natvlabs.messagelink.live.KeptChanges
 import com.natvlabs.messagelink.live.OfflineInbox
 import com.natvlabs.messagelink.live.ServerStore
 import com.natvlabs.messagelink.live.messageOf
+import com.natvlabs.messagelink.live.words
 import com.natvlabs.messagelink.protocol.ChatMessage
 import com.natvlabs.messagelink.push.ActionLines
 import com.natvlabs.messagelink.push.NotificationActions
@@ -117,7 +118,7 @@ private class ConversationsScreen(context: CarContext) : Screen(context) {
             val name = shaped?.sender?.name ?: chat.title
             CarMessage.Builder()
                 .setSender(if (message.isOutgoing) self else Person.Builder().setName(name).setKey(chat.id + "\n" + name).build())
-                .setBody(CarText.create(shaped?.let { messageWords(it) } ?: message.text.orEmpty()))
+                .setBody(CarText.create(shaped?.let { messageWords(it) } ?: message.words.orEmpty()))
                 .setReceivedTimeEpochMillis(message.timestamp.toEpochMilli())
                 .setRead(message.isOutgoing || !conversation.unread)
                 .build()

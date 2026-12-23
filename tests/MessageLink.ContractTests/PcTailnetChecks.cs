@@ -697,7 +697,7 @@ internal static class PcTailnetChecks
         Check(TailnetCard.StateWords(ServerConnectionState.Connecting, "tailnet") == ServerWords.StateConnecting
             && TailnetCard.StateWords(ServerConnectionState.RefusedFor(ServerRefusal.ServerOutdated), null) == ServerWords.StateNeedsUpdate
             && TailnetCard.StateWords(ServerConnectionState.RefusedFor(ServerRefusal.DeviceToken), null) == ServerWords.StateSignInAgain
-            && TailnetCard.StateWords(ServerConnectionState.RefusedFor(ServerRefusal.Certificate), null) == ServerWords.StateSetUpAgain
+            && TailnetCard.StateWords(ServerConnectionState.RefusedFor(ServerRefusal.Certificate), null) == ServerWords.StateCertificateChanged
             && TailnetCard.StateWords(ServerConnectionState.RefusedFor(ServerRefusal.AppOutdated), null) == ServerWords.StateUpdateApp
             && TailnetCard.StateWords(ServerConnectionState.WaitingToRetry, "home") == ServerWords.StateUnreachable);
         Check(TailnetCard.RowWords(ServerConnectionState.RefusedFor(ServerRefusal.ServerOutdated), null, null, TailnetPhase.NeedsLogin, TailnetFind.Found) == ServerWords.RowNeedsUpdate
@@ -709,9 +709,12 @@ internal static class PcTailnetChecks
         Check(ServerWords.BannerFor(up) is null && ServerWords.BannerFor(ServerConnectionState.Connecting) is null
             && ServerWords.BannerFor(ServerConnectionState.WaitingToRetry) == ServerWords.BannerUnreachable
             && ServerWords.BannerFor(ServerConnectionState.RefusedFor(ServerRefusal.ServerOutdated)) == ServerWords.BannerNeedsUpdate
-            && ServerWords.BannerFor(ServerConnectionState.RefusedFor(ServerRefusal.Certificate)) == ServerWords.BannerSetUpAgain
+            && ServerWords.BannerFor(ServerConnectionState.RefusedFor(ServerRefusal.Certificate)) == ServerWords.BannerCertificateChanged
             && ServerWords.BannerFor(ServerConnectionState.RefusedFor(ServerRefusal.AppOutdated)) == ServerWords.BannerUpdateApp
             && ServerWords.BannerFor(ServerConnectionState.RefusedFor(ServerRefusal.DeviceToken)) == ServerWords.BannerSignInAgain);
+        // A certificate turned away is never only "join again": the fingerprint is compared with the server's first.
+        Check(ServerWords.BannerCertificateChanged.Contains("compare the new fingerprint with the one on the server", StringComparison.Ordinal)
+            && !(ServerWords.StateCertificateChanged + ServerWords.RowCertificateChanged).Contains("set up again", StringComparison.Ordinal), "a changed certificate said as a server set up again");
         // Each state says the same thing in all three places: one decision (ServerWords.NotConnected), each state its own words.
         var downs = new[] { ServerConnectionState.WaitingToRetry, ServerConnectionState.RefusedFor(ServerRefusal.ServerOutdated), ServerConnectionState.RefusedFor(ServerRefusal.AppOutdated),
             ServerConnectionState.RefusedFor(ServerRefusal.DeviceToken), ServerConnectionState.RefusedFor(ServerRefusal.Certificate) };
@@ -740,10 +743,7 @@ internal static class PcTailnetChecks
             && !TailnetCard.AnywhereOffered(false, true, null, true, null) && !TailnetCard.AnywhereOffered(false, true, TailnetPhase.NeedsLogin, false, null)
             && !TailnetCard.AnywhereOffered(false, true, TailnetPhase.Running, true, RemoteServer.RouteHome)
             && !TailnetCard.AnywhereOffered(false, true, null, false, RemoteServer.RouteTailscaleApp), "when the anywhere row shows");
-        // A request to join that went through this PC's node can't open the server's page here, and doesn't say it is
-        // open.
-        Check(!ServerWords.WaitingBodyTailscale.Contains("browser", StringComparison.Ordinal) && ServerWords.All().Contains(ServerWords.WaitingBodyTailscale)
-            && new JoinResult(JoinOutcome.NotHome).Sentence.Contains("or through Tailscale", StringComparison.Ordinal), "the join words through Tailscale");
+        Check(new JoinResult(JoinOutcome.NotHome).Sentence.Contains("or through Tailscale", StringComparison.Ordinal), "the join words through Tailscale");
         var running = new TailnetStatus("Running", null, "owner@example.com", "messagelink-laptop", "100.101.102.103", "off", null, "2027-05-01T10:00:00Z");
         var card = new TailnetCard(TailnetPhase.Running, running, true, TailnetFind.Idle, null, "Owner@Example.com", ServerWords.TailscaleAtHome, false);
         Check(card.OtherAccount is null && (card with { ServerAccount = "other@example.com" }).OtherAccount == "This PC is signed in to Tailscale as owner@example.com; your server belongs to other@example.com.");

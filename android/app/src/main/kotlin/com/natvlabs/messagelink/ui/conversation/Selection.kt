@@ -44,16 +44,19 @@ fun PickMark(modifier: Modifier = Modifier, ring: Color = MaterialTheme.colorSch
     ) { Icon(Symbols.Check, "Selected", Modifier.size(16.dp), MaterialTheme.colorScheme.onPrimary) }
 }
 
-/** What every picked message allows together; a message whose options the server has not answered yet (or could not) allows nothing. */
-class PickedAllow(val words: String?, val deleteForMe: Boolean, val deleteForEveryone: Boolean)
+/**
+ * What every picked message allows together: [words] for Copy, [ownWords] for Forward, and [forward] only with all of their words whole. A message whose options
+ * the server has not answered yet (or could not) allows no delete.
+ */
+class PickedAllow(val words: String?, val ownWords: String?, val forward: Boolean, val deleteForMe: Boolean, val deleteForEveryone: Boolean)
 
 /**
  * The picked messages' words in thread order, one per line, each after its sender's name in a group (You for this account's), as Google Messages copies
  * several; null when none of them has any.
  */
-fun pickedWords(chat: Chat, picked: Set<String>): String? {
+private fun pickedWords(chat: Chat, picked: Set<String>, of: (com.natvlabs.messagelink.model.Message) -> String?): String? {
     val lines = chat.messages.filter { it.id in picked }.mapNotNull { m ->
-        val words = wordsOf(m) ?: return@mapNotNull null
+        val words = of(m) ?: return@mapNotNull null
         if (!chat.group) words else "${if (m.outgoing) "You" else m.sender?.name ?: "Unknown"}: $words"
     }
     return lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
@@ -63,7 +66,9 @@ fun pickedAllow(chat: Chat, picked: Set<String>, options: Map<String, MessageAct
     val answered = picked.map { options[it] }
     val all = picked.isNotEmpty() && answered.none { it == null }
     return PickedAllow(
-        pickedWords(chat, picked),
+        pickedWords(chat, picked, ::wordsOf),
+        ownWords = pickedWords(chat, picked, ::ownWordsOf),
+        forward = chat.messages.none { it.id in picked && isShortened(ownWordsOf(it).orEmpty()) },
         deleteForMe = all && answered.all { it!!.canDeleteForMe },
         deleteForEveryone = all && answered.all { it!!.canDeleteForEveryone },
     )
@@ -83,7 +88,7 @@ fun SelectionBar(count: Int, allow: PickedAllow, bar: Color, onClose: () -> Unit
         actions = {
             if (allow.words != null) {
                 Tip("Copy", above = false) { IconButton(onClick = onCopy, Modifier.testTag("select.copy")) { Icon(Symbols.ContentCopy, "Copy") } }
-                Tip("Forward", above = false) { IconButton(onClick = onForward, Modifier.testTag("select.forward")) { Icon(Symbols.Forward, "Forward") } }
+                if (allow.forward) Tip("Forward", above = false) { IconButton(onClick = onForward, Modifier.testTag("select.forward")) { Icon(Symbols.Forward, "Forward") } }
             }
             if (allow.deleteForMe || allow.deleteForEveryone) Box {
                 var open by remember { mutableStateOf(false) }

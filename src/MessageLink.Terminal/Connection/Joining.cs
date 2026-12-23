@@ -105,11 +105,8 @@ internal static class Joining
         }
     }
 
-    /// <summary>The server's page at its requests to join, for a server reached at <paramref name="socket"/>.</summary>
-    public static Uri PageFor(Uri socket) => new UriBuilder("https", socket.Host, socket.Port) { Query = "section=join" }.Uri;
-
     /// <summary>
-    /// Flow B: asks the server at <paramref name="socket"/> to let this terminal in, shows the code the server's owner matches on its page, waits (Ctrl+C stops),
+    /// Flow B: asks the server at <paramref name="socket"/> to let this terminal in, shows the code the server's owner approves it with, waits (Ctrl+C stops),
     /// then asks for the finish code the page shows, up to <see cref="NetworkEndpoint.FinishTries"/> times. <paramref name="thenOpening"/>: the console opens next, so
     /// the last sentence does not say to run mlink.
     /// </summary>
@@ -133,9 +130,15 @@ internal static class Joining
         {
             joined = await NetworkEndpoint.JoinAsync(socket, options.DeviceName, context.Version, code =>
                 {
-                    context.Out.WriteLine($"On the server's page, approve \"{options.DeviceName}\". Check that it shows the code {code}.");
+                    var approval = ServerPageAccess.WhileJoining(socket, $"\"{options.DeviceName}\"");
+                    context.Out.WriteLine($"{approval.Approve} {code}");
                     // Its address, which terminals make a link (Ctrl+click in Windows Terminal): the page opens at its requests to join.
-                    context.Out.WriteLine($"The server's page: {PageFor(socket)}");
+                    if (approval.Page is { } page) context.Out.WriteLine($"The server's page: {page}");
+                    else
+                    {
+                        context.Out.WriteLine(approval.Caution);
+                        context.Out.WriteLine(ServerPageAccess.FirstDevice + " Put it in quotes after mlink join.");
+                    }
                     context.Out.WriteLine("Waiting for approval. Press Ctrl+C to stop.");
                 }, stop.Token, options.ConnectTimeout, keep: async device =>
                 {

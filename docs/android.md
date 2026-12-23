@@ -14,8 +14,8 @@ nothing off the device.
 - `-Play` is the app bundle for Google Play's internal testing track (`com.natvlabs.messagelink`). It is signed with the
   maintainer's upload key, which `Build.ps1` reads from `.local\play` and which is never committed.
 - `-Release` is the regular package, used to test onboarding as a new user would.
-- `Build.ps1` runs `Build-Tailnet.ps1`. After a change in `android/tailnet`, also run `helpers\Tailnet\Build.ps1`
-  for the PC's copy.
+- `Build.ps1` runs `Build-Tailnet.ps1`. After a change in `android/tailnet` or `helpers/Tailnet/localdoor`, also run
+  `helpers\Tailnet\Build.ps1` for the PC's copy.
 - The tools, each checked against its published checksum, with only `android-sdk-license` accepted: Temurin JDK 21, the
   Android SDK in `.local\toolchains\android-sdk` (command-line tools, platform 36, build tools 36.0.0, platform-tools,
   the emulator and its Android 17 image), Gradle, gomobile and gobind. The NDK (r28c) is in

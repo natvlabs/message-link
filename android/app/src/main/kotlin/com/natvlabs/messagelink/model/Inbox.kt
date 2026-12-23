@@ -170,6 +170,8 @@ data class Message(
     val lineAction: Pair<String, String>? = null,
     /** On a message: a link under it to answer in the service's own app ("Answer in Messenger"), and the https address it opens. */
     val answer: Pair<String, String>? = null,
+    /** Its words as they were sent, for what sends them again (Edit, Forward), with the characters [body] leaves undrawn; null when it has none, or in the sample. */
+    val ownText: String? = null,
     /** A command Hermes holds for approval (protocol 32): drawn as a card with Approve and Deny while Hermes waits, in place of a bubble. */
     val approval: com.natvlabs.messagelink.protocol.AgentApproval? = null,
     /** A send from this phone that certainly did not go: Not sent under it, with why and what can be done, the only place it is reported. */

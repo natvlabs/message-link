@@ -83,7 +83,10 @@ class ComposerSessionTest {
         // What waits for the frame to be done, run by [frameDone].
         val afterFrame = ArrayList<() -> Unit>()
         fun frameDone() { val due = afterFrame.toList(); afterFrame.clear(); due.forEach { it() } }
-        val session = ComposerSession(chat.id, port, { now }, afterFrame = { afterFrame += it }).also { it.visit(chat, box); it.opened(); it.drawn(chat) }
+        // How often the conversation left the screen.
+        var gone = 0
+        fun leave() = session.left { gone++ }
+        val session: ComposerSession = ComposerSession(chat.id, port, { now }, afterFrame = { afterFrame += it }).also { it.visit(chat, box); it.opened(); it.drawn(chat) }
     }
 
     private fun world(chat: Chat = merged, words: String = chat.draft.orEmpty()) = World(chat, words, clock)
@@ -135,6 +138,17 @@ class ComposerSessionTest {
         assertEquals("old words", w.box.text)
         assertEquals("draft words\nshared words", w.session.edit.value!!.setAside)
         assertEquals(listOf(photo), w.session.attached.value)
+    }
+
+    /** Shares that came one after another all wait in the box and the chips, in order, and each says its own problem. */
+    @Test
+    fun everyShareGoesIntoTheComposer() {
+        val w = world()
+        val clip = OutgoingFile("clip.mp4", "video/mp4", ByteArray(4))
+        assertNull(w.session.share("First", listOf(photo), null))
+        assertEquals("Unreadable.", w.session.share("Second", listOf(clip), "Unreadable."))
+        assertEquals("draft words\nFirst\nSecond", w.box.text)
+        assertEquals(listOf(photo, clip), w.session.attached.value)
     }
 
     /** Send later takes words only: a file drops the time at once, a reply refuses files, and a time passed is refused. */
@@ -388,15 +402,17 @@ class ComposerSessionTest {
         w.session.endEdit()
 
         w.session.visit(merged, w.box)
-        w.session.left()
+        w.leave()
         w.session.opened()
         w.frameDone()
         assertTrue("replaced in the same frame, it never left", w.port.left.isEmpty())
+        assertEquals("nor did the conversation", 0, w.gone)
 
-        w.session.left()
+        w.leave()
         assertTrue("left once the frame is done", w.port.left.isEmpty())
         w.frameDone()
         assertEquals(listOf(merged.id), w.port.left)
+        assertEquals("the conversation with it", 1, w.gone)
         val said = w.port.routeChanges.size
         w.session.visit(merged, w.box)
         w.session.opened()
@@ -405,12 +421,14 @@ class ComposerSessionTest {
 
         w.session.visit(merged, w.box)
         w.session.opened()
-        w.session.left()
+        w.leave()
         w.frameDone()
         assertEquals("another screen still shows it", 1, w.port.left.size)
-        w.session.left()
+        assertEquals("another screen still shows the conversation", 1, w.gone)
+        w.leave()
         w.frameDone()
         assertEquals(2, w.port.left.size)
+        assertEquals(2, w.gone)
         w.session.via = google
         w.session.changed("typed after it left", null)
         assertEquals("closed, it says no route", said + 1, w.port.routeChanges.size)

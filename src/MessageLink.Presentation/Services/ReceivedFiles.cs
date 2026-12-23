@@ -40,7 +40,10 @@ public static class ReceivedFiles
         // A sender's name of any length is cut to a hundred characters (never through a surrogate pair): the save dialog
         // refuses a name past MAX_PATH, and the phone keeps the same name in a file system that holds 255 bytes.
         if (stem.Length > NameLimit) stem = stem[..(char.IsHighSurrogate(stem[NameLimit - 1]) ? NameLimit - 1 : NameLimit)].TrimEnd('.', ' ');
-        return ending.Length > 0 ? stem + ending : stem + (FileTypes.SavedEnding(mime) ?? "");
+        if (ending.Length == 0) ending = FileTypes.SavedEnding(mime) ?? "";
+        // The cut can leave a name that had no ending with one ("….exe and more words"): its dot is written "_", or Windows would open it by that.
+        if (ending.Length == 0 && Ending(stem) is not null) stem = stem[..stem.LastIndexOf('.')] + "_" + stem[(stem.LastIndexOf('.') + 1)..];
+        return stem + ending;
     }
 
     /// <summary>Whether the sender gave no name a person wrote: none, only an ending, or one of the service's identifiers.</summary>

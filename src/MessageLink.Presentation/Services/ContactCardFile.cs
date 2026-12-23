@@ -13,8 +13,8 @@ public sealed record ContactCardFile(string Name, IReadOnlyList<string> Phones, 
     // a contact card worth downloading unasked.
     public const long ReadLimit = 256 * 1024;
     private const int PhotoLimit = 512 * 1024;
-
-    public static bool Handles(string? name, string? mime) => AttachmentLabel.Category(name, mime) == FileCategory.Contact;
+    // The numbers kept, and the addresses. Nobody's card has more, and a file can list tens of thousands.
+    private const int EntryLimit = 100;
 
     public static ContactCardFile? Parse(byte[] bytes)
     {
@@ -30,9 +30,8 @@ public sealed record ContactCardFile(string Name, IReadOnlyList<string> Phones, 
         var emails = new List<string>();
         var cards = 0;
         var inFirst = false;
-        foreach (var line in Unfold(text))
+        foreach (var (line, colon) in Unfold(text))
         {
-            var colon = ValueStart(line);
             if (colon <= 0) continue;
             var head = line[..colon].Split(';');
             var property = head[0];
@@ -55,12 +54,12 @@ public sealed record ContactCardFile(string Name, IReadOnlyList<string> Phones, 
                 case "TEL":
                     var number = Clean(Unescape(Decoded()));
                     if (number?.StartsWith("tel:", StringComparison.OrdinalIgnoreCase) == true) number = Clean(number[4..]);
-                    if (number is not null && !phones.Contains(number)) phones.Add(number);
+                    if (number is not null && phones.Count < EntryLimit && !phones.Contains(number)) phones.Add(number);
                     break;
                 case "EMAIL":
                     var email = Clean(Unescape(Decoded()));
                     if (email?.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) == true) email = Clean(email[7..]);
-                    if (email is not null && !emails.Contains(email, StringComparer.OrdinalIgnoreCase)) emails.Add(email);
+                    if (email is not null && emails.Count < EntryLimit && !emails.Contains(email, StringComparer.OrdinalIgnoreCase)) emails.Add(email);
                     break;
                 case "PHOTO": photo ??= DecodePhoto(parameters, value); break;
             }
@@ -70,39 +69,43 @@ public sealed record ContactCardFile(string Name, IReadOnlyList<string> Phones, 
     }
 
     // RFC 6350 folds a long line by starting the next with a space or tab. vCard 2.1 quoted-printable ends a broken
-    // line with "=" instead, and the next line starts in column one.
-    private static IEnumerable<string> Unfold(string text)
+    // line with "=" instead, and the next line starts in column one. The value begins after the first colon that is not
+    // inside a quoted parameter (vCard 4 quotes TYPE lists), -1 when there is none. A line can be folded into tens of
+    // thousands of pieces, so each piece is looked at once, as it is added, and never the whole line again.
+    private static IEnumerable<(string Line, int Colon)> Unfold(string text)
     {
         var current = new StringBuilder();
-        var softBreak = false;
+        var colon = -1;
+        bool quoted = false, quotedPrintable = false;
+        void Add(ReadOnlySpan<char> piece)
+        {
+            for (var i = 0; colon < 0 && i < piece.Length; i++)
+            {
+                if (piece[i] == '"') quoted = !quoted;
+                else if (piece[i] == ':' && !quoted) colon = current.Length + i;
+            }
+            var found = colon >= current.Length;
+            current.Append(piece);
+            if (found) quotedPrintable = current.ToString(0, colon).Contains("QUOTED-PRINTABLE", StringComparison.OrdinalIgnoreCase);
+        }
         foreach (var raw in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
         {
-            if (current.Length > 0 && (softBreak || raw.Length > 0 && (raw[0] == ' ' || raw[0] == '\t')))
+            if (quotedPrintable && current[^1] == '=')
             {
-                if (softBreak) current.Length--;
-                current.Append(softBreak ? raw : raw[1..]);
+                current.Length--;
+                Add(raw);
             }
+            else if (current.Length > 0 && raw.Length > 0 && raw[0] is ' ' or '\t') Add(raw.AsSpan(1));
             else
             {
-                if (current.Length > 0) yield return current.ToString();
-                current.Clear().Append(raw);
+                if (current.Length > 0) yield return (current.ToString(), colon);
+                current.Clear();
+                colon = -1;
+                quoted = quotedPrintable = false;
+                Add(raw);
             }
-            var line = current.ToString();
-            softBreak = line.EndsWith('=') && line.Contains("QUOTED-PRINTABLE", StringComparison.OrdinalIgnoreCase) && ValueStart(line) > 0;
         }
-        if (current.Length > 0) yield return current.ToString();
-    }
-
-    // The value begins after the first colon that is not inside a quoted parameter (vCard 4 quotes TYPE lists).
-    private static int ValueStart(string line)
-    {
-        var quoted = false;
-        for (var i = 0; i < line.Length; i++)
-        {
-            if (line[i] == '"') quoted = !quoted;
-            else if (line[i] == ':' && !quoted) return i;
-        }
-        return -1;
+        if (current.Length > 0) yield return (current.ToString(), colon);
     }
 
     private static string? Parameter(string[] parameters, string name) =>

@@ -27,6 +27,10 @@ internal enum BackupCheckOutcome
     InUse,
     /// <summary>The location could not be reached or opened, so the backup itself was not read.</summary>
     Unavailable,
+    /// <summary>The server's own disk hasn't the room for a copy of a share's backup, so it was not read.</summary>
+    LocalSpace,
+    /// <summary>That disk couldn't be written, or its room couldn't be told: not read either.</summary>
+    LocalDisk,
 }
 
 /// <summary>A check's outcome, the file it read and, when it read back, what it holds.</summary>
@@ -46,6 +50,8 @@ internal sealed record BackupCheckResult(BackupCheckOutcome Outcome, string? Nam
         BackupCheckOutcome.OldPassword => "old_password",
         BackupCheckOutcome.InUse => "busy",
         BackupCheckOutcome.Unavailable => "unavailable",
+        BackupCheckOutcome.LocalSpace => "local_space",
+        BackupCheckOutcome.LocalDisk => "local_disk",
         _ => throw new ArgumentOutOfRangeException(nameof(outcome)),
     };
 }

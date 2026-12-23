@@ -20,6 +20,7 @@ internal sealed partial class HermesBackend
     internal const string ApprovalText = "Hermes needs your approval to run a command.";
     internal const string WaitingStatus = "Waiting for your approval";
     internal const string CutRefusal = "This command can't be shown in full here, so it can only be denied. To run it, approve it in Hermes.";
+    internal const string NoCommandRefusal = "Hermes didn't say what this command is, so it can only be denied. To run it, approve it in Hermes.";
     /// <summary>The longest an answer waits for Hermes before its outcome is unknown.</summary>
     internal TimeSpan AnswerTimeout { get; init; } = TimeSpan.FromSeconds(20);
     /// <summary>How often the typing line is said again while a request waits: a client drops it after two
@@ -58,7 +59,7 @@ internal sealed partial class HermesBackend
             var thread = book.Thread(profile);
             var message = thread.Messages.FirstOrDefault(m => m.Hold is { } hold && hold.RunId == request.RunId && hold.RequestId == request.RequestId);
             if (message is not null)
-                return (held.TryGetValue(message.Id, out var known) ? known : message.Approval is { Pending: true } ? Track(profile, chatId, message) : null, false);
+                return (held.TryGetValue(message.Id, out var known) ? known : message.Approval is { Pending: true } ? await HoldAgainAsync(book, profile, chatId, message).ConfigureAwait(false) : null, false);
             DateTimeOffset? expires = request.Wait is { } wait ? now + wait : null;
             message = new HermesStoredMessage(NewMessageId(profile), now, false, ApprovalText, Kind: "approval", State: HermesMessageState.Done,
                 Approval: new(request.Command, request.Description, AgentApprovalStates.Pending, expires, request.Advised, request.Cut),
@@ -75,8 +76,18 @@ internal sealed partial class HermesBackend
         return entry;
     }
 
-    // Under the gate: a saved request held again, answerable by what was saved with it, with its clock running from the
-    // deadline saved.
+    // Under the gate: a saved request held again, judged as a new one is, since the version that saved it may have judged
+    // less. What that changes is saved, so every client shows it.
+    private async Task<Held> HoldAgainAsync(HermesThreadCommit.Book book, string profile, string chatId, HermesStoredMessage message)
+    {
+        var saved = message.Approval!;
+        var (command, cut) = HermesClient.Shown(saved.Command);
+        var approval = saved with { Command = command, Cut = cut || saved.Cut };
+        if (approval != saved) await book.ChangeAsync(profile, thread => Edited(thread, message.Id, m => m with { Approval = approval })).ConfigureAwait(false);
+        return Track(profile, chatId, message with { Approval = approval });
+    }
+
+    // Under the gate: answerable by what was saved with it, with its clock running from the deadline saved.
     private Held Track(string profile, string chatId, HermesStoredMessage message)
     {
         var approval = message.Approval!;
@@ -157,8 +168,8 @@ internal sealed partial class HermesBackend
             await SettleAsync(new(profile, chatId, messageId, new("", "", null, "", null, null, false), null), AgentApprovalStates.Closed, answered: false).ConfigureAwait(false);
             return AgentApprovalStates.Closed;
         }
-        // Approving a command cut short would run what nobody saw: only Deny is taken for it.
-        if (approve && entry.Request.Cut) throw new RefusedException(Sentence.Of(CutRefusal));
+        // Approving a command cut short, or one Hermes didn't name, would run what nobody saw: only Deny is taken for it.
+        if (approve && entry.Request.Cut) throw new RefusedException(string.IsNullOrWhiteSpace(entry.Request.Command) ? Sentence.Of(NoCommandRefusal) : Sentence.Of(CutRefusal));
         if (Interlocked.Exchange(ref entry.Answering, 1) == 1) throw new RefusedException($"An answer to this request is already on its way.");
         var started = clock.GetTimestamp();
         var choice = approve ? "once" : "deny";

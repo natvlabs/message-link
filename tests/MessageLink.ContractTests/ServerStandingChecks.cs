@@ -296,10 +296,11 @@ internal static class ServerStandingChecks
             string.Join(" ", place.Connects));
         Check(place.Joins.SequenceEqual([("server.test:8787", (TailnetRoute?)Route), ("other.test", null)]));
         Check(await standing.ChangeAddressAsync("new.test") == AddressOutcome.Same && place.Changes.SequenceEqual(["new.test"]));
-        // The join page only for an address that can be one.
-        standing.OpenJoinPage("server.test:9000");
-        standing.OpenJoinPage("   ");
-        Check(place.Opened.SequenceEqual([new Uri("https://server.test:9000/?section=join")]));
+        // The page of a server being joined opens only where nothing on the network can answer for it: on this PC.
+        foreach (var elsewhere in new[] { "server.test:9000", "192.168.1.20", "server.example.ts.net", "127.0.0.1.test", "   " }) standing.OpenJoinPage(elsewhere);
+        Check(place.Opened.Count == 0, "opened a page at an address nothing had checked");
+        standing.OpenJoinPage("127.0.0.1:9000");
+        Check(place.Opened.SequenceEqual([new Uri("https://127.0.0.1:9000/?section=join")]));
         standing.Forget();
         standing.OpenServerPage();
         standing.Restart();
@@ -323,8 +324,6 @@ internal static class ServerStandingChecks
         await standing.RefreshPathAsync();
         standing.UseAnother();
         Check(place.SignOuts.SequenceEqual([false, true]) && standing.Path is null);
-        place.JoinedThroughTailscale = true;
-        Check(standing.JoinedThroughTailscale);
     }
 
 #if DEBUG
@@ -366,7 +365,7 @@ internal static class ServerStandingChecks
         Check(!standing.AnywhereOffered(true, true) && AppPreferences.AnywhereRowHidden == hiddenBefore, "the preview wrote the real preference");
         // Connecting is refused as the sample is, and nothing opens, signs in, signs out, restarts or looks: Untouchable records anything that reaches this PC.
         Check((await standing.ConnectAsync("server.test", "ab", "1", default)).Outcome == ConnectOutcome.NotReached);
-        standing.OpenJoinPage("server.test");
+        standing.OpenJoinPage("127.0.0.1");
         standing.OpenTailnetPage(new Uri("https://login.tailscale.com/a/x"));
         standing.OpenServerPage();
         standing.Restart();
@@ -484,8 +483,6 @@ internal static class ServerStandingChecks
             Check(joined.Outcome == JoinOutcome.NotReached, joined.Outcome.ToString());
         }
         Check(dialed.Count >= 2 && dialed.All(call => call.Socket.Port == port && call.Route == Route), string.Join(" ", dialed));
-        // The routes the join went over were none of Tailscale's.
-        Check(!standing.JoinedThroughTailscale);
         // Changing the saved server's address tries the typed one over its routes too, but never with the saved
         // Tailscale route, which would answer as the server whatever was typed.
         await keys.Store.StoreAsync(new SavedServer(new Uri("wss://server.test:8787"), Pin, Route));
@@ -505,13 +502,13 @@ internal static class ServerStandingChecks
         Check(logs.Contains("server setup forgotten"));
 
         // Pages open in this PC's browser, said in the log, whether Windows took them or not.
-        standing.OpenJoinPage("server.test:9000");
+        standing.OpenJoinPage("localhost:9000");
         standing.OpenTailnetPage(new Uri("https://login.tailscale.com/a/x"));
         launchAnswer = false;
-        standing.OpenJoinPage("server.test:9000");
+        standing.OpenJoinPage("localhost:9000");
         hooks = new ServerPlaceHooks { Protector = () => new CopyingProtector(), DataRoot = () => root, Log = line => { lock (logs) logs.Add(line); }, Launch = _ => throw new IOException() };
         new LiveServerPlace(hooks).OpenTailnetPage(new Uri("https://login.tailscale.com/a/x"));
-        Check(launched.SequenceEqual([new Uri("https://server.test:9000/?section=join"), new Uri("https://login.tailscale.com/a/x"), new Uri("https://server.test:9000/?section=join")]));
+        Check(launched.SequenceEqual([new Uri("https://localhost:9000/?section=join"), new Uri("https://login.tailscale.com/a/x"), new Uri("https://localhost:9000/?section=join")]));
         Check(logs.Contains("server page open outcome=join") && logs.Contains("tailnet page open outcome=opened") && logs.Contains("server page open outcome=join_refused")
             && logs.Contains("tailnet page open error=IOException"), string.Join(" | ", logs));
         // The server page and the restart are the window's.
@@ -533,7 +530,6 @@ internal static class ServerStandingChecks
         public ServerReading Reading { get; set; } = new(new ServerView(ServerPage.NotSetUp, null, false), null);
         public ServerConnectionState? ConnectionNow { get; set; }
         public string? RouteNow { get; set; }
-        public bool JoinedThroughTailscale { get; set; }
         public bool TailnetAllowed { get; set; } = true;
         public NodeReading? Node { get; set; }
         public bool HasTailnetIdentity { get; set; }

@@ -14,6 +14,7 @@ internal static class VisibleReadChecks
     public static async Task RunAsync()
     {
         await ReadsOnlyWhenSeenAsync();
+        await DisplayedAsync();
         await HeldUntilEngagedAsync();
         await AwayHoldsReadsAsync();
         await WaitsForReloadAsync();
@@ -47,6 +48,29 @@ internal static class VisibleReadChecks
         await f.Read.ScheduleAsync();
         Check(f.Reads.Marks.SequenceEqual([(chat.Id, "sal-newest")]) && f.Chats.Inbox.UnreadChatCount == 0);
         Console.WriteLine("PASS Inactive, covered, scrolled up, opening a search result, not connected or closed: no read; all met: one marker through the newest message");
+    }
+
+    // What a command waiting for approval shows counts only while the conversation is displayed: the read's own conditions for
+    // being on screen, and not hidden behind a switch. Where it is scrolled, and its connection, don't matter to that.
+    private static async Task DisplayedAsync()
+    {
+        var chat = Chat("hermes:sal", "Hermes", 5, unread: 1);
+        await using var f = await Fixture.OpenAsync([chat], chat);
+        Action<bool>[] conditions =
+        [
+            value => f.Screen.Active = !value, value => f.Screen.Obscured = value, value => f.Screen.Hidden = value,
+            value => f.Screen.OpeningSearchResult = value, value => f.Screen.Closed = value,
+        ];
+        foreach (var away in conditions)
+        {
+            away(true);
+            Check(!f.Read.Displayed);
+            away(false);
+            Check(f.Read.Displayed);
+        }
+        f.Screen.AtNewest = false; f.Connected = false;
+        Check(f.Read.Displayed && !f.Read.CanRead());
+        Console.WriteLine("PASS Displayed: not minimized, covered, hidden behind a switch, opening a search result or closed; scrolled up still is");
     }
 
     // A share brings the window forward over an open conversation: nothing is read until the user engages, and the hold
@@ -452,6 +476,7 @@ internal static class VisibleReadChecks
         public bool OpeningSearchResult { get; set; }
         public bool Active { get; set; } = true;
         public bool Obscured { get; set; }
+        public bool Hidden { get; set; }
         public bool AtNewest { get; set; } = true;
     }
 

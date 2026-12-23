@@ -98,7 +98,7 @@ func TestArmadilloShareThroughHandlerRestartAndMediaRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.db.Close()
-			a := &adapter{chats: newStore(), crypto: &encrypted{messages: db}, out: &output{encoder: json.NewEncoder(io.Discard)}}
+			a := &adapter{chats: newStore(), kept: db, crypto: &encrypted{messages: db}, out: &output{encoder: json.NewEncoder(io.Discard)}}
 			a.applyEncrypted(evt)
 			assertShare := func(s *store) {
 				t.Helper()

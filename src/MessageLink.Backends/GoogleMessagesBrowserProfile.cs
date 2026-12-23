@@ -52,8 +52,16 @@ internal sealed class GoogleAccountBrowserProfile(string dataRoot)
         GoogleMessagesLog.Write("browser profile=forgotten");
     }
 
-    public async Task KeepAsync(GoogleSignInResult signIn)
+    // Whether the profile is now this account's, its pointer moved and the old one deleted. A caller goes by this answer
+    // and not by reading Id again, which is null for a pointer that can't be read just then.
+    public async Task<bool> KeepAsync(GoogleSignInResult signIn)
     {
+        if (!signIn.ReadyToKeep())
+        {
+            // As below: the sign-in stands, without this profile.
+            GoogleMessagesLog.Write("browser profile=not_kept reason=not_scrubbed");
+            return false;
+        }
         var previous = Id;
         if (previous is not null && previous != signIn.ProfileId) await StopBrowserAsync();
         try
@@ -69,11 +77,12 @@ internal sealed class GoogleAccountBrowserProfile(string dataRoot)
         {
             // The sign-in stands; only a later silent refresh is lost, and the profile goes with the result.
             GoogleMessagesLog.Write("browser profile=not_kept");
-            return;
+            return false;
         }
         GoogleMessagesLog.Write("browser profile=kept");
         if (previous is not null && previous != signIn.ProfileId)
             await GoogleSignInProfile.DeleteAsync(previous, GoogleSignInProfile.MessagesService);
+        return true;
     }
 }
 
@@ -84,5 +93,5 @@ internal static class GoogleMessagesBrowserProfile
     public static string? Id => Default.Id;
     internal static Func<Task>? BeforeChange { get => Default.BeforeChange; set => Default.BeforeChange = value; }
     public static Task ForgetAsync() => Default.ForgetAsync();
-    public static Task KeepAsync(GoogleSignInResult signIn) => Default.KeepAsync(signIn);
+    public static Task<bool> KeepAsync(GoogleSignInResult signIn) => Default.KeepAsync(signIn);
 }

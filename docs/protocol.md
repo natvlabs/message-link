@@ -81,7 +81,9 @@ wss://<host>[:<port>]/v1/socket
 - The request MUST be a WebSocket upgrade, and MUST NOT carry an `Origin` header. A request with `Origin` is answered
   `400`: the door does not serve browsers.
 - Each WebSocket text message carries exactly one frame. Binary messages are not used.
-- A message MUST NOT be larger than 4 MiB. Either end closes a connection that sends a larger one.
+- A message MUST NOT be larger than 4 MiB. Either end closes a connection that sends a larger one. The server answers a
+  request whose result would be larger with `internal`, and sends a `resync` and the `state` in place of an event that
+  would be.
 - WebSocket compression is off.
 - Both ends ping every 20 seconds and drop a peer that does not answer within 20 seconds.
 
@@ -162,8 +164,8 @@ and makes these calls in this order. Nothing else is served on such a connection
 | Method | Params | Result | What happens |
 | --- | --- | --- | --- |
 | `pair.join` | `deviceName` (string) | `requestId` (string), `commitment` (string) | The request is open. The server commits to a random value before it sees the device's. |
-| `pair.joinNonce` | `requestId`, `clientNonce` (string) | `serverNonce` (string), `expiresSeconds` (integer) | Both ends now work out the same short code from the certificate and both values. The device shows it; the owner's page shows it beside the request. |
-| `pair.joinWait` | `requestId` | `proof` (string), `finishSeconds` (integer) | Waits for the owner. On approval the owner's page shows a finish code, and the result carries a proof of it. |
+| `pair.joinNonce` | `requestId`, `clientNonce` (string) | `serverNonce` (string), `expiresSeconds` (integer) | Both ends now work out the same short code from the certificate and both values. Only the device shows it. |
+| `pair.joinWait` | `requestId` | `proof` (string), `finishSeconds` (integer) | Waits for the owner, who types the device's short code on the server's page to approve it. The page then shows a finish code, and the result carries a proof of it. |
 | `pair.joinFinish` | `requestId` | `deviceId`, `token` | Sent once the person typed the finish code on the device and it matched the proof. Only now is the device added. |
 | `pair.joinAck` | `requestId` | `{}` | The device kept its token. A device that never says so is removed again. |
 
@@ -172,6 +174,14 @@ proof before it asks for its token; it allows three tries. If either check fails
 request away, the request running out, or the server failing to add the device ends `pair.joinWait` with
 `account_failed` and one of the words `join_declined`, `join_expired` or `join_failed`. Once joined, the device pins the
 certificate it recorded.
+
+The server MUST NOT show or send the short code, and MUST NOT make a finish code or a proof until the owner has typed it.
+The finish code is short enough to be found from its proof, so the proof may go only to the device whose screen the owner
+read. Three wrong codes end the request as `join_declined`.
+
+Until it has joined, a device doesn't know who answers at the address. It SHOULD NOT open or link the server's page
+there, since that page asks for the server password. It SHOULD send the owner to a browser that has already signed in to
+the page. A server on the same machine, reached over loopback, is the exception.
 
 The way the short code and the proof are computed is in `JoinMatch` (`src/MessageLink.Protocol/NetworkEndpoint.cs`). A
 second implementation MUST compute them exactly as it does; Android's `Join.kt` does.
@@ -654,7 +664,7 @@ for every other read it decides by its own view of the choice.
 | | `remove` | boolean | yes | Take the reaction away instead of adding it. |
 | EditParams | `chatId` | string | yes | The conversation. |
 | | `messageId` | string | yes | The message edited. |
-| | `originalText` | string | no | The text the edit was made from, when known. |
+| | `originalText` | string | no | The text the edit was made from, exactly as the server gave it. |
 | | `text` | string | yes | The new text. |
 | DeleteParams | `chatId` | string | yes | The conversation. |
 | | `messageId` | string | yes | The message. |
@@ -666,6 +676,13 @@ The server keeps a whole copy of every conversation from its newest message back
 (protocol 24). A [revision](GLOSSARY.md#terms) is `<epoch>.<number>`; the server numbers every change it makes to a
 copy. A revision of another epoch, or older than the conversation's last reset, is answered with a reset: replace the
 copy, don't patch it.
+
+Every answer and event with messages also stays within about 1.5 MB, so it can carry fewer messages than its limit.
+That is said the way the limit itself is: `more`, `moreOlder` or `hasMore` on a page, a reset on a sync, `truncated`
+on an event. Take the end of a conversation only from those fields, never from a page's length. `history.window`, and a
+`messages.page` handed on from the service, leave no message out for size. There, and in a message too long for one
+answer, a long `text` is cut and ends with "[The rest of this message is too long to show.]". Such a `text` is not the
+message: the server refuses an edit made from it, and a client SHOULD NOT offer to edit or forward it.
 
 | Method | Since | Kind | Params | Result |
 | --- | --- | --- | --- | --- |
@@ -1521,7 +1538,7 @@ A revoked device's token stops working at once and its connections close, the as
 | | `source` | string | yes | The address it asked from. |
 | | `asked` | date | yes | When it asked. |
 | | `expires` | date | yes | When the request runs out. |
-| | `code` | string | yes | The short code the device also shows. Approve only when they match. |
+| | `code` | string | yes | Always `on its screen`, which older clients print after "showing the code"; the code itself is never sent. An older server sends the code. A client SHOULD NOT show this field. |
 | JoinIdParams | `id` | string | yes | The request. |
 | JoinApproved | `approved` | boolean | yes | False when the request was gone. |
 | | `deviceId` | string | no | The new device, for a device below protocol 22. |
@@ -2019,7 +2036,7 @@ them only on Windows, and can't say so: its absence means "not known".
 | `messages` | [ChatMessage](#chatmessage)[] | yes | Messages new or changed. |
 | `removed` | string[] | yes | Ids of messages that went. |
 | `reset` | boolean | no | Replace the copy with `messages`. |
-| `truncated` | boolean | no | More changed than an event carries; read the copy with `history.sync`. |
+| `truncated` | boolean | no | More changed than an event carries, by number or size; read the copy with `history.sync`. |
 
 #### HistoryRowChange
 
@@ -2088,7 +2105,7 @@ beyond respecting a refusal; a server MAY change them without a new protocol ver
 | Event log | The newest 4096 events are kept for replay; a connection's queue holds 1024 before it is sent a resync. |
 | Mutations | The journal keeps each `clientOpId` 24 hours. A service call already under way outlives its connection by 2 minutes. |
 | Shared state | A value at most 1 MiB, sent inline up to 64 KiB. A page at most 500 rows and 2 MiB. A `shared` event at most 1 MiB. 64 writes per `state.put`, 256 keys per `state.get`, keys at most 256 characters. |
-| History | `history.sync` and `history.older` 50 messages by default, 200 at most. `history.feed` 500 by default, 2000 at most, about 1.5 MB. 500 changes and 100 messages per event; `history.changes` resets past 5000 conversations. `history.verify` 64 copies. |
+| History | `history.sync` and `history.older` 50 messages by default, 200 at most. `history.feed` 500 by default, 2000 at most. 500 changes per sync and 100 messages per event. About 1.5 MB of messages and rows in any answer or event. `history.changes` resets past 5000 conversations. `history.verify` 64 copies. |
 | Files | Upload chunks 1 MiB, 64 uploads open, an idle upload kept 1 hour. Files up to 256 MiB, 32 in a batch, 4 media fetches at once, a prepared clip up to 8 MiB. |
 | Reads | `history.window` up to 1000 rows; 512 message ids per `messages.loadLinkPreviews`; 64 lookups per call. |
 | Client state | 16 services in `privateReading`, each word at most 64 characters. |

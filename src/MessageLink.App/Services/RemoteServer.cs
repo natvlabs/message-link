@@ -71,6 +71,7 @@ internal static class RemoteServer
     {
         var token = new ClientToken(AppPaths.Combine("Server"), protector, TokenFile);
         var settings = resolved ?? CurrentSettings(protector);
+        Running = settings;
         // This PC's own Tailscale node, when it has one to start (PcTailnet): the connection below reaches the server through it away from home.
         PcTailnet.StartAtLaunch(settings, protector, log);
         var connector = Connector(settings, token, new ServerBinding(AppPaths.Combine("Server", ServerFile), protector), appVersion,
@@ -206,6 +207,22 @@ internal static class RemoteServer
             return resolved;
         }
         return RemoteSettings.Resolve(Environment.GetEnvironmentVariable, () => SavedStore(protector).Read());
+    }
+
+    /// <summary>The settings this run's connection was made with (<see cref="CreateLink"/>); a server or address saved since is used from the next start.</summary>
+    public static RemoteSettings? Running { get; private set; }
+
+    /// <summary>
+    /// The page of the server <paramref name="saved"/> names, as this run's <paramref name="connection"/> leaves it (<see cref="ServerPageAccess.SavedAsync"/>); null when it
+    /// names none. The connection counts only while it is to that same server at that address: one joined, or an address changed, since this run began was checked as it
+    /// was saved, whatever the old connection says.
+    /// </summary>
+    public static async Task<PinnedPage?> PageOfAsync(RemoteSettings saved, RemoteSettings? running, Func<ServerConnectionState?> connection, string? section = null, TimeSpan? wait = null)
+    {
+        if (saved is not { Problem: null, Socket: { } socket, Fingerprint: { } pin }) return null;
+        var same = running is { Socket: { } at, Fingerprint: { } pinned } && at == socket && pinned.AsSpan().SequenceEqual(pin);
+        // Straight to the address, as the browser goes: never through this PC's Tailscale node, which the browser can't use.
+        return await ServerPageAccess.SavedAsync(socket, pin, Home(socket), same ? connection : () => null, section, wait).ConfigureAwait(false);
     }
 
     /// <summary>Where the server saved from Settings is kept for this run's data folder.</summary>

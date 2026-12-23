@@ -77,7 +77,9 @@ internal sealed partial class HermesBackend
             else if (m.Kind is "message" or "scheduled" && m.Outgoing && m.State == HermesMessageState.Sent) from = "owner";
             else if (m.Kind == "message" && !m.Outgoing && m.State is HermesMessageState.Done or HermesMessageState.Interrupted) from = "hermes";
             else continue;
-            if (Fit(m.Text, Math.Min(MaxHandoffMessageBytes, budget)) is not { } words) break;
+            var said = m.Origin == ReportOrigin ? ReportWords.Shown(m.Text) : m.Text;
+            if (said.Length == 0) continue;
+            if (Fit(said, Math.Min(MaxHandoffMessageBytes, budget)) is not { } words) break;
             budget -= Encoding.UTF8.GetByteCount(words);
             picked.Add((from, m.At, words));
         }

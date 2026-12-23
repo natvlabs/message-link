@@ -64,6 +64,7 @@ public sealed partial class MessageActionsViewModel(IMessageActions backend, IAc
                 if (item.Remove ? !options.RemoveReactions.Contains(item.Key) : options.RemoveReactions.Contains(item.Key)) uncertainReactions.Remove(item);
             return (options with
             {
+                CanEdit = options.CanEdit && !ShortenedText.Is(message.Text),
                 AddReactions = options.AddReactions.Where(key => !pending.Contains((at.Profile, message.ChatId, message.Id, key, false))).ToArray(),
                 RemoveReactions = options.RemoveReactions.Where(key => !pending.Contains((at.Profile, message.ChatId, message.Id, key, true))).ToArray()
             }, at);

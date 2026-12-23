@@ -1,5 +1,18 @@
 {
-  "about": "What a conversation row's second line says, and the time beside it. Held by the PC's RowSummary (RowSummaryChecks) and the phone's (RowSummaryTest), so the two never word or time a row differently. Someone typing comes before a draft, and a draft before the newest message. The newest message is the newest by time, whatever order the list holds them in; a send that did not go and a message kept to send later never count, as the PC's history never holds them (they are the server's outbox). The time is the conversation list's last activity, whatever the line shows: the server reads the list and each conversation's messages separately, so the list can name newer activity before its message is read. A case's group says whether the conversation is a group, members the names of its members (self is this account's own among them), lastActivity the time the conversation list gives it (none when absent), typing the names of who is typing, draft the unsent words. A message's sender is who wrote it, hermes that it is a Hermes reply (Markdown), notSent a send that did not go, scheduled one kept to send later. expect gives the line's kind (typing, draft or message), its words, and the time the row shows, or null when it shows none.",
+  "about": "What a conversation row's second line says, and the time beside it. Held by the PC's RowSummary (RowSummaryChecks) and the phone's (RowSummaryTest), so the two never word or time a row differently. Someone typing comes before a draft, and a draft before the newest message. The newest message is the newest by time, whatever order the list holds them in; a send that did not go and a message kept to send later never count, as the PC's history never holds them (they are the server's outbox). The time is the conversation list's last activity, whatever the line shows: the server reads the list and each conversation's messages separately, so the list can name newer activity before its message is read. A case's group says whether the conversation is a group, members the names of its members (self is this account's own among them), lastActivity the time the conversation list gives it (none when absent), typing the names of who is typing, draft the unsent words. A message's sender is who wrote it, hermes that it is a Hermes reply (Markdown), notSent a send that did not go, scheduled one kept to send later. expect gives the line's kind (typing, draft or message), its words, and the time the row shows, or null when it shows none. wordings: how the words of a message from the other person are read for a reaction, whole, as mlink and the phone read them (the PC's row cuts them first); {spaces} stands for 4,000 spaces, which are read as quickly as any other words.",
+  "wordings": [
+    { "text": "See you soon", "words": "See you soon" },
+    { "text": "😂 to \" Unfortunate looking \"", "words": "Reacted 😂 to “Unfortunate looking”" },
+    { "text": "👍 to “she said \"hi\" ”", "words": "Reacted 👍 to “she said \"hi\"”" },
+    { "text": "👍 to \"\"", "words": "Reacted 👍 to “”" },
+    { "text": "👍 to \"", "words": "👍 to \"" },
+    { "text": "👍 to \"\nok\n\"", "words": "Reacted 👍 to “ok”" },
+    { "text": "👍 to \"one\ntwo\"", "words": "👍 to \"one\ntwo\"" },
+    { "text": "back to \"normal\"", "words": "back to \"normal\"" },
+    { "text": "👍 to \"{spaces}\"", "words": "Reacted 👍 to “”" },
+    { "text": "👍 to \"a{spaces}b{spaces}\"", "words": "Reacted 👍 to “a{spaces}b”" },
+    { "text": "👍 to \"{spaces}z", "words": "👍 to \"{spaces}z" }
+  ],
   "cases": [
     {
       "name": "a message from the other person",

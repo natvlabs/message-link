@@ -247,7 +247,11 @@ public sealed class AttachmentCard : UserControl
 
         async Task<ContactCardFile?> ReadAsync()
         {
-            try { return ContactCardFile.Parse(await App.Ports.Attachments.ReadAsync(attachment, ContactCardFile.ReadLimit)); }
+            try
+            {
+                var bytes = await App.Ports.Attachments.ReadAsync(attachment, ContactCardFile.ReadLimit);
+                return await Task.Run(() => ContactCardFile.Parse(bytes));
+            }
             catch (Exception)
             {
                 if (key is not null) contacts.Remove(key);

@@ -110,8 +110,8 @@ namespace MessageLink.Protocol;
 /// changes nothing on the wire.</para>
 /// <para>21 (ask to join) lets a new device ask to join with nothing but the server's address: it connects without a
 /// token on a join connection (<see cref="NetworkPairing.JoinHeader"/>), the server holds its request, and the server's
-/// owner approves it on the server's page or with <c>devices.joinRequests</c>, <c>devices.approveJoin</c> and
-/// <c>devices.denyJoin</c> after matching a short code both ends work out (<see cref="JoinMatch"/>). Additive: a client
+/// owner approves it on the server's page (at first also with <c>devices.joinRequests</c>, <c>devices.approveJoin</c> and
+/// <c>devices.denyJoin</c>) with a short code both ends work out (<see cref="JoinMatch"/>). Additive: a client
 /// below 21 never calls them and pairs with a code as before, a server answers them as not supported to a connection
 /// that negotiated less, and an older server refuses a join connection at its door, which a client of 21 reads as "use
 /// a pairing code".</para>

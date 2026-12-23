@@ -30,10 +30,10 @@ every folder under profiles/) that the server doesn't have yet, adds the one lef
 (numbers, or all). Before step 3 it gives each chosen profile an API key when it has none Hermes can use (one it has is
 kept), checks the keys with Hermes's API server here, and sends them with the setup code; the server adds the profiles
 once Hermes takes every key at an address the server reaches, and otherwise changes nothing. When Hermes runs outside a
-container and its API server listens on this computer only, it sets API_SERVER_HOST=0.0.0.0 in Hermes's .env and
-restarts Hermes first. Steps 4 and 5 then run for each profile, with one restart at the end. Run from standard input
-(install.sh), it can't ask: it lists the profiles and exits 3, and install.sh asks in the terminal and runs it again
-with --choice.
+container and its API server listens on this computer only, it sets API_SERVER_HOST in Hermes's .env, to the one address
+the server reaches this computer at when that is certain and to 0.0.0.0 otherwise, and restarts Hermes first. Steps 4
+and 5 then run for each profile, with one restart at the end. Run from standard input (install.sh), it can't ask: it
+lists the profiles and exits 3, and install.sh asks in the terminal and runs it again with --choice.
 
 Running it again with a new setup code replaces the code and changes nothing else. Standard library only.
 """
@@ -44,6 +44,7 @@ import hashlib
 import hmac
 import http.client
 import io
+import ipaddress
 import json
 import os
 import re
@@ -421,6 +422,8 @@ def env_with(text, name, value):
 # default profile's .env wins when the gateway starts. The API server runs only while the default profile has a usable key.
 
 KEY_ENV = "API_SERVER_KEY"
+HOST_ENV = "API_SERVER_HOST"
+ALL_ADDRESSES = "0.0.0.0"
 DEFAULT_API_PORT = 8642
 _PLACEHOLDERS = {"*", "**", "***", "changeme", "your_api_key", "your_api_key_here", "your-api-key", "placeholder", "example",
                  "dummy", "null", "none"}
@@ -451,13 +454,41 @@ def hermes_wide(name):
 
 
 def api_listen():
-    """(host to connect to here, port, whether it listens on this computer only)."""
+    """(host to connect to here, port, whether it listens on this computer only). Stops when the address Hermes is set to
+    listen at isn't this computer's: what goes there carries keys, and after a change of address another device may have
+    it."""
     port = hermes_wide("API_SERVER_PORT")
     port = int(port) if port.isdigit() and 0 < int(port) < 65536 else DEFAULT_API_PORT
     host = hermes_wide("API_SERVER_HOST") or "127.0.0.1"
     loopback = host.lower() in ("127.0.0.1", "localhost", "::1")
-    connect = "127.0.0.1" if host in ("0.0.0.0", "::", "") or loopback else host.strip("[]")
+    connect = "127.0.0.1" if host in ("0.0.0.0", "::", "") or loopback else own_address(host.strip("[]"))
+    if connect is None:
+        raise not_here()
     return connect, port, loopback
+
+
+def not_here():
+    """What stops the command when the address Hermes is set to listen at isn't this computer's."""
+    return Stop("Hermes's API server is set to listen at %s, which isn't this computer's address now. Set %s in Hermes's "
+                ".env (%s) to this computer's address, or to %s for all of them, restart Hermes, then run the command "
+                "again." % (hermes_wide(HOST_ENV), HOST_ENV, os.path.join(hermes_home(), ".env"), ALL_ADDRESSES), 2)
+
+
+def own_address(host):
+    """The address of ``host`` that is this computer's own, or None: only one of those can be listened on. An IPv6
+    address of one network only (fe80::) comes with that network's number, without which it can't be reached."""
+    try:
+        found = socket.getaddrinfo(host, 0, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return None
+    for family, _, _, _, address in found:
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as own:
+                own.bind(address)
+            return "%s%%%d" % (address[0], address[3]) if family == socket.AF_INET6 and address[3] else address[0]
+        except OSError:
+            pass
+    return None
 
 
 def api_route(profile, path):
@@ -465,14 +496,19 @@ def api_route(profile, path):
 
 
 def ask_api(host, port, profile, key):
-    """Hermes's answer to the profile's /v1/models with this key, as an HTTP status, or None when nothing answers."""
-    connection = http.client.HTTPConnection(host, port, timeout=TIMEOUT)
+    """Hermes's answer to the profile's /v1/models with this key, as an HTTP status, or None when nothing answers. The
+    connection comes from ``host`` too, so there is none once the address has left this computer (Hermes may take over a
+    minute to restart): another device there never gets the key, and this stops as api_listen does."""
+    here = socket.getaddrinfo(host, 0, type=socket.SOCK_STREAM)[0][4]
+    connection = http.client.HTTPConnection(host, port, timeout=TIMEOUT, source_address=here)
     try:
         connection.request("GET", api_route(profile, "models"), headers={"Authorization": "Bearer " + key, "Connection": "close"})
         response = connection.getresponse()
         response.read(16 * 1024)
         return response.status
     except (OSError, http.client.HTTPException):
+        if own_address(host) is None:
+            raise not_here()
         return None
     finally:
         connection.close()
@@ -531,15 +567,39 @@ def write_key(profile, env_path, planned):
     return key, True
 
 
-HOST_ENV = "API_SERVER_HOST"
+def facing_address(host, port):
+    """This computer's own address on the way to a server elsewhere, which the server sees it come from and reaches it
+    back at; None when that isn't certain. A server on this computer answers at the computer's own address, but may see
+    another (in a container, Docker's), and WSL's default networking hides its address. Only an IPv4 address: an IPv6 one
+    may be temporary. Nothing is sent: a UDP socket only picks the way."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as way:
+            way.connect((host, port))
+            here, there = way.getsockname()[0], way.getpeername()[0]
+    except OSError:
+        return None
+    own = ipaddress.ip_address(here)
+    return None if here == there or own.is_loopback or own.is_link_local or own.is_unspecified or wsl_nat() else here
 
 
-def open_listen(local_server, container):
-    """Whether this run set API_SERVER_HOST=0.0.0.0 in Hermes's own .env, because Hermes's API server listens on this
-    computer only and Message Link's server is elsewhere. Only outside a container: in one, the listen address belongs to
-    the container's settings, so it stops, with nothing changed, saying what to change there. Hermes reads it when it
-    starts, its .env over the environment."""
+def api_in_use():
+    """Whether Hermes's API server may already have users on this computer: it runs once the default profile has a key."""
+    host, port, _ = api_listen()
+    return (usable_key(profile_key("default", read_text(os.path.join(hermes_home(), ".env"))))
+            or ask_api(host, port, "default", "") is not None)
+
+
+def open_listen(server, container, first):
+    """Whether this run set API_SERVER_HOST in Hermes's own .env, because Hermes's API server listens on this computer
+    only and Message Link's ``server`` (host, port) is elsewhere. Only outside a container: in one, the listen address
+    belongs to the container's settings, so it stops, with nothing changed, saying what to change there. Hermes reads it
+    when it starts, its .env over the environment, and tries again when the address isn't there yet.
+
+    It is the one address the server reaches this computer at, so no other network does; or every address, when that one
+    isn't certain, something here may use the API server already (one address ends 127.0.0.1), or the server has
+    assistants (not the ``first``), which it reaches at an address of its own."""
     _, _, loopback = api_listen()
+    local_server = server[0] in ("127.0.0.1", "localhost", "::1")
     if not loopback or local_server:
         return False
     if container:
@@ -553,9 +613,13 @@ def open_listen(local_server, container):
                    "again.", 2)
     path = os.path.join(hermes_home(), ".env")
     plain_file(path)
-    write_atomic(path, env_with(read_text(path), HOST_ENV, "0.0.0.0").encode("utf-8"), private_mode(path))
-    say("Hermes's API server listened on this computer only. Hermes's .env: %s set to 0.0.0.0, so Message Link's "
-        "server can reach it from your network." % HOST_ENV)
+    listen = first and not api_in_use() and facing_address(*server) or ALL_ADDRESSES
+    write_atomic(path, env_with(read_text(path), HOST_ENV, listen).encode("utf-8"), private_mode(path))
+    say("Hermes's API server listened on this computer only. Hermes's .env: %s set to %s, %s" % (
+        HOST_ENV, listen, "so Message Link's server can reach it. Every device on this computer's networks can reach it "
+        "too, and needs an API key to use it." if listen == ALL_ADDRESSES else
+        "the address Message Link's server reaches this computer at. If this computer's address changes, change it there "
+        "too, then restart Hermes."))
     return True
 
 
@@ -1120,7 +1184,8 @@ def token_sha256(token):
 def redeem(address, pin, setup, fields, add=None):
     """Uses the setup code with ``fields``. ``add``: (reach, peer port) for an add code, whose redemption also hands the
     server each profile's API key; the server asks Hermes with them (at each address, for a few seconds) before it
-    answers, and answers where it reaches Hermes. A lost answer raises Unsure; any other refusal changed nothing."""
+    answers, and answers where it reaches Hermes and what to know of that address, which this returns (each None when
+    there is nothing). A lost answer raises Unsure; any other refusal changed nothing."""
     body = json.dumps(fields).encode()
     for attempt in range(3):
         try:
@@ -1134,9 +1199,10 @@ def redeem(address, pin, setup, fields, add=None):
                          "minutes to finish." % ("the assistants" if add else "reports")) from None
         if status == 200:
             try:
-                return json.loads(answer.decode("utf-8")).get("hermes")
+                said = json.loads(answer.decode("utf-8"))
+                return said.get("hermes"), said.get("note")
             except (ValueError, AttributeError):
-                return None
+                return None, None
         if status == 422 and add:
             raise Refused(hermes_refused(answer, add), 2)
         if status == 409:
@@ -1465,7 +1531,7 @@ def add_profiles(setup, pin, addresses, hermes, shared_network, options):
         planned = {profile: plan_key(profile, env_paths[profile]) for profile in chosen}
         # A server on this computer (the Windows server) reaches Hermes here too, even when its API server listens on
         # this computer only.
-        opened = open_listen(split_address(address)[0] in ("127.0.0.1", "localhost", "::1"), options.container)
+        opened = open_listen(split_address(address), options.container, first=offer is not None and not offer[0])
         keys, made = {}, {}
         for profile in chosen:
             keys[profile], made[profile] = write_key(profile, env_paths[profile], planned[profile])
@@ -1479,7 +1545,7 @@ def add_profiles(setup, pin, addresses, hermes, shared_network, options):
                   "profiles": [{"name": profile, "api_key": keys[profile], "token_sha256": token_sha256(tokens[profile][0])}
                                for profile in chosen]}
         try:
-            reached = redeem(address, pin, setup, fields, (options.reach, peer))
+            reached, note = redeem(address, pin, setup, fields, (options.reach, peer))
         except Refused:
             # The server took nothing: the next run of this command asks again. Any other failure keeps the tokens, so
             # the next run finishes these profiles: the server may have added them already.
@@ -1490,6 +1556,8 @@ def add_profiles(setup, pin, addresses, hermes, shared_network, options):
                     pass
             raise
         say("Message Link added %s%s." % (together(chosen), " and reaches Hermes at %s" % reached if reached else ""))
+        if note:
+            say(note)
         finish([(folders[profile], profile, tokens[profile][0], tokens[profile][1]) for profile in chosen], address, pin, hermes,
                files, "The server already has the new codes: run the same command again to finish.")
     who = together(chosen)

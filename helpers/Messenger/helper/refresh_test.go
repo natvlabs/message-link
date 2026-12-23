@@ -440,8 +440,8 @@ func TestEncryptedConversationIsNotAskedInTheForeground(t *testing.T) {
 	if code != "" {
 		t.Fatalf("history: %s", code)
 	}
-	if len(page.([]viewMessage)) != 12 {
-		t.Fatalf("expected the twelve it holds, got %d", len(page.([]viewMessage)))
+	if len(page) != 12 {
+		t.Fatalf("expected the twelve it holds, got %d", len(page))
 	}
 	if !settle(t, func() bool { return !a.refreshRunning(9, 0) }) {
 		t.Fatal("a refresh was started for an encrypted conversation")

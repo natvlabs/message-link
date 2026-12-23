@@ -461,7 +461,7 @@ internal sealed partial class HermesBackend : IHermesReplies
         try
         {
             var rehold = new List<Held>();
-            var picked = await threads.HoldAsync(book =>
+            var picked = await threads.HoldAsync(async book =>
             {
                 var thread = book.Thread(profile);
                 if (thread.Messages.FirstOrDefault(m => m.Id == outgoingId) is not { Run.Id: { } id } found || !following.TryAdd(id, 0)) return null;
@@ -471,7 +471,7 @@ internal sealed partial class HermesBackend : IHermesReplies
                 // before the restart.
                 if (turn.Handoff is { } handoff) handoffsSent[profile] = handoff;
                 foreach (var m in thread.Messages)
-                    if (m is { Approval.Pending: true, Hold: { } hold } && hold.RunId == id && !held.ContainsKey(m.Id)) rehold.Add(Track(profile, chatId, m));
+                    if (m is { Approval.Pending: true, Hold: { } hold } && hold.RunId == id && !held.ContainsKey(m.Id)) rehold.Add(await HoldAgainAsync(book, profile, chatId, m).ConfigureAwait(false));
                 return ((HermesStoredMessage Outgoing, string SessionId)?)(found, found.Run.Session ?? thread.SessionId);
             }, stop.Token).ConfigureAwait(false);
             if (picked is not { } chosen) return;

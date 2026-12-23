@@ -76,22 +76,22 @@ func TestAdmit(t *testing.T) {
 }
 
 func TestProxyLine(t *testing.T) {
-	v4 := proxyLine(netip.MustParseAddrPort("100.101.102.103:51234"), netip.MustParseAddrPort("100.64.0.5:8787"))
-	if v4 != "PROXY TCP4 100.101.102.103 100.64.0.5 51234 8787\r\n" {
+	v4 := proxyLine(netip.MustParseAddrPort("100.101.102.103:51234"), netip.MustParseAddrPort("100.64.0.5:8787"), true)
+	if v4 != "PROXY TCP4 100.101.102.103 100.64.0.5 51234 8787 owner\r\n" {
 		t.Errorf("IPv4 line %q", v4)
 	}
 	// An IPv4 address carried in IPv6 form is written as IPv4, as the server reads it.
-	mapped := proxyLine(netip.MustParseAddrPort("[::ffff:100.101.102.103]:1"), netip.MustParseAddrPort("[::ffff:100.64.0.5]:8787"))
+	mapped := proxyLine(netip.MustParseAddrPort("[::ffff:100.101.102.103]:1"), netip.MustParseAddrPort("[::ffff:100.64.0.5]:8787"), false)
 	if mapped != "PROXY TCP4 100.101.102.103 100.64.0.5 1 8787\r\n" {
 		t.Errorf("mapped line %q", mapped)
 	}
-	v6 := proxyLine(netip.MustParseAddrPort("[fd7a:115c:a1e0::1]:40000"), netip.MustParseAddrPort("[fd7a:115c:a1e0::2]:8787"))
+	v6 := proxyLine(netip.MustParseAddrPort("[fd7a:115c:a1e0::1]:40000"), netip.MustParseAddrPort("[fd7a:115c:a1e0::2]:8787"), false)
 	if v6 != "PROXY TCP6 fd7a:115c:a1e0::1 fd7a:115c:a1e0::2 40000 8787\r\n" {
 		t.Errorf("IPv6 line %q", v6)
 	}
-	// The longest line the protocol allows is 107 bytes; the server refuses more.
-	longest := proxyLine(netip.MustParseAddrPort("[ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe]:65535"), netip.MustParseAddrPort("[ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe]:65535"))
-	if len(longest) > 107 {
+	// The server refuses a line of more than 110 bytes (TailnetRelay.MaxLine).
+	longest := proxyLine(netip.MustParseAddrPort("[ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe]:65535"), netip.MustParseAddrPort("[ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe]:65535"), true)
+	if len(longest) != 110 {
 		t.Errorf("a line of %d bytes", len(longest))
 	}
 }
@@ -115,7 +115,7 @@ func TestPass(t *testing.T) {
 	// The first device to connect belongs to another user, every later one to the owner.
 	var asked atomic.Int32
 	d := &door{dial: func() (net.Conn, error) { return net.Dial("unix", socket) }}
-	d.self.Store(&identity{user: 7})
+	d.admitAs(identity{user: 7})
 	d.who = func(context.Context, netip.AddrPort) (identity, error) {
 		if asked.Add(1) == 1 {
 			return identity{user: 9}, nil
@@ -162,7 +162,7 @@ func TestPass(t *testing.T) {
 	io.WriteString(device, "hello from the device\n")
 	select {
 	case seen := <-got:
-		want := "PROXY TCP4 127.0.0.1 127.0.0.1 " + strconv.Itoa(device.LocalAddr().(*net.TCPAddr).Port) + " " + strconv.Itoa(tailnet.Addr().(*net.TCPAddr).Port) + "\r\nhello from the device\n"
+		want := "PROXY TCP4 127.0.0.1 127.0.0.1 " + strconv.Itoa(device.LocalAddr().(*net.TCPAddr).Port) + " " + strconv.Itoa(tailnet.Addr().(*net.TCPAddr).Port) + " owner\r\nhello from the device\n"
 		if seen != want {
 			t.Fatalf("the server read %q, want %q", seen, want)
 		}
@@ -202,7 +202,7 @@ func TestPageDoor(t *testing.T) {
 	defer cancel()
 	var asked atomic.Int32
 	d := &door{dial: dialer(filepath.Join(folder, "relay.sock"))}
-	d.self.Store(&identity{user: 7})
+	d.admitAs(identity{user: 7})
 	d.who = func(context.Context, netip.AddrPort) (identity, error) {
 		if asked.Add(1) == 1 {
 			return identity{user: 9}, nil
@@ -240,7 +240,7 @@ func TestPageDoor(t *testing.T) {
 	defer browser.Close()
 	select {
 	case line := <-onPage:
-		if !strings.HasPrefix(line, "PROXY TCP4 127.0.0.1 127.0.0.1 ") {
+		if !strings.HasPrefix(line, "PROXY TCP4 127.0.0.1 127.0.0.1 ") || !strings.HasSuffix(line, " owner\r\n") {
 			t.Fatalf("the page socket read %q", line)
 		}
 	case <-time.After(5 * time.Second):
@@ -275,7 +275,7 @@ func TestPageHandshake(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	d := &door{}
-	d.self.Store(&identity{user: 7})
+	d.admitAs(identity{user: 7})
 	d.who = func(context.Context, netip.AddrPort) (identity, error) { return identity{user: 7}, nil }
 	go d.serve(ctx, listener, dialer(filepath.Join(folder, "page.sock")), &d.pageOpen, maxPageConnections)
 	got := make(chan string, 2)
@@ -345,7 +345,7 @@ func TestPageHandshakesPerNode(t *testing.T) {
 	stalling := netip.MustParseAddr("127.0.0.1")
 	other := netip.MustParseAddr("127.0.0.2")
 	d := &door{}
-	d.self.Store(&identity{user: 7})
+	d.admitAs(identity{user: 7})
 	d.who = func(_ context.Context, peer netip.AddrPort) (identity, error) {
 		if peer.Addr() == other {
 			return identity{user: 7, node: 2}, nil

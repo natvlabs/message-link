@@ -8,7 +8,7 @@ Push-Location (Join-Path $PSScriptRoot 'helper')
 try {
     & $go mod verify
     if ($LASTEXITCODE -ne 0) { throw 'Dependency verification failed.' }
-    & $go test ./... messagelink.local/webfetch/... go.mau.fi/mautrix-gmessages/pkg/libgm
+    & $go test ./... messagelink.local/hostpipe messagelink.local/webfetch/... go.mau.fi/mautrix-gmessages/pkg/libgm
     if ($LASTEXITCODE -ne 0) { throw 'Helper tests failed.' }
     & $go build -trimpath -o bin/gmessages-helper.exe .
     if ($LASTEXITCODE -ne 0) { throw 'Helper build failed.' }

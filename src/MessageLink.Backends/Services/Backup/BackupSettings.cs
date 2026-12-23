@@ -35,8 +35,9 @@ internal sealed record BackupSettings(bool Enabled = false, string? Folder = nul
     // The latest backup is first read back a day after it is written, then weekly: backups go daily into a folder the
     // app never reads again, so one that does not decrypt would otherwise be found only during a restore.
     public static readonly TimeSpan FirstVerify = TimeSpan.FromDays(1), VerifyInterval = TimeSpan.FromDays(7);
-    // A check that found the backup in use or the location unreachable, or did not run (a backup held the slot, or the
-    // saved password could not be read), is tried again after this long (the schedule's poll) rather than every minute.
+    // A check that found the backup in use, the location unreachable or no room to copy it, or did not run (a backup
+    // held the slot, or the saved password could not be read), is tried again after this long (the schedule's poll)
+    // rather than every minute.
     public static readonly TimeSpan VerifyRetry = TimeSpan.FromMinutes(10);
 
     /// <summary>When the next scheduled backup is due, or null when none will run: off, no password, or no folder.
@@ -67,7 +68,7 @@ internal sealed record BackupSettings(bool Enabled = false, string? Folder = nul
     {
         if (!Enabled || LatestWrite is not { } done) return null;
         // As NextDue: a clock that has moved back must not put the next check a year away (nor a retry a day away).
-        if (LastVerifyResult is "unavailable" or "busy" && LastVerifiedAt is { } notChecked)
+        if (LastVerifyResult is "unavailable" or "busy" or "local_space" or "local_disk" && LastVerifiedAt is { } notChecked)
             return notChecked <= now + VerifyRetry ? notChecked + VerifyRetry : DateTimeOffset.MinValue;
         if (LastVerifiedAt is { } verified && !(LastVerifyResult is "unreadable" or "retired" && done > verified))
             return verified <= now + VerifyInterval ? verified + VerifyInterval : DateTimeOffset.MinValue;
@@ -108,10 +109,10 @@ internal sealed record BackupSettings(bool Enabled = false, string? Folder = nul
     public bool UnreadableIsLatest => LastVerifyResult == "unreadable" && LastVerifiedAt is { } checkedAt && (LatestWrite is null || checkedAt > LatestWrite);
 
     /// <summary>These settings once a check has finished with <paramref name="result"/>. A check that could not read
-    /// the file (in use, or online only) leaves standing what an earlier check found wrong with that same file: it is
-    /// still the latest, and its replacement stays due.</summary>
+    /// the file (in use, online only, or no room for a copy) leaves standing what an earlier check found wrong with that
+    /// same file: it is still the latest, and its replacement stays due.</summary>
     public BackupSettings Verified(DateTimeOffset at, string result) =>
-        result is "busy" or "online_only" && LastVerifyResult is "unreadable" or "retired" && LastVerifiedAt is { } found && (LatestWrite is null || found > LatestWrite)
+        result is "busy" or "online_only" or "local_space" or "local_disk" && LastVerifyResult is "unreadable" or "retired" && LastVerifiedAt is { } found && (LatestWrite is null || found > LatestWrite)
             ? this : this with { LastVerifiedAt = at, LastVerifyResult = result };
 
     /// <summary>These settings once a backup has been written as <paramref name="name"/>, Messenger's history left out

@@ -31,6 +31,9 @@ internal static class ChromeServerChecks
         await CookieStoreAsync();
         await SupervisorAsync();
         await SignInAsync();
+        await KeptWithoutTypedTextAsync();
+        await AddedAccountAsync();
+        await UnreadablePointerAsync();
         await RenewalAsync();
         await StartupAgeAsync();
         await RenewalLoopAsync();
@@ -605,13 +608,14 @@ internal static class ChromeServerChecks
         public Emoji Emoji { get; } = new();
         public object Owner { get; } = new();
 
-        public Rig(TimeSpan? idle = null, TimeSpan? total = null, ChromeBuild? build = null, Func<DateTimeOffset>? clock = null, TimeSpan? keyGap = null)
+        public Rig(TimeSpan? idle = null, TimeSpan? total = null, ChromeBuild? build = null, Func<DateTimeOffset>? clock = null, TimeSpan? keyGap = null, GoogleAccountBrowserProfile? profile = null)
         {
             Chrome = new PersistentChrome(Launcher, new FakeXConnector(X), Write) { CloseBudget = TimeSpan.FromSeconds(2), StartBudget = TimeSpan.FromSeconds(2), RestartDelay = TimeSpan.FromMilliseconds(10) };
             Service = new ChromeRemoteSignIn(Chrome, Cookies, Encoder, Account, Write, null, build, clock)
             {
                 PollGap = TimeSpan.FromMilliseconds(10), FrameInterval = TimeSpan.FromMilliseconds(5), KeyGap = keyGap ?? TimeSpan.Zero, RemapGap = TimeSpan.Zero,
                 GateWait = TimeSpan.FromMilliseconds(300), IdleLimit = idle ?? TimeSpan.FromMinutes(10), TotalLimit = total ?? TimeSpan.FromMinutes(20),
+                Profile = profile ?? GoogleMessagesBrowserProfile.Default,
             };
         }
 
@@ -641,6 +645,145 @@ internal static class ChromeServerChecks
         File.WriteAllText(Path.Combine(kept.Path, "SingletonLock"), "lock");
         await GoogleMessagesBrowserProfile.KeepAsync(new GoogleSignInResult(new Dictionary<string, string>(), kept));
         return kept;
+    }
+
+    // Chrome's saved session holds what the person typed into Google's page. It is not in the copy a later sign-in is
+    // made on, and a profile is kept only without it: one it can't be taken out of is not kept, and the one from before
+    // stands.
+    private static async Task KeptWithoutTypedTextAsync()
+    {
+        await CleanUpAsync();
+        var kept = await KeptProfileAsync();
+        SignedInOn(kept.Path);
+        await using (var rig = new Rig())
+        {
+            rig.Cookies.Set(ScriptedCookies.Jar("sidts-before"));
+            await rig.Start(out var run, asNewDevice: false);
+            await rig.Ready();
+            var copy = rig.Launcher.Starts[^1];
+            Check(KeptClean(copy), "the copy a sign-in is made on holds text typed at an earlier one, or not the whole sign-in");
+            SignedInOn(copy);
+            rig.Cookies.Set(ScriptedCookies.Jar("sidts-after", sid: "sid-new-session"));
+            await Within(run);
+            Check(GoogleMessagesBrowserProfile.Id == Path.GetFileName(copy) && KeptClean(copy), "the kept profile holds typed text, or not the whole sign-in");
+        }
+        await CleanUpAsync();
+        kept = await KeptProfileAsync();
+        string left;
+        await using (var rig = new Rig())
+        {
+            rig.Cookies.Set(ScriptedCookies.Jar("sidts-before"));
+            await rig.Start(out var run, asNewDevice: false);
+            await rig.Ready();
+            left = rig.Launcher.Starts[^1];
+            SignedInOn(left);
+            var sessions = Path.Combine(left, "Default", "Sessions");
+            using (SignInReviewChecks.Block(sessions, Path.Combine(sessions, "Session_1")))
+            {
+                rig.Cookies.Set(ScriptedCookies.Jar("sidts-after", sid: "sid-new-session"));
+                await Within(run);
+            }
+            Check(GoogleMessagesBrowserProfile.Id == kept.Id && Directory.Exists(kept.Path) && rig.Chrome.Profile == kept.Path, "a profile that still holds typed text was kept");
+            Check(rig.AllLines.Any(line => line.StartsWith("google remote_signin completed chrome=yes kept=no ", StringComparison.Ordinal)), string.Join("|", rig.AllLines));
+        }
+        await CleanUpAsync();
+        Console.WriteLine("PASS A Chrome profile is kept without the text typed into its pages and with the whole sign-in, or not at all, and a later sign-in's copy starts without it");
+    }
+
+    // An added Google Messages account keeps the profile it signed in with under its own pointer, the first account's
+    // untouched, and signs in again on a copy of its own. Chrome ends up back on the first account's profile, however
+    // the added one's sign-in ended.
+    private static async Task AddedAccountAsync()
+    {
+        await CleanUpAsync();
+        var root = Path.Combine(Path.GetTempPath(), "messages-added-" + Guid.NewGuid().ToString("N"));
+        var first = await KeptProfileAsync();
+        var added = new GoogleAccountBrowserProfile(root);
+        try
+        {
+            await using var rig = new Rig(profile: added);
+            await rig.Chrome.EnsureAsync(first.Path, CancellationToken.None);
+            string? previous = null;
+            foreach (var (sidts, sid) in new[] { ("sidts-first", "sid-first"), ("sidts-again", "sid-again") })
+            {
+                rig.Cookies.Set(previous is null ? null : ScriptedCookies.Jar("sidts-first", sid: "sid-first"));
+                await rig.Start(out var run, asNewDevice: false);
+                await Until(() => rig.Chrome.Profile is { } on && on != first.Path && on != previous && rig.Chrome.Running, "Chrome on the account's own profile");
+                var working = rig.Chrome.Profile!;
+                rig.Cookies.Set(ScriptedCookies.Jar(sidts, sid: sid));
+                await Within(run);
+                Check(added.Id == Path.GetFileName(working) && Directory.Exists(working), "an added account's kept profile was deleted: " + string.Join("|", rig.AllLines));
+                Check(previous is null || !Directory.Exists(previous), "the profile it replaced was left");
+                Check(rig.AllLines.Last(line => line.StartsWith("google remote_signin completed ", StringComparison.Ordinal)).Contains(" kept=yes ", StringComparison.Ordinal), string.Join("|", rig.AllLines));
+                Check(GoogleMessagesBrowserProfile.Id == first.Id && rig.Chrome.Running && rig.Chrome.Profile == first.Path, "Chrome did not go back to the first account's profile");
+                previous = working;
+            }
+            using var cancelled = new CancellationTokenSource();
+            rig.Cookies.Set(ScriptedCookies.Jar("sidts-again", sid: "sid-again"));
+            await rig.Start(out var given, cancellationToken: cancelled.Token);
+            await Until(() => rig.Chrome.Profile is { } on && on != first.Path && on != previous && rig.Chrome.Running, "Chrome on the account's own profile");
+            cancelled.Cancel();
+            Check(await Catch(() => Within(given)) is OperationCanceledException && added.Id == Path.GetFileName(previous) && Directory.Exists(previous), "a cancelled sign-in lost the added account's profile");
+            Check(rig.Chrome.Running && rig.Chrome.Profile == first.Path, "Chrome did not go back to the first account's profile after a cancel");
+        }
+        finally
+        {
+            await CleanUpAsync();
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+        Console.WriteLine("PASS An added Google Messages account keeps the profile it signed in with, replaces it at the next sign-in, and leaves Chrome on the first account's");
+    }
+
+    // Whether a sign-in's profile is kept is what keeping it answered. Asking the pointer again could fail for a moment,
+    // and the profile it had just been given would be deleted as one that was not kept.
+    private static async Task UnreadablePointerAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "messages-pointer-" + Guid.NewGuid().ToString("N"));
+        await CleanUpAsync();
+        var profile = new GoogleAccountBrowserProfile(root);
+        var folder = Directory.CreateDirectory(Path.GetDirectoryName(profile.PointerPath)!);
+        try
+        {
+            var first = GoogleSignInProfile.CreateAttempt(GoogleSignInProfile.MessagesService);
+            Check(await profile.KeepAsync(new GoogleSignInResult([], first)) && profile.Id == first.Id, "a kept profile was answered as not kept");
+            var refused = GoogleSignInProfile.CreateAttempt(GoogleSignInProfile.MessagesService);
+            File.WriteAllText(Path.Combine(refused.Path, "Default"), "not a folder");
+            Check(!await profile.KeepAsync(new GoogleSignInResult([], refused)) && profile.Id == first.Id, "a profile that was not kept was answered as kept");
+            // Only Windows can refuse the reading of a file that can still be written and moved.
+            if (OperatingSystem.IsWindows())
+            {
+                await profile.ForgetAsync();
+                await using var rig = new Rig(profile: profile);
+                await rig.Start(out var run, asNewDevice: false);
+                await rig.Ready();
+                var working = rig.Chrome.Profile!;
+                var closed = folder.GetAccessControl();
+                closed.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+                    System.Security.AccessControl.FileSystemRights.ReadData, System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+                    System.Security.AccessControl.PropagationFlags.InheritOnly, System.Security.AccessControl.AccessControlType.Deny));
+                folder.SetAccessControl(closed);
+                try
+                {
+                    rig.Cookies.Set(ScriptedCookies.Jar("sidts-first", sid: "sid-first"));
+                    await Within(run);
+                    Check(File.Exists(profile.PointerPath) && profile.Id is null, "the pointer could be read, so this shows nothing");
+                }
+                finally
+                {
+                    closed.RemoveAccessRuleAll(new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+                        System.Security.AccessControl.FileSystemRights.ReadData, System.Security.AccessControl.AccessControlType.Deny));
+                    folder.SetAccessControl(closed);
+                }
+                Check(profile.Id == Path.GetFileName(working) && Directory.Exists(working), "a kept profile was deleted when its pointer could not be read back: " + string.Join("|", rig.AllLines));
+                Check(rig.AllLines.Any(line => line.StartsWith("google remote_signin completed ", StringComparison.Ordinal) && line.Contains(" kept=yes ", StringComparison.Ordinal)), string.Join("|", rig.AllLines));
+            }
+        }
+        finally
+        {
+            await CleanUpAsync();
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+        Console.WriteLine("PASS A sign-in's profile is kept or deleted by what keeping it answered, also when the pointer can't be read back");
     }
 
     private static async Task SignInAsync()

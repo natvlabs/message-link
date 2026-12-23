@@ -38,7 +38,7 @@ internal sealed partial class ServerPage
     private ProtocolServices? signInServices => parts.SignIns;
     private int socketRefusals;
 
-    private static IEnumerable<Route> SignInRoutes => [new(SignInPath, Verbs.Both, (page, call) => page.SignInViewAsync(call.Context, call.Form, call.Token))];
+    private static IEnumerable<Route> SignInRoutes => [new(SignInPath, PasswordRule.EveryTimeAfterSetup("open_browser"), (page, call) => page.SignInViewAsync(call.Context, call.Form, call.Token))];
 
     private static string SignInName(string service) => SignInService.All.First(item => item.Service == service).Name;
 
@@ -136,15 +136,15 @@ internal sealed partial class ServerPage
             return;
         }
         var action = SignInPath + "?service=" + service + (accountKey.Length > 0 ? "&amp;account=" + accountKey : "") + (walkthrough ? "&amp;from=welcome" : "");
-        // A browser that typed the password a moment ago is shown no field (PasswordAgainField), so it isn't asked for
-        // one either.
-        string Ask(string? problem) => AskBody(context, "open_browser", action, token, !AsksPassword(context, "open_browser") ? $"Sign in to {name} on the next screen." : "Enter the server password to sign in to an account.", "Continue", problem);
+        // In setup the browser that chose the password is shown no field (PasswordAgainField), so it isn't asked for one
+        // either.
+        string Ask(string? problem) => AskBody(context, action, token, !AsksPassword(context, SignInPath) ? $"Sign in to {name} on the next screen." : "Enter the server password to sign in to an account.", "Continue", problem, cancel: walkthrough ? back : "/");
         if (form is null)
         {
             await PageAsync(context, StatusCodes.Status200OK, title, Ask(null)).ConfigureAwait(false);
             return;
         }
-        if (!await PasswordAgainAsync(context, form, "open_browser", title, Ask).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(context, form, title, Ask).ConfigureAwait(false) is null) return;
         var grant = SignInGrant(Session(request)!, service + "|" + accountKey);
         var meta = RemoteSignInServices.EndsWithDone(service);
         var body = new StringBuilder("<style>").Append(SignInStyle).Append("</style>");

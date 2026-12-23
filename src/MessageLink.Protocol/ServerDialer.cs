@@ -27,6 +27,17 @@ public sealed class ServerUnreachableException(IReadOnlyList<RouteFailure> failu
     public IReadOnlyList<RouteFailure> Failures { get; } = failures;
 }
 
+/// <summary>What answered a probe of one route (<see cref="ServerDialer.AskAsync"/>).</summary>
+public enum ProbeAnswer
+{
+    /// <summary>The server with the pinned certificate.</summary>
+    Pinned,
+    /// <summary>Something with another certificate.</summary>
+    OtherCertificate,
+    /// <summary>Nothing that finished a TLS handshake in time, which says nothing about the certificate.</summary>
+    NoAnswer,
+}
+
 /// <summary>
 /// Opens the TLS connection to a server over whichever of its routes answers first (happy eyeballs): the route that won
 /// last time first, then the others in the order given, each started when the one before it fails or after
@@ -156,17 +167,24 @@ public sealed class ServerDialer
     /// handshake only, closed straight after, so nothing (no request, no token) is written to whatever answers. False
     /// for another certificate or no answer; how the server is found on the tailnet.
     /// </summary>
-    public static async Task<bool> ProbeAsync(ServerRoute route, string host, byte[] pin, CancellationToken cancellationToken)
+    public static async Task<bool> ProbeAsync(ServerRoute route, string host, byte[] pin, CancellationToken cancellationToken) =>
+        await AskAsync(route, host, pin, Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false) == ProbeAnswer.Pinned;
+
+    /// <summary><see cref="ProbeAsync(ServerRoute, string, byte[], CancellationToken)"/>, telling another certificate
+    /// from no answer within <paramref name="timeout"/>.</summary>
+    public static async Task<ProbeAnswer> AskAsync(ServerRoute route, string host, byte[] pin, TimeSpan timeout, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(route);
-        var attempt = await AttemptAsync(route, host, certificate => NetworkEndpoint.IsPinned(certificate, pin), cancellationToken).ConfigureAwait(false);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(timeout);
+        var attempt = await AttemptAsync(route, host, certificate => NetworkEndpoint.IsPinned(certificate, pin), limit.Token).ConfigureAwait(false);
         if (attempt.Stream is { } stream)
         {
             await stream.DisposeAsync().ConfigureAwait(false);
-            return true;
+            return ProbeAnswer.Pinned;
         }
         cancellationToken.ThrowIfCancellationRequested();
-        return false;
+        return attempt.Error is CertificateMismatchException ? ProbeAnswer.OtherCertificate : ProbeAnswer.NoAnswer;
     }
 
     /// <summary>A failure as its log word.</summary>

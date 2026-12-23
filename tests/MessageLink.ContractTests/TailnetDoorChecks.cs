@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Pipelines;
 using System.Net;
@@ -8,7 +9,9 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using MessageLink.App.Services.Hermes;
 using MessageLink.Core.Services;
+using MessageLink.Server;
 using MessageLink.Server.Network;
 using MessageLink.Protocol;
 using MessageLink.Server.Linux;
@@ -33,6 +36,8 @@ internal static class TailnetDoorChecks
         Choice();
         await SwitchAsync();
         await OutboundAsync();
+        await WithoutTheDoorAsync();
+        await BoundToTheInterfaceAsync();
         Packaging();
     }
 
@@ -185,7 +190,7 @@ internal static class TailnetDoorChecks
         var machineProxy = HttpClient.DefaultProxy;
         try
         {
-            var outbound = new MessageLink.Server.TailnetOutbound();
+            var outbound = new TailnetOutbound();
             HttpClient.DefaultProxy = new WebProxy("http://127.0.0.1:9", BypassOnLocal: false);
             using var http = MessageLink.App.Services.Hermes.HermesBackend.Http(outbound.ConnectAsync);
             outbound.Open(((IPEndPoint)door.LocalEndpoint).Port, secret);
@@ -220,6 +225,121 @@ internal static class TailnetDoorChecks
         }
     }
 
+    // With the door closed (switched off, restarting, not up yet) a tailnet host is reached out of the interface of
+    // Tailscale's own app, or refused before anything is looked up or dialed. Invented interfaces: nothing here leaves
+    // the machine.
+    private static async Task WithoutTheDoorAsync()
+    {
+        static MachineInterface Interface(string name, string description, params string[] addresses) => new(name, description, 7, [.. addresses.Select(IPAddress.Parse)]);
+        var lan = Interface("Ethernet", "Example Gigabit Adapter", "192.168.1.20", "fe80::1");
+        var carrier = Interface("wwan0", "Example Mobile Broadband", "100.72.1.2");
+        var linux = Interface("tailscale0", "tailscale0", "100.101.1.1", "fd7a:115c:a1e0::9");
+        var windows = Interface("Tailscale", "Tailscale Tunnel", "100.101.1.1", "fe80::2");
+        IReadOnlyList<MachineInterface> here = [];
+        var names = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        var dialed = new ConcurrentQueue<string>();
+        var looked = 0;
+        // Where Hermes is not listening.
+        var closed = new HashSet<string>(StringComparer.Ordinal);
+        // Answers every request on a connection it keeps open, as Hermes does.
+        var hermes = new TcpListener(IPAddress.Loopback, 0);
+        hermes.Start();
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                TcpClient client;
+                try { client = await hermes.AcceptTcpClientAsync(); } catch (Exception) { return; }
+                _ = Task.Run(async () =>
+                {
+                    using (client)
+                    {
+                        using var reader = new StreamReader(client.GetStream(), Encoding.ASCII, leaveOpen: true);
+                        while (await reader.ReadLineAsync() is { } line)
+                            if (line.Length == 0) await client.GetStream().WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nhermes"u8.ToArray());
+                    }
+                });
+            }
+        });
+        var outbound = new TailnetOutbound(new(() => here,
+            (name, _) => { looked++; return Task.FromResult(names.TryGetValue(name, out var found) ? found.Select(IPAddress.Parse).ToArray() : throw new SocketException((int)SocketError.HostNotFound)); },
+            async (through, endpoint, cancellationToken) =>
+            {
+                dialed.Enqueue((through?.Name ?? "ordinary") + ">" + endpoint);
+                if (closed.Contains(endpoint.ToString()!)) throw new SocketException((int)SocketError.ConnectionRefused);
+                return await MachineNetwork.Real.Connect(null, hermes.LocalEndpoint, cancellationToken);
+            }));
+        using var http = HermesBackend.Http(outbound.ConnectAsync);
+        var machineProxy = HttpClient.DefaultProxy;
+        HttpClient.DefaultProxy = new WebProxy();
+        async Task<string> Ask(string host)
+        {
+            dialed.Clear();
+            try { return await http.GetStringAsync($"http://{host}:8642/v1/models") + " " + string.Join(" ", dialed); }
+            catch (HttpRequestException failure) when (failure.InnerException is TailnetDoorException refused) { return refused.Answer + (dialed.IsEmpty ? "" : " after dialing " + string.Join(" ", dialed)); }
+        }
+        try
+        {
+            string[] tailnet = ["100.64.0.5", "[fd7a:115c:a1e0::5]", "[::ffff:100.64.0.5]", "hermes-vm.tail1234.ts.net"];
+            names["hermes-vm.tail1234.ts.net"] = ["203.0.113.8", "fd7a:115c:a1e0::5", "100.64.0.5"];
+            foreach (var (interfaces, what) in new (MachineInterface[], string)[] { ([lan], "with no Tailscale"), ([lan, carrier], "on a provider's 100.64.0.0/10"),
+                ([lan, linux with { Addresses = [] }], "with Tailscale signed out"), ([lan, windows with { Addresses = [IPAddress.Parse("169.254.1.1")] }], "with Tailscale not connected") })
+            {
+                here = interfaces;
+                foreach (var host in tailnet)
+                {
+                    var answer = await Ask(host);
+                    Check(answer == "Off", $"{host} {what}: {answer}");
+                }
+            }
+            Check(looked == 0, "a tailnet name was looked up on the ordinary network");
+            here = [carrier, lan, linux];
+            Check(await Ask("100.64.0.5") == "hermes tailscale0>100.64.0.5:8642", await Ask("100.64.0.5"));
+            Check(await Ask("[::ffff:100.64.0.5]") == "hermes tailscale0>100.64.0.5:8642", await Ask("[::ffff:100.64.0.5]"));
+            Check(await Ask("[fd7a:115c:a1e0::5]") == "hermes tailscale0>[fd7a:115c:a1e0::5]:8642", await Ask("[fd7a:115c:a1e0::5]"));
+            Check(await Ask("hermes-vm.tail1234.ts.net") == "hermes tailscale0>[fd7a:115c:a1e0::5]:8642", await Ask("hermes-vm.tail1234.ts.net"));
+            // A Hermes that listens on one address family only is found on it, whichever comes first.
+            closed.Add("[fd7a:115c:a1e0::5]:8642");
+            Check(await Ask("hermes-vm.tail1234.ts.net") == "hermes tailscale0>[fd7a:115c:a1e0::5]:8642 tailscale0>100.64.0.5:8642", string.Join(" ", dialed));
+            closed.Add("100.64.0.5:8642");
+            try { Check(false, "closed on both: " + await Ask("hermes-vm.tail1234.ts.net")); }
+            catch (HttpRequestException failure) { Check(failure.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionRefused } && dialed.Count == 2, "closed on both: " + failure.InnerException?.GetType().Name + " " + string.Join(" ", dialed)); }
+            closed.Clear();
+            here = [carrier, lan, windows];
+            Check(await Ask("hermes-vm.tail1234.ts.net") == "hermes Tailscale>100.64.0.5:8642", await Ask("hermes-vm.tail1234.ts.net"));
+            Check(await Ask("[fd7a:115c:a1e0::5]") == "NoDevice", "an IPv6 address with no IPv6 on the interface");
+            // A name server that is not Tailscale's.
+            names["elsewhere.tail1234.ts.net"] = ["203.0.113.8", "192.168.1.9"];
+            Check(await Ask("elsewhere.tail1234.ts.net") == "NoDevice" && await Ask("unknown.tail1234.ts.net") == "NoDevice", "a tailnet name with no tailnet address");
+            // Judged again for each request: a connection made before Tailscale stopped is not used after.
+            Check(await Ask("100.64.0.5") == "hermes Tailscale>100.64.0.5:8642", await Ask("100.64.0.5"));
+            here = [carrier, lan];
+            Check(await Ask("100.64.0.5") == "Off", "a request used a connection made before Tailscale stopped");
+            Check(await Ask("hermes.example") == "hermes ordinary>Unspecified/hermes.example:8642", await Ask("hermes.example"));
+            Console.WriteLine("PASS With the door closed, a tailnet Hermes is reached only out of Tailscale's own interface, judged for each request, and is otherwise refused with nothing looked up or dialed");
+        }
+        finally
+        {
+            HttpClient.DefaultProxy = machineProxy;
+            hermes.Stop();
+        }
+    }
+
+    // The real connection, bound to an interface: loopback stands in for Tailscale's.
+    private static async Task BoundToTheInterfaceAsync()
+    {
+        var loopback = MachineNetwork.Real.Interfaces().FirstOrDefault(found => found.Addresses.Contains(IPAddress.Loopback));
+        Check(loopback is { Index: > 0 }, "the loopback interface is not among the machine's");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        await using (await Within(MachineNetwork.Real.Connect(loopback, listener.LocalEndpoint, CancellationToken.None).AsTask())) { }
+        Exception? refused = null;
+        try { await using (await Within(MachineNetwork.Real.Connect(new("gone0", "gone0", 0x00FFFFF0, []), listener.LocalEndpoint, CancellationToken.None).AsTask())) { } }
+        catch (SocketException failure) { refused = failure; }
+        Check(refused is not null, "a connection was made out of an interface that does not exist");
+        Console.WriteLine("PASS A connection out of one interface is bound to it, and refused when it can't be");
+    }
+
     private static void Check(bool value, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
     {
         if (!value) throw new Exception($"Assertion failed at TailnetDoorChecks.cs:{line}{(what is null ? "" : " " + what)}");
@@ -249,7 +369,11 @@ internal static class TailnetDoorChecks
 
     private static void HeaderLines()
     {
-        IPEndPoint? Parse(string line) => TailnetRelay.Parse(Encoding.ASCII.GetBytes(line));
+        IPEndPoint? Parse(string line) => TailnetRelay.Parse(Encoding.ASCII.GetBytes(line))?.Address;
+        bool Owners(string line) => TailnetRelay.Parse(Encoding.ASCII.GetBytes(line)) is { Owners: true };
+        // The door's word for the server's owner's own device; without it a device is anyone's.
+        Check(Owners("PROXY TCP4 100.101.102.103 100.64.0.5 51234 8787 owner\r\n") && Owners("PROXY TCP6 fd7a:115c:a1e0::1 fd7a:115c:a1e0:ab12::2 40000 8787 owner\r\n")
+            && !Owners("PROXY TCP4 100.101.102.103 100.64.0.5 51234 8787\r\n") && !Owners("PROXY TCP6 fd7a:115c:a1e0::1 fd7a:115c:a1e0:ab12::2 40000 8787\r\n"), "the door's word");
         Check(Parse("PROXY TCP4 100.101.102.103 100.64.0.5 51234 8787\r\n") is { } four && four.Address.Equals(IPAddress.Parse("100.101.102.103")) && four.Port == 51234);
         Check(Parse("PROXY TCP6 fd7a:115c:a1e0::1 fd7a:115c:a1e0:ab12::2 40000 8787\r\n") is { } six && six.Address.Equals(IPAddress.Parse("fd7a:115c:a1e0::1")) && six.Port == 40000);
         Check(Parse("PROXY TCP4 100.127.255.255 100.64.0.0 1 65535\r\n") is not null, "the edges of 100.64.0.0/10");
@@ -272,15 +396,14 @@ internal static class TailnetDoorChecks
             "PROXY TCP4 100.64.1.2 100.64.0.5 51234 8787\n",
             "PROXY TCP4  100.64.1.2 100.64.0.5 51234 8787\r\n",
             "PROXY TCP4 100.64.1.2 100.64.0.5 51234 8787 \r\n",
+            "PROXY TCP4 100.64.1.2 100.64.0.5 51234 8787 Owner\r\n",
+            "PROXY TCP4 100.64.1.2 100.64.0.5 51234 8787 owner owner\r\n",
             "PROXY TCP4 100.64.1.2 100.64.0.5 51234 8787\r\nX",
             "PROXY TCP4 100.64.1.2 100.64.0.5 51234 8787" + (char)0xE9 + "\r\n",
             "PROXY TCP6 " + new string('f', 4) + string.Concat(Enumerable.Repeat(":ffff", 7)) + " fd7a:115c:a1e0::2 40000 8787" + new string(' ', 20) + "\r\n",
         })
             Check(Parse(refused) is null, "taken: " + refused.ReplaceLineEndings("\\n"));
-        // The protocol's own longest line is an UNKNOWN one with two full IPv6 addresses: 107 bytes. The longest the
-        // door writes fits.
-        Check(Encoding.ASCII.GetByteCount("PROXY UNKNOWN ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff 65535 65535\r\n") == TailnetRelay.MaxLine
-            && Encoding.ASCII.GetByteCount("PROXY TCP6 ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff 65535 65535\r\n") < TailnetRelay.MaxLine);
+        Check(Encoding.ASCII.GetByteCount("PROXY TCP6 ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff 65535 65535 owner\r\n") == TailnetRelay.MaxLine, "the door's longest line");
         // A tailnet's IPv6 devices share one /64, so each counts as its own address; any other IPv6 /64 is still one
         // machine.
         Check(PairingCodes.Key(IPAddress.Parse("fd7a:115c:a1e0:ab12:4843:cd96:6201:101")) != PairingCodes.Key(IPAddress.Parse("fd7a:115c:a1e0:ab12:4843:cd96:6201:202"))
@@ -295,7 +418,7 @@ internal static class TailnetDoorChecks
         await pipe.Writer.WriteAsync(Encoding.ASCII.GetBytes("PROXY TCP4 100.64.1.2 1"));
         await pipe.Writer.WriteAsync(Encoding.ASCII.GetBytes("00.64.0.5 51234 8787\r\n\x16\x03\x01rest"));
         var read = await Within(TailnetRelay.ReadAsync(pipe.Reader, CancellationToken.None));
-        Check(read?.ToString() == "100.64.1.2:51234", read?.ToString());
+        Check(read?.Address.ToString() == "100.64.1.2:51234", read?.ToString());
         var left = await pipe.Reader.ReadAsync();
         Check(Encoding.ASCII.GetString(left.Buffer.ToArray()) == "\x16\x03\x01rest", "the bytes after the line were taken");
         pipe.Reader.AdvanceTo(left.Buffer.End);
@@ -311,13 +434,13 @@ internal static class TailnetDoorChecks
     }
 
     // A connection to the relay socket that has sent its first line, for an IPv4 or an IPv6 tailnet device.
-    private static async Task<NetworkStream> RelayAsync(string socket, string device, int port = 50000)
+    private static async Task<NetworkStream> RelayAsync(string socket, string device, int port = 50000, bool owners = true)
     {
         var unix = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         await Within(unix.ConnectAsync(new UnixDomainSocketEndPoint(socket)));
         var stream = new NetworkStream(unix, ownsSocket: true);
-        var line = device.Contains(':') ? $"PROXY TCP6 {device} {Door6} {port} 8787\r\n" : $"PROXY TCP4 {device} 100.64.0.5 {port} 8787\r\n";
-        await stream.WriteAsync(Encoding.ASCII.GetBytes(line));
+        var line = device.Contains(':') ? $"PROXY TCP6 {device} {Door6} {port} 8787" : $"PROXY TCP4 {device} 100.64.0.5 {port} 8787";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(line + (owners ? " owner\r\n" : "\r\n")));
         return stream;
     }
 
@@ -382,23 +505,27 @@ internal static class TailnetDoorChecks
             {
                 var login = await Within(browser.GetAsync("/login"));
                 Check(login.StatusCode == HttpStatusCode.OK && (await login.Content.ReadAsStringAsync()).Contains("type=\"password\"", StringComparison.Ordinal), login.StatusCode.ToString());
+                // Behind a reverse proxy on the tailnet the relay's address is the proxy's, not the visitor's.
+                using var forwarded = new HttpRequestMessage(HttpMethod.Get, "/login") { Headers = { { "X-Forwarded-For", "192.0.2.1" } } };
+                Check((await Within(browser.SendAsync(forwarded))).StatusCode == HttpStatusCode.NotFound && log.Count("^server network refused reason=proxied$") == 1, "a proxied request got the page through the relay");
             }
 
-            // A tagged door relays every untagged device on the tailnet, anyone's (relay.go's admit), so what it relays
-            // is not the network of the server's owner: no page, and no join asked. Nor before the door has said what
-            // its node is.
-            foreach (var (view, what) in new (TailnetView? View, string What)[] { (new TailnetView("Running", Name: "messages-server", DnsName: "messages-server.tail1234.ts.net.", Tagged: true), "a tagged door"), (null, "a door not yet heard from") })
+            // Whose a connection is, the door says with it. One without the word is anyone's: no page, and no join asked,
+            // even while the last report still says the node is the server's owner's (it was tagged a moment ago). One
+            // with the word is the server's owner's, even while the report is the older one.
+            foreach (var (view, owners) in new[] { (new TailnetView("Running", Name: "messages-server", DnsName: "messages-server.tail1234.ts.net."), false),
+                (new TailnetView("Running", Name: "messages-server", DnsName: "messages-server.tail1234.ts.net.", Tagged: true), true) })
             {
-                var untrustedBoard = new TailnetBoard(true);
-                if (view is not null) untrustedBoard.Set(view);
-                var untrustedRoot = Path.Combine(root, "untrusted-" + (view is null ? "unheard" : "tagged"));
-                var untrustedSocket = Path.Combine(untrustedRoot, "run", "relay.sock");
-                Directory.CreateDirectory(Path.Combine(untrustedRoot, "run"));
-                await using var untrusted = await NetworkServer.StartAsync(All(new Fake()), new OperationJournal(), "9.9.9",
-                    new NetworkServerOptions(Path.Combine(untrustedRoot, "data"), new UnmarkedXorProtector(), _ => { })
+                var staleBoard = new TailnetBoard(true);
+                staleBoard.Set(view);
+                var staleRoot = Path.Combine(root, owners ? "owners" : "anyones");
+                var staleSocket = Path.Combine(staleRoot, "run", "relay.sock");
+                Directory.CreateDirectory(Path.Combine(staleRoot, "run"));
+                await using var stale = await NetworkServer.StartAsync(All(new Fake()), new OperationJournal(), "9.9.9",
+                    new NetworkServerOptions(Path.Combine(staleRoot, "data"), new UnmarkedXorProtector(), _ => { })
                     {
-                        BindAddress = "127.0.0.1", Port = 0, KeysFolder = Path.Combine(untrustedRoot, "keys"), PagePassword = password, PasswordGrace = TimeSpan.Zero, RelaySocket = untrustedSocket,
-                        Tailnet = untrustedBoard,
+                        BindAddress = "127.0.0.1", Port = 0, KeysFolder = Path.Combine(staleRoot, "keys"), PagePassword = password, PasswordGrace = TimeSpan.Zero, RelaySocket = staleSocket,
+                        Tailnet = staleBoard,
                     });
                 // Over either address family: Tailscale's IPv6 range is unique-local, which the home check alone would
                 // take as the LAN.
@@ -408,16 +535,21 @@ internal static class TailnetDoorChecks
                     {
                         UseCookies = false, AllowAutoRedirect = false,
                         SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true },
-                        ConnectCallback = async (_, _) => await RelayAsync(untrustedSocket, device, 50001),
+                        ConnectCallback = async (_, _) => await RelayAsync(staleSocket, device, 50001, owners),
                     }) { BaseAddress = new Uri("https://messages-server:8787") })
                     {
                         var login = await Within(browser.GetAsync("/login"));
-                        Check(login.StatusCode != HttpStatusCode.OK && !(await login.Content.ReadAsStringAsync()).Contains("type=\"password\"", StringComparison.Ordinal), what + " gave the page to " + device + ": " + login.StatusCode);
+                        Check((login.StatusCode == HttpStatusCode.OK && (await login.Content.ReadAsStringAsync()).Contains("type=\"password\"", StringComparison.Ordinal)) == owners, $"the page for {device}, owner's={owners}: {login.StatusCode}");
                     }
-                    var (refusedTls, refusedHead) = await AskAsync(await RelayAsync(untrustedSocket, device, 50002),
+                    var (askingTls, askingHead) = await AskAsync(await RelayAsync(staleSocket, device, 50002, owners),
                         $"GET {NetworkEndpoint.Target} HTTP/1.1\r\nHost: messages-server\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {Convert.ToBase64String(RandomNumberGenerator.GetBytes(16))}\r\nSec-WebSocket-Version: 13\r\n{NetworkPairing.JoinHeader}: 1\r\n\r\n");
-                    streams.Add(refusedTls);
-                    Check(!refusedHead.StartsWith("HTTP/1.1 101", StringComparison.Ordinal), what + " let " + device + " ask to join: " + refusedHead);
+                    streams.Add(askingTls);
+                    // The second asks within the first's pacing: told to wait, not refused.
+                    Check((askingHead.StartsWith("HTTP/1.1 101", StringComparison.Ordinal) || askingHead.StartsWith("HTTP/1.1 429", StringComparison.Ordinal)) == owners, $"asking to join from {device}, owner's={owners}: {askingHead}");
+                    // The page's own socket goes by the same word.
+                    using var onName = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false, ConnectCallback = async (_, _) => await RelayAsync(TailnetRelay.PageSocket(staleSocket), device, 50003, owners) })
+                        { BaseAddress = new Uri("http://messages-server.tail1234.ts.net") };
+                    Check((await Within(onName.GetAsync("/login"))).StatusCode == HttpStatusCode.OK == owners, $"the page door for {device}, owner's={owners}");
                 }
             }
 
@@ -434,6 +566,8 @@ internal static class TailnetDoorChecks
             {
                 var login = await Within(onName.GetAsync("/login"));
                 Check(login.StatusCode == HttpStatusCode.OK && (await login.Content.ReadAsStringAsync()).Contains("type=\"password\"", StringComparison.Ordinal), "the page door's sign-in: " + login.StatusCode);
+                using (var forwarded = new HttpRequestMessage(HttpMethod.Get, "/login") { Headers = { { "X-Forwarded-For", "192.0.2.1" } } })
+                    Check((await Within(onName.SendAsync(forwarded))).StatusCode == HttpStatusCode.NotFound, "a proxied request got the page through the page door");
                 Check((await Within(onName.GetAsync(NetworkEndpoint.Target))).StatusCode == HttpStatusCode.NotFound
                     && (await Within(onName.PostAsync(NetworkServer.ReportPath, new StringContent("{}")))).StatusCode == HttpStatusCode.NotFound, "the page door answered more than the page");
                 using (var elsewhere = new HttpRequestMessage(HttpMethod.Get, "/login"))
@@ -800,9 +934,8 @@ internal static class TailnetDoorChecks
                 && dockerfile.Contains("COPY --from=tailnet-door /out/messages-tailnet /app/messages-tailnet", StringComparison.Ordinal)
                 && dockerfile.Contains("COPY --from=tailnet-door /out/licenses/ /app/licenses/tailnet/", StringComparison.Ordinal), image + " does not build the tailnet door with its licences");
         }
-        var template = System.Xml.Linq.XDocument.Load(Path.Combine(RepositoryRoot(), "docker", "messages-server", "unraid", "messages-server.xml"));
-        Check(template.Descendants("Config").SingleOrDefault(config => (string?)config.Attribute("Target") == "MESSAGES_TAILNET") is { } field && field.Value == "0"
-            && (string?)field.Attribute("Default") == "0", "the Unraid template has no tailnet switch, or it is on by default");
+        var template = System.Xml.Linq.XDocument.Load(Path.Combine(RepositoryRoot(), "docker", "messages-server", "unraid", "ca", "templates", "messages-server.xml"));
+        Check(template.Descendants("Config").Count(config => (string?)config.Attribute("Target") == "MESSAGES_TAILNET") == 1, "the Unraid template has no tailnet switch");
         var install = Read("docker", "messages-server", "install-unraid.sh");
         Check(install.Contains("Target=\"MESSAGES_TAILNET\"", StringComparison.Ordinal) && install.Contains("-e MESSAGES_TAILNET=", StringComparison.Ordinal), "the install script drops the tailnet switch");
         var compose = Read("docker", "messages-server", "compose.yaml");

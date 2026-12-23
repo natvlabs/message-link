@@ -59,7 +59,7 @@ func New(transport http.RoundTripper) *Fetcher {
 // A page longer than limit is cut at limit when prefix is set, and refused otherwise. The tags a preview reads sit in the
 // head, and some pages are far longer than any head: a YouTube watch page measured about 1.4 MB, with its og:image near
 // 770 KB, so refusing it whole would lose every YouTube card. A picture is never cut.
-func (f *Fetcher) get(ctx context.Context, rawURL, accept string, limit int64, prefix bool) ([]byte, *http.Response, error) {
+func get(ctx context.Context, client *http.Client, rawURL, accept string, limit int64, prefix bool) ([]byte, *http.Response, error) {
 	u, err := webfetch.PublicURL(rawURL)
 	if err != nil {
 		return nil, nil, err
@@ -70,7 +70,7 @@ func (f *Fetcher) get(ctx context.Context, rawURL, accept string, limit int64, p
 	}
 	req.Header.Set("User-Agent", "Messages-LinkPreview/1.0")
 	req.Header.Set("Accept", accept)
-	resp, err := f.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, nil, webfetch.ErrRequest
 	}
@@ -93,7 +93,27 @@ func (f *Fetcher) get(ctx context.Context, rawURL, accept string, limit int64, p
 
 // Page reads a linked page. A page without a usable picture is an error, as it makes no card.
 func (f *Fetcher) Page(ctx context.Context, rawURL string) (*Preview, error) {
-	body, resp, err := f.get(ctx, rawURL, "text/html, application/xhtml+xml", htmlLimit, true)
+	return page(ctx, f.client, rawURL)
+}
+
+// PageWithin is Page for an address that may only be answered by some hosts: neither it nor a redirect is asked for
+// where within says no.
+func (f *Fetcher) PageWithin(ctx context.Context, rawURL string, within func(*url.URL) bool) (*Preview, error) {
+	if address, err := url.Parse(rawURL); err != nil || !within(address) {
+		return nil, webfetch.ErrDestination
+	}
+	held := *f.client
+	held.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if !within(next.URL) {
+			return webfetch.ErrDestination
+		}
+		return f.client.CheckRedirect(next, via)
+	}
+	return page(ctx, &held, rawURL)
+}
+
+func page(ctx context.Context, client *http.Client, rawURL string) (*Preview, error) {
+	body, resp, err := get(ctx, client, rawURL, "text/html, application/xhtml+xml", htmlLimit, true)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +131,7 @@ func (f *Fetcher) Page(ctx context.Context, rawURL string) (*Preview, error) {
 // Picture downloads a page's picture as JPEG, PNG or GIF, and names its type.
 func (f *Fetcher) Picture(ctx context.Context, rawURL string) ([]byte, string, error) {
 	// WebP last: a site that has the same picture as JPEG sends that, and only a WebP-only one needs converting.
-	body, _, err := f.get(ctx, rawURL, "image/jpeg, image/png, image/gif, image/webp;q=0.8", PictureLimit, false)
+	body, _, err := get(ctx, f.client, rawURL, "image/jpeg, image/png, image/gif, image/webp;q=0.8", PictureLimit, false)
 	if err != nil {
 		return nil, "", err
 	}

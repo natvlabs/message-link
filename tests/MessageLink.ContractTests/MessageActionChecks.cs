@@ -42,6 +42,11 @@ internal static class MessageActionChecks
             Check(fake.MenuReads == reads && composer.HasReply);
             await actions.GetMenuAsync(message with { Text = "edited" }, reuseRecent: true);
             Check(fake.MenuReads == reads + 1);
+            // Words cut to fit an answer aren't the message, so they are never the start of an edit.
+            fake.Menu = Task.FromResult(new MessageActionOptions(true, ["👍"], [], CanEdit: true));
+            Check((await actions.GetMenuAsync(message)).Options.CanEdit
+                && !(await actions.GetMenuAsync(message with { Text = "orig\n\n[The rest of this message is too long to show.]" })).Options.CanEdit);
+            fake.Menu = null;
             var releaseMenu=new TaskCompletionSource<MessageActionOptions>(TaskCreationOptions.RunContinuationsAsynchronously);
             fake.Menu=releaseMenu.Task;
             var hovering=actions.GetMenuAsync(message);

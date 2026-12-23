@@ -18,8 +18,8 @@ internal sealed partial class ServerPage
 {
     internal const string AddPath = "/hermes/add", AddWatchPath = "/hermes/add/setup";
 
-    private static IEnumerable<Route> AddRoutes => [.. new[] { AddPath, AddWatchPath }.Select(path =>
-        new Route(path, Verbs.Both, (page, call) => page.AddAssistantAsync(call.Context, call.Path, call.Form, call.Token)) { Body = MaxHermesForm, Present = HasHermesReports, Place = AssistantsPlace })];
+    private static IEnumerable<Route> AddRoutes => [.. new[] { (Path: AddPath, Step: PasswordRule.UnlessRecent("hermes_add")), (Path: AddWatchPath, Step: PasswordRule.None("says how far a setup is")) }.Select(route =>
+        new Route(route.Path, route.Step, (page, call) => page.AddAssistantAsync(call.Context, call.Path, call.Form, call.Token)) { Body = MaxHermesForm, Present = HasHermesReports, Place = AssistantsPlace })];
 
     private async Task AddAssistantAsync(HttpContext context, string path, IFormCollection? form, string token)
     {
@@ -41,7 +41,7 @@ internal sealed partial class ServerPage
             await PageAsync(context, StatusCodes.Status400BadRequest, title, Ask(ChooseSystem)).ConfigureAwait(false);
             return;
         }
-        if (!await PasswordAgainAsync(context, form, "hermes_add", title, Ask).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(context, form, title, Ask).ConfigureAwait(false) is null) return;
         if (AnswerOf(form, system) is not { } answer)
         {
             await PageAsync(context, StatusCodes.Status400BadRequest, title, Ask(TailnetFirst)).ConfigureAwait(false);
@@ -65,7 +65,7 @@ internal sealed partial class ServerPage
     }
 
     private string AddForm(HttpContext context, string token, string? problem, string? where, string? system) =>
-        AskBody(context, "hermes_add", AddPath, token, "Chat with your Hermes profiles in Message Link. You run one command where Hermes runs, choose the profiles to add, "
+        AskBody(context, AddPath, token, "Chat with your Hermes profiles in Message Link. You run one command where Hermes runs, choose the profiles to add, "
             + "and each gets its own conversation.", "Show the command", problem, before: SetupFields(where, system))
             .Replace("</section>", "<p><a href=\"/hermes\">Set up manually instead</a></p></section>", StringComparison.Ordinal);
 
@@ -107,7 +107,8 @@ internal sealed partial class ServerPage
             {
                 state = "done", title = "Added",
                 under = Together(names) + (names.Length == 1 ? " is" : " are") + " ready in Message Link and can message you first."
-                    + (HermesClient.ParseBase(state.Hermes) is { } hermes ? " This server reaches Hermes at " + hermes.Authority + "." : ""),
+                    + (HermesClient.ParseBase(state.Hermes) is { } hermes ? " This server reaches Hermes at " + hermes.Authority + "." : "")
+                    + (HermesNote(state.Hermes, InContainer) is { } note ? " " + note : ""),
             },
             AgentSetupPhase.Replaced => new { state = "replaced" },
             _ => new { state = "expired" },

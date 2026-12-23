@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using MessageLink.App.Services;
 using MessageLink.Core.Backend;
 using MessageLink.Core.Services;
+using MessageLink.Server.Backup;
 using MessageLink.Server.Network;
 using MessageLink.Protocol;
 using static ProtocolTransportChecks;
@@ -369,6 +370,21 @@ internal static class ProtocolNetworkChecks
         public Task<byte[]> UnprotectAsync(byte[] value) => new UnmarkedXorProtector().UnprotectAsync(value);
     }
 
+    // A protector that blocks its caller until the test lets it go, before it returns a task, and then fails: a write
+    // that never yields, as sealing and a stalled disk can be.
+    private sealed class Held : IStateProtector
+    {
+        public TaskCompletionSource Asked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ManualResetEventSlim Go { get; } = new();
+        public Task<byte[]> ProtectAsync(byte[] value)
+        {
+            Asked.TrySetResult();
+            Go.Wait(TimeSpan.FromSeconds(10));
+            return Task.FromException<byte[]>(new CryptographicException("synthetic"));
+        }
+        public Task<byte[]> UnprotectAsync(byte[] value) => new UnmarkedXorProtector().UnprotectAsync(value);
+    }
+
     // A revoke that cannot be kept is not half done; no device outranks another; an older list put back is refused.
     private static async Task RegistrySafetyAsync()
     {
@@ -396,6 +412,25 @@ internal static class ProtocolNetworkChecks
         Check(log.Has("^server device revoke failed type=IOException$") && !log.Has($"^server device revoked id={second}$"));
         // Kept this time.
         Check(await registry.RevokeAsync(second) && raised.SequenceEqual([second]) && registry.Authenticate(secondToken) is null);
+
+        // Removed after a restore, its connections are closed (Revoked) without waiting for the restore's own record,
+        // with it already answered as a removed device, and also when that record can't be written.
+        var restoredPath = Path.Combine(keys.Path, RestoredMark.FileName);
+        await RestoredMark.WriteAsync(restoredPath, protector, clock.Now, clock.Now.AddDays(-1));
+        var writing = new Held();
+        var mark = registry.Restored = (await RestoredMark.LoadAsync(restoredPath, writing))!;
+        var (fourth, fourthToken) = (await registry.AddAsync("Fourth"))!.Value;
+        var fourthHash = SHA256.HashData(fourthToken);
+        var toldRemoved = false;
+        registry.Revoked += _ => toldRemoved = !mark.RefusesAsRestored(fourthHash, clock.Now);
+        Check(mark.RefusesAsRestored(fourthHash, clock.Now), "a token from before the restore");
+        var removing = Task.Run(() => registry.RevokeAsync(fourth));
+        await writing.Asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var closedFirst = raised.SequenceEqual([second, fourth]) && toldRemoved;
+        writing.Go.Set();
+        Check(closedFirst, "a removed device's connections waited for the restore's record");
+        Check(await removing && !registry.Has(fourth), "a removal that was kept is said to have failed");
+        registry.Restored = null;
 
         // An older list put back over the newer one (a backup restored) brings back the revoked device: refused at
         // start, never trusted.
@@ -970,6 +1005,8 @@ internal static class ProtocolNetworkChecks
         // Spread over the alphabet: no position stuck on a few characters.
         var seen = Enumerable.Range(0, 2000).Select(i => JoinMatch.Code(certificate, mine, theirs, "r-" + i)).ToList();
         Check(Enumerable.Range(0, 7).Where(i => i != 3).All(i => seen.Select(c => c[i]).Distinct().Count() == JoinMatch.Alphabet.Length), "a position of the code does not use the whole alphabet");
+        Check(JoinMatch.CodeMatches(code, code) && JoinMatch.CodeMatches(" " + code.ToLowerInvariant().Replace("-", " ") + " ", code) && !JoinMatch.CodeMatches(code[..^1], code) && !JoinMatch.CodeMatches(code + "2", code)
+            && !JoinMatch.CodeMatches((code[0] == '2' ? "3" : "2") + code[1..], code) && !JoinMatch.CodeMatches(null, code) && !JoinMatch.CodeMatches(null, null) && !JoinMatch.CodeMatches("", ""), "a typed code was read wrongly");
         Check(JoinMatch.Commit(theirs) == Convert.ToHexStringLower(SHA256.HashData(theirs)) && JoinMatch.ParseNonce(Convert.ToHexStringLower(theirs))!.SequenceEqual(theirs)
             && JoinMatch.ParseNonce(Convert.ToHexStringLower(theirs)[..^2]) is null && JoinMatch.ParseNonce(new string('g', 32)) is null && JoinMatch.ParseNonce(null) is null);
         Console.WriteLine("PASS A request's code is six characters of the unmistakable alphabet, the same at both ends and different for another certificate, either nonce or another request; the commitment is the nonce's SHA-256");
@@ -1012,8 +1049,15 @@ internal static class ProtocolNetworkChecks
         var code = joins.Match(six!, RandomNumberGenerator.GetBytes(16), RandomNumberGenerator.GetBytes(32));
         Check(joins.Waiting().Count == 0, "a nonce alone showed a request");
         joins.Wait(six!);
-        Check(joins.Waiting().Single() is { DeviceName: "Laptop", Source: "fd00:1:2:3::10" } shown && shown.Code == code && shown.Expires == shown.Asked + JoinRequests.Lifetime, "the request was not shown as asked");
+        Check(joins.Waiting().Single() is { DeviceName: "Laptop", Source: "fd00:1:2:3::10" } shown && shown.Code == JoinRequest.CodeOnDevice && joins.CodeOf(six!.Id) == code && shown.Expires == shown.Asked + JoinRequests.Lifetime, "the request was not shown as asked");
+        // Only its own code approves it. Part of one is a slip, asked again without end; a whole wrong one is a try, and
+        // no finish code is made for either.
+        var other = (code[0] == '2' ? "3" : "2") + code[1..];
+        foreach (var typed in new[] { null, "", "-", code[..^1], code + "2", other, other })
+            Check(joins.Approve(six!.Id, typed, "page") is { Answer: JoinRequests.Answer.WrongCode, FinishCode: null } && six.FinishCode is null && !six.Decided.Task.IsCompleted, "approved with " + typed);
+        Check(joins.Approve("someone-else", code, "page").Answer == JoinRequests.Answer.Gone);
         clock.Now += JoinRequests.Lifetime;
+        Check(joins.Approve(six!.Id, code, "page").Answer == JoinRequests.Answer.Gone, "a request that ran out was approved");
         Check(joins.Waiting().Count == 0 && six!.Decided.Task.IsCompleted && six.Decided.Task.Result == JoinRequests.Outcome.Expired, "a request outlived its lifetime");
         Check(log.Count("^server join refused reason=paced$") == 1 && log.Count("^server join refused reason=full$") == 1 && !log.All().Any(line => line.Contains("Laptop", StringComparison.Ordinal) || line.Contains(code, StringComparison.Ordinal) || line.Contains("192.168", StringComparison.Ordinal)),
             string.Join(" | ", log.All()));
@@ -1055,7 +1099,7 @@ internal static class ProtocolNetworkChecks
             return (await Waiting()).Single();
         }
         // The page's answer: it calls the door's own requests (ServerPage), and no device can.
-        Task<JoinApproved> Approve(string id) => Within(wire.Host.Joins.ApproveAsync(id, "page"));
+        JoinRequests.Approval Approve(string id, string typed) => wire.Host.Joins.Approve(id, typed, "page");
         // The finish code is what the test types: whatever is set on the returned source, or (when set) each typed code
         // in turn.
         (Task<JoinedDevice> Asking, Task<string> Shown, TaskCompletionSource<string?> Finish) Ask(string name, CancellationToken cancellationToken = default, Queue<string>? typedFirst = null,
@@ -1068,13 +1112,13 @@ internal static class ProtocolNetworkChecks
                 shown.Task, finish);
         }
 
-        // Asked: the device shows its code once both nonces are known, and any paired device sees the same code, the
-        // name and the address it asked from, so that its person can be told.
+        // Asked: the device shows its code once both nonces are known, and any paired device sees the name and the address
+        // it asked from, so that its person can be told, and never the code.
         var askedAgain = new List<bool>();
         var (asking, shown, finishing) = Ask("Laptop", typedFirst: new(["AAA-AAA"]), asked: askedAgain);
         var code = await Within(shown);
         var request = await RequestArrivedAsync();
-        Check(request is { DeviceName: "Laptop", Source: "127.0.0.1" } && request.Code == code, "a paired device did not see the request as the device showed it");
+        Check(request is { DeviceName: "Laptop", Source: "127.0.0.1" } && request.Code == JoinRequest.CodeOnDevice, "a paired device did not see the request, or saw its code");
         // Every device sees requests and none answers them, the first paired included: the page does.
         foreach (var client in new[] { first, second })
         {
@@ -1086,8 +1130,8 @@ internal static class ProtocolNetworkChecks
         // Approved: the page is given the finish code at once and nothing is paired yet; the device's person types a
         // wrong code (asked again), then the right one in any case and with spaces, and only then is it paired on its
         // own connection, given its key there, and pinning the certificate it saw; its key opens the socket.
-        var approved = await Approve(request.Id);
-        Check(approved is { Approved: true, DeviceId: null, FinishCode: { Length: 7 } } && wire.Host.Devices.Count == 2, "an approval paired before the finish code was typed");
+        var approved = Approve(request.Id, code);
+        Check(approved is { Answer: JoinRequests.Answer.Approved, FinishCode: { Length: 7 } } && wire.Host.Devices.Count == 2, "an approval paired before the finish code was typed");
         await Until(() => askedAgain.Count == 2, "the device asking again after a wrong finish code");
         Check(askedAgain.SequenceEqual([false, true]) && wire.Host.Devices.Count == 2 && !asking.IsCompleted, "a wrong finish code was taken");
         finishing.SetResult(" " + approved.FinishCode!.ToLowerInvariant().Replace("-", " "));
@@ -1100,16 +1144,16 @@ internal static class ProtocolNetworkChecks
             Check((await Within(laptop.CallAsync<IReadOnlyList<JoinRequest>>(ProtocolMethods.DevicesJoinRequests))).Count == 0
                 && await Catch(() => laptop.CallAsync<JoinIdParams, JoinApproved>(ProtocolMethods.DevicesApproveJoin, new(request.Id))) is BackendException { Failure: BackendFailure.Forbidden }, "a device that joined manages the server");
         }
-        Check((await Waiting()).Count == 0 && !(await Approve(request.Id)).Approved, "an answered request was still there");
+        Check((await Waiting()).Count == 0 && Approve(request.Id, code).Answer == JoinRequests.Answer.Gone, "an answered request was still there");
 
         // Turned away: the device is told so, and nothing is paired. While one waits, its source cannot ask again.
         wire.Clock.Now += JoinRequests.UnansweredSpacing;
         var (declined, declinedShown, _) = Ask("Stranger");
-        await Within(declinedShown);
+        var strangerCode = await Within(declinedShown);
         Check(await Catch(() => NetworkEndpoint.JoinAsync(wire.Socket, "Again", "0.0.0-test", _ => { })) is PairingPacedException, "one source asked twice at once");
         var stranger = await RequestArrivedAsync();
         Check(wire.Host.Joins.Deny(stranger.Id, "page").Denied);
-        Check(await Catch(() => declined) is JoinDeclinedException && wire.Host.Devices.Count == 3 && !(await Approve(stranger.Id)).Approved, "a declined device was paired");
+        Check(await Catch(() => declined) is JoinDeclinedException && wire.Host.Devices.Count == 3 && Approve(stranger.Id, strangerCode).Answer == JoinRequests.Answer.Gone, "a declined device was paired");
 
         // Nobody answers: the request runs out at the server's time, and the device is told so.
         wire.Clock.Now += JoinRequests.UnansweredSpacing;
@@ -1124,7 +1168,7 @@ internal static class ProtocolNetworkChecks
         wire.Clock.Now += JoinRequests.UnansweredSpacing;
         using var leave = new CancellationTokenSource();
         var (leaving, leavingShown, _) = Ask("Gone Phone", leave.Token);
-        await Within(leavingShown);
+        var leavingCode = await Within(leavingShown);
         var left = await RequestArrivedAsync();
         // The server reads nothing while it waits, so the cancelled wait ends only after the protocol client's cancel
         // grace (12 s in the app), and the connection with it.
@@ -1137,15 +1181,15 @@ internal static class ProtocolNetworkChecks
         }
         finally { ProtocolClient.CancelGrace = grace; }
         await Until(() => wire.Log.Count("^server join outcome=withdrawn$") == 1, "the request being withdrawn");
-        Check((await Waiting()).Count == 0 && !(await Approve(left.Id)).Approved && wire.Host.Devices.Count == 3, "a device that left could be paired");
+        Check((await Waiting()).Count == 0 && Approve(left.Id, leavingCode).Answer == JoinRequests.Answer.Gone && wire.Host.Devices.Count == 3, "a device that left could be paired");
 
         // Approved, but the finish code is never right: after three tries the device keeps nothing, and the server,
         // never asked for the token, pairs nothing.
         wire.Clock.Now += JoinRequests.UnansweredSpacing;
         var (mistyped, mistypedShown, _) = Ask("Typo Tab", typedFirst: new(["222-222", "333-333", "444-444"]));
-        await Within(mistypedShown);
+        var mistypedCode = await Within(mistypedShown);
         var typo = await RequestArrivedAsync();
-        var typoApproved = await Approve(typo.Id);
+        var typoApproved = Approve(typo.Id, mistypedCode);
         Check(await Catch(() => mistyped) is JoinFinishMismatchException && typoApproved.FinishCode is { } typoFinish && !new[] { "222-222", "333-333", "444-444" }.Contains(typoFinish),
             "three wrong finish codes were taken");
         await Until(() => wire.Log.Count("^server join outcome=unfinished$") == 1, "the unfinished join being logged");
@@ -1153,9 +1197,9 @@ internal static class ProtocolNetworkChecks
 
         Check(wire.Log.Has("^server join approved via=page$") && wire.Log.Has("^server join declined via=page$") && wire.Log.Has($"^server join outcome=approved id={joined.DeviceId}$")
             && wire.Log.Has("^server join outcome=declined$") && wire.Log.Has("^server join outcome=expired$") && wire.Log.Has("^protocol connection accepted transport=network purpose=join$"), string.Join(" | ", wire.Log.All()));
-        Check(!wire.Log.All().Any(line => new[] { "Laptop", "Stranger", "Slow Tablet", "Gone Phone", "Typo Tab", code, stranger.Code, left.Code, approved.FinishCode!, typoApproved.FinishCode! }
+        Check(!wire.Log.All().Any(line => new[] { "Laptop", "Stranger", "Slow Tablet", "Gone Phone", "Typo Tab", code, strangerCode, leavingCode, mistypedCode, approved.FinishCode!, typoApproved.FinishCode! }
             .Any(secret => line.Contains(secret, StringComparison.Ordinal))), "a join log line names a device, its code or its finish code");
-        Console.WriteLine("PASS A device asks to join with nothing but the address: it shows a code and every paired device sees the same one with its name and address, none of them may answer it (the page does); approved, it is paired on its own connection and pins the certificate it saw; declined, run out or withdrawn, nothing is paired and the device is told which; a source asks one at a time; nothing logged names it");
+        Console.WriteLine("PASS A device asks to join with nothing but the address: it shows a code, every paired device sees its name and address but not the code, and none of them may answer it (the page does); approved with the code it shows, it is paired on its own connection and pins the certificate it saw; declined, run out or withdrawn, nothing is paired and the device is told which; a source asks one at a time; nothing logged names it");
     }
 
     private static async Task JoinConnectionAsync()
@@ -1249,8 +1293,9 @@ internal static class ProtocolNetworkChecks
         await SendAsync(finisher, RequestFrame.Create("3", NetworkPairing.JoinWaitMethod, new PairJoinWaitParams(finisherStarted.RequestId)));
         await Until(() => wire.Host.Joins.Waiting().Count == 1, "the finish wait reaching the server");
         var before22 = wire.Host.Devices.Count;
-        var finishGiven = await Within(wire.Host.Joins.ApproveAsync(finisherStarted.RequestId, "app"));
-        Check(finishGiven is { Approved: true, DeviceId: null, FinishCode: { } finishCode } && Regex.IsMatch(finishCode, "^[" + JoinMatch.Alphabet + "]{3}-[" + JoinMatch.Alphabet + "]{3}$"),
+        // The code both ends work out from the transcript, as the device's screen would show it.
+        var finishGiven = wire.Host.Joins.Approve(finisherStarted.RequestId, JoinMatch.Code(wire.Pin, finisherNonce, finisherServerNonce, finisherStarted.RequestId), "page");
+        Check(finishGiven is { Answer: JoinRequests.Answer.Approved, FinishCode: { } finishCode } && Regex.IsMatch(finishCode, "^[" + JoinMatch.Alphabet + "]{3}-[" + JoinMatch.Alphabet + "]{3}$"),
             "the approver was not given a finish code");
         var proven = (await NextAsync(finisher) as ResponseFrame)!.ResultAs<PairJoinApproved>()!;
         Check(proven.FinishSeconds == (int)JoinRequests.FinishWait.TotalSeconds && wire.Host.Devices.Count == before22, "the wait handed more than the proof");
@@ -1279,7 +1324,7 @@ internal static class ProtocolNetworkChecks
         await SendAsync(quitter, RequestFrame.Create("3", NetworkPairing.JoinWaitMethod, new PairJoinWaitParams(quitterStarted.RequestId)));
         await Until(() => wire.Host.Joins.Waiting().Count == 1, "the quitter's wait reaching the server");
         var devicesBefore = wire.Host.Devices.Count;
-        Check((await Within(wire.Host.Joins.ApproveAsync(quitterStarted.RequestId, "app"))) is { Approved: true, FinishCode: not null });
+        Check(wire.Host.Joins.Approve(quitterStarted.RequestId, wire.Host.Joins.CodeOf(quitterStarted.RequestId), "page") is { Answer: JoinRequests.Answer.Approved, FinishCode: not null });
         await NextAsync(quitter);
         await SendAsync(quitter, RequestFrame.Create("4", NetworkPairing.JoinFinishMethod, new PairJoinFinishParams(quitterStarted.RequestId)));
         Check(await NextAsync(quitter) is ResponseFrame { Error: null } quitterFrame && quitterFrame.ResultAs<PairClaimed>() is { } quitterToken && !wire.Host.Devices.Has(quitterToken.DeviceId)

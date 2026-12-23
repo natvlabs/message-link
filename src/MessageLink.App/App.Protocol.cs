@@ -71,7 +71,7 @@ public partial class App
                 foreach (var request in waiting.Where(request => told.Add(request.Id)))
                 {
                     AppLog.Write("server join noticed");
-                    var notice = MessageLink.App.Services.Move.ServerAdminWords.JoinNotice(request.DeviceName, request.Code);
+                    var notice = MessageLink.App.Services.Move.ServerAdminWords.JoinNotice(request.DeviceName);
                     if (Ports.Main is { } window) window.DispatcherQueue.TryEnqueue(() => window.ShowJoinNotice(request.Id, notice));
                 }
                 told.IntersectWith(waiting.Select(request => request.Id));

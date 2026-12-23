@@ -109,8 +109,8 @@ public sealed record NoticeAction(string Title, string Url);
 /// secrets already removed by the agent; <paramref name="Description"/> is why it was held. <paramref name="State"/> is
 /// one fixed word (<see cref="AgentApprovalStates"/>); <paramref name="Expires"/> is when the agent stops waiting and
 /// refuses it itself (null: the agent didn't say). <paramref name="Advised"/>: the agent's own safety check advised
-/// against it. <paramref name="Cut"/>: the command was too long to keep whole, so what is shown isn't all of it and it
-/// can only be denied here.
+/// against it. <paramref name="Cut"/>: what is shown isn't all of the command (too long to keep whole, characters that
+/// don't show, or none named), so it can only be denied here.
 /// </summary>
 public sealed record AgentApproval(string Command, string? Description, string State, DateTimeOffset? Expires = null, bool Advised = false, bool Cut = false)
 {

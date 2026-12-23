@@ -576,6 +576,11 @@ internal static class ComposerExtrasChecks
         Check(!composer.IsEditing && composer.Text == "My draft" && composer.HasReply && composer.ReplyPreview == "Earlier words" && mutations.Calls.Count == 0);
         Console.WriteLine("PASS Composer edit: beginning sets the draft and reply aside, offers only the edit, never saves or sends the edit text; cancelling gives both back and calls nothing");
 
+        // The box holds the message's own words, so a fix elsewhere in them takes out no character the bubble leaves undrawn.
+        var directed = message with { Text = "a\u2067b\u2069 Editable" };
+        Check(composer.BeginEdit(directed, profile, 2000) && composer.Text == directed.Text);
+        composer.CancelEdit();
+
         // Switching conversation ends the edit; the conversation left keeps its draft, not the edit.
         Check(composer.BeginEdit(message, profile, 2000));
         composer.Text = "Half an edit";

@@ -40,7 +40,7 @@ public sealed partial class ConsoleSessionViewModel
         {
             if (disposed) return;
             var now = clock.GetUtcNow();
-            Add(now, (n, withDate) => formatter.Output(line.Spans, line.Error, now, n, withDate, wide: run is not null), ConsoleVerbosity.Quiet, null);
+            Add(now, (n, withDate) => formatter.Output(line.Spans, line.Error, now, n, withDate, wide: run is not null), ConsoleVerbosity.Quiet, null, shows: line.Shows);
         }
     }
 

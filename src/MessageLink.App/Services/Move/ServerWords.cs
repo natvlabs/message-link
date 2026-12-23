@@ -1,3 +1,5 @@
+using MessageLink.Client;
+
 namespace MessageLink.App.Services.Move;
 
 /// <summary>Everything the Message Link Server screen and its card say, in one place so that it can be read (and checked) as a person reads it.</summary>
@@ -10,10 +12,10 @@ internal static class ServerWords
 
     // ---- Not set up: ask to join, or a pairing code ----
     public const string NotSetUp = "A Message Link Server is a small program you run at home, so Message Link stays connected all day. Enter its address, then approve this PC on the server's page.";
-    public const string NotSetUpNote = "Have a line from the server's Add a PC? Paste it into Address.";
-    public const string NotSetUpNewCopyNote = "Once this PC has joined, Message Link opens again using that server instead of its built-in one. Have a line from the server's Add a PC? Paste it into Address.";
+    public const string NotSetUpNote = ServerPageAccess.FirstDevice + " Paste it into Address.";
+    public const string NotSetUpNewCopyNote = "Once this PC has joined, Message Link opens again using that server instead of its built-in one. " + NotSetUpNote;
     // Said once a pasted line or link filled in the three.
-    public const string PastedNote = "The address, fingerprint and pairing code are filled in from what you pasted. Check the fingerprint is the server's, then choose Connect.";
+    public const string PastedNote = "The address, fingerprint and pairing code are filled in from what you pasted. Choose Connect if the line came from your own server's page.";
     public const string AskToJoin = "Connect";
     public const string UseCode = "Use a pairing code instead";
     public const string UseJoin = "Approve on the server's page instead";
@@ -27,8 +29,7 @@ internal static class ServerWords
     public const string CodeHeader = "Pairing code";
     public const string Asking = "Asking the server…";
     public const string Waiting = "Waiting for approval";
-    public const string WaitingBody = "Approve this PC on the server's page, open in your browser. Check that it shows this code:";
-    public const string WaitingBodyTailscale = "Approve this PC on your server's page. Check that it shows this code:";
+    // What to do with the code is ServerPageAccess's, which mlink says too.
     public const string OpenJoinPage = "Open the server's page";
     public const string WaitingNote = "The request holds for 10 minutes. Cancel stops asking.";
     public const string Approved = "Approved";
@@ -48,7 +49,7 @@ internal static class ServerWords
     public const string StateSignInAgain = "Sign in again";
     public const string StateUnreachable = "Can't reach the server";
     public const string StateUpdateApp = "Message Link needs an update";
-    public const string StateSetUpAgain = "Server was set up again";
+    public const string StateCertificateChanged = "Server certificate changed";
     public const string Forget = "Forget this server";
     public const string ForgetBody = "This PC stops using this server.";
     public const string ForgetButton = "Forget";
@@ -144,18 +145,18 @@ internal static class ServerWords
     public const string RowNeedsUpdate = "Not connected · Server needs an update";
     public const string RowUpdateApp = "Not connected · Message Link needs an update";
     public const string RowServerSignInAgain = "Not connected · Sign in again";
-    public const string RowSetUpAgain = "Not connected · Server was set up again";
+    public const string RowCertificateChanged = "Not connected · Server certificate changed";
     public const string RowUnreachable = "Not connected · Can't reach the server";
     // The window's connection notice while it can't reach the server it uses, or the server turned it away.
     public const string BannerNeedsUpdate = "Your Message Link Server needs an update. Settings → Connections shows more.";
     public const string BannerUpdateApp = "Update Message Link to reach your Message Link Server. Settings → Connections shows more.";
     public const string BannerSignInAgain = "Sign in to your Message Link Server again: Settings → Connections.";
-    public const string BannerSetUpAgain = "Your Message Link Server was set up again. Forget it and join it again: Settings → Connections.";
+    public const string BannerCertificateChanged = "Your Message Link Server's certificate changed. Before you forget it and join again in Settings → Connections, compare the new fingerprint with the one on the server, as Help (F1) shows.";
     public const string BannerUnreachable = "Can't reach your Message Link Server. Settings → Connections shows more.";
 
     /// <summary>
     /// The words for a connection to the server that isn't up, from one decision, so the Server screen's state, the Connections row and the window's notice say
-    /// the same: still making the first connection (no notice), a server or an app behind the other, a device to sign in again, a server set up again (pairing
+    /// the same: still making the first connection (no notice), a server or an app behind the other, a device to sign in again, a server whose certificate changed (pairing
     /// again can't help: it trusts the old certificate), or a server out of reach.
     /// </summary>
     public static (string State, string Row, string? Banner) NotConnected(MessageLink.Protocol.ServerConnectionState state) => state switch
@@ -164,7 +165,7 @@ internal static class ServerWords
         { Refusal: MessageLink.Protocol.ServerRefusal.ServerOutdated } => (StateNeedsUpdate, RowNeedsUpdate, BannerNeedsUpdate),
         { Refusal: MessageLink.Protocol.ServerRefusal.AppOutdated } => (StateUpdateApp, RowUpdateApp, BannerUpdateApp),
         { Refusal: MessageLink.Protocol.ServerRefusal.DeviceToken } => (StateSignInAgain, RowServerSignInAgain, BannerSignInAgain),
-        { Refusal: MessageLink.Protocol.ServerRefusal.Certificate } => (StateSetUpAgain, RowSetUpAgain, BannerSetUpAgain),
+        { Refusal: MessageLink.Protocol.ServerRefusal.Certificate } => (StateCertificateChanged, RowCertificateChanged, BannerCertificateChanged),
         _ => (StateUnreachable, RowUnreachable, BannerUnreachable),
     };
 
@@ -178,8 +179,8 @@ internal static class ServerWords
     public static IEnumerable<string> All()
     {
         string[] fixedText = [Title, RowNotSetUp, RowConnected("host:1"), RowJoined("host:1"), NotSetUp, NotSetUpNote, AskToJoin, UseCode, UseJoin, CodeNote, Connect, Cancel,
-            Close, AddressHeader, AddressHint, FingerprintHeader, CodeHeader, Asking, Waiting, WaitingBody, WaitingBodyTailscale, WaitingNote, Approved, FinishBody, FinishHeader, FinishWrong, FinishButton,
-            FinishNote, ScreenTitle, StateConnected, StateNotConnected, StateConnecting, StateNeedsUpdate, StateUpdateApp, StateSignInAgain, StateSetUpAgain, StateUnreachable, Forget, ForgetBody, ForgetButton, ManageTitle, ManageBody, PairAgainTitle, PairAgainBody, PairAgainHeader, PairAgainButton, PairedAgain, PairAgainFailed, ChangeAddressBody, ChangeAddressButton, Checking, RestartNow,
+            Close, AddressHeader, AddressHint, FingerprintHeader, CodeHeader, Asking, Waiting, WaitingNote, Approved, FinishBody, FinishHeader, FinishWrong, FinishButton,
+            FinishNote, ScreenTitle, StateConnected, StateNotConnected, StateConnecting, StateNeedsUpdate, StateUpdateApp, StateSignInAgain, StateCertificateChanged, StateUnreachable, Forget, ForgetBody, ForgetButton, ManageTitle, ManageBody, PairAgainTitle, PairAgainBody, PairAgainHeader, PairAgainButton, PairedAgain, PairAgainFailed, ChangeAddressBody, ChangeAddressButton, Checking, RestartNow,
             Busy, PastedNote, RowOwnServer("127.0.0.1:8787"),
             OpenServerPage, NotSetUpNewCopyNote, OpenJoinPage, ManageBodyHere, OpenServerPageHere, OwnServerTitle, OwnServerBody, OpenPageButton, ElsewhereTitle, ElsewhereBody,
             ConnectedAtHome, ConnectedThroughTailscale, TailscaleTitle, TailscaleIntro, TailscaleSignIn, TailscaleStarting, TailscaleFinishSignIn, TailscaleOpenSignIn, TailscaleApprove,
@@ -188,9 +189,11 @@ internal static class ServerWords
             TailscaleExpiryWhere, TailscaleMachineSettings, TailscaleDisableExpiry, TailscaleExpiryHint, AnywhereIntro, AnywhereSignInNote, AnywhereKeepSignedIn, AnywhereSignedIn, AnywhereDone,
             TailscaleUseAnother, TailscaleSignOut, TailscaleSignOutTitle, TailscaleSignOutBody, TailscaleLooking, TailscaleFound("messagelink-server"), TailscaleNotFound,
             TailscaleLookAgain, TailscaleFindAgain, TailscaleOtherAccount("a@example.com", "b@example.com"), TailscaleCouldNotStart,
-            RowLocalNetwork, RowTailscale, RowTailscaleRelay, RowSignInAgain, RowApprove, RowSignForLock, RowServerNotOnTailscale, RowNeedsUpdate, RowUpdateApp, RowServerSignInAgain, RowSetUpAgain, RowUnreachable, BannerNeedsUpdate, BannerUpdateApp, BannerSignInAgain, BannerSetUpAgain, BannerUnreachable, AnywhereTitle, AnywhereSetUp, AnywhereHide];
+            RowLocalNetwork, RowTailscale, RowTailscaleRelay, RowSignInAgain, RowApprove, RowSignForLock, RowServerNotOnTailscale, RowNeedsUpdate, RowUpdateApp, RowServerSignInAgain, RowCertificateChanged, RowUnreachable, BannerNeedsUpdate, BannerUpdateApp, BannerSignInAgain, BannerCertificateChanged, BannerUnreachable, AnywhereTitle, AnywhereSetUp, AnywhereHide];
         return fixedText.Concat(Enum.GetValues<ConnectOutcome>().Select(outcome => new ConnectResult(outcome).Sentence))
             .Concat(Enum.GetValues<JoinOutcome>().Select(outcome => new JoinResult(outcome).Sentence))
-            .Concat(Enum.GetValues<AddressOutcome>().Select(ServerSetup.AddressSentence));
+            .Concat(Enum.GetValues<AddressOutcome>().Select(ServerSetup.AddressSentence))
+            .Concat(new[] { "server.lan", "127.0.0.1" }.Select(address => ServerSetup.WhileJoining(address)!).SelectMany(way => new[] { way.Approve, way.Caution }).OfType<string>())
+            .Append(ServerPageAccess.CertificateChanged).Append(ServerPageAccess.NotReached);
     }
 }

@@ -60,10 +60,8 @@ public sealed class MessageItemViewModel : CommunityToolkit.Mvvm.ComponentModel.
     public bool ShowsBody => !IsApprovalRequest && Body.Length > 0 &&
         (Message.IsDeleted || Message.IsHidden || !SharedLinkPresentation.CardReplacesText(Message.Text, Message.Attachments)) ||
         AnswerInBubble;
-    // A service's own note arrives as markup: Google's "Link previews are off.<br />Learn more or turn on in <u>Settings</u>."
-    // would show its tags. Read as text, the way a bubble reads its body, without the links a note has no use for.
     public string SystemBody => IsScheduledPrompt ? HermesThreads.ScheduledLabel(Message.Text)
-        : IsSystem ? EncryptionLineText(MessageText.PlainText(Body)) : "";
+        : IsSystem ? EncryptionLineText(Body) : "";
     // The line Google adds when a conversation becomes end-to-end encrypted. Its text is the phone's, the same as the
     // line before it ("RCS chat with …" twice); Messages for Web draws it as a lock and "Private chat with …".
     public bool IsEncryptionLine => IsSystem && Message.EncryptionSwitch == true;
@@ -108,17 +106,45 @@ public sealed class MessageItemViewModel : CommunityToolkit.Mvvm.ComponentModel.
     // Approve and Deny while Hermes waits (AgentApprovals). A change of state arrives as the message changing, which redraws the card.
     public bool IsApprovalRequest => AgentApprovals.IsRequest(Message);
     public string ApprovalTitle => IsApprovalRequest ? AgentApprovals.Title(Message) : "";
-    public string ApprovalCommand => IsApprovalRequest ? Message.Approval!.Command : "";
+    public string ApprovalCommand => IsApprovalRequest ? AgentApprovals.Command(Message.Approval!).Shown : "";
+    private CommandView? commandView;
+    /// <summary>What the box holding the command reports as it is laid out and scrolled (AgentApprovals.Seen).</summary>
+    public void CommandInView(CommandBox box)
+    {
+        var next = AgentApprovals.Seen(commandView, box);
+        if (next != commandView) Change(() => commandView = next);
+    }
+    // An answer on its way from this window, and what one came to when it wasn't what was asked for, said while the request stands as it did then. Both
+    // are the request's own: the bubble that sent the answer may be showing another by the time it is back.
+    private bool answering;
+    private (string? State, string Words)? answerError;
+    /// <summary>Takes one answer at a time, and Approve only once the command has been in view. False: nothing to send.</summary>
+    public bool BeginApprovalAnswer(bool approve)
+    {
+        if (!IsApprovalRequest || !(approve ? CanPressApprove : CanPressDeny)) return false;
+        Change(() => (answering, answerError) = (true, null));
+        return true;
+    }
+    /// <summary>The answer is back: <paramref name="error"/> is what to say on the card, or null.</summary>
+    public void EndApprovalAnswer(string? error) => Change(() => (answering, answerError) = (false, error is null ? null : (Message.Approval?.State, error)));
+    public bool CanPressApprove => ApprovalRead && !answering;
+    public bool CanPressDeny => !answering;
+    public string ApprovalError => answerError is { } said && said.State == Message.Approval?.State ? said.Words : "";
+    public bool HasApprovalError => ApprovalError.Length > 0;
+    // Whether Approve can be pressed: the command has been in view (AgentApprovals.Read).
+    public bool ApprovalRead => AgentApprovals.Read(commandView);
+    public string ApprovalLength => IsApprovalRequest ? AgentApprovals.LengthText(commandView, AgentApprovals.Command(Message.Approval!).Lines, CanApproveApproval) : "";
+    public bool HasApprovalLength => ApprovalLength.Length > 0;
     public string ApprovalReason => IsApprovalRequest && AgentApprovals.Reason(Message.Approval!) is { } reason ? reason : "";
     public bool HasApprovalReason => ApprovalReason.Length > 0;
     public bool ApprovalAdvised => IsApprovalRequest && Message.Approval!.Advised;
     public string ApprovalAdvisedText => AgentApprovals.AdvisedText;
-    public string ApprovalStatus => IsApprovalRequest ? AgentApprovals.Status(Message.Approval!, DateTimeOffset.UtcNow, TimeZoneInfo.Local) : "";
+    public string ApprovalStatus => IsApprovalRequest ? AgentApprovals.Status(Message.Approval!, DateTimeOffset.UtcNow, TimeZoneInfo.Local, commandView) : "";
     public bool CanAnswerApproval => IsApprovalRequest && AgentApprovals.Answerable(Message.Approval!, DateTimeOffset.UtcNow);
     // A command cut short is never approved here: what would run isn't all shown (AgentApproval.Cut). Deny stays.
     public bool CanApproveApproval => IsApprovalRequest && AgentApprovals.Approvable(Message.Approval!, DateTimeOffset.UtcNow);
     public bool ApprovalCut => IsApprovalRequest && Message.Approval!.Cut;
-    public string ApprovalCutText => AgentApprovals.CutText;
+    public string ApprovalCutText => ApprovalCut ? AgentApprovals.CutText(Message.Approval!) : "";
     public bool ShowSender => row.ShowSender;
     public bool ContinuesGroup => row.ContinuesGroup;
     public IReadOnlyList<ChatMessage> PhotoGroupMessages => row.PhotoGroupMessages;
@@ -191,10 +217,17 @@ public sealed class MessageItemViewModel : CommunityToolkit.Mvvm.ComponentModel.
     private void Update(MessageRow value, bool confirm)
     {
         if (ReferenceEquals(row, value) && (!confirm || ConfirmedLocalId is not null)) return;
+        Change(() =>
+        {
+            if (confirm) ConfirmedLocalId ??= Message.Id;
+            row = value;
+        });
+    }
+    private void Change(Action apply)
+    {
         var before = new object?[Observed.Length];
         for (var index = 0; index < Observed.Length; index++) before[index] = Observed[index].GetValue(this);
-        if (confirm) ConfirmedLocalId ??= Message.Id;
-        row = value;
+        apply();
         List<string>? changed = null;
         for (var index = 0; index < Observed.Length; index++)
             if (!Same(before[index], Observed[index].GetValue(this))) (changed ??= []).Add(Observed[index].Name);

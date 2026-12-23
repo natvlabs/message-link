@@ -11,8 +11,8 @@ namespace MessageLink.Server.Network;
 // admin console and a tick once the server sees it done: key expiry off for the server and each Message Link phone and
 // PC, only the server's owner's devices reaching it, and Tailnet Lock when the tailnet uses it. "Fix it for me" does what
 // the API can with an OAuth client the server's owner gives once (TailscaleAdmin); "Use another Tailscale account"
-// signs the door out and forgets it. Only the server's owner sees this, signed in from home, so the sign-in link and
-// the Tailscale login are shown here and nowhere else.
+// signs the door out and forgets it. Whoever opens the sign-in link decides whose Tailscale network the server joins, so
+// it shows only once the password was typed for it (TailnetChoice), and here and nowhere else.
 internal sealed partial class ServerPage
 {
     private const string TailscaleMachines = "https://login.tailscale.com/admin/machines";
@@ -20,8 +20,45 @@ internal sealed partial class ServerPage
     private const string TailscaleLock = "https://login.tailscale.com/admin/settings/tailnet-lock";
     private const string TailscaleDns = "https://login.tailscale.com/admin/dns";
 
-    private static IEnumerable<Route> TailnetRoutes => [.. new[] { "/tailnet/signout", "/tailnet/oauth", "/tailnet/oauth/remove", "/tailnet/fix", "/tailnet/turn" }.Select(path =>
-        new Route(path, Verbs.Both, (page, call) => page.TailnetAsync(call.Context, call.Path, call.Form, call.Token)) { Place = "/manage/tailscale" })];
+    private const string TailnetLinkPath = "/tailnet/link";
+
+    private static IEnumerable<Route> TailnetRoutes =>
+    [
+        new("/tailnet/turn", new Dictionary<string, PasswordRule>
+        {
+            ["on"] = PasswordRule.EveryTimeAfterSetup("tailnet_on"),
+            ["off"] = PasswordRule.UnlessRecent("tailnet_off"),
+        }, AnswerTailnet) { Place = "/manage/tailscale" },
+        .. new[]
+        {
+            (Path: TailnetLinkPath, Step: PasswordRule.EveryTimeAfterSetup("tailnet_link")),
+            (Path: "/tailnet/signout", Step: PasswordRule.EveryTimeAfterSetup("tailnet_sign_out")),
+            (Path: "/tailnet/oauth", Step: PasswordRule.EveryTime("tailnet_oauth")),
+            (Path: "/tailnet/oauth/remove", Step: PasswordRule.None("takes away what the client gave")),
+            (Path: "/tailnet/fix", Step: PasswordRule.None("does only what the checklist names, with the client the password saved")),
+        }.Select(route => new Route(route.Path, route.Step, AnswerTailnet) { Place = "/manage/tailscale" }),
+    ];
+
+    private static Task AnswerTailnet(ServerPage page, Call call) => page.TailnetAsync(call);
+
+    // Signing the server in to Tailscale, as a choice over several pages (PasswordAgain.Pass): the password typed to
+    // turn Tailscale on, sign it out or see the link shows the link on the card that follows and as that looks again.
+    private const string TailnetChoice = "tailnet";
+
+    // The pass this address of the card carries, while it stands: until the server is signed in, or Tailscale is turned
+    // off meanwhile. The next sign-in asks again.
+    private string? TailnetPass(HttpRequest request)
+    {
+        if (request.Query["link"].ToString() is not { Length: > 0 } pass || !passwordAgain.Passed(TailnetChoice, Session(request), pass)) return null;
+        if (tailnet is { Enabled: true } board && board.Latest is not ({ Running: true } or { NeedsApproval: true })) return pass;
+        passwordAgain.Spend(pass);
+        return null;
+    }
+
+    // The card's address: in setup its screen there, with the pass the password gave when it was typed.
+    private static string TailnetAt(string? pass, bool walkthrough = false, string? done = null) => walkthrough
+        ? Address("/welcome", ("step", "tailscale"), ("done", done), ("link", pass))
+        : Address("/manage/tailscale", ("done", done), ("link", pass));
 
     // Whether the page should look again soon: the door is starting, or waits to be signed in or approved.
     private bool TailnetWaiting => tailnet is { Enabled: true } board && board.Latest is not { Running: true };
@@ -42,13 +79,13 @@ internal sealed partial class ServerPage
     // The card: how to turn the door on, its sign-in while it needs one, then what is done and what is left.
     // walkthrough: the setup's own screen, which shows only the account and what is left, and keeps its links inside
     // setup.
-    private void TailnetCard(StringBuilder body, TailnetBoard board, string token, bool walkthrough = false)
+    private void TailnetCard(StringBuilder body, TailnetBoard board, string token, HttpContext context, bool walkthrough = false)
     {
-        TailnetCardBody(body, board, token, walkthrough);
+        TailnetCardBody(body, board, token, context, walkthrough);
         // The page is the switch on every server: turning it off is offered under the card once it is on.
         if (board.Enabled && !walkthrough)
             body.Append("<p class=\"quiet\">").Append(Html(DesktopTrust ? "Tailscale runs inside Message Link Server on this PC." : "Tailscale runs inside this server.")).Append("</p>")
-                .Append(TailnetTurnForm(token, on: false));
+                .Append(TailnetTurnForm(token, on: false, walkthrough: false));
         // What Tailscale is and what it can see, on a screen of its own: this page reloads while it waits, which would
         // fold a <details> shut mid-read.
         body.Append("<section><div class=\"box\">").Append(Go("How remote access works", "What Tailscale is, and who can reach the server.", null,
@@ -69,11 +106,11 @@ internal sealed partial class ServerPage
             .Append(walkthrough ? "<p><a href=\"/welcome?step=tailscale\">Back to setup</a></p></section>" : "<p><a href=\"/manage/tailscale\">Back to Remote access</a></p></section>");
     }
 
-    private static string TailnetTurnForm(string token, bool on) =>
-        "<form method=\"post\" action=\"/tailnet/turn\"><input type=\"hidden\" name=\"form\" value=\"" + Html(token) + "\"><button type=\"submit\" name=\"do\" value=\""
+    private static string TailnetTurnForm(string token, bool on, bool walkthrough) =>
+        "<form method=\"post\" action=\"/tailnet/turn\"><input type=\"hidden\" name=\"form\" value=\"" + Html(token) + "\">" + (walkthrough ? FromSetupField : "") + "<button type=\"submit\" name=\"do\" value=\""
         + (on ? "on\">Turn on Tailscale" : "off\" class=\"quiet\">Turn off Tailscale") + "</button></form>";
 
-    private void TailnetCardBody(StringBuilder body, TailnetBoard board, string token, bool walkthrough)
+    private void TailnetCardBody(StringBuilder body, TailnetBoard board, string token, HttpContext context, bool walkthrough)
     {
         if (!board.Enabled)
         {
@@ -84,7 +121,7 @@ internal sealed partial class ServerPage
                         + "Tailscale runs inside Message Link Server: there is nothing else to install. Once it is on, this page walks you through signing it in."
                     : "Message Link on a phone or laptop reaches this server through Tailscale, so it works anywhere without opening the server to the internet. "
                         + "Tailscale runs inside the server: there is nothing else to install. Once it is on, this page walks you through signing it in."))
-                .Append(TailnetTurnForm(token, on: true))
+                .Append(TailnetTurnForm(token, on: true, walkthrough))
                 .Append("</section>");
             return;
         }
@@ -97,7 +134,7 @@ internal sealed partial class ServerPage
         body.Append(view.NeedsAttention ? "<section class=\"attention\" id=\"tailnet\">" : "<section id=\"tailnet\">").Append("<h2>Tailscale</h2>");
         if (view.State == "NeedsLogin")
         {
-            SignInPart(body, view);
+            SignInPart(body, view, !AsksPassword(context, TailnetLinkPath) || TailnetPass(context.Request) is not null, walkthrough);
             body.Append("</section>");
             return;
         }
@@ -116,7 +153,7 @@ internal sealed partial class ServerPage
         }
         var owned = !view.Tagged && view.Owner is { Length: > 0 } owner ? owner : null;
         // Signing in as someone else sits in the account's own line.
-        var change = "<a class=\"button quiet\" href=\"/tailnet/signout\" aria-label=\"Use another Tailscale account\">Change…</a>";
+        var change = "<a class=\"button quiet\" href=\"/tailnet/signout" + (walkthrough ? "?from=welcome" : "") + "\" aria-label=\"Use another Tailscale account\">Change…</a>";
         if (walkthrough)
             // Setup shows only who it's signed in as; the name and address are for troubleshooting, on Remote access.
             body.Append("<div class=\"box\">").Append(Row(owned is null ? "Signed in" : "Signed in as " + owned, null, null, change)).Append("</div>");
@@ -224,20 +261,26 @@ internal sealed partial class ServerPage
         DateTimeOffset.TryParse(expiry, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? " on " + at.ToString("d MMM yyyy", CultureInfo.InvariantCulture) : "";
 
     // Signing in, or in again: the button, the same link as a QR code for a phone, and the word that it moves on by
-    // itself.
-    private static void SignInPart(StringBuilder body, TailnetView view)
+    // itself. Without the password (`shown` false), the button leads to where it is typed.
+    private static void SignInPart(StringBuilder body, TailnetView view, bool shown, bool walkthrough)
     {
         if (!view.NeedsLogin)
         {
             body.Append(Para(view.SignedOut ? "Tailscale signed the server out. Asking Tailscale for a new sign-in link…" : "Asking Tailscale for a sign-in link…"));
             return;
         }
-        body.Append("<div class=\"qr-card\"><div class=\"qr small\">").Append(QrCode.Encode(view.Login!).ToSvg(label: "The sign-in link as a QR code")).Append("</div><div class=\"grow\">");
+        if (shown) body.Append("<div class=\"qr-card\"><div class=\"qr small\">").Append(QrCode.Encode(view.Login!).ToSvg(label: "The sign-in link as a QR code")).Append("</div><div class=\"grow\">");
         body.Append(view.SignedOut
             ? Para("Tailscale signed the server out, so your phone and laptop can't reach it away from home. Sign it in again with your Tailscale account.")
             // The phone and the PC sign in with "the Tailscale account your server uses" (android JoinScreen, the
             // Windows app's Server screen), so a second account here is the likeliest way to get it wrong.
             : Para("Sign the server in to Tailscale. Use the same Tailscale account you'll use on your phone and laptop. If you don't have one, signing in makes a free one."));
+        if (!shown)
+        {
+            body.Append("<div class=\"btns\"><form method=\"get\" action=\"" + TailnetLinkPath + "\">").Append(walkthrough ? FromSetupField : "")
+                .Append("<button type=\"submit\">").Append(view.SignedOut ? "Sign in again…" : "Sign in to Tailscale…").Append("</button></form></div>");
+            return;
+        }
         body.Append("<p><a class=\"button\" href=\"").Append(Html(view.Login)).Append("\" target=\"_blank\" rel=\"noopener noreferrer\">")
             .Append(view.SignedOut ? "Sign in again" : "Sign in to Tailscale").Append("</a></p>")
             .Append("<p class=\"quiet\">Or scan the code to sign in on your phone. This page moves on by itself once you're signed in. If Tailscale says your session expired, open Sign in to Tailscale in a private window.</p></div></div>");
@@ -256,38 +299,70 @@ internal sealed partial class ServerPage
                 .Append("</div><div class=\"btns\">").Append(Form("/tailnet/fix", token, "Fix it for me")).Append(Form("/tailnet/oauth/remove", token, "Remove the OAuth client", quiet: true)).Append("</div>");
     }
 
-    private async Task TailnetAsync(HttpContext context, string path, IFormCollection? form, string token)
+    private async Task TailnetAsync(Call call)
     {
+        var (context, form, token) = (call.Context, call.Form, call.Token);
         var post = form is not null;
-        switch (path)
+        // Opened from setup, a step goes back there.
+        var walkthrough = FromSetup(context.Request, form);
+        var before = walkthrough ? FromSetupField : "";
+        switch (call.Path)
         {
             // The server's switch (TailnetBoard.Turn): kept for the next start and applied now. A form of this page,
             // from a signed-in browser.
             case "/tailnet/turn" when post && tailnet?.Turn is { } turn:
             {
-                var on = form!["do"] == "on";
+                var on = call.Step.Button == "on";
+                var title = on ? "Turn on Tailscale" : "Turn off Tailscale";
+                string Ask(string? problem) => AskBody(context, "/tailnet/turn", token,
+                    on ? "Whoever signs the server in to Tailscale decides which devices can reach it" + AskedAgain(context, "/tailnet/turn", "on")
+                        : "Turn off Tailscale? Your phones and laptops can't reach the server through it until it's on again.",
+                    title, problem, before: before, does: call.Step.Button, cancel: TailnetAt(null, walkthrough));
+                if (await PasswordAgainAsync(context, form!, title, Ask).ConfigureAwait(false) is not { } approval) return;
                 var made = turn(on);
                 log($"server page tailnet turn on={(on ? "yes" : "no")} outcome={(made ? "done" : "failed")}");
-                Redirect(context.Response, made ? "/manage/tailscale" : "/manage/tailscale?done=tailnet_turn_failed");
+                Redirect(context.Response, made ? TailnetAt(on ? passwordAgain.Pass(TailnetChoice, approval) : null, walkthrough) : TailnetAt(null, walkthrough, "tailnet_turn_failed"));
                 return;
             }
             case "/tailnet/turn":
                 Redirect(context.Response, "/");
                 return;
+            // The sign-in link, asked for from the card: the password, then the card with it.
+            case TailnetLinkPath:
+            {
+                if (!post && !AsksPassword(context, TailnetLinkPath))
+                {
+                    Redirect(context.Response, TailnetAt(null, walkthrough));
+                    return;
+                }
+                const string title = "Sign in to Tailscale";
+                string Ask(string? problem) => AskBody(context, TailnetLinkPath, token,
+                    "Whoever signs the server in to Tailscale decides which devices can reach it" + AskedAgain(context, TailnetLinkPath),
+                    "Continue", problem, before: before, cancel: TailnetAt(null, walkthrough));
+                if (!post)
+                {
+                    await PageAsync(context, StatusCodes.Status200OK, title, Ask(null)).ConfigureAwait(false);
+                    return;
+                }
+                if (await PasswordAgainAsync(context, form!, title, Ask).ConfigureAwait(false) is { } approval)
+                    Redirect(context.Response, TailnetAt(passwordAgain.Pass(TailnetChoice, approval), walkthrough));
+                return;
+            }
             case "/tailnet/signout":
             {
-                string Ask(string? problem) => AskBody(context, "tailnet_sign_out", "/tailnet/signout", token,
+                string Ask(string? problem) => AskBody(context, "/tailnet/signout", token,
                     "Sign the server out of Tailscale and forget its machine? Your phones and laptops can't reach it away from home until it's signed in again, with this account or another. "
-                    + "Nothing else on the server changes.", "Sign out of Tailscale", problem, danger: true);
+                    + "Nothing else on the server changes.", "Sign out of Tailscale", problem, danger: true, before: before, cancel: walkthrough ? TailnetAt(null, walkthrough) : "/");
                 if (!post)
                 {
                     await PageAsync(context, StatusCodes.Status200OK, "Use another Tailscale account", Ask(null)).ConfigureAwait(false);
                     return;
                 }
-                if (!await PasswordAgainAsync(context, form!, "tailnet_sign_out", "Use another Tailscale account", Ask).ConfigureAwait(false)) return;
+                // The sign-in that follows is what this is for, so the password typed here shows its link too.
+                if (await PasswordAgainAsync(context, form!, "Use another Tailscale account", Ask).ConfigureAwait(false) is not { } approval) return;
                 var asked = tailnet?.SignOut?.Invoke() == true;
                 log($"server page tailnet sign_out outcome={(asked ? "asked" : "no_door")}");
-                Redirect(context.Response, asked ? "/manage/tailscale?done=tailnet_signed_out" : "/manage/tailscale?done=tailnet_no_door");
+                Redirect(context.Response, asked ? TailnetAt(passwordAgain.Pass(TailnetChoice, approval), walkthrough, "tailnet_signed_out") : TailnetAt(null, walkthrough, "tailnet_no_door"));
                 return;
             }
             case "/tailnet/oauth" when tailscale is not null:
@@ -303,7 +378,7 @@ internal sealed partial class ServerPage
                         .Append("<form method=\"post\" action=\"/tailnet/oauth\"><input type=\"hidden\" name=\"form\" value=\"").Append(Html(token)).Append("\">")
                         .Append("<label for=\"client\">Client ID</label><input id=\"client\" name=\"client\" type=\"text\" autocomplete=\"off\" spellcheck=\"false\" required>")
                         .Append("<label for=\"secret\">Client secret</label><input id=\"secret\" name=\"secret\" type=\"password\" autocomplete=\"off\" required>")
-                        .Append(PasswordAgainField(context, PasswordAgain.TailnetOAuth))
+                        .Append(PasswordAgainField(context, "/tailnet/oauth"))
                         .Append("<button type=\"submit\">Save</button><a class=\"cancel\" href=\"/\">Cancel</a></form>");
                     return page.Append("</section>").ToString();
                 }
@@ -313,7 +388,7 @@ internal sealed partial class ServerPage
                     await PageAsync(context, StatusCodes.Status200OK, title, Ask(null)).ConfigureAwait(false);
                     return;
                 }
-                if (!await PasswordAgainAsync(context, form!, PasswordAgain.TailnetOAuth, title, Ask).ConfigureAwait(false)) return;
+                if (await PasswordAgainAsync(context, form!, title, Ask).ConfigureAwait(false) is null) return;
                 var (client, secret) = (form!["client"].ToString(), form["secret"].ToString());
                 if (!TailscaleAdmin.LooksRight(client, secret))
                 {

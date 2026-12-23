@@ -98,13 +98,48 @@ internal sealed partial class HermesBackend : IAgentReports
     // the same key. At most one file is being sealed.
     private readonly SemaphoreSlim deliveries = new(1, 1);
 
-    // What counts against the limits: the reports kept, and the files refused for want of space, so a command that
-    // keeps trying can't fill the thread with lines saying so.
-    private IEnumerable<DateTimeOffset> Arrivals(string profile, IEnumerable<HermesStoredMessage> reports) => [.. reports.Select(m => m.At), .. access.FilesRefused(profile)];
+    // What counts against the limits: the reports kept, and the files taken in that added none, so a command that keeps
+    // failing can't hold the one place a transfer has, or fill the thread with lines saying the space is full.
+    private IEnumerable<DateTimeOffset> Arrivals(string profile, IEnumerable<HermesStoredMessage> reports) => [.. reports.Select(m => m.At), .. access.FilesLost(profile)];
 
-    public async Task<AgentReportResult> DeliverFileAsync(byte[] tokenHash, AgentReportFile file, string? caption, string? key, CancellationToken cancellationToken = default)
+    public async Task<AgentReportResult> DeliverFileAsync(byte[] tokenHash, string? key, Func<Task<AgentReportUpload>> receive, CancellationToken cancellationToken = default)
     {
         if (loaded is not { IsCompletedSuccessfully: true } || stop.IsCancellationRequested) return new(AgentReportOutcome.Unavailable);
+        // Asked before the file is taken in, and again once it is: reports may have arrived meanwhile.
+        var (profile, refused) = await threads.HoldAsync((string Profile, AgentReportResult? Refused) (book) =>
+        {
+            if (access.Token(tokenHash) is not { } row) return ("", new(AgentReportOutcome.Unknown));
+            var (over, retry) = HermesReportAccess.Limit(Arrivals(row.Profile, Reports(book.Thread(row.Profile))), clock.GetUtcNow());
+            return (row.Profile, over ? new(AgentReportOutcome.Limited, RetryAfter: retry, Tag: row.Tag) : null);
+        }, cancellationToken).ConfigureAwait(false);
+        if (refused is not null)
+        {
+            if (refused.Outcome == AgentReportOutcome.Limited && access.ClaimTooManyNote(profile)) await NoteAsync(profile, TooManyReports).ConfigureAwait(false);
+            return refused;
+        }
+        var counts = true;
+        try
+        {
+            switch (await receive().ConfigureAwait(false))
+            {
+                case AgentReportUpload.Received(var file, var caption):
+                    var result = await KeepFileAsync(tokenHash, file, caption, key, cancellationToken).ConfigureAwait(false);
+                    counts = result.Outcome != AgentReportOutcome.Delivered;
+                    return result;
+                case AgentReportUpload.Busy:
+                    counts = false;
+                    break;
+            }
+            return new(AgentReportOutcome.NotReceived);
+        }
+        finally
+        {
+            if (counts) access.FileLost(profile, clock.GetUtcNow());
+        }
+    }
+
+    private async Task<AgentReportResult> KeepFileAsync(byte[] tokenHash, AgentReportFile file, string? caption, string? key, CancellationToken cancellationToken)
+    {
         // A retry with the same key is the same report only with the same words and the same file.
         var digest = AgentReportRules.Digest((caption ?? "") + "\n" + file.Name + "\n" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(file.Bytes)));
         await deliveries.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -138,7 +173,6 @@ internal sealed partial class HermesBackend : IAgentReports
                     // Reports turned off, or the profile removed, while the space was asked: nothing more goes in the
                     // thread. Checked under the gate the turning off takes, with the note saved in the same hold.
                     if (access.Token(tokenHash) is null || !Has(profile)) return new AgentReportResult(AgentReportOutcome.Unknown);
-                    access.FileRefused(profile, clock.GetUtcNow());
                     await book.ChangeAsync(profile, thread => thread with
                     {
                         Messages = [.. thread.Messages, new(NewMessageId(profile), clock.GetUtcNow(), false, SpaceFullNote(file.Name), Kind: "note", State: HermesMessageState.Done)],

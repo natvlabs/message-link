@@ -15,7 +15,7 @@ internal sealed partial class ServerPage
 
     private static readonly (string Id, string Name)[] Themes = [("system", "Use system setting"), ("light", "Light"), ("dark", "Dark")];
 
-    private static IEnumerable<Route> ThemeRoutes => [new("/theme", Verbs.Post, (page, call) => page.ThemeAsync(call))];
+    private static IEnumerable<Route> ThemeRoutes => [new("/theme", PasswordRule.None("this browser's colors"), (page, call) => page.ThemeAsync(call)) { PostOnly = true }];
 
     // The browser's override, as the page is drawn with it: only the two words are taken.
     private static string? ThemeOf(HttpRequest request) => request.Cookies[ThemeCookie] switch { "light" => "light", "dark" => "dark", _ => null };

@@ -150,8 +150,15 @@ ldconfig -p 2>/dev/null | grep -q 'libssl\.so\.3' || missing="$missing openssl"
 [ -d /usr/share/zoneinfo ] || missing="$missing tzdata"
 # The nightly update checks each release's signature with ssh-keygen (update.sh).
 command -v ssh-keygen >/dev/null 2>&1 || missing="$missing ssh-keygen"
+# Whether every package named is installed whole. dpkg -s also succeeds for one that was removed with its settings left, and for
+# one whose install ended midway. A package held at its version is installed. update.sh has the same function.
+packages_installed() {
+    for package_name in "$@"; do
+        dpkg-query -W -f '${Status}\n' "$package_name" 2>/dev/null | grep -qxE '(install|hold) ok installed' || return 1
+    done
+}
 apt_updated=no
-apt_update() { [ "$apt_updated" = yes ] || { apt-get update -qq; apt_updated=yes; }; }
+apt_update() { [ "$apt_updated" = yes ] || { apt-get update -qq && apt_updated=yes; }; }
 if [ -n "$missing" ]; then
     echo "Installing what the server needs from the system:$missing"
     if command -v apt-get >/dev/null 2>&1; then
@@ -174,28 +181,54 @@ fi
 
 # Google: official Google Chrome (never Chromium, never a flag that hides what it is: docs/PROVIDERS.md), the virtual display
 # it draws on, and the policy for Google, Facebook and Instagram sign-in, as the image has it (Dockerfile.google).
+# On an update all of it is installed already, and a repository that is down must not hold the server's release back: only
+# what is missing here fails the install.
+# Its callers answer its failure, which turns set -e off in here: each step that can fail says so itself.
+add_chrome_source() {
+    echo "Adding Google's Chrome repository..."
+    chrome_list=/etc/apt/sources.list.d/google-chrome.list
+    keys=$(mktemp -d) || { echo "install.sh: no temporary folder could be made for Google's signing key." >&2; return 1; }
+    exported=no
+    if curl -fsSL --proto '=https' --tlsv1.2 https://dl.google.com/linux/linux_signing_key.pub -o "$keys/signing.pub"; then
+        # The import also fails over another key in the file, with the pinned one taken: its export decides.
+        gpg --batch --quiet --no-default-keyring --keyring "$keys/all.gpg" --import "$keys/signing.pub" 2>/dev/null || true
+        gpg --batch --quiet --no-default-keyring --keyring "$keys/all.gpg" --export "$chrome_signer" > "$keys/chrome.gpg" 2>/dev/null && exported=yes
+    fi
+    if [ "$exported" = no ] || [ ! -s "$keys/chrome.gpg" ]; then
+        rm -rf "$keys"
+        echo "install.sh: Google's signing key file could not be read, or does not hold the pinned key ($chrome_signer)." >&2
+        return 1
+    fi
+    if ! install -m 0644 "$keys/chrome.gpg" /usr/share/keyrings/google-chrome.gpg; then
+        rm -rf "$keys"
+        return 1
+    fi
+    rm -rf "$keys"
+    # Half a line would count as a source that is there, and never be put right.
+    echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" > "$chrome_list" \
+        || { rm -f "$chrome_list"; return 1; }
+}
 if [ "$google" = on ]; then
-    apt_update
     echo "Installing Xvfb and what Chrome needs..."
     # xvfb: Chrome's virtual display. libxcb-xtest0: real X input, through which the server types and clicks there.
     # util-linux: unshare, with which the server checks Chrome's sandbox can start. curl and gnupg: Google's key.
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends xvfb libxcb-xtest0 util-linux curl gnupg fonts-liberation
-    if ! dpkg -s google-chrome-stable >/dev/null 2>&1; then
+    chrome_needs="xvfb libxcb-xtest0 util-linux curl gnupg fonts-liberation"
+    # shellcheck disable=SC2086 # one word per package
+    if ! { apt_update && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $chrome_needs; }; then
+        packages_installed $chrome_needs || fail "apt could not install what Chrome needs ($chrome_needs)."
+        echo "WARNING: apt could not check what Chrome needs for updates; what is installed stays." >&2
+    fi
+    chrome_installed=yes
+    packages_installed google-chrome-stable || chrome_installed=no
+    # Chrome's package replaces this source with a google-chrome.sources of its own, for the same repository and keyring
+    # file. One missing beside an installed Chrome is put back, or the nightly update would have nothing to refresh.
+    if [ "$chrome_installed" = no ]; then
+        add_chrome_source || fail "Chrome was not installed."
+    elif [ ! -e /etc/apt/sources.list.d/google-chrome.sources ] && [ ! -e /etc/apt/sources.list.d/google-chrome.list ]; then
+        add_chrome_source || echo "WARNING: Google's Chrome repository was not added back, so the nightly update can't update Chrome." >&2
+    fi
+    if [ "$chrome_installed" = no ]; then
         echo "Installing Google Chrome from Google's repository..."
-        keys=$(mktemp -d)
-        curl -fsSL --proto '=https' --tlsv1.2 https://dl.google.com/linux/linux_signing_key.pub -o "$keys/signing.pub"
-        gpg --batch --quiet --no-default-keyring --keyring "$keys/all.gpg" --import "$keys/signing.pub" 2>/dev/null
-        gpg --batch --quiet --no-default-keyring --keyring "$keys/all.gpg" --export "$chrome_signer" > "$keys/chrome.gpg" 2>/dev/null || true
-        if [ ! -s "$keys/chrome.gpg" ]; then
-            rm -rf "$keys"
-            fail "Google's signing key file does not hold the pinned key ($chrome_signer); Chrome was not installed."
-        fi
-        install -m 0644 "$keys/chrome.gpg" /usr/share/keyrings/google-chrome.gpg
-        rm -rf "$keys"
-        echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list
-        # Chrome's package otherwise adds a repository line of its own, without the pinned keyring.
-        mkdir -p /etc/default
-        echo 'repo_add_once="false"' > /etc/default/google-chrome
         apt-get update -qq
         DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends google-chrome-stable
     fi

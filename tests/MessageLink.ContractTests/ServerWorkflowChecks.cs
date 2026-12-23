@@ -210,9 +210,9 @@ internal static class ServerWorkflowChecks
         }
         // The helpers are built from their own folder and each of this repository's that their go.mod names.
         var helperFolders = 0;
-        foreach (var provider in new[] { "GoogleMessages", "Messenger", "GoogleVoice", "Instagram" })
+        foreach (var helper in new[] { "GoogleMessages/helper", "Messenger/helper", "GoogleVoice/helper", "Instagram/helper", "Tailnet/door" })
         {
-            var folder = Path.Combine(root, "helpers", provider, "helper");
+            var folder = Path.Combine(root, "helpers", helper);
             var replaced = Regex.Matches(File.ReadAllText(Path.Combine(folder, "go.mod")), @"=>\s+(\.\./\S+)").Select(match => Path.GetFullPath(Path.Combine(folder, match.Groups[1].Value)));
             foreach (var input in replaced.Prepend(folder))
             {
@@ -220,7 +220,7 @@ internal static class ServerWorkflowChecks
                 if (!Covered(Relative(root, Path.Combine(input, "any.go")))) missing.Add(Relative(root, input) + "/");
             }
         }
-        Check(helperFolders > 4, $"the helpers' local modules were not read: {helperFolders} folders");
+        Check(helperFolders > 5, $"the helpers' local modules were not read: {helperFolders} folders");
         Check(seen.Count >= 10 && inputs >= 3, $"the Linux server's project graph was not read: {seen.Count} projects, {inputs} linked inputs");
         Check(missing.Count == 0, "the image workflow's paths filter misses what the Linux server is built from: " + string.Join(", ", missing));
         // The matcher itself: one that matched everything would pass the check above whatever the filter said.

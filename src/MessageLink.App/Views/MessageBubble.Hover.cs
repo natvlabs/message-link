@@ -78,8 +78,10 @@ public sealed partial class MessageBubble
     private void Message_BringIntoViewRequested(UIElement sender, BringIntoViewRequestedEventArgs args)
     {
         // Pointer/flyout focus restoration must not reposition a tall photo just to reveal its toolbar.
-        // Keyboard navigation retains the native bring-into-view behavior.
-        if (XamlRoot is not null && FocusManager.GetFocusedElement(XamlRoot) is Control control && control.FocusState != FocusState.Keyboard)
+        // Keyboard navigation retains the native bring-into-view behavior, as do a command waiting for approval and its Show more:
+        // Approve waits until the command has been in view.
+        if (XamlRoot is not null && FocusManager.GetFocusedElement(XamlRoot) is Control control && control.FocusState != FocusState.Keyboard
+            && control != ApprovalCommandBox && control != ApprovalMoreButton)
             args.Handled = true;
     }
     // The receipt's words giving way to the next for the same message (Sent, Delivered, Read) cross-fade, as the icon and the

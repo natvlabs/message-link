@@ -123,7 +123,7 @@ public sealed partial class ConsoleSessionViewModel
             spans.Add(new ConsoleSpan(": " + words));
         }
         if (message.Reactions.Count > 0) spans.Add(new ConsoleSpan("  " + string.Concat(message.Reactions.Select(r => r.Key).Distinct()), ConsoleTone.Dim));
-        return new ConsoleOutLine(spans);
+        return new ConsoleOutLine(spans, Shows: message);
     }
 
     // A conversation's messages, every member's, oldest first, without repeats: what the server keeps and whatever newer the console itself has seen.

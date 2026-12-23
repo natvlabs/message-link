@@ -63,7 +63,7 @@ public sealed partial class MessageBubble
         var cancel = new MenuFlyoutItem { Text = "Cancel scheduled message", Icon = new SymbolIcon(Symbol.Cancel) };
         cancel.Click += (_, _) => ScheduledCancel_Click(this, new RoutedEventArgs());
         var copy = new MenuFlyoutItem { Text = "Copy", Icon = new SymbolIcon(Symbol.Copy) };
-        var text = MessageText.PlainText(row.Message.Text ?? "");
+        var text = MessageText.PlainText(row.Message);
         copy.Click += (_, _) =>
         {
             try { var content = new Windows.ApplicationModel.DataTransfer.DataPackage(); content.SetText(text); Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(content); }

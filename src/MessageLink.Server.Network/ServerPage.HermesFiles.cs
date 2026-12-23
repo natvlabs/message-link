@@ -32,9 +32,9 @@ internal sealed partial class ServerPage
 
     private static IEnumerable<Route> HermesFileRoutes =>
     [
-        new(FilesDownloadPath, Verbs.Get, (page, call) => page.DownloadFileAsync(call)) { Present = HasFiles, Place = FilesPath },
-        new(FilesDeletePath, Verbs.Both, (page, call) => page.DeleteFilesAsync(call)) { Body = FilesDeleteBody, Present = HasFiles, Place = FilesPath },
-        new(FilesLimitPath, Verbs.Both, (page, call) => page.FilesLimitAsync(call)) { Present = HasFiles, Place = FilesPath },
+        new(FilesDownloadPath, (page, call) => page.DownloadFileAsync(call)) { Present = HasFiles, Place = FilesPath },
+        new(FilesDeletePath, PasswordRule.UnlessRecent("hermes_files_delete"), (page, call) => page.DeleteFilesAsync(call)) { Body = FilesDeleteBody, Present = HasFiles, Place = FilesPath },
+        new(FilesLimitPath, PasswordRule.UnlessRecent("hermes_files"), (page, call) => page.FilesLimitAsync(call)) { Present = HasFiles, Place = FilesPath },
     ];
 
     // "14 files · 4.2 MB of 2.0 GB used", as the Assistants page's line and the space bar both say it.
@@ -261,7 +261,7 @@ internal sealed partial class ServerPage
 
     // Delete, of one file (a row's menu, its details) or of the selection: asks once on a page of its own (it can't be
     // undone), naming exactly the files it will delete, then deletes those and goes back to the list as it was. Only a
-    // POST that says it's sure deletes.
+    // POST that says it's sure deletes, with the password unless it was typed a moment ago.
     private async Task DeleteFilesAsync(Call call)
     {
         var back = HermesFileQuery.Parse(call.Field).FiltersOnly;
@@ -279,18 +279,20 @@ internal sealed partial class ServerPage
             Redirect(call.Response, WithDone(back.Href(), asked.Count > 1 ? "files_gone" : "file_gone"));
             return;
         }
+        var (title, ask, said) = chosen is [var one]
+            ? ("Delete file", $"Delete {one.Name}?", $"It's removed from the server. Its message in {one.Assistant}'s conversation stays and says the file was deleted. This can't be undone.")
+            : ("Delete files", $"Delete {chosen.Length.ToString("#,0", CultureInfo.InvariantCulture)} files?", "Their messages stay and say the file was deleted.");
+        string Ask(string? problem) => new StringBuilder("<section><h2>").Append(Html(ask)).Append("</h2><p>").Append(Html(said)).Append("</p>").Append(problem is null ? "" : Notice(problem))
+            .Append("<form method=\"post\" action=\"").Append(FilesDeletePath)
+            .Append("\"><input type=\"hidden\" name=\"form\" value=\"").Append(Html(call.Token)).Append("\"><input type=\"hidden\" name=\"sure\" value=\"yes\">").Append(FilterFields(back))
+            .Append("<input type=\"hidden\" name=\"ids\" value=\"").Append(Html(string.Join(' ', chosen.Select(file => file.Id)))).Append("\">").Append(PasswordAgainField(call.Context, FilesDeletePath))
+            .Append("<div class=\"buttons\"><button type=\"submit\">Delete</button><a class=\"button quiet\" href=\"").Append(Html(back.Href())).Append("\">Cancel</a></div></form></section>").ToString();
         if (!call.Post || call.Field("sure") != "yes")
         {
-            var (title, ask, said) = chosen is [var one]
-                ? ("Delete file", $"Delete {one.Name}?", $"It's removed from the server. Its message in {one.Assistant}'s conversation stays and says the file was deleted. This can't be undone.")
-                : ("Delete files", $"Delete {chosen.Length.ToString("#,0", CultureInfo.InvariantCulture)} files?", "Their messages stay and say the file was deleted.");
-            var page = new StringBuilder("<section><h2>").Append(Html(ask)).Append("</h2><p>").Append(Html(said)).Append("</p><form method=\"post\" action=\"").Append(FilesDeletePath)
-                .Append("\"><input type=\"hidden\" name=\"form\" value=\"").Append(Html(call.Token)).Append("\"><input type=\"hidden\" name=\"sure\" value=\"yes\">").Append(FilterFields(back));
-            page.Append("<input type=\"hidden\" name=\"ids\" value=\"").Append(Html(string.Join(' ', chosen.Select(file => file.Id)))).Append("\">")
-                .Append("<div class=\"buttons\"><button type=\"submit\">Delete</button><a class=\"button quiet\" href=\"").Append(Html(back.Href())).Append("\">Cancel</a></div></form></section>");
-            await PageAsync(call.Context, StatusCodes.Status200OK, title, page.ToString()).ConfigureAwait(false);
+            await PageAsync(call.Context, StatusCodes.Status200OK, title, Ask(null)).ConfigureAwait(false);
             return;
         }
+        if (await PasswordAgainAsync(call.Context, call.Form!, title, Ask).ConfigureAwait(false) is null) return;
         HermesFilesDeleted outcome;
         // Not the request's token: a confirmed delete finishes even if the browser goes away, rather than stopping
         // part-way.
@@ -324,7 +326,7 @@ internal sealed partial class ServerPage
             .Append("</p>").Append(problem is null ? "" : "<p class=\"error\" role=\"alert\">" + Html(problem) + "</p>")
             .Append("<form method=\"post\" action=\"").Append(FilesLimitPath).Append("\"><input type=\"hidden\" name=\"form\" value=\"").Append(Html(call.Token)).Append("\">")
             .Append("<label for=\"limit\">Space, in GB</label><input id=\"limit\" name=\"limit\" inputmode=\"decimal\" required value=\"").Append(Html(typed)).Append("\">")
-            .Append(PasswordAgainField(call.Context, "hermes_files"))
+            .Append(PasswordAgainField(call.Context, FilesLimitPath))
             .Append("<div class=\"buttons\"><button type=\"submit\">Save</button><a class=\"button quiet\" href=\"").Append(FilesPath).Append("\">Cancel</a></div></form></section>").ToString();
         var shownLimit = (state.Limit / (double)(1L << 30)).ToString("0.##", CultureInfo.InvariantCulture);
         if (!call.Post)
@@ -338,7 +340,7 @@ internal sealed partial class ServerPage
             await PageAsync(call.Context, StatusCodes.Status400BadRequest, title, Form("Enter a number of GB, such as 2 or 0.5.", typed)).ConfigureAwait(false);
             return;
         }
-        if (!await PasswordAgainAsync(call.Context, call.Form!, "hermes_files", title, problem => Form(problem, typed)).ConfigureAwait(false)) return;
+        if (await PasswordAgainAsync(call.Context, call.Form!, title, problem => Form(problem, typed)).ConfigureAwait(false) is null) return;
         var bytes = (long)Math.Round(gb * (1L << 30));
         try { await HermesFiles.SetFilesLimitAsync(bytes, call.Context.RequestAborted).ConfigureAwait(false); }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException)
