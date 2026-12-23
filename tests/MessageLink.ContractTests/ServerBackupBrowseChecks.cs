@@ -9,6 +9,11 @@ internal static partial class ServerBackupChecks
         MountedFolders();
         LocalFolders(root);
         Console.WriteLine("PASS The backup location's browser offers a container's mapped folders and lists only the folders a backup can go to");
+        if (OperatingSystem.IsWindows())
+        {
+            await SilentDriveAsync(root);
+            Console.WriteLine("PASS The backup location's browser waits only so long for a drive that doesn't answer, and lists it by its letter");
+        }
         // Its own check: Windows takes 2 s to refuse the real connection it makes, and the folders above take as long.
         await ShareSignInAsync(root);
         Console.WriteLine("PASS Browsing a file server refuses an incomplete sign-in, says when the server doesn't answer, and holds the next try");
@@ -20,7 +25,8 @@ internal static partial class ServerBackupChecks
     private static void LocalFolders(string root)
     {
         var paths = NewServer(root, "browse", out var protector);
-        var service = new ServerBackupService(paths, protector, null, null, "9.9.9", _ => { });
+        // A refused place opens the start, which has no drives here: this PC's own could be asleep or on a network.
+        var service = new ServerBackupService(paths, protector, null, null, "9.9.9", _ => { }) { Drives = () => [] };
         var place = Path.Combine(root, "browse");
         Directory.CreateDirectory(Path.Combine(place, "beta"));
         Directory.CreateDirectory(Path.Combine(place, "Alpha"));
@@ -44,8 +50,13 @@ internal static partial class ServerBackupChecks
         Check(service.BrowseFolders(Path.Combine(paths.Data, "inside"), network: true) is { Outcome: "internal", Place: null }, "the server's own data was browsed");
         Check(service.BrowseFolders("relative", network: true) is { Outcome: "not_full", Place: null } && service.BrowseFolders(null, network: true) is { Outcome: "ok", Place: null });
 
-        // The start: the drives on Windows, the mapped folders then the whole tree on Linux.
-        var start = service.BrowseFolders("", network: true);
+        // The start: the drives on Windows (of this PC's, only the one these folders are on is asked), the mapped folders
+        // then the whole tree on Linux.
+        var start = new ServerBackupService(paths, protector, null, null, "9.9.9", _ => { })
+        {
+            Drives = () => ServerBackupService.MachineDrives().Where(drive => string.Equals(drive.Root, Path.GetPathRoot(root), StringComparison.OrdinalIgnoreCase)),
+            DriveWait = Waits.Patience,
+        }.BrowseFolders("", network: true);
         if (OperatingSystem.IsWindows()) Check(start.Folders.Any(f => string.Equals(f.Path, Path.GetPathRoot(root), StringComparison.OrdinalIgnoreCase)), "the start lacks the system drive");
         else Check(start.Folders[^1].Path == "/", "the start lacks the whole tree");
 
@@ -90,6 +101,25 @@ internal static partial class ServerBackupChecks
         File.SetLastWriteTimeUtc(newer, stamp);
         var found = service.BrowseFolders(place, network: true).Backups;
         Check(found is { Count: 2 } && found.Newest == new DateTimeOffset(stamp), $"backups found: {found?.Count} newest {found?.Newest}");
+    }
+
+    // A mapped drive whose server is off: the start opens without it once its wait is over, with the drive still there
+    // to open, by its letter. Invented drives.
+    private static async Task SilentDriveAsync(string root)
+    {
+        var late = new TaskCompletionSource<(string?, bool, long?, long?)>();
+        var service = new ServerBackupService(NewServer(root, "silent-drive", out var protector), protector, null, null, "9.9.9", _ => { })
+        {
+            Drives = () => [new(@"C:\", DriveType.Fixed, () => ("Local Disk (C:)", true, 1, 2)), new(@"N:\", DriveType.Network, () => late.Task.Result)],
+            DriveWait = TimeSpan.FromMilliseconds(100),
+        };
+        try
+        {
+            var start = await Within(Task.Run(() => service.BrowseFolders("", network: false)), "the start, with a drive that never answers");
+            Check(start is { Outcome: "ok", Folders: [{ Path: @"C:\" }, { Name: "N:", Path: @"N:\", Kind: "network", Available: true, Free: null, Total: null }] },
+                "the start with a silent drive: " + string.Join(", ", start.Folders));
+        }
+        finally { late.SetResult(("Late (N:)", true, 1, 2)); }
     }
 
     // Browsing a file server: an incomplete sign-in or a share name that isn't one goes nowhere; a server that doesn't
