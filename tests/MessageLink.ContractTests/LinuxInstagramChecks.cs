@@ -145,6 +145,7 @@ internal static class LinuxInstagramChecks
             // And it reads back through the host's protector, which is what a restore after a restart of the container
             // does.
             Check(await store.ReadSessionAsync() is { Session: { Length: > 0 }, Problem: null } && InstagramBackend.AnySavedSession, "the sealed session does not read back");
+            Check(composed.Services.GetRequiredService<IInstagramAccount>().State is { Saved: true, Connected: false }, "the account does not say it has a saved session");
         }
         finally
         {
