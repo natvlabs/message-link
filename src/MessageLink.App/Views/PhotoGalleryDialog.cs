@@ -16,10 +16,16 @@ internal sealed record PhotoGallerySelection(MessageAttachment Attachment, IRead
 
 // One day's worth of the gallery, under its own heading. A collection rather than a wrapper around one, because that
 // is the shape a grouped GridView binds to.
-internal sealed class PhotoGalleryGroup(string heading) : ObservableCollection<AttachmentImage>
+internal sealed class PhotoGalleryGroup(string heading, IEnumerable<SharedMediaItem> items) : ObservableCollection<SharedMediaItem>(items)
 {
     public string Heading { get; } = heading;
     public string Summary => PhotoGalleryGrouping.Count(Count);
+    // Earlier photos join the last heading's group, and its count is drawn beside it.
+    protected override void OnCollectionChanged(System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    {
+        base.OnCollectionChanged(e);
+        OnPropertyChanged(new(nameof(Summary)));
+    }
 }
 
 // The gallery reads history but never hosts a ConversationView, so opening it for a list row cannot emit a read marker.
@@ -33,7 +39,7 @@ internal sealed partial class PhotoGalleryDialog
     private readonly GridView photos = new()
     {
         SelectionMode = ListViewSelectionMode.None,
-        IsItemClickEnabled = false,
+        IsItemClickEnabled = true,
         HorizontalAlignment = HorizontalAlignment.Stretch,
         Padding = new Thickness(0, 0, 0, 8),
     };
@@ -52,14 +58,9 @@ internal sealed partial class PhotoGalleryDialog
     // says nothing useful, so the tile goes and the count says how many are gone. Kept by identity rather than by
     // position, because loading earlier photos renumbers everything after them.
     private readonly HashSet<string> lost = new(StringComparer.Ordinal);
-    // Every tile ever made for this gallery, by the picture it draws. A tile is never rebuilt for a picture it has
-    // already drawn: making a new one restarts its download, which would fill the grid with spinners each time earlier
-    // photos arrive. Reusing by identity rather than by position also means reordering costs nothing.
-    private readonly Dictionary<string, AttachmentImage> tiles = new(StringComparer.Ordinal);
-    private readonly List<AttachmentImage> ordered = [];
-    private static string? Identity(MessageAttachment attachment) =>
-        !string.IsNullOrWhiteSpace(attachment.Id) ? attachment.Id
-            : !string.IsNullOrWhiteSpace(attachment.SourceUrl) ? attachment.SourceUrl : null;
+    // What the grid shows now, in its order. The grid is given these rather than controls: WinUI recycles a list's cells and
+    // moves them between groups, and a control that is itself an item ends the app when it is asked to be in two of them.
+    private IReadOnlyList<SharedMediaItem> shown = [];
     // One tile and the space after it. The dialog's width is a whole number of these, so the grid fills the
     // panel instead of wrapping early and leaving a column of nothing down the right-hand side.
     private const double TileSize = 152, Gap = 6;
@@ -84,7 +85,7 @@ internal sealed partial class PhotoGalleryDialog
         // pictures means everywhere else.
         photos.Loaded += (_, _) => WatchForTheEnd();
         photos.ItemsSource = new CollectionViewSource { Source = groups, IsSourceGrouped = true }.View;
-        photos.GroupStyle.Add(new GroupStyle { HeaderTemplate = GroupHeaderTemplate(), HidesIfEmpty = true });
+        photos.GroupStyle.Add(new GroupStyle { HeaderTemplate = GroupHeaderTemplate(), HeaderContainerStyle = GroupHeaderStyle(), HidesIfEmpty = true });
         // A cell is exactly its tile. The theme's GridViewItem brings padding and a minimum size of its own, which make
         // every cell wider than the tile it holds — so a width worked out for six columns would wrap at five and the
         // difference sit empty down the right-hand side of every row.
@@ -96,9 +97,21 @@ internal sealed partial class PhotoGalleryDialog
         cell.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
         cell.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty, VerticalAlignment.Stretch));
         photos.ItemContainerStyle = cell;
+        photos.ItemTemplate = Host;
+        photos.ContainerContentChanging += (_, args) => DrawTile(args);
+        // Enter or Space on a photo reached with the arrow keys. A click is the picture's own button's.
+        photos.ItemClick += async (_, args) =>
+        {
+            if (photos.ContainerFromItem(args.ClickedItem) is GridViewItem { ContentTemplateRoot: Grid { Children: [AttachmentImage tile] } }) await tile.OpenAsync();
+        };
 
         AutomationProperties.SetName(photos, $"Photos in {chat.Title}");
     }
+
+    // An empty cell for a control made as its item comes on screen.
+    private static DataTemplate? host;
+    private static DataTemplate Host => host ??= (DataTemplate)XamlReader.Load(
+        """<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><Grid/></DataTemplate>""");
 
     // A day's heading and how much is under it. Built from markup because a GridView's group header is a template and
     // there is no other way to give it one from code.
@@ -112,6 +125,20 @@ internal sealed partial class PhotoGalleryDialog
         </DataTemplate>
         """);
 
+    // The theme's own header stands a step in from the pictures and draws a line of its own.
+    private static Style GroupHeaderStyle() => (Style)XamlReader.Load(
+        """
+        <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="GridViewHeaderItem">
+          <Setter Property="Template">
+            <Setter.Value>
+              <ControlTemplate TargetType="GridViewHeaderItem">
+                <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"/>
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Style>
+        """);
+
     // The message Go to message chose, once the dialog has closed; null for every other way of closing it.
     internal static async Task<ChatMessage?> ShowAsync(ChatSummary chat, XamlRoot root, IChatReader reader,
         ConversationViewModel? history, MergedConversations? merges, SharedContentKind section = SharedContentKind.Media)
@@ -121,16 +148,16 @@ internal sealed partial class PhotoGalleryDialog
         finally { gallery.lifetime.Cancel(); gallery.lifetime.Dispose(); }
     }
 
-    // Title, who it is with, and the count, on three lines. ContentDialog's own Title takes any content, and a
-    // gallery of someone's photographs deserves to say whose rather than crowd it into one line with a separator.
+    // Title and who it is with, on two lines. The first is as large as every other dialog's.
     private Grid BuildTitle()
     {
         var stack = new StackPanel { Spacing = 1 };
-        stack.Children.Add(new TextBlock { Text = "Shared content", FontSize = 24, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        stack.Children.Add(new TextBlock { Text = "Shared content", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
         stack.Children.Add(new TextBlock
         {
             Text = $"with {chat.Title}",
             FontSize = 14,
+            FontWeight = Microsoft.UI.Text.FontWeights.Normal,
             Foreground = ThemeResources.Brush("TextFillColorSecondaryBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
@@ -221,7 +248,8 @@ internal sealed partial class PhotoGalleryDialog
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         controls.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var counts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        counts.Children.Add(progress); counts.Children.Add(status);
+        // The ring follows the words, so they stay where they are when it comes and goes.
+        counts.Children.Add(status); counts.Children.Add(progress);
         kinds.Children.Add(BuildKinds());
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         right.Children.Add(kinds); right.Children.Add(sort);
@@ -264,19 +292,22 @@ internal sealed partial class PhotoGalleryDialog
         // dismissed from the keyboard is not finished.
         content.KeyDown += (_, key) => { if (key.Key == Windows.System.VirtualKey.Escape) { key.Handled = true; dialog?.Hide(); } };
         dialog.Resources["ContentDialogMaxWidth"] = 1040d;
+        // The tallest content with its title and padding. The theme's own limit would cut off Load earlier.
+        dialog.Resources["ContentDialogMaxHeight"] = 800d;
         dialog.Closed += (_, _) => lifetime.Cancel();
         status.Text = "Loading shared content…";
         SetBusy(true);
 #if DEBUG
         if (probeTheme is { } theme) dialog.RequestedTheme = theme;
 #endif
-        var shown = dialog.ShowAsync();
+        var closed = dialog.ShowAsync();
         string? failure = null;
         try { await InitializeAsync(); }
-        catch (OperationCanceledException) { await shown; return goTo; }
+        catch (OperationCanceledException) { await closed; return goTo; }
         catch { failure = "Shared content could not be loaded. Try again."; }
         Rebuild(failure);
         SetBusy(false);
+        MessageLink.App.Services.AppLog.Write($"shared content opened from={(visibleHistory is null ? "list" : "conversation")} held={messages.Count} more={hasMore} failed={failure is not null}");
         // The grid's first fill runs while the first page is still loading (busy), and nothing after it changes the
         // grid's size: opened from a list row, a conversation whose recent messages hold no photos would stay empty
         // with nothing to scroll.
@@ -285,13 +316,15 @@ internal sealed partial class PhotoGalleryDialog
         if (probe is not null)
         {
             try { await probe(this); }
-            finally { dialog.Hide(); }
+            finally { dialog.Hide(); await closed; }
         }
 #endif
-        await shown;
+        await closed;
         groups.Clear();
-        ordered.Clear();
-        tiles.Clear();
+        links.Clear();
+        files.Clear();
+        LetFileRowsGo();
+        shown = [];
         dialog.Content = null;
         return goTo;
     }
@@ -328,7 +361,13 @@ internal sealed partial class PhotoGalleryDialog
     private Func<PhotoGalleryDialog, Task>? probe;
     private ElementTheme? probeTheme;
     internal Func<string, bool>? ProbeClipboard { get; private set; }
-    internal ListView ProbeEntries => entries;
+    internal ListView ProbeLinks => linkList;
+    internal ListView ProbeFiles => fileList;
+    internal TextBlock ProbeStatus => status;
+    internal Task ProbeLoadEarlierAsync() => LoadEarlierAsync();
+    internal void ProbeShow(SharedContentKind kind) => Show(kind);
+    internal void ProbeSort(bool oldest) { oldestFirst = oldest; Rebuild(); }
+    internal GridView ProbePhotos => photos;
     internal Grid? ProbeTitle => dialog?.Title as Grid;
     internal Grid? ProbeContent => dialog?.Content as Grid;
     internal ContentDialog? ProbeDialog => dialog;
@@ -336,9 +375,10 @@ internal sealed partial class PhotoGalleryDialog
     internal static (double Width, double Height, int Columns) ProbeContentSize(Windows.Foundation.Size window, SharedContentKind section) =>
         ContentSize(window, section);
     internal static async Task<ChatMessage?> ProbeAsync(ChatSummary chat, XamlRoot root, IChatReader reader, IMediaReader media,
-        MergedConversations merges, ElementTheme theme, SharedContentKind section, Func<string, bool> clipboard, Func<PhotoGalleryDialog, Task> inspect)
+        MergedConversations merges, ElementTheme theme, SharedContentKind section, Func<string, bool> clipboard, Func<PhotoGalleryDialog, Task> inspect,
+        ConversationViewModel? history = null)
     {
-        var gallery = new PhotoGalleryDialog(chat, reader, null, merges)
+        var gallery = new PhotoGalleryDialog(chat, reader, history, merges)
         {
             section = section, media = media, probe = inspect, probeTheme = theme, ProbeClipboard = clipboard,
         };
@@ -351,20 +391,25 @@ internal sealed partial class PhotoGalleryDialog
     {
         if (visibleHistory is not null)
         {
+            fills = Math.Min(AutomaticFills, visibleHistory.Held.UndrawnPages);
             CopyVisibleHistory();
             return;
         }
         await LoadPageAsync(null);
     }
 
+    // Everything the conversation holds, drawn behind this dialog or not, so nothing is drawn there for the gallery's sake.
+    // Taken whole each time: a send that has since arrived is held under its own identity instead of the one it had. A window
+    // of older history adds to what is listed instead, because it lets its newest go. A conversation that opened something
+    // else meanwhile (a notification was clicked) has nothing more for this gallery.
     private void CopyVisibleHistory()
     {
-        foreach (var row in visibleHistory!.Messages)
-        {
-            messages[MessageIdentity.Key(row.Message)] = row.Message;
-            sources.TryAdd(row.Message.ChatId, row.SourceChat);
-        }
-        hasMore = visibleHistory.HasMore;
+        if (visibleHistory!.ActiveChatId != targetChatId) { hasMore = false; return; }
+        var held = visibleHistory.Held;
+        if (!held.LetsGo) messages.Clear();
+        foreach (var message in held.Messages) messages[MessageIdentity.Key(message)] = message;
+        foreach (var row in visibleHistory.Messages) sources.TryAdd(row.Message.ChatId, row.SourceChat);
+        hasMore = held.HasMore;
     }
 
     private ScrollViewer? scroller;
@@ -377,7 +422,8 @@ internal sealed partial class PhotoGalleryDialog
             // Within a tile's height of the end. LoadEarlierAsync is already guarded against running twice and
             // against there being nothing more, so a burst of scroll events costs one load at most, and the next
             // page needs another scroll rather than chaining to the end of the conversation on its own.
-            if (busy || !hasMore || found.ScrollableHeight <= 0) return;
+            // Oldest first, the end is the newest photo and earlier ones belong above it, so there Load earlier asks.
+            if (busy || !hasMore || oldestFirst || found.ScrollableHeight <= 0) return;
             if (found.VerticalOffset < found.ScrollableHeight - 200) return;
             await LoadEarlierAsync();
         };
@@ -388,7 +434,8 @@ internal sealed partial class PhotoGalleryDialog
     // Scrolling is the whole affordance, so a grid that cannot be scrolled has none: a conversation whose recent
     // messages hold no photos at all opens an empty gallery with earlier messages still to read, and nothing to do
     // about it. Pages are read until there is something to scroll. Bounded, because a long conversation with no
-    // photos in it would otherwise be walked to its beginning on opening.
+    // photos in it would otherwise be walked to its beginning on opening. What an open conversation holds undrawn counts
+    // against the bound, so having looked through that never leads to more reads than opening the gallery without it.
     private const int AutomaticFills = 5;
     private int fills;
     private async Task FillAsync()
@@ -397,10 +444,9 @@ internal sealed partial class PhotoGalleryDialog
             !lifetime.IsCancellationRequested)
         {
             fills++;
-            var before = ordered.Count;
             await LoadEarlierAsync();
-            // A page that added nothing and left nothing more to ask for is the end, whatever the count says.
-            if (ordered.Count == before && !hasMore) return;
+            // Whether there is something to scroll is known only once what came is laid out.
+            photos.UpdateLayout();
         }
     }
 
@@ -420,21 +466,24 @@ internal sealed partial class PhotoGalleryDialog
     {
         if (busy || !hasMore || lifetime.IsCancellationRequested) return;
         SetBusy(true);
+        string? failure = null;
         try
         {
             if (visibleHistory is not null)
             {
-                await visibleHistory.LoadOlderCommand.ExecuteAsync(null);
+                if (visibleHistory.ActiveChatId == targetChatId) await visibleHistory.ReadEarlierAsync();
                 lifetime.Token.ThrowIfCancellationRequested();
                 CopyVisibleHistory();
+                if (hasMore && visibleHistory.OlderLoadFailed) failure = EarlierFailed;
             }
             else await LoadPageAsync(cursor);
-            Rebuild();
+            Rebuild(failure);
         }
         catch (OperationCanceledException) { }
-        catch { status.Text = "Earlier content could not be loaded. Try again."; }
+        catch { status.Text = EarlierFailed; }
         finally { SetBusy(false); }
     }
+    private const string EarlierFailed = "Earlier content could not be loaded. Try again.";
 
     private async Task LoadPageAsync(string? olderThan)
     {
@@ -448,24 +497,31 @@ internal sealed partial class PhotoGalleryDialog
         cursor = next;
     }
 
-    private AttachmentImage TileFor(MessageAttachment attachment, string identity, bool isVideo, ChatMessage? message)
+    // A photo's control lives as long as its cell shows it. Scrolled back to, it is made again and draws its decoded picture
+    // from the shared cache in the same frame (MediaTile.Shown).
+    private void DrawTile(ContainerContentChangingEventArgs args)
     {
-        if (tiles.TryGetValue(identity, out var held)) return held;
-        var tile = new AttachmentImage(App.Ports.MediaReader, attachment, TileSize, TileSize,
-            cropToFill: true, openMedia: OpenOverGalleryAsync, alwaysPlayBadge: isVideo)
+        args.Handled = true;
+        if (args.ItemContainer.ContentTemplateRoot is not Grid cell) return;
+        if (args.InRecycleQueue || args.Item is not SharedMediaItem item) { cell.Children.Clear(); return; }
+        if (cell.Children is [AttachmentImage { Tag: SharedMediaItem drawn }] && ReferenceEquals(drawn, item)) return;
+        cell.Children.Clear();
+        var tile = new AttachmentImage(Media, item.Attachment, TileSize, TileSize,
+            cropToFill: true, openMedia: OpenOverGalleryAsync, alwaysPlayBadge: item.IsVideo)
         {
+            Tag = item,
             Margin = new Thickness(0, 0, Gap, Gap),
             // A gallery tile is not drawn in its message's row, so it is told which message it belongs to: that is how it
             // knows whether its provider has handed the picture out yet.
-            Origin = message is null ? null : (message.ChatId, [message.Id]),
+            Origin = (item.Message.ChatId, [item.Message.Id]),
         };
         // A picture the provider has lost takes its tile with it rather than leaving a hole in the wall. It is still
         // counted, because "63 photos" when the conversation plainly had more is its own kind of wrong. Only one its
         // provider said was gone after handing its message out: a picture not handed out yet stays, a quiet tile that
         // fills in when it comes.
-        tile.MediaGone += (_, _) => { if (lost.Add(identity)) Rebuild(); };
-        tiles[identity] = tile;
-        return tile;
+        tile.MediaGone += (_, _) => { if (lost.Add(item.Key)) Rebuild(); };
+        cell.Children.Add(tile);
+        AutomationProperties.SetName(args.ItemContainer, $"{(item.IsVideo ? "Video" : "Photo")}, {item.Message.Timestamp.ToLocalTime():g}");
     }
 
     // Opened over the gallery rather than instead of it. The dialog stays where it is, so the tile is still on
@@ -489,55 +545,17 @@ internal sealed partial class PhotoGalleryDialog
         }
         // Newest first by default. A conversation's photos are read the way its messages are: the most recent matter
         // most.
-        var byTime = messages.Values.OrderByDescending(message => message.Timestamp)
-            .ThenByDescending(message => message.SortKey, StringComparer.Ordinal)
-            .ThenByDescending(message => message.Id, StringComparer.Ordinal).ToArray();
-        var all = ThreadPhotos.DatedMedia(byTime)
-            .Where(item => Identity(item.Attachment) is { } id && !lost.Contains(id))
-            .ToArray();
-        // Which message each picture came in, for its tile (TileFor). The newest copy of a picture wins, as in the list.
-        var origins = new Dictionary<string, ChatMessage>(StringComparer.Ordinal);
-        foreach (var message in byTime)
-            foreach (var item in message.Attachments)
-                if (Identity(item) is { } id) origins.TryAdd(id, message);
+        var all = SharedMedia.Collect(messages.Values).Where(item => !lost.Contains(item.Key)).ToArray();
         holdsVideo = all.Any(item => item.IsVideo);
-        var dated = all.Where(item => showing switch
-        {
-            MediaKind.Photos => !item.IsVideo,
-            MediaKind.Videos => item.IsVideo,
-            _ => true,
-        }).ToList();
-        if (oldestFirst) dated.Reverse();
+        var wanted = all.Where(item => showing == MediaKind.Everything || item.IsVideo == (showing == MediaKind.Videos)).ToArray();
+        if (oldestFirst) Array.Reverse(wanted);
+        shown = wanted;
 
-        var now = DateTimeOffset.Now;
-        ordered.Clear();
-        var wanted = new List<(string Heading, List<AttachmentImage> Tiles)>();
-        foreach (var photo in dated)
-        {
-            var identity = Identity(photo.Attachment)!;
-            var tile = TileFor(photo.Attachment, identity, photo.IsVideo, origins.GetValueOrDefault(identity));
-            ordered.Add(tile);
-            var heading = PhotoGalleryGrouping.Heading(photo.At, now);
-            if (wanted.Count == 0 || wanted[^1].Heading != heading) wanted.Add((heading, []));
-            wanted[^1].Tiles.Add(tile);
-        }
-
-        // Reconciled rather than rebuilt. A tile taken out of the tree and put back loses its picture and fetches it
-        // again, so a group whose heading and leading tiles are unchanged keeps them and only takes the new ones —
-        // which is every group but the last when earlier photos arrive.
-        for (var index = 0; index < wanted.Count; index++)
-        {
-            var (heading, want) = wanted[index];
-            if (index < groups.Count && groups[index].Heading != heading)
-                while (groups.Count > index) groups.RemoveAt(groups.Count - 1);
-            if (index == groups.Count) groups.Add(new PhotoGalleryGroup(heading));
-            var group = groups[index];
-            var keep = 0;
-            while (keep < group.Count && keep < want.Count && ReferenceEquals(group[keep], want[keep])) keep++;
-            while (group.Count > keep) group.RemoveAt(group.Count - 1);
-            for (var at = keep; at < want.Count; at++) group.Add(want[at]);
-        }
-        while (groups.Count > wanted.Count) groups.RemoveAt(groups.Count - 1);
+        // Matched rather than replaced, so earlier photos arriving leave the drawn ones and the reader's place alone.
+        var sections = SharedMedia.Group(wanted, DateTimeOffset.Now);
+        CollectionReordering.Match(groups, sections, group => group.Heading, wants => wants.Heading, wants => new(wants.Heading, wants.Items));
+        for (var index = 0; index < sections.Count; index++)
+            CollectionReordering.Match(groups[index], sections[index].Items, item => item.Drawn, wants => wants.Drawn, wants => wants);
 
         kinds.Visibility = holdsVideo ? Visibility.Visible : Visibility.Collapsed;
         earlier.Visibility = hasMore ? Visibility.Visible : Visibility.Collapsed;
@@ -550,21 +568,17 @@ internal sealed partial class PhotoGalleryDialog
         // belongs to pictures, and say nothing the line above the grid has not already said.
         // Named for what is actually on screen: photographs, or items once a video is among them, or videos
         // while it is filtered to those.
-        status.Text = failure ?? PhotoGalleryStatus.Describe(ordered.Count, lost.Count, hasMore,
-            showing == MediaKind.Videos ? "video" : holdsVideo ? "item" : "photo");
+        status.Text = failure ?? PhotoGalleryStatus.Describe(shown.Count, lost.Count, hasMore,
+            showing == MediaKind.Videos ? "video" : holdsVideo ? "item" : "photo", scrolls: !oldestFirst);
     }
 
-    // The list as it stands now, rather than as it stood when a tile was made. A tile kept across a rebuild would
-    // otherwise hand the viewer the set of photos that existed before earlier ones were loaded.
-    private MessageAttachment[] CurrentAttachments() =>
-        [.. ordered.Select(tile => tile.Attachment).Where(a => !ThreadPhotos.IsVideo(a))];
+    // The list as it stands now, rather than as it stood when a tile was made.
+    private MessageAttachment[] CurrentAttachments() => [.. shown.Where(item => !item.IsVideo).Select(item => item.Attachment)];
 
     private void SetBusy(bool value)
     {
         busy = value;
         progress.IsActive = value;
         progress.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
-        earlier.IsEnabled = !value;
-        if (value) status.Text = "Loading shared content…";
     }
 }

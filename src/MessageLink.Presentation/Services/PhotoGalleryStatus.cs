@@ -12,13 +12,14 @@ public static class PhotoGalleryStatus
 
     // noun: what the grid is showing, singular. "photo" while it holds only photographs, "item" once a video is in
     // it, "video" while it is filtered to those — counting videos as photos would be a small lie repeated every time
-    // the gallery opens.
-    public static string Describe(int shown, int lost, bool hasMore, string noun = "photo")
+    // the gallery opens. "link", "file" and "audio file" on the other tabs.
+    // scrolls: whether reaching the end is what loads earlier messages. Where it isn't, Load earlier says it.
+    public static string Describe(int shown, int lost, bool hasMore, string noun = "photo", bool scrolls = true)
     {
         var many = noun + "s";
         // The hint is only true while there is something to scroll. An empty grid cannot be scrolled at all, so
         // promising it there would be an instruction that does nothing; the gallery fills that case by itself.
-        var more = hasMore && shown > 0 ? More : "";
+        var more = hasMore && scrolls && shown > 0 ? More : "";
         if (shown == 0 && lost == 0)
             return hasMore
                 ? $"No {many} in the messages loaded so far."

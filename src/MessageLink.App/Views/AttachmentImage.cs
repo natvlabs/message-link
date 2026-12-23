@@ -174,20 +174,8 @@ public sealed class AttachmentImage : UserControl
         // would need the account's session handed to it to show anything at all.
         var destination = Destination(attachment);
         AutomationProperties.SetName(open, destination is null ? "Open image" : SharedLinkPresentation.OpenLabel(destination));
-        open.Click += async (_, _) =>
-        {
-            if (Destination(Attachment) is { } target)
-            {
-                await Windows.System.Launcher.LaunchUriAsync(target);
-                return;
-            }
-            // The caller gets the same origin the viewer would have captured for itself, because it is only
-            // capturable here: the thumbnail is private, and it has to be measured while it is still on screen.
-            if (openMedia is not null) await openMedia(Attachment, PhotoOpenOrigin.Capture(image));
-            // Captured before the viewer window exists, while this tile is still where the user clicked it, so the
-            // photo can grow out of it rather than appearing over it.
-            else await App.Ports.OpenMediaAsync(Attachment, XamlRoot, PhotoOpenOrigin.Capture(image));
-        };
+        this.openMedia = openMedia;
+        open.Click += async (_, _) => await OpenAsync();
         if (attachment.Link is not null) { Content = BuildLinkCard(panel); }
         else
         {
@@ -229,6 +217,23 @@ public sealed class AttachmentImage : UserControl
         // empty (MediaTile.LaidOutEmpty decides whether there is anything left to wait for).
         EffectiveViewportChanged += (_, _) => { if (ActualWidth > 0) tile.LaidOutEmpty(); };
         retry.Click += (_, _) => tile.RetryClicked();
+    }
+
+    private readonly Func<MessageAttachment, PhotoOpenOrigin?, Task>? openMedia;
+    // What clicking the picture does; a gallery's cell does the same from the keyboard.
+    internal async Task OpenAsync()
+    {
+        if (Destination(Attachment) is { } target)
+        {
+            await Windows.System.Launcher.LaunchUriAsync(target);
+            return;
+        }
+        // The caller gets the same origin the viewer would have captured for itself, because it is only
+        // capturable here: the thumbnail is private, and it has to be measured while it is still on screen.
+        if (openMedia is not null) await openMedia(Attachment, PhotoOpenOrigin.Capture(image));
+        // Captured before the viewer window exists, while this tile is still where the user clicked it, so the
+        // photo can grow out of it rather than appearing over it.
+        else await App.Ports.OpenMediaAsync(Attachment, XamlRoot, PhotoOpenOrigin.Capture(image));
     }
 
     // A link preview as one card: the picture filling the card's width, then the page's title and the site it is on,

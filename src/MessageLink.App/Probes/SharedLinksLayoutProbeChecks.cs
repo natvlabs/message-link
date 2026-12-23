@@ -42,24 +42,33 @@ internal static class SharedLinksLayoutProbeChecks
                     await Task.Delay(250);
                     var dialog = gallery.ProbeDialog!;
                     var content = gallery.ProbeContent!;
-                    var entries = gallery.ProbeEntries;
+                    var entries = gallery.ProbeLinks;
                     content.UpdateLayout();
                     var surface = Descendants(dialog).OfType<Border>().FirstOrDefault(b => b.Name == "BackgroundElement")
                         ?? throw new InvalidOperationException("Shared content did not show its native dialog surface.");
-                    var rows = entries.Items.OfType<ListViewItem>().ToArray();
-                    Check(rows.Length == expected.Count && entries.IsItemClickEnabled, "The Links tab did not draw one clickable row per link.");
-                    Check(rows.Select(row => ((SharedContentItem)row.Tag).Message.Id).SequenceEqual(expected.Select(item => item.Message.Id)),
+                    var items = entries.Items.OfType<SharedContentItem>().ToArray();
+                    Check(items.Length == expected.Count && entries.IsItemClickEnabled, "The Links tab did not list one clickable row per link.");
+                    Check(items.Select(item => item.Message.Id).SequenceEqual(expected.Select(item => item.Message.Id)),
                         "The Links tab changed the newest-first order.");
-
-                    foreach (var row in rows)
+                    // The row showing a link now, brought on screen first: the list draws only the rows it shows.
+                    async Task<ListViewItem> RowOf(SharedContentItem item)
                     {
-                        entries.ScrollIntoView(row);
+                        entries.ScrollIntoView(item);
                         await Task.Delay(40); content.UpdateLayout();
-                        var item = (SharedContentItem)row.Tag;
-                        var layout = (Grid)row.Content;
+                        return entries.ContainerFromItem(item) as ListViewItem ?? throw new InvalidOperationException("A link scrolled to had no row.");
+                    }
+                    static Grid LayoutOf(ListViewItem row) => (Grid)row.ContentTemplateRoot;
+                    ListViewItem[] Drawn() => [.. items.Select(item => entries.ContainerFromItem(item)).OfType<ListViewItem>()];
+
+                    var addressTrimmed = false; var titleTrimmed = false;
+                    foreach (var item in items)
+                    {
+                        var row = await RowOf(item);
+                        var layout = LayoutOf(row);
                         var title = (TextBlock)layout.FindName("TitleText");
                         var address = (TextBlock)layout.FindName("AddressText");
                         var detail = (TextBlock)layout.FindName("DetailText");
+                        addressTrimmed |= address.IsTextTrimmed; titleTrimmed |= title.IsTextTrimmed;
                         var wanted = SharedLinkPresentation.Title(item.Title, item.Link!);
                         Check((title.Visibility == Visibility.Visible) == (wanted is not null) && (wanted is null || title.Text == wanted),
                             "A link row showed a title that only repeats its address, or hid a real one.");
@@ -96,27 +105,29 @@ internal static class SharedLinksLayoutProbeChecks
                             "A thumbnail did not show its picture, or a preview that cannot be read did not show the link symbol.");
                     }
                     Check(media.Reads == media.Distinct, "A preview was read more than once.");
-                    Check(rows.Any(row => ((TextBlock)((Grid)row.Content).FindName("AddressText")).IsTextTrimmed),
+                    Check(addressTrimmed,
                         "The longest synthetic address was not ellipsized at three lines.");
-                    Check(rows.Any(row => ((TextBlock)((Grid)row.Content).FindName("TitleText")).IsTextTrimmed),
+                    Check(titleTrimmed,
                         "The longest synthetic title was not ellipsized.");
-                    entries.ScrollIntoView(rows[0]);
+                    await RowOf(items[0]);
                     await Task.Delay(80); content.UpdateLayout();
                     await InstagramCardLayoutProbeChecks.SaveAsync(surface, $"shared-links-{theme.ToString().ToLowerInvariant()}.png");
 
                     // Copy: hidden at rest and taking no clicks, shown with focus in the row, and the button and the menu
                     // both copy the link.
-                    static Button CopyOf(ListViewItem row) => (Button)((Grid)row.Content).FindName("CopyButton");
+                    static Button CopyOf(ListViewItem row) => (Button)LayoutOf(row).FindName("CopyButton");
                     // Any row but the one the pointer may happen to rest on, and with focus elsewhere.
+                    var rows = Drawn();
                     Check(rows.Count(row => CopyOf(row) is { Opacity: 0, IsHitTestVisible: false }) >= rows.Length - 2,
                         "Copy showed, or took clicks, on rows with neither the pointer nor focus.");
                     // A row whose Copy is hidden before it takes focus, so the pointer resting on a row cannot pass for focus.
                     var first = rows.First(row => CopyOf(row).Opacity == 0);
-                    var firstLink = ((SharedContentItem)first.Tag).Link!;
-                    var firstLayout = (Grid)first.Content;
+                    var firstItem = (SharedContentItem)entries.ItemFromContainer(first);
+                    var firstLink = firstItem.Link!;
+                    var firstLayout = LayoutOf(first);
                     var copy = CopyOf(first);
                     var label = (TextBlock)firstLayout.FindName("CopyLabel");
-                    entries.ScrollIntoView(first);
+                    entries.ScrollIntoView(firstItem);
                     await Task.Delay(60); content.UpdateLayout();
                     Check(copy.Opacity == 0 && !copy.IsHitTestVisible, "Copy showed before its row took focus.");
                     first.Focus(FocusState.Keyboard);
@@ -129,7 +140,7 @@ internal static class SharedLinksLayoutProbeChecks
                     var actions = menu.Items.OfType<MenuFlyoutItem>().ToArray();
                     Check(actions.Select(action => action.Text).SequenceEqual([SharedLinkPresentation.OpenLabel(firstLink), "Copy link", "Go to message"]),
                         "The link menu does not offer Open link, Copy link and Go to message.");
-                    Check(rows.Any(row => (row.ContextFlyout as MenuFlyout)?.Items.OfType<MenuFlyoutItem>().First().Text == "Open in Instagram"),
+                    Check(Drawn().Any(row => (row.ContextFlyout as MenuFlyout)?.Items.OfType<MenuFlyoutItem>().First().Text == "Open in Instagram"),
                         "An Instagram link's menu did not say where it opens.");
                     menu.ShowAt(first);
                     await Task.Delay(80);
@@ -158,18 +169,17 @@ internal static class SharedLinksLayoutProbeChecks
                     var popped = PhotoGalleryDialog.ProbeContentSize(root.XamlRoot.Size, SharedContentKind.Links);
                     Check(Math.Abs(content.Width - popped.Width) < 1 && Math.Abs(popped.Width - Math.Max(280, root.XamlRoot.Size.Width - 96)) < 1,
                         "Links did not take the whole width of a popped-out conversation's window.");
-                    foreach (var row in rows)
+                    foreach (var item in items)
                     {
-                        entries.ScrollIntoView(row);
-                        await Task.Delay(40); content.UpdateLayout();
-                        var layout = (Grid)row.Content;
+                        var row = await RowOf(item);
+                        var layout = LayoutOf(row);
                         Check(!((TextBlock)layout.FindName("DetailText")).IsTextTrimmed,
                             "A link row cut short when and where it was shared in a popped-out conversation's window.");
                         Check(((TextBlock)layout.FindName("CopyLabel")).Visibility == Visibility.Collapsed && CopyOf(row).MinWidth == 0,
                             "Copy kept its word in a popped-out conversation's window.");
                         Check(((TextBlock)layout.FindName("AddressText")).ActualHeight < 3.6 * 18, "An address ran past three lines in a narrow row.");
                     }
-                    entries.ScrollIntoView(rows[0]);
+                    await RowOf(items[0]);
                     await Task.Delay(80); content.UpdateLayout();
                     bounds = content.TransformToVisual(surface).TransformBounds(new(0, 0, content.ActualWidth, content.ActualHeight));
                     Check(bounds.X >= -1 && bounds.Right <= surface.ActualWidth + 1, "Links ran off the side of a popped-out conversation's window.");
@@ -178,14 +188,13 @@ internal static class SharedLinksLayoutProbeChecks
                     await Task.Delay(350); content.UpdateLayout();
                     Check(Math.Abs(content.Width - wide) < 1, "Shared content did not return to its width when the window was made larger again.");
                     await Task.Delay(60);
-                    Check(rows.All(row => ((TextBlock)((Grid)row.Content).FindName("CopyLabel")).Visibility == Visibility.Visible || !row.IsLoaded),
+                    Check(Drawn().All(row => ((TextBlock)LayoutOf(row).FindName("CopyLabel")).Visibility == Visibility.Visible),
                         "Copy did not take its word back when the window was made larger again.");
 
                     // Go to message closes the dialog and hands back the row's message; nothing opens here.
-                    var target = rows[^1];
-                    entries.ScrollIntoView(target);
+                    var target = await RowOf(items[^1]);
                     await Task.Delay(80); content.UpdateLayout();
-                    chosen = ((SharedContentItem)target.Tag).Message;
+                    chosen = items[^1].Message;
                     var targetMenu = (MenuFlyout)target.ContextFlyout;
                     targetMenu.ShowAt(target);
                     await Task.Delay(80);
@@ -245,9 +254,9 @@ internal static class SharedLinksLayoutProbeChecks
     }
 
     // Naming a conversation's account reads nothing stored; anything that tried would find nothing here.
-    private sealed class NoTokens : IAccessTokenStore
+    internal sealed class NoTokens : IAccessTokenStore
     { public ValueTask<string?> GetAsync(CancellationToken cancellationToken = default) => ValueTask.FromResult<string?>(null); }
-    private sealed class NoState : IPrivateStateStore
+    internal sealed class NoState : IPrivateStateStore
     {
         public Task<byte[]?> ReadAsync(string key, CancellationToken cancellationToken = default) => Task.FromResult<byte[]?>(null);
         public Task WriteAsync(string key, byte[] value, CancellationToken cancellationToken = default) =>

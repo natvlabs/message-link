@@ -280,6 +280,7 @@ internal sealed class MergedLayoutProbe : App
                 await Part("saved", () => SavedMessagesLayoutProbeChecks.RunAsync(root, report));
                 await Part("search", () => SearchLayoutProbeChecks.RunAsync(root, report));
                 await Part("links", () => SharedLinksLayoutProbeChecks.RunAsync(root, window, report));
+                await Part("media", () => SharedMediaLayoutProbeChecks.RunAsync(root, window, report));
                 await Part("cards", () => AttachmentCardProbeChecks.RunAsync(root, report));
                 await Part("colours", () => BubbleColourProbeChecks.RunAsync(root, report));
                 await Part("stream", () => HermesStreamProbeChecks.RunAsync(root, report));

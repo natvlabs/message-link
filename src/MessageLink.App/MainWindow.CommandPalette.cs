@@ -109,7 +109,9 @@ public sealed partial class MainWindow
             var query = new TextBox { PlaceholderText = "Type a command or a person's name", MaxLength = 200 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(query, "Command");
             var results = new ListView { Height = 330, SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = true,
-                ItemTemplate = PaletteChoiceTemplate(), ItemContainerStyle = PaletteChoiceStyle() };
+                ItemTemplate = PaletteChoiceTemplate(), ItemContainerStyle = PaletteChoiceStyle(),
+                // Every letter typed lists the choices again; animated, they would slide in each time.
+                ItemContainerTransitions = [] };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(results, "Commands");
             var content = new StackPanel { Spacing = 12, Width = Math.Clamp(Root.ActualWidth - 96, 280, 560) };
             content.Children.Add(query); content.Children.Add(results);

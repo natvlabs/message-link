@@ -27,6 +27,8 @@ internal static class SharedContentChecks
         var unsafeLink = message with { Text = "<a href='javascript:bad'>bad</a>", Attachments = [link with { Link = "file:///private" }] };
         Check(SharedContent.Collect([unsafeLink], SharedContentKind.Links).Count == 0);
         Console.WriteLine("PASS Shared content keeps source identity and excludes hidden, deleted and unsafe destinations");
+        Gallery(message with { Attachments = [] });
+        Matching();
         var health = new ConnectionHealth();
         health.Observe(new(RealtimeKind.MessageChanged, "gvoice:account:thread"));
         Check(health.LastEvent("gvoice:account:") is not null && health.LastEvent("gvoice:other:") is null);
@@ -36,6 +38,79 @@ internal static class SharedContentChecks
         Check(health.LastConfirmedSend("messenger:") is not null && health.LastConfirmedSend("instagram:") is null);
         Console.WriteLine("PASS Connection health isolates accounts and reports only confirmed outgoing sends");
         return Task.CompletedTask;
+    }
+    // What the Media tab shows: each picture once, newest first, under its day's heading, whatever messages carry it.
+    private static void Gallery(ChatMessage message)
+    {
+        var now = new DateTimeOffset(2026, 9, 21, 16, 0, 0, TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 9, 21, 16, 0, 0)));
+        MessageAttachment Photo(string? id, string type = "img") => new(id + ".jpg", type, null, null, false, false, false, id);
+        ChatMessage At(string id, int daysAgo, params MessageAttachment[] attachments) =>
+            message with { Id = id, SortKey = id, Timestamp = now.AddDays(-daysAgo), Text = null, Attachments = attachments };
+        var sentAgain = At("again", 0, Photo("a") with { Name = "again.jpg" });
+        var older = At("older", 40, Photo("a"), Photo("b"), Photo("clip", "video"), Photo(null));
+        var all = SharedMedia.Collect([older, sentAgain, sentAgain]);
+        Check(all.Select(item => item.Key).SequenceEqual(["a", "b", "clip"]) && all[0].Message == sentAgain && all[0].Attachment.Name == "again.jpg");
+        Check(all.Select(item => item.IsVideo).SequenceEqual([false, false, true]));
+        var groups = SharedMedia.Group(all, now);
+        Check(groups.Select(group => group.Items.Count).SequenceEqual([1, 2]) && groups[0].Heading == "Today" && groups[1].Heading == PhotoGalleryGrouping.Heading(older.Timestamp, now));
+        // Read again: a reaction changes the message and not its tile, a picture the phone has finished downloading does.
+        var again = SharedMedia.Collect([older with { Text = "edited" }, sentAgain]);
+        Check(again.Select(item => item.Drawn).SequenceEqual(all.Select(item => item.Drawn)));
+        Check(all[0].Drawn != (all[0] with { Attachment = all[0].Attachment with { Availability = "preview" } }).Drawn && all[0].Drawn != all[1].Drawn);
+        Console.WriteLine("PASS Shared media lists a picture carried by two messages once, with its newest message, under its day's heading");
+    }
+    // A list that is matched to what is wanted keeps the rows both have, whatever came, went or moved.
+    private static void Matching()
+    {
+        var listed = new System.Collections.ObjectModel.ObservableCollection<string>();
+        var changes = 0;
+        listed.CollectionChanged += (_, _) => changes++;
+        int To(params string[] wanted)
+        {
+            changes = 0;
+            CollectionReordering.Match(listed, wanted, row => row, wants => wants, wants => wants);
+            Check(listed.SequenceEqual(wanted));
+            return changes;
+        }
+        Check(To("a", "b", "c") == 3 && To("a", "b", "c") == 0);
+        Check(To("a", "b", "c", "d", "e") == 2);   // Earlier ones arrive at the end.
+        Check(To("new", "a", "b", "c", "d", "e") == 1);
+        Check(To("new", "a", "c", "d", "e") == 1);
+        To("e", "d", "c", "a", "new");
+        To("x", "c", "y");
+        Check(To() == 3);
+        // Two that look the same are two rows, whichever goes.
+        To("b", "a", "a"); To("a", "b"); To("a", "b", "a", "a"); To("a", "a", "b");
+        // Any list from any other, against the plainest rule: the wanted order, and every row that could stay is the object it was.
+        var random = new Random(7);
+        for (var round = 0; round < 2000; round++)
+        {
+            int[] before = [.. Enumerable.Range(0, random.Next(9)).Select(_ => random.Next(6))], after = [.. Enumerable.Range(0, random.Next(9)).Select(_ => random.Next(6))];
+            var rows = new System.Collections.ObjectModel.ObservableCollection<Row>(before.Select(id => new Row(id)));
+            var first = rows.ToArray();
+            CollectionReordering.Match(rows, after, row => row.Id, id => id, id => new Row(id));
+            Check(rows.Select(row => row.Id).SequenceEqual(after) && rows.Distinct().Count() == after.Length);
+            Check(rows.Count(first.Contains) == after.GroupBy(id => id).Sum(group => Math.Min(group.Count(), before.Count(id => id == group.Key))));
+        }
+        // A long list is walked a few times over, however it is filtered or turned, never once for each of its rows.
+        var numbers = new System.Collections.ObjectModel.ObservableCollection<Counted>(Enumerable.Range(0, 1000).Select(n => new Counted(n)));
+        foreach (var wanted in new[] { Enumerable.Range(1, 999), Enumerable.Range(1, 999).Where(n => n % 2 == 0), Enumerable.Range(0, 1000), Enumerable.Range(0, 1000).Reverse() })
+        {
+            Counted[] next = [.. wanted.Select(n => new Counted(n))];
+            Counted.Compared = 0;
+            CollectionReordering.Match(numbers, next, row => row, row => row, row => row);
+            Check(numbers.Select(row => row.Id).SequenceEqual(next.Select(row => row.Id)) && Counted.Compared < 20_000);
+        }
+        Console.WriteLine("PASS A shared content list keeps the rows it still wants when earlier ones arrive or one goes");
+    }
+    private sealed class Row(int id) { public int Id => id; }
+    private readonly struct Counted(int id) : IEquatable<Counted>
+    {
+        public static int Compared;
+        public int Id => id;
+        public bool Equals(Counted other) { Compared++; return Id == other.Id; }
+        public override bool Equals(object? other) => other is Counted counted && Equals(counted);
+        public override int GetHashCode() => Id;
     }
     private static void Check(bool value) { if (!value) throw new InvalidOperationException("Shared content contract failed."); }
 }

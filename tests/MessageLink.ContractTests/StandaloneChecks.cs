@@ -84,13 +84,13 @@ internal static class StandaloneChecks
                 new(null, null, null, null, new Dictionary<string, bool?>()));
             var photosOnly = MessageLink.Presentation.Services.ThreadPhotos.Collect([message]);
             Check(photosOnly.Length == 1 && photosOnly[0].Id == "pic");
-            var media = MessageLink.Presentation.Services.ThreadPhotos.DatedMedia([message]);
-            Check(media.Length == 2);
+            var media = MessageLink.Presentation.Services.SharedMedia.Collect([message]);
+            Check(media.Count == 2);
             Check(media.Count(item => item.IsVideo) == 1 && media.Single(item => item.IsVideo).Attachment.Id == "clip");
             // A file is not media the gallery can draw, so it is not collected and no tab pretends otherwise.
             Check(media.All(item => item.Attachment.Id != "doc"));
             // Every collected item carries the time of the message that brought it, which is the only time it has.
-            Check(media.All(item => item.At == at));
+            Check(media.All(item => item.Message.Timestamp == at));
             Check(MessageLink.Presentation.Services.ThreadPhotos.IsVideo(Attachment("v", "video", null)));
             Check(MessageLink.Presentation.Services.ThreadPhotos.IsVideo(Attachment("v", "other", "video/quicktime")));
             Check(!MessageLink.Presentation.Services.ThreadPhotos.IsVideo(Attachment("p", "img", "image/png")));
@@ -99,6 +99,7 @@ internal static class StandaloneChecks
             Check(Describe(2, 0, false) == "2 photos");
             Check(Describe(2, 0, false, "item") == "2 items");
             Check(Describe(1, 0, false, "video") == "1 video");
+            Check(Describe(1, 0, false, "link") == "1 link" && Describe(3, 0, true, "audio file", false) == "3 audio files");
             Check(Describe(0, 0, false, "video") == "No videos are available in this conversation.");
             return Task.CompletedTask;
         });
