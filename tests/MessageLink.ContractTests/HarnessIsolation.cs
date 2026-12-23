@@ -35,9 +35,15 @@ internal static class HarnessIsolation
             Console.WriteLine($"FAIL (suite) {(e.ExceptionObject as Exception)?.GetType().Name} {Where(e.ExceptionObject as Exception)}");
     }
 
-    // The first two frames: the assertion helper and the check that called it. Harness messages are synthetic.
-    public static string Where(Exception? exception) => exception is null ? "" : exception.Message + " " +
-        string.Join(" < ", (exception.StackTrace ?? "").Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0).Take(2));
+    // What it says, with what caused it, and the first two frames: the assertion helper and the check that called it.
+    // Harness messages are synthetic.
+    public static string Where(Exception? exception)
+    {
+        if (exception is null) return "";
+        var said = exception.Message;
+        for (var cause = exception.InnerException; cause is not null; cause = cause.InnerException) said += $" (from {cause.GetType().Name}: {cause.Message})";
+        return said + " " + string.Join(" < ", (exception.StackTrace ?? "").Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0).Take(2));
+    }
 
     // Best effort. The logs are flushed on the spot rather than waited out, and a file still held for a moment by a
     // drain or a media cache's batched marks is retried for up to three seconds.
