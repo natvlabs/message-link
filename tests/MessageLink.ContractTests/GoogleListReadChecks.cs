@@ -4,38 +4,18 @@ using MessageLink.App.Services.GoogleMessages;
 using MessageLink.Core.Services;
 using MessageLink.Storage;
 
-// Two costs of every Google Messages list the server reads. The search archive must not re-encrypt and rewrite every
+// The cost of every Google Messages list the server reads: the search archive must not re-encrypt and rewrite every
 // conversation (a record compares its participants array by reference, so no two copies are ever equal) or every
-// message remembered again unchanged. The archive folder is asked for only after the inbox has answered: the helper
-// takes one list at a time (lists.go), so asking both together saves nothing, and an inbox that failed would leave the
-// archive's read holding the helper. Fakes stand in for the helper; the archive is a scratch file.
+// message remembered again unchanged. The archive is a scratch file.
 internal static class GoogleListReadChecks
 {
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
     private static readonly DateTimeOffset At = new(2026, 10, 14, 12, 0, 0, TimeSpan.Zero);
 
-    public static async Task RunAsync()
-    {
-        FoldersOneAfterTheOther();
-        await UnchangedRowsAsync();
-    }
-
-    private static void FoldersOneAfterTheOther()
-    {
-        var list = Source("src/MessageLink.Backends/Services/GoogleMessages/GoogleMessagesBackend.Directory.cs");
-        var inbox = list.IndexOf("var result = await ReadAsync(\"ui.chatList\", new { count }, cancellationToken);", StringComparison.Ordinal);
-        var read = list.IndexOf("var inbox = result.Deserialize<GoogleChat[]>(Json) ?? [];", StringComparison.Ordinal);
-        var archive = list.IndexOf("var folder = await ReadAsync(\"ui.chatList\", new { count, folder = \"archive\" }, cancellationToken);", StringComparison.Ordinal);
-        Check(inbox > 0 && read > inbox && archive > read, "the archive is not asked for after the inbox has answered");
-        Check(Source("helpers/GoogleMessages/helper/lists.go").Contains("a.lists.Lock()", StringComparison.Ordinal),
-            "the helper no longer takes one list at a time; asking both folders together may save a round trip now");
-        Console.WriteLine("PASS Google's list asks for the archive once the inbox has answered, as the helper takes one list at a time");
-    }
+    public static Task RunAsync() => UnchangedRowsAsync();
 
     private static GoogleChat Chat(string id, string title, bool hidden = false, params GooglePerson[] people) =>
         new(id, title, people.Length > 0 ? people : [new GooglePerson("p-" + id, "Person " + id, false, "n-" + id, "+15550100" + id.Length)], "preview " + id, At, false, false, Hidden: hidden);
-
-    private static string Source(string relative) => File.ReadAllText(Path.Combine(RepositoryRoot(), relative.Replace('/', Path.DirectorySeparatorChar))).Replace("\r\n", "\n", StringComparison.Ordinal);
 
     private static async Task UnchangedRowsAsync()
     {

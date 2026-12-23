@@ -695,8 +695,8 @@ internal static class GoogleSignInLifetimeChecks
     }
 
     // Outside the backend: how long Google set the short-lived cookie to last is put in words; the helper only watches the
-    // cookies Google's answers set and takes new ones in place; the window pairs nothing itself; and while the sign-in is
-    // renewed nobody is sent to Settings.
+    // cookies Google's answers set and takes new ones in place; and while the sign-in is renewed nobody is sent to
+    // Settings.
     private static void OutsideTheBackend()
     {
         Check(GoogleRefreshResult.Lifetime(true, 0, At) == "session" && GoogleRefreshResult.Lifetime(false, -1, At) == "session" &&
