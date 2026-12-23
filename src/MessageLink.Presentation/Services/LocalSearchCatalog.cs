@@ -89,8 +89,6 @@ public sealed class LocalSearchCatalog
     private readonly Dictionary<string, long> seeded = new(StringComparer.Ordinal);
     private long seeds;
     public const int SeededChatsLimit = 60;
-    // Set where saved copies are put in, so the search scope line can say so (UniversalSearchBackend).
-    public bool HoldsSavedCopies { get; set; }
 
     /// <summary>Up to <paramref name="limit"/> of these conversations not yet put in, in the order given, each marked as
     /// taken; never more than <see cref="SeededChatsLimit"/> at once.</summary>

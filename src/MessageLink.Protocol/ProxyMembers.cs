@@ -73,7 +73,6 @@ public static class ProxyMembers
         ["IGoogleMessagesAccount.KnownConversations"] = new(SyncAnswer.Prefetched, "Conversations, not flags: a copy of accounts.google.knownConversations, refreshed in the background when it is read after its lifetime."),
 
         // ---- Kept history (KeptHistoryProxy) ----
-        ["IKeptHistorySearch.Covers"] = new(SyncAnswer.Local, "A fixed fact of the kept source (search.query asks for Messenger's own store); it names the service in the scope line."),
         ["IKeptHistorySearch.Warm"] = new(SyncAnswer.FireAndForget, "Best-effort action (search.warmKept) with nothing to wait for."),
     };
 }

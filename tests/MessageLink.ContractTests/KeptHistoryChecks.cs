@@ -88,23 +88,7 @@ internal static class KeptHistoryChecks
         catalog.Observe([.. Enumerable.Range(0, 30).Select(n => Chat("instagram:many-" + n, "Instagram") with { LastActivity = At.AddMinutes(n) })], generation);
         await seeding.Idle;
         Check(Asked().Length == 24 && Asked()[4] == "instagram:many-29");
-        // The scope line says so, where the app puts them in.
-        catalog.HoldsSavedCopies = true;
-        var search = new UniversalSearchBackend(new NoArchive(), catalog, tokens, kept: new NoKept());
-        Check(search.SearchScopeDescription.EndsWith("the Instagram and Voice messages opened since Message Link started or kept on this PC, and call records.", StringComparison.Ordinal));
-        catalog.HoldsSavedCopies = false;
-        Check(search.SearchScopeDescription.EndsWith("the Instagram and Voice messages opened since Message Link started, and call records.", StringComparison.Ordinal));
-        Console.WriteLine("PASS Saved copies go into search a bounded number at a time, and the search scope line says they are there");
-    }
-    private sealed class NoArchive : ISearchBackend
-    {
-        public Task<Page<SearchHit>> SearchAsync(SearchRequest request, string? cursor = null, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new Page<SearchHit>([], false, null, null));
-    }
-    private sealed class NoKept : IKeptHistorySearch
-    {
-        public string Covers => "Messenger";
-        public Task<IReadOnlyList<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<SearchHit>>([]);
+        Console.WriteLine("PASS Saved copies go into search a bounded number at a time");
     }
 
     // Google's helper keeps the link cards it made in memory only: after it restarts, a fresh read of a message comes

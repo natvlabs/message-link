@@ -486,7 +486,7 @@ internal static class LinuxServerChecks
             Check(keys is not null, "keys: " + refusal);
             var lines = new List<string>();
             composed = LinuxServerStartup.Compose(data, keys!, line => { lock (lines) lines.Add(line); });
-            Check(composed.Host.Services.KeptHistory is { Covers: "Messenger" }, "the Linux host keeps no kept history");
+            Check(composed.Host.Services.KeptHistory is not null, "the Linux host keeps no kept history");
             // The store where the helper keeps it on this server (messengerAccountFolder under
             // MESSAGES_HELPER_PRIVATE_ROOT), sealed with the helper's key.
             var helperKey = File.ReadAllBytes(keys!.HelperKey);

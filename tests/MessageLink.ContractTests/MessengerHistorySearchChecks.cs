@@ -226,7 +226,7 @@ internal static class MessengerHistorySearchChecks
         var google = Chat("google-direct:a", "Google Messages", "Friend");
         var archive = new Archive([.. Enumerable.Range(0, 40).Select(i => new SearchHit(google, Message(google.Id, "g" + i, T0.AddDays(4).AddMinutes(-i)) with { Text = "google birthday " + i }))]);
         var backend = new UniversalSearchBackend(archive, catalog, tokens, kept: search);
-        Check(backend.SearchScopeDescription.StartsWith("Searches Google Messages and Messenger history saved on this PC, the Instagram and Voice messages", StringComparison.Ordinal));
+        Check(backend.SearchScopeDescription == "Google Voice and Instagram: recent messages only.");
         var found = new List<SearchHit>(); string? cursor = null;
         do
         {

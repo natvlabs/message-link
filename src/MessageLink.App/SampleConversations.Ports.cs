@@ -181,7 +181,6 @@ internal static class SampleSeams
 
     internal sealed class NoKeptHistory : IKeptHistorySearch
     {
-        public string Covers => "Messenger";
         public Task<IReadOnlyList<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<SearchHit>>([]);
     }
 

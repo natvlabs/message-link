@@ -37,7 +37,6 @@ internal sealed class ProviderAccountSearch(ProviderAccounts accounts, ISearchBa
 internal sealed class ProviderAccountKeptHistory(ProviderAccounts accounts, IKeptHistorySearch? legacy, IHelperCellUnprotector cells, Action<string> log) : IKeptHistorySearch
 {
     private readonly Dictionary<string, IKeptHistorySearch> readers = [];
-    public string Covers => "Messenger";
     private IReadOnlyList<(AccountNamespace Ids, IKeptHistorySearch Reader)> Sources()
     {
         lock (readers)

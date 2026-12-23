@@ -16,7 +16,6 @@ public partial class App
     {
         if (provider.GetService<LocalSearchCatalog>() is not { } catalog || provider.GetService<IThreadCopies>() is not { } copies) return;
         var seeding = new SavedSearchSeeding(catalog, chatId => copies.KeptAsync(chatId), AppLog.Write);
-        catalog.HoldsSavedCopies = true;
         catalog.ChatsObserved += seeding.Offer;
     }
 }

@@ -45,7 +45,6 @@ internal static class ProtocolKeptHistoryChecks
     private sealed class Counting(IKeptHistorySearch inner) : IKeptHistorySearch
     {
         public int Warms;
-        public string Covers => inner.Covers;
         public Task<IReadOnlyList<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken) => inner.SearchAsync(request, cancellationToken);
         public void Warm() { Interlocked.Increment(ref Warms); inner.Warm(); }
     }
@@ -91,7 +90,6 @@ internal static class ProtocolKeptHistoryChecks
         var host = new Counting(Make());
         using var protocol = ProtocolRig.Start(new ProtocolServices(KeptHistory: host), "0.0.0-test", protocolLines.Enqueue);
         var proxy = new KeptHistoryProxy(protocol.Client);
-        Check(proxy.Covers == direct.Covers && proxy.Covers == "Messenger");
 
         var day = DateOnly.FromDateTime(new DateTimeOffset(2025, 3, 11, 12, 0, 0, TimeSpan.Zero).LocalDateTime);
         SearchRequest[] requests =
@@ -209,7 +207,6 @@ internal static class ProtocolKeptHistoryChecks
 
     private sealed class Throwing : IKeptHistorySearch
     {
-        public string Covers => "Messenger";
         public Task<IReadOnlyList<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken) => throw new InvalidOperationException("SECRET detail");
     }
 

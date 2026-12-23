@@ -11,9 +11,6 @@ namespace MessageLink.Protocol;
 /// </summary>
 public sealed class KeptHistoryProxy(ProtocolClient client) : IKeptHistorySearch
 {
-    // What the kept source holds is Messenger's own store (SearchQueryParams.KeptSource); the scope line says so.
-    public string Covers => "Messenger";
-
     public async Task<IReadOnlyList<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken) =>
         (await client.CallAsync<SearchQueryParams, Page<SearchHit>>(ProtocolMethods.SearchQuery,
             new(request, null, SearchQueryParams.KeptSource), cancellationToken).ConfigureAwait(false)).Items;

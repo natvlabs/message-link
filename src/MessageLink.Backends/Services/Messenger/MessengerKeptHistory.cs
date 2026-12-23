@@ -66,7 +66,6 @@ internal sealed record MessengerKeptAccount(string SelfId, string DatabasePath, 
 internal sealed class MessengerKeptHistory(Func<MessengerKeptAccount?> account, Func<string, ChatSummary?> liveChat, Action<string> log, IHelperCellUnprotector cells)
     : IKeptHistorySearch
 {
-    public string Covers => "Messenger";
 
     private const int Batch = 1000;
     // SQLite busy-retries for this long (Microsoft.Data.Sqlite's command timeout, whole seconds) before a read gives
