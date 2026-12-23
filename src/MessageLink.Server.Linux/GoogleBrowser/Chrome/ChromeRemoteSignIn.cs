@@ -308,7 +308,7 @@ internal sealed class ChromeRemoteSignIn(PersistentChrome chrome, IChromeCookieS
         try
         {
             // On Google's account chooser, not the configuration page: that page alone offers no way to sign in.
-            await InteractAsync(session, run, output, cancellationToken, working.Path, ChromeArguments.SignInPage, ChromiumRenewalTarget.Messages, _ => true,
+            await InteractAsync(session, run, output, cancellationToken, working.Path, ChromeArguments.SignInPage, ChromeCookieTarget.Messages, _ => true,
                 kept is null ? null : async () =>
                 {
                     // Closed gently, so the copy has everything Chrome wrote.
@@ -386,7 +386,7 @@ internal sealed class ChromeRemoteSignIn(PersistentChrome chrome, IChromeCookieS
             // ones alone.
             try
             {
-                await InteractAsync(session, run, output, cancellationToken, working.Path, GoogleVoiceSignInRules.LoginUrl, ChromiumRenewalTarget.Voice,
+                await InteractAsync(session, run, output, cancellationToken, working.Path, GoogleVoiceSignInRules.LoginUrl, ChromeCookieTarget.Voice,
                     read => read.Cookies.ContainsKey("OSID"), () => chrome.StopAsync(), Prefix, ChromeVisitedPages.GoogleVerification).ConfigureAwait(false);
             }
             catch (InvalidOperationException failure) when (failure.Message == ChromeVisitedPages.GoogleVerificationWord) { run.Outcome = "verification"; throw; }
@@ -432,7 +432,7 @@ internal sealed class ChromeRemoteSignIn(PersistentChrome chrome, IChromeCookieS
     // Google's part: until the cookie store holds a NEW complete sign-in (and `ready` says it is the one wanted), which
     // it leaves in run.Cookies. When `deadEnd` is given and Chrome has opened a page starting with it (one the policy
     // refuses, so nobody can get past it here), the sign-in ends with that page's word instead.
-    private Task InteractAsync(Session session, Run run, IRemoteSignInOutput output, CancellationToken cancellationToken, string workingPath, string page, ChromiumRenewalTarget target,
+    private Task InteractAsync(Session session, Run run, IRemoteSignInOutput output, CancellationToken cancellationToken, string workingPath, string page, ChromeCookieTarget target,
         Func<ChromeCookieRead, bool> ready, Func<Task>? prepare, string logPrefix, string? deadEnd = null)
     {
         IReadOnlyDictionary<string, string>? started = null;
@@ -455,7 +455,7 @@ internal sealed class ChromeRemoteSignIn(PersistentChrome chrome, IChromeCookieS
     // The session cookies in a profile Chrome is not running on, complete or not, as hashes; null when it holds none. A
     // store that is there but cannot be read ends the sign-in: without a baseline the session it holds would pass for a
     // new one.
-    private async Task<IReadOnlyDictionary<string, string>?> BaselineAsync(string folder, ChromiumRenewalTarget target, CancellationToken cancellationToken)
+    private async Task<IReadOnlyDictionary<string, string>?> BaselineAsync(string folder, ChromeCookieTarget target, CancellationToken cancellationToken)
     {
         var read = await cookies.ReadAsync(folder, target, cancellationToken).ConfigureAwait(false);
         if (read is null) return ChromeCookieStore.StorePath(folder) is null ? null : throw new IOException("cookie_store_unreadable");
@@ -544,7 +544,7 @@ internal sealed class ChromeRemoteSignIn(PersistentChrome chrome, IChromeCookieS
     // Polls Chrome's cookie store until a NEW complete Google sign-in is there: one whose session cookies are not
     // `started`, those the profile held before Chrome ran on it (or any, when it held none), and that `ready` accepts
     // (Voice's own cookie, which only a Voice page that loaded sets).
-    private async Task<ChromeCookieRead> WaitForSignInAsync(string folder, ChromiumRenewalTarget target, Func<ChromeCookieRead, bool> ready, string? deadEnd, IReadOnlyDictionary<string, string>? started,
+    private async Task<ChromeCookieRead> WaitForSignInAsync(string folder, ChromeCookieTarget target, Func<ChromeCookieRead, bool> ready, string? deadEnd, IReadOnlyDictionary<string, string>? started,
         CancellationToken cancellationToken)
     {
         while (true)

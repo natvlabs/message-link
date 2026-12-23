@@ -9,7 +9,7 @@ using MessageLink.App.Services.Helpers;
 using MessageLink.Server;
 using MessageLink.Protocol;
 using MessageLink.Server.Linux;
-using static RemoteSignInChecks;
+using static RemoteSignInFakes;
 
 // Google Voice on the Linux server: signed in by hand in the server's own Chrome, on a Chrome profile of that Voice
 // account's own, shown in the same window as Google Messages' sign-in; renewed through that profile; its saved
@@ -39,7 +39,7 @@ internal static class VoiceServerChecks
 
     private static async Task CleanUpAsync()
     {
-        await RemoteSignInChecks.CleanUpAsync();
+        await RemoteSignInFakes.CleanUpAsync();
         foreach (var name in GoogleSignInProfile.Names(GoogleSignInProfile.VoiceService)) await GoogleSignInProfile.DeleteAsync(name, GoogleSignInProfile.VoiceService);
         // What a Chrome that would not start leaves beside the profiles (PersistentChrome.KeepLastErrors).
         var probe = GoogleSignInProfile.CreateAttempt(GoogleSignInProfile.VoiceService);
@@ -103,8 +103,8 @@ internal static class VoiceServerChecks
 
             // Voice: the five account cookies from google.com, OSID from the Voice page's host and COMPASS from the API
             // host, the timestamp cookie; nothing else, and nothing of Messages'.
-            var voice = await store.ReadAsync(profile, ChromiumRenewalTarget.Voice, CancellationToken.None);
-            Check(voice is not null && ReferenceEquals(voice.Target, ChromiumRenewalTarget.Voice) && voice.Complete, "the Voice store was not read or is not complete");
+            var voice = await store.ReadAsync(profile, ChromeCookieTarget.Voice, CancellationToken.None);
+            Check(voice is not null && ReferenceEquals(voice.Target, ChromeCookieTarget.Voice) && voice.Complete, "the Voice store was not read or is not complete");
             Check(voice!.Cookies.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Key + "=" + pair.Value).SequenceEqual([
                 "APISID=apisid-KNOWN", "COMPASS=compass-KNOWN", "HSID=hsid-KNOWN", "OSID=voice-osid-KNOWN", "SAPISID=sapisid-KNOWN", "SID=sid-KNOWN", "SSID=ssid-KNOWN", "__Secure-1PSIDTS=sidts-KNOWN"]),
                 string.Join(",", voice.Cookies.Keys));
@@ -112,24 +112,24 @@ internal static class VoiceServerChecks
 
             // Messages, from the same file and unchanged: its OSID from messages.google.com, no COMPASS, and a read
             // that names no service is Messages'.
-            foreach (var read in new[] { await store.ReadAsync(profile, CancellationToken.None), await store.ReadAsync(profile, ChromiumRenewalTarget.Messages, CancellationToken.None) })
+            foreach (var read in new[] { await store.ReadAsync(profile, CancellationToken.None), await store.ReadAsync(profile, ChromeCookieTarget.Messages, CancellationToken.None) })
                 Check(read is { Complete: true, Target: null } && read.Cookies.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Key + "=" + pair.Value).SequenceEqual([
                     "APISID=apisid-KNOWN", "HSID=hsid-KNOWN", "OSID=messages-osid-KNOWN", "SAPISID=sapisid-KNOWN", "SID=sid-KNOWN", "SSID=ssid-KNOWN", "__Secure-1PSIDTS=sidts-KNOWN"]), "Messages' read changed");
 
             // Completeness: the five suffice for Voice (OSID and COMPASS come only after its page loaded); fewer do
             // not, and Voice's own cookies do not make up for the account's.
             MakeStore(profile, jar.Where(cookie => cookie.Item2 is not ("OSID" or "COMPASS")));
-            var five_ = await store.ReadAsync(profile, ChromiumRenewalTarget.Voice, CancellationToken.None);
+            var five_ = await store.ReadAsync(profile, ChromeCookieTarget.Voice, CancellationToken.None);
             Check(five_ is { Complete: true } && !five_.Cookies.ContainsKey("OSID") && five_.Cookies.Count == 6, "the five did not make a Voice jar complete");
             MakeStore(profile, jar.Where(cookie => cookie.Item2 != "SAPISID"));
-            var four = await store.ReadAsync(profile, ChromiumRenewalTarget.Voice, CancellationToken.None);
+            var four = await store.ReadAsync(profile, ChromeCookieTarget.Voice, CancellationToken.None);
             Check(four is { Complete: false } && four.Cookies.ContainsKey("OSID") && four.Cookies.ContainsKey("COMPASS"), "four of the five made a Voice jar complete");
             // The same four are not Messages' either, which needs its own five (and the same names).
             Check((await store.ReadAsync(profile, CancellationToken.None)) is { Complete: false });
             // The server list is Voice's alone for Voice: Messages' page server is not asked for, and Voice's two are.
-            var hosts = ChromeCookieStore.HostList(ChromiumRenewalTarget.Voice);
+            var hosts = ChromeCookieStore.HostList(ChromeCookieTarget.Voice);
             Check(hosts.Contains("'voice.google.com'", StringComparison.Ordinal) && hosts.Contains("'.clients6.google.com'", StringComparison.Ordinal) && !hosts.Contains("messages.google.com", StringComparison.Ordinal)
-                && ChromeCookieStore.HostList(ChromiumRenewalTarget.Messages).Contains("'messages.google.com'", StringComparison.Ordinal) && !ChromeCookieStore.HostList(ChromiumRenewalTarget.Messages).Contains("voice.google.com", StringComparison.Ordinal));
+                && ChromeCookieStore.HostList(ChromeCookieTarget.Messages).Contains("'messages.google.com'", StringComparison.Ordinal) && !ChromeCookieStore.HostList(ChromeCookieTarget.Messages).Contains("voice.google.com", StringComparison.Ordinal));
         }
         finally { SqliteConnection.ClearAllPools(); if (Directory.Exists(profile)) Directory.Delete(profile, true); }
         Console.WriteLine("PASS Chrome's cookie store is read for Google Voice by Voice's rules from known plaintext: the five account cookies from google.com, OSID only from the Voice page's host and COMPASS only from the API host, nothing of Messages' or of another host's, five are a complete jar (OSID and COMPASS come only after Voice loaded), four are not, and the same file read for Messages gives exactly what it gave before");
@@ -442,7 +442,7 @@ internal static class VoiceServerChecks
             keeper.Cookies.Set(ScriptedCookies.VoiceJar(complete: false));
             var thin = await keeper.Browser.RefreshAsync(GoogleSignInProfile.VoiceService, keeper.Voice.Id, CancellationToken.None);
             Check(thin.Cookies is null && thin.Reason == "missing_cookies" && thin.SignInNeeded && keeper.Chrome.Profile == kept.Path);
-            keeper.Cookies.Set(new ChromeCookieRead([], "none", ChromiumRenewalTarget.Voice));
+            keeper.Cookies.Set(new ChromeCookieRead([], "none", ChromeCookieTarget.Voice));
             Check((await keeper.Browser.RefreshAsync(GoogleSignInProfile.VoiceService, keeper.Voice.Id, CancellationToken.None)) is { Cookies: null, Reason: "sign_in_needed" } && keeper.Chrome.Profile == kept.Path);
             keeper.Cookies.Set(null);
             Check((await keeper.Browser.RefreshAsync(GoogleSignInProfile.VoiceService, keeper.Voice.Id, CancellationToken.None)) is { Cookies: null, Reason: "browser_slow" } && keeper.Chrome.Profile == kept.Path);
@@ -469,7 +469,7 @@ internal static class VoiceServerChecks
             Check(keeper.Cookies.Services.All(service => service == GoogleSignInProfile.MessagesService) && keeper.AllLines.Any(line => line.StartsWith("google chrome renewed rotated=yes sidts=525599 complete=yes ms=", StringComparison.Ordinal)));
         }
         // With no Messages profile kept there is nothing to go back to: Chrome is left closed.
-        await RemoteSignInChecks.CleanUpAsync();
+        await RemoteSignInFakes.CleanUpAsync();
         await using (var keeper = new Keeper())
         {
             keeper.Cookies.Set(ScriptedCookies.VoiceJar());
@@ -494,7 +494,7 @@ internal static class VoiceServerChecks
             var profile = rig.VoiceProfile;
             SignedInOn(profile);
             var sessions = Path.Combine(profile, "Default", "Sessions");
-            using (blocked ? SignInReviewChecks.Block(sessions, Path.Combine(sessions, "Session_1")) : null)
+            using (blocked ? Block(sessions, Path.Combine(sessions, "Session_1")) : null)
             {
                 rig.Cookies.Set(ScriptedCookies.VoiceJar());
                 var failure = await Catch(() => Within(run));
@@ -654,9 +654,8 @@ internal static class VoiceServerChecks
             var persistent = new PersistentChrome(launcher, new FakeXConnector(new FakeXServer()), _ => { });
             var store = new ScriptedCookies();
             var chrome = new ChromeGoogle(persistent, new ChromeKeptBrowser(persistent, store, _ => { }), store, new FakeEncoder(), new ChromeBuild("154.0.8037.99", DateTimeOffset.UtcNow.AddDays(-3), "image"), true);
-            var browser = new ChromiumGoogleBrowser(new ChromiumLauncher("/nonexistent/unused-browser", true, headed: true), _ => { });
-            var withChrome = new LinuxGoogle(browser, Path.Combine(keysRoot, LinuxGoogle.ProfilesFolder), null, chrome);
-            var qrOnly = new LinuxGoogle(browser, Path.Combine(keysRoot, LinuxGoogle.ProfilesFolder));
+            var withChrome = new LinuxGoogle(Path.Combine(keysRoot, LinuxGoogle.ProfilesFolder), chrome);
+            var qrOnly = new LinuxGoogle(Path.Combine(keysRoot, LinuxGoogle.ProfilesFolder));
             Check(withChrome.VoiceRuns && !qrOnly.VoiceRuns && withChrome.VoiceKept(hostKeys!) is not null && qrOnly.VoiceKept(hostKeys!) is null && LinuxGoogle.VoiceHelper == "gvoice-helper");
 
             var hostLines = new List<string>();

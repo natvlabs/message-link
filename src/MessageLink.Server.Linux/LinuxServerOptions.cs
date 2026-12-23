@@ -27,28 +27,19 @@ namespace MessageLink.Server.Linux;
 /// data folder, and never the data folder or inside it.
 /// </param>
 /// <param name="Google">
-/// <c>MESSAGES_GOOGLE=1</c>, and nothing else: run Google Messages here, renewing its sign-in through Chromium
-/// (<see cref="LinuxGoogle"/>). Hidden and off by default until Google is shown to accept it; without it Google
-/// Messages is refused, and with it but without <see cref="Restore"/> too (only the restore starts the renewal).
+/// <c>MESSAGES_GOOGLE=1</c>, and nothing else: run Google Messages here (<see cref="LinuxGoogle"/>). Hidden and off by
+/// default; without it Google Messages is refused, and with it but without <see cref="Restore"/> too (only the restore
+/// starts the renewal).
 /// </param>
-/// <param name="ChromiumGiven"><c>MESSAGES_CHROMIUM</c>, or <c>/usr/bin/chromium</c> (the Google image's): the browser
-/// the renewal starts.</param>
 /// <param name="ChromiumNoSandbox">
-/// <c>MESSAGES_CHROMIUM_NO_SANDBOX=1</c>: start Chromium without its own sandbox, which a container with every
+/// <c>MESSAGES_CHROMIUM_NO_SANDBOX=1</c>: start Chrome without its own sandbox, which a container with every
 /// capability dropped cannot give it under Docker's default seccomp profile (<c>chrome-seccomp.json</c> or
 /// <c>seccomp=unconfined</c> can). Never assumed; the image that needs it says so.
 /// </param>
-/// <param name="ChromiumHeaded">
-/// <c>MESSAGES_CHROMIUM_HEADED=1</c>: run Chromium with a window on a virtual X display (<c>Xvfb</c>, one per browser
-/// run) instead of headless, so it says it is an ordinary Chrome and not <c>HeadlessChrome</c> (Google did not rotate
-/// the headless browser's sign-in). Hidden and off; the host refuses Google (<c>no_xvfb</c>) when it is asked for and
-/// Xvfb is not there. Nothing about the browser is hidden either way.
-/// </param>
 /// <param name="RemoteSignInOnHostNetwork">
-/// <c>MESSAGES_REMOTE_SIGNIN_HOST_NETWORK=1</c>: offer the Google sign-in in the server's own browser although the
-/// server shares the machine's network namespace (<c>--network host</c>), where the browser's DevTools port on
-/// 127.0.0.1 is reachable by every process on the machine (<see cref="HostNetwork"/>). Off by default; without it the
-/// host says <c>server google remote_signin refused reason=host_network</c> and clients sign in in their own window.
+/// <c>MESSAGES_REMOTE_SIGNIN_HOST_NETWORK=1</c>: offer the Google sign-in in the server's own Chrome although the
+/// server shares the machine's network namespace (<c>--network host</c>, <see cref="HostNetwork"/>). Off by default;
+/// without it the host says <c>server google remote_signin refused reason=host_network</c> and offers no sign-in.
 /// </param>
 /// <param name="NetworkIsolated">
 /// <c>MESSAGES_NETWORK_ISOLATED=1</c>, set by <c>install-unraid.sh --google</c>, which publishes the port with
@@ -60,7 +51,8 @@ namespace MessageLink.Server.Linux;
 /// <param name="GoogleChrome">
 /// <c>MESSAGES_GOOGLE_CHROME=1</c> (with <c>MESSAGES_GOOGLE=1</c>; <c>install-unraid.sh --google</c> sets both): sign
 /// Google Messages in BY HAND in official Google Chrome kept running on a virtual display of its own, let it renew
-/// Google's sign-in itself, and read its cookies from disk. Without it, a Chromium is started for each renewal.
+/// Google's sign-in itself, and read its cookies from disk. Without it no browser runs: a saved session keeps running
+/// until Google refuses it, and there is no new sign-in.
 /// </param>
 /// <param name="ChromeGiven"><c>MESSAGES_CHROME</c>, or <c>/usr/bin/google-chrome-stable</c>.</param>
 /// <param name="ChromeBuilt"><c>MESSAGES_CHROME_BUILT</c>, written into the image from its build time
@@ -84,7 +76,7 @@ namespace MessageLink.Server.Linux;
 /// folder that is not there is a mapping that is missing.
 /// </param>
 internal sealed record LinuxServerOptions(string DataRoot, bool Restore, int Port = 8787, IReadOnlyList<string>? HostNamesGiven = null, bool Pair = false,
-    string? KeysRootGiven = null, bool Google = false, string? ChromiumGiven = null, bool ChromiumNoSandbox = false, bool ChromiumHeaded = false, bool RemoteSignInOnHostNetwork = false, bool NetworkIsolated = false,
+    string? KeysRootGiven = null, bool Google = false, bool ChromiumNoSandbox = false, bool RemoteSignInOnHostNetwork = false, bool NetworkIsolated = false,
     bool GoogleChrome = false, string? ChromeGiven = null, string? ChromeBuilt = null, string? ChromePolicyGiven = null, bool Tailnet = false, string? TailnetNameGiven = null, string? BackupsGiven = null)
 {
     public const string DefaultBackups = "/backups";
@@ -99,13 +91,10 @@ internal sealed record LinuxServerOptions(string DataRoot, bool Restore, int Por
 
     public const string DefaultDataRoot = "/data";
     public const string DefaultKeysRoot = "/keys";
-    public const string DefaultChromium = "/usr/bin/chromium";
 
     public IReadOnlyList<string> HostNames => HostNamesGiven ?? [];
 
     public string KeysRoot => KeysRootGiven ?? DefaultKeysRoot;
-
-    public string Chromium => ChromiumGiven ?? DefaultChromium;
 
     public const string DefaultChrome = "/usr/bin/google-chrome-stable";
 
@@ -137,9 +126,7 @@ internal sealed record LinuxServerOptions(string DataRoot, bool Restore, int Por
             args.Contains("--pair") || environment("MESSAGES_PAIR") == "1",
             environment("MESSAGES_KEYS") is { Length: > 0 } keys ? keys : null,
             environment("MESSAGES_GOOGLE") == "1",
-            environment("MESSAGES_CHROMIUM") is { Length: > 0 } chromium ? chromium : null,
             environment("MESSAGES_CHROMIUM_NO_SANDBOX") == "1",
-            environment("MESSAGES_CHROMIUM_HEADED") == "1",
             environment("MESSAGES_REMOTE_SIGNIN_HOST_NETWORK") == "1",
             environment("MESSAGES_NETWORK_ISOLATED") == "1",
             environment("MESSAGES_GOOGLE_CHROME") == "1",

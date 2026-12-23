@@ -102,7 +102,7 @@ public static class RemoteSignIn
 
 /// <summary>
 /// The host's sign-in in its own browser, as the dispatcher serves it. A host without one (every host but the Linux
-/// server run with Google Messages and a headed browser) leaves it null, and both methods answer <c>not_supported</c>.
+/// server run with Google Chrome) leaves it null, and both methods answer <c>not_supported</c>.
 /// </summary>
 public interface IRemoteSignInHost
 {

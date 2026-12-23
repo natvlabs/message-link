@@ -40,8 +40,8 @@ internal static partial class LinuxServerStartup
         var image = ServerImage.FromEnvironment(Environment.GetEnvironmentVariable);
         return new(protector,
             // Asked for only by Google Voice and the Google renewal. The re-encoder is the real one, ready for when
-            // Voice runs here; the browser is the real one only when Google Messages runs (MESSAGES_GOOGLE=1,
-            // LinuxGoogle), and otherwise says it cannot.
+            // Voice runs here; the browser is the server's own Chrome when it runs one (LinuxGoogle), and otherwise
+            // says it cannot.
             new SkiaPhotoReencoder(), withGoogle is null ? new UnavailableGoogleBrowser() : withGoogle.KeeperBrowser, new LinuxKeepers(withGoogle, log), new HelperKeyFileCells(keys.HelperKey),
             // What the server says of itself on its page (protocol 20), and Messenger's device set aside when that account
             // is removed: it holds encrypted history that is never destroyed here, and moved out of the live root no

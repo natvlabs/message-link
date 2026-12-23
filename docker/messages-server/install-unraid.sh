@@ -13,10 +13,7 @@
 # Messages on. Chrome runs in its own sandbox by default: it opens Google's, Facebook's and Instagram's sign-ins as the
 # account that can read every key, so a page that broke out of an unsandboxed renderer would have them all.
 # --no-chrome-sandbox runs it without one (docs/research/google-linux-renewal.md), for a kernel without unprivileged
-# user namespaces. It also runs Chromium headed, with a window on a virtual display (Xvfb, one
-# per browser run, inside the container): the headless browser loaded Google's page signed in but Google never rotated
-# its sign-in cookie. The log says headed=yes on `server google enabled` and each `google browser`
-# line, and the keeper's `browser early=` lines now appear in `docker logs`.
+# user namespaces. Chrome always has a window, on a virtual display (Xvfb, inside the container).
 #
 # It unpacks the source to /tmp, builds the image there, keeps the server's sealed data in appdata and its keys in the
 # Docker named volume messages-server-keys (inside Docker's own storage, outside every share), and replaces a running

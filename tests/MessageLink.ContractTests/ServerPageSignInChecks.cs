@@ -489,7 +489,7 @@ internal static class ServerPageSignInChecks
         var sessions = new RemoteSignInSessions { EndingGrace = TimeSpan.FromMilliseconds(50) };
         var gate = new TaskCompletionSource();
         var services = new ProtocolServices(RemoteSignIn: new Waiting(gate.Task));
-        var output = new RemoteSignInChecks.RecordingOutput();
+        var output = new RemoteSignInFakes.RecordingOutput();
         var firstRun = sessions.RunAsync(services, RemoteSignInServices.Google, new RemoteSignInDriver(new object(), RemoteSignInFaces.Page, output, new Progress<string>(), null), "a", false, 0, 0, CancellationToken.None);
         Check(await Catch(() => sessions.RunAsync(services, RemoteSignInServices.Google, new RemoteSignInDriver(new object(), RemoteSignInFaces.Page, output, new Progress<string>(), null), "b", false, 0, 0,
             CancellationToken.None)) is RemoteSignInBusyException { Face: RemoteSignInFaces.Page, Message: "sign_in_busy" });

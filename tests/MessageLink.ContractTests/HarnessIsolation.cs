@@ -19,8 +19,6 @@ internal static class HarnessIsolation
         // A lifecycle stand-in (this harness started again by LifecycleProbeChecks) runs none of the checks, and one is
         // killed rather than ended, so it would leave a data root of its own behind.
         if (LifecycleProbeChecks.IsChild(Environment.GetCommandLineArgs()[1..])) return;
-        // A stand-in browser keeps nothing of its own but the profile it is given.
-        if (FakeChromium.IsChild(Environment.GetCommandLineArgs()[1..])) return;
         DataRoot = Path.Combine(Path.GetTempPath(), "messagelink-contract-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(DataRoot);
         Environment.SetEnvironmentVariable("MESSAGELINK_DATA_ROOT", DataRoot);

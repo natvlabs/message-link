@@ -33,7 +33,7 @@ namespace MessageLink.Protocol;
 /// scheduled sends. <paramref name="Imports"/> serves <c>state.import</c> (protocol 11): a PC's choices taken into the
 /// shared state once; only a server with a shared state has one. <paramref name="RemoteSignIn"/> serves
 /// <c>accounts.google.remoteSignIn*</c> (protocol 12): a Google sign-in made in the host's own browser; only the Linux
-/// server run with Google Messages and a headed browser has one. <paramref name="VoiceRemoteSignIn"/> serves
+/// server run with Google Chrome has one. <paramref name="VoiceRemoteSignIn"/> serves
 /// <c>accounts.voice.remoteSignIn</c> (protocol 15): a Google Voice sign-in made in the host's own browser, shown and
 /// driven as the Google Messages one is; only the Linux server run with Google Chrome has one. <paramref name="Logs"/>
 /// serves <c>host.logs</c> (protocol 18): the server's own logs, by name, to any paired device; only a server has one.

@@ -190,6 +190,15 @@ internal sealed class ChromeLauncher(string executable, bool noSandbox) : IChrom
 
     private const string BrowserPath = "/usr/local/bin:/usr/bin:/bin";
 
+    /// <summary>Where the script finds Xvfb: Chrome's own <c>PATH</c>. Null when it is in none of its folders.</summary>
+    internal static string? FindXvfb(Func<string, bool>? exists = null)
+    {
+        exists ??= File.Exists;
+        foreach (var folder in BrowserPath.Split(':'))
+            if (exists(folder + "/Xvfb")) return folder + "/Xvfb";
+        return null;
+    }
+
     /// <summary>Chrome's own profile locks, links naming the host and process that last ran it.</summary>
     internal static readonly string[] LockFiles = ["SingletonLock", "SingletonCookie", "SingletonSocket"];
 

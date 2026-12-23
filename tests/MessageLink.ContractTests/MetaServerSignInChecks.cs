@@ -8,7 +8,7 @@ using MessageLink.Core.Services;
 using MessageLink.Instagram.Spike;
 using MessageLink.Protocol;
 using MessageLink.Server.Linux;
-using static RemoteSignInChecks;
+using static RemoteSignInFakes;
 
 // Every sign-in on the server (protocol 27): Messenger and Instagram signed in by hand in the server's own Chrome on a
 // throwaway profile, read when the person chooses Done and Chrome has closed, by the same cookie rules as the PC's own
@@ -119,7 +119,7 @@ internal static class MetaServerSignInChecks
         public ChromeCookieRead? Answer;
         public List<(string Folder, string Service, bool WhileRunning, bool FolderThere)> Reads { get; } = [];
 
-        public Task<ChromeCookieRead?> ReadAsync(string profileFolder, ChromiumRenewalTarget target, CancellationToken cancellationToken)
+        public Task<ChromeCookieRead?> ReadAsync(string profileFolder, ChromeCookieTarget target, CancellationToken cancellationToken)
         {
             lock (Reads) Reads.Add((profileFolder, target.Service, Running(), Directory.Exists(profileFolder)));
             var answer = Answer;
@@ -165,7 +165,7 @@ internal static class MetaServerSignInChecks
         public async ValueTask DisposeAsync()
         {
             await Chrome.DisposeAsync();
-            await RemoteSignInChecks.CleanUpAsync();
+            await CleanUpAsync();
             var parent = Path.GetDirectoryName(Root)!;
             if (Directory.Exists(parent)) Directory.Delete(parent, true);
         }
@@ -174,7 +174,7 @@ internal static class MetaServerSignInChecks
     // A Google Messages profile that is the kept one, which a Meta sign-in must leave exactly as it was.
     private static async Task<GoogleSignInProfile> KeptMessagesAsync()
     {
-        await RemoteSignInChecks.CleanUpAsync();
+        await CleanUpAsync();
         var kept = GoogleSignInProfile.CreateAttempt(GoogleSignInProfile.MessagesService);
         Directory.CreateDirectory(Path.Combine(kept.Path, "Default", "Network"));
         File.WriteAllText(Path.Combine(kept.Path, "Default", "Network", "Cookies"), "messages-cookie-store-stand-in");
@@ -230,7 +230,7 @@ internal static class MetaServerSignInChecks
 
         // Instagram: its own login page, its own rules, the same ending. With no Google Messages profile kept, Chrome
         // is left closed.
-        await RemoteSignInChecks.CleanUpAsync();
+        await CleanUpAsync();
         await using (var rig = new Rig())
         {
             rig.Cookies.Answer = InstagramJar();
@@ -311,7 +311,7 @@ internal static class MetaServerSignInChecks
     {
         // One at a time across every service: a Meta sign-in keeps out Google's, Voice's and another Meta one; and a
         // Google one keeps out a Meta one.
-        await RemoteSignInChecks.CleanUpAsync();
+        await CleanUpAsync();
         await using (var rig = new Rig())
         {
             rig.Cookies.Answer = MessengerJar();
@@ -363,7 +363,7 @@ internal static class MetaServerSignInChecks
         // The start sweeps the folder beside the Google profiles; the Linux host serves the sign-in from the same
         // Chrome as Google's, on these profiles (asked of the host composed with Chrome, VoiceServerChecks).
         Check(Read("src", "MessageLink.Server.Linux", "Program.cs").Contains("ThrowawayChromeProfile.Sweep(google.SignInProfilesRoot, AppLog.Write);", StringComparison.Ordinal));
-        var withGoogle = new LinuxGoogle(new ChromiumGoogleBrowser(new FakeChromium(_ => null), _ => { }), Path.Combine("keys", "Google"));
+        var withGoogle = new LinuxGoogle(Path.Combine("keys", "Google"));
         Check(withGoogle.SignInProfilesRoot == Path.Combine("keys", ThrowawayChromeProfile.FolderName));
         Console.WriteLine("PASS Throwaway sign-in profiles live beside the Google profiles on the keys volume, a stopped server's leftovers are swept at start (only profile-shaped folders), and the Linux host wires Messenger's and Instagram's sign-in from the same object as Google's");
     }

@@ -10,9 +10,8 @@ namespace MessageLink.Server.Linux;
 /// The providers this host does not run, refused rather than half-working:
 /// <list type="bullet">
 /// <item>Google Messages: Google refuses a copied sign-in at two hours and only a kept browser profile renews it
-/// (<c>docs/PROVIDERS.md</c>). The Linux renewal (<see cref="ChromiumGoogleBrowser"/>) runs only with the hidden
-/// <c>MESSAGES_GOOGLE=1</c> (<see cref="PortsWithGoogle"/>) until Google is shown to renew a profile seeded on the
-/// server; without it a session here would die within two hours of every sign-in.</item>
+/// (<c>docs/PROVIDERS.md</c>), so it runs only with the hidden <c>MESSAGES_GOOGLE=1</c>
+/// (<see cref="PortsWithGoogle"/>).</item>
 /// <item>Google Voice: its renewal needs a browser profile of each account's own, which only the server's own Chrome
 /// keeps (<see cref="PortsWithGoogle"/> runs it beside that Chrome; the photo re-encoder is Skia's). Everywhere else it
 /// is refused.</item>
@@ -45,14 +44,14 @@ internal static class UnavailableProviders
 
     /// <summary>
     /// The same with Google Messages run (<c>MESSAGES_GOOGLE=1</c>, <see cref="LinuxGoogle"/>): its account is the one
-    /// given (the backend's, keeping a browser profile at each sign-in), its connect and restart are the backend's own.
-    /// Instagram runs as without it. Google Voice stays refused unless <paramref name="voice"/> is given (the server's
+    /// given, behind a port that refuses the cookie hand-over from a client, and its connect and restart are the
+    /// backend's own. Instagram runs as without it. Google Voice stays refused unless <paramref name="voice"/> is given (the server's
     /// own Chrome is there to sign it in and renew it): its accounts are then the real ones, behind a port that refuses
     /// the cookie hand-over from a client, and their restart is the real one's.
     /// </summary>
     public static ServerUnavailablePorts PortsWithGoogle(IHelperRestarter restarts, IGoogleMessagesAccount google, IGoogleVoiceAccounts? voice = null) =>
-        voice is null ? new(google, null, new UnavailableVoiceAccounts(), null, new HostedRestarts(restarts, google: true), GoogleRuns: true)
-            : new(google, null, new ServerSignInVoiceAccounts(voice), null, new HostedRestarts(restarts, google: true, voice: true), GoogleRuns: true, VoiceRuns: true);
+        voice is null ? new(new ServerSignInGoogleAccount(google), null, new UnavailableVoiceAccounts(), null, new HostedRestarts(restarts, google: true), GoogleRuns: true)
+            : new(new ServerSignInGoogleAccount(google), null, new ServerSignInVoiceAccounts(voice), null, new HostedRestarts(restarts, google: true, voice: true), GoogleRuns: true, VoiceRuns: true);
 
     internal static InvalidOperationException Refused() => new(AccountFailureWords.NotOnThisServer);
 }
@@ -86,6 +85,32 @@ internal sealed class UnavailableVoiceAccounts : IGoogleVoiceAccounts
     public Task<GoogleVoiceAccountState> AddAsync(Dictionary<string, string> cookies, string profileId, CancellationToken cancellationToken = default) =>
         Task.FromException<GoogleVoiceAccountState>(UnavailableProviders.Refused());
     public Task SignOutAsync(string key) => Task.FromException(UnavailableProviders.Refused());
+}
+
+/// <summary>
+/// Google Messages' account on this server: the backend's own, except that the cookie hand-over from a client's window
+/// is refused with a fixed word (<c>sign_in_use_server</c>) before anything is done with the cookies. Google binds a
+/// sign-in to the browser that made it, so the server could never renew a copied one; the account is signed in by the
+/// server's own sign-in (<see cref="ChromeRemoteSignIn"/>), which calls the backend's account itself.
+/// </summary>
+internal sealed class ServerSignInGoogleAccount(IGoogleMessagesAccount inner) : IGoogleMessagesAccount
+{
+    public GoogleMessagesAccountState State => inner.State;
+    public event EventHandler? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
+    public event EventHandler? SimsChanged { add => inner.SimsChanged += value; remove => inner.SimsChanged -= value; }
+    public event EventHandler? DefaultSmsAppChanged { add => inner.DefaultSmsAppChanged += value; remove => inner.DefaultSmsAppChanged -= value; }
+    public event EventHandler<bool>? RenumberedChanged { add => inner.RenumberedChanged += value; remove => inner.RenumberedChanged -= value; }
+    public Task SignInAsync(IReadOnlyDictionary<string, string> cookies, IProgress<string> pairingEmoji, CancellationToken cancellationToken, bool asNewDevice = false) =>
+        Task.FromException(new InvalidOperationException("sign_in_use_server"));
+    public GoogleSimChip? SimFor(string? chatId) => inner.SimFor(chatId);
+    public Task SetHistoryIndexingAsync(bool enabled, CancellationToken cancellationToken = default) => inner.SetHistoryIndexingAsync(enabled, cancellationToken);
+    public Task LoadRenumberedAsync() => inner.LoadRenumberedAsync();
+    public void WarmArchive() => inner.WarmArchive();
+    public IReadOnlyList<ChatSummary> KnownConversations => inner.KnownConversations;
+    public Task<IReadOnlyList<GoogleKnownChat>> KnownChatsForResetAsync(CancellationToken cancellationToken = default) => inner.KnownChatsForResetAsync(cancellationToken);
+    public Task<IReadOnlyList<string>> AvatarCacheKeysAsync(IReadOnlyList<string> nativeIds, CancellationToken cancellationToken = default) => inner.AvatarCacheKeysAsync(nativeIds, cancellationToken);
+    public Task ForgetAvatarsAsync(CancellationToken cancellationToken = default) => inner.ForgetAvatarsAsync(cancellationToken);
+    public Task ResetLocalAsync(string profile) => inner.ResetLocalAsync(profile);
 }
 
 /// <summary>
@@ -137,13 +162,17 @@ internal sealed class HostedRestarts(IHelperRestarter inner, bool google = false
     private static Task<HelperRestartResult> Refused => Task.FromResult(new HelperRestartResult("refused", AccountFailureWords.NotOnThisServer, 0));
 }
 
-// The browser only Google Voice and the Google renewal ask of a host. Registered because the container builds those
-// backends (their routes are refused above); nothing that runs here calls it, and if something did, it would answer
-// "cannot" rather than pretend. (Voice's photo re-encoder is real: SkiaPhotoReencoder.)
+// The browser of a host without a Chrome of its own: it renews nothing and answers "cannot" rather than pretend. Only
+// Google Messages' keeper asks it anything (LinuxGoogle.KeeperBrowser); where no Google service runs, their routes are
+// refused above.
 internal sealed class UnavailableGoogleBrowser : MessageLink.App.Services.IGoogleBrowser
 {
+    // An old sign-in cannot be refreshed first, so the saved session is connected as it is.
+    public bool RefreshBeforeConnect => false;
+    // The word that counts against the keeper's attempts: a refusal ends in asking for a sign-in, never in a retry
+    // every ten minutes.
     public Task<MessageLink.App.Services.GoogleMessages.GoogleRefreshResult> RefreshAsync(string service, string profileId, CancellationToken cancellationToken) =>
-        Task.FromResult(new MessageLink.App.Services.GoogleMessages.GoogleRefreshResult(null, AccountFailureWords.NotOnThisServer));
+        Task.FromResult(new MessageLink.App.Services.GoogleMessages.GoogleRefreshResult(null, "sign_in_needed"));
     public Task<MessageLink.App.GoogleSignInResult?> CreateProfileAsync(IReadOnlyDictionary<string, string> cookies, CancellationToken cancellationToken) =>
         Task.FromResult<MessageLink.App.GoogleSignInResult?>(null);
     // A kept profile is never forgotten for being unreadable here: a Voice account's profile id is dropped only when

@@ -1,5 +1,11 @@
 using System.Security.Cryptography;
 using System.Text;
+using MessageLink.App;
+using MessageLink.App.Services;
+using MessageLink.Core.Backend;
+using MessageLink.Core.Messaging;
+using MessageLink.Core.Services;
+using MessageLink.Protocol;
 using MessageLink.Server.Linux;
 
 // The fakes behind the Chrome-on-the-server checks: an X server that records what was done to it, a Chrome launcher
@@ -160,9 +166,9 @@ internal sealed class ScriptedCookies : IChromeCookieSource
     /// Messages one's).</summary>
     public void SetFor(string folder, ChromeCookieRead? read) { lock (gate) perFolder[folder] = read; }
 
-    public Task<ChromeCookieRead?> ReadAsync(string profileFolder, CancellationToken cancellationToken) => ReadAsync(profileFolder, ChromiumRenewalTarget.Messages, cancellationToken);
+    public Task<ChromeCookieRead?> ReadAsync(string profileFolder, CancellationToken cancellationToken) => ReadAsync(profileFolder, ChromeCookieTarget.Messages, cancellationToken);
 
-    public Task<ChromeCookieRead?> ReadAsync(string profileFolder, ChromiumRenewalTarget target, CancellationToken cancellationToken)
+    public Task<ChromeCookieRead?> ReadAsync(string profileFolder, ChromeCookieTarget target, CancellationToken cancellationToken)
     {
         lock (gate)
         {
@@ -184,7 +190,7 @@ internal sealed class ScriptedCookies : IChromeCookieSource
         if (complete) foreach (var name in new[] { "HSID", "SSID", "APISID", "SAPISID" }) cookies[name] = "voice-" + name.ToLowerInvariant() + "-synthetic";
         if (osid) cookies["OSID"] = "voice-osid-synthetic";
         if (sidts is not null) cookies["__Secure-1PSIDTS"] = sidts;
-        return new ChromeCookieRead(cookies, sidts is null ? "none" : "525599", ChromiumRenewalTarget.Voice);
+        return new ChromeCookieRead(cookies, sidts is null ? "none" : "525599", ChromeCookieTarget.Voice);
     }
 
     /// <summary>A complete Google sign-in with this timestamp cookie; every value is synthetic.</summary>
@@ -258,4 +264,100 @@ internal sealed class FakeVoiceAccounts : MessageLink.Core.Services.IGoogleVoice
         return new("voicekey0000000a", "+1 555 0100", "Connected", 3, true);
     }
     public Task SignOutAsync(string key) { SignOuts++; return Task.CompletedTask; }
+}
+
+/// <summary>What the sign-in suites share: the account a sign-in pairs through, the window it reports to, and the profile
+/// folders it leaves.</summary>
+internal static class RemoteSignInFakes
+{
+    internal static async Task<Exception?> Catch(Func<Task> call)
+    {
+        try { await call(); return null; }
+        catch (Exception failure) { return failure; }
+    }
+
+    internal sealed class RecordingOutput : IRemoteSignInOutput
+    {
+        private readonly object gate = new();
+        private readonly List<string> events = [];
+        public List<RemoteSignInFrame> Frames { get; } = [];
+        public int SignedInCount { get; private set; }
+        public void Frame(RemoteSignInFrame frame) { lock (gate) { Frames.Add(frame); events.Add("frame"); } }
+        public void SignedIn() { lock (gate) { SignedInCount++; events.Add("signedIn"); } }
+        public string Order { get { lock (gate) return string.Join(",", events); } }
+        public int FrameCount { get { lock (gate) return Frames.Count; } }
+    }
+
+    internal sealed class Emoji : IProgress<string>
+    {
+        public List<string> Reports { get; } = [];
+        public void Report(string value) { lock (Reports) Reports.Add(value); }
+    }
+
+    // The backend's own account as the sign-in pairs through it: it records what it was handed and reports an emoji,
+    // and can refuse or wait.
+    internal sealed class PairingAccount : IGoogleMessagesAccount
+    {
+        public List<(Dictionary<string, string> Cookies, bool AsNewDevice)> SignIns { get; } = [];
+        public bool Refuse;
+        public TaskCompletionSource? Hold;
+        public GoogleMessagesAccountState State { get; } = new(false, false, false, false, null, null, false);
+        public event EventHandler? Changed { add { } remove { } }
+        public event EventHandler? SimsChanged { add { } remove { } }
+        public event EventHandler? DefaultSmsAppChanged { add { } remove { } }
+        public event EventHandler<bool>? RenumberedChanged { add { } remove { } }
+        public async Task SignInAsync(IReadOnlyDictionary<string, string> cookies, IProgress<string> pairingEmoji, CancellationToken cancellationToken, bool asNewDevice = false)
+        {
+            lock (SignIns) SignIns.Add((new Dictionary<string, string>(cookies, StringComparer.Ordinal), asNewDevice));
+            pairingEmoji.Report("🙂");
+            if (Hold is { } hold) await hold.Task.WaitAsync(cancellationToken);
+            if (Refuse) throw new BackendException(BackendFailure.AuthenticationRequired, $"refused");
+        }
+        public GoogleSimChip? SimFor(string? chatId) => null;
+        public Task SetHistoryIndexingAsync(bool enabled, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task LoadRenumberedAsync() => Task.CompletedTask;
+        public void WarmArchive() { }
+        public IReadOnlyList<ChatSummary> KnownConversations => [];
+        public Task<IReadOnlyList<GoogleKnownChat>> KnownChatsForResetAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<GoogleKnownChat>>([]);
+        public Task<IReadOnlyList<string>> AvatarCacheKeysAsync(IReadOnlyList<string> nativeIds, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<string>>([]);
+        public Task ForgetAvatarsAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ResetLocalAsync(string profile) => Task.CompletedTask;
+    }
+
+    internal static async Task CleanUpAsync()
+    {
+        if (GoogleMessagesBrowserProfile.Id is { } left) await GoogleSignInProfile.DeleteAsync(left, GoogleSignInProfile.MessagesService);
+        var pointer = AppPaths.Combine("GoogleMessages", "browser-profile");
+        if (File.Exists(pointer)) File.Delete(pointer);
+    }
+
+    // What Chrome leaves in a profile a person signed in on: the text they typed, in its saved session and form stores,
+    // beside the cookies and settings the sign-in is.
+    internal static void SignedInOn(string profile)
+    {
+        Directory.CreateDirectory(Path.Combine(profile, "Default", "Sessions"));
+        Directory.CreateDirectory(Path.Combine(profile, "Default", "Network"));
+        foreach (var name in new[] { "Sessions/Session_1", "Sessions/Tabs_1", "Web Data", "History" }) File.WriteAllText(Path.Combine(profile, "Default", name), "typed-synthetic");
+        foreach (var name in new[] { "Default/Network/Cookies", "Default/Preferences", "Local State" }) File.WriteAllText(Path.Combine(profile, name), "signed-in-synthetic");
+    }
+
+    /// <summary>What <see cref="SignedInOn"/> left is there as a kept profile holds it: the sign-in whole, the typed
+    /// text gone.</summary>
+    internal static bool KeptClean(string profile) =>
+        !Directory.EnumerateFiles(profile, "*", SearchOption.AllDirectories).Any(file => File.ReadAllText(file) == "typed-synthetic")
+        && new[] { "Default/Network/Cookies", "Default/Preferences", "Local State" }.All(name => File.Exists(Path.Combine(profile, name)) && File.ReadAllText(Path.Combine(profile, name)) == "signed-in-synthetic");
+
+    // Something that makes deleting a saved-session file fail: an exclusive open on Windows, a read-only folder
+    // elsewhere.
+    internal static IDisposable Block(string sessionsFolder, string file)
+    {
+        if (OperatingSystem.IsWindows()) return new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        File.SetUnixFileMode(sessionsFolder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        return new Unblock(sessionsFolder);
+    }
+
+    private sealed class Unblock(string folder) : IDisposable
+    {
+        public void Dispose() { if (!OperatingSystem.IsWindows() && Directory.Exists(folder)) File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); }
+    }
 }

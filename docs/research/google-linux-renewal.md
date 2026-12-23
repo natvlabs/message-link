@@ -6,8 +6,8 @@ the cookie changes behind the two-hour clock.
 
 ## Tried and failed: a profile seeded from the client's sign-in
 
-The server first kept a Chromium profile of its own, filled from the cookies of the client's WebView2 sign-in
-(`ProfileKeepingGoogleAccount`, `ChromiumGoogleBrowser`). Only the original WebView2 profile could renew that sign-in.
+The server first kept a Chromium profile of its own, filled from the cookies of the client's WebView2 sign-in.
+Only the original WebView2 profile could renew that sign-in.
 
 ## What works: the server's own Chrome
 
@@ -40,7 +40,3 @@ server account's keys volume. The browser permits sign-in pages from Facebook, M
 Running Chrome as a separate user would have required `CAP_SETUID` and `CAP_SETGID` for the server account that
 holds the secrets. The narrower seccomp rule avoided that. Another option was a sidecar reached over a Unix socket
 on a shared volume.
-
-To repeat the browser checks: build the solution, then from `tests/MessageLink.ContractTests`,
-`dotnet bin/Debug/net10.0/MessageLink.ContractTests.dll --chromium-smoke "<chrome.exe>" --bridge node ChromiumSmoke/pipe-bridge.js`
-on Windows, or `--chromium-smoke /usr/bin/chromium [--no-sandbox]` on Linux.

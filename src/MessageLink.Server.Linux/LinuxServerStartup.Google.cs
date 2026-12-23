@@ -16,8 +16,8 @@ namespace MessageLink.Server.Linux;
 /// Google wiring (<c>src/MessageLink.Server.Windows/WindowsServerStartup.cs</c>) on Linux: its ports and sign-ins, its
 /// restore and restart, and the threads and Chrome beside the sign-in keepers the composed server starts (its feed is
 /// the composition's, ServerFeeds). A server not started to restore never gets here: <see cref="LinuxGoogle.Prepare"/> refuses Google
-/// Messages then (<c>no_restore</c>), since a client's sign-in would seed a browser profile that no keeper renews.
-/// Instagram runs as it does without it; Google Voice stays refused.
+/// Messages then (<c>no_restore</c>), since nothing would renew its sign-in. Instagram runs as it does without it;
+/// Google Voice runs only beside the server's own Chrome.
 /// </summary>
 internal static partial class LinuxServerStartup
 {
@@ -26,34 +26,25 @@ internal static partial class LinuxServerStartup
     private static RestoreOnce GoogleRestores(bool voiceRuns) => new(voiceRuns ? [RestoreOnce.Messenger, RestoreOnce.Instagram, RestoreOnce.Google, RestoreOnce.Voice]
         : [RestoreOnce.Messenger, RestoreOnce.Instagram, RestoreOnce.Google]);
 
-    // The real restarter with Google's backend in it; the account keeps a browser profile of this host's own at every
-    // sign-in a client hands over. With Google Voice running (the server's own Chrome), its accounts are the real ones,
-    // behind a port that refuses the hand-over of cookies from a client.
+    // The real restarter with Google's backend in it. With Google Voice running (the server's own Chrome), its accounts
+    // are the real ones too, behind a port that refuses the hand-over of cookies from a client.
     private static ServerUnavailablePorts GooglePorts(LinuxGoogle withGoogle, IGoogleMessagesAccount account,
         GoogleVoiceAccounts voice, IGoogleVoiceAccounts voicePort, Action<string> log, ProviderAccounts accounts) =>
-        UnavailableProviders.PortsWithGoogle(new ServerHelperRestarter(accounts, log),
-            new ProfileKeepingGoogleAccount(account, withGoogle.Browser, withGoogle.Guard, refuseHandOver: withGoogle.RefusesHandOver), withGoogle.VoiceRuns ? voicePort : null);
+        UnavailableProviders.PortsWithGoogle(new ServerHelperRestarter(accounts, log), account, withGoogle.VoiceRuns ? voicePort : null);
 
-    // A sign-in in the server's own browser, only with a headed browser: it pairs through the backend's own account,
-    // since it keeps the profile it signed in with itself and a profile seeded from cookies
-    // (ProfileKeepingGoogleAccount) would replace it. Null when the host has no headed browser; the client then signs
-    // in in its own window. With the server's own Chrome the same window signs a Google Voice account in too (protocol
-    // 15): one object serves both, so only one sign-in runs at a time, and the Voice one adds the account to the real
-    // accounts (voicePort), never through the port that refuses a client's cookies. Messenger and Instagram too
+    // A sign-in by hand in the server's own Chrome, which stays running (MESSAGES_GOOGLE_CHROME=1): it pairs through the
+    // backend's own account, never through the port that refuses a client's cookies. Null without that Chrome. The same
+    // window signs a Google Voice account in too (protocol 15): one object serves both, so only one sign-in runs at a
+    // time, and the Voice one adds the account to the real accounts (voicePort). Messenger and Instagram too
     // (protocol 27), in the same Chrome and window on a throwaway profile each time: the same object again, so a Meta
     // sign-in and a Google one never run at once. Only where the server's own Chrome offers its sign-in at all;
     // elsewhere a PC signs them in in its own window.
     private static RemoteSignIns RemoteSignIn(LinuxGoogle? withGoogle, IGoogleMessagesAccount? account,
         IGoogleVoiceAccounts voicePort, Action<string> log)
     {
-        if (account is null || withGoogle is null) return new(null, null, null);
-        // Signed in by hand in the server's own Chrome, which stays running (MESSAGES_GOOGLE_CHROME=1).
-        if (withGoogle.Chrome is { } chrome)
-        {
-            var signIn = chrome.SignIn(account, log, withGoogle.Guard);
-            return new(signIn, signIn?.ForVoice(voicePort), signIn?.ForMeta(withGoogle.SignInProfilesRoot));
-        }
-        return new(withGoogle.SignIn is { } launcher ? new RemoteGoogleSignIn(launcher, withGoogle.Browser, account, log, withGoogle.Guard) : null, null, null);
+        if (account is null || withGoogle?.Chrome is not { } chrome) return new(null, null, null);
+        var signIn = chrome.SignIn(account, log, withGoogle.Guard);
+        return new(signIn, signIn?.ForVoice(voicePort), signIn?.ForMeta(withGoogle.SignInProfilesRoot));
     }
 
     /// <summary>

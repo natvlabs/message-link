@@ -1,13 +1,13 @@
 namespace MessageLink.App;
 
 /// <summary>
-/// What a browser keeps of a page it has shown that a kept profile does not need. A real Chrome, measured by the smoke
-/// run (<c>--chromium-signin-smoke</c>), keeps the text typed into a form field in its saved session
-/// (<c>Default/Sessions</c>, for restoring the tab) even with autofill and password saving off in <c>Preferences</c>;
-/// its history, autofill, saved-login, top-sites and address-prediction stores could hold an address or a typed value
-/// too. A profile is kept only without them (<see cref="GoogleSignInProfile.ReadyToKeep()"/>). The cookie store,
-/// <c>Local State</c> and <c>Preferences</c> (all a renewal loads) stay, so the sign-in does too. A profile of WebView2,
-/// on a PC, has another layout and none of these at these places.
+/// What a browser keeps of a page it has shown that a kept profile does not need. A real Chrome keeps the text typed
+/// into a form field in its saved session (<c>Default/Sessions</c>, for restoring the tab) even with autofill and
+/// password saving off in <c>Preferences</c>; its history, autofill, saved-login, top-sites and address-prediction
+/// stores could hold an address or a typed value too. A profile is kept only without them
+/// (<see cref="GoogleSignInProfile.ReadyToKeep()"/>). The cookie store, <c>Local State</c> and <c>Preferences</c> (all a
+/// renewal loads) stay, so the sign-in does too. A profile of WebView2, on a PC, has another layout and none of these at
+/// these places.
 /// </summary>
 internal static class ProfileScrub
 {
