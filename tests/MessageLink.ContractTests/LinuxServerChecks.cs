@@ -763,7 +763,7 @@ internal static class LinuxServerChecks
         Check(privateRoot > keys && privateRoot < composed && MessageLink.App.Services.Messenger.MessengerKeptAccount.PrivateRootVariable == "MESSAGES_HELPER_PRIVATE_ROOT"
             && File.ReadAllText(Path.Combine(RepositoryRoot(), "helpers", "Messenger", "helper", "storage.go")).Contains("const privateRootVariable = \"MESSAGES_HELPER_PRIVATE_ROOT\"", StringComparison.Ordinal),
             "the helper's private root is not set before the composition, or the two sides name it differently");
-        Check(program.IndexOf("ServerLease.TryAcquire", StringComparison.Ordinal) < program.IndexOf("AppLog.UseFile(\"server.log\"", StringComparison.Ordinal), "the log opens before the lease");
+        Check(InOrder(program, "ServerLease.TryAcquire", "AppLog.UseFile(\"server.log\""), "the log opens before the lease");
         foreach (var signal in new[] { "PosixSignal.SIGTERM", "PosixSignal.SIGINT" }) Check(program.Contains(signal, StringComparison.Ordinal), signal);
         Check(run.Contains("composed.StopAsync(budget, budget.Sends, BackupStopWait)", StringComparison.Ordinal) && run.Contains("HelperConnection.RefuseStarts = true;", StringComparison.Ordinal));
         // With Google, Google Voice's feed joins it whenever Voice runs here (left out, no Voice arrival reaches a

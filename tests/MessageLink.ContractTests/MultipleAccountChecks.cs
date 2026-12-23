@@ -458,8 +458,7 @@ internal static class MultipleAccountChecks
         Check(stopping.Elapsed < TimeSpan.FromSeconds(1) && pool.Added.All(account => account.InstagramOf()?.IsConnected != true), "an added account's stop waited with no helper running");
         var shutdown = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "MessageLink.Backends", "Services", "BackendShutdown.cs"));
         Check(shutdown.Contains("[.. Stops(provider.GetRequiredService<ProviderAccounts>()),", StringComparison.Ordinal)
-            && shutdown.IndexOf("[.. Stops(", StringComparison.Ordinal) < shutdown.IndexOf("HelperConnection.WithinAsync(", StringComparison.Ordinal)
-            && shutdown.IndexOf("HelperConnection.WithinAsync(", StringComparison.Ordinal) < shutdown.IndexOf("HelperConnection.StopAllAsync(", StringComparison.Ordinal),
+            && InOrder(shutdown, "[.. Stops(", "HelperConnection.WithinAsync(", "HelperConnection.StopAllAsync("),
             "added accounts are not stopped in the providers' bounded step, before the sweep");
         Console.WriteLine("PASS Shutdown stops every Google Messages, Messenger and Instagram account, the first and each added one, in the providers' bounded step, before the sweep");
     }

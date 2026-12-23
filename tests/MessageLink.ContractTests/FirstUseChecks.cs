@@ -413,7 +413,7 @@ internal static class FirstUseChecks
         // the person, and the tour waits.
         var window = Source("src/MessageLink.App/MainWindow.xaml.cs");
         Check(Regex.IsMatch(window, @"InitializeFirstRun\(\);\s*InitializeWelcome\(\);") &&
-            window.IndexOf("InitializeWelcome();", StringComparison.Ordinal) < window.IndexOf("InitializeStartupReveal();", StringComparison.Ordinal));
+            InOrder(window, "InitializeWelcome();", "InitializeStartupReveal();"));
         Check(Regex.IsMatch(window, @"if \(!welcomeDue\) ShowSettings\(true\);\s*RunPendingLaunch\(\);") && window.Contains("var welcome = !show && welcomeDue;", StringComparison.Ordinal));
         Check(Source("src/MessageLink.App/MainWindow.Shell.cs").Contains("if (AnswerWhileWelcome(request.Command, request.Origin))", StringComparison.Ordinal));
         var shortcuts = Source("src/MessageLink.App/MainWindow.Shortcuts.cs");
@@ -528,10 +528,9 @@ internal static class FirstUseChecks
         var begin = program.IndexOf("SampleMode.Begin();", StringComparison.Ordinal);
         Check(begin > 0 && begin < program.IndexOf("WinRT.ComWrappersSupport.InitializeComWrappers();", StringComparison.Ordinal) &&
             begin < program.IndexOf("ShellLayoutStore.Protector", StringComparison.Ordinal));
-        Check(program.IndexOf("SampleMode.SweepLeftovers();", StringComparison.Ordinal) > program.IndexOf("AppPaths.Settle(", StringComparison.Ordinal) &&
-            program.IndexOf("AppPaths.Settle(", StringComparison.Ordinal) > program.IndexOf("dataLock.WaitOne(0)", StringComparison.Ordinal));
+        Check(InOrder(program, "dataLock.WaitOne(0)", "AppPaths.Settle(", "SampleMode.SweepLeftovers();"));
         Check(program.Contains("SampleMode.PrepareNext(start.Environment);", StringComparison.Ordinal) &&
-            program.IndexOf("SampleMode.End();", StringComparison.Ordinal) > program.IndexOf("StartAgain(arguments, dataLock, started);", StringComparison.Ordinal));
+            InOrder(program, "StartAgain(arguments, dataLock, started);", "SampleMode.End();"));
         var app = Source("src/MessageLink.App/App.xaml.cs");
         var sample = app.IndexOf("if (SampleMode.Active)\n        {", StringComparison.Ordinal) is var at and > 0 ? at : app.IndexOf("if (SampleMode.Active)\r\n        {", StringComparison.Ordinal);
         Check(sample > 0 && sample < app.IndexOf("StartActivityServices(services);", StringComparison.Ordinal) &&
@@ -757,7 +756,7 @@ internal static class FirstUseChecks
         // Called from the constructor, ahead of the reveal (InitializeStartupReveal) and the layout restore.
         var constructor = Source("src/MessageLink.App/MainWindow.xaml.cs");
         Check(Regex.IsMatch(constructor, @"InitializeTray\(\);\s*InitializeFirstRun\(\);") &&
-            constructor.IndexOf("InitializeFirstRun();", StringComparison.Ordinal) < constructor.IndexOf("InitializeStartupReveal();", StringComparison.Ordinal));
+            InOrder(constructor, "InitializeFirstRun();", "InitializeStartupReveal();"));
         Console.WriteLine("PASS The crash notice sits with the list's notices, is opened before the first frame, and logs shown, dismissed and saved");
 
         var trayCode = Source("src/MessageLink.App/MainWindow.Tray.cs");
@@ -787,7 +786,7 @@ internal static class FirstUseChecks
         // The startup switch is written by Done only, and before any restart; the theme restart starts the same way
         // Settings' own does.
         Check(setup.Contains("if (outcome == \"done\" && view.HasStartupStep", StringComparison.Ordinal) &&
-            setup.IndexOf("await new SetupWrites(this).StartWithWindows(view.StartChosen);", StringComparison.Ordinal) < setup.IndexOf("await StartAgainAsync(\"\", \"setup theme restart\");", StringComparison.Ordinal));
+            InOrder(setup, "await new SetupWrites(this).StartWithWindows(view.StartChosen);", "await StartAgainAsync(\"\", \"setup theme restart\");"));
         Check(setup.Contains("SetupChoices.RestartsForTheme(AppPreferences.AppTheme, App.ThemeAtStart)", StringComparison.Ordinal));
         foreach (var write in new[] { "AppPreferences.AppTheme = theme;", "window.SetServiceBadges(on)", "Settings.Enabled = on", "Settings.SetOptions(Settings.Options with { Detail = detail })",
             "Settings.SetOptions(Settings.Options with { SenderPhoto = on })", "window.SetStartWithWindowsAsync(on, \"setup\")" })
@@ -821,8 +820,7 @@ internal static class FirstUseChecks
         // picture stays out of the accessibility tree; the restart is said beside Done only when the theme picked is
         // not the one this run started with.
         Check(page.IndexOf("Network=\"Google Messages\"", StringComparison.Ordinal) is > 0 and var gm && gm < page.IndexOf("Network=\"Messenger\"", StringComparison.Ordinal) &&
-            page.IndexOf("Network=\"Messenger\"", StringComparison.Ordinal) < page.IndexOf("Network=\"Google Voice\"", StringComparison.Ordinal) &&
-            page.IndexOf("Network=\"Google Voice\"", StringComparison.Ordinal) < page.IndexOf("Network=\"Instagram\"", StringComparison.Ordinal));
+            InOrder(page, "Network=\"Messenger\"", "Network=\"Google Voice\"", "Network=\"Instagram\""));
         Check(pageCode.Contains("foreach (var badge in new[] { BadgeGoogleMessages, BadgeMessenger, BadgeGoogleVoice, BadgeInstagram })", StringComparison.Ordinal) &&
             pageCode.Contains("HideFromAutomation(Picture);", StringComparison.Ordinal));
         Check(pageCode.Contains("Last && SetupChoices.RestartsForTheme(read().Theme, themeAtStart)", StringComparison.Ordinal) &&

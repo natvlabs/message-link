@@ -882,8 +882,7 @@ internal static class TailnetDoorChecks
                 string.Join(" | ", failingLines.All()));
             await failing!.StopAsync();            var page = RepoSource("src", "MessageLink.Server.Network", "ServerPage.Backups.cs");
             var reset = page[page.IndexOf("private async Task ResetAsync", StringComparison.Ordinal)..];
-            Check(reset.Contains("tailnetOutcome == \"not_left\" ? Para(", StringComparison.Ordinal) && reset.IndexOf("SignOutAll", StringComparison.Ordinal) < reset.IndexOf("await leave(TailnetLeaveWait)", StringComparison.Ordinal) &&
-                reset.IndexOf("await leave(TailnetLeaveWait)", StringComparison.Ordinal) < reset.IndexOf("ServerRestore.StageResetAsync", StringComparison.Ordinal) &&
+            Check(reset.Contains("tailnetOutcome == \"not_left\" ? Para(", StringComparison.Ordinal) && InOrder(reset, "SignOutAll", "await leave(TailnetLeaveWait)", "ServerRestore.StageResetAsync") &&
                 reset.Contains("if (ResetLeavesTailnet)", StringComparison.Ordinal), "the reset does not leave the tailnet before it is staged");
             Check(RepoSource("src", "MessageLink.Server.Windows", "ServerNetwork.cs").Contains("DesktopTrust = true, ResetLeavesTailnet = true,", StringComparison.Ordinal) &&
                 RepoSource("src", "MessageLink.Server.Network", "NetworkServerOptions.cs").Contains("public bool ResetLeavesTailnet { get; init; }", StringComparison.Ordinal) &&
@@ -965,7 +964,7 @@ internal static class TailnetDoorChecks
         Check(main.Contains("logtail.Disable()", StringComparison.Ordinal) && Regex.IsMatch(main, @"commands\(input, func\(\) \{[\s\S]*?\}\)\s*cancel\(\)\s*listener\.Close\(\)"),
             "the door uploads Tailscale's log or ignores its input ending");
         Check(Read("src", "MessageLink.Server.Linux", "LinuxServerRun.cs") is var run
-            && run.IndexOf("await network.StopAsync(", StringComparison.Ordinal) < run.IndexOf("await doors.StopAsync()", StringComparison.Ordinal), "the door stops before the host's drain");
+            && InOrder(run, "await network.StopAsync(", "await doors.StopAsync()"), "the door stops before the host's drain");
         Console.WriteLine("PASS Both images build the tailnet door from source with its modules' licences; the Unraid template, the install script and compose carry its switch, off; Dependabot watches it and a change to it rebuilds the images; it ends with the server, uploads nothing, and stops after the host's drain");
     }
 }

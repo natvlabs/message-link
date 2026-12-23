@@ -286,7 +286,7 @@ internal static class ServerSignInChecks
         // The composed server starts the first account's keeper in one place, the paced restore's own, for both servers.
         var engine = Source("src", "MessageLink.Server", "Composition", "ServerComposition.cs");
         Check(Regex.Matches(engine, "GoogleSignInKeeper>\\(\\)\\.Start\\(").Count == 1, "the keeper is started other than once");
-        Check(Regex.Matches(engine, "StartKeeper\\(stop\\)").Count == 1 && engine.IndexOf("StartKeeper(stop)", StringComparison.Ordinal) > engine.IndexOf("internal async Task PacedRestoreAsync", StringComparison.Ordinal),
+        Check(Regex.Matches(engine, "StartKeeper\\(stop\\)").Count == 1 && InOrder(engine, "internal async Task PacedRestoreAsync", "StartKeeper(stop)"),
             "the keeper is started other than by the paced restore");
         // Where the restore starts it (before the launch's connect and the other providers, as the window starts it as
         // it is built), and the launch's connect holding its mark and ending the load, are asked of the composed servers

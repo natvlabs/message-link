@@ -265,7 +265,7 @@ internal static class StoreUpdateChecks
         var launch = Read("src", "MessageLink.App", "App.xaml.cs");
         Check(app.Contains("WindowsStoreUpdates.RegisterRestart(RestartArgument(restartShown))") &&
             app.Contains("shown ? MessageLink.Presentation.Services.LaunchCommand.RestoredArgument : MessageLink.Presentation.Services.LaunchCommand.BackgroundArgument"));
-        Check(tray.Contains("NoteWindowShown(false)") && tray.IndexOf("NoteWindowShown(false)", StringComparison.Ordinal) > tray.IndexOf("private bool HideInTray(", StringComparison.Ordinal) &&
+        Check(InOrder(tray, "private bool HideInTray(", "NoteWindowShown(false)") &&
             shell.Contains("if (!args.DidVisibilityChange || !AppWindow.IsVisible) return;") && shell.Contains("NoteWindowShown(true)"));
         Check(app.IndexOf("RegisterRestart(MessageLink.Presentation.Services.LaunchCommand.RestoredFrontArgument)", StringComparison.Ordinal) is > 0 and var front &&
             front < app.IndexOf("storePort.InstallAsync()", StringComparison.Ordinal) && app.Contains("updateOrigin == \"person\" &&"));
@@ -278,11 +278,11 @@ internal static class StoreUpdateChecks
         // Anything of the package still running, or unreadable, keeps the install from starting, and waits out the
         // hold-off.
         Check(app.Contains("if (left > 0 || unreadable > 0 || storePort is null)") &&
-            app.IndexOf("if (left > 0", StringComparison.Ordinal) < app.IndexOf("storePort.InstallAsync()", StringComparison.Ordinal) &&
+            InOrder(app, "if (left > 0", "storePort.InstallAsync()") &&
             app.Contains("if (outcome != \"completed\") WindowsStoreUpdates.HoldOff(updateTiming.AfterFailure);"));
         // No install without the restart that brings the app back.
         Check(app.Contains("if (registration != \"ok\") { AppLog.Write(\"update check outcome=no_restart\"); return; }") &&
-            app.IndexOf("registration != \"ok\"", StringComparison.Ordinal) < app.IndexOf("new StoreUpdates(", StringComparison.Ordinal));
+            InOrder(app, "registration != \"ok\"", "new StoreUpdates("));
         // The schedule's install keeps the window rule through the quit; the person's leaves out only that.
         Check(app.Contains("StoreUpdatePolicy.Blocker(now, byPerson: origin == \"person\", updateTiming.HiddenLongEnough)") &&
             app.Contains("await main.PrepareUpdateQuitAsync()") && app.Contains("main.CloseForUpdateAsync(() => UpdateBlocker(origin), () =>"));

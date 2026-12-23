@@ -171,7 +171,7 @@ internal static partial class ServerPageChecks
             await using var site = await Site.StartAsync(Password, hermes: backend, admin: new Admin { Accounts = [] });
             var (cookie, token) = await SignedInAsync(site);
             var (_, home) = await site.GetAsync("/", cookie);
-            Check(home.Contains("id=\"row-hermes\"", StringComparison.Ordinal) && home.IndexOf("id=\"row-instagram\"", StringComparison.Ordinal) < home.IndexOf("id=\"row-hermes\"", StringComparison.Ordinal)
+            Check(InOrder(home, "id=\"row-instagram\"", "id=\"row-hermes\"")
                 && Regex.IsMatch(home, "id=\"row-hermes\".*?Not set up", RegexOptions.Singleline), "Hermes's line after Instagram's, not set up");
             Check((await site.GetAsync("/?section=hermes", cookie)).Response.Headers.Location?.OriginalString == "/manage/hermes", "a link to Hermes");
             Check((await site.GetAsync("/?section=hermes")).Response.Headers.Location?.OriginalString == "/login?section=hermes", "a link to Hermes, signed out");
@@ -728,7 +728,7 @@ internal static partial class ServerPageChecks
         // A link to a service with two accounts lands on the first of them, and opens neither: which one is the
         // person's to say.
         var toVoice = await Opened(ServerAccountProviders.GoogleVoice);
-        Check(toVoice.Contains("id=\"row-google-voice\"", StringComparison.Ordinal) && toVoice.IndexOf("id=\"row-google-voice\"", StringComparison.Ordinal) < toVoice.IndexOf("First &amp; number", StringComparison.Ordinal) && !toVoice.Contains("<details class=\"menu\" open>", StringComparison.Ordinal), "a link to Voice lands nowhere, or opens one of two");
+        Check(InOrder(toVoice, "id=\"row-google-voice\"", "First &amp; number") && !toVoice.Contains("<details class=\"menu\" open>", StringComparison.Ordinal), "a link to Voice lands nowhere, or opens one of two");
 
         // Until a conversation has loaded, the line under a name says what kind of account it is.
         Check(home.Contains("Messenger<small>Facebook account</small>", StringComparison.Ordinal), "an account with no name has no line under it");

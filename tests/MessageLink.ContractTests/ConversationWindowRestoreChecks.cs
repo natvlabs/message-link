@@ -191,7 +191,7 @@ internal static class ConversationWindowRestoreChecks
             && source.Contains("if (closed || below == 0 || attention.Engaged || GetForegroundWindow() == handle) return;", StringComparison.Ordinal)
             && place.Contains("SetWindowPos(below, HwndTop, 0, 0, 0, 0, NoSize | NoMove | NoActivate)", StringComparison.Ordinal)
             && place.Contains("conversation window restored below_ignored phase=", StringComparison.Ordinal)
-            && place.IndexOf("SetWindowPos(handle, below,", StringComparison.Ordinal) < place.IndexOf("RaiseAnchor(", StringComparison.Ordinal));
+            && InOrder(place, "SetWindowPos(handle, below,", "RaiseAnchor("));
         Check(source.Contains("private static readonly nint HwndTop = 0;", StringComparison.Ordinal) && !place.Contains("SWP_SHOWWINDOW", StringComparison.Ordinal));
         Console.WriteLine("PASS A reopened window's placement below is read back, and when Windows left it above the window in front, that window is raised over it without activating anything");
     }

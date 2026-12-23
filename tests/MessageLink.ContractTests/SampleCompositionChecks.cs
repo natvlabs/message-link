@@ -212,8 +212,7 @@ internal static class SampleCompositionChecks
         foreach (var path in folders.SelectMany(folder => Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)).Where(path => !Generated(path)))
             Check(!Regex.IsMatch(Regex.Replace(File.ReadAllText(path), "//[^\\r\\n]*", ""), "\\bAddBackends\\b"), Path.GetFileName(path) + " registers the backends");
         var app = Code("src/MessageLink.App/App.xaml.cs");
-        var configure = app.IndexOf("if (!LocalRequested) client = SampleConversations.Configure(collection);", StringComparison.Ordinal);
-        Check(configure > app.IndexOf("AddProtocolLocal(collection);", StringComparison.Ordinal) && configure < app.IndexOf("collection.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true", StringComparison.Ordinal),
+        Check(InOrder(app, "AddProtocolLocal(collection);", "if (!LocalRequested) client = SampleConversations.Configure(collection);", "collection.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true"),
             "every run that is not a server's client is not given the sample's composition before the container is built");
         Check(Code("src/MessageLink.App/Probes/ShellNavigationProbe.cs").Contains("SampleConversations.Configure(services);", StringComparison.Ordinal), "the shell navigation probe has a composition of its own");
         Check(Code("src/MessageLink.App/App.Protocol.cs").Contains("ClientPortRegistrations.AddLocal(collection, ProtocolSeams.CreateLocal);", StringComparison.Ordinal), "a client of the server is not given the client's ports");

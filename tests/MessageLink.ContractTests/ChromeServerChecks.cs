@@ -1546,7 +1546,7 @@ internal static class ChromeServerChecks
         Check(app.Length == 0, string.Join(",", app));
         // A host without the switch runs the Chromium browser.
         var google = Read("src", "MessageLink.Server.Linux", "GoogleBrowser", "LinuxGoogle.cs");
-        Check(google.Contains("if (options.GoogleChrome && PrepareChrome(", StringComparison.Ordinal) && google.IndexOf("if (options.GoogleChrome", StringComparison.Ordinal) < google.IndexOf("File.Exists(options.Chromium)", StringComparison.Ordinal));
+        Check(google.Contains("if (options.GoogleChrome && PrepareChrome(", StringComparison.Ordinal) && InOrder(google, "if (options.GoogleChrome", "File.Exists(options.Chromium)"));
         Check(LinuxServerOptions.Parse([], name => name == "MESSAGES_GOOGLE" ? "1" : null) is { Google: true, GoogleChrome: false }, "Chrome mode needs its own switch");
         var withoutSwitch = new LinuxGoogle(new ChromiumGoogleBrowser(new FakeChromium(_ => null), _ => { }), "/keys/Google", new FakeChromium(_ => null));
         Check(withoutSwitch.Chrome is null && withoutSwitch.RemoteSignInOffered && ReferenceEquals(withoutSwitch.KeeperBrowser, withoutSwitch.Browser), "without the switch the host keeps the Chromium browser");

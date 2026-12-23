@@ -79,7 +79,7 @@ internal static class WindowsServerChecks
             && screen.Contains("if (!newCopy) primary.Style", StringComparison.Ordinal) && screen.Contains("new Expander", StringComparison.Ordinal) && screen.Contains("IsExpanded = open", StringComparison.Ordinal)
             && Source("src", "MessageLink.App", "MainWindow.Welcome.cs").Contains("ShowServerScreenAsync(elsewhere: true)", StringComparison.Ordinal),
             "a new copy's server screen doesn't put its own server first");
-        Check(screen.IndexOf("case ServerPage.NotSetUp when newCopy:", StringComparison.Ordinal) < screen.IndexOf("case ServerPage.NotSetUp:", StringComparison.Ordinal),
+        Check(InOrder(screen, "case ServerPage.NotSetUp when newCopy:", "case ServerPage.NotSetUp:"),
             "the plain not-set-up case would take a new copy first");
         Check(MessageLink.App.Services.ServerStanding.Offered(new MessageLink.App.Services.ProtocolChoice(MessageLink.App.Services.HostingMode.Local, [], OwnServer: true)),
             "a PC that runs its own server isn't offered the Server screen");
@@ -648,18 +648,4 @@ internal static class WindowsServerChecks
     }
 
     internal static string Source(params string[] parts) => File.ReadAllText(Path.Combine([RepositoryRoot(), .. parts]));
-
-    /// <summary>Whether <paramref name="text"/> holds all of <paramref name="parts"/>, the first of each in this order.
-    /// One that is missing fails, where comparing two indexes takes its -1 for the earliest and passes.</summary>
-    internal static bool InOrder(string text, params string[] parts)
-    {
-        var last = -1;
-        foreach (var part in parts)
-        {
-            var at = text.IndexOf(part, StringComparison.Ordinal);
-            if (at <= last) return false;
-            last = at;
-        }
-        return true;
-    }
 }

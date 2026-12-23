@@ -252,8 +252,7 @@ internal static class StartupProgressChecks
         var xaml = Source("src/MessageLink.App/MainWindow.xaml");
         var header = xaml[xaml.IndexOf("x:Name=\"ScopePills\"", StringComparison.Ordinal)..];
         header = header[..header.IndexOf("x:Name=\"ChatNotices\"", StringComparison.Ordinal)];
-        var dot = header.IndexOf("<views:StartupDot x:Name=\"StartupDot\" Grid.Column=\"1\"/>", StringComparison.Ordinal);
-        Check(dot > header.IndexOf("x:Name=\"FilterGroupBorder\"", StringComparison.Ordinal) && dot < header.IndexOf("x:Name=\"ChatHeaderActions\"", StringComparison.Ordinal));
+        Check(InOrder(header, "x:Name=\"FilterGroupBorder\"", "<views:StartupDot x:Name=\"StartupDot\" Grid.Column=\"1\"/>", "x:Name=\"ChatHeaderActions\""));
         Check(Source("src/MessageLink.App/MainWindow.ChatMenu.cs").Contains("Views.StartupDot.Place(StartupDot, wrap, ChatHeaderActions.DesiredSize.Width, ScopePills.ColumnSpacing)", StringComparison.Ordinal));
         var view = Source("src/MessageLink.App/Views/StartupDot.cs");
         Check(view.Contains("Low = .3f, High = .85f, Resting = .6f", StringComparison.Ordinal) && view.Contains("TimeSpan.FromMilliseconds(1800)", StringComparison.Ordinal) &&

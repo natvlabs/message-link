@@ -501,7 +501,7 @@ internal static class ServerPipeChecks
         // The pipe is the user's, on the instance the data root names, with a token the server makes in its own folder.
         Check(run.Contains("PipeEndpoint.PipeNameForCurrentUser(AppPaths.InstanceSuffix)", StringComparison.Ordinal) && run.Contains("new ClientToken(AppPaths.Combine(\"Server\")", StringComparison.Ordinal));
         // It is opened before the restore, and a server that cannot take it ends with the refusal's exit code.
-        Check(run.IndexOf("ServeAsync(composed, shell)", StringComparison.Ordinal) < run.IndexOf("composed.StartRunAsync(", StringComparison.Ordinal) && run.Contains("Volatile.Write(ref exitCode, 3)", StringComparison.Ordinal));
+        Check(InOrder(run, "ServeAsync(composed, shell)", "composed.StartRunAsync(") && run.Contains("Volatile.Write(ref exitCode, 3)", StringComparison.Ordinal));
         Check(Read("src", "MessageLink.Server.Windows", "Program.cs").Contains("run.ExitCode", StringComparison.Ordinal));
         // The provider gate is still the server's alone: the pipe code never names it, and only the restore opens it
         // (asked of the composed servers, ServerCompositionChecks).

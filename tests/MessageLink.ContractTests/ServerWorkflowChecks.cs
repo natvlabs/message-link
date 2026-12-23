@@ -107,7 +107,7 @@ internal static class ServerWorkflowChecks
         var imageJob = image[image.IndexOf("\n  image:\n", StringComparison.Ordinal)..];
         Check(imageJob.Contains("\n    permissions:\n      contents: read\n      packages: write\n      id-token: write\n", StringComparison.Ordinal)
             && imageJob.Contains("password: ${{ secrets.GITHUB_TOKEN }}", StringComparison.Ordinal)
-            && imageJob.IndexOf("cosign sign --yes \"$IMAGE@$DIGEST\"", StringComparison.Ordinal) > imageJob.IndexOf("docker/build-push-action", StringComparison.Ordinal)
+            && InOrder(imageJob, "docker/build-push-action", "cosign sign --yes \"$IMAGE@$DIGEST\"")
             && imageJob.Contains("DIGEST: ${{ steps.build.outputs.digest }}", StringComparison.Ordinal),
             "the image job does not push with its own token and sign the pushed digest keylessly");
         // A dry run moves nothing and keeps out of the group: GitHub cancels a waiting run when another joins its

@@ -1,4 +1,4 @@
 // Every suite waits through Waits: plain Until(...) and Within(...).
 global using static Waits;
-// Every suite finds the repository through Repository: plain RepositoryRoot().
+// Every suite finds the repository through Repository: plain RepositoryRoot(), and InOrder(...) for the order of what one holds.
 global using static Repository;

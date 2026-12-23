@@ -698,12 +698,12 @@ internal static class ServerLocalFixChecks
         // (ServerCompositionChecks); the pipe's step comes after the first state is complete (the pipe listens only
         // then).
         var run = Source("src", "MessageLink.Server.Windows", "ServerRun.cs");
-        Check(run.IndexOf("step.Took(\"pipe\")", StringComparison.Ordinal) > run.IndexOf("await served.StartAsync()", StringComparison.Ordinal));
+        Check(InOrder(run, "await served.StartAsync()", "step.Took(\"pipe\")"));
         Check(Source("src", "MessageLink.Server", "ProtocolServer.cs").Contains("step.Took(\"host.first_state\")", StringComparison.Ordinal));
         // The warm-up begins once this process holds the lease and the mutex, and reads and writes nothing of the data
         // root.
         var program = Source("src", "MessageLink.Server.Windows", "Program.cs");
-        Check(program.IndexOf("ServerWarmUp.Start();", StringComparison.Ordinal) > program.IndexOf("Refused(\"mutex_held\")", StringComparison.Ordinal));
+        Check(InOrder(program, "Refused(\"mutex_held\")", "ServerWarmUp.Start();"));
         var warm = Source("src", "MessageLink.Server.Windows", "ServerWarmUp.cs");
         Check(!Regex.IsMatch(warm, @"\bFile\.|\bDirectory\.|AppPaths|ServerLease|ClientToken|PrivateState|Sqlite"), "the warm-up touches the data root");
         Console.WriteLine("PASS The start logs each of its steps as 'server compose step=<word> ms=<n>' in order, the pipe's step after the first state, and the warm-up begins after the lease and touches no file");
