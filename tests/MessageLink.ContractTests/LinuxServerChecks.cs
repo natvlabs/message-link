@@ -666,7 +666,7 @@ internal static class LinuxServerChecks
         var spawned = 0;
         var previousSpawn = HelperConnection.AfterSpawn;
         var previousAllowed = HelperConnection.Allowed;
-        HelperConnection.AfterSpawn = () => Interlocked.Increment(ref spawned);
+        HelperConnection.AfterSpawn = _ => Interlocked.Increment(ref spawned);
         HelperConnection.Allowed = UnavailableProviders.Runs;
         var live = HelperConnection.LiveCount;
         ComposedServer? composed = null;

@@ -114,7 +114,8 @@ internal static class HelperLifecycleChecks
         try
         {
             var live = HelperConnection.LiveCount;
-            var before = Process.GetProcessesByName("findstr").Length;
+            // The processes started below and given up, each held open so its id stays its own.
+            var discarded = new List<Process>();
             using var context = new SingleThreadContext();
             await context.RunAsync(async () =>
             {
@@ -129,7 +130,7 @@ internal static class HelperLifecycleChecks
 
                 try
                 {
-                    HelperConnection.AfterSpawn = () => HelperConnection.RefuseStarts = true;
+                    HelperConnection.AfterSpawn = id => { discarded.Add(Process.GetProcessById(id)); HelperConnection.RefuseStarts = true; };
                     try { _ = await HelperConnection.StartAsync(FindText, "x"); throw new Exception("Helper started during shutdown"); }
                     catch (IOException) { }
                 }
@@ -137,7 +138,7 @@ internal static class HelperLifecycleChecks
                 Check(HelperConnection.LiveCount == live);
 
                 using var giveUp = new CancellationTokenSource();
-                HelperConnection.AfterSpawn = giveUp.Cancel;
+                HelperConnection.AfterSpawn = id => { discarded.Add(Process.GetProcessById(id)); giveUp.Cancel(); };
                 try
                 {
                     try { _ = await HelperConnection.StartAsync(FindText, "x", giveUp.Token); throw new Exception("Helper kept after its caller gave up"); }
@@ -147,8 +148,12 @@ internal static class HelperLifecycleChecks
                 Check(HelperConnection.LiveCount == live);
             });
             // The two discarded processes are ended, not left running.
-            await Until(() => Process.GetProcessesByName("findstr").Length <= before, "the discarded processes ending");
-            Check(Process.GetProcessesByName("findstr").Length == before);
+            Check(discarded.Count == 2);
+            foreach (var process in discarded)
+            {
+                Check(await ExitsWithinAsync(process, Waits.Patience));
+                process.Dispose();
+            }
             Check(lines.Any(line => line.StartsWith("helper start name=findstr job=ok spawn_ms=", StringComparison.Ordinal) && line.EndsWith(" thread=pool", StringComparison.Ordinal)));
             Check(lines.Contains("helper start refused name=findstr reason=shutdown"));
             Check(lines.All(line => line.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '=' or '_' or '-')));

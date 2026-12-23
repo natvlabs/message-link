@@ -49,7 +49,7 @@ internal static class LinuxInstagramChecks
         var previousSpawn = HelperConnection.AfterSpawn;
         var previousAllowed = HelperConnection.Allowed;
         var previousTrace = HelperConnection.Trace;
-        HelperConnection.AfterSpawn = () => Interlocked.Increment(ref spawned);
+        HelperConnection.AfterSpawn = _ => Interlocked.Increment(ref spawned);
         HelperConnection.Allowed = UnavailableProviders.Runs;
         HelperConnection.Trace = line => { lock (traces) traces.Add(line); };
         var live = HelperConnection.LiveCount;

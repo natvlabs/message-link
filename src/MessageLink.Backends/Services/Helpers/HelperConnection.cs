@@ -55,7 +55,7 @@ internal sealed class HelperConnection : IAsyncDisposable
         var spawned = await Task.Run(() =>
         {
             var started = Spawn(executable, arguments, environment);
-            AfterSpawn?.Invoke();
+            AfterSpawn?.Invoke(started.Process.Id);
             return started;
         }, CancellationToken.None);
         // Shutdown, or the caller giving up, may have come while the process was starting: nothing owns it yet, so it
@@ -73,8 +73,9 @@ internal sealed class HelperConnection : IAsyncDisposable
         }
         return new HelperConnection(spawned, true);
     }
-    // Runs on the pool right after a process has started, so the harness can begin a shutdown at that moment.
-    internal static Action? AfterSpawn { get; set; }
+    // Runs on the pool right after a process has started, with its id, so the harness can begin a shutdown at that
+    // moment and follow the process.
+    internal static Action<int>? AfterSpawn { get; set; }
     // A connection over a process that is not one (a stand-in helper the harness answers for: HelperSupervisor's fake),
     // served exactly as a started helper is: its requests, events, mutations, seal and close. It joins the live set as
     // one does.

@@ -969,7 +969,7 @@ internal static class ServerCompositionChecks
     {
         public const string Version = "9.9.9";
         private readonly Func<string, bool>? allowed = MessageLink.App.Services.Helpers.HelperConnection.Allowed;
-        private readonly Action? afterSpawn = MessageLink.App.Services.Helpers.HelperConnection.AfterSpawn;
+        private readonly Action<int>? afterSpawn = MessageLink.App.Services.Helpers.HelperConnection.AfterSpawn;
         private int spawned;
         public readonly string Windows = Temporary(), Linux = Temporary(), KeysRoot = Temporary();
         public LinuxServerKeys? Keys;
@@ -978,7 +978,7 @@ internal static class ServerCompositionChecks
         public Scratch()
         {
             MessageLink.App.Services.Helpers.HelperConnection.Allowed = _ => false;
-            MessageLink.App.Services.Helpers.HelperConnection.AfterSpawn = () => Interlocked.Increment(ref spawned);
+            MessageLink.App.Services.Helpers.HelperConnection.AfterSpawn = _ => Interlocked.Increment(ref spawned);
         }
 
         public (ComposedServer Windows, ComposedServer Linux) Compose(List<string> lines, bool restore = true)
