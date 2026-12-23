@@ -2,6 +2,7 @@
 # (tools/MessageLink.SampleServer): builds the server, names it in MESSAGES_SAMPLE_SERVER, and runs Gradle's
 # unit tests, each of which starts its own server on 127.0.0.1 in a temporary folder. Nothing reaches a real server or account.
 # The JDK, the Android SDK and Gradle come from the main checkout's .local, as Build.ps1's do.
+# Without -Tests it also compiles the tests that run on a device (app/src/androidTest; docs/android.md), which nothing else builds.
 # -NoBuild uses the sample server already built (one running locks its files).
 param([string]$Tests, [switch]$NoBuild, [switch]$WriteFixture)
 $ErrorActionPreference = 'Stop'
@@ -41,6 +42,6 @@ $env:MESSAGES_PUSH_FIXTURE = Join-Path $repo 'tests\MessageLink.ContractTests\Fi
 & (Join-Path $here 'Build-Tailnet.ps1')
 if (-not $?) { throw 'The Tailscale node did not build.' }
 
-$filter = if ($Tests) { @('--tests', $Tests) } else { @() }
-& $gradle --console=plain -p $here '-Dorg.gradle.daemon.idletimeout=1800000' ':app:testDebugUnitTest' @filter
+[string[]]$tasks = if ($Tests) { ':app:testDebugUnitTest', '--tests', $Tests } else { ':app:compileDebugAndroidTestKotlin', ':app:testDebugUnitTest' }
+& $gradle --console=plain -p $here '-Dorg.gradle.daemon.idletimeout=1800000' @tasks
 if ($LASTEXITCODE -ne 0) { throw 'The protocol checks failed.' }

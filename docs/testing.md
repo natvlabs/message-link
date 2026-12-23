@@ -1,22 +1,22 @@
 # How Message Link is tested
 
-Every layer that checks Message Link, what each one catches and leaves out, and the rules for running them. The
-figures were measured on 0.1.514.
+Every layer that checks Message Link, what each one catches and leaves out, and the rules for running them.
 
-- **Contract harness** (`tests/MessageLink.ContractTests`): 3837 checks in 367 suites, about 95 s in parallel shards
-  and about 7 min with `--serial`. It holds the server engine both servers run, the protocol over three transports,
-  the Windows app's logic and `mlink`.
+- **Contract harness** (`tests/MessageLink.ContractTests`): about two minutes in parallel shards and ten with
+  `--serial`. It holds the server engine both servers run, the protocol over three transports, the Windows app's logic
+  and `mlink`.
 - **`--only` runs**: the suites and checks whose names hold a word, for working on one area. They never count as a
   full run.
-- **Windows checks** (`tools/MessageLink.WindowsChecks`): checks of app code that needs Windows' own APIs.
+- **Windows checks** (`tools/MessageLink.WindowsChecks`): checks of app code that needs Windows' own APIs. A full
+  harness run includes them, except the waveform checks.
 - **Native probes** (`src/MessageLink.App/Probes`, Debug builds only): history, merged, message and navigation on
   synthetic services, plus the shell, tray and session-end scripts. They open windows.
-- **Android** (`android\Build.ps1`, `android\Test-Protocol.ps1`): 764 JVM tests in 102 files, run against the sample
-  server and the harness's shared fixtures.
+- **Android** (`android\Build.ps1`, `android\Test-Protocol.ps1`): JVM tests, run against the sample server and the
+  harness's shared fixtures.
 - **Sample server** (`tools/MessageLink.SampleServer`): the real network door over made-up people on four made-up
   accounts. A fixture for the Android tests, `mlink` and the server page, not a suite of its own.
-- **Go helper tests**: 766 test functions (Messenger 423, Google Messages 150, Instagram 105, Google Voice 59,
-  the tailnet door and PC node 29), run by each helper's `Build.ps1`.
+- **Go helper tests**: Messenger, Google Messages, Instagram, Google Voice, the tailnet door and the PC node, each run
+  by its `Build.ps1`.
 - **Video decoder** (`docker/messages-server/video-still/tests`): attacks the Linux server's decoder isolation from
   inside, then decodes real, damaged and hostile samples. Run by the server image's build, which fails with it.
 - **Hooks** (`.githooks`): pre-commit and commit-msg refuse dashes, private words, phone numbers and malformed
@@ -92,10 +92,12 @@ server assembly. A contract project build alone can leave those files missing or
 protection, the pasted-photo encoder, the protected notification records, the count of helpers left running from
 the install folder, and the size a recording is decoded to for its waveform.
 
-**How to run it.** `dotnet run --project tools\MessageLink.WindowsChecks`, after changing one of those. Add
-`-- recordings` to run only the waveform checks. Don't add a check that uses `MediaTranscoder` in a loop: Windows makes a
-graphics device for each of its jobs, and enough of them at once can take the display driver down. The full run leaves its
-scratch records under `.local\notification-store-check` in the folder it is run from.
+**How to run it.** A full harness run starts the built program and fails if it is missing or older than its source. It
+leaves out the waveform checks, which time decodes: after changing the waveform, run
+`dotnet run --project tools\MessageLink.WindowsChecks -- recordings`. Without `-- recordings` the program runs all of them
+and leaves scratch records under `.local\notification-store-check` in the folder it is run from. Don't add a check that
+uses `MediaTranscoder` in a loop: Windows makes a graphics device for each of its jobs, and enough of them at once can
+take the display driver down.
 
 **What it leaves out.** Real data. It uses synthetic data and never reads the clipboard or the app's data folder.
 
@@ -121,8 +123,9 @@ session-end probes on a scratch server. Release builds compile no probe (`tools\
 **What it catches.** The phone's protocol client against a real sample server on the PC's JVM, and the phone's own
 reading of the harness's fixtures (account health, shared rows, saved messages, a sealed push).
 
-**How to run it.** `android\Build.ps1`, then `android\Test-Protocol.ps1`. `-WriteFixture` rewrites the shared-rows
-fixture after a deliberate change. `docs/android.md` covers the tools and the emulator.
+**How to run it.** `android\Build.ps1`, then `android\Test-Protocol.ps1`, which also compiles the tests that need a
+device. `-WriteFixture` rewrites the shared-rows fixture after a deliberate change. `docs/android.md` covers the tools,
+the emulator and the device tests.
 
 **What it leaves out.** The Tailscale node's native half, which a JVM can't load, and loopback. Loopback is `::1` on
 Android and 127.0.0.1 on the JVM, so a JVM pass proves nothing about it. Screens are reviewed on the emulator by hand.

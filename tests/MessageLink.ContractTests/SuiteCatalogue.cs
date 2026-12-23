@@ -464,6 +464,7 @@ internal static class SuiteCatalogue
         Of(ClientCompositionChecks.RunAsync, 0.2),
         Of(CompositionFixtureChecks.RunAsync, 0.1),
         Of(WindowPortChecks.Run, 0.1),
+        Of(SeparateProgramChecks.RunAsync, 1.7),
     ];
 
     // Throws at start-up when two entries share a name, which shard lists address them by.
