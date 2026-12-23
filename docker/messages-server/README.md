@@ -697,8 +697,9 @@ Each release build reuses cached helpers and locked .NET dependencies, installs 
 `CHROME_REFRESH`, so it fetches the newest stable Chrome and updates the base image's packages
 (`apt-get upgrade` in both runtime stages). It does not move the pinned base-image digests or the
 .NET and Go versions; those need source changes, and Dependabot opens a pull request when one moves. Nor does it move
-FFmpeg, which is linked into the program that makes video stills: the upstream watch opens an issue when a newer
-release is out (`docs/development.md`, Helpers).
+FFmpeg, which is linked into the program that makes video stills. The [upstream watch](../../.github/scripts/upstream-watch.js)
+compares release tags when enabled. Check the fixes on the matching release branch too, then follow the
+[FFmpeg update instructions](../../docs/development.md#helpers).
 
 Cleanup keeps the newest three images, all images from the last ten days and the one tagged `latest`.
 Deleting older images and their signatures requires the Admin role from step 1.
