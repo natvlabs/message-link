@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,7 +69,7 @@ func TestReplacedClientKeepsTheAccountAndHandsTheAppTheRenewedSession(t *testing
 	old := libgv.NewClient(map[string]string{"SID": "s", "__Secure-1PSIDTS": "old"})
 	old.AuthUser = "1"
 	a.client = old
-	a.replaceClient(map[string]string{"SID": "s", "__Secure-1PSIDTS": "fresh"})
+	a.replaceClient(map[string]string{"SID": "s", "HSID": "h", "SSID": "ss", "APISID": "a", "SAPISID": "sa", "__Secure-1PSIDTS": "fresh"})
 	current := a.current()
 	if current == old || current.AuthUser != "1" || current.GetCookies()["__Secure-1PSIDTS"] != "fresh" {
 		t.Fatal("expected a new client with the renewed cookies for the same account")
@@ -93,7 +95,7 @@ func TestRuntimeReadRecoversOnceWithoutShortLivedCookies(t *testing.T) {
 	sink := &capture{}
 	a := newAdapter(&output{encoder: json.NewEncoder(sink)})
 	defer a.stop()
-	old := newSessionClient(map[string]string{"SID": "synthetic", "__Secure-1PSID": "synthetic", "__Secure-1PSIDTS": "stale", "SIDCC": "stale"}, "")
+	old := newSessionClient(map[string]string{"SID": "synthetic", "HSID": "h", "SSID": "ss", "APISID": "a", "SAPISID": "sa", "__Secure-1PSID": "synthetic", "__Secure-1PSIDTS": "stale", "SIDCC": "stale"}, "")
 	if generation := a.installClient(old); generation != 1 {
 		t.Fatalf("first client generation = %d, want 1", generation)
 	}
@@ -154,11 +156,11 @@ func TestStaleClientEventsAreIgnoredAndCurrentCookieEventHasGeneration(t *testin
 	defer a.stop()
 	old := newSessionClient(map[string]string{"SID": "old"}, "")
 	a.installClient(old)
-	a.replaceClient(map[string]string{"SID": "current"})
+	a.replaceClient(map[string]string{"SID": "current", "HSID": "h", "SSID": "ss", "APISID": "a", "SAPISID": "sa"})
 	sink.lines = nil
-	a.handleEvent(1, context.Background(), &libgv.CookieChanged{Cookies: map[string]string{"SID": "stale"}})
-	a.handleEvent(2, context.Background(), &libgv.CookieChanged{Cookies: map[string]string{"SID": "current"}})
-	if len(sink.lines) != 1 || !strings.Contains(sink.lines[0], `"generation":2`) || strings.Contains(sink.lines[0], "stale") {
+	a.handleEvent(1, context.Background(), &libgv.CookieChanged{})
+	a.handleEvent(2, context.Background(), &libgv.CookieChanged{})
+	if len(sink.lines) != 1 || !strings.Contains(sink.lines[0], `"generation":2`) || !strings.Contains(sink.lines[0], `"SID":"current"`) {
 		t.Fatalf("only current cookie event with generation belongs on the pipe: %v", sink.lines)
 	}
 }
@@ -176,7 +178,7 @@ func TestRefusedPhotoLeavesTheSessionAlone(t *testing.T) {
 		return &gvproto.RespGetAccount{}, nil
 	}
 	calls := 0
-	a.downloadAttachment = func(_ context.Context, client *libgv.Client, _ string) ([]byte, string, error) {
+	a.downloadAttachment = func(_ context.Context, client *libgv.Client, _ string, _ mediaSource) ([]byte, string, error) {
 		calls++
 		return nil, "", refused()
 	}
@@ -226,4 +228,30 @@ func diagnosticLines(lines []string) []string {
 		}
 	}
 	return diagnostics
+}
+
+// An answer that removes a cookie the sign-in needs is not handed to the app to save, so a restart still has the last
+// good sign-in. Any other change is.
+func TestCookiesOfAnEndedSignInAreNotSaved(t *testing.T) {
+	good := map[string]string{"SID": "s", "HSID": "h", "SSID": "ss", "APISID": "a", "SAPISID": "sa", "NID": "n"}
+	for _, name := range []string{"SID", "HSID", "SSID", "APISID", "SAPISID", "NID"} {
+		sink := &capture{}
+		a := newAdapter(&output{encoder: json.NewEncoder(sink)})
+		cookies := maps.Clone(good)
+		delete(cookies, name)
+		generation := a.installClient(newSessionClient(cookies, ""))
+		a.handleEvent(generation, context.Background(), &libgv.CookieChanged{})
+		handed := slices.ContainsFunc(sink.lines, func(line string) bool { return strings.Contains(line, `"event":"cookies"`) })
+		if handed != (name == "NID") {
+			t.Fatalf("without %s, handed to the app: %v", name, handed)
+		}
+		// A client that took over with such a set is used, and not saved either.
+		sink.lines = nil
+		a.replaceCurrent(a.current(), newSessionClient(cookies, ""))
+		a.stop()
+		handed = slices.ContainsFunc(sink.lines, func(line string) bool { return strings.Contains(line, `"event":"cookies"`) })
+		if handed != (name == "NID") {
+			t.Fatalf("replaced without %s, handed to the app: %v", name, handed)
+		}
+	}
 }

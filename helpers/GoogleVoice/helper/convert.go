@@ -193,7 +193,7 @@ func convertMessage(chatID string, message *gvproto.Message) voiceMessage {
 }
 
 func convertAttachment(attachment *gvproto.Attachment) voiceAttachment {
-	converted := voiceAttachment{ID: attachment.GetID(), Mime: attachment.GetMimeType(),
+	converted := voiceAttachment{ID: attachment.GetID(), Mime: attachmentMime(attachment),
 		Unsupported: attachment.GetStatus() == gvproto.Attachment_NOT_SUPPORTED}
 	var chosen *gvproto.Attachment_Metadata
 	for _, size := range attachment.GetMetadata() {
