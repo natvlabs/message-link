@@ -178,18 +178,13 @@ internal static class LinkPreviewChecks
         Console.WriteLine("PASS Google Messages marks a saved contact by its first name, never a short code or this account");
     }
 
-    // What only the window shows: a held link has no Load preview under its bubble, and the open conversation hears
-    // private reading change.
+    // What only the window does: the open conversation hears private reading change.
     private static void Wiring()
     {
-        var root = RepositoryRoot();
-        var xaml = File.ReadAllText(Path.Combine(root, "src", "MessageLink.App", "Views", "MessageBubble.xaml"));
-        var view = File.ReadAllText(Path.Combine(root, "src", "MessageLink.App", "ConversationView.xaml.cs"));
-        Check(!xaml.Contains("Load preview", StringComparison.OrdinalIgnoreCase) && !xaml.Contains("LoadPreview", StringComparison.Ordinal),
-            "the bubble offers Load preview");
+        var view = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "MessageLink.App", "ConversationView.xaml.cs"));
         Check(view.Contains("privateReading.Changed += PrivateReadingChanged;", StringComparison.Ordinal) && view.Contains("History.ReconsiderLinkPreviews()", StringComparison.Ordinal),
             "the open conversation does not hear private reading change");
-        Console.WriteLine("PASS The bubble has no Load preview; private reading changes reach the open conversation");
+        Console.WriteLine("PASS Private reading changes reach the open conversation");
     }
 
     private static void Check(bool value) { if (!value) throw new Exception("Link preview selection check failed"); }

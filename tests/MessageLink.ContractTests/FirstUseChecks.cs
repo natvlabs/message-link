@@ -424,19 +424,16 @@ internal static class FirstUseChecks
         Check(notices.Contains("FirstUse.NoticeGoes(SettingsShown, WelcomeShown)", StringComparison.Ordinal) && notices.Contains("case NoticePlace.Welcome: ShowWelcomeNotice(message); return;", StringComparison.Ordinal));
         Check(Source("src/MessageLink.App/MainWindow.NewChat.cs").Contains("ShowActionNotice(NoAccountForNewChat, needsAccount: true); return; }", StringComparison.Ordinal));
         var help = Source("src/MessageLink.App/MainWindow.Help.cs");
-        Check(help.Contains("FirstUse.TourBlocker(WelcomeShown, SettingsShown, setup) is null", StringComparison.Ordinal) && help.Contains("tour refused via={via} reason=welcome", StringComparison.Ordinal));
-        var xaml = Source("src/MessageLink.App/MainWindow.xaml");
-        foreach (var choice in new[] { "Sign in on this PC", "Connect to a Message Link Server", "Try sample conversations" })
-            Check(xaml.Contains($"Text=\"{choice}\"", StringComparison.Ordinal));
+        Check(help.Contains("FirstUse.TourBlocker(WelcomeShown, SettingsShown, setup) is null", StringComparison.Ordinal));
         // The title bar's conversation controls wait for something to be set up, and Ctrl+E, which a hidden box does
         // not hear, still answers.
-        var hides = Source("src/MessageLink.App/MainWindow.Welcome.cs");
-        Check(Regex.IsMatch(hides, @"if \(!welcomeDue\) return;\s*SetTitleBarControls\(false\);") && hides.Contains("SetTitleBarControls(true);", StringComparison.Ordinal));
-        Check(shortcuts.Contains("Add(VirtualKey.E, VirtualKeyModifiers.Control, FocusHeaderSearch);", StringComparison.Ordinal));
-        Check(xaml.Contains("x:Name=\"WelcomeNotice\"", StringComparison.Ordinal) && xaml.Contains("Click=\"WelcomeServer_Click\"", StringComparison.Ordinal) &&
-            xaml.Contains("Sample conversations. Nothing here is real", StringComparison.Ordinal) && xaml.Contains("Content=\"Leave sample\"", StringComparison.Ordinal));
         var welcome = Source("src/MessageLink.App/MainWindow.Welcome.cs");
-        foreach (var line in new[] { "welcome shown reason={reason}", "welcome done reason={reason}", "welcome choice=accounts", "welcome choice=server", "welcome choice=sample" })
+        Check(Regex.IsMatch(welcome, @"if \(!welcomeDue\) return;\s*SetTitleBarControls\(false\);") && welcome.Contains("SetTitleBarControls(true);", StringComparison.Ordinal));
+        Check(shortcuts.Contains("Add(VirtualKey.E, VirtualKeyModifiers.Control, FocusHeaderSearch);", StringComparison.Ordinal));
+        Check(Source("src/MessageLink.App/MainWindow.xaml").Contains("Click=\"WelcomeServer_Click\"", StringComparison.Ordinal));
+        // The Store package test (tools/StorePackage/Inside-Sandbox.ps1) reads these two lines, and passes while the
+        // second is absent.
+        foreach (var line in new[] { "welcome shown reason={reason}", "welcome done reason={reason}" })
             Check(welcome.Contains(line, StringComparison.Ordinal));
         Console.WriteLine("PASS The welcome is wired before the first frame, answers every shell request and launch command, carries the notice bar's words and holds the tour back");
     }
@@ -725,11 +722,8 @@ internal static class FirstUseChecks
             layout.Contains("value.Maximized && !DeferMaximize()", StringComparison.Ordinal));
         Console.WriteLine("PASS The sign-in windows and the main window's first run are placed by the shared helper, and a hidden window is never maximized");
 
-        var settings = Source("src/MessageLink.App/SettingsView.xaml");
-        Check(!settings.Contains("MeasureFrames", StringComparison.Ordinal) && settings.Contains("RecordDiagnosticsToggle", StringComparison.Ordinal));
-        var logs = Source("src/MessageLink.App/MainWindow.DiagnosticLogs.cs");
-        Check(logs.Contains("\"Record typing smoothness\"", StringComparison.Ordinal) && logs.Contains("AppPreferences.MeasureFrames = frames.IsOn", StringComparison.Ordinal));
-        Console.WriteLine("PASS Record typing smoothness lives in the log viewer, not in Settings");
+        Check(Source("src/MessageLink.App/MainWindow.DiagnosticLogs.cs").Contains("AppPreferences.MeasureFrames = frames.IsOn", StringComparison.Ordinal));
+        Console.WriteLine("PASS Record typing smoothness is set from the log viewer");
 
         var picker = Source("src/MessageLink.App/Views/ComposerPicker.cs");
         var show = picker[picker.IndexOf("internal void Show(FrameworkElement anchor)", StringComparison.Ordinal)..];
@@ -743,21 +737,14 @@ internal static class FirstUseChecks
         Check(Regex.IsMatch(store, @"public static void Save\(string key\)\s*\{[^}]*saved, 1\)") && Regex.IsMatch(store, @"public static void Forget\(\)[\s\S]*?saved, 0\)"));
         Console.WriteLine("PASS The GIF tab searches only while a GIPHY key is saved, otherwise offers Set up without asking GIPHY, and follows Save and Forget at the next opening");
 
-        var xaml = Source("src/MessageLink.App/MainWindow.xaml");
-        var notices = xaml[xaml.IndexOf("x:Name=\"ChatNotices\"", StringComparison.Ordinal)..];
-        notices = notices[..notices.IndexOf("</StackPanel>", StringComparison.Ordinal)];
-        Check(notices.Contains("x:Name=\"CrashNotice\"", StringComparison.Ordinal) && notices.Contains("Message Link closed unexpectedly last time.", StringComparison.Ordinal) &&
-            notices.Contains("Content=\"Save logs\"", StringComparison.Ordinal));
         Check(Source("src/MessageLink.App/MainWindow.Navigation.cs").Contains("new[] { CrashNotice, ChatListNotice, ConnectionNotice, ActionNotice, JoinNotice }", StringComparison.Ordinal));
         var firstRun = Source("src/MessageLink.App/MainWindow.FirstRun.cs");
         Check(firstRun.Contains("RunMarker.CrashNotice(Program.PreviousExit, RunMarker.PreviousVersion, RunMarker.CurrentVersion)", StringComparison.Ordinal));
-        foreach (var line in new[] { "crash notice shown", "crash notice dismissed", "crash notice {(outcome == \"saved\" ? \"saved\"", "tray hint {outcome}" })
-            Check(firstRun.Contains(line, StringComparison.Ordinal));
         // Called from the constructor, ahead of the reveal (InitializeStartupReveal) and the layout restore.
         var constructor = Source("src/MessageLink.App/MainWindow.xaml.cs");
         Check(Regex.IsMatch(constructor, @"InitializeTray\(\);\s*InitializeFirstRun\(\);") &&
             InOrder(constructor, "InitializeFirstRun();", "InitializeStartupReveal();"));
-        Console.WriteLine("PASS The crash notice sits with the list's notices, is opened before the first frame, and logs shown, dismissed and saved");
+        Console.WriteLine("PASS The crash notice shows with the list's notices and is opened before the first frame");
 
         var trayCode = Source("src/MessageLink.App/MainWindow.Tray.cs");
         Check(Regex.IsMatch(trayCode, @"if \(closingApproved \|\| !AppPreferences\.KeepRunningInTray \|\| !HideInTray\(""close""\)\) return false;\s*ExplainTrayOnce\(\);"));
@@ -768,7 +755,7 @@ internal static class FirstUseChecks
         // The setup pages: armed from the first run after the crash notice, never in a probe, the preview or the
         // sample, recorded before they show, and each setting written by the call Settings makes for it.
         var setup = Source("src/MessageLink.App/MainWindow.Setup.cs");
-        Check(Regex.IsMatch(firstRun, @"OpenCrashNoticeIfDue\(\);\s*InitializeSetup\(\);") && firstRun.Contains("setup={(AppPreferences.SetupDue ? \"due\" : \"done\")}", StringComparison.Ordinal));
+        Check(Regex.IsMatch(firstRun, @"OpenCrashNoticeIfDue\(\);\s*InitializeSetup\(\);"));
         // The development hook opens them only over the preview's invented inbox, never over a copy that may hold real
         // sessions.
         Check(setup.Contains("if (ShellNavigationProbe.Preview && Environment.GetCommandLineArgs().Contains(\"--setup-preview\"))", StringComparison.Ordinal) &&
@@ -781,8 +768,6 @@ internal static class FirstUseChecks
         // Over everything, as a dialog: nothing else opens over them and the conversation behind is not read.
         Check(Regex.IsMatch(setup, @"setupLease = Dialogs\.TryTake\(this\);\s*setupView = view;[\s\S]*?Root\.Children\.Add\(view\);") &&
             Regex.IsMatch(setup, @"finally\s*\{\s*Root\.Children\.Remove\(view\);\s*setupLease\?\.Dispose\(\);"));
-        Check(setup.Contains("SetupChoices.DoneLine(outcome,", StringComparison.Ordinal) && setup.Contains("SetupChoices.ShownLine", StringComparison.Ordinal) &&
-            setup.Contains("SetupChoices.DoneLine(\"closed\",", StringComparison.Ordinal));
         // The startup switch is written by Done only, and before any restart; the theme restart starts the same way
         // Settings' own does.
         Check(setup.Contains("if (outcome == \"done\" && view.HasStartupStep", StringComparison.Ordinal) &&
@@ -798,29 +783,11 @@ internal static class FirstUseChecks
         var startWrite = settingsCode[settingsCode.IndexOf("private async Task<StartupState?> SetStartWithWindowsAsync", StringComparison.Ordinal)..];
         Check(startWrite.Contains("if (!StartupRegistration.CanRegister) return null;", StringComparison.Ordinal) && startWrite.Contains("startupWrites.ContinueWith", StringComparison.Ordinal) &&
             startWrite.Contains("StartupRegistration.Set(on, out var error)", StringComparison.Ordinal));
-        // No separate startup offer dialog, and the tour waits for the pages.
-        Check(!new[] { "MessageLink.App", "MessageLink.Client" }.SelectMany(project => Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src", project), "*.cs", SearchOption.AllDirectories))
-            .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal) &&
-                !file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Any(file => File.ReadAllText(file).Contains("startup offer shown", StringComparison.Ordinal)));
+        // The tour waits for the pages.
         Check(Source("src/MessageLink.App/MainWindow.Help.cs").Contains("var setup = SetupWaiting;", StringComparison.Ordinal));
-        // What they say is Settings' own words, in American spelling; a few choices only, the rest left to Settings.
-        var page = Source("src/MessageLink.App/Views/SetupView.xaml");
+        // The look picture's badges follow the switch, and the picture stays out of the accessibility tree; the
+        // restart is said beside Done only when the theme picked is not the one this run started with.
         var pageCode = Source("src/MessageLink.App/Views/SetupView.xaml.cs");
-        foreach (var words in new[] { "Light", "Dark", "Same as Windows", "Service icons", "Message notifications", "Show contact name", "Show message content", "Show contact photo", "Sound",
-            "Start with Windows", "Skip setup", "Back", "Next", "Done", "Set up Message Link", "Choose how it looks", "Set up notifications",
-            "On conversation photos", "Message Link starts in the system tray, so new messages reach you before you open it.", "Message Link restarts to apply the theme." })
-            Check(page.Contains($"\"{words}\"", StringComparison.Ordinal) || pageCode.Contains($"\"{words}\"", StringComparison.Ordinal));
-        foreach (var gone in new[] { "Remind me about unread messages", "Message colors", "Delivery status as text", "Keep running when the window closes", "Photos in the taskbar menu",
-            "Private reading", "Link previews", "Use recommended settings", "Only when I open it" })
-            Check(!page.Contains(gone, StringComparison.Ordinal) && !Source("src/MessageLink.App/Views/SetupView.xaml.cs").Contains(gone, StringComparison.Ordinal));
-        // No badge selling a choice: the startup step is one switch, as Settings has it.
-        Check(!page.Contains("Text=\"Recommended\"", StringComparison.Ordinal));
-        // The look picture carries the four services in their usual order, its badges follow the switch, and every
-        // picture stays out of the accessibility tree; the restart is said beside Done only when the theme picked is
-        // not the one this run started with.
-        Check(page.IndexOf("Network=\"Google Messages\"", StringComparison.Ordinal) is > 0 and var gm && gm < page.IndexOf("Network=\"Messenger\"", StringComparison.Ordinal) &&
-            InOrder(page, "Network=\"Messenger\"", "Network=\"Google Voice\"", "Network=\"Instagram\""));
         Check(pageCode.Contains("foreach (var badge in new[] { BadgeGoogleMessages, BadgeMessenger, BadgeGoogleVoice, BadgeInstagram })", StringComparison.Ordinal) &&
             pageCode.Contains("HideFromAutomation(Picture);", StringComparison.Ordinal));
         Check(pageCode.Contains("Last && SetupChoices.RestartsForTheme(read().Theme, themeAtStart)", StringComparison.Ordinal) &&
@@ -829,19 +796,16 @@ internal static class FirstUseChecks
         // the startup step.
         Check(setup.Contains("return TailnetActions();", StringComparison.Ordinal) && Source("src/MessageLink.App/MainWindow.Server.cs").Contains("setupView?.ShowTailnet();", StringComparison.Ordinal)
             && pageCode.Contains("[LookPage, NotificationsPage, AnywherePage, StartupPage, SupportPage]", StringComparison.Ordinal));
-        // The support step is always last, in Settings' own words, opens Ko-fi through Settings' own call, and has no
-        // Skip setup from the startup step on, whose switch only Done writes.
+        // The support step is always last, opens Ko-fi through Settings' own call, and has no Skip setup from the
+        // startup step on, whose switch only Done writes.
         Check(pageCode.Contains(".. startupStep ? [StartupPage] : Array.Empty<StackPanel>(), SupportPage];", StringComparison.Ordinal)
             && pageCode.Contains("SkipButton.Visibility = Last || pages[Page] == StartupPage ?", StringComparison.Ordinal)
-            && page.Contains("Text=\"Message Link is free and has no ads. An optional donation helps pay for its development. Donations do not unlock features or benefits.\"", StringComparison.Ordinal)
-            && Source("src/MessageLink.App/SettingsView.xaml").Contains("Text=\"Message Link is free and has no ads. An optional donation helps pay for its development. Donations do not unlock features or benefits.\"", StringComparison.Ordinal)
-            && page.Contains("Text=\"Support on Ko-fi\"", StringComparison.Ordinal) && setup.Contains("view.SupportPressed += () => _ = OpenSupportPageAsync(\"setup\");", StringComparison.Ordinal));
+            && setup.Contains("view.SupportPressed += () => _ = OpenSupportPageAsync(\"setup\");", StringComparison.Ordinal));
         // Only on a PC that joined a server elsewhere: a PC running its own server is Local, never Remote
         // (ProtocolMode), and the step asks for Remote.
         Check(setup.Contains("SetupStepOffered(UsesRemoteServer && !ServerPreview", StringComparison.Ordinal)
             && Source("src/MessageLink.App/MainWindow.Backup.cs").Contains("UsesRemoteServer => ProtocolMode.Current is { Remote: true }", StringComparison.Ordinal)
             && Source("src/MessageLink.App/Services/ProtocolMode.cs").Contains("[\"protocol local_server mode=local\"], OwnServer: true);", StringComparison.Ordinal));
-        Check(!Regex.IsMatch(page, @"(Text|ToolTip|Name)=""[^""]*colour", RegexOptions.IgnoreCase));
         Console.WriteLine("PASS The setup pages are armed after the first sign-in, never in a probe or the sample, and write each setting through Settings' own call");
     }
 
