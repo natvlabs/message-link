@@ -284,6 +284,12 @@ internal static class ProtocolSharedMergeChecks
         (await host.RowsAsync()).FirstOrDefault(row => row.Key == MergesKey)?.Value is { ValueKind: JsonValueKind.Array } value
             ? JsonSerializer.Deserialize<MergedConversation[]>(value.GetRawText()) : raw ? null : [];
 
+    // The peer has put once, and lost. Only a put the server answered counts: one that failed with its connection is the
+    // same write, which goes again on the next.
+    private static void LostOnce(Peer peer, string what, [CallerLineNumber] int line = 0) =>
+        Check(peer.Lines.Count("^shared put n=") == 1 && peer.Lines.Has("^shared put n=1 conflicts=1 "),
+            what + ": " + string.Join(" | ", peer.Lines.All.Where(said => said.StartsWith("shared put ", StringComparison.Ordinal))), line);
+
     private static async Task<KeptBook?> HostLabelsAsync(TestServer host) =>
         (await host.RowsAsync()).FirstOrDefault(row => row.Key == LabelsKey)?.Value is { } value ? JsonSerializer.Deserialize<KeptBook>(value.GetRawText()) : null;
 
@@ -755,6 +761,8 @@ internal static class ProtocolSharedMergeChecks
         using var b = new Peer(host, root.Sub("b"));
         await b.ReadyAsync();
         b.Cut();
+        // Until B notices, a change is tried on the closed connection first.
+        await Until(() => !b.Client.IsConnected, "B losing the server");
         var mine = await b.Merges.MergeAsync("B's", [Person("messenger:u1"), Person("messenger:u2")]);
         // Meanwhile a newer build writes the row in a shape this one does not read.
         await host.Store.PutAsync(new StatePutParams(ProtocolClient.NewOperationId(), [new SharedWrite(MergesKey, JsonSerializer.SerializeToElement(new { groups = 2 }))]));
@@ -764,7 +772,8 @@ internal static class ProtocolSharedMergeChecks
         await Until(() => b.Dropped == 1, "B's merges abandoned");
         Check(b.Lines.Has("^shared follow failed error=JsonException$"));
         await b.SettledAsync("B's write dropped");
-        Check((await HostMergesAsync(host, raw: true)) is null && b.Lines.Count("^shared put ") == 1, "B wrote over a row it cannot read");
+        Check((await HostMergesAsync(host, raw: true)) is null, "B wrote over a row it cannot read");
+        LostOnce(b, "B's write was not sent once and lost");
         var refused = false;
         try { await b.Merges.SetMutedAsync(mine, true, null); }
         catch (InvalidOperationException) { refused = true; }
@@ -803,6 +812,8 @@ internal static class ProtocolSharedMergeChecks
         await b.ReadyAsync();
         await window.OpenAsync();
         b.Cut();
+        // Until B notices, a change is tried on the closed connection first.
+        await Until(() => !b.Client.IsConnected, "B losing the server");
         var mine = await b.Merges.MergeAsync("B's", [Person("messenger:m1"), Person("messenger:m2")]);
         // B's merge is on the server already (as if its write was taken and the answer lost), so B's write, conditional
         // on no row, loses to B's own merge.
@@ -819,7 +830,7 @@ internal static class ProtocolSharedMergeChecks
         // Fixed: nothing signals that the code under test decided to do nothing.
         await Task.Delay(100);
         lock (window.Told) Check(window.Told.Count == 0, string.Join(" | ", window.Told));
-        Check(b.Lines.Count("^shared put ") == 1, "B wrote its merge again");
+        LostOnce(b, "B wrote its merge again");
         Console.WriteLine("PASS A merge made again over a host row that already holds it is already done: nothing is left out, said or written again");
     }
 
