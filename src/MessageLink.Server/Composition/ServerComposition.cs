@@ -448,6 +448,10 @@ internal sealed class ComposedServer(ServerLayout layout, ServiceProvider servic
         signIn.EndStartupLoad();
     }
 
+    /// <summary>The most a stop waits for a removed account to be forgotten: short, and with the PC's wait for a backup
+    /// inside the slack of its stop's worst case (ServerStopBounds). A check sets its own.</summary>
+    internal TimeSpan ForgetWait { get; set; } = TimeSpan.FromSeconds(2);
+
     /// <summary>
     /// The end of a run, after the host has stopped its restore and closed its doors, in one order on both servers: a
     /// backup being written stops and leaves no file behind (its temporary is removed): the run waits up to
@@ -455,8 +459,9 @@ internal sealed class ComposedServer(ServerLayout layout, ServiceProvider servic
     /// still holding the slot (one started by hand: Back up now, Check latest); then what runs beside the keepers
     /// closes (the image's Chrome, gently, so its cookies are on disk); then the providers close within
     /// <paramref name="budget"/> (BackendShutdown: a send already on the wire gets its own bound, and is never resent),
-    /// and the server is disposed. False when a backup was still running when the wait ended: a restore or a reset
-    /// applied after this run must not run beside it.
+    /// what the server is still forgetting of a removed account gets <see cref="ForgetWait"/>, and the server is
+    /// disposed. False when a backup was still running when the wait ended: a restore or a reset applied after this run
+    /// must not run beside it.
     /// </summary>
     public async Task<bool> StopAsync(ShutdownBudget budget, TimeSpan scheduleWait, TimeSpan slotWait)
     {
@@ -472,6 +477,10 @@ internal sealed class ComposedServer(ServerLayout layout, ServiceProvider servic
             await BackendShutdown.StopAsync(services, budget).ConfigureAwait(false);
         }
         catch (Exception failure) { log($"server stop error={failure.GetType().Name}"); }
+        // Before Dispose, which cuts a forget off: nothing forgets a removed account again, so its copies and scheduled
+        // messages would stay for good.
+        try { await host.Forgotten.WaitAsync(ForgetWait).ConfigureAwait(false); }
+        catch (TimeoutException) { log("server stop forget_still_running"); }
         try { Dispose(); } catch (Exception) { }
         return idle;
     }

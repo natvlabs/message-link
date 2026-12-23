@@ -25,6 +25,7 @@ internal static class ServerCompositionChecks
         Layout();
         await ComposedAsync();
         await CleanupDuringLoadAsync();
+        await EndDuringForgetAsync();
         await OneAssemblyAsync();
         await StopCheckAsync();
         await RestoreOrderAsync();
@@ -72,6 +73,79 @@ internal static class ServerCompositionChecks
             Directory.Delete(keysRoot, true);
         }
         Console.WriteLine("PASS A scratch server finishes its startup reads before its folder is deleted");
+    }
+
+    // An account removed just before its server ends: nothing awaits what the server forgets of it, so each way of
+    // ending waits for that, a run's stop only so long. The key is pinned after the start has read without one, as a
+    // session saved later gives one, so the forget is the first to need shared.db. It is held inside that first
+    // transaction, with the file open and the schedule's part still to come.
+    private static async Task EndDuringForgetAsync()
+    {
+        foreach (var (name, end, wait) in new (string, Func<ComposedServer, Task<bool>>, TimeSpan)[]
+        {
+            ("the clean-up", async composed => { await HarnessServer.DisposeComposedAsync(composed); return true; }, Waits.Patience),
+            ("the stop", StopAsync, Waits.Patience),
+            ("the stop past its wait", StopAsync, TimeSpan.FromMilliseconds(20)),
+        })
+        {
+            var root = Temporary();
+            var keysRoot = Temporary();
+            var lines = new List<string>();
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var release = new ManualResetEventSlim();
+            void Log(string line)
+            {
+                lock (lines) lines.Add(line);
+                if (line != "shared store created") return;
+                opened.TrySetResult();
+                release.Wait(Waits.Patience);
+            }
+
+            var (keys, refusal) = LinuxServerKeys.Prepare(root, keysRoot, _ => { });
+            Check(keys is not null, "keys: " + refusal);
+            var composed = LinuxServerStartup.Compose(root, keys!, Log);
+            composed.ForgetWait = wait;
+            Task<bool>? ending = null;
+            try
+            {
+                // Every other reader of shared.db has ended before there is a key to read it by: the start's, the repeats
+                // and the schedule's first pass, which follows its load by itself.
+                await Within(Task.WhenAll(Field<Task>(composed.Host, "startupReads"), composed.Host.Repeats!.StopAsync()));
+                await Until(() => composed.Host.Scheduled.Idle, pass => pass != Task.CompletedTask && pass.IsCompleted, "the schedule's first pass");
+                Check(await composed.Shared.Space.PinAsync(SharedRig.LocalKey, "import") == SpacePin.Pinned);
+                composed.Host.Services.AccountEnded!("messenger", null);
+                await Within(opened.Task);
+                ending = end(composed);
+                if (wait == Waits.Patience)
+                {
+                    // Nothing says a stop has come to its wait, so one that does not wait is given time to end.
+                    await Task.WhenAny(ending, Task.Delay(200));
+                    Check(!ending.IsCompleted, name + " did not wait for a removed account's forget");
+                    release.Set();
+                }
+                Check(await Within(ending), name + " said a backup was still running");
+                lock (lines) Check(lines.Contains("scheduled account ended removed=0") == release.IsSet && lines.Contains("server stop forget_still_running") == !release.IsSet,
+                    name + ": " + string.Join("|", lines));
+            }
+            finally
+            {
+                release.Set();
+                await Within(ending ?? HarnessServer.DisposeComposedAsync(composed));
+                // Behind the held read, which a stop past its wait leaves running.
+                await Within(composed.Shared.ReadLiveAsync("none"));
+                Directory.Delete(root, true);
+                Directory.Delete(keysRoot, true);
+            }
+        }
+        Console.WriteLine("PASS A server that ends just after an account's removal finishes forgetting the account first; a run's stop waits only so long, says so, and answers as before");
+
+        // A stop refuses helper starts for the whole process, and the harness's later suites start helpers.
+        static async Task<bool> StopAsync(ComposedServer composed)
+        {
+            var refused = MessageLink.App.Services.Helpers.HelperConnection.RefuseStarts;
+            try { return await composed.StopAsync(ShutdownBudget.Normal, TimeSpan.Zero, TimeSpan.Zero); }
+            finally { MessageLink.App.Services.Helpers.HelperConnection.RefuseStarts = refused; }
+        }
     }
 
     // The start's restore paced by its ledger, once for both servers (ComposedServer.PacedRestoreAsync). Each way the
