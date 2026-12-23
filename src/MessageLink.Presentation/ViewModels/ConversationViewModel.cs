@@ -618,26 +618,29 @@ public sealed partial class ConversationViewModel(IChatReader reader, Conversati
     private static readonly TimeSpan OlderLoadWaitStep = TimeSpan.FromMilliseconds(50);
 
     [RelayCommand(CanExecute = nameof(CanLoadOlder))]
-    private Task LoadOlderAsync()
+    private Task LoadOlderAsync() => ReadOlderAsync(draws: true);
+
+    private Task ReadOlderAsync(bool draws)
     {
         if (olderLoad is { IsCompleted: false } running && olderLoadGeneration == generation) return running;
         olderLoadGeneration = generation;
-        return olderLoad = LoadOlderWhenFreeAsync();
+        return olderLoad = LoadOlderWhenFreeAsync(draws);
     }
 
-    private async Task LoadOlderWhenFreeAsync()
+    private async Task LoadOlderWhenFreeAsync(bool draws)
     {
         var asked = generation;
         for (var waits = 0; IsBusy && waits < OlderLoadWaits && asked == generation; waits++) await Task.Delay(OlderLoadWaitStep);
         if (IsBusy || asked != generation) return;
-        await LoadOlderCoreAsync();
+        await LoadOlderCoreAsync(draws);
     }
 
-    private async Task LoadOlderCoreAsync()
+    private async Task LoadOlderCoreAsync(bool draws)
     {
         if (current is null || selection is null) return;
         if (window is not null) { await LoadWindowOlderAsync(); return; }
-        if (LowerFloor())
+        if (!draws) KeepDrawnRows();
+        else if (LowerFloor())
         {
             // Held rows below the floor, drawn with nothing read.
             var drawnBefore = Messages.Count; var drawStarted = System.Diagnostics.Stopwatch.GetTimestamp();

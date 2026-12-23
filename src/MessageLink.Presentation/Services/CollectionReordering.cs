@@ -4,6 +4,24 @@ namespace MessageLink.Presentation.Services;
 
 public static class CollectionReordering
 {
+    /// <summary>Makes <paramref name="listed"/> show what is wanted, in its order, touching only what differs: a row that is
+    /// still wanted stays the object it was, so a list bound to it keeps those rows drawn and the reader's place.</summary>
+    /// <param name="same">Whether a listed row already shows a wanted one.</param>
+    /// <param name="make">The row for a wanted one not listed yet.</param>
+    public static void Match<TRow, TWanted>(ObservableCollection<TRow> listed, IReadOnlyList<TWanted> wanted,
+        Func<TRow, TWanted, bool> same, Func<TWanted, TRow> make)
+    {
+        for (var at = 0; at < wanted.Count; at++)
+        {
+            var found = at;
+            while (found < listed.Count && !same(listed[found], wanted[at])) found++;
+            if (found >= listed.Count) { listed.Insert(at, make(wanted[at])); continue; }
+            // What stood before it is wanted later or not at all.
+            while (found-- > at) listed.RemoveAt(at);
+        }
+        while (listed.Count > wanted.Count) listed.RemoveAt(listed.Count - 1);
+    }
+
     // A single row moving down should not remove/reinsert every intervening row.
     public static bool TrySingleMove<T>(ObservableCollection<T> current, IReadOnlyList<T> desired)
     {

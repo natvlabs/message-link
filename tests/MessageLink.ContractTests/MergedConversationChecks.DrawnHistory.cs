@@ -128,6 +128,32 @@ internal static partial class MergedConversationChecks
         }
         Console.WriteLine("PASS An open draws its newest rows; Load earlier draws the held rest with nothing read, then reads");
 
+        // Shared content reads the same history without drawing it: everything held at once, then further back, and the rows
+        // drawn behind it stay as they were until the reader scrolls to them.
+        held.Hold(chat.Id, f.Backend.Rows[chat.Id], moreOlder: true, fresh: true);
+        held.Older(chat.Id, [Message(chat.Id, "older", -10)], false);
+        held.OlderReads = 0;
+        foreach (var everyRowDrawn in new[] { false, true })
+        {
+            if (everyRowDrawn)
+            {
+                held.Hold(chat.Id, f.Backend.Rows[chat.Id], moreOlder: true, fresh: true);
+                held.Older(chat.Id, [Message(chat.Id, "older", -10)], false);
+                held.OlderReads = 0;
+            }
+            using var history = new ConversationViewModel(f.Reader, new ConversationCache(), merges: f.Merges, copies: held);
+            await history.OpenAsync(chat);
+            if (everyRowDrawn) Check(history.DrawEveryHeldRow());
+            var rows = history.Messages.ToArray();
+            Check(history.Held is { HasMore: true } all && all.Messages.Count == 100 && all.Messages[0].Id == "f0" && held.OlderReads == 0);
+            await history.ReadEarlierAsync();
+            Check(held.OlderReads == 1 && history.Held is { HasMore: false } read && read.Messages.Count == 101 && read.Messages[0].Id == "older");
+            Check(history.HasMore && history.Messages.SequenceEqual(rows));
+            while (history.HasMore) await history.LoadOlderCommand.ExecuteAsync(null);
+            Check(history.Messages.Count == 101 && history.Messages[0].Message.Id == "older" && held.OlderReads == 1);
+        }
+        Console.WriteLine("PASS Shared content reads what is held and further back without drawing a row, and scrolling draws it with nothing read again");
+
         // Reached at once, with a page of what led up to it: the same for a quote, a reminder and a search result.
         held.Hold(chat.Id, f.Backend.Rows[chat.Id], moreOlder: true, fresh: true);
         held.OlderReads = 0;

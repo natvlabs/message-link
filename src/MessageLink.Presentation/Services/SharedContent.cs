@@ -3,7 +3,12 @@ using MessageLink.Core.Messaging;
 namespace MessageLink.Presentation.Services;
 
 public enum SharedContentKind { Media, Links, Files, Audio }
-public sealed record SharedContentItem(ChatMessage Message, MessageAttachment? Attachment, Uri? Link, string Title);
+public sealed record SharedContentItem(ChatMessage Message, MessageAttachment? Attachment, Uri? Link, string Title)
+{
+    /// <summary>Whether the other draws the same row. A reaction or a receipt changes the message and not what it shared.</summary>
+    public bool Draws(SharedContentItem other) => Title == other.Title && Attachment == other.Attachment &&
+        Link?.AbsoluteUri == other.Link?.AbsoluteUri && MessageIdentity.Key(Message) == MessageIdentity.Key(other.Message);
+}
 
 // A read-only projection of available history. A linked preview is a link, not a second photograph.
 public static class SharedContent
