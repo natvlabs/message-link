@@ -12,8 +12,8 @@ github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e h1:MRM5ITcdelLK2j1
 github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e/go.mod h1:XV66xRDqSt+GTGFMVlhk3ULuV0y9ZmzeVGR4mloJI3M=
 github.com/stretchr/testify v1.12.0 h1:K6Mr6jO9JICuend/5xzTM03ydSV3vdNRYAdPSukj8uI=
 github.com/stretchr/testify v1.12.0/go.mod h1:bOYBZb5qJ00vPzWfIqBUZPaxK8jWiXc6d3ErP4Ca9Gw=
-go.mau.fi/util v0.12.0 h1:SJ25LGT2bpPzQoEnUtiDfDetX4jecQnXTMKtSSFHM/s=
-go.mau.fi/util v0.12.0/go.mod h1:vTMsJgSmfkF4nGZv8J/J+i4d+T5DfODM0ny/h2APgJ8=
+go.mau.fi/util v0.12.1-0.20261216160501-f1666fa6a536 h1:EbRIlFAGAKIBr409kaVz2NoA9hNi8kxMoP8X8NwrPXs=
+go.mau.fi/util v0.12.1-0.20261216160501-f1666fa6a536/go.mod h1:vTMsJgSmfkF4nGZv8J/J+i4d+T5DfODM0ny/h2APgJ8=
 golang.org/x/crypto v0.62.0 h1:fnfBGeDTM7ALeYoo88VbAksoKfWscObCOiUvImAbwZo=
 golang.org/x/crypto v0.62.0/go.mod h1:qywgRrkk8CUzHAezvsBJWGQjrBXHTAgebh8POubonFg=
 golang.org/x/exp v0.0.0-20261214193729-c46b427933ef h1:lIpDzNkfs0p31r/ptfVr5C+tBx/pyio4ZwxcKZgmCFI=
