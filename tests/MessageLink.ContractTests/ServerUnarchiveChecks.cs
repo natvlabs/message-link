@@ -733,19 +733,11 @@ internal static class ServerUnarchiveChecks
         Check(!app.Contains("IncomingMessageUnarchiver", StringComparison.Ordinal) && app.Contains("new NotificationRealtimeFeed(", StringComparison.Ordinal),
             "the window returns conversations to the inbox itself");
         // Every server runs it over its shared state's merges and says so in its state, for apps installed from before:
-        // asked of the composed servers and the sample (ServerCompositionChecks).
-        // Only the two servers give their host one; the app hosts nothing.
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories))
-        {
-            var name = Path.GetRelativePath(RepositoryRoot(), file).Replace('\\', '/');
-            if (Clean(name).Contains("new ServerUnarchive(", StringComparison.Ordinal))
-                Check(name is "src/MessageLink.Server/Composition/ServerComposition.cs", name + " gives a host the incoming unarchive");
-        }
-        // Both servers' servers are given it, over the server's own state.db rows: asked of the composed servers
-        // (ServerCompositionChecks).
+        // asked of the composed servers and the sample (ServerCompositionChecks). Only their composition makes one
+        // (RepositoryHygieneChecks), over the server's own state.db rows.
         // Left alone, the unarchiver has no merges and asks the settings port itself.
         var plain = new IncomingMessageUnarchiver(new Provider(), new Provider(), new PrivateState(new MemoryState(), new FakeTokens(LocalKey)));
         Check(plain.MergeOf is null && plain.MergeArrived is null && plain.Submit is null);
-        Console.WriteLine("PASS Host unarchive: only the servers run it, the window runs none, and the plain unarchiver has no merges");
+        Console.WriteLine("PASS Host unarchive: the window runs none, and the plain unarchiver has no merges");
     }
 }

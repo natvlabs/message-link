@@ -24,7 +24,6 @@ internal static class ProtocolSpaceKeyChecks
         await EarlierRowsAsync();
         await PushedAsync();
         await ServerAsync();
-        Wiring();
     }
 
     // Keys as GoogleSessionProfile hands them out: already one-way, but never to be logged either.
@@ -375,24 +374,5 @@ internal static class ProtocolSpaceKeyChecks
             Directory.Delete(keysRoot, true);
         }
         Console.WriteLine("PASS The Linux server attaches its space beside Server\\shared.db: a space file it cannot read refuses its shared state and is left as it is");
-    }
-
-    // ---- Who attaches a space ----
-
-    private static void Wiring()
-    {
-        var root = RepositoryRoot();
-        // Only ProtocolServer attaches a space, and every server it assembles files its rows under one: asked of the
-        // composed servers and the sample (ServerCompositionChecks).
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories))
-        {
-            var text = Regex.Replace(File.ReadAllText(file), "//[^\\r\\n]*", "");
-            var name = Path.GetRelativePath(root, file).Replace('\\', '/');
-            if (text.Contains(".AttachSpace(", StringComparison.Ordinal)) Check(name == "src/MessageLink.Server/ProtocolServer.cs", name + " attaches a space");
-            if (text.Contains("new SharedSpace(", StringComparison.Ordinal)) Check(name == "src/MessageLink.Server/SharedStateStore.cs", name + " makes a space");
-            if (text.Contains("new SpaceIdentity(", StringComparison.Ordinal)) Check(name == "src/MessageLink.Server/SharedStateStore.cs", name + " serves a space key");
-        }
-        Check(!File.Exists(Path.Combine(root, "src", "MessageLink.App", "Services", "ProtocolSeams.Loopback.cs")), "the app hosts the protocol again");
-        Console.WriteLine("PASS Only the server assembly attaches a space; the app hosts none");
     }
 }

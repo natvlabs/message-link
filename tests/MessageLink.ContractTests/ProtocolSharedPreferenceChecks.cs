@@ -729,17 +729,10 @@ internal static class ProtocolSharedPreferenceChecks
         Check(local.Count(descriptor => descriptor.ServiceType == typeof(ILocalChatPreferences)) == 1 && local.Count(descriptor => descriptor.ServiceType == typeof(ILocalContactNames)) == 1
             && local.Any(descriptor => descriptor.ServiceType == typeof(ReplicaChatSnoozes)));
         Check(!local.Any(descriptor => descriptor.ImplementationType == typeof(LocalChatPreferenceStore)), "a client still registers the files themselves");
-        // Only the two servers serve snoozes from rows, over their own files.
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories))
-        {
-            var name = Path.GetRelativePath(RepositoryRoot(), file).Replace('\\', '/');
-            if (Regex.Replace(File.ReadAllText(file), "//[^\\r\\n]*", "").Contains("SharedChatSnoozes.Over(", StringComparison.Ordinal))
-                Check(name is "src/MessageLink.Server/Composition/ServerComposition.cs", name + " serves snoozes from rows");
-        }
-        // Each server's rows over its own files: the Linux image's sealed ones are asked of the composed server
-        // (ServerCompositionChecks); the PC's protected ones are Windows' own, which the harness cannot build, so they
-        // are read from its adapter.
+        // Only the two servers serve snoozes from rows (RepositoryHygieneChecks), each over its own files: the Linux
+        // image's sealed ones are asked of the composed server (ServerCompositionChecks); the PC's protected ones are
+        // Windows' own, which the harness cannot build, so they are read from its adapter.
         Check(Clean("src/MessageLink.Server.Windows/WindowsServerStartup.cs").Contains("new ProtectedChatSnoozeStore(AppPaths.Combine(ProtectedChatSnoozeStore.FolderName))", StringComparison.Ordinal));
-        Console.WriteLine("PASS Only a client of a server registers the row stores (over the replica alone); the sample keeps the files in its own folder, and only the two servers serve snoozes from rows");
+        Console.WriteLine("PASS Only a client of a server registers the row stores (over the replica alone); the sample keeps the files in its own folder, and the PC's server serves snoozes over its protected files");
     }
 }

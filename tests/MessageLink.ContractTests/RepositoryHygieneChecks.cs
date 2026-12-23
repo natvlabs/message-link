@@ -2,13 +2,43 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
 // What the repository itself must never carry: a real phone number, in a comment or a test fixture. Every example
-// number is a fictional one. A failure names the file and line only, never the number it found.
+// number is a fictional one. A failure names the file and line only, never the number it found. And the parts of a
+// server and its clients that one file alone may make.
 internal static partial class RepositoryHygieneChecks
 {
     public static void Run()
     {
         Phones();
         HelperStampCoversEmbeds();
+        MadeInOnePlace();
+    }
+
+    // Each of these is made by one file, which the suites run: a second one made by hand elsewhere (a schedule with no
+    // link to its server, a store over a file of its own) would send a message again or keep rows no device shares, and
+    // no suite would run it.
+    private static void MadeInOnePlace()
+    {
+        const string server = "src/MessageLink.Server/Composition/ServerComposition.cs", store = "src/MessageLink.Server/SharedStateStore.cs",
+            client = "src/MessageLink.Client/ComposedClient.cs", sendLater = "src/MessageLink.Client/SendLater.cs";
+        (string Made, string By)[] rules =
+        [
+            ("new SharedStateStore(", server), ("SharedChatSnoozes.Over(", server), ("new ServerScheduled(", server), ("new ServerUnarchive(", server),
+            (".AttachSpace(", "src/MessageLink.Server/ProtocolServer.cs"), ("new SharedSpace(", store), ("new SpaceIdentity(", store),
+            ("new ReplicatedStateStore(", client), ("new ScheduledServerLink(", client),
+            ("new ScheduledSends(", sendLater), ("new InterruptedSends(", sendLater),
+            // The private reading choice, which only a client of a server follows from its shared rows.
+            ("new SharedPrivateReading(", "src/MessageLink.App/Services/ClientPortRegistrations.cs"), ("reading.Follow(", "src/MessageLink.Client/SharedPrivateReading.cs"),
+        ];
+        var root = RepositoryRoot();
+        var found = new HashSet<(string, string)>();
+        foreach (var file in TextFiles(Path.Combine(root, "src")).Where(file => file.EndsWith(".cs", StringComparison.Ordinal)))
+        {
+            var text = Regex.Replace(File.ReadAllText(file), "//[^\\r\\n]*", "");
+            foreach (var (made, _) in rules)
+                if (text.Contains(made, StringComparison.Ordinal)) found.Add((made, Path.GetRelativePath(root, file).Replace('\\', '/')));
+        }
+        Check(found.SetEquals(rules), "made elsewhere, or no longer where it was: " + string.Join(", ", found.Except(rules).Concat(rules.Except(found))));
+        Console.WriteLine("PASS Repository: a server's shared state, space, schedule and unarchiver, and a client's replica, schedule and shared private reading, are each made by one file");
     }
 
     // tools\HelperStamp.ps1 hashes the kinds of file a helper compiles in, so a release refuses a helper built from

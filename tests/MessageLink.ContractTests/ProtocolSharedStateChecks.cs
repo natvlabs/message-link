@@ -1445,31 +1445,13 @@ internal static class ProtocolSharedStateChecks
         Check(local.Count(descriptor => descriptor.ServiceType == typeof(IPrivateStateStore)) == 1 && local.Any(descriptor => descriptor.ServiceType == typeof(ReplicatedStateStore)));
 
         string Clean(string path) => Regex.Replace(Source(path), "//[^\\r\\n]*", "");
-        // The composition opens state.db where there is no replica (the sample's); the app names neither store, and
-        // hosts nothing that could make a shared.db.
-        var app = Clean("src/MessageLink.App/App.xaml.cs") + Clean("src/MessageLink.App/App.Protocol.cs");
-        Check(Clean("src/MessageLink.Client/ComposedClient.cs").Contains("new SqlitePrivateStateStore(layout.State, host.Protector)", StringComparison.Ordinal)
-            && !app.Contains("PrivateStateStore", StringComparison.Ordinal) && !app.Contains("ReplicatedStateStore", StringComparison.Ordinal)
-            && !app.Contains("SharedStateStore", StringComparison.Ordinal), "the app's own composition names a shared-state store");
-        // Only the two servers make the store, each under its own Server folder; only the client composition makes the
-        // replica.
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories))
-        {
-            var text = Regex.Replace(File.ReadAllText(file), "//[^\\r\\n]*", "");
-            var name = Path.GetRelativePath(RepositoryRoot(), file).Replace('\\', '/');
-            if (text.Contains("new SharedStateStore(", StringComparison.Ordinal))
-                Check(name is "src/MessageLink.Server/Composition/ServerComposition.cs", name + " makes a shared-state store");
-            if (text.Contains("new ReplicatedStateStore(", StringComparison.Ordinal))
-                // The window, mlink (a client of its own, with its own replica of the same shared rows) and the checks
-                // all compose their client by it.
-                Check(name is "src/MessageLink.Client/ComposedClient.cs", name + " makes a replica");
-        }
+        // Only the two servers make the store and only the client composition the replica (RepositoryHygieneChecks).
         // Each under its own Server folder, served as the server's shared state: asked of the composed servers
         // (ServerCompositionChecks). The replica's folder is one per server: local, or the pinned fingerprint.
         Check(ReplicatedStateStore.ServerIdOf(null) == ReplicatedStateStore.UnpinnedServer && ReplicatedStateStore.ServerIdOf([0xAB, 0x01]) == "ab01" && ReplicatedStateStore.LocalServer == "local");
         Check(Clean("src/MessageLink.Client/ClientComposition.cs").Contains("Path.Combine(root, ReplicatedStateStore.FolderName, serverId, ReplicatedStateStore.FileName)", StringComparison.Ordinal)
             && Clean("src/MessageLink.App/Services/ClientPortRegistrations.cs").Contains("ClientLayout.Window(AppPaths.DataRoot, connection.ServerId)", StringComparison.Ordinal));
-        Console.WriteLine("PASS Only a client of a server is composed over the replica (in place of state.db, a folder per host), only the client composition makes one, and only the two servers make shared.db; the sample keeps its own state.db");
+        Console.WriteLine("PASS Only a client of a server is composed over the replica (in place of state.db, a folder per host); the sample keeps its own state.db");
     }
 
     // ---- A server as it composes itself ----

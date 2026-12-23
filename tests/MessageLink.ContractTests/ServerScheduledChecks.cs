@@ -2286,39 +2286,16 @@ internal static partial class ServerScheduledChecks
 
     private static void Composition()
     {
-        // Only the two servers give their host a schedule; the app hosts nothing, and the sample's schedule fires
-        // nothing to a server.
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories))
-        {
-            var name = Path.GetRelativePath(RepositoryRoot(), file).Replace('\\', '/');
-            if (Clean(name).Contains("new ServerScheduled(", StringComparison.Ordinal))
-                Check(name is "src/MessageLink.Server/Composition/ServerComposition.cs", name + " gives a host a schedule");
-        }
         // Every server fires its clients' scheduled sends, says so in its state and serves the commands: asked of the
-        // composed servers and the sample (ServerCompositionChecks).
-        // Send later's client half is made in one place: the composed client's, which the window, the rigs and the
-        // layout probe all take theirs from, so the window's wiring is the one the scheduled and interrupted suites
-        // run.
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories))
-        {
-            var name = Path.GetRelativePath(RepositoryRoot(), file).Replace('\\', '/');
-            var text = Clean(name);
-            if (name is not "src/MessageLink.Client/SendLater.cs" && (text.Contains("new ScheduledSends(", StringComparison.Ordinal) || text.Contains("new InterruptedSends(", StringComparison.Ordinal)))
-                Check(false, name + " makes Send later's parts by hand");
-        }
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories))
-        {
-            var name = Path.GetRelativePath(RepositoryRoot(), file).Replace('\\', '/');
-            if (name is not ("src/MessageLink.Client/ComposedClient.cs") && Clean(name).Contains("new ScheduledServerLink(", StringComparison.Ordinal))
-                Check(false, name + " makes a link to a server's schedule");
-        }
+        // composed servers and the sample (ServerCompositionChecks). The schedule and both halves of Send later are
+        // each made by one file (RepositoryHygieneChecks).
         // The server keeps nothing of its own outside the shared state: on the Windows server the server's private
         // state is the root's state.db, whose rows are the in-process app's.
         Check(!Clean("src/MessageLink.Server/ServerScheduledSends.cs").Contains("PrivateState", StringComparison.Ordinal), "the host's schedule reads or writes a private state");
         // A client of a server has no engine of its own to fire anything: the module makes one only with no link.
         var module = Clean("src/MessageLink.Presentation/Services/ScheduledSends.cs");
         Check(module.Contains("if (hostLink is null)", StringComparison.Ordinal) && module.Split("new ScheduledSendEngine(").Length == 2, "a client of a server makes an engine of its own");
-        Console.WriteLine("PASS Scheduled sends: only the two servers are given a schedule, a host states it fires, and only a client of a server registers the link, with no engine of its own");
+        Console.WriteLine("PASS Scheduled sends: a host's schedule keeps no private state, and a client of a server has no engine of its own");
     }
 
     // Exceptions asserted without a test framework.
