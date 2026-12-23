@@ -84,6 +84,16 @@ internal static class HermesApprovalChecks
 
     private static async Task<AgentApproval?> StateAsync(Rig rig, string id) => (await rig.Backend.ResolveMessageAsync("hermes:mltest", id)).Approval;
 
+    // Hermes's deadline, on a clock the check moves, so a slow PC never passes it before the check means to. Moved once
+    // the backend waits for it: a wait begun after the move would start over.
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
+
+    private static async Task DeadlinePassesAsync(Rig rig)
+    {
+        await Until(() => rig.Clock!.HasTimerDueIn(Wait), "the wait for Hermes's deadline");
+        rig.Clock!.Advance(Wait);
+    }
+
     private static void NothingLogged(Rig rig)
     {
         var log = string.Join("\n", rig.Log);
@@ -288,10 +298,11 @@ internal static class HermesApprovalChecks
 
     private static async Task ExpiryAsync()
     {
-        await using var rig = await Rig.StartAsync();
+        await using var rig = await Rig.StartAsync(clock: new());
         rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        rig.Hermes.Script = _ => Turn(Request(timeout: 0.3));
+        rig.Hermes.Script = _ => Turn(Request(timeout: Wait.TotalSeconds));
         var card = await HeldAsync(rig);
+        await DeadlinePassesAsync(rig);
         await Until(async () => (await StateAsync(rig, card.Id))?.State == AgentApprovalStates.Expired, "the request expired with Hermes's wait");
         Check(await rig.Backend.AnswerApprovalAsync("hermes:mltest", card.Id, approve: true) == AgentApprovalStates.Expired && rig.Hermes.Approvals.Length == 0,
             "an expired request isn't answered");
@@ -442,16 +453,17 @@ internal static class HermesApprovalChecks
     // as closed, never "didn't run".
     private static async Task AnswerOutAtDeadlineAsync()
     {
-        await using var rig = await Rig.StartAsync();
+        await using var rig = await Rig.StartAsync(clock: new());
         rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        rig.Hermes.Script = _ => Turn(Request(timeout: 0.4));
+        rig.Hermes.Script = _ => Turn(Request(timeout: Wait.TotalSeconds));
         rig.Hermes.HoldApproval = new(TaskCreationOptions.RunContinuationsAsynchronously);
         rig.Hermes.BreakApproval = true;
         var card = await HeldAsync(rig);
         var answer = rig.Backend.AnswerApprovalAsync("hermes:mltest", card.Id, approve: true);
         await Until(() => rig.Hermes.Approvals.Length == 1, "the answer out");
-        // Fixed: Hermes's 0.4 s approval deadline is real time, and it has to pass without closing the card while the answer is out.
-        await Task.Delay(600);
+        await DeadlinePassesAsync(rig);
+        // Fixed: a request that should not be closed while its answer is out has no event to wait for, only time for it to land.
+        await Task.Delay(200);
         Check((await StateAsync(rig, card.Id))!.State == AgentApprovalStates.Pending, "left to the answer while it is out");
         rig.Hermes.HoldApproval.SetResult();
         await answer;
@@ -464,14 +476,14 @@ internal static class HermesApprovalChecks
     // it.
     private static async Task UnknownThenDeadlineAsync()
     {
-        await using var rig = await Rig.StartAsync();
+        await using var rig = await Rig.StartAsync(clock: new());
         rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        rig.Hermes.Script = _ => Turn(Request(timeout: 0.5));
+        rig.Hermes.Script = _ => Turn(Request(timeout: Wait.TotalSeconds));
         rig.Hermes.BreakApproval = true;
         var card = await HeldAsync(rig);
         Check(await rig.Backend.AnswerApprovalAsync("hermes:mltest", card.Id, approve: true) == AgentApprovalStates.Unknown, "unknown");
-        // Fixed: Hermes's 0.5 s approval deadline is real time, and it has to pass.
-        await Task.Delay(700);
+        await DeadlinePassesAsync(rig);
+        await Until(async () => (await StateAsync(rig, card.Id))!.State != AgentApprovalStates.Unknown, "the deadline settling it");
         Check((await StateAsync(rig, card.Id))!.State == AgentApprovalStates.Closed, "past the deadline: closed, not expired");
         rig.Hermes.HoldBeforeEnd.SetResult();
     }

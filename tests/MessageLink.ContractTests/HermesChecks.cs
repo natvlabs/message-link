@@ -261,15 +261,17 @@ internal static class HermesChecks
         public HermesBackend Backend { get; private set; } = null!;
         /// <summary>The store under <see cref="Backend"/>, whose retry a check can lengthen.</summary>
         public HermesStore Store { get; private set; } = null!;
+        /// <summary>The backend's time, for a check that moves it; the system's when null.</summary>
+        public ManualClock? Clock { get; private init; }
         /// <summary>How long the next <see cref="Boot"/>'s backend follows a run before its answer counts as
         /// lost.</summary>
         public TimeSpan FollowFor { get; set; } = TimeSpan.FromDays(1);
         private readonly CancellationTokenSource stop = new();
         private readonly List<Task> running = [];
 
-        public static async Task<Rig> StartAsync(bool configure = true)
+        public static async Task<Rig> StartAsync(bool configure = true, ManualClock? clock = null)
         {
-            var rig = new Rig();
+            var rig = new Rig { Clock = clock };
             rig.Boot();
             if (configure)
             {
@@ -288,8 +290,8 @@ internal static class HermesChecks
         public void Boot()
         {
             Store = new HermesStore(Root, Sealer) { RetryDelay = TimeSpan.FromMilliseconds(20) };
-            Backend = new HermesBackend(new Protector(), Store, new HttpClient(Hermes) { Timeout = Timeout.InfiniteTimeSpan }, log: Log.Enqueue)
-            { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero, LoadRetryDelay = TimeSpan.Zero, FollowSteps = [TimeSpan.FromMilliseconds(20)], FollowFor = FollowFor };
+            Backend = new HermesBackend(new Protector(), Store, new HttpClient(Hermes) { Timeout = Timeout.InfiniteTimeSpan }, Clock, Log.Enqueue)
+            { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero, LoadRetryDelay = TimeSpan.Zero, FollowSteps = [Clock is null ? TimeSpan.FromMilliseconds(20) : TimeSpan.Zero], FollowFor = FollowFor };
             running.Add(Task.Run(() => Backend.RunAsync((change, _) => { Events.Enqueue(change); return Task.CompletedTask; }, stop.Token)));
             running.Add(Task.Run(async () => { try { await foreach (var update in Backend.WatchAsync(stop.Token)) Typing.Enqueue(update); } catch (OperationCanceledException) { } }));
         }
