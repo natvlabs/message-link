@@ -14,8 +14,12 @@ public static class CollectionReordering
         // Earlier content arrives after everything listed, so most calls end here with only rows to add.
         var kept = 0;
         while (kept < listed.Count && kept < wanted.Count && same(listed[kept], wanted[kept])) kept++;
+        // Walked back together: a row that went leaves the others in their order, so each is found where the last one was
+        // and only a row that is gone, or a list in another order, is looked for all through.
+        var next = wanted.Count - 1;
         for (var at = listed.Count - 1; at >= kept; at--)
         {
+            if (next >= kept && same(listed[at], wanted[next])) { next--; continue; }
             var wants = kept;
             while (wants < wanted.Count && !same(listed[at], wanted[wants])) wants++;
             if (wants == wanted.Count) listed.RemoveAt(at);

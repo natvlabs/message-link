@@ -79,6 +79,11 @@ internal static class SharedContentChecks
         To("e", "d", "c", "a", "new");
         To("x", "c", "y");
         Check(To() == 3);
+        // One row gone from a long list costs a few passes over it, not one for each row.
+        var numbers = new System.Collections.ObjectModel.ObservableCollection<int>(Enumerable.Range(0, 1000));
+        var compared = 0;
+        CollectionReordering.Match(numbers, [.. Enumerable.Range(1, 999)], (row, wants) => { compared++; return row == wants; }, wants => wants);
+        Check(numbers.SequenceEqual(Enumerable.Range(1, 999)) && compared < 5000);
         // The rows themselves are kept through a reversal, not made again: a row can know a download under way.
         object[] first = [new(), new(), new()];
         var rows = new System.Collections.ObjectModel.ObservableCollection<(int Id, object Row)>([(1, first[0]), (2, first[1]), (3, first[2])]);
