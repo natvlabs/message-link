@@ -19,8 +19,10 @@ internal sealed class NotASuiteAttribute(string why) : Attribute
 
 // The one list of the suites a run runs, in the order a serial run takes them. A new suite goes here, with its time from
 // `--serial --times` (a guess will do until the next measurement); the times below are a serial run's on 16 cores.
-// The protocol suites also run over a real pipe and over TCP+TLS, each pair of suite and transport its own entry so
-// the shards spread them (ProtocolRig).
+// The suites that can fail on one kind of connection alone also run over a real pipe and over TCP+TLS, each pair of suite
+// and transport its own entry so the shards spread them (ProtocolRig). In process the same frames cross as text through
+// the same client and server, so a suite about what the frames say, such as the shared drafts or the schedule's rules,
+// runs once.
 internal static class SuiteCatalogue
 {
     public static readonly IReadOnlyList<CatalogueEntry> All = [
@@ -237,20 +239,12 @@ internal static class SuiteCatalogue
         OverPipe(ProtocolTransportChecks.RunAsync, 1.7, throughSeams: true),
         OverPipe(ProtocolMutationChecks.RunAsync, 2.7, throughSeams: true),
         OverPipe(ProtocolReadingChecks.RunAsync, 1.3, throughSeams: true),
-        // The shared state, the incoming unarchive and the schedule over the transports: every client of the harness's
-        // server connects over the wire.
+        // The shared state and the schedule over the transports: every client of the harness's server connects over the
+        // wire.
         OverPipe(ProtocolSharedStateChecks.RunAsync, 3.0),
-        OverPipe(ProtocolSharedPreferenceChecks.RunAsync, 1.4),
-        OverPipe(ProtocolSharedListChecks.RunAsync, 3.5),
-        OverPipe(ProtocolSharedMergeChecks.RunAsync, 5.0),
-        OverPipe(ProtocolSharedDraftChecks.RunAsync, 6.4),
-        OverPipe(ProtocolSharedReadChecks.RunAsync, 11.2),
-        OverPipe(ProtocolSharedSavedChecks.RunAsync, 3.0),
         OverPipe(SharedRowConvergenceChecks.RunAsync, 1.7),
         OverPipe(SharedRowWireChecks.RunAsync, 0.2),
-        OverPipe(PrivateStateFileChecks.RunAsync, 2.4),
-        OverPipe(ServerUnarchiveChecks.RunAsync, 0.7),
-        OverPipe(ServerScheduledChecks.RunAsync, 11.3),
+        OverPipe(ServerScheduledChecks.OverAWireAsync, 2.0),
         Of(DoorAdmissionChecks.Run, 0.1),
         Of(ProtocolNetworkChecks.RunAsync, 5.7),
         OverNetwork(ProtocolTransportChecks.RunAsync, 1.8),
@@ -269,19 +263,11 @@ internal static class SuiteCatalogue
         OverNetwork(ProtocolJournalChecks.RunAsync, 3.2),
         OverNetwork(ProtocolPrivateTextChecks.RunAsync, 0.4),
         OverNetwork(ProtocolIdentityChecks.RunAsync, 0.3),
-        // The shared state over its transports: every client of the harness's server connects over the wire.
+        // As over the pipe.
         OverNetwork(ProtocolSharedStateChecks.RunAsync, 3.0),
-        OverNetwork(ProtocolSharedPreferenceChecks.RunAsync, 1.4),
-        OverNetwork(ProtocolSharedListChecks.RunAsync, 3.5),
-        OverNetwork(ProtocolSharedMergeChecks.RunAsync, 5.0),
-        OverNetwork(ProtocolSharedDraftChecks.RunAsync, 6.4),
-        OverNetwork(ProtocolSharedReadChecks.RunAsync, 11.2),
-        OverNetwork(ProtocolSharedSavedChecks.RunAsync, 3.0),
         OverNetwork(SharedRowConvergenceChecks.RunAsync, 1.7),
         OverNetwork(SharedRowWireChecks.RunAsync, 0.2),
-        OverNetwork(PrivateStateFileChecks.RunAsync, 2.4),
-        OverNetwork(ServerUnarchiveChecks.RunAsync, 0.7),
-        OverNetwork(ServerScheduledChecks.RunAsync, 11.3),
+        OverNetwork(ServerScheduledChecks.OverAWireAsync, 2.0),
         Of(TailnetDoorChecks.RunAsync, 3.2),
         Of(ServerRouteChecks.RunAsync, 3.7),
         Of(PcTailnetChecks.RunAsync, 1.5),

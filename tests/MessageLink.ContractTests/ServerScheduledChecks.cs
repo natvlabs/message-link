@@ -104,6 +104,18 @@ internal static partial class ServerScheduledChecks
         Composition();
     }
 
+    /// <summary>The checks whose clients do over the connection what only the schedule does: a message made, edited and sent now,
+    /// files sent up and read back, a crash and a lost connection. The rest is the schedule's own rules, which no connection
+    /// changes (SuiteCatalogue).</summary>
+    public static async Task OverAWireAsync()
+    {
+        await TwoClientsSendNowAsync();
+        await ReviewOrdinarySendCrashIsSharedAsync();
+        await OfflineRefusedAsync();
+        await FilesScheduledFromADeviceAsync();
+        await FilesReadAndEditByVersionAsync();
+    }
+
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
     {
         if (!value) throw new Exception($"Assertion failed at ServerScheduledChecks.cs:{line}{(what is null ? "" : " " + what)}");

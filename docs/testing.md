@@ -28,11 +28,11 @@ Every layer that checks Message Link, what each one catches and leaves out, and 
 
 ## Contract harness
 
-**What it catches.** Both servers run `MessageLink.Server`, so the harness checks one engine for both. The protocol
-suites run three times: in process, over a real named pipe and over TCP+TLS, each its own catalogue entry, so a
-transport difference fails a named suite. A suite that needs a server builds it with `HarnessServer`, which assembles
-it through `ProtocolServer.Compose` as both servers do; a suite that checks the dispatcher alone keeps a bare one and
-says why beside it. `LinuxServerChecks` links the Linux server's composition, keys and refusals
+**What it catches.** Both servers run `MessageLink.Server`, so the harness checks one engine for both. The suites that
+can fail on one kind of connection alone run three times: in process, over a real named pipe and over TCP+TLS, each its
+own catalogue entry, so a transport difference fails a named suite. A suite about rules above the connection runs once.
+A suite that needs a server builds it with `HarnessServer`, which assembles it through `ProtocolServer.Compose` as both
+servers do; a suite that checks the dispatcher alone keeps a bare one and says why beside it. `LinuxServerChecks` links the Linux server's composition, keys and refusals
 and runs them on Windows. The `protocol-wire-<n>.json` fixtures hold the wire as a peer outside .NET sees it. The current
 wire is compared with the oldest supported protocol's and the installed release's, so a change to a method, event or row
 shape that breaks either fails. Shared fixtures in
