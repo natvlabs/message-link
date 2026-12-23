@@ -25,6 +25,8 @@ foreach ($path in $env:JAVA_HOME, $env:ANDROID_HOME, $gradle) {
 if (-not $NoBuild) { & dotnet build (Join-Path $repo 'tools\MessageLink.SampleServer\MessageLink.SampleServer.csproj') -p:Platform=x64 -v q -nologo
 if ($LASTEXITCODE -ne 0) { throw 'The sample server did not build.' } }
 $env:MESSAGES_SAMPLE_SERVER = Join-Path $repo 'tools\MessageLink.SampleServer\bin\Debug\net10.0\messages-sample-server.exe'
+# Without it every check that needs the server would be skipped, and the run would pass.
+if (-not (Test-Path -LiteralPath $env:MESSAGES_SAMPLE_SERVER)) { throw "Missing $env:MESSAGES_SAMPLE_SERVER; run this without -NoBuild to build it." }
 # The shared rows the phone writes are held against the fixture the PC's harness reads (AndroidSharedRowsChecks); -WriteFixture writes it afresh after a
 # deliberate change.
 $env:MESSAGES_ROW_FIXTURE = Join-Path $repo 'tests\MessageLink.ContractTests\Fixtures\android-shared-rows.json'
