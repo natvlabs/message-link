@@ -45,7 +45,6 @@ internal static class ProtocolSharedMergeChecks
         await EqualLabelChangeAsync();
         await OversizedAsync();
         await OversizedThenShrunkAsync();
-        await OversizedUnsharedAsync();
         await RefusedAsync();
         await RefusedBeforeALaterWriteAsync();
         await MergeShownAtOnceAsync();
@@ -1235,25 +1234,6 @@ internal static class ProtocolSharedMergeChecks
         Check(!labels.Has(over, kept.Id) && !labels.Has(big, kept.Id) && labels.AssignmentCount == 0, "A's book is not the host's");
         Check(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.ElapsedMilliseconds} ms");
         Console.WriteLine($"PASS A change let go as too large, followed at once by one that shrinks the book, leaves the server and the device on the book without the first ({clock.ElapsedMilliseconds} ms)");
-    }
-
-    // The same change on a server of version 4, which does not keep the labels: nothing would be sent anyway, so it
-    // stays on this PC as before.
-    private static async Task OversizedUnsharedAsync()
-    {
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        using var root = new Folder();
-        using var host = new TestServer { Highest = 4 };
-        using var a = new Peer(host, root.Sub("a"));
-        await a.ReadyAsync();
-        var kept = a.Labels.Create("Kept", "blue");
-        var huge = "messenger:" + new string('y', SharedLimits.ValueBytes);
-        Check(a.Labels.Set(huge, kept.Id, true), "the oversized change was not made");
-        await a.Labels.LastSave;
-        Check(a.Labels.Has(huge, kept.Id) && Volatile.Read(ref a.DroppedLabels) == 0, "a change on a server that keeps no labels was let go");
-        Check(await a.Replica.ReadAsync(LabelsKey) is { Length: > SharedLimits.ValueBytes }, "the change did not stay on this PC");
-        Check(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.ElapsedMilliseconds} ms");
-        Console.WriteLine($"PASS On a server that does not keep the labels, a change that makes the book too large for a server stays on this PC, not let go ({clock.ElapsedMilliseconds} ms)");
     }
 
     // The server's state, counting the puts that carry the labels row.

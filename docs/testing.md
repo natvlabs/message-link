@@ -33,8 +33,9 @@ suites run three times: in process, over a real named pipe and over TCP+TLS, eac
 transport difference fails a named suite. A suite that needs a server builds it with `HarnessServer`, which assembles
 it through `ProtocolServer.Compose` as both servers do; a suite that checks the dispatcher alone keeps a bare one and
 says why beside it. `LinuxServerChecks` links the Linux server's composition, keys and refusals
-and runs them on Windows. The `protocol-wire-<n>.json` fixtures hold the wire as a peer outside .NET sees it, one per
-protocol version, so a change to a method, event or row shape fails against the version it breaks. Shared fixtures in
+and runs them on Windows. The `protocol-wire-<n>.json` fixtures hold the wire as a peer outside .NET sees it. The current
+wire is compared with the oldest supported protocol's and the installed release's, so a change to a method, event or row
+shape that breaks either fails. Shared fixtures in
 `Fixtures/` (account health, the phone's shared rows, a sealed push) are read by the phone's tests too, so the PC and
 the phone are held to the same cases.
 

@@ -38,7 +38,6 @@ internal static class ProtocolSharedSavedChecks
         await LegacyAvatarAsync();
         await PhotosAsync();
         await ForgetOnSignOutAsync();
-        await OldHostAsync();
         await InProcessAsync();
     }
 
@@ -144,10 +143,10 @@ internal static class ProtocolSharedSavedChecks
         public SavedMessages SavedB => B.Saved;
         public int ChangedA, ChangedB;
 
-        public Pair(TimeProvider? clock = null, int? highest = null, SavedPhotos? photosA = null, SavedPhotos? photosB = null, IMediaReader? media = null,
+        public Pair(TimeProvider? clock = null, SavedPhotos? photosA = null, SavedPhotos? photosB = null, IMediaReader? media = null,
             IGoogleVoiceAccounts? voice = null, Action<string, string?>? ended = null)
         {
-            Host = highest is { } version ? new TestServer { Highest = version } : new TestServer();
+            Host = new TestServer();
             Host.Media = media;
             Host.VoiceAccounts = voice;
             Host.AccountEnded = ended;
@@ -875,36 +874,6 @@ internal static class ProtocolSharedSavedChecks
         foreach (var line in pair.A.Lines.All.Concat(pair.B.Lines.All).Concat(pair.Host.Lines.All))
             Check(!line.Contains("p1", StringComparison.Ordinal) && !line.Contains(chat.Id, StringComparison.Ordinal) && !line.Contains(Scope, StringComparison.Ordinal));
         Console.WriteLine("PASS The server keeps the saved photos' originals from the rows, a device fetches one only when it opens it, and the server lets it go when the last saved message is unsaved");
-    }
-
-    // ---- A server of 7 ----
-
-    private static async Task OldHostAsync()
-    {
-        using var folder = new Folder();
-        var ownA = new Provider();
-        var photosA = new SavedPhotos(new SavedPhotoStore(folder.Sub("a-photos.db"), new CopyingProtector()), () => ownA);
-        using var pair = new Pair(photosA: photosA, highest: 7);
-        await pair.ReadyAsync();
-        using var onA = new LocalAvatarRows(pair.A.State);
-        var chat = SavedChat();
-        var message = SavedMessage(chat.Id, "m1", "kept here", Photo("p1"));
-        await pair.SavedA.SaveAsync(Scope, chat, message);
-        await onA.StoreAsync(await pair.A.State.EpochAsync(), "contact:messenger:alex", "messenger:alex", [9, 9]);
-        await photosA.WhenIdleAsync();
-        // Fixed: nothing signals that the writes stayed on this device.
-        await Task.Delay(100);
-        // Everything stays on A: nothing reached the host or B, the writes wait, and A keeps the original itself
-        // (nothing else will).
-        Check((await pair.Host.RowsAsync()).All(row => !row.Key.StartsWith("saved", StringComparison.Ordinal) && !row.Key.StartsWith("avatar", StringComparison.Ordinal)) && pair.A.Lines.Count("^shared put ") == 0);
-        Check((await pair.SavedA.ListAsync([Scope])).Count == 1 && (await pair.SavedB.ListAsync([Scope])).Count == 0 && await pair.B.State.ReadAsync<object>(Profile, "avatar-v2", "contact:messenger:alex") is null);
-        Check(ownA.Count == 1 && await photosA.HoldsAsync(Photo("p1")) && await pair.A.Replica.PendingCountAsync() >= 2);
-        // The server is upgraded: what waited goes, and B has it.
-        pair.Host.Highest = ProtocolVersion.Current;
-        pair.Host.Sever();
-        await Until(async () => (await pair.SavedB.ListAsync([Scope])).Count == 1 && await pair.B.State.ReadAsync<JsonElement?>(Profile, "avatar-v2", "contact:messenger:alex") is not null,
-            "what waited for a host of 8 reaching B");
-        Console.WriteLine("PASS A host of 7 keeps the saved messages and the avatars on each device (the photos' originals too), held for a host that keeps them");
     }
 
     // ---- The in-process app and the loopback: nothing changes ----

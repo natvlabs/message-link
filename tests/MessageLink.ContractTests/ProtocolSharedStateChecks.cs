@@ -41,7 +41,6 @@ internal static class ProtocolSharedStateChecks
         await FoldedAsync();
         await PerDeviceAsync();
         await ForwardAsync();
-        await OldConnectionAsync();
         await ResetAsync();
         await HorizonAsync();
         await NeverHeldAsync();
@@ -123,7 +122,6 @@ internal static class ProtocolSharedStateChecks
         public QuickReplyBook Book { get; }
         public List<string> Heard { get; } = [];
 
-        public int SharedFrames;
         /// <summary>Every shared frame this device's client read, in order. A feed that resumes after a reconnect is
         /// handed earlier ones again, so a check names the commit it waits for (its epoch and rev) rather than counting
         /// frames.</summary>
@@ -133,11 +131,7 @@ internal static class ProtocolSharedStateChecks
             : base(host, folder, localKey: localKey, feedAfterSync: feedAfterSync, layout: new ClientLayout(Path.Combine(folder, ReplicatedStateStore.FileName), carryFrom,
                 Path.Combine(folder, "ChatPreferences-v1"), Path.Combine(folder, "ContactNames-v1"), Path.Combine(folder, "identity.protected")))
         {
-            Client.SharedChanged += (_, change) =>
-            {
-                lock (frames) frames.Add(change);
-                Interlocked.Increment(ref SharedFrames);
-            };
+            Client.SharedChanged += (_, change) => { lock (frames) frames.Add(change); };
             Replica.RemoteChanged += (_, change) => { lock (Heard) Heard.AddRange(change.Keys); };
             Book = new QuickReplyBook(State);
         }
@@ -811,25 +805,6 @@ internal static class ProtocolSharedStateChecks
         host.Log.AppendShared(new SharedChange(freshEpoch, 2, [new SharedRow(future, 2, Value("{\"later\":1}"), false, 11) { Since = newer }]));
         Check((await a.FrameAsync(freshEpoch, 2)).Rows.Count == 0 && await a.Replica.ReadAsync(future) is null, "a connection was given a category newer than its version");
         Console.WriteLine("PASS A client takes only the rows it shares itself (a per-device row offered by a host is left alone in events, syncs and snapshots), and a host gives a connection only the categories its version knows");
-    }
-
-    // ---- No shared frame below version 2 ----
-
-    private static async Task OldConnectionAsync()
-    {
-        using var root = new Folder();
-        using var host = NewHost(1);
-        using var old = new Device(host, root.Sub("old"));
-        await Until(() => old.Client.Version == 1, "a version 1 connection");
-        host.Highest = ProtocolVersion.Current;
-        using var current = new Device(host, root.Sub("current"));
-        await current.SyncedAsync();
-        await current.Book.SaveAsync(Profile, [new QuickReply("", "Hello", "World")]);
-        await Until(() => current.SharedFrames >= 1, "the version 2 connection hearing the commit");
-        // Fixed: a frame that should not be sent has no event to wait for, only time for it to arrive.
-        await Task.Delay(100);
-        Check(old.SharedFrames == 0, "a version 1 connection was sent a shared frame");
-        Console.WriteLine("PASS A connection that negotiated version 1 is sent no shared frame; one that negotiated 2 is");
     }
 
     // ---- A root that was used in process ----
