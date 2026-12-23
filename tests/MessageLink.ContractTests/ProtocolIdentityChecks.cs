@@ -310,6 +310,7 @@ internal static class ProtocolIdentityChecks
 
     private static async Task ProfileAsync()
     {
+        Check(AppPaths.IsIsolated, "these are a real pairing's files outside the harness's own data folder");
         // An earlier suite can leave some of these (a saved session of another service leaves the marker): set aside, and
         // put back for the suites after this one.
         string[] files = [GoogleSessionProfile.SessionPath, KeptFile, Path.Combine(Path.GetDirectoryName(GoogleSessionProfile.SessionPath)!, "unpaired-profile.marker")];
