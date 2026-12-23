@@ -178,7 +178,8 @@ internal static class ServerLocalFixChecks
         Check((await Within(running)).Conversations == 9);
         Check((await Within(slow.Client.MutateAsync<AccountOpParams, AccountRestore>(ProtocolMethods.AccountsMessengerRestore, Op("after")))).Conversations == 9 && slowMessenger.Restores == 1);
 
-        // A server restore that fails is the client's answer too (a fixed code word), and still no second login.
+        // A server restore that fails is the client's answer too (its fixed code word, as the port itself throws it), and
+        // still no second login.
         var failing = new Messenger { Restoring = () => throw new InvalidOperationException("login_failed") };
         var failOnce = new RestoreOnce([RestoreOnce.Messenger]);
         using var failed = ProtocolRig.Start(All(new Fake()) with { MessengerAccount = failing, Restores = failOnce }, "9.9.9");
@@ -186,7 +187,7 @@ internal static class ServerLocalFixChecks
         var asked = failed.Client.MutateAsync<AccountOpParams, AccountRestore>(ProtocolMethods.AccountsMessengerRestore, Op("failure"));
         await Catch(() => failOnce.RunAsync(RestoreOnce.Messenger, () => failing.RestoreAsync(() => false)));
         var failure = await Catch(() => asked);
-        Check(failure is BackendException { Message: "login_failed" } || failure is not null, "the server's failed restore was not the client's answer");
+        Check(failure is InvalidOperationException { Message: "login_failed" }, "the server's failed restore was not the client's answer: " + failure);
         Check(failing.Restores == 1, "a failed server restore was retried for the client");
 
         // A server with no restore of its own (the app's server, a server without --restore): the client's restore is
