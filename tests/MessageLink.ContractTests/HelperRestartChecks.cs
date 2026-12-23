@@ -34,6 +34,7 @@ internal static class HelperRestartChecks
         await InstagramRestoreKeepsNewerRecoveryAsync();
         await InstagramReadOfRequestAsync();
         await VoiceRestartSignedOutAsync();
+        await VoiceRestartShutDownAsync();
         await VoiceRestartRefusedAsync();
         await SignInRefusedWordedAsync();
         RefusalsRead();
@@ -712,6 +713,35 @@ internal static class HelperRestartChecks
             Check(code == "not_started" && rig.Accounts.Accounts.Count == 0 && !rig.Accounts.KnownAccountKeys.Contains(key));
         }
         Console.WriteLine("PASS A Voice account signed out while its restart runs answers not started, and nothing throws");
+    }
+
+    // The accounts shut down while a restart's new helper has signed in and its session is being saved, a moment before
+    // it is listed: the shutdown waits for that save and closes that helper too, and nothing is listed after it.
+    private static async Task VoiceRestartShutDownAsync()
+    {
+        VoiceAccountsRig? made = null;
+        Task? saving = null;
+        await using var rig = made = new VoiceAccountsRig(sid =>
+        {
+            // The restart has read the saved session by the time it logs in, so the next read is its save's.
+            if (made!.Helpers.Started.Count == 2) saving = made.Protector.HoldNextRead();
+            return Task.FromResult(sid);
+        });
+        var key = await rig.SaveAsync("+15550179", rig.Profile(), madeAt: DateTimeOffset.UtcNow);
+        Check((await rig.Accounts.RestoreAsync()).Count == 0 && rig.Accounts.Accounts.Single().IsConnected);
+        var restart = rig.Accounts.RestartTarget(key).RestartAsync(force: false);
+        await Until(() => saving is { IsCompleted: true }, "the restart's session being saved");
+        var shutDown = rig.Accounts.DisposeAsync().AsTask();
+        // Fixed: nothing signals that the shutdown did not wait.
+        await Task.Delay(100);
+        var waited = !shutDown.IsCompleted;
+        rig.Protector.Release();
+        await Within(shutDown);
+        await Within(restart);
+        Check(rig.Accounts.Accounts.Count == 0);
+        Check(rig.Helpers.Started.Count == 2 && rig.Helpers.Started.All(helper => helper.HasExited));
+        Check(waited);
+        Console.WriteLine("PASS Google Voice shut down while a restart's session is being saved waits for the save and leaves no helper running");
     }
 
     // A Voice restart whose saved sign-in Google refuses stops at Sign in again: the kept browser profile is not asked
