@@ -28,8 +28,9 @@ namespace MessageLink.App.Services;
 internal sealed class ReadDrift(Func<string, string, CancellationToken, Task<bool>> resend, Func<string, IReadKept> keptBy, Action<string> log,
     TimeProvider? clock = null)
 {
-    public static TimeSpan Grace { get; set; } = TimeSpan.FromSeconds(30);
+    public static TimeSpan Grace { get; } = TimeSpan.FromSeconds(30);
     private const int Remembered = 20_000;
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
 
     private sealed class Mark(string messageId, DateTimeOffset? activity, DateTimeOffset acceptedAt)
     {
@@ -48,7 +49,7 @@ internal sealed class ReadDrift(Func<string, string, CancellationToken, Task<boo
     private readonly ConcurrentDictionary<string, byte> healed = new(StringComparer.Ordinal);
     private int accepted, reverted, resent, resendFailed, stuck;
 
-    private DateTimeOffset Now() => (clock ?? TimeProvider.System).GetUtcNow();
+    private DateTimeOffset Now() => clock.GetUtcNow();
 
     /// <summary>A read the service took for this conversation through this message.</summary>
     public void Accepted(string chatId, string messageId)
@@ -87,7 +88,7 @@ internal sealed class ReadDrift(Func<string, string, CancellationToken, Task<boo
             // A service with no patience is asked once by rule, not by the clock: a clock set back would otherwise ask it
             // again, and an answer passing through then could resend.
             if (service.Patience <= TimeSpan.Zero || Now() >= until) return;
-            await Task.Delay(Grace).ConfigureAwait(false);
+            await Task.Delay(Grace, clock).ConfigureAwait(false);
         }
     }
 
@@ -100,7 +101,7 @@ internal sealed class ReadDrift(Func<string, string, CancellationToken, Task<boo
     {
         try
         {
-            await Task.Delay(wait).ConfigureAwait(false);
+            await Task.Delay(wait, clock).ConfigureAwait(false);
             if (!marks.TryGetValue(chatId, out var current) || !ReferenceEquals(current, mark)) return;
             mark.GraceOver = true;
             await JudgeAsync(chatId, mark).ConfigureAwait(false);
