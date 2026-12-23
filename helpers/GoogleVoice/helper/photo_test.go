@@ -83,7 +83,7 @@ func TestPhotoIDsStayOnePathSegment(t *testing.T) {
 	defer a.stop()
 	a.installClient(newSessionClient(map[string]string{"SID": "synthetic"}, ""))
 	asked := []string{}
-	a.downloadAttachment = func(_ context.Context, _ *libgv.Client, id string) ([]byte, string, error) {
+	a.downloadAttachment = func(_ context.Context, _ *libgv.Client, id string, _ mediaSource) ([]byte, string, error) {
 		asked = append(asked, id)
 		return []byte("synthetic"), "image/png", nil
 	}
@@ -183,13 +183,13 @@ func TestPhotoTooLargeIsNotAnOutage(t *testing.T) {
 	a := newAdapter(nil)
 	defer a.stop()
 	a.installClient(newSessionClient(map[string]string{"SID": "synthetic"}, ""))
-	a.downloadAttachment = func(context.Context, *libgv.Client, string) ([]byte, string, error) {
+	a.downloadAttachment = func(context.Context, *libgv.Client, string, mediaSource) ([]byte, string, error) {
 		return nil, "", errPhotoTooLarge
 	}
 	if _, code := mediaRead(a, "photo"); code != "media_unavailable" {
 		t.Fatalf("a photo past the limit was answered %q", code)
 	}
-	a.downloadAttachment = func(context.Context, *libgv.Client, string) ([]byte, string, error) {
+	a.downloadAttachment = func(context.Context, *libgv.Client, string, mediaSource) ([]byte, string, error) {
 		return nil, "", errors.New("offline")
 	}
 	if _, code := mediaRead(a, "photo"); code != "voice_unavailable" {
@@ -201,13 +201,13 @@ func TestVoiceOriginal(t *testing.T) {
 	a := newAdapter(nil)
 	defer a.stop()
 	a.installClient(newSessionClient(map[string]string{"SID": "synthetic"}, ""))
-	a.downloadAttachment = func(context.Context, *libgv.Client, string) ([]byte, string, error) {
+	a.downloadAttachment = func(context.Context, *libgv.Client, string, mediaSource) ([]byte, string, error) {
 		return []byte("synthetic"), "video/mp4", nil
 	}
 	row := &gvproto.Attachment{ID: "video", MimeType: "video/mp4", MediaType: gvproto.Attachment_VIDEO, Status: gvproto.Attachment_AVAILABLE}
 	for _, status := range []gvproto.Attachment_Status{gvproto.Attachment_AVAILABLE, gvproto.Attachment_UNKNOWN_STATUS} {
 		row.Status = status
-		a.noteVideos([]*gvproto.Message{{ID: "msg", MMS: &gvproto.MMSMessage{Attachments: []*gvproto.Attachment{row}}}})
+		a.noteAttachments([]*gvproto.Message{{ID: "msg", MMS: &gvproto.MMSMessage{Attachments: []*gvproto.Attachment{row}}}})
 		result, code := mediaRead(a, "video")
 		if code != "" {
 			t.Fatal(code)
@@ -215,6 +215,126 @@ func TestVoiceOriginal(t *testing.T) {
 		proof, _ := result.(map[string]any)["videoProof"].(string)
 		if (proof != "") != (status == gvproto.Attachment_AVAILABLE) {
 			t.Fatal("wrong Voice video evidence")
+		}
+	}
+}
+
+// A server that answers one body and type for every address, and keeps the addresses it was asked for.
+type addressServer struct {
+	mime, body string
+	status     int
+	asked      []string
+}
+
+func (s *addressServer) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.asked = append(s.asked, req.URL.String())
+	return &http.Response{StatusCode: s.status, Header: http.Header{"Content-Type": {s.mime}}, Body: io.NopCloser(strings.NewReader(s.body)), Request: req}, nil
+}
+
+// RCS attachments are served only from the address Google gives with them. That address is used whenever the history
+// gave one, a video and a recording in the form the website asks for, named by what they then are. An attachment without
+// one, or with one on another host, is read from the photo address as before.
+func TestAttachmentsAreReadFromGooglesOwnAddress(t *testing.T) {
+	const given = "https://voice.usercontent.google.com/download/voice/rcs/synthetic"
+	const photos = "https://voice.google.com/u/0/a/i/item?s=1"
+	for name, c := range map[string]struct {
+		kind                  gvproto.Attachment_MediaType
+		address, sent, served string
+		asked, mime           string
+		video                 bool
+	}{
+		"photo":              {gvproto.Attachment_PHOTO, given, "image/jpeg", "image/jpeg", given, "image/jpeg", false},
+		"video":              {gvproto.Attachment_VIDEO, given, "video/3gpp", "video/3gpp", given + "?video_spec=MP4_AVCBASE640_AAC", "video/mp4", true},
+		"recording":          {gvproto.Attachment_AUDIO, given, "audio/amr", "audio/amr", given + "?audio_selector=MP3", "audio/mpeg", false},
+		"picture of a video": {gvproto.Attachment_VIDEO, given, "video/3gpp", "image/jpeg", given + "?video_spec=MP4_AVCBASE640_AAC", "image/jpeg", false},
+		"no address":         {gvproto.Attachment_PHOTO, "", "image/jpeg", "image/jpeg", photos, "image/jpeg", false},
+		"another host":       {gvproto.Attachment_PHOTO, "https://voice.usercontent.google.com.example.com/x", "image/jpeg", "image/jpeg", photos, "image/jpeg", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newAdapter(nil)
+			defer a.stop()
+			client := newSessionClient(map[string]string{"SID": "synthetic"}, "")
+			server := &addressServer{mime: c.served, body: "synthetic", status: http.StatusOK}
+			client.HTTP.Transport = &sendGuard{base: server}
+			a.installClient(client)
+			a.getThread = func(context.Context, *libgv.Client, string, int, string) (*gvproto.RespGetThread, error) {
+				return &gvproto.RespGetThread{Thread: &gvproto.Thread{Messages: []*gvproto.Message{{ID: "msg", MMS: &gvproto.MMSMessage{
+					Attachments: []*gvproto.Attachment{{ID: "item", MimeType: c.sent, MediaType: c.kind, Status: gvproto.Attachment_AVAILABLE, DownloadURL: c.address}}}}}}}, nil
+			}
+			params, _ := json.Marshal(map[string]any{"chatId": "t.+15550001"})
+			page, code := a.callContext(context.Background(), request{Method: "ui.messages", Params: params})
+			if code != "" {
+				t.Fatal(code)
+			}
+			// The kind the conversation shows is the kind the download then is.
+			shown := page.(map[string]any)["messages"].([]voiceMessage)[0].Attachments[0].Mime
+			if name != "picture of a video" && shown != c.mime {
+				t.Fatalf("shown as %q, served as %q", shown, c.mime)
+			}
+			result, code := mediaRead(a, "item")
+			if code != "" {
+				t.Fatal(code)
+			}
+			answer := result.(map[string]any)
+			if len(server.asked) != 1 || server.asked[0] != c.asked || answer["mime"] != c.mime {
+				t.Fatalf("asked %v, answered as %v", server.asked, answer["mime"])
+			}
+			if proof, _ := answer["videoProof"].(string); (proof != "") != c.video {
+				t.Fatal("wrong video evidence")
+			}
+		})
+	}
+}
+
+// The address Google gives is held to the same rules as the photo address: read no further than the limit, and a refusal
+// is about the attachment, not the account.
+func TestGooglesOwnAddressKeepsTheLimits(t *testing.T) {
+	a := newAdapter(nil)
+	defer a.stop()
+	client := newSessionClient(map[string]string{"SID": "synthetic"}, "")
+	a.installClient(client)
+	a.noteAttachments([]*gvproto.Message{{ID: "msg", MMS: &gvproto.MMSMessage{Attachments: []*gvproto.Attachment{
+		{ID: "item", MediaType: gvproto.Attachment_PHOTO, DownloadURL: libgv.DownloadURLPrefix + "synthetic"}}}}})
+	large := &photoServer{size: mediaLimit + 4*1024*1024}
+	client.HTTP.Transport = &sendGuard{base: large}
+	if _, code := mediaRead(a, "item"); code != "media_unavailable" || large.bodies[0].read > mediaLimit+1 {
+		t.Fatalf("answered %q after reading %d bytes", code, large.bodies[0].read)
+	}
+	client.HTTP.Transport = &sendGuard{base: &addressServer{status: http.StatusForbidden}}
+	if _, code := mediaRead(a, "item"); code != "media_unavailable" || a.current() != client {
+		t.Fatalf("a refused attachment was answered %q", code)
+	}
+}
+
+// The account's cookies and signature stay with the host a request was made to. Go would pass them on to a host below
+// it, and over plain HTTP.
+func TestARedirectDoesNotCarryTheSignInElsewhere(t *testing.T) {
+	const given = "https://voice.usercontent.google.com/download/voice/rcs/synthetic"
+	for to, carried := range map[string]bool{
+		"https://voice.usercontent.google.com/moved":       true,
+		"https://below.voice.usercontent.google.com/moved": false,
+		"http://voice.usercontent.google.com/moved":        false,
+		"https://example.com/moved":                        false,
+	} {
+		client := newSessionClient(map[string]string{"SID": "synthetic", "SAPISID": "synthetic"}, "")
+		var last *http.Request
+		client.HTTP.Transport = &sendGuard{base: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			last = req
+			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"image/jpeg"}}, Body: io.NopCloser(strings.NewReader("synthetic")), Request: req}
+			if req.URL.String() == given {
+				if req.Header.Get("Cookie") == "" {
+					t.Fatal("the first request carried no sign-in")
+				}
+				resp.StatusCode, resp.Header = http.StatusFound, http.Header{"Location": {to}}
+			}
+			return resp, nil
+		})}
+		data, _, err := downloadPhoto(context.Background(), client, "item", mediaSource{address: given})
+		if err != nil || string(data) != "synthetic" || last.URL.String() != to {
+			t.Fatalf("%s: %q, %v", to, data, err)
+		}
+		if (last.Header.Get("Cookie") != "") != carried || (last.Header.Get("Authorization") != "") && !carried {
+			t.Fatalf("%s: sign-in carried: %v", to, !carried)
 		}
 	}
 }

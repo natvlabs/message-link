@@ -33,8 +33,8 @@ const RELEASES = [
     file: 'docker/messages-server/Dockerfile', pin: /^ARG FFMPEG_VERSION=(\d+(?:\.\d+)+)\r?$/m,
     use: 'It decodes videos strangers send, for the Linux server\'s video stills, so a release with security fixes is taken promptly: ' +
       '[security fixes by version](https://ffmpeg.org/security.html).',
-    move: 'change `FFMPEG_VERSION` and `FFMPEG_SHA256` together, after checking the archive\'s signature ' +
-      '([downloads](https://ffmpeg.org/download.html)). The image\'s build attacks the isolation and decodes the samples again.',
+    move: 'follow the [FFmpeg update instructions](https://github.com/natvlabs/message-link/blob/main/docs/development.md#helpers) ' +
+      'to verify the archive, check which fixes it includes and test the video decoder.',
   },
 ];
 // The upstream module's own dependency files. A commit that only bumps a library the watched code calls (whatsmeow, req)

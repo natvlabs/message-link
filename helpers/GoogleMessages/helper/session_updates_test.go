@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
+	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -89,5 +92,92 @@ func TestRenewalTellsARefusedSignInFromTheWrongAccount(t *testing.T) {
 		if got := renewedAccountCode(c.expected, c.email); got != c.code {
 			t.Fatalf("%q against %q: %q, want %q", c.email, c.expected, got, c.code)
 		}
+	}
+}
+
+// Google can answer with a page that signs the account out, or send a request on to one. The next requests carry what
+// it set, but the session the app saves keeps the last good sign-in, so a restart does not begin signed out.
+func TestAnswersThatEndTheSignInAreNotSaved(t *testing.T) {
+	saved := func(a *adapter) map[string]string {
+		result, code := a.callContext(context.Background(), request{Method: "snapshot"})
+		if code != "" {
+			t.Fatalf("snapshot answered %q", code)
+		}
+		var session struct {
+			Cookies map[string]string `json:"cookies"`
+		}
+		if err := json.Unmarshal(result.(json.RawMessage), &session); err != nil {
+			t.Fatal(err)
+		}
+		return session.Cookies
+	}
+	answer := func(redirected bool, cookies ...string) *http.Response {
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Set-Cookie": cookies}, Request: &http.Request{}}
+		if redirected {
+			resp.Request.Response = &http.Response{StatusCode: http.StatusFound}
+		}
+		return resp
+	}
+	start := map[string]string{"SID": "s", "HSID": "h", "OSID": "o", "SSID": "ss", "APISID": "a", "SAPISID": "sa", "NID": "n"}
+	for name, ended := range map[string]*http.Response{
+		"removed":    answer(false, "SID=; Max-Age=0", "NID=signed-out"),
+		"redirected": answer(true, "NID=signed-out"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, _ := watchAdapter(t, maps.Clone(start))
+			a.client.AuthData.Browser = &gmproto.Device{SourceID: "synthetic-browser"}
+			a.client.AuthData.UpdateCookiesFromResponse(ended)
+			if got := saved(a); !maps.Equal(got, start) {
+				t.Fatalf("the saved session took what the answer set: %v", slices.Sorted(maps.Keys(got)))
+			}
+			// An ordinary answer afterwards is saved, still without the refused one's changes.
+			a.client.AuthData.UpdateCookiesFromResponse(answer(false, "SIDCC=c"))
+			want := maps.Clone(start)
+			want["SIDCC"] = "c"
+			if got := saved(a); !maps.Equal(got, want) {
+				t.Fatalf("the saved session after an ordinary answer: %v", slices.Sorted(maps.Keys(got)))
+			}
+		})
+	}
+	// A cookie Google deletes is gone, not kept empty and sent back as "NAME=".
+	a, _ := watchAdapter(t, maps.Clone(start))
+	a.client.AuthData.Browser = &gmproto.Device{SourceID: "synthetic-browser"}
+	a.client.AuthData.UpdateCookiesFromResponse(answer(false, "NID=; Max-Age=0"))
+	if _, kept := saved(a)["NID"]; kept {
+		t.Fatal("a deleted cookie was kept")
+	}
+}
+
+// The watch looks at what is saved. A redirected answer's value isn't saved until an ordinary answer sets it too, and
+// that second answer changes nothing in what the requests carry.
+func TestAValueConfirmedAfterARedirectIsSaved(t *testing.T) {
+	a, written := watchAdapter(t, map[string]string{"SID": "s", "NID": "old"})
+	auth := a.client.AuthData
+	auth.Browser = &gmproto.Device{SourceID: "synthetic-browser"}
+	a.lookAtCookies(auth)
+	answer := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Set-Cookie": {"NID=new"}},
+		Request: &http.Request{Response: &http.Response{StatusCode: http.StatusFound}}}
+	auth.UpdateCookiesFromResponse(answer)
+	a.watchCookies()
+	if written.Len() != 0 {
+		t.Fatal("a refused answer's change was handed over to be saved")
+	}
+	answer.Request = &http.Request{}
+	auth.UpdateCookiesFromResponse(answer)
+	a.watchCookies()
+	if !bytes.Contains(written.Bytes(), []byte(`"event":"session"`)) {
+		t.Fatal("a value an ordinary answer confirmed was not handed over to be saved")
+	}
+}
+
+// A renewal's check hands back the cookies the library would save, not what a redirected answer set on them.
+func TestARenewalTakesOnlyWhatWouldBeSaved(t *testing.T) {
+	auth := libgm.NewAuthData()
+	start := map[string]string{"SID": "s", "NID": "old"}
+	auth.SetCookies(maps.Clone(start))
+	auth.UpdateCookiesFromResponse(&http.Response{StatusCode: http.StatusOK, Header: http.Header{"Set-Cookie": {"NID=new", "SID=; Max-Age=0"}},
+		Request: &http.Request{}})
+	if got := auth.SavedCookies(); !maps.Equal(got, start) {
+		t.Fatalf("the check handed back %v", slices.Sorted(maps.Keys(got)))
 	}
 }

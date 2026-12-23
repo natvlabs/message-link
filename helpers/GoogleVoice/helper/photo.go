@@ -38,14 +38,57 @@ func photoAddress(authUser, id string) string {
 	return fmt.Sprintf(libgv.EndpointDownloadTemplate, url.PathEscape(authUser), id)
 }
 
+// Where an attachment is read from, as the history last said.
+type mediaSource struct {
+	address string                       // Google's own address for it (downloadAddress); empty when it gave none
+	kind    gvproto.Attachment_MediaType // which form to ask that address for
+	video   string                       // the message it came in, when it is a video that may be copied; else empty
+}
+
+// The address Google gives for an attachment, on the one host it serves them from: the account's cookies go with the
+// request. RCS attachments are served only there, and the photo address answers 404 for them (upstream #82).
+func downloadAddress(item *gvproto.Attachment) string {
+	if !strings.HasPrefix(item.GetDownloadURL(), libgv.DownloadURLPrefix) {
+		return ""
+	}
+	return item.GetDownloadURL()
+}
+
 var errPhotoTooLarge = errors.New("photo exceeds limit")
 
-// A received photo, from the address libgv's DownloadAttachment reads, but read no further than one byte past
-// mediaLimit: DownloadAttachment reads the whole answer, however long, before anything here could refuse it.
-func downloadPhoto(ctx context.Context, client *libgv.Client, id string) ([]byte, string, error) {
-	resp, err := client.MakeRequest(ctx, http.MethodGet, photoAddress(client.AuthUser, id), url.Values{
-		"s": {strconv.Itoa(int(gvproto.Attachment_Metadata_ORIGINAL))},
-	}, nil, nil)
+// What to ask of the address Google gives: a video and a recording in the form the Voice website asks for, and the type
+// the answer then has. Google keeps the original's Content-Type on it. Anything else is served as it is.
+func transcodedAs(kind gvproto.Attachment_MediaType) (query url.Values, mime string) {
+	switch kind {
+	case gvproto.Attachment_VIDEO:
+		return url.Values{"video_spec": {"MP4_AVCBASE640_AAC"}}, "video/mp4"
+	case gvproto.Attachment_AUDIO:
+		return url.Values{"audio_selector": {"MP3"}}, "audio/mpeg"
+	}
+	return nil, ""
+}
+
+// The type an attachment's bytes have once downloaded, for the message that shows it.
+func attachmentMime(item *gvproto.Attachment) string {
+	if downloadAddress(item) != "" {
+		if _, mime := transcodedAs(item.GetMediaType()); mime != "" {
+			return mime
+		}
+	}
+	return item.GetMimeType()
+}
+
+// A received attachment, asked for as libgv's DownloadAttachment asks, but read no further than one byte past
+// mediaLimit: DownloadAttachment reads the whole answer, however long, before anything here could refuse it. One Google
+// gave no address for, or that no history in this session named, is read from the photo address.
+func downloadPhoto(ctx context.Context, client *libgv.Client, id string, source mediaSource) ([]byte, string, error) {
+	address, query, transcoded := source.address, url.Values(nil), ""
+	if address != "" {
+		query, transcoded = transcodedAs(source.kind)
+	} else {
+		address, query = photoAddress(client.AuthUser, id), url.Values{"s": {strconv.Itoa(int(gvproto.Attachment_Metadata_ORIGINAL))}}
+	}
+	resp, err := client.MakeRequest(ctx, http.MethodGet, address, query, nil, nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -57,15 +100,20 @@ func downloadPhoto(ctx context.Context, client *libgv.Client, id string) ([]byte
 	if len(data) > mediaLimit {
 		return nil, "", errPhotoTooLarge
 	}
-	return data, resp.Header.Get("Content-Type"), nil
+	mime := resp.Header.Get("Content-Type")
+	// Only an answer of the kind asked for was transcoded: a picture in place of a video stays a picture.
+	if family, _, _ := strings.Cut(transcoded, "/"); transcoded != "" && strings.HasPrefix(mime, family+"/") {
+		mime = transcoded
+	}
+	return data, mime, nil
 }
 
 // A received photo for ui.mediaRead. A refusal of the photo is not a refusal of the account, as for a voicemail's
 // recording and a contact's picture: it is answered media_unavailable, and the session is neither recovered nor
 // replaced on its account. Through runtimeRead, one photo address Google would not serve replaced the client with one
 // without the short-lived cookies, which the app then saved, and a second refusal answered auth_required.
-func (a *adapter) photo(ctx context.Context, client *libgv.Client, id string) ([]byte, string, string) {
-	if !validPhotoID(id) {
+func (a *adapter) photo(ctx context.Context, client *libgv.Client, id string, source mediaSource) ([]byte, string, string) {
+	if source.address == "" && !validPhotoID(id) {
 		a.diagnose(map[string]any{"photo": "refused_id", "shape": idShape(id)})
 		return nil, "", "media_unavailable"
 	}
@@ -73,7 +121,7 @@ func (a *adapter) photo(ctx context.Context, client *libgv.Client, id string) ([
 	if download == nil {
 		download = downloadPhoto
 	}
-	data, mime, err := download(ctx, client, id)
+	data, mime, err := download(ctx, client, id, source)
 	if err != nil {
 		if libgv.IsAuthError(err) {
 			a.diagnose(map[string]any{"photo": "refused", "status": statusOf(err)})

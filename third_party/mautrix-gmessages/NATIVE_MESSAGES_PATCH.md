@@ -1,15 +1,31 @@
 # Pinned Google Messages library source
 
-This is `pkg/libgm` of `go.mau.fi/mautrix-gmessages v0.2612.1-0.20261216190219-203ca862b12d` (upstream `main` at
-`203ca86`, 2026-12-16, 4 commits after the `v0.2612.0` tag), with that module's `go.mod`, `go.sum`, `LICENSE` and
+This is `pkg/libgm` of `go.mau.fi/mautrix-gmessages v0.2612.1-0.20261222153721-9c9295b99c3d` (upstream `main` at
+`9c9295b`, 2026-12-22, 16 commits after the `v0.2612.0` tag), with that module's `go.mod`, `go.sum`, `LICENSE` and
 `LICENSE.exceptions`, exported from the upstream repository at that commit. It remains AGPL-3.0. The bridge's
 `pkg/connector` is left out because the helper does not import it. The helper's `go.mod` requires that version and
 replaces the module with this directory so fresh clones build the same patched source.
 
-Synced 2026-12-17 (before that 2026-12-15 at `58cb852`, 2026-12-10 at `1b5df46`, 2026-12-08 at `b5d7fea`, 2026-12-04 at `fd59202`, 2026-12-02 at `c213afe`, 2026-12-01
-at `5c40ab9`, 2026-11-29 at `5dee805`, 2026-11-26 at `6d8ba56`, and 2026-11-22 at `ed5dc19`). The 2026-12-17 sync
-took five commits, two of them in `pkg/libgm`. None adds an action or changes how often one is posted. What reaches
+Synced 2026-12-23 (before that 2026-12-17 at `203ca86`, 2026-12-15 at `58cb852`, 2026-12-10 at `1b5df46`, 2026-12-08 at `b5d7fea`, 2026-12-04 at `fd59202`, 2026-12-02 at `c213afe`, 2026-12-01
+at `5c40ab9`, 2026-11-29 at `5dee805`, 2026-11-26 at `6d8ba56`, and 2026-11-22 at `ed5dc19`). The 2026-12-23 sync
+took twelve commits, four of them in `pkg/libgm`. None adds an action or changes how often one is posted. What reaches
 the helper:
+
+- `9c9295b` (#219) keeps two sets of cookies. Requests carry everything Google sets, as before. `MarshalJSON`, which
+  writes the session the app saves, leaves out the changes of an answer that was redirected or that removed a cookie
+  the sign-in needs, until the two sets match again. Before this, one signed-out page could overwrite the saved sign-in
+  (`TestAnswersThatEndTheSignInAreNotSaved` failed on `203ca86`). A cookie Google deletes is now removed, where it used
+  to stay empty and go back as `NAME=`. The helper ignores the new `CookiesUpdated` event and keeps saving on its
+  nine-minute look (`cookie_watch.go`).
+- `e1384dc` (#212) waits at least 30 seconds for an answer to begin, where the helper's settings said 10. A slow relay
+  answer to a send is less often reported as unknown. Nothing is posted again because of it.
+- `7da0e91` (#215) and `5f88ecd` (#218) add log fields. The helper passes on only a line's level, message and status, and
+  gives `DownloadMedia` no logger.
+
+Its `go.mod` moved `go.mau.fi/util` to f1666fa, which only adds a helper to `exsync`.
+
+The 2026-12-17 sync took five commits, two of them in `pkg/libgm`. None adds an action or changes how often one is
+posted. What reached the helper:
 
 - `203ca86` (#208) makes `Unpair` ask Google's relay to revoke a QR pairing (`RevokeRelayPairing`). `HasCookies` is
   true for every pairing without a Google account, so before this every QR pairing, with cookies or without, sent the
@@ -134,6 +150,9 @@ Local changes:
   `Retry-After` asks (seconds or a date), whichever is longer; a background poll gives up on it at once. The Google
   long poll has not been seen answering 429; this keeps the 2-second try from answering Google's request for fewer
   requests with a faster one.
+- The added `pkg/libgm/saved_cookies.go`: `SavedCookies`, a copy of the cookies `MarshalJSON` writes, taken under the
+  library's lock. Upstream keeps the accepted cookies private and gives them only through the whole session, whose token
+  fields a refresh writes without that lock. The helper's nine-minute watch and its sign-in renewal read them here.
 - The added `pkg/libgm/session_order_test.go`, an offline test of upstream `ce5b0a3`, which came without one.
 - The added `pkg/libgm/nested_ids_test.go`, a test of upstream `b580a1a`: a conversation's and a message's empty
   top-level IDs are filled from `someKindOfGroupID` and `anotherMessageID`, which some phones now send alone (a
@@ -142,9 +161,9 @@ Local changes:
 
 The helper build script runs the `libgm` package tests through the helper's dependency graph. When moving the upstream
 pin, copy the new version's `pkg/libgm` and module files here and keep `contacts_page.go`, `relay_retry.go` and its
-test, `longpoll_retry.go` and its test with `retryIn`'s call to it in `longpoll.go`, `nested_ids_test.go`, `session_order_test.go`, and `MaxAttempts` in `http.go` and in `session_handler.go`'s `postMessage`, or remove the replacement if
+test, `longpoll_retry.go` and its test with `retryIn`'s call to it in `longpoll.go`, `saved_cookies.go`, `nested_ids_test.go`, `session_order_test.go`, and `MaxAttempts` in `http.go` and in `session_handler.go`'s `postMessage`, or remove the replacement if
 upstream gains equivalents. Check any action upstream added against the list above before adding it. Then move the
 helper's `go.mod` require line, its hello `library` string (`main.go`, `main_test.go`) and the mautrix-gmessages
 paragraph in `THIRD_PARTY_NOTICES.md`.
 
-Source: https://github.com/mautrix/gmessages/tree/203ca862b12d
+Source: https://github.com/mautrix/gmessages/tree/9c9295b99c3d

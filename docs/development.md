@@ -195,7 +195,11 @@ scratch folder first, or they lock the build. Redirected stdin runs mlink in pla
   ends with signal 31 (SIGSYS) in `tests/check.py`. Find the call and judge whether it reaches anything outside the
   process before allowing it. FFmpeg's threads, and the HDR conversion that starts them, can't work there.
 - Moving FFmpeg: check the new archive's signature with the key on FFmpeg's download page, then change
-  `FFMPEG_VERSION` and `FFMPEG_SHA256` in the Dockerfile together.
+  `FFMPEG_VERSION` and `FFMPEG_SHA256` in the Dockerfile together. Check both upstream commits listed in
+  `video-still/ffmpeg-9.1-hevc.patch`. If the release includes both fixes, remove the patch, its build steps
+  and file hashes. Otherwise, keep only the missing fixes, rename the patch for the new release and check the
+  new file hashes against upstream. Update `video-still/NOTICE.txt` to match the source shipped in the image.
+  Rebuild the `video-still` stage.
 
 ## Read-only Messenger tools
 

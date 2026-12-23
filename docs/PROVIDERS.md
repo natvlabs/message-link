@@ -473,8 +473,16 @@ The helper pins libgv from `mautrix-gvoice` and runs one helper process per Voic
   received attachment is only ever PHOTO, with `NOT_SUPPORTED` for everything else. Photos go inline, 2 MB at most.
 - Upstream also names AUDIO (1) and VIDEO (2) attachments (`928ac73`), read from `/a/au/<id>` and
   `/a/vi/<id>?m=content`, and VCARD (4), read from `/a/vc/<id>`. Audio and video durations are in attachment fields 6
-  and 7 (`36127ba`). The helper still uses the photo address. Only a video response for an available
-  MMS video identified in this session qualifies for the server video cache. Making a still doesn't qualify.
+  and 7 (`36127ba`).
+- Attachments carry an address of their own in field 9, on `voice.usercontent.google.com` (upstream `5e5c9dc`). Upstream
+  saw the addresses above answer 404 for RCS photos and videos and this one serve them, and MMS ones too. The helper uses
+  it whenever the history gave one, with upstream's `video_spec=MP4_AVCBASE640_AAC` for a video and
+  `audio_selector=MP3` for a recording, and the photo address otherwise. Google leaves the original's Content-Type on
+  a converted file. Not seen here live.
+- Only a video response for an available video identified in this session qualifies for the server video cache.
+  Making a still doesn't qualify.
+- Until upstream `600ec40` libgv took a cookie Google set with no expiry for a deleted one, dropped it and handed the
+  rest over to be saved. The helper doesn't hand over a set that lacks a cookie the sign-in needs.
 - Voice lists a folder 20 conversations at a time. The page token comes back in answer field 2 and goes out in request
   field 4. libgv carries it since upstream `4f5ca46`; before that, `pages.go` read it from unknown fields.
 - A recorded call is message type 4 with call type 4 (upstream `95becfa`). The helper shows it as unsupported.
@@ -512,7 +520,7 @@ The helper pins libgv from `mautrix-gvoice` and runs one helper process per Voic
 - Whether Voice returns a photo's caption as the message text. A test send to your own number will show it.
 - An account with no Voice number is inferred from an empty login number (`login no_number`). This has never been seen.
 - A phone's recording sent to a Voice number is probably an audio MMS that Voice marks unsupported. It was seen once,
-  and the logs are gone.
+  and the logs are gone. Upstream saw RCS recordings arrive unsupported and with no address.
 
 ## Instagram
 

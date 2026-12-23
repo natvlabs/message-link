@@ -26,7 +26,7 @@ import (
 )
 
 const protocolVersion = 1
-const libraryVersion = "mautrix-gvoice 3e4c1191a29a"
+const libraryVersion = "mautrix-gvoice 600ec40e07f4"
 
 // Upstream's bridge refreshes on realtime hints no more than this often, and in the background at the longer interval.
 const minRefreshInterval = 10 * time.Second
@@ -86,7 +86,7 @@ type heldMedia struct {
 }
 
 type adapter struct {
-	videos   map[string]string
+	sources  map[string]mediaSource
 	out      *output
 	lifetime context.Context
 	stop     context.CancelFunc
@@ -129,7 +129,7 @@ type adapter struct {
 	// Whether a recording was asked for a voicemail this helper had not seen yet (reported once).
 	unseenVoicemailAsked bool
 	downloadVoicemail    func(ctx context.Context, client *libgv.Client, address, attempt string, from int) (*http.Response, error)
-	downloadAttachment   func(ctx context.Context, client *libgv.Client, id string) ([]byte, string, error) // downloadPhoto, in tests
+	downloadAttachment   func(ctx context.Context, client *libgv.Client, id string, source mediaSource) ([]byte, string, error) // downloadPhoto, in tests
 	downloadAvatar       func(ctx context.Context, client *libgv.Client, address string) ([]byte, string, error)
 	sendSMS              func(ctx context.Context, client *libgv.Client, req *gvproto.ReqSendSMS) (*gvproto.RespSendSMS, error)
 	contacts             contactBook
@@ -379,7 +379,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 		}
 		thread := resp.GetThread()
 		a.noteVoicemailMedia(thread.GetMessages())
-		a.noteVideos(thread.GetMessages())
+		a.noteAttachments(thread.GetMessages())
 		return map[string]any{"messages": convertMessages(p.ChatID, thread.GetMessages()), "next": thread.GetPaginationToken()}, ""
 	case "ui.chat":
 		// One conversation's summary, read from its own thread: one older than the listings read since launch (a missed
@@ -460,8 +460,9 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 				}
 			} else {
 				var code string
-				message = a.videoOwner(p.ID)
-				data, mime, code = a.photo(ctx, client, p.ID)
+				source := a.sourceOf(p.ID)
+				message = source.video
+				data, mime, code = a.photo(ctx, client, p.ID, source)
 				if code != "" {
 					return nil, code
 				}
@@ -482,7 +483,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 		result, code := mediaChunkOf(held, p.Offset)
 		if code == "" && strings.HasPrefix(held.mime, "video/") {
 			proof := ""
-			if held.message != "" && held.message == a.videoOwner(p.ID) {
+			if held.message != "" && held.message == a.sourceOf(p.ID).video {
 				proof = held.proof
 			}
 			result.(map[string]any)["videoProof"] = proof
@@ -492,31 +493,36 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 	return nil, "unknown_method"
 }
 
-// Only an available MMS video seen in this session can authorize a copy.
-// The existing download address can also answer with just a picture.
-func (a *adapter) noteVideos(messages []*gvproto.Message) {
+// What the history the app was shown said about each attachment, by its id, for when its bytes are asked for.
+func (a *adapter) noteAttachments(messages []*gvproto.Message) {
 	a.mediaMu.Lock()
 	defer a.mediaMu.Unlock()
 	for _, msg := range messages {
 		for _, item := range msg.GetMMS().GetAttachments() {
 			id := item.GetID()
-			delete(a.videos, id)
-			if msg.GetID() == "" || !validPhotoID(id) || item.GetStatus() != gvproto.Attachment_AVAILABLE ||
-				item.GetMediaType() != gvproto.Attachment_VIDEO || !strings.HasPrefix(item.GetMimeType(), "video/") {
+			delete(a.sources, id)
+			source := mediaSource{address: downloadAddress(item), kind: item.GetMediaType()}
+			// Only an available video seen in this session can authorize a copy. The photo address can also answer
+			// with just a picture.
+			if msg.GetID() != "" && item.GetStatus() == gvproto.Attachment_AVAILABLE &&
+				item.GetMediaType() == gvproto.Attachment_VIDEO && strings.HasPrefix(item.GetMimeType(), "video/") {
+				source.video = msg.GetID()
+			}
+			if id == "" || (source.address == "" && source.video == "") {
 				continue
 			}
-			if a.videos == nil || len(a.videos) >= 4096 {
-				a.videos = make(map[string]string)
+			if a.sources == nil || len(a.sources) >= 4096 {
+				a.sources = make(map[string]mediaSource)
 			}
-			a.videos[id] = msg.GetID()
+			a.sources[id] = source
 		}
 	}
 }
 
-func (a *adapter) videoOwner(id string) string {
+func (a *adapter) sourceOf(id string) mediaSource {
 	a.mediaMu.Lock()
 	defer a.mediaMu.Unlock()
-	return a.videos[id]
+	return a.sources[id]
 }
 
 func mediaChunkOf(held *heldMedia, offset int) (any, string) {
@@ -551,19 +557,19 @@ func (a *adapter) handleEvent(generation uint64, ctx context.Context, raw any) {
 		// longer describe the saved session, and its auth event must not prompt the user to sign in again.
 		return
 	}
-	switch evt := raw.(type) {
+	switch raw.(type) {
 	case *libgv.CookieChanged:
 		a.mu.Lock()
 		if generation != a.clientGeneration {
 			a.mu.Unlock()
 			return
 		}
+		// Read with the generation that numbers them, so an older set never carries a later number.
+		cookies := a.client.GetCookies()
 		a.cookieGeneration++
 		cookieGeneration := a.cookieGeneration
 		a.mu.Unlock()
-		a.noteCookies(evt.Cookies)
-		// The app saves rotated cookies so the next launch signs in with what Google last issued.
-		a.out.write(response{Event: "cookies", Result: map[string]any{"cookies": evt.Cookies, "generation": cookieGeneration}})
+		a.handOverCookies(cookies, cookieGeneration)
 	case *libgv.RealtimeConnected:
 		// libgv sends this when a channel run starts, after failed requests, and on a resubscribe before any event
 		// has arrived; a resubscribe after one asks Google to replay what came since it instead (upstream 271aee5).
@@ -754,6 +760,9 @@ func main() {
 	debug.SetTraceback("none")
 	serve(os.Stdin, os.Stdout)
 }
+
+// The cookies libgv signs in with. Google removing one of them ends the sign-in.
+var sessionCookies = []string{"SID", "HSID", "SSID", "APISID", "SAPISID"}
 
 // Cookies that Google issues for a short time or derives from the others. A saved session can outlive them, and sending
 // a stale one may be refused even though the long-lived session cookies are still good.

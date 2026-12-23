@@ -2,8 +2,11 @@ messages-video-still makes the still picture for a video that came without one. 
 (AGPL-3.0-or-later, https://github.com/natvlabs/message-link) and has FFmpeg and musl linked into it.
 
 FFmpeg: GNU Lesser General Public License, version 2.1 or later (COPYING.LGPLv2.1 and LICENSE.md beside this file).
-  The libraries avformat, avcodec, swscale and avutil, unmodified, built without any GPL or nonfree part. The exact source
-  they were built from is the ffmpeg archive beside this file. https://ffmpeg.org
+  The libraries avformat, avcodec, swscale and avutil are built without any GPL or nonfree part.
+  On December 23, 2026, Message Link applied two upstream HEVC fixes to libavcodec/hevc/ps.c and mvs.c.
+  To reproduce the source, extract the FFmpeg archive beside this file and run
+  patch -p1 < ../ffmpeg-9.1-hevc.patch
+  from the extracted source directory. The patch names both upstream commits.
   This software uses code of FFmpeg licensed under the LGPLv2.1 and its source can be downloaded from
   https://ffmpeg.org/releases.
 

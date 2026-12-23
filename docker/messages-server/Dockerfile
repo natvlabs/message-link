@@ -83,20 +83,24 @@ RUN go test ./... \
 # ---- Video stills (C): messages-video-still, which makes the picture shown for a video that arrived without one. -----------------------------------
 # It decodes files strangers send, so it gives up everything but its two pipes and its memory before it reads one (video-still/confine.c), and has
 # FFmpeg linked in, static, with one container format, four video formats and JPEG: no network, file or thread code. It is static so that the Linux
-# package, which is this image's /app, runs it on any distribution. FFmpeg's releases are watched by .github/scripts/upstream-watch.js: to move to a
-# newer one, check the archive's signature (https://ffmpeg.org/download.html), then change both values. FFmpeg alone makes the first layers, so a
+# package, which is this image's /app, runs it on any distribution. To update FFmpeg, verify the archive's signature (https://ffmpeg.org/download.html)
+# and retire the patch once the release includes both HEVC fixes (docs/development.md). FFmpeg alone makes the first layers, so a
 # change to our own files doesn't build it again.
 FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS video-still
 ARG FFMPEG_VERSION=9.1
 ARG FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
-RUN apk add --no-cache build-base linux-headers nasm xz python3 libjpeg-turbo-utils
+RUN apk add --no-cache build-base linux-headers nasm xz python3 libjpeg-turbo-utils patch
 WORKDIR /build
+COPY docker/messages-server/video-still/ffmpeg-9.1-hevc.patch ./
 RUN set -eu; \
     archive="ffmpeg-$FFMPEG_VERSION.tar.xz"; \
     wget -q "https://ffmpeg.org/releases/$archive"; \
     echo "$FFMPEG_SHA256  $archive" | sha256sum -c; \
     tar -xJf "$archive"; \
     cd "ffmpeg-$FFMPEG_VERSION"; \
+    patch --batch --forward --fuzz=0 -p1 < ../ffmpeg-9.1-hevc.patch; \
+    echo "a868c9d2697da3d58ebeb055e5d1832a9166a772cf4c6df6603b80efda27d7ce  libavcodec/hevc/ps.c" | sha256sum -c; \
+    echo "f3904244ddefb4a0838718ca9929a4f8db393aaf1bdb79d3ccec85cf86d10244  libavcodec/hevc/mvs.c" | sha256sum -c; \
     ./configure --prefix=/ffmpeg --disable-everything --disable-autodetect --disable-programs --disable-doc --disable-network --disable-pthreads \
       --disable-avdevice --disable-avfilter --disable-swresample --disable-debug --enable-static --disable-shared --enable-pic \
       --enable-demuxer=mov --enable-decoder=h264,hevc,h263,mpeg4 --enable-encoder=mjpeg \
@@ -104,7 +108,7 @@ RUN set -eu; \
     grep -q 'FFMPEG_LICENSE "LGPL version 2.1 or later"' config.h; \
     make -j"$(nproc)" install; \
     mkdir -p /out/licenses; \
-    cp COPYING.LGPLv2.1 LICENSE.md "../$archive" /out/licenses/; \
+    cp COPYING.LGPLv2.1 LICENSE.md "../$archive" ../ffmpeg-9.1-hevc.patch /out/licenses/; \
     cd ..; rm -rf "ffmpeg-$FFMPEG_VERSION"
 COPY docker/messages-server/video-still/ /source/
 WORKDIR /source

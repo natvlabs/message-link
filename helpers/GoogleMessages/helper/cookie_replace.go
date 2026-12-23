@@ -85,7 +85,7 @@ func (a *adapter) swapCookies(ctx context.Context, cookies map[string]string) st
 }
 
 // The account Google's configuration page names for these cookies, asked by a client that is never connected, and the
-// cookies as that answer left them.
+// cookies to save after that answer.
 func configAccount(ctx context.Context, cookies map[string]string) (string, map[string]string, error) {
 	auth := libgm.NewAuthData()
 	auth.SetCookies(cookies)
@@ -94,8 +94,5 @@ func configAccount(ctx context.Context, cookies map[string]string) (string, map[
 	if err := probe.FetchConfig(ctx); err != nil {
 		return "", nil, err
 	}
-	auth.CookiesLock.RLock()
-	after := maps.Clone(auth.Cookies)
-	auth.CookiesLock.RUnlock()
-	return probe.Config.GetDeviceInfo().GetEmail(), after, nil
+	return probe.Config.GetDeviceInfo().GetEmail(), auth.SavedCookies(), nil
 }

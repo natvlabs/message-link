@@ -10,9 +10,11 @@ import (
 	"go.mau.fi/mautrix-gmessages/pkg/libgm"
 )
 
-// The library merges every Set-Cookie of every answer it reads into the session (AuthData.UpdateCookiesFromResponse).
-// Every nine minutes the helper says which cookies that added, changed or removed since it last looked, by name, and
-// hands the session to the app to save when anything did.
+// The library merges every Set-Cookie of every answer it reads into the session (AuthData.UpdateCookiesFromResponse),
+// but not into what the app saves when the answer was redirected or removed a cookie the sign-in needs. Every nine minutes
+// the helper says which saved cookies that added, changed or removed since it last looked, by name, and hands the session
+// to the app to save when anything did. The library's event for each change (events.CookiesUpdated) is not used: Google's
+// ordinary answers keep changing the SIDCC cookies, and every change would write the session file again.
 //
 // The helper does not call accounts.google.com/RotateCookies, as Chrome does to renew its short-lived __Secure-1PSIDTS:
 // for this client Google answers 200 and only ever changes the SIDCC cookies, which its ordinary answers change anyway,
@@ -109,13 +111,11 @@ func (a *adapter) lookAtCookies(auth *libgm.AuthData) {
 }
 
 func snapshotCookies(auth *libgm.AuthData) map[string][sha256.Size]byte {
-	auth.CookiesLock.RLock()
-	defer auth.CookiesLock.RUnlock()
-	return cookieDigests(auth.Cookies)
+	return cookieDigests(auth.SavedCookies())
 }
 
-// A digest of each cookie's value by name. A name that may not be reported is left out, and an emptied cookie, which is
-// what the library keeps for one Google deleted, counts as absent.
+// A digest of each cookie's value by name. A name that may not be reported is left out, and an emptied cookie counts
+// as absent.
 func cookieDigests(cookies map[string]string) map[string][sha256.Size]byte {
 	digests := make(map[string][sha256.Size]byte, len(cookies))
 	for name, value := range cookies {

@@ -6,8 +6,8 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/rs/zerolog v1.35.1
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
-	go.mau.fi/mautrix-gmessages v0.2612.1-0.20261216190219-203ca862b12d
-	go.mau.fi/util v0.12.0
+	go.mau.fi/mautrix-gmessages v0.2612.1-0.20261222153721-9c9295b99c3d
+	go.mau.fi/util v0.12.1-0.20261216160501-f1666fa6a536
 	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	google.golang.org/protobuf v1.36.12
