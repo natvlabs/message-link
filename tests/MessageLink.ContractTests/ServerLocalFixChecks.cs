@@ -501,12 +501,11 @@ internal static class ServerLocalFixChecks
         await Catch(() => journal.ExecuteAsync("op-3", "fp", _ => throw new InvalidOperationException("x"), CancellationToken.None));
         Check(journal.RunningCount == 0);
 
-        // The server's quit and shutdown ask for it: a send in the journal is a send under way, whether or not a helper
-        // has been reached yet.
+        // The server's quit asks for it, and its shutdown follows the quit's rule (ProtocolShutdownChecks): a send in the
+        // journal is a send under way, whether or not a helper has been reached yet.
         var run = Source("src", "MessageLink.Server.Windows", "ServerRun.cs");
         Check(Regex.IsMatch(run, "public string\\? RefuseQuit\\(\\) => HelperConnection\\.MutationsInFlight > 0 \\|\\| Volatile\\.Read\\(ref startup\\)\\?\\.Host\\.Journal\\.RunningCount > 0 \\? \"busy\" : null;"));
-        Check(run.Contains("new ServerShutdown(options.OwnerPid is not null, RefuseQuit,", StringComparison.Ordinal));
-        Console.WriteLine("PASS The journal counts its running operations cheaply (a repeat or a finished one is not another), and the server's quit and host.shutdown are refused as busy while it has any");
+        Console.WriteLine("PASS The journal counts its running operations cheaply (a repeat or a finished one is not another), and the server's quit is refused as busy while it has any");
     }
 
     // ---- The quit waits as long as a stop can take ----

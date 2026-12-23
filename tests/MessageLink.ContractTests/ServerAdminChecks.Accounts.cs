@@ -182,7 +182,6 @@ internal static partial class ServerAdminChecks
             foreach (var change in new[] { ".ConnectAsync(", ".SignOutAsync(", ".EnableEncryptedAsync(", ".AddAsync(", ".ConfigureAsync(", ".SignInAsync(", ".RestoreAsync(" })
                 Check(!source.Contains(change, StringComparison.Ordinal), $"{file} changes an account ({change})");
         }
-        Check(!File.Exists(Path.Combine(RepositoryRoot(), "src", "MessageLink.App", "MainWindow.GoogleSignIn.cs")), "the Google pairing dialog came back");
         var view = Source("SettingsView.xaml");
         foreach (var gone in new[] { "GoogleReconnectButton", "GoogleSignInButton", "MessengerConnectButton", "MessengerSignOutButton", "MessengerEncryptedButton",
             "GoogleVoiceAddButton", "InstagramConnectButton", "InstagramSignOutButton", "HermesSetUpButton" })

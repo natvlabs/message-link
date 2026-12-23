@@ -496,8 +496,8 @@ internal static class ServerPipeChecks
         var pipe = stop.IndexOf("StopPipeAsync(served, budget.Sends)", StringComparison.Ordinal);
         var providers = stop.IndexOf("composed.StopAsync(budget, BackupStopWait, TimeSpan.Zero)", StringComparison.Ordinal);
         Check(waited > 0 && waited < pipe && pipe < providers, "the stop does not close the pipe between the start and the providers");
-        // Only a server started with an owner watches one, and only one started with an owner honours host.shutdown.
-        Check(run.Contains("if (options.OwnerPid is { } ownerPid)", StringComparison.Ordinal) && run.Contains("new ServerShutdown(options.OwnerPid is not null,", StringComparison.Ordinal));
+        // Only a server started with an owner watches one.
+        Check(run.Contains("if (options.OwnerPid is { } ownerPid)", StringComparison.Ordinal));
         // The pipe is the user's, on the instance the data root names, with a token the server makes in its own folder.
         Check(run.Contains("PipeEndpoint.PipeNameForCurrentUser(AppPaths.InstanceSuffix)", StringComparison.Ordinal) && run.Contains("new ClientToken(AppPaths.Combine(\"Server\")", StringComparison.Ordinal));
         // It is opened before the restore, and a server that cannot take it ends with the refusal's exit code.

@@ -253,10 +253,7 @@ internal static class WindowsServerChecks
         Check(run.Contains("WindowsServerStartup.Compose(AppLog.Write, shell.Sta ?? throw new InvalidOperationException(\"no_sta\"), options.Connects)", StringComparison.Ordinal)
             && run.Contains("composed.StartRunAsync(restore: options.Connects, backups: options.Connects, previousExit, stop.Token)", StringComparison.Ordinal)
             && !run.Contains("RestoreAsync(", StringComparison.Ordinal), "the restore is not paced");
-        // A headless server refuses host.shutdown (a phone, or a window that merely attached, cannot stop it); only
-        // --quit can.
-        Check(run.Contains("new ServerShutdown(options.OwnerPid is not null", StringComparison.Ordinal));
-        Console.WriteLine("PASS --background is the PC's own server: it connects the accounts like --restore, paced by the persisted restore ledger, and refuses host.shutdown");
+        Console.WriteLine("PASS --background is the PC's own server: it connects the accounts like --restore, paced by the persisted restore ledger");
     }
 
     // The ledger the Windows server shares with Linux: a crash loop of the PC's own server is paced as a

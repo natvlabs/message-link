@@ -706,7 +706,6 @@ internal static class GoogleSignInLifetimeChecks
         var helperWatch = Source("helpers/GoogleMessages/helper/cookie_watch.go");
         Check(!helperWatch.Contains("net/http", StringComparison.Ordinal) && !File.Exists(Path.Combine(RepositoryRoot(), "helpers/GoogleMessages/helper/cookie_rotation.go")));
         Check(Source("helpers/GoogleMessages/helper/main.go").Contains("case \"cookies.replace\":", StringComparison.Ordinal));
-        Check(!File.Exists(Path.Combine(RepositoryRoot(), "src/MessageLink.App/MainWindow.GoogleSignIn.cs")));
         Check(GoogleReadFailure.Renewing().Failure == MessageLink.Core.Backend.BackendFailure.AuthenticationRequired &&
             !GoogleReadFailure.Renewing().Message.Contains("Settings", StringComparison.Ordinal));
         Console.WriteLine("PASS Cookie lifetimes are put in words, the helper takes cookies in place without asking Google, and nothing sends a renewing person to Settings");

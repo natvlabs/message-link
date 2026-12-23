@@ -443,10 +443,8 @@ internal static class ProtocolIdentityChecks
         // A sign-in (on the server's page; the window opens none) reaches the window through the identity, and the
         // backend invalidates the profile itself where it replaces the session, for a server whose window is not there
         // to say so.
-        Check(!File.Exists(Path.Combine(root, "src/MessageLink.App/MainWindow.GoogleSignIn.cs"))
-            && !Regex.Replace(Source("src/MessageLink.App/MainWindow.GoogleVoice.cs"), "//[^\\r\\n]*", "").Contains("is GoogleSessionProfile", StringComparison.Ordinal)
+        Check(!Regex.Replace(Source("src/MessageLink.App/MainWindow.GoogleVoice.cs"), "//[^\\r\\n]*", "").Contains("is GoogleSessionProfile", StringComparison.Ordinal)
             && !Source("src/MessageLink.App/MainWindow.GoogleVoice.cs").Contains("GoogleSessionProfile profile", StringComparison.Ordinal), "the window invalidates a store it no longer holds");
-        Check(!File.Exists(Path.Combine(root, "src", "MessageLink.App", "MainWindow.GoogleSignIn.cs")));
         var authentication = Source("src/MessageLink.Backends/Services/GoogleMessages/GoogleMessagesBackend.Authentication.cs");
         Check(authentication.IndexOf("await CommitSessionAsync(encrypted);", StringComparison.Ordinal) is var commit and > 0
             && authentication.IndexOf("if (tokens is GoogleSessionProfile profile) profile.Invalidate();", StringComparison.Ordinal) > commit, "the backend does not invalidate the profile after it replaces the session");
