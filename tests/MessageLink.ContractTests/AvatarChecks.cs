@@ -256,12 +256,3 @@ internal static class AvatarChecks
         }
     }
 }
-
-// Only the platform logging sink is replaced; the contract harness runs the actual avatar reader.
-namespace MessageLink.App.Services.Messenger
-{
-    internal static class MessengerLog
-    {
-        public static void Avatar(string? chatId, string? supplied, int attempted, int bytes) { }
-    }
-}
