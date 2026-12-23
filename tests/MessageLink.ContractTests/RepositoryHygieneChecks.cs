@@ -75,6 +75,11 @@ internal static partial class RepositoryHygieneChecks
         Check(!RealShaped(((long)int.MaxValue + 1).ToString()) && !RealShaped(0x811C9DC5u.ToString()) && !RealShaped(uint.MaxValue.ToString()) && !RealShaped(0x7E020000u.ToString()) &&
             !RealShaped("202555" + "0147"), "a known constant or a fictional bare number was taken for a phone");
         var root = RepositoryRoot();
+        // The commit hook asks the same of what is staged, in Perl. One that drifts lets a number through to a branch, or
+        // refuses a commit this scan passes.
+        var hook = File.ReadAllText(Path.Combine(root, ".githooks", "phone-numbers"));
+        Check(hook.Contains($"/({Phone()})/g", StringComparison.Ordinal) &&
+            Constants.SetEquals(Regex.Match(hook, @"%known = map \{[^}]*\} qw\(([^)]*)\)").Groups[1].Value.Split(' ')), ".githooks/phone-numbers and this scan look for different numbers");
         var found = new List<string>();
         foreach (var file in TextFiles(root))
         {
