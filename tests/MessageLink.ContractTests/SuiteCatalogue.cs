@@ -26,6 +26,8 @@ internal sealed class NotASuiteAttribute(string why) : Attribute
 internal static class SuiteCatalogue
 {
     public static readonly IReadOnlyList<CatalogueEntry> All = [
+        // First in any process: what a run does with the log of the run before is done as its first line is written.
+        Of(InstagramLogChecks.RunAsync, 0.1),
         new(nameof(StandaloneChecks), StandaloneChecks.RunAsync, 2.6, PicksOwnChecks: true) { Suite = typeof(StandaloneChecks) },
         Of(MessagingChecks.RunAsync, 3.2),
         Of(HelperConcurrencyChecks.RunAsync, 0.3),
@@ -346,7 +348,6 @@ internal static class SuiteCatalogue
         Of(UnreadDividerChecks.RunAsync, 0.1),
         Of(UndoSendChecks.RunAsync, 2.2),
         Of(ComposerSendingChecks.RunAsync, 0.3),
-        Of(InstagramLogChecks.RunAsync, 0.1),
         Of(StagedPhotoOrderChecks.RunAsync, 0.1),
         Of(PictureSizingChecks.Run, 0.1),
         Of(AttachmentHoldsChecks.RunAsync, 0.1),

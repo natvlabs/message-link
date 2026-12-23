@@ -42,12 +42,9 @@ internal static class InstagramLogChecks
         var file = InstagramLog.FilePath;
         var previous = LogRotation.PreviousPath(file);
         // A run that has not written yet opens the log on its first line, which is when an earlier run's is set aside.
-        var fresh = !File.Exists(file);
-        if (fresh)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllText(file, "synthetic earlier run\n");
-        }
+        Check(!File.Exists(file), "another suite wrote Instagram's log first; this one goes before it in SuiteCatalogue");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, "synthetic earlier run\n");
         var marker = "instagram contract line " + Guid.NewGuid().ToString("N");
         InstagramLog.Write(marker);
         InstagramLog.Flush();
@@ -58,7 +55,6 @@ internal static class InstagramLogChecks
         // Its own file and not the application's.
         Check(!File.Exists(AppLog.FilePath) || !File.ReadAllText(AppLog.FilePath).Contains(marker, StringComparison.Ordinal));
         Console.WriteLine("PASS Instagram's log writes its own file under the Instagram folder, not the application's log");
-        if (!fresh) { Console.WriteLine("SKIP Instagram's log keeps the run before it (the log was opened earlier in this run)"); return; }
         Check(File.ReadAllText(previous) == "synthetic earlier run\n" && !File.ReadAllText(file).Contains("synthetic earlier run", StringComparison.Ordinal));
         Console.WriteLine("PASS Instagram's log starts each run afresh and keeps the one before it beside it");
     }
@@ -194,6 +190,6 @@ internal static class InstagramLogChecks
         Console.WriteLine("PASS No Instagram line is written to the application's log, and Instagram's log is flushed with the others");
     }
 
-    private static void Check(bool condition, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
-    { if (!condition) throw new Exception($"Instagram log assertion failed at line {line}"); }
+    private static void Check(bool condition, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    { if (!condition) throw new Exception($"Instagram log assertion failed at line {line} {what}"); }
 }
