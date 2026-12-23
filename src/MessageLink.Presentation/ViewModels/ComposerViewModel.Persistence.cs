@@ -1,9 +1,9 @@
 using MessageLink.Presentation.Services;
 namespace MessageLink.Presentation.ViewModels;
 
-// The composer's side of drafts. What is held for every conversation, who owns it, when it is saved and what another
-// device's draft does to it are the drafts' (ComposerDrafts, one for the process); the composer holds the words in its
-// box and says when they change, and the drafts read them from it (IDraftBox).
+// The composer's side of drafts. What is written for every conversation, who owns it, when it is saved and what another
+// window, a send or another device does to it are the drafts' (ComposerDrafts, one for the process); the composer shows the
+// open conversation's words in its box and says when they are typed in (IDraftBox).
 public sealed partial class ComposerViewModel : IDraftBox
 {
     private readonly ComposerDrafts book;
@@ -18,17 +18,14 @@ public sealed partial class ComposerViewModel : IDraftBox
     private bool holdsEnded;
     private long draftSelection;
     private bool restoringDraft;
-    // The open conversation while ReleaseAsync lets it go: from the start, its words are the drafts' and no longer this box's. Otherwise words put back during the save (an Edit
-    // returning, an Undo) would go into this box, which the release then empties, and be lost with what it said about them.
+    // The open conversation while ReleaseAsync lets it go: from the start this box no longer shows it, so a notice that comes during the save is kept for the
+    // next box rather than said in one about to close.
     private string? lettingGo;
     /// <summary>Whether this box holds <paramref name="id"/>'s words: open here and not being let go.</summary>
     private bool Holds(string id) => chatId == id && lettingGo != id && !holdsEnded;
     /// <summary>Whether every draft is stored: nothing typed since its last save, and no save that failed.</summary>
     public bool DraftsSaved => book.AllSaved;
     public string DraftStorageStatus { get; private set; } = "";
-
-    // The words held for conversations not in the box (the drafts' own, read in place). The reply chosen in each is the drafts' too (ComposerDrafts.Replies).
-    private Dictionary<string, string> drafts => book.Texts;
 
     // Whether what is open was written as the account signed in now. Not for a conversation whose id names its account.
     private bool WrittenAsSignedInAccount() => chatId is not { } id || book.HeldAsSignedInAccount(id);
@@ -56,14 +53,11 @@ public sealed partial class ComposerViewModel : IDraftBox
     // ---- What the drafts ask of the box ----
 
     string? IDraftBox.Open => chatId is { } id && Holds(id) ? id : null;
-    string IDraftBox.Words => CurrentDraft;
-    string IDraftBox.Box => Text;
     bool IDraftBox.Guarded => editing is null && InputFocused;
-    void IDraftBox.Show(string text) => Text = text;
-    void IDraftBox.TakeRemote(string text)
+    void IDraftBox.Take(string words)
     {
-        if (editing is { } session) session.SavedDraft = text;
-        else SetBoxQuietly(text);
+        if (editing is { } session) session.SavedDraft = words;
+        else SetBoxQuietly(words);
     }
     void IDraftBox.RepliesChanged() => NotifyReply();
     void IDraftBox.ReportStorage(string? status)
@@ -71,7 +65,6 @@ public sealed partial class ComposerViewModel : IDraftBox
         if (status is not null) DraftStorageStatus = status;
         OnPropertyChanged(nameof(DraftStorageStatus));
     }
-    void IDraftBox.RestoreSubmitted(string chatId, string submitted) => RestoreSubmittedText(chatId, submitted);
     // While the send check runs, its answer would replace the notice at once: said when it ends (RefreshPermissionAsync).
     void IDraftBox.ShowNotice(string notice)
     {
@@ -87,7 +80,6 @@ public sealed partial class ComposerViewModel : IDraftBox
         if (Holds(held.ChatId) && !IsChecking) Status = held.Notice;
         else book.Notice(held.ChatId, held.Notice);
     }
-    Task<bool> IDraftBox.ReturnHeldAsync(OutgoingMessage message) => ReturnHeldAsync(message);
     async Task IDraftBox.AccountChangedAsync(bool reopen)
     {
         if (holdsEnded) return;
@@ -117,7 +109,7 @@ public sealed partial class ComposerViewModel : IDraftBox
     private void ScheduleDraftSave()
     {
         if (restoringDraft || editing is not null || chatId is null) return;
-        book.Typed(this, chatId);
+        book.Typed(this, chatId, Text);
     }
 
     /// <summary>One conversation's draft, for sending: one encrypted write, not one for every conversation that has ever had a draft.</summary>

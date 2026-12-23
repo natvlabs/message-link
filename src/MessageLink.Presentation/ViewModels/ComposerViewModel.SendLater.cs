@@ -14,17 +14,12 @@ public sealed partial class ComposerViewModel
 
     /// <summary>As <see cref="CanSchedule"/>, for a message with photos or files when <paramref name="files"/>: its words may then be empty, as a send's may.</summary>
     public bool CanScheduleWith(bool files) =>
-        !SchedulingHere && scheduledSends is not null && IsReady && editing is null && chatId is not null && (files || !string.IsNullOrWhiteSpace(Text)) && TextFits;
+        !LeavingHere && scheduledSends is not null && IsReady && editing is null && chatId is not null && (files || !string.IsNullOrWhiteSpace(Text)) && TextFits;
 
-    // The words stay in the box until the schedule is kept, so a refusal has nothing to give back. Until then they are not
-    // offered again: otherwise a second pick of a time would make a second scheduled message (a client's create takes no
-    // name to match the first by), and Enter would send them now as well. Held per conversation: one still being kept stays held while another is
-    // scheduled and kept meanwhile.
-    private readonly HashSet<string> schedulingIn = new(StringComparer.Ordinal);
-    private bool SchedulingHere => chatId is not null && schedulingIn.Contains(chatId);
-    private void SetScheduling(string target, bool held)
+    // The words are on their way out already, from this window or another.
+    private bool LeavingHere => chatId is not null && book.AreLeaving(chatId);
+    void IDraftBox.LeavingChanged()
     {
-        if (held) schedulingIn.Add(target); else schedulingIn.Remove(target);
         OnPropertyChanged(nameof(CanSchedule)); OnPropertyChanged(nameof(CanSendOrQueue)); SendCommand.NotifyCanExecuteChanged();
     }
 
@@ -35,19 +30,17 @@ public sealed partial class ComposerViewModel
     public async Task<bool> ScheduleAsync(DateTimeOffset due, IReadOnlyList<ScheduledAttachment>? files = null)
     {
         if (!CanScheduleWith(files is { Count: > 0 }) || scheduledSends is null || chatId is null) return false;
-        var target = chatId; var body = Text;
+        var target = chatId;
         var reply = book.ReplyOf(target);
-        SetScheduling(target, true);
-        try
-        {
-            try { await scheduledSends.ScheduleAsync(target, body, due, reply?.MessageId, reply?.Preview, files); }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { Status = ex.Message; return false; }
-            catch (Exception) { Status = "Couldn't schedule this message: Message Link couldn't save it."; return false; }
-            // The words go only once they are kept; typing that happened meanwhile stays, as it does for a send.
-            if (reply is not null) book.LetGoOfReply(target, reply);
-            ClearSubmittedText(target, body);
-        }
-        finally { SetScheduling(target, false); }
+        // They stay in the draft until the schedule is kept, so a refusal has nothing to give back. A second time picked meanwhile would schedule them twice.
+        using var words = LeaveWords();
+        if (words is null) return false;
+        try { await scheduledSends.ScheduleAsync(target, words.Text, due, reply?.MessageId, reply?.Preview, files); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { Status = ex.Message; return false; }
+        catch (Exception) { Status = "Couldn't schedule this message: Message Link couldn't save it."; return false; }
+        // The words go only once they are kept; typing that happened meanwhile stays, as it does for a send.
+        if (reply is not null) book.LetGoOfReply(target, reply);
+        words.Take();
         await FlushDraftAsync(target);
         return true;
     }
@@ -77,8 +70,7 @@ public sealed partial class ComposerViewModel
         if (Holds(item.ChatId) && !IsSavingEdit) EndEdit();
         book.PutBackReply(item.ChatId, DraftReply.Of(item.ReplyToId, item.ReplyPreview));
         RestoreSubmittedText(item.ChatId, item.Text);
-        if (Holds(item.ChatId)) ScheduleDraftSave();
-        // Said where the words went: this box, or the one holding the conversation now if this one let it go meanwhile (its window closed).
+        // Said where the words went: in every box that shows the conversation now, this one or not (its window may have closed).
         if (unresolved is not null) book.Notice(item.ChatId, unresolved);
         return filesBack ? item.Files?.Count ?? 0 : 0;
     }

@@ -8,15 +8,14 @@ using MessageLink.Presentation.ViewModels;
 namespace MessageLink.App.Services;
 
 // Conversations open in their own windows, at most one window per conversation. Each window has its own history,
-// composer and attachment transfers; the connection, outbox, chat list and message actions are shared with the main
-// window, so realtime events, sends and receipts stay in one place.
+// composer and attachment transfers; the connection, outbox, chat list, message actions, drafts and staged attachments are
+// shared with the main window, so realtime events, sends and receipts stay in one place, and a conversation shown in both
+// can be written in either.
 public sealed class ConversationWindows(IServiceProvider services)
 {
     private readonly Dictionary<string, ConversationWindow> windows = [];
-    public event EventHandler<string>? WindowClosed;
     public bool IsOpen(string chatId) => windows.ContainsKey(services.GetRequiredService<MergedConversations>().DisplayId(chatId));
     public bool IsBusy => windows.Values.Any(window => window.IsBusy);
-    public bool HasPhotoDrafts => windows.Values.Any(window => window.Transfers.HasPhotoDrafts);
     public bool HasUnsavedDrafts => windows.Values.Any(window => window.Composer.HasDrafts && !window.Composer.DraftsSaved);
     public IReadOnlyList<ComposerViewModel> Composers => [.. windows.Values.Select(window => window.Composer)];
 
@@ -35,12 +34,12 @@ public sealed class ConversationWindows(IServiceProvider services)
         return true;
     }
 
-    public void Open(ChatSummary chat, AttachmentTransfers from)
+    public void Open(ChatSummary chat)
     {
         var merges = services.GetRequiredService<MergedConversations>();
         if (merges.DisplayId(chat.Id) is { } display && display != chat.Id) chat = merges.Summary(display);
         if (Show(chat.Id)) return;
-        var (window, history) = Build(chat, from, restored: false);
+        var (window, history) = Build(chat, restored: false);
         window.Activate();
         WindowBackground.PaintNow(window);
         _ = history.OpenAsync(chat);
@@ -51,10 +50,10 @@ public sealed class ConversationWindows(IServiceProvider services)
     // is ever shown, drawn cloaked with its conversation, then uncovered below `below` without focus (ConversationWindow.
     // ShowRestoredAsync). It does not count as being read until the user turns to it (ConversationWindowAttention).
     // False when it did not open, or closed before it was shown.
-    internal async Task<bool> RestoreAsync(ChatSummary chat, AttachmentTransfers from, ScreenArea bounds, ConversationWindowLayout saved, nint below)
+    internal async Task<bool> RestoreAsync(ChatSummary chat, ScreenArea bounds, ConversationWindowLayout saved, nint below)
     {
         if (IsOpen(chat.Id)) return false;
-        var (window, history) = Build(chat, from, restored: true);
+        var (window, history) = Build(chat, restored: true);
         window.PlaceForRestore(bounds, saved.Maximized, saved.Minimized);
         var opening = history.OpenAsync(chat);
         var outcome = await window.ShowRestoredAsync(opening, below);
@@ -64,7 +63,7 @@ public sealed class ConversationWindows(IServiceProvider services)
         return true;
     }
 
-    private (ConversationWindow Window, ConversationViewModel History) Build(ChatSummary chat, AttachmentTransfers from, bool restored)
+    private (ConversationWindow Window, ConversationViewModel History) Build(ChatSummary chat, bool restored)
     {
         var merges = services.GetRequiredService<MergedConversations>();
         var outbox = services.GetRequiredService<Outbox>();
@@ -78,38 +77,30 @@ public sealed class ConversationWindows(IServiceProvider services)
         if (scheduled is not null) history.AttachScheduled(scheduled);
         // The same open timing the main window logs, tagged so a pop-out's opens can be told apart.
         history.Timed += (_, line) => AppLog.Write(line + " window=popout");
-        // The list's draft index is shared with every composer, so a draft saved here shows on the row once this window
-        // closes. The window takes the conversation's hold at once: the composer it came from keeps it until now, so the
-        // row never shows its draft for the moment in between (ComposerViewModel.ReleaseAsync).
+        // Open from now on, so its row shows no draft line, though the composer itself holds a merged conversation only once it has a service to send through.
         var draftIndex = services.GetService<ComposerDrafts>();
         var composer = new ComposerViewModel(sender, outbox, services.GetRequiredService<IMessageActions>(), services.GetRequiredService<PrivateState>(),
             services.GetRequiredService<InterruptedSends>(), draftIndex, scheduled, services.GetService<DraftOwners>());
         draftIndex?.Holding(composer, chat.Id);
-        var transfers = new AttachmentTransfers(services.GetRequiredService<IAttachmentBackend>(), tokens, outbox, sender, services.GetService<DraftOwners>());
-        var targets = MergedConversations.IsMerged(chat.Id) ? chat.MemberChatIds : new[] { chat.Id };
-        foreach (var id in targets) from.MoveDraft(id, transfers);
+        var transfers = services.GetRequiredService<AttachmentTransfers>().ForAnotherWindow();
         var sync = services.GetRequiredService<SyncViewModel>();
-        var actions = services.GetRequiredService<MessageActionsViewModel>();
         sync.Attach(history, composer);
-        actions.AddComposer(composer);
         ConversationView? view = null;
         ConversationWindow window;
         try
         {
             view = new ConversationView(history, composer, transfers, services.GetRequiredService<ConnectionViewModel>(),
                 services.GetRequiredService<ChatListViewModel>(), tokens);
-            window = new ConversationWindow(chat.Id, view, services.GetRequiredService<NotificationPreferences>(), from, restored);
+            window = new ConversationWindow(chat.Id, view, services.GetRequiredService<NotificationPreferences>(), restored);
         }
         catch
         {
-            // No window came of it: the conversation, its staged files and what joins them later (AddTakenBack) go back to the composer they came from.
-            foreach (var id in targets) transfers.MoveDraft(id, from);
+            // No window came of it: what was made for it lets go of the shared services, and the composer of its hold on the draft row, which otherwise never shows its draft again.
             sync.Detach(history);
-            actions.RemoveComposer(composer);
-            // What was made for it lets go of the shared services; the composer gives up its hold on the draft row, which otherwise never shows its draft again.
             view?.Close();
             history.Dispose();
             composer.Dispose();
+            transfers.Dispose();
             throw;
         }
         windows[chat.Id] = window;
@@ -118,12 +109,11 @@ public sealed class ConversationWindows(IServiceProvider services)
             windows.Remove(chat.Id);
             window.PlacementChanged -= Placement_Changed;
             sync.Detach(history);
-            actions.RemoveComposer(composer);
             view.Close();
             history.Dispose();
             composer.Dispose();
+            transfers.Dispose();
             if (layouts.Closed(chat.Id)) SaveLayouts();
-            WindowClosed?.Invoke(this, chat.Id);
         };
         transfers.Initialize(window);
         return (window, history);

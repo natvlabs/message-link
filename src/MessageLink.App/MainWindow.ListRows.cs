@@ -30,12 +30,10 @@ public sealed partial class MainWindow
         Chats.FollowOpenConversation(History);
         History.ActiveChatChanged += ListRows_ActiveChatChanged;
         Chats.RowActivity += ListRows_RowActivity;
-        conversationWindows.WindowClosed += ListRows_WindowClosed;
         Closed += (_, _) =>
         {
             History.ActiveChatChanged -= ListRows_ActiveChatChanged;
             Chats.RowActivity -= ListRows_RowActivity;
-            conversationWindows.WindowClosed -= ListRows_WindowClosed;
             listTypingLifetime.Cancel();
             listTypingTimer?.Stop(); listTypingLog?.Stop();
             WriteListTypingSummary();
@@ -43,16 +41,6 @@ public sealed partial class MainWindow
         // After the list has rows: before that there is no row for typing to show on.
         if (Chats.Chats.Count > 0) StartListTyping();
         else Chats.Chats.CollectionChanged += StartWhenListed;
-    }
-
-    // A conversation window closing hands its conversation back here when it is the list's selected row
-    // (ConversationWindowClosed opens it again). The window's composer let go of it as the window closed, and this window
-    // reads the profile before it has the conversation open again; held now, in the same turn, its row does not show its
-    // draft line for the moment in between. Opening it replaces this hold with the same one.
-    private void ListRows_WindowClosed(object? sender, string chatId)
-    {
-        if (closed || ChatList.SelectedItem is not ChatItemViewModel row || row.Chat.Id != chatId) return;
-        if (History.ActiveChatId is null || History.ActiveChatId == chatId) Chats.HoldOpenConversation(chatId);
     }
 
     private void StartWhenListed(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs args)

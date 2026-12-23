@@ -45,9 +45,8 @@ internal sealed partial class HistoryLayoutProbe
         var reads = new RestoreReads();
         var outbox = new Outbox(backend, []);
         var composer = new ComposerViewModel(backend, outbox, backend) { IsLive = true };
-        var actions = new MessageActionsViewModel(backend, tokens, composer);
+        var actions = new MessageActionsViewModel(backend, tokens);
         var transfers = new AttachmentTransfers(backend, tokens, outbox, backend);
-        var mainTransfers = new AttachmentTransfers(backend, tokens, outbox, backend);
         var provider = new ServiceCollection().AddSingleton(actions).AddSingleton(transfers).AddSingleton<IReadStateWriter>(reads)
             .AddSingleton<IMediaReader>(new PhotoSendMedia()).AddSingleton<ITypingService>(backend).BuildServiceProvider();
         // Not kept as the scene's providers: the composer they hold holds the view, which the case checks is collected.
@@ -83,7 +82,7 @@ internal sealed partial class HistoryLayoutProbe
         history.AttachOutbox(outbox);
         var chats = new ChatListViewModel(new InboxState(backend));
         var view = new ConversationView(history, composer, transfers, connection, chats, tokens);
-        var restored = new ConversationWindow(chat.Id, view, new NotificationPreferences(), mainTransfers, restored: true);
+        var restored = new ConversationWindow(chat.Id, view, new NotificationPreferences(), restored: true);
         var handle = WinRT.Interop.WindowNative.GetWindowHandle(restored);
         var messagesAtShow = -1;
         bool drawnCloaked = false, coveredAtShow = false;
@@ -281,9 +280,8 @@ internal sealed partial class HistoryLayoutProbe
         var tokens = new ColdTokens();
         var outbox = new Outbox(backend, []);
         var composer = new ComposerViewModel(backend, outbox, backend) { IsLive = true };
-        var actions = new MessageActionsViewModel(backend, tokens, composer);
+        var actions = new MessageActionsViewModel(backend, tokens);
         var transfers = new AttachmentTransfers(backend, tokens, outbox, backend);
-        var mainTransfers = new AttachmentTransfers(backend, tokens, outbox, backend);
         SetSyntheticServices(new ServiceCollection().AddSingleton(actions).AddSingleton(transfers).AddSingleton<IReadStateWriter>(new RestoreReads())
             .AddSingleton<IMediaReader>(new PhotoSendMedia()).AddSingleton<ITypingService>(backend).BuildServiceProvider());
         var connection = new ConnectionViewModel(backend);
@@ -292,7 +290,7 @@ internal sealed partial class HistoryLayoutProbe
         history.AttachOutbox(outbox);
         var chats = new ChatListViewModel(new InboxState(backend));
         var view = new ConversationView(history, composer, transfers, connection, chats, tokens);
-        var plain = new ConversationWindow(chat.Id, view, new NotificationPreferences(), mainTransfers);
+        var plain = new ConversationWindow(chat.Id, view, new NotificationPreferences());
         plain.Closed += (_, _) => { view.Close(); history.Dispose(); composer.Dispose(); };
         plain.Activate();
         await history.OpenAsync(chat);

@@ -27,7 +27,7 @@ internal static class ComposerExtrasChecks
         await DisposedSwitchAsync();
         await RenewingPermissionAsync();
         await SendLengthInBytesAsync();
-        await UnloadedReleaseAsync();
+        await UnloadedSaveAsync();
         await RestoredReplyBindingAsync();
         await UndoWaitLeavesADraftAsync();
     }
@@ -123,6 +123,20 @@ internal static class ComposerExtrasChecks
             await Until(() => sender.Sent == 1, "the send never went");
             Check(atSend is null, "a sent message could have come back as a draft after a crash");
             Check(await NextLaunch() == "", "a sent message came back as a draft");
+        }
+
+        // Quitting while a message that went is still being confirmed: it is not a draft again, to be sent a second time.
+        {
+            var sender = new TakingSender();
+            var outbox = new Outbox(sender, []);
+            using var composer = new ComposerViewModel(sender, outbox, null, state) { IsLive = true };
+            await composer.SelectAsync(Chat);
+            composer.Text = "Went";
+            var sending = composer.SendCommand.ExecuteAsync(null);
+            await Until(() => sender.Sent == 1, "the send never went");
+            outbox.Dispose();
+            await sending;
+            Check(composer.Text == "" && await composer.FlushDraftsAsync() && await Saved() is null, "a message that went came back as a draft at quit");
         }
 
         // A draft that can't be cleared as the wait ends: refused as any send is, with its banner wherever the person
@@ -261,10 +275,9 @@ internal static class ComposerExtrasChecks
         public Task<ChatMessage> ResolveMessageAsync(string chatId, string messageId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    // Popping a conversation out from the list menu releases it from the main composer, which may never have loaded it.
-    // The release leaves alone a draft it never held, rather than writing the composer's empty copy over the draft
-    // saved on disk.
-    private static async Task UnloadedReleaseAsync()
+    // Saving a conversation the composer never loaded leaves its draft alone, rather than writing the composer's empty
+    // copy over the one saved on disk.
+    private static async Task UnloadedSaveAsync()
     {
         var store = new Store();
         var state = new PrivateState(store, new FakeTokens("synthetic-profile"));
@@ -274,7 +287,7 @@ internal static class ComposerExtrasChecks
         using var outbox = new Outbox(sender, []);
         using var composer = new ComposerViewModel(sender, outbox, null, state) { IsLive = true };
         await composer.SelectAsync("messenger:open");
-        Check(await composer.ReleaseAsync("messenger:elsewhere"));
+        Check(await composer.FlushDraftAsync("messenger:elsewhere"));
         Check(await state.ReadAsync<object>(profile, "draft", "messenger:elsewhere") is not null);
         // One it did load and the user emptied is still cleared.
         await composer.SelectAsync("messenger:elsewhere");
@@ -282,7 +295,7 @@ internal static class ComposerExtrasChecks
         composer.Text = "";
         await composer.SelectAsync("messenger:open");
         Check(await state.ReadAsync<object>(profile, "draft", "messenger:elsewhere") is null);
-        Console.WriteLine("PASS Releasing a conversation the composer never loaded keeps its saved draft; an emptied one it loaded is cleared");
+        Console.WriteLine("PASS Saving a conversation the composer never loaded keeps its saved draft; an emptied one it loaded is cleared");
     }
 
     // A send check that fails because the provider is renewing its sign-in is not a refusal: it is said quietly, as a
@@ -503,7 +516,7 @@ internal static class ComposerExtrasChecks
         var mutations = new CountingMutations();
         using var outbox = new Outbox(backend, []);
         using var composer = new ComposerViewModel(backend, outbox, backend);
-        var actions = new MessageActionsViewModel(backend, new FakeTokens("synthetic-profile"), composer, mutations);
+        var actions = new MessageActionsViewModel(backend, new FakeTokens("synthetic-profile"), mutations);
         actions.SetLive(true);
         // The existing message-actions behaviour the Up path is built on, not Up itself (UpToEditChecks, and the native
         // probe's --history-layout-probe case ExtraCaseUpEditAsync): the lookup Up makes, the dialog flag that keeps Up
@@ -537,7 +550,7 @@ internal static class ComposerExtrasChecks
         var mutations = new ScriptedMutations();
         using var outbox = new Outbox(backend, []);
         using var composer = new ComposerViewModel(backend, outbox, backend, state) { IsLive = true };
-        var actions = new MessageActionsViewModel(backend, new FakeTokens("synthetic-profile"), composer, mutations);
+        var actions = new MessageActionsViewModel(backend, new FakeTokens("synthetic-profile"), mutations);
         actions.SetLive(true);
         await composer.SelectAsync(chat.Id);
         Check(composer.IsReady && !composer.IsEditing);
@@ -627,7 +640,7 @@ internal static class ComposerExtrasChecks
         var mutations = new ScriptedMutations();
         using var outbox = new Outbox(backend, []);
         using var composer = new ComposerViewModel(backend, outbox, backend) { IsLive = true };
-        var actions = new MessageActionsViewModel(backend, new FakeTokens("synthetic-profile"), composer, mutations);
+        var actions = new MessageActionsViewModel(backend, new FakeTokens("synthetic-profile"), mutations);
         actions.SetLive(true);
         await composer.SelectAsync(chat.Id);
         composer.Text = "Draft";

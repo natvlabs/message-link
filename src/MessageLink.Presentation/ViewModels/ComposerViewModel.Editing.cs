@@ -22,8 +22,8 @@ public sealed partial class ComposerViewModel
         public ProfileEpoch? Epoch { get; } = epoch;
         public int MaxLength { get; } = maxLength;
         public string Original { get; } = original;
-        // What the box held when editing began; it goes back when editing ends. Kept current when a send's words come
-        // back to this conversation meanwhile (RestoreSubmittedText).
+        // The conversation's draft, which the box held when editing began and shows again when editing ends. Kept current
+        // when it changes meanwhile: typed in another window, or by a send's words coming back (IDraftBox.Take).
         public string SavedDraft { get; set; } = savedDraft;
     }
     private EditSession? editing;
@@ -99,9 +99,6 @@ public sealed partial class ComposerViewModel
         restoringDraft = true;
         try { Text = value; } finally { restoringDraft = wasRestoring; }
     }
-
-    // The box's draft as storage and the conversation list should see it.
-    private string CurrentDraft => editing?.SavedDraft ?? Text;
 
     private void NotifyEditing()
     {

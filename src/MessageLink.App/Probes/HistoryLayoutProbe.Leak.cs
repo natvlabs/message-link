@@ -67,7 +67,7 @@ internal sealed partial class HistoryLayoutProbe
         var tokens = new ColdTokens();
         var outbox = new Outbox(backend, []);
         var composer = new ComposerViewModel(backend, outbox, backend) { IsLive = true };
-        var actions = new MessageActionsViewModel(backend, tokens, composer);
+        var actions = new MessageActionsViewModel(backend, tokens);
         var transfers = new AttachmentTransfers(backend, tokens, outbox, backend);
         var provider = new ServiceCollection().AddSingleton(actions).AddSingleton(transfers)
             .AddSingleton<IMediaReader>(new PhotoSendMedia()).AddSingleton<ITypingService>(backend).BuildServiceProvider();

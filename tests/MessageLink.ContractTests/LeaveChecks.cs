@@ -122,7 +122,7 @@ internal static class LeaveChecks
         foreach (var (file, text) in files)
         {
             if (file != "MainWindow.Leaving.cs")
-                Check(!text.Contains("Transfers.IsBusy || conversationWindows.IsBusy", StringComparison.Ordinal), $"{file} writes out the busy check");
+                Check(!text.Contains("Transfers.IsWorking || conversationWindows.IsBusy", StringComparison.Ordinal), $"{file} writes out the busy check");
             // No dialog flag set by hand: every dialog takes the lease.
             Check(!Regex.IsMatch(text, @"\bdialogOpen\s*=\s*(true|false)") && !text.Contains("EndDialog()", StringComparison.Ordinal), $"{file} sets a dialog flag by hand");
         }

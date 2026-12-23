@@ -143,7 +143,7 @@ public sealed class DraftOwners
         catch (Exception) { return false; }
     }
 
-    /// <summary>The composer no longer holds these words (the conversation went to another window): the row is no longer its to file.</summary>
+    /// <summary>The composer no longer holds these words (it was the only one holding them, and let the conversation go): the row is no longer its to file.</summary>
     public async Task LetGoUnfiledAsync(string profile, string writer, string chatId)
     {
         if (state is null) return;

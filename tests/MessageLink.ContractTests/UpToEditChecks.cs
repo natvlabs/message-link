@@ -204,7 +204,7 @@ internal static class UpToEditChecks
             var outbox = new Outbox(sender, []);
             var gated = new GatedActions();
             var composer = new ComposerViewModel(sender, outbox, gated) { IsLive = true };
-            var actions = new MessageActionsViewModel(gated, new FakeTokens("synthetic-profile"), composer, new Mutations());
+            var actions = new MessageActionsViewModel(gated, new FakeTokens("synthetic-profile"), new Mutations());
             actions.SetLive(true);
             ConversationViewModel history;
             if (merged)

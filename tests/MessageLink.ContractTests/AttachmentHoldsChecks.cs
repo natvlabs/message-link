@@ -1,83 +1,35 @@
 using System.Runtime.CompilerServices;
 using MessageLink.Presentation.Services;
 
-// A composer's attachment holds and which composer holds a conversation: the window's AttachmentTransfers runs on
-// these, and the WinUI app cannot be built here, so the races are played through the module the window asks.
+// A composer's attachment holds, and the drops and pastes that run under them: the window's AttachmentTransfers runs on these,
+// and the WinUI app cannot be built here, so the races are played through the module the window asks.
 internal static class AttachmentHoldsChecks
 {
     public static async Task RunAsync()
     {
         PasteDuringSend();
-        HoldsKeepTheDraft();
-        TakeBackAfterClose();
         await DropHeldUntilStaged();
         await DropEndsReleaseTheHold();
         await PasteHeldUntilStaged();
         await PasteEndsReleaseTheHold();
     }
 
-    // A paste begins, a send begins while the paste waits for the clipboard, and the paste ends first. The send still
-    // holds its conversation, so pop-out and MoveDraft still keep its draft here; the composer is busy until the last
-    // operation ends, and an end said twice ends nothing more.
+    // A paste begins, a send begins while the paste waits for the clipboard, and the paste ends first. The composer is busy
+    // until the last operation ends, and an end said twice ends nothing more.
     private static void PasteDuringSend()
     {
         var holds = new AttachmentHolds();
         var changes = 0;
         holds.Changed += (_, _) => changes++;
         var paste = holds.Begin();
-        var send = holds.Begin(AttachmentWork.Sending, "messenger:alex");
+        var send = holds.Begin();
         paste.Dispose();
-        Check(holds.IsBusy && holds.IsHolding("messenger:alex") && holds.IsSendingTo("messenger:alex"), "the paste ending ended the send's hold");
+        Check(holds.IsBusy, "the paste ending ended the send's hold");
         paste.Dispose();
-        Check(holds.IsBusy && holds.IsHolding("messenger:alex"), "a second end of the paste ended the send's hold");
+        Check(holds.IsBusy, "a second end of the paste ended the send's hold");
         send.Dispose();
-        Check(!holds.IsBusy && !holds.IsHolding("messenger:alex") && !holds.IsSendingTo("messenger:alex") && changes == 4, $"the holds did not all end ({changes} changes)");
+        Check(!holds.IsBusy && changes == 4, $"the holds did not all end ({changes} changes)");
         Console.WriteLine("PASS A paste that ends during a send never ends the send's hold: each attachment operation holds until its own end");
-    }
-
-    // Send and Send later hold their own conversation's draft (pop-out and leaving read IsHolding); preparing a file
-    // holds none, and another conversation is free.
-    private static void HoldsKeepTheDraft()
-    {
-        var holds = new AttachmentHolds();
-        using (holds.Begin(AttachmentWork.Scheduling, "hermes:research"))
-        using (holds.Begin())
-        {
-            Check(holds.IsHolding("hermes:research") && !holds.IsSendingTo("hermes:research") && !holds.IsHolding("messenger:alex"), "Send later's hold");
-        }
-        using (holds.Begin(AttachmentWork.Sending, "messenger:alex")) Check(holds.IsHolding("messenger:alex") && holds.IsSendingTo("messenger:alex"), "a send's hold");
-        using (holds.Begin()) Check(holds.IsBusy && !holds.IsHolding("messenger:alex"), "preparing a file held a conversation");
-        Check(!holds.IsBusy && !holds.IsSendingTo(null), "holds left over");
-        var refused = false;
-        try { holds.Begin(AttachmentWork.Sending); }
-        catch (ArgumentException) { refused = true; }
-        Check(refused && !holds.IsBusy, "a send held no conversation");
-        Console.WriteLine("PASS Send and Send later hold their conversation's draft to their composer; preparing a file holds only the composer");
-    }
-
-    // Edit on a scheduled message in a conversation's own window reads its files, then waits for the server; the window
-    // closes meanwhile and hands the conversation back to the main window. The files the server no longer keeps join
-    // the main window's composer, not the closed one's; and after the conversation opens in a new window, they go
-    // there, from whichever composer asks.
-    private static void TakeBackAfterClose()
-    {
-        var main = new ComposerHandoffs<string>("main");
-        var popout = new ComposerHandoffs<string>("popout");
-        const string Chat = "messenger:alex", Other = "instagram:sam";
-        Check(main.Holder(Chat) == "main", "a conversation not handed on");
-        main.HandTo(Chat, popout);
-        Check(main.Holder(Chat) == "popout" && popout.Holder(Chat) == "popout" && main.Holder(Other) == "main", "the window of its own");
-        popout.HandTo(Chat, main);
-        Check(popout.Holder(Chat) == "main" && main.Holder(Chat) == "main", "the closed window kept the conversation");
-        var again = new ComposerHandoffs<string>("popout-again");
-        main.HandTo(Chat, again);
-        Check(popout.Holder(Chat) == "popout-again" && main.Holder(Chat) == "popout-again" && again.Holder(Chat) == "popout-again" && popout.Holder(Other) == "popout",
-            "a conversation opened again in a new window");
-        again.HandTo(Chat, main);
-        Check(new[] { main, popout, again }.All(composer => composer.Holder(Chat) == "main"), "every composer finds the main window again");
-        main.HandTo(Chat, main);
-        Check(main.Holder(Chat) == "main", "a hand-off to itself");
-        Console.WriteLine("PASS Files an Edit takes back after its window closed join the composer holding the conversation now, never the closed one");
     }
 
     // A drop holds its composer from the drop until its files are staged. A conversation window refuses to close while
@@ -90,7 +42,7 @@ internal static class AttachmentHoldsChecks
         var preparing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var staging = new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var staged = new List<string>();
-        var drop = AttachmentDrop.StageAsync(() => holds.Begin(), () => reading.Task, () => true, async files =>
+        var drop = AttachmentDrop.StageAsync(holds.Begin, () => reading.Task, () => true, async files =>
         {
             staging.SetResult(files);
             await preparing.Task;
@@ -115,7 +67,7 @@ internal static class AttachmentHoldsChecks
         {
             var holds = new AttachmentHolds();
             var staged = false;
-            var said = await AttachmentDrop.StageAsync(() => holds.Begin(), read, () => shown, files => { staged = true; return stage?.Invoke(files) ?? Task.CompletedTask; });
+            var said = await AttachmentDrop.StageAsync(holds.Begin, read, () => shown, files => { staged = true; return stage?.Invoke(files) ?? Task.CompletedTask; });
             Check(said == expected && staged == stages && !holds.IsBusy, $"{what}: said {said ?? "nothing"}, staged {staged}, busy {holds.IsBusy}");
         }
         static Task<IReadOnlyList<string?>> Dropped(params string?[] items) => Task.FromResult<IReadOnlyList<string?>>(items);
@@ -140,7 +92,7 @@ internal static class AttachmentHoldsChecks
         var preparing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var staging = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var staged = new List<string>();
-        var paste = AttachmentPaste.StageAsync(() => holds.Begin(), () => reading.Task, file => file.EndsWith(".gif"), async files =>
+        var paste = AttachmentPaste.StageAsync(holds.Begin, () => reading.Task, file => file.EndsWith(".gif"), async files =>
         {
             staging.SetResult();
             await preparing.Task;
@@ -166,7 +118,7 @@ internal static class AttachmentHoldsChecks
         {
             var holds = new AttachmentHolds();
             string? staged = null;
-            var said = await AttachmentPaste.StageAsync(() => holds.Begin(), read, file => file.EndsWith(".gif"),
+            var said = await AttachmentPaste.StageAsync(holds.Begin, read, file => file.EndsWith(".gif"),
                 files => { staged = "files:" + string.Join(",", files); return failFiles?.Invoke() ?? Task.CompletedTask; },
                 () => { staged = "picture"; return failPicture?.Invoke() ?? Task.CompletedTask; });
             Check(said == expected && staged == stages && !holds.IsBusy, $"{what}: said {said ?? "nothing"}, staged {staged ?? "nothing"}, busy {holds.IsBusy}");

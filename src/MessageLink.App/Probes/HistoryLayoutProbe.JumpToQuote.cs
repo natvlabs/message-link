@@ -264,7 +264,7 @@ internal sealed partial class HistoryLayoutProbe
         var tokens = new ColdTokens();
         var outbox = new Outbox(backend, []);
         var composer = new ComposerViewModel(backend, outbox, backend);
-        var actions = new MessageActionsViewModel(backend, tokens, composer);
+        var actions = new MessageActionsViewModel(backend, tokens);
         var transfers = new AttachmentTransfers(backend, tokens, outbox, backend);
         // A group conversation draws its senders' faces, and ChatAvatar asks the app for the avatar store and reader.
         var provider = new ServiceCollection().AddSingleton(actions).AddSingleton(transfers)

@@ -25,13 +25,12 @@ internal static partial class DraftOwnerChecks
         await MigrationHidesWhenAmbiguousAsync();
         await MigrationRetriesOnLaterRunsAsync();
         await TypedWhileUnknownSurvivesAsync();
-        StagedAttachments();
+        StagedPhotosBelongToTheirAccount();
         SentPhotosDoNotComeBack();
         await UnfiledWordsSurviveAQuitAsync(nextRun: false);
         await UnfiledWordsSurviveAQuitAsync(nextRun: true);
         await FilingAgainDoesNotRepeatWordsAsync();
         await ListLineIsNotStaleAfterAnAccountChangeAsync();
-        await TypingDuringAReselectIsKeptAsync();
         await MarkerIsReadOncePerRunAsync();
         await FailedSaveOnAnAccountChangeKeepsTheWordsAsync();
         await UnreadableDraftIsNotReplacedByFiledWordsAsync();
@@ -431,35 +430,41 @@ internal static partial class DraftOwnerChecks
 
     // Staged photos are the same thread under another account: another entry, and nothing at all while the account is
     // unknown.
-    private static void StagedAttachments()
+    private static void StagedPhotosBelongToTheirAccount()
     {
         var identity = new Identity { Messenger = A };
         var owners = new DraftOwners(identity);
-        owners.RefreshAsync().GetAwaiter().GetResult();
-        var staged = new StagedByConversation<List<string>>(owners);
-        staged[Group] = ["photo staged as A"];
-        staged["google-direct:g"] = ["google photo"];
-        Check(staged.TryGetValue(Group, out var mine) && mine[0] == "photo staged as A");
+        void SignedIn(string? account) { identity.Messenger = account; owners.RefreshAsync().GetAwaiter().GetResult(); }
+        SignedIn(A);
+        var staged = new StagedAttachments<StagedAttachment>(owners);
+        Check(staged.Add(staged.PlaceFor(Group), [Photo("as A")]) is null && staged.Add(staged.PlaceFor("google-direct:g"), [Photo("google")]) is null && Ids(staged, Group) == "as A");
 
-        identity.Messenger = B; owners.RefreshAsync().GetAwaiter().GetResult();
-        Check(!staged.TryGetValue(Group, out _) && !staged.ContainsKey(Group) && !staged.Remove(Group) && staged.CanHold(Group));
-        staged[Group] = ["photo staged as B"];
-        Check(staged.TryGetValue(Group, out var theirs) && theirs[0] == "photo staged as B");
-        Check(staged.TryGetValue("google-direct:g", out var google) && google[0] == "google photo");
+        SignedIn(B);
+        Check(Ids(staged, Group) == "" && !staged.Remove(Group, "as A") && staged.Leave(Group) is null);
+        Check(staged.Add(staged.PlaceFor(Group), [Photo("as B")]) is null && Ids(staged, Group) == "as B" && Ids(staged, "google-direct:g") == "google");
 
-        identity.Messenger = A; owners.RefreshAsync().GetAwaiter().GetResult();
-        Check(staged.TryGetValue(Group, out var back) && back[0] == "photo staged as A");
+        SignedIn(A);
+        Check(Ids(staged, Group) == "as A");
 
-        identity.Messenger = null; owners.RefreshAsync().GetAwaiter().GetResult();
-        Check(!staged.CanHold(Group) && !staged.TryGetValue(Group, out _) && !staged.ContainsKey(Group));
-        var refused = false;
-        try { staged[Group] = ["photo staged for nobody"]; } catch (InvalidOperationException) { refused = true; }
-        Check(refused && staged.CanHold("google-direct:g") && staged.Count == 3);
-        // Moved between windows, it moves as the signed-in account's.
-        identity.Messenger = A; owners.RefreshAsync().GetAwaiter().GetResult();
-        Check(staged.Remove(Group, out var moved) && moved[0] == "photo staged as A" && !staged.ContainsKey(Group));
+        SignedIn(null);
+        Check(Ids(staged, Group) == "" && staged.Add(staged.PlaceFor(Group), [Photo("for nobody")]) == StagedAttachments<StagedAttachment>.AccountUnknown && !staged.Keep(staged.PlaceFor(Group), [Photo("for nobody")]));
+        Check(staged.Any && staged.Add(staged.PlaceFor("google-direct:g"), [Photo("google two")]) is null);
+        SignedIn(A);
+        Check(Ids(staged, Group) == "as A");
+        // Chosen as A and ready only once B is signed in: not B's. Files an Edit took back are nowhere else, so they wait for A.
+        // So too for a person chosen as A whose conversation is known only once it opens (Forward, a share); one that names its account is the same whoever is in.
+        var chosenAsA = staged.PlaceFor(Group); var places = staged.PlacesNow();
+        SignedIn(B);
+        Check(!staged.IsStill(places(Group)) && staged.Add(places(Group), [Photo("late")]) == StagedAttachments<StagedAttachment>.AccountChanged && staged.IsStill(places("google-direct:g")));
+        Check(staged.Add(chosenAsA, [Photo("late")]) == StagedAttachments<StagedAttachment>.AccountChanged && Ids(staged, Group) == "as B");
+        Check(staged.Keep(chosenAsA, [Photo("taken back")]) && Ids(staged, Group) == "as B");
+        SignedIn(A);
+        Check(Ids(staged, Group) == "as A,taken back");
         Console.WriteLine("PASS Staged photos for a Messenger thread belong to the account that staged them, and cannot be staged or found while it is unknown");
     }
+
+    private static StagedAttachment Photo(string id) => new(id, [1], null);
+    private static string Ids(StagedAttachments<StagedAttachment> staged, string chat) => string.Join(",", staged.In(chat).Select(item => item.Id));
 
     // A send takes its photos out of the list it took them from, whichever account the lookup reads while the upload
     // runs: the account reads unknown or another one (every change of the chats asks again), and looking the list up by
@@ -470,25 +475,30 @@ internal static partial class DraftOwnerChecks
         var owners = new DraftOwners(identity);
         void Refresh() => owners.RefreshAsync().GetAwaiter().GetResult();
         Refresh();
-        var staged = new StagedByConversation<List<string>>(owners);
-        staged[Group] = ["photo one", "photo two"];
-        Check(staged.TryGetValue(Group, out var set));
-        var batch = set!.ToArray();
-        // During the upload the account reads unknown...
-        identity.Messenger = null; Refresh();
-        Check(!staged.Remove(Group) && staged.Count == 1);
-        set.RemoveAll(photo => batch.Contains(photo));
-        Check(set.Count == 0 && staged.RemoveInstance(set) && staged.Count == 0);
+        var staged = new StagedAttachments<StagedAttachment>(owners);
+        staged.Add(staged.PlaceFor(Group), [Photo("one"), Photo("two")]);
+        using (var send = staged.Leave(Group)!)
+        {
+            // During the upload the account reads unknown...
+            identity.Messenger = null; Refresh();
+            Check(Ids(staged, Group) == "" && staged.Any && staged.SendTo(Group) == send);
+            send.Taken([.. send.Files.Select(photo => photo.Id)]);
+            Check(!staged.Any);
+        }
         // ...and then as another account, then back as the one that staged them: nothing is there to send again.
         identity.Messenger = B; Refresh();
-        Check(!staged.TryGetValue(Group, out _) && staged.CanHold(Group));
+        Check(Ids(staged, Group) == "" && staged.Leave(Group) is null);
         identity.Messenger = A; Refresh();
-        Check(!staged.TryGetValue(Group, out _) && !staged.ContainsKey(Group) && staged.Count == 0);
-        // Photos staged since, in another conversation or after the send, are not let go with it.
-        staged["google-direct:g"] = ["google photo"];
-        staged[Group] = ["staged after"];
-        staged.TryGetValue(Group, out var later);
-        Check(!staged.RemoveInstance(set) && staged.Count == 2 && staged.RemoveInstance(later!) && staged.Count == 1);
+        Check(Ids(staged, Group) == "" && staged.Leave(Group) is null);
+        // Photos staged since, in another conversation or during the next send, are not let go with it.
+        staged.Add(staged.PlaceFor("google-direct:g"), [Photo("google")]);
+        staged.Add(staged.PlaceFor(Group), [Photo("three")]);
+        using (var send = staged.Leave(Group)!)
+        {
+            staged.Add(staged.PlaceFor(Group), [Photo("after")]);
+            send.Taken(["three"]);
+        }
+        Check(Ids(staged, Group) == "after" && Ids(staged, "google-direct:g") == "google");
         Console.WriteLine("PASS Photos a send took out of the strip stay out whatever the Messenger account reads meanwhile, so they cannot be sent twice");
     }
 
@@ -656,40 +666,6 @@ internal static partial class DraftOwnerChecks
         await Task.Delay(50);
         Check(index.For(Group) is null);
         Console.WriteLine("PASS A draft cleared this session does not come back to the list when the Messenger account changes and returns");
-    }
-
-    // The conversation is opened again for an account change: what is typed while that runs is kept, joined to the new
-    // account's own draft, instead of being replaced by it.
-    private static async Task TypingDuringAReselectIsKeptAsync()
-    {
-        var f = Fixture();
-        var profile = (await f.State.ProfileAsync())!;
-        f.Identity.Messenger = A; await f.Owners.RefreshAsync();
-        await f.State.WriteAsync(DraftOwners.FileUnder(profile, Group, B), "draft", Group, new Draft("Saved for B", null, null));
-        using var composer = f.Composer();
-        await composer.SelectAsync(Group);
-        composer.Text = "A's words";
-        // A keystroke arrives while B's draft is being read.
-        void TypeWhenRead(string account, string words)
-        {
-            var row = PrivateState.KeyOf(DraftOwners.FileUnder(profile, Group, account), "draft", Group);
-            f.Store.OnRead = key => { if (key != row) return; f.Store.OnRead = null; composer.Text = words; };
-        }
-        TypeWhenRead(B, "typed meanwhile");
-        f.Identity.Messenger = B; await f.Owners.RefreshAsync();
-        await Until(() => composer.IsReady);
-        Check(composer.Text == "Saved for B" + Environment.NewLine + "typed meanwhile");
-        Check(await f.State.ReadAsync<Draft>(DraftOwners.FileUnder(profile, Group, A), "draft", Group) is { Text: "A's words" });
-        // Back to the first account, with another keystroke on the way: both are there, and the typed words are saved
-        // as its.
-        TypeWhenRead(A, "and more");
-        f.Identity.Messenger = A; await f.Owners.RefreshAsync();
-        await Until(() => composer.IsReady && composer.Text.Contains("A's words"));
-        Check(composer.Text == "A's words" + Environment.NewLine + "and more" && f.Sender.Sends == 0);
-        Check(await composer.FlushDraftAsync(Group));
-        Check(await f.State.ReadAsync<Draft>(DraftOwners.FileUnder(profile, Group, A), "draft", Group) is { } mine && mine.Text == composer.Text);
-        Check(await f.State.ReadAsync<Draft>(DraftOwners.FileUnder(profile, Group, B), "draft", Group) is { } theirs && theirs.Text == "Saved for B" + Environment.NewLine + "typed meanwhile");
-        Console.WriteLine("PASS Words typed while a conversation is opened again for an account change are kept beside the account's own draft");
     }
 
     // Whether a profile's draft owners were attributed is looked up once a run, not at every load of the list; again

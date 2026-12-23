@@ -12,6 +12,14 @@ public sealed partial class ConversationView
     private const double NumberLineHeight = 16;
     private bool headerInTitleBar;
 
+    // The header's padding, and the gutter on the view's right and bottom, outside the main window's surface: a
+    // conversation window lays the gutter outside itself and ends its title bar the header's bottom padding below the
+    // number (ConversationWindow). They change with the compact layout.
+    internal readonly record struct ViewEdges(Thickness Header, double Gutter);
+    internal ViewEdges OuterEdges { get; private set; } = Wide;
+    private static readonly ViewEdges Wide = new(new Thickness(20, 16, 23, 12), 12), Compact = new(new Thickness(12, 12, 15, 8), 4);
+    internal event EventHandler? OuterEdgesChanged;
+
     // Takes the name and the header's buttons out of the header, which is then left empty and collapsed. The buttons take
     // the window's style for them, and their glyphs the size given.
     internal (FrameworkElement Title, FrameworkElement Buttons) MoveHeaderToTitleBar(Style buttonStyle, double glyphSize)

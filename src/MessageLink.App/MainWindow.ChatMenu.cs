@@ -28,7 +28,7 @@ public sealed partial class MainWindow
 
     private void InitializeChatMenu()
     {
-        void MergesChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(() => { if (!closed) Chats.Inbox.Publish(); });
+        void MergesChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(() => { if (closed) return; Chats.Inbox.Publish(); Sync.FollowMerges(); });
         var merges = Merges;
         merges.Changed += MergesChanged;
         void CallsSettled(object? sender, IReadOnlyList<ChatSummary> calls) => DispatcherQueue.TryEnqueue(() => { if (!closed) _ = TellSettledCallsAsync(calls); });
@@ -310,7 +310,7 @@ public sealed partial class MainWindow
             {
                 // In the main window too, a conversation that has a window of its own offers to come back to this one.
                 ConversationMenuItem.Window => window is null && !conversationWindows.IsOpen(chat.Id)
-                    ? Item("Open in new window", NewWindowGlyph, () => OpenInNewWindowAsync(chat))
+                    ? Item("Open in new window", NewWindowGlyph, () => { OpenInNewWindow(chat); return Task.CompletedTask; })
                     : Item("Move to main window", MainWindowGlyph, () => MoveToMainWindowAsync(chat.Id)),
                 ConversationMenuItem.KeepOnTop => KeepOnTopItem(presenter!),
                 ConversationMenuItem.Details => Item("Details", "\uE946", () => { (window?.View ?? Conversation).ToggleDetails(); return Task.CompletedTask; }),

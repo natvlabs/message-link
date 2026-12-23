@@ -40,7 +40,7 @@ internal sealed partial class HistoryLayoutProbe
             var operations = new PhotoSendBackend();
             using var outbox = new Outbox(operations, []);
             using var composer = new ComposerViewModel(operations, outbox, operations) { IsLive = true };
-            var actions = new MessageActionsViewModel(operations, tokens, composer);
+            var actions = new MessageActionsViewModel(operations, tokens);
             var transfers = new AttachmentTransfers(operations, tokens, outbox, operations);
             var provider = new ServiceCollection().AddSingleton(actions).AddSingleton(transfers)
                 .AddSingleton<IMediaReader>(new StartupRecoveryMedia()).AddSingleton<ITypingService>(operations).BuildServiceProvider();

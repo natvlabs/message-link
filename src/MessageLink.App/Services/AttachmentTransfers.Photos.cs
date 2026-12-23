@@ -9,7 +9,7 @@ public sealed partial class AttachmentTransfers
     public async Task SavePhotosAsync(IReadOnlyList<MessageAttachment> photos)
     {
         if (IsBusy || owner is null || photos.Count == 0) return;
-        using var hold = Hold(); Advisory("");
+        using var hold = holds.Begin(); Advisory("");
         try
         {
             var chosen = await new FolderPicker(owner.AppWindow.Id).PickSingleFolderAsync();

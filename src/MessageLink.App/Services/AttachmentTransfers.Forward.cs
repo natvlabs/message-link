@@ -37,11 +37,12 @@ public sealed partial class AttachmentTransfers
     /// Stages forwarded photos in this conversation's composer, with the same limits and service check as a paste. False
     /// when nothing was added; the composer then says why.
     /// </summary>
-    public async Task<bool> StageForwardedAsync(string chatId, IReadOnlyList<ForwardedPhoto> items)
+    public async Task<bool> StageForwardedAsync(StagingPlace place, IReadOnlyList<ForwardedPhoto> items)
     {
+        var chatId = place.ChatId;
         if (!CanSend || currentChat != chatId || RefusedWhileRecording() || items.Count == 0) return false;
-        if (!photos.ContainsKey(chatId) && photos.Count >= 4) { Status = "Send or remove an existing attachment draft first."; return false; }
-        using var hold = Hold(); Advisory(items.Count == 1 ? "Preparing the forwarded photo..." : "Preparing the forwarded photos...");
+        if (!staged.HasRoom(chatId)) { Status = StagedAttachments<Photo>.NoRoom; return false; }
+        using var hold = holds.Begin(); Advisory(items.Count == 1 ? "Preparing the forwarded photo..." : "Preparing the forwarded photos...");
         try
         {
             var at = await ProfileEpochs.ReadAsync(tokens);
@@ -65,7 +66,7 @@ public sealed partial class AttachmentTransfers
             }
             if (currentChat != chatId || !await at.StillAsync())
             { Status = "Conversation or connection changed. Forward the photos again."; return false; }
-            if (!TryAdd(chatId, additions)) return false;
+            if (!TryAdd(place, additions)) return false;
             Advisory(items.Count == 1 ? "Photo ready. Add text if you like, then press Enter to send." : "Photos ready. Add text if you like, then press Enter to send.");
             return true;
         }

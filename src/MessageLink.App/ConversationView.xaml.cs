@@ -124,7 +124,8 @@ public sealed partial class ConversationView : UserControl
             if (closed) return;
             if (e.PropertyName == nameof(Composer.IsLive)) { Transfers.SetLive(Composer.IsLive); Actions.SetLive(Composer.IsLive); }
             if (e.PropertyName == nameof(Composer.Text)) { MessageLink.Presentation.Services.UiActivity.Keystroke(); ComposerTextChanged(); layoutWatch?.Cause("typing"); }
-            if (e.PropertyName == nameof(Composer.HasReply) && Composer.HasReply) ComposeBox.Focus(FocusState.Programmatic);
+            // Chosen in this window: a reply chosen in another one shows here too, and focusing the box would bring this window's caret in.
+            if (e.PropertyName == nameof(Composer.HasReply) && Composer.HasReply && windowActive) ComposeBox.Focus(FocusState.Programmatic);
         };
         // A read skipped because the conversation's own service was not connected yet (a launch reopening it from local history
         // before the restore finished) is tried again when that service connects, not left for the next scroll or click. Not at
@@ -152,15 +153,14 @@ public sealed partial class ConversationView : UserControl
         History.ActiveChatChanged += ActiveChat_Changed;
         History.SendChatChanged += SendChat_Changed;
         History.CanChangeAutomaticRoute = () => ConversationViewModel.AutomaticRouteMayMove(Composer.IsReady, Composer.Text.Length > 0 || Composer.IsEditing,
-            Composer.HasReply, Transfers.HasPhotoDrafts, IsHoldingRecording);
+            Composer.HasReply, Transfers.HasStaged, IsHoldingRecording);
         // A message from this composer through a service a merged conversation's filter hides shows every service again.
         void OwnSend(object? sender, string chatId) { if (!closed) History.ShowAllForOwnSend(chatId); }
         Composer.Sending += OwnSend;
         OnClose(() => Composer.Sending -= OwnSend);
         Composer.PrepareReplyRouteAsync = async id =>
         {
-            // Written in its own window: that window's composer takes the reply, on its own route (WrittenElsewhere).
-            if (IsWrittenElsewhere(History.ActiveChatId) || !History.SelectSendRoute(id)) return false;
+            if (!History.SelectSendRoute(id)) return false;
             await sendSelection;
             return !closed && History.SendChatId == id && Composer.ChatId == id;
         };
@@ -219,7 +219,6 @@ public sealed partial class ConversationView : UserControl
         else layoutWatch.Begin(History.IsMerged, revealPending);
         ComposerNotice.IsOpen = false; followLatest = true;
         ActiveChatChangedForRecording(id);
-        UpdateComposerElsewhere();
         UpdateCallHistoryUi();
     }
     private async void SendChat_Changed(object? sender, string? id)
@@ -228,7 +227,11 @@ public sealed partial class ConversationView : UserControl
         {
             // A recording belongs to the route it was started on (ConversationView.VoiceNotes).
             SendRouteChangedForRecording(id);
-            await SelectSendChatAsync(id);
+            // The composer and the staged attachments follow the conversation's send route.
+            sendSelection = Task.WhenAll(Transfers.SelectAsync(id), Composer.SelectAsync(id));
+            await sendSelection;
+            UpdateCallHistoryUi();
+            phoneLink.Refresh();
         }
         catch (Exception failure) { MessageLink.App.Services.AppLog.Write($"conversation route change failed type={failure.GetType().Name}"); }
     }

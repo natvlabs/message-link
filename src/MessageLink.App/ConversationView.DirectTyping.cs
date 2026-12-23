@@ -52,6 +52,8 @@ public sealed partial class ConversationView
         var measured = MessageLink.Presentation.Services.UiActivity.Start();
         var chat = editingChat;
         editingChat = null;
+        // Typed in another window: the caret waits after the words, as it would had they been typed here.
+        if (!windowActive) ComposeBox.SelectionStart = ComposeBox.Text.Length;
         App.Ports.NoteComposerActivity(chat);
         if (replaceEmoticonOnEdit && !replacingEmoticon && ComposeBox.SelectionLength == 0 &&
             EmoticonReplacement.TryAtCaret(ComposeBox.Text, ComposeBox.SelectionStart, out var replacement, out var caret))

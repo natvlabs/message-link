@@ -41,9 +41,8 @@ public sealed partial class ConversationView
     internal bool BeginComposerEdit(ChatMessage message, MessageLink.Presentation.Services.ProfileEpoch? profile, int maxLength, string via)
     {
         if (closed || !History.ContainsChat(message.ChatId)) return false;
-        if (composerElsewhere) return BeginEditElsewhere(message, profile, maxLength, via);
         // An edit is text only, and a staged attachment or recording would otherwise sit under it unsendable.
-        if (Transfers.HasPhoto || Transfers.HasPhotoDrafts || Transfers.IsBusy || IsHoldingRecording)
+        if (Transfers.HasStaged || Transfers.IsBusy || IsHoldingRecording)
         {
             Composer.Status = "Send or remove the attachment before editing a message.";
             AppLog.Write($"edit inline none via={via} reason=attachment");

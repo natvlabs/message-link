@@ -34,7 +34,7 @@ internal sealed partial class HistoryLayoutProbe
         using var sendLater = new MessageLink.Client.SendLater(outbox, backend, backend, dispatcher: new UiDispatcher());
         var scheduled = sendLater.Scheduled;
         using var composer = new ComposerViewModel(backend, outbox, backend, scheduledSends: scheduled) { IsLive = true };
-        var actions = new MessageActionsViewModel(backend, tokens, composer);
+        var actions = new MessageActionsViewModel(backend, tokens);
         var transfers = new AttachmentTransfers(backend, tokens, outbox, backend);
         var provider = new ServiceCollection().AddSingleton(actions).AddSingleton(transfers).AddSingleton(scheduled)
             .AddSingleton<IMediaReader>(new PhotoSendMedia()).AddSingleton<ITypingService>(backend).BuildServiceProvider();

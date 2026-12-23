@@ -70,6 +70,7 @@ public sealed partial class MainWindow
         }
         finally { dialogLease.Dispose(); }
         if (chosen is null || closed) { AppLog.Write("share cancelled"); return; }
+        var places = Transfers.PlacesNow();
 
         var target = Merges.DisplayId(chosen.Id);
         ConversationView view;
@@ -87,7 +88,7 @@ public sealed partial class MainWindow
             (view, where) = (Conversation, "main");
         }
         // The main window's or the conversation's own: whichever the chosen conversation is shown in.
-        var composer = new ConversationView.ShareComposer(view, shown => ForwardTargetShown(view, shown));
+        var composer = new ConversationView.ShareComposer(view, places, shown => ForwardTargetShown(view, shown));
         var outcome = await ShareHandOff.StageAsync(composer, target, check, TimeProvider.System);
         AppLog.Write(outcome == ShareOutcome.Staged
             ? $"share staged {check.LogFields} target={where} ms={clock.ElapsedMilliseconds}"

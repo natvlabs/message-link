@@ -162,7 +162,7 @@ internal sealed class ConversationWindowList
         return entries.RemoveAll(entry => entry.Layout.ChatId == chatId && entry.State == State.Open) > 0;
     }
 
-    // A restore that could not open its window (the conversation busy, its draft not released).
+    // A restore that could not open its window.
     public bool Failed(string chatId)
     {
         if (entries.RemoveAll(entry => entry.Layout.ChatId == chatId && entry.State == State.Restoring) == 0) return false;

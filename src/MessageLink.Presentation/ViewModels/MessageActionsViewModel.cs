@@ -5,7 +5,7 @@ using MessageLink.Presentation.Services;
 
 namespace MessageLink.Presentation.ViewModels;
 
-public sealed partial class MessageActionsViewModel(IMessageActions backend, IAccessTokenStore tokens, ComposerViewModel composer,
+public sealed partial class MessageActionsViewModel(IMessageActions backend, IAccessTokenStore tokens,
     IMessageMutations? mutations = null, DialogGate? dialogs = null) : ObservableObject, INoticeSource
 {
     private bool busy, live;
@@ -32,10 +32,6 @@ public sealed partial class MessageActionsViewModel(IMessageActions backend, IAc
     }
     public bool IsLive => backend is IProviderConnectionState connections ? connections.AnyConnected : live;
     private bool Available(string chatId) => backend is IProviderConnectionState connections ? connections.IsConnected(chatId) : live;
-    // Composers of conversations open in their own windows; a reply goes to whichever composer has that conversation.
-    private readonly List<ComposerViewModel> composers = [];
-    public void AddComposer(ComposerViewModel other) => composers.Add(other);
-    public void RemoveComposer(ComposerViewModel other) => composers.Remove(other);
     // Instant reaction display: raised when a reaction is submitted, and when it is known not to have been applied.
     public event Action<ChatMessage, string, bool>? ReactionSubmitting;
     public event Action<ChatMessage>? ReactionFailed;
@@ -77,7 +73,8 @@ public sealed partial class MessageActionsViewModel(IMessageActions backend, IAc
     // Whether the epoch a menu was opened under (GetMenuAsync's, handed back by the window) is still the one there is now.
     private static async Task<bool> MenuCurrentAsync(ProfileEpoch? epoch) => epoch is not null && await epoch.StillAsync();
 
-    public async Task ReplyAsync(ChatMessage message, ProfileEpoch? epoch)
+    /// <summary>Reply on a message, taken by <paramref name="composer"/>: the one in the window it was chosen in.</summary>
+    public async Task ReplyAsync(ChatMessage message, ComposerViewModel composer, ProfileEpoch? epoch)
     {
         if (!Available(message.ChatId) || IsBusy) return;
         var menu = await GetMenuAsync(message, reuseRecent: true);
@@ -89,11 +86,7 @@ public sealed partial class MessageActionsViewModel(IMessageActions backend, IAc
             if (!await MenuCurrentAsync(epoch)) return;
             var preview = MessageRow.PreviewText(message);
             // The quoted message appearing above the composer is the confirmation; only failing to find one is news.
-            var selected = await composer.SelectReplyAsync(message.ChatId, message.Id, preview);
-            foreach (var other in composers.ToArray())
-                if (!selected) selected = await other.SelectReplyAsync(message.ChatId, message.Id, preview);
-            if (selected)
-                Advisory("Reply selected.");
+            if (await composer.SelectReplyAsync(message.ChatId, message.Id, preview)) Advisory("Reply selected.");
             else Status = "Open that conversation to reply.";
         }
         catch (Exception) { Status = "This message cannot currently be replied to."; }

@@ -33,7 +33,7 @@ internal sealed class MergedLayoutProbe : App
         var tokens = new Tokens();
         var outbox = new Outbox(backend);
         var composer = new ComposerViewModel(backend, outbox, backend);
-        var actions = new MessageActionsViewModel(backend, tokens, composer);
+        var actions = new MessageActionsViewModel(backend, tokens);
         actions.SetLive(true);
         // Avatars are drawn by search results; their cache sits beside the probe, never in the app's data.
         // A link card drawn by a real bubble asks the app for its media reader; with no thumbnail it must never read.

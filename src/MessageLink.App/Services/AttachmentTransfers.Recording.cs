@@ -43,13 +43,14 @@ public sealed partial class AttachmentTransfers
     /// <paramref name="problem"/>, and the caller holds it to add again. Only a conversation or account that changed while
     /// it was being made loses it, since it would otherwise go to someone else.
     /// </summary>
-    public async Task<(RecordingStaged Outcome, string? Problem)> StageRecordingAsync(string chatId, ProfileEpoch? atStart, VoiceNote note)
+    public async Task<(RecordingStaged Outcome, string? Problem)> StageRecordingAsync(StagingPlace place, ProfileEpoch? atStart, VoiceNote note)
     {
+        var chatId = place.ChatId;
         if (Refusal(chatId) is { } refused) return refused;
-        using var hold = Hold();
+        using var hold = holds.Begin();
         try
         {
-            var still = atStart is not null && await atStart.StillAsync();
+            var still = atStart is not null && await atStart.StillAsync() && staged.IsStill(place);
             if (currentChat != chatId) return (RecordingStaged.Lost, VoiceNoteRules.LeftConversation);
             if (!still) return (RecordingStaged.Lost, VoiceNoteRules.ConnectionChanged);
             var file = VoiceNoteRules.File(note.Bytes, note.Duration);
@@ -57,14 +58,14 @@ public sealed partial class AttachmentTransfers
             try { permission = await backend.GetFilePermissionAsync(chatId, file); }
             catch (Exception) { permission = new(false, $""); }
             // And after it: an account that changed while the service was asked takes the recording with it, as one that changed while it was made does.
-            still = await atStart!.StillAsync();
+            still = await atStart!.StillAsync() && staged.IsStill(place);
             if (currentChat != chatId) return (RecordingStaged.Lost, VoiceNoteRules.LeftConversation);
             if (!still) return (RecordingStaged.Lost, VoiceNoteRules.ConnectionChanged);
             // Asked again after the wait: a drop that was being read may have landed meanwhile.
             if (Refusal(chatId, ignoreBusy: true) is { } late) return late;
-            var staged = new Photo(Guid.NewGuid().ToString("N"), note.Bytes, new BitmapImage(), atStart.Profile, true, File: file,
+            var recording = new Photo(Guid.NewGuid().ToString("N"), note.Bytes, new BitmapImage(), atStart.Profile, true, File: file,
                 MimeType: VoiceNoteRules.MimeType, Seconds: note.Duration.TotalSeconds);
-            if (!TryAdd(chatId, [staged])) return (RecordingStaged.Kept, VoiceNoteRules.KeptFailed);
+            if (!TryAdd(place, [recording])) return (RecordingStaged.Kept, VoiceNoteRules.KeptFailed);
             if (!permission.Allowed && !string.IsNullOrWhiteSpace(permission.Reason)) Status = permission.Reason;
             else Status = "";
             return (RecordingStaged.Staged, null);
@@ -72,8 +73,13 @@ public sealed partial class AttachmentTransfers
         catch (Exception) { return (RecordingStaged.Kept, VoiceNoteRules.KeptFailed); }
     }
 
+    /// <summary>Where files being got ready from now on, or a recording begun now, are to be added (<see cref="StagingPlace"/>).</summary>
+    public StagingPlace PlaceFor(string chatId) => staged.PlaceFor(chatId);
+    /// <inheritdoc cref="StagedAttachments{T}.PlacesNow"/>
+    public Func<string, StagingPlace> PlacesNow() => staged.PlacesNow();
+
     private (RecordingStaged, string?)? Refusal(string chatId, bool ignoreBusy = false) =>
         VoiceNoteRules.StageRefusal(currentChat != chatId, !ignoreBusy && IsBusy,
-            photos.TryGetValue(chatId, out var waiting) && waiting.Count > 0, !photos.ContainsKey(chatId) && photos.Count >= 4) is { } refused
+            staged.In(chatId).Count > 0, !staged.HasRoom(chatId)) is { } refused
             ? (refused.Keep ? RecordingStaged.Kept : RecordingStaged.Lost, refused.Text) : null;
 }

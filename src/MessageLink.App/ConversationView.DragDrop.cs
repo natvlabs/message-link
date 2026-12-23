@@ -15,7 +15,7 @@ public sealed partial class ConversationView
     }
 
     private bool CanDropAttachment(DataPackageView data) =>
-        !closed && History.SendChatId is not null && (Composer.IsReady || composerElsewhere) && !IsObscured() &&
+        !closed && History.SendChatId is not null && Composer.IsReady && !IsObscured() &&
         (data.Contains(StandardDataFormats.StorageItems) || data.Contains(StandardDataFormats.Bitmap));
 
     private bool dropOverlayLoaded;
@@ -46,9 +46,7 @@ public sealed partial class ConversationView
     private void AcceptAttachmentDrag(DragEventArgs e)
     {
         // While recording nothing else is staged, so Stop finds the composer as recording left it.
-        // Shown, with where to drop instead, rather than refusing the drag without a word (WrittenElsewhere).
-        var blocked = composerElsewhere ? "This conversation is open in another window. Drop it there."
-            : recording is not null ? MessageLink.Presentation.Services.VoiceNoteRules.Recording
+        var blocked = recording is not null ? MessageLink.Presentation.Services.VoiceNoteRules.Recording
             : Composer.IsEditing ? "Finish or cancel the edit to attach a file."
             : Composer.HasReply ? "Cancel the reply to attach a file."
             : Transfers.IsBusy ? "Finishing another attachment…"
@@ -66,7 +64,6 @@ public sealed partial class ConversationView
     private async void DropOverlay_Drop(object sender, DragEventArgs e)
     {
         DropOverlay.Visibility = Visibility.Collapsed;
-        if (composerElsewhere) return;
         if (recording is not null) { ShowRecordingNotice(MessageLink.Presentation.Services.VoiceNoteRules.Recording, false); return; }
         if (!CanDropAttachment(e.DataView) || History.SendChatId is not { } chatId || Composer.HasReply || Composer.IsEditing || !Transfers.CanSend) return;
         e.Handled = true;
@@ -77,7 +74,7 @@ public sealed partial class ConversationView
         {
             if (e.DataView.Contains(StandardDataFormats.StorageItems))
                 // Reading a large file happens after the drag source has been released, once the dropped items are in hand.
-                await Transfers.StageDroppedAsync(chatId, async () => { try { return await e.DataView.GetStorageItemsAsync(); } finally { Release(); } });
+                await Transfers.StageDroppedAsync(Transfers.PlaceFor(chatId), async () => { try { return await e.DataView.GetStorageItemsAsync(); } finally { Release(); } });
             else await Transfers.PastePhotoAsync(e.DataView);
         }
         catch (Exception) { Composer.Status = MessageLink.Presentation.Services.AttachmentDrop.Unreadable; }

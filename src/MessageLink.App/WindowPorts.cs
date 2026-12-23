@@ -58,7 +58,7 @@ internal sealed class WindowPorts(Func<ServiceProvider?> container, Func<MainWin
     {
         var provider = Services;
         var transfers = new AttachmentTransfers(AttachmentBackend, provider.GetRequiredService<IAccessTokenStore>(),
-            provider.GetRequiredService<Outbox>(), provider.GetRequiredService<IMessageSender>(), provider.GetService<DraftOwners>());
+            provider.GetRequiredService<Outbox>(), provider.GetRequiredService<IMessageSender>());
         transfers.Initialize(owner);
         return transfers;
     }

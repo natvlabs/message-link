@@ -10,7 +10,7 @@ public sealed partial class AttachmentTransfers
     public async Task CopyImageAsync(MessageAttachment attachment)
     {
         if (IsBusy || !CanSave(attachment)) return;
-        using var hold = Hold(); Advisory("Copying photo…");
+        using var hold = holds.Begin(); Advisory("Copying photo…");
         try
         {
             // Copy the original, never the thumbnail bitmap or its downsampled decode.

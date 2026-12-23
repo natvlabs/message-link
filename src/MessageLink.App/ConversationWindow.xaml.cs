@@ -20,11 +20,10 @@ public sealed partial class ConversationWindow : Window
     public ComposerViewModel Composer => View.Composer;
     public AttachmentTransfers Transfers => View.Transfers;
     private readonly NotificationPreferences preferences;
-    private readonly AttachmentTransfers mainTransfers;
     private bool active, closeApproved, closing, closed;
     private MediaWindow? photoWindow;
     // Work that must finish before this window can close.
-    public bool IsBusy => Transfers.IsBusy || View.IsDialogOpen || closing;
+    public bool IsBusy => Transfers.IsWorking || View.IsDialogOpen || closing;
     // Whether focus here counts as reading (ConversationWindowAttention): at once for a window the user opened, and for
     // one reopened at launch only once the user has turned to it.
     private readonly ConversationWindowAttention attention;
@@ -32,10 +31,9 @@ public sealed partial class ConversationWindow : Window
     private readonly KeyEventHandler engagedByKey;
 
     // restored: reopened by itself at launch (ConversationWindows.RestoreAsync) rather than opened by the user.
-    public ConversationWindow(string chatId, ConversationView view, NotificationPreferences preferences, AttachmentTransfers mainTransfers,
-        bool restored = false)
+    public ConversationWindow(string chatId, ConversationView view, NotificationPreferences preferences, bool restored = false)
     {
-        ChatId = chatId; View = view; this.preferences = preferences; this.mainTransfers = mainTransfers;
+        ChatId = chatId; View = view; this.preferences = preferences;
         attention = new(restored);
         engagedByPointer = (_, _) => Engage("pointer");
         engagedByWheel = (_, _) => Engage("wheel");
@@ -542,24 +540,20 @@ public sealed partial class ConversationWindow : Window
     }
 
 
-    // Saves the draft, hands any staged attachment back to the main window, then closes. False when the window stayed
-    // open — a dialog, a transfer or a draft that could not be saved — so quitting the app can stop rather than lose it.
+    // Saves the draft, then closes. False when the window stayed open (a dialog, a transfer of its own, or a draft that
+    // could not be saved), so quitting the app can stop rather than lose it.
     public async Task<bool> CloseAsync()
     {
         if (closed) return true;
-        if (closing || View.IsDialogOpen || Transfers.IsBusy) return false;
+        if (closing || View.IsDialogOpen || Transfers.IsWorking) return false;
         closing = true;
         try
         {
-            var targets = MessageLink.Presentation.Services.MergedConversations.IsMerged(ChatId)
-                ? View.History.CurrentChat?.MemberChatIds ?? [] : new[] { ChatId };
-            var released = await Composer.ReleaseAsync(targets);
-            if (!released)
+            if (!await Composer.ReleaseAsync())
             {
                 Composer.Status = "The draft could not be saved, so this window stayed open.";
                 return false;
             }
-            foreach (var target in targets) Transfers.MoveDraft(target, mainTransfers);
         }
         finally { closing = false; }
         if (closed) return true;
