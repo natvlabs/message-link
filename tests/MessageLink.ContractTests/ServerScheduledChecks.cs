@@ -1823,8 +1823,9 @@ internal static partial class ServerScheduledChecks
         TaskCompletionSource hold = null!;
         host.Restart(whileDown: () => hold = host.HoldKeys());
         var replay = host.Scheduled.CreateAsync(request);
-        // Fixed: the replayed create is parked on the held key read with no signal that it got there.
-        await Task.Delay(300);
+        // The schedule's thread runs what it is given in order, so once it answers this the start and the replay have
+        // each gone as far as the held key lets them.
+        await host.Scheduled.CountAsync();
         hold.SetResult();
         var answer = await replay;
         await host.Scheduled.StartAsync();
@@ -1842,14 +1843,20 @@ internal static partial class ServerScheduledChecks
         await host.Scheduled!.StartAsync();
         var request = new ScheduledCreateParams("op-cancel-race", Chat, Words, Start.AddHours(30));
         var made = await host.Scheduled.CreateAsync(request);
-        var hold = host.HoldKey();
+        // The create reads the key before its look at the retired ids, and again before it makes the message: the second
+        // read is held.
+        TaskCompletionSource? hold = null;
+        host.KeyRead = () => hold ??= host.HoldKey();
         var replay = host.Scheduled.CreateAsync(request);
-        // Fixed: the replayed create is parked on the held key read with no signal that it got there.
-        await Task.Delay(300);
+        await Until(() => hold is not null && host.KeyHoldReached, "the replay to be about to make the message");
+        host.KeyRead = null;
+        var reads = host.KeyReads;
         var cancel = host.Scheduled.CancelAsync(new(ProtocolClient.NewOperationId(), made.Id!, made.Rev));
-        // Fixed: the cancel is parked behind the same held key read with no signal that it got there.
-        await Task.Delay(300);
-        hold.SetResult();
+        // The schedule's thread runs what it is given in order, so once it answers this the cancel has gone as far as it
+        // can: it waits for the replay, before its own first read of the key.
+        await host.Scheduled.CountAsync();
+        Check(host.KeyReads == reads, "the cancel did not wait for the create it raced");
+        hold!.SetResult();
         var cancelled = await cancel;
         await replay;
         Check(cancelled.Status == ScheduledStatuses.Done, "the cancel: " + cancelled.Status);
