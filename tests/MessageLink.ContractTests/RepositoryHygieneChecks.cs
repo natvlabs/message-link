@@ -72,7 +72,7 @@ internal static partial class RepositoryHygieneChecks
         // Not a phone number: a run of digits inside a longer one or beside letters (an id, a hex digest), and the
         // numeric constants this source uses (2^31 for ENDSESSION_LOGOFF, the FNV-1a hash seed).
         Check(Phone().Matches("177777" + "7777777 a777777" + "7777 777777" + "7777b").Count == 0, "digits inside a longer run or an id were taken for a number");
-        Check(!RealShaped(((long)int.MaxValue + 1).ToString()) && !RealShaped(0x811C9DC5u.ToString()) && !RealShaped(uint.MaxValue.ToString()) &&
+        Check(!RealShaped(((long)int.MaxValue + 1).ToString()) && !RealShaped(0x811C9DC5u.ToString()) && !RealShaped(uint.MaxValue.ToString()) && !RealShaped(0x7E020000u.ToString()) &&
             !RealShaped("202555" + "0147"), "a known constant or a fictional bare number was taken for a phone");
         var root = RepositoryRoot();
         var found = new List<string>();
@@ -94,9 +94,10 @@ internal static partial class RepositoryHygieneChecks
         return digits.Length == 10 && digits[..3] != "555" && digits[3..6] != "555" && !Constants.Contains(digits);
     }
 
-    // Ten-digit numbers that are no one's phone: 2^31 and 2^32 either side of one, and the FNV-1a 32-bit seed. Written
-    // so that this file holds none of them in decimal.
-    private static readonly HashSet<string> Constants = new[] { (long)int.MaxValue, (long)int.MaxValue + 1, uint.MaxValue, (long)uint.MaxValue + 1, 0x811C9DC5L }
+    // Ten-digit numbers that are no one's phone: 2^31 and 2^32 either side of one, the FNV-1a 32-bit seed, and clone's
+    // seven namespace flags together (docker/messages-server/chrome-seccomp.json). Written so that this file holds none
+    // of them in decimal.
+    private static readonly HashSet<string> Constants = new[] { (long)int.MaxValue, (long)int.MaxValue + 1, uint.MaxValue, (long)uint.MaxValue + 1, 0x811C9DC5L, 0x7E020000L }
         .Select(constant => constant.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
 
     private static IEnumerable<string> TextFiles(string root)
@@ -106,7 +107,7 @@ internal static partial class RepositoryHygieneChecks
         // by android/baselineprofile/Profiles.ps1) are tracked but machine-made method lists, whose Kotlin-mangled
         // names carry ten-digit hashes after "$s-".
         string[] skipped = ["third_party", ".local", "artifacts", ".git", ".vs", "bin", "obj", "node_modules", ".claude", "build", ".gradle", ".kotlin", "generated"];
-        string[] kinds = [".cs", ".go", ".md", ".ps1", ".xaml", ".js", ".py", ".sh", ".yml", ".txt", ".iss"];
+        string[] kinds = [".cs", ".go", ".md", ".ps1", ".xaml", ".js", ".py", ".sh", ".yml", ".yaml", ".txt", ".iss", ".kt", ".kts", ".json", ".xml", ".csproj"];
         var pending = new Stack<string>([root]);
         while (pending.Count > 0)
         {
