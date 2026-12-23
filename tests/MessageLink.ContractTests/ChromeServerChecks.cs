@@ -377,7 +377,7 @@ internal static class ChromeServerChecks
         var bigRun = bigStream.RunAsync(bigStop.Token);
         await Until(() => bigOutput.FrameCount >= 1, "the smaller picture");
         bigStop.Cancel(); await Within(bigRun);
-        Check(big.Qualities.Take(2).SequenceEqual([70, 45]) is false || big.Qualities[0] == 70, "the first try is the best quality");
+        Check(big.Qualities.Take(3).SequenceEqual([70, 45, 25]), "the best quality first, then each lower one until it fits: " + string.Join(",", big.Qualities));
         var never = new FakeEncoder { TooLargeFrom = 0 };
         var neverOutput = new RecordingOutput();
         using var neverStop = new CancellationTokenSource(TimeSpan.FromMilliseconds(120));
@@ -627,6 +627,13 @@ internal static class ChromeServerChecks
             return Task.CompletedTask;
         }
         public Task Ready() => Until(() => X.Ops.Contains("focus") && Output.FrameCount > 0, "the browser to be shown");
+        /// <summary>The sign-in has looked at Chrome's cookies as they are now, and passed them over or ended by taking
+        /// them: a third read from here follows two whole looks.</summary>
+        public async Task Looked(Task run)
+        {
+            var reads = Cookies.Reads;
+            await Until(() => run.IsCompleted || Cookies.Reads >= reads + 3, "Chrome's cookies looked at again");
+        }
         public async ValueTask DisposeAsync() { await Chrome.DisposeAsync(); await CleanUpAsync(); }
     }
 
@@ -810,12 +817,10 @@ internal static class ChromeServerChecks
                 $"key {FakeXServer.ReturnKeycode} down", $"key {FakeXServer.ReturnKeycode} up"]), string.Join(",", ops));
             // Not signed in yet: the store holds nothing, then a half sign-in (not complete), then the whole.
             rig.Cookies.Set(null);
-            // Fixed: a sign-in that should not be taken has no event to wait for, only time for the poll to take it.
-            await Task.Delay(60);
+            await rig.Looked(run);
             Check(!run.IsCompleted && rig.Output.SignedInCount == 0);
             rig.Cookies.Set(ScriptedCookies.Jar(complete: false));
-            // Fixed: a sign-in that should not be taken has no event to wait for, only time for the poll to take it.
-            await Task.Delay(60);
+            await rig.Looked(run);
             Check(!run.IsCompleted && rig.Account.SignIns.Count == 0, "an incomplete sign-in was taken");
             rig.Cookies.Set(ScriptedCookies.Jar("sidts-signed-in"));
             await Within(run);
@@ -852,14 +857,14 @@ internal static class ChromeServerChecks
             Check(GoogleMessagesBrowserProfile.Id == kept.Id, "the kept profile is still the kept one while the person signs in");
             // The sign-in that was already there is never taken, however long the window is open and whatever is typed
             // meanwhile.
-            // Fixed: a sign-in that should not be taken has no event to wait for, only time for the poll to take it.
-            await Task.Delay(200);
-            await rig.Service.InputAsync(rig.Owner, [new RemoteSignInInput(RemoteSignIn.Text, Text: "a")], CancellationToken.None);
+            await rig.Looked(run);
             Check(!run.IsCompleted && rig.Account.SignIns.Count == 0, "the old sign-in was taken");
+            await rig.Service.InputAsync(rig.Owner, [new RemoteSignInInput(RemoteSignIn.Text, Text: "a")], CancellationToken.None);
+            await rig.Looked(run);
+            Check(!run.IsCompleted && rig.Account.SignIns.Count == 0, "the old sign-in was taken once something was typed");
             // Google rotating the timestamp cookie by itself while the person types is not a new sign-in either.
             rig.Cookies.Set(ScriptedCookies.Jar("sidts-rotated"));
-            // Fixed: a sign-in that should not be taken has no event to wait for, only time for the poll to take it.
-            await Task.Delay(120);
+            await rig.Looked(run);
             Check(!run.IsCompleted && rig.Account.SignIns.Count == 0, "a rotated timestamp was taken as a new sign-in");
             // A new session is.
             rig.Cookies.Set(ScriptedCookies.Jar("sidts-after", sid: "sid-new-session"));
@@ -878,8 +883,7 @@ internal static class ChromeServerChecks
             await rig.Chrome.EnsureAsync(half.Path, CancellationToken.None);
             await rig.Start(out var run, asNewDevice: false);
             await rig.Ready();
-            // Fixed: a sign-in that should not be taken has no event to wait for, only time for the poll to take it.
-            await Task.Delay(200);
+            await rig.Looked(run);
             Check(!run.IsCompleted && rig.Account.SignIns.Count == 0, "the session already there was taken as a new sign-in");
             rig.Cookies.Set(ScriptedCookies.Jar("sidts-after", sid: "sid-new-session"));
             await Within(run);
@@ -898,8 +902,7 @@ internal static class ChromeServerChecks
             await rig.Chrome.EnsureAsync(aging.Path, CancellationToken.None);
             await rig.Start(out var run, asNewDevice: false);
             await rig.Ready();
-            // Fixed: a sign-in that should not be taken has no event to wait for, only time for the poll to take it.
-            await Task.Delay(200);
+            await rig.Looked(run);
             Check(!run.IsCompleted && rig.Account.SignIns.Count == 0, "an expired session cookie, the SID the same, was taken as a new sign-in");
             rig.Cookies.Set(ScriptedCookies.Jar("sidts-after", sid: "sid-new-session"));
             await Within(run);
