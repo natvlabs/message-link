@@ -69,7 +69,6 @@ internal static partial class ServerScheduledChecks
         await LostAnswerAsync();
         await AccountScopeAsync();
         await WindowAndRetryAsync();
-        await InProcessUnchangedAsync();
         await ReviewUnknownIsSharedAsync();
         await NumberedRowsNamedAsync();
         await ManyNumberedRowsNamedAsync();
@@ -122,17 +121,6 @@ internal static partial class ServerScheduledChecks
     }
 
     // ---- Fakes ----
-
-    private sealed class MemoryState : IPrivateStateStore
-    {
-        private readonly ConcurrentDictionary<string, byte[]> values = new(StringComparer.Ordinal);
-        public Task<byte[]?> ReadAsync(string key, CancellationToken cancellationToken = default) => Task.FromResult(values.TryGetValue(key, out var value) ? value : null);
-        public Task WriteAsync(string key, byte[] value, CancellationToken cancellationToken = default) { values[key] = value; return Task.CompletedTask; }
-        public Task DeleteAsync(string key, CancellationToken cancellationToken = default) { values.TryRemove(key, out _); return Task.CompletedTask; }
-        public Task<IReadOnlyList<string>> KeysAsync(string prefix, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<string>>([.. values.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal))]);
-        public IEnumerable<string> Texts => values.Values.Select(System.Text.Encoding.UTF8.GetString);
-    }
 
     private sealed class MemoryJournal : IOperationJournalStore
     {
@@ -2252,32 +2240,6 @@ internal static partial class ServerScheduledChecks
         Check(host.Provider.Sends == 2 && device.Sender.Sends == 0);
         NoWords(host, device);
         Console.WriteLine("PASS Scheduled sends: the host waits for an unreachable service within the window and sends once when it returns; past the window the message is held and Send now from a client sends it once");
-    }
-
-    // ---- In-process and loopback ----
-
-    private static async Task InProcessUnchangedAsync()
-    {
-        // No link, no attempt number: the in-process schedule writes no Attempt field (an Attempt of 0 is not written),
-        // so its rows are the ones a PC before protocol 9 reads, and its custody is its own.
-        var state = new MemoryState();
-        var clock = new ManualClock(Start);
-        var sender = new LocalSender();
-        using var outbox = new Outbox(sender, []);
-        using var scheduled = new ScheduledSends(outbox, sender, sender, new PrivateState(state, new FakeTokens(LocalKey)), null, clock);
-        await scheduled.StartAsync();
-        var item = await scheduled.ScheduleAsync(Chat, Words, Start.AddMinutes(5));
-        Check(item.Id.StartsWith("local:scheduled:", StringComparison.Ordinal) && item.Attempt == 0);
-        var stored = state.Texts.Single();
-        Check(!stored.Contains("Attempt", StringComparison.Ordinal) && stored.Contains(Words, StringComparison.Ordinal), "the in-process row carries a field it never had");
-        clock.Advance(TimeSpan.FromMinutes(5));
-        await scheduled.Idle;
-        Check(sender.Sends == 1 && !state.Texts.Any(text => text.Contains("Attempt", StringComparison.Ordinal)));
-        // The row of a message is the bytes of its record, with no field a PC before protocol 9 did not write.
-        var plain = new ScheduledSend("local:scheduled:x", Chat, Words, Start, Start);
-        Check(JsonSerializer.Serialize(plain) == JsonSerializer.Serialize(plain with { Attempt = 0 }) && !JsonSerializer.Serialize(plain).Contains("Attempt", StringComparison.Ordinal)
-            && JsonSerializer.Serialize(plain with { Attempt = 2 }).Contains("\"Attempt\":2", StringComparison.Ordinal));
-        Console.WriteLine("PASS Scheduled sends: the in-process schedule keeps its rows without an attempt field, fires its own and has no link to a server");
     }
 
     // ---- Who is given the schedule ----

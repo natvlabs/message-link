@@ -1119,8 +1119,8 @@ internal static class ProtocolStateChecks
     }
 
     // MessageLinkServer.exe carries no Windows App SDK, so the library it shares with the app may use only the Windows
-    // SDK's own projection and WebView2 (the Google renewal's browser, ServerSignInChecks.BrowserLibrary): not the SDK
-    // package, WinUI or XAML, in its project, its packages, its sources or the assembly it builds.
+    // SDK's own projection and WebView2 (the Google renewal's browser, in its WinRT form): not the SDK package, WinUI or
+    // XAML, in its project, its packages, its sources or the assembly it builds.
     private static void WindowsLibrary()
     {
         var root = RepositoryRoot();
@@ -1129,6 +1129,14 @@ internal static class ProtocolStateChecks
         Check(Regex.IsMatch(project, "<TargetFramework>net10\\.0-windows10\\.0\\.\\d+\\.0</TargetFramework>"), "the Windows library is not a net10.0-windows project");
         foreach (var word in new[] { "WindowsAppSDK", "WinUI", "UseWPF", "UseWindowsForms", ".xaml" })
             Check(!project.Contains(word, StringComparison.OrdinalIgnoreCase), "the Windows library's project names " + word);
+        // The app resolves the library's one copy of WebView2, the App SDK's request included: a second would split the
+        // runtime files the app publishes.
+        var webView = Regex.Match(project, "<PackageReference Include=\"Microsoft\\.Web\\.WebView2\" Version=\"(\\d+\\.\\d+\\.\\d+\\.\\d+)\" />").Groups[1].Value;
+        var appLocks = System.IO.File.ReadAllText(Path.Combine(root, "src", "MessageLink.App", "packages.lock.json"));
+        var appResolved = Regex.Matches(appLocks, "\"Microsoft\\.Web\\.WebView2\": \\{\\s*\"type\": \"\\w+\",\\s*\"resolved\": \"([^\"]+)\"").Select(match => match.Groups[1].Value).ToList();
+        Check(webView.Length > 0 && appResolved.Count > 0 && appResolved.All(version => version == webView), "the app's WebView2 is not the Windows library's version");
+        Check(project.Contains("<WebView2EnableCsWinRTProjection>true</WebView2EnableCsWinRTProjection>", StringComparison.Ordinal) && !project.Contains("WebView2UseWinRT", StringComparison.Ordinal),
+            "the Windows library does not use WebView2 in its WinRT form");
         foreach (var reference in Regex.Matches(project, "ProjectReference Include=\"([^\"]+)\"").Select(match => match.Groups[1].Value))
             Check(reference.Contains("MessageLink.Core", StringComparison.Ordinal) || reference.Contains("MessageLink.Presentation", StringComparison.Ordinal)
                 || reference.Contains("MessageLink.Backends", StringComparison.Ordinal), "the Windows library references " + reference);
@@ -1147,7 +1155,7 @@ internal static class ProtocolStateChecks
         var allowed = new[] { "System.", "MessageLink.", "netstandard", "mscorlib", "WinRT.Runtime", "Microsoft.Windows.SDK.NET", "Microsoft.Web.WebView2.Core" };
         var foreign = references.Where(name => !allowed.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal))).ToList();
         Check(foreign.Count == 0, "the Windows library's assembly references " + string.Join(", ", foreign));
-        Console.WriteLine("PASS The Windows library names neither the Windows App SDK, WinUI nor XAML, in its project, packages, sources or built assembly");
+        Console.WriteLine("PASS The Windows library names neither the Windows App SDK, WinUI nor XAML, in its project, packages, sources or built assembly, and the app resolves its one WebView2");
     }
 
     private static void Check(bool value, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)

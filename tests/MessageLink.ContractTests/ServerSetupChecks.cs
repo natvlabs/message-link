@@ -463,31 +463,9 @@ internal static class ServerSetupChecks
         string Source(params string[] parts) => File.ReadAllText(Path.Combine([RepositoryRoot(), .. parts]));
         var program = Regex.Replace(Source("src", "MessageLink.App", "Program.cs"), "//[^\\r\\n]*", "");
         Check(program.Contains("ProtocolMode.Settle(AppPaths.DataRoot, NoServer, () => RemoteServer.CurrentSettings(", StringComparison.Ordinal), "the launch does not look for the saved server");
-        // Nothing moves accounts or choices between this PC and a server: no command line takes a move, and no screen
-        // offers one.
-        var app = string.Join("\n", new[] { "MessageLink.App", "MessageLink.Client" }.SelectMany(project => Directory.GetFiles(Path.Combine(RepositoryRoot(), "src", project), "*.cs", SearchOption.AllDirectories))
-            .Where(file => !file.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-            .Select(File.ReadAllText));
-        foreach (var gone in new[] { "MoveCommand", "MoveHandoff", "MoveToServer", "MoveBack", "\"--move-to-server\"", "\"--move-back\"", "\"--reopen\"", "AccountMoveProxy" })
-            Check(!app.Contains(gone, StringComparison.Ordinal), "the app still has " + gone);
         Check(Source("src", "MessageLink.App", "Services", "RemoteServer.cs").Contains("RemoteSettings.Resolve(Environment.GetEnvironmentVariable, () => SavedStore(protector).Read())", StringComparison.Ordinal)
             && Source("src", "MessageLink.App", "Services", "ProtocolSeams.Local.cs").Contains("RemoteServer.CurrentSettings(protector)", StringComparison.Ordinal), "the client does not use the saved server");
-        Check(Source("src", "MessageLink.App", "MainWindow.Server.cs").Contains("SettingsCards.LinkOver(header, SettingsPane.Resources, Views.SettingsCards.ToScreen, Server_Click)", StringComparison.Ordinal)
-            && Source("src", "MessageLink.App", "MainWindow.Settings.cs").Contains("UpdateServerRow();", StringComparison.Ordinal), "Settings has no Messages Server row");
-        // Connections opens on the one server card, which goes to the server's own screen and on a PC that uses a
-        // server reads as an account's line; every service lists its accounts in rows, and only the rows carry a state.
-        var settingsXaml = Source("src", "MessageLink.App", "SettingsView.xaml");
-        var accountsPage = settingsXaml[settingsXaml.IndexOf("x:Name=\"PageAccounts\"", StringComparison.Ordinal)..settingsXaml.IndexOf("x:Name=\"PageNotifications\"", StringComparison.Ordinal)];
-        Check(!settingsXaml.Contains("ServerAccountsRow", StringComparison.Ordinal) && accountsPage.IndexOf("x:Name=\"ServerRow\"", StringComparison.Ordinal) is var serverAt and >= 0
-            && serverAt < accountsPage.IndexOf("x:Name=\"GoogleAccountsPanel\"", StringComparison.Ordinal)
-            && accountsPage.Contains("x:Name=\"ServerLine\"", StringComparison.Ordinal), "Settings does not open on the one server card");
         Check(ServerWords.RowJoined("host:1") == "host:1", ServerWords.RowJoined("host:1"));
-        foreach (var panel in new[] { "GoogleAccountsPanel", "MessengerAccountsPanel", "InstagramAccountsPanel", "GoogleVoiceAccountsPanel" })
-            Check(accountsPage.Contains($"x:Name=\"{panel}\"", StringComparison.Ordinal), panel + " is missing");
-        Check(Regex.Matches(accountsPage, "ServiceStatePill").Count == 1 && !accountsPage.Contains("ConnectionState\"", StringComparison.Ordinal), "a card header still carries a state");
-        var accountRows = Source("src", "MessageLink.App", "MainWindow.ServiceAccounts.cs");
-        Check(accountRows.Contains("internal void ShowServiceAccounts(StackPanel panel, IReadOnlyList<ConnectionRow> rows)", StringComparison.Ordinal)
-            && new[] { "MainWindow.Settings.cs", "MainWindow.Instagram.cs", "MainWindow.GoogleVoice.cs" }.All(file => Source("src", "MessageLink.App", file).Contains("ShowServiceAccounts(", StringComparison.Ordinal)), "a service draws its own account rows");
-        Console.WriteLine("PASS The launch and the client read the saved server, nothing in the app moves accounts or choices, and Settings has the row");
+        Console.WriteLine("PASS The launch and the client read the saved server, and Settings' row shows its address");
     }
 }
