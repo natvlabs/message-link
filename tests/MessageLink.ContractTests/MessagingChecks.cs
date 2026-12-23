@@ -6,8 +6,8 @@ using MessageLink.Presentation.ViewModels;
 
 internal static class MessagingChecks
 {
-    // An empty conversation's first failure waits this long for a recovery (a second in the app); each check waits
-    // twice it.
+    // An empty conversation's first failure waits this long for a recovery (a second in the app); a check that outlasts
+    // it waits twice it.
     private static readonly TimeSpan Grace = TimeSpan.FromMilliseconds(300);
 
     public static async Task RunAsync()
@@ -363,25 +363,35 @@ internal static class MessagingChecks
         await Test("A selected stale conversation rechecks itself without requiring a conversation switch", async () =>
         {
             var calls = 0;
-            var reader = new Reader { Messages = (id, _) => Task.FromResult(new Page<ChatMessage>(
-                [Message("1", id)], false, null, null, calls++ == 0)) };
+            // The recheck is answered once the check has seen the wait it ends, however slow the PC.
+            var seen = new TaskCompletionSource();
+            var reader = new Reader { Messages = async (id, _) =>
+            {
+                var stale = calls++ == 0;
+                if (!stale) await seen.Task;
+                return new Page<ChatMessage>([Message("1", id)], false, null, null, stale);
+            } };
             using var vm = new ConversationViewModel(reader, new(), _ => TimeSpan.FromMilliseconds(50));
             await vm.OpenAsync(Chat("c"));
             Check(vm.IsWaitingForInitialRecovery);
+            seen.SetResult();
             await Until(() => !vm.IsWaitingForInitialRecovery);
             Check(calls >= 2 && !vm.IsWaitingForInitialRecovery && vm.StatusIsAdvisory);
         });
         await Test("A successful unchanged recheck settles recovery instead of polling and retrying media forever", async () =>
         {
             var calls = 0;
-            var reader = new Reader { Messages = (id, _) =>
+            // The recheck is answered once the check has seen the wait it ends, however slow the PC.
+            var seen = new TaskCompletionSource();
+            var reader = new Reader { Messages = async (id, _) =>
             {
-                Interlocked.Increment(ref calls);
-                return Task.FromResult(new Page<ChatMessage>([Message("1", id)], false, null, null, true));
+                if (Interlocked.Increment(ref calls) > 1) await seen.Task;
+                return new Page<ChatMessage>([Message("1", id)], false, null, null, true);
             } };
             using var vm = new ConversationViewModel(reader, new(), _ => TimeSpan.FromMilliseconds(50));
             await vm.OpenAsync(Chat("c"));
             Check(vm.IsWaitingForInitialRecovery);
+            seen.SetResult();
             await Until(() => !vm.IsWaitingForInitialRecovery);
             // Fixed: nothing signals that the code under test decided to do nothing.
             await Task.Delay(300);
@@ -395,15 +405,21 @@ internal static class MessagingChecks
             var calls = 0;
             var recovered = new TaskCompletionSource<Page<ChatMessage>>(TaskCreationOptions.RunContinuationsAsynchronously);
             var reader = new Reader { Messages = (id, _) => calls++ == 0 ? throw new BackendException(BackendFailure.Unavailable, $"Offline") : recovered.Task };
-            using var vm = new ConversationViewModel(reader, new()) { InitialFailureGrace = Grace };
-            await vm.OpenAsync(Chat("c"));
-            Check(vm.ShowInitialLoading && vm.IsWaitingForInitialRecovery && vm.StatusIsAdvisory);
-            var recovery = vm.ApplyEventsAsync(reader, [], true, default);
-            // Fixed: no signal says the code under test went quiet; the wait is real time.
-            await Task.Delay(Grace * 2);
-            Check(vm.ShowInitialLoading && vm.IsBusy && vm.StatusIsAdvisory);
-            recovered.SetResult(Page(Message("1", "c"))); await recovery;
-            Check(vm.Messages.Count == 1 && !vm.ShowInitialLoading && !vm.IsWaitingForInitialRecovery && vm.StatusIsAdvisory);
+            // On one thread, as the window's conversation is: the grace's end waits its turn there, so it cannot come
+            // between the failure and the recovery that follows it at once, however slow the PC.
+            using var ui = new UiThread();
+            await ui.InvokeAsync(async () =>
+            {
+                using var vm = new ConversationViewModel(reader, new()) { InitialFailureGrace = Grace };
+                await vm.OpenAsync(Chat("c"));
+                Check(vm.ShowInitialLoading && vm.IsWaitingForInitialRecovery && vm.StatusIsAdvisory);
+                var recovery = vm.ApplyEventsAsync(reader, [], true, default);
+                // Fixed: no signal says the code under test went quiet; the wait is real time.
+                await Task.Delay(Grace * 2);
+                Check(vm.ShowInitialLoading && vm.IsBusy && vm.StatusIsAdvisory);
+                recovered.SetResult(Page(Message("1", "c"))); await recovery;
+                Check(vm.Messages.Count == 1 && !vm.ShowInitialLoading && !vm.IsWaitingForInitialRecovery && vm.StatusIsAdvisory);
+            });
         });
         await Test("A refresh that finishes quickly never says it was refreshing", async () =>
         {
@@ -414,25 +430,40 @@ internal static class MessagingChecks
             var refreshing = true;
             var reader = new Reader { Messages = (id, _) => Task.FromResult(new Page<ChatMessage>(
                 [Message("1", id)], false, null, null, refreshing)) };
-            using var quick = new ConversationViewModel(reader, new(), _ => TimeSpan.FromMilliseconds(20))
-            { ProgressDelay = TimeSpan.FromMilliseconds(400), StartupQuiet = TimeSpan.Zero };
+            // An hour to the pill and to the recheck: neither comes before the check looks, and the event is what ends
+            // the recovery.
+            using var quick = new ConversationViewModel(reader, new(), _ => TimeSpan.FromHours(1))
+            { ProgressDelay = TimeSpan.FromHours(1), StartupQuiet = TimeSpan.Zero };
             await quick.OpenAsync(Chat("c"));
             // Recovering, and saying nothing about it.
             Check(quick.IsWaitingForInitialRecovery && !quick.ShowRecoveryLoading);
             refreshing = false;
             await quick.ApplyEventsAsync(reader, [new(RealtimeKind.ChatChanged, null, ["c"])], false, default);
             Check(!quick.IsWaitingForInitialRecovery && !quick.ShowRecoveryLoading);
-            // Fixed: nothing signals that the code under test decided to do nothing.
-            await Task.Delay(TimeSpan.FromMilliseconds(600));
-            // And the wait that was running when it settled does not arrive afterwards to announce it.
-            Check(!quick.ShowRecoveryLoading);
+
+            // And the wait that was running when it settled does not arrive afterwards to announce it. On one thread, as
+            // the window's conversation is, so that wait has not ended by then, however slow the PC.
+            refreshing = true;
+            using var ui = new UiThread();
+            await ui.InvokeAsync(async () =>
+            {
+                using var settled = new ConversationViewModel(reader, new(), _ => TimeSpan.FromHours(1))
+                { ProgressDelay = TimeSpan.FromMilliseconds(100), StartupQuiet = TimeSpan.Zero };
+                await settled.OpenAsync(Chat("c"));
+                refreshing = false;
+                await settled.ApplyEventsAsync(reader, [new(RealtimeKind.ChatChanged, null, ["c"])], false, default);
+                var announced = false;
+                settled.PropertyChanged += (_, change) => announced |= change.PropertyName == nameof(settled.ShowRecoveryLoading);
+                // Fixed: nothing signals that the code under test decided to do nothing.
+                await Task.Delay(TimeSpan.FromMilliseconds(300));
+                Check(!announced && !settled.ShowRecoveryLoading);
+            });
 
             // A provider that stays away long enough for the wait to matter still says so.
             using var slow = new ConversationViewModel(new Reader { Messages = (id, _) => Task.FromResult(
                 new Page<ChatMessage>([Message("1", id)], false, null, null, true)) }, new(), _ => TimeSpan.FromHours(1))
-            { ProgressDelay = TimeSpan.FromMilliseconds(100), StartupQuiet = TimeSpan.Zero };
+            { ProgressDelay = TimeSpan.FromMilliseconds(20), StartupQuiet = TimeSpan.Zero };
             await slow.OpenAsync(Chat("c"));
-            Check(!slow.ShowRecoveryLoading);
             await Until(() => slow.ShowRecoveryLoading);
             // Leaving the conversation takes it down with it.
             slow.Deselect();
@@ -440,12 +471,14 @@ internal static class MessagingChecks
         });
         await Test("An initial history failure becomes actionable when recovery does not arrive", async () =>
         {
-            using var vm = new ConversationViewModel(new Reader { Messages = (id, _) => throw new BackendException(BackendFailure.Unavailable, $"Offline") }, new()) { InitialFailureGrace = Grace };
-            await vm.OpenAsync(Chat("c"));
-            Check(vm.ShowInitialLoading && vm.StatusIsAdvisory);
-            // Fixed: no signal says the code under test went quiet; the wait is real time.
-            await Task.Delay(Grace * 2);
-            Check(!vm.ShowInitialLoading && !vm.StatusIsAdvisory && vm.Status == "Offline");
+            var reader = new Reader { Messages = (id, _) => throw new BackendException(BackendFailure.Unavailable, $"Offline") };
+            // An hour's grace, so it cannot end before the check looks.
+            using var waiting = new ConversationViewModel(reader, new()) { InitialFailureGrace = TimeSpan.FromHours(1) };
+            await waiting.OpenAsync(Chat("c"));
+            Check(waiting.ShowInitialLoading && waiting.StatusIsAdvisory);
+            using var ended = new ConversationViewModel(reader, new()) { InitialFailureGrace = TimeSpan.FromMilliseconds(20) };
+            await ended.OpenAsync(Chat("c"));
+            await Until(() => !ended.ShowInitialLoading && !ended.StatusIsAdvisory && ended.Status == "Offline");
         });
         Console.WriteLine($"{count} messaging checks passed.");
     }
