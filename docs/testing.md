@@ -19,8 +19,8 @@ figures were measured on 0.1.514.
   the tailnet door and PC node 29), run by each helper's `Build.ps1`.
 - **Video decoder** (`docker/messages-server/video-still/tests`): attacks the Linux server's decoder isolation from
   inside, then decodes real, damaged and hostile samples. Run by the server image's build, which fails with it.
-- **Hooks** (`.githooks`): pre-commit and commit-msg refuse dashes, private words and malformed messages; pre-push
-  refuses a push to `main` without a harness pass for its tree.
+- **Hooks** (`.githooks`): pre-commit and commit-msg refuse dashes, private words, phone numbers and malformed
+  messages; pre-push refuses a push to `main` of anything but documents.
 - **GitHub Actions** (`.github/workflows`): the Checks workflow runs on manual dispatch only.
   It checks locked restore, read-only Go module builds and the SDK pin. The Windows job builds all five
   helpers and runs the full contract suite with Python.
@@ -46,7 +46,7 @@ the phone are held to the same cases.
 - `--serial` runs everything in one process, for an ordering or load problem. Both modes count the same checks and
   print a `SUITE` line per suite. Refresh the catalogue's times from a `--serial --times` run when the shares drift
   apart.
-- A full run ends `ALL <n> checks passed` and records a pass for its tree, which the pre-push hook reads.
+- A full run ends `ALL <n> checks passed` and records a pass for its tree, which a pull request can name.
 - A run holds the PC's harness lock and locks the harness's bin. `dotnet build` then fails MSB3027 and `--no-build`
   runs the old binaries. Leave the run going, build to a scratch `-p:OutDir=` and run `--only` there. Suites that
   look for the repository root fail there.
@@ -83,7 +83,7 @@ For example, `CompositionFixtureChecks` needs the Debug app and `LinuxServerChec
 server assembly. A contract project build alone can leave those files missing or stale.
 `tools\Release.ps1 -Suites <words> -NoPackage` also builds the solution first.
 
-**What it leaves out.** Everything else. It records no pass for the pre-push hook, except through `Release.ps1 -Suites`.
+**What it leaves out.** Everything else. It records no pass.
 
 ## Windows checks
 
@@ -147,15 +147,12 @@ Messages' builds also test the upstream package they patch.
 ## Hooks and continuous integration
 
 **What it catches.** `commit-msg` refuses a subject over 72 characters, a body of 1000 characters or more, an em or en
-dash, and a word from the maintainer's private list. `pre-commit` refuses those words in staged files and dashes in
-added Markdown lines. `pre-push` refuses a push to `main` whose tree has no recorded harness pass. A push that
-changes only Markdown outside `src/` and `tests/`, files under `android/`, the coding agent's settings, the hooks
-themselves, or GitHub metadata no build reads (issue forms, `FUNDING.yml`, `CODEOWNERS`) needs none. Workflows stay
-gated.
+dash, and a word from the maintainer's private list. `pre-commit` refuses those words in staged files, real-shaped
+phone numbers in added lines and dashes in added Markdown lines. `pre-push` refuses a push to `main` that changes
+anything but Markdown outside `src/` and `tests/`. Everything else goes through a pull request.
 Turn the hooks on once per clone with `git config core.hooksPath .githooks`.
 
-**What it leaves out.** Merges on GitHub run no local hook, and `--no-verify` skips them. A local pass marker
-can also come from selected suites.
+**What it leaves out.** Merges on GitHub run no local hook, and `--no-verify` skips them.
 
 ### Optional GitHub checks
 

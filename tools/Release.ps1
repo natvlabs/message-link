@@ -97,8 +97,6 @@ if ($Suites) {
         $ran = $out | Select-String -Pattern '^ONLY (\d+) checks passed' | Select-Object -Last 1
         if (-not $ran -or [int]$ran.Matches[0].Groups[1].Value -eq 0) { throw "No harness suite matched $($Suites -join ', ')." }
         $notes.Add($ran.Line)
-        & powershell -NoProfile -File (Join-Path $PSScriptRoot 'Write-HarnessPass.ps1') -Line "$($ran.Line) (tools\Release.ps1 -Suites $($Suites -join ','))"
-        if ($LASTEXITCODE -ne 0) { $notes.Add('Harness pass NOT recorded for the pre-push hook (tools\Write-HarnessPass.ps1 failed)') }
     }
 }
 

@@ -1,10 +1,10 @@
-# Records a harness pass for the pre-push hook (.githooks/pre-push). The contract harness runs it on its
-# ALL <n> checks passed line, and tools\Release.ps1 -Suites after its suites pass.
+# Records a full harness pass by the tree it ran on, so a pull request can name that tree. The contract harness runs it
+# on its ALL <n> checks passed line. Nothing is let through because of a record.
 #
 # The marker is <git common dir>\harness-pass\<tree>, so a pass in any worktree counts for every checkout of this clone.
 # <tree> is the tree of the tracked files as the run saw them, made in a scratch index as if every tracked change were
 # committed. A clean checkout gives HEAD's own tree. A release run, with the version bumped and not yet
-# committed, gives the tree the release commit will have before its docs, which the hook accepts as a docs-only difference.
+# committed, gives the tree the release commit will have before its docs.
 # Another session's uncommitted edits give a tree nobody commits, so they prove nothing about anyone's commit. Untracked
 # files are not part of the tree.
 #
@@ -40,7 +40,7 @@ $text = @(
     "at $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))"
 ) -join "`n"
 [IO.File]::WriteAllText((Join-Path $folder $tree), $text + "`n", (New-Object Text.UTF8Encoding $false))
-# Old passes only slow the hook's search for a near tree.
+# A month is longer than a pull request quotes one.
 Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.LastWriteTimeUtc -lt (Get-Date).ToUniversalTime().AddDays(-28) } |
     Remove-Item -Force -ErrorAction SilentlyContinue
-Write-Host "PASS RECORDED for tree $($tree.Substring(0, 12)) ($clean); a push of it to main is let through."
+Write-Host "PASS RECORDED for tree $($tree.Substring(0, 12)) ($clean)."

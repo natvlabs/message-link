@@ -1,8 +1,7 @@
 using System.Diagnostics;
 
-// A full run's pass is recorded for the pre-push hook (.githooks/pre-push) by tools\Write-HarnessPass.ps1,
-// which tools\Release.ps1 -Suites also runs. A failure to record never fails the run: the push is refused instead, and
-// says what to run.
+// A full run's pass is recorded with the tree it ran on by tools\Write-HarnessPass.ps1, for a pull request to name. A
+// failure to record never fails the run.
 static class HarnessPassRecord
 {
     public static void Write(string line)
