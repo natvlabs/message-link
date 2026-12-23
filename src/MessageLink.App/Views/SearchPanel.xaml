@@ -36,9 +36,10 @@
        <Button Content="Search" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Click="Search_Click"/>
        <Button Grid.Column="1" Content="Clear" HorizontalAlignment="Stretch" Click="ClearFilters_Click"/>
       </Grid>
+      <!-- About the filters, so it folds away with them and leaves the results its room. -->
+      <TextBlock Text="Dates use your local time. Linked conversations follow your saved person links. Leave words empty to browse a filter." FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
      </StackPanel>
     </Expander>
-    <TextBlock Text="Dates use your local time. Linked conversations follow your saved person links. Leave words empty to browse a filter." FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
    </StackPanel>
   </ScrollViewer>
   <Border x:Name="ResultsPane" Grid.Column="1" Padding="4,12,4,4" CornerRadius="8" BorderThickness="1"

@@ -97,7 +97,9 @@ public sealed partial class MainWindow
         var query = new TextBox { PlaceholderText = "Find a conversation", MaxLength = 200 };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(query, "Find a conversation");
         var results = new ListView { Height = 330, SelectionMode = ListViewSelectionMode.Single, IsItemClickEnabled = true,
-            ItemTemplate = ForwardChoiceTemplate(), ItemContainerStyle = PaletteChoiceStyle() };
+            ItemTemplate = ForwardChoiceTemplate(), ItemContainerStyle = PaletteChoiceStyle(),
+            // As the command palette's list.
+            ItemContainerTransitions = [] };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(results, "Conversations");
         var width = root.Size.Width > 0 ? root.Size.Width : Root.ActualWidth;
         var content = new StackPanel { Spacing = 12, Width = Math.Clamp(width - 96, 280, 560) };

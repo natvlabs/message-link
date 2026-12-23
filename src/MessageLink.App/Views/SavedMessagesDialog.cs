@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -68,6 +69,7 @@ internal static class SavedMessagesDialog
 internal sealed class SavedMessagesView : Grid
 {
     private readonly List<SavedMessage> saved;
+    private readonly ObservableCollection<SavedMessageRow> rows = [];
     private readonly Func<SavedMessage, Task<bool>> removeSaved;
     private readonly TextBox query = new() { PlaceholderText = "Search saved messages", MaxLength = 1000 };
     private readonly TextBlock status = SecondaryText();
@@ -176,6 +178,9 @@ internal sealed class SavedMessagesView : Grid
             </Style>
             """);
         AutomationProperties.SetName(list, "Saved messages");
+        // Rows a search leaves out are simply gone: animated, the list would move with every letter typed.
+        list.ItemContainerTransitions = [];
+        list.ItemsSource = rows;
         Grid.SetRow(list, 3); Children.Add(list);
         details.Children.Add(heading); details.Children.Add(body); details.Children.Add(attachments);
         var detailScroll = new ScrollViewer { Content = details, MaxHeight = 120, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -188,7 +193,7 @@ internal sealed class SavedMessagesView : Grid
         {
             args.ItemContainer.ContextFlyout = args.InRecycleQueue || args.Item is not SavedMessageRow row ? null : CreateMenu(row);
         };
-        query.TextChanged += (_, _) => Refresh();
+        query.TextChanged += (_, _) => { Refresh(); if (rows.Count > 0) list.ScrollIntoView(Selected is null ? rows[0] : list.SelectedItem); };
         copy.Click += (_, _) =>
         {
             if (Selected?.Message is not { Text: not null } message) return;
@@ -235,7 +240,7 @@ internal sealed class SavedMessagesView : Grid
         {
             if (await endReminder(selected) is not { } now) { status.Text = "The account changed. Close and reopen Saved Messages."; return; }
             saved[saved.IndexOf(selected)] = now; Refresh();
-            list.SelectedItem = (list.ItemsSource as SavedMessageRow[])?.FirstOrDefault(row => row.Saved == now);
+            list.SelectedItem = rows.FirstOrDefault(row => row.Saved == now);
         }
         catch { status.Text = "Could not cancel the reminder. Try again."; }
         finally { removing = false; UpdateSelection(); }
@@ -244,11 +249,11 @@ internal sealed class SavedMessagesView : Grid
     private void Refresh()
     {
         var selected = Selected;
-        var rows = saved.Where(s => SavedMessages.Matches(s, query.Text)).Select(s => new SavedMessageRow(s)).ToArray();
-        list.ItemsSource = rows;
+        // Matched, so unsaving one message leaves the list where the reader had it.
+        CollectionReordering.Match(rows, saved.Where(s => SavedMessages.Matches(s, query.Text)).ToArray(), (row, wants) => row.Saved == wants, wants => new(wants));
         list.SelectedItem = rows.FirstOrDefault(row => row.Saved == selected);
-        status.Text = rows.Length == 0 ? saved.Count == 0 ? "Use Save in a message's menu to keep it here. Saved items appear for accounts signed in on this PC."
-            : "No saved messages match your search." : $"{rows.Length} saved {(rows.Length == 1 ? "message" : "messages")}";
+        status.Text = rows.Count == 0 ? saved.Count == 0 ? "Use Save in a message's menu to keep it here. Saved items appear for accounts signed in on this PC."
+            : "No saved messages match your search." : $"{rows.Count} saved {(rows.Count == 1 ? "message" : "messages")}";
         UpdateSelection();
     }
 
