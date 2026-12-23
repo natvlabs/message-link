@@ -11,15 +11,24 @@ public static class CollectionReordering
     public static void Match<TRow, TWanted>(ObservableCollection<TRow> listed, IReadOnlyList<TWanted> wanted,
         Func<TRow, TWanted, bool> same, Func<TWanted, TRow> make)
     {
-        for (var at = 0; at < wanted.Count; at++)
+        // Earlier content arrives after everything listed, so most calls end here with only rows to add.
+        var kept = 0;
+        while (kept < listed.Count && kept < wanted.Count && same(listed[kept], wanted[kept])) kept++;
+        for (var at = listed.Count - 1; at >= kept; at--)
+        {
+            var wants = kept;
+            while (wants < wanted.Count && !same(listed[at], wanted[wants])) wants++;
+            if (wants == wanted.Count) listed.RemoveAt(at);
+        }
+        for (var at = kept; at < wanted.Count; at++)
         {
             var found = at;
             while (found < listed.Count && !same(listed[found], wanted[at])) found++;
-            if (found >= listed.Count) { listed.Insert(at, make(wanted[at])); continue; }
-            // What stood before it is wanted later or not at all.
-            while (found-- > at) listed.RemoveAt(at);
+            if (found == at && found < listed.Count) continue;
+            var row = found < listed.Count ? listed[found] : make(wanted[at]);
+            if (found < listed.Count) listed.RemoveAt(found);
+            listed.Insert(at, row);
         }
-        while (listed.Count > wanted.Count) listed.RemoveAt(listed.Count - 1);
     }
 
     // A single row moving down should not remove/reinsert every intervening row.

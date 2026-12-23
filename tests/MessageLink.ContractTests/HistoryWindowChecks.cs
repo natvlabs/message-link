@@ -77,6 +77,7 @@ internal static class HistoryWindowChecks
         Check(await conversation.OpenSearchResultAsync(new(deep.Chat, deep.At(100))));
         Check(conversation.IsInWindow && conversation.HasNewer);
         for (var page = 0; page < 40 && conversation.HasNewer; page++) await conversation.LoadNewerCommand.ExecuteAsync(null);
+        Check(conversation.Held is { LetsGo: true } window && window.Messages.Count == conversation.Messages.Count);
         var reads = kept.Reads;
         Check(conversation.IsInWindow && !conversation.HasNewer && conversation.Messages[^1].Message.Id == "messenger:d1499" && conversation.Messages.Count <= 600);
         await conversation.LoadNewerCommand.ExecuteAsync(null);

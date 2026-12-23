@@ -50,6 +50,8 @@ internal sealed partial class PhotoGalleryDialog
 
     private void Show(SharedContentKind kind)
     {
+        // Out of the list at once, not only out of sight: a recording stops when its row leaves the screen (AudioAttachment).
+        if (kind != section) { files.Clear(); LetFileRowsGo(); }
         section = kind;
         MarkSection();
         Rebuild();
@@ -73,11 +75,21 @@ internal sealed partial class PhotoGalleryDialog
         if (oldestFirst) items = items.Reverse().ToArray();
         var listed = section == SharedContentKind.Links ? links : files;
         CollectionReordering.Match(listed, items, (row, wants) => row.Draws(wants), wants => wants);
-        foreach (var gone in fileRows.Keys.Except(files, ReferenceEqualityComparer.Instance).Cast<SharedContentItem>().ToArray()) fileRows.Remove(gone);
+        LetFileRowsGo();
         kinds.Visibility = Visibility.Collapsed;
         earlier.Visibility = hasMore ? Visibility.Visible : Visibility.Collapsed;
         status.Text = failure ?? PhotoGalleryStatus.Describe(items.Count, 0, hasMore,
             section switch { SharedContentKind.Links => "link", SharedContentKind.Audio => "audio file", _ => "file" }, scrolls: false);
+    }
+
+    // The rows of files and recordings no longer listed.
+    private void LetFileRowsGo()
+    {
+        foreach (var gone in fileRows.Keys.Except(files, ReferenceEqualityComparer.Instance).Cast<SharedContentItem>().ToArray())
+        {
+            (fileRows[gone].Parent as Grid)?.Children.Clear();
+            fileRows.Remove(gone);
+        }
     }
 
     private void DrawFile(ContainerContentChangingEventArgs args)
@@ -102,6 +114,9 @@ internal sealed partial class PhotoGalleryDialog
         (row.Parent as Grid)?.Children.Clear();
         cell.Children.Add(row);
         args.ItemContainer.Padding = new Thickness(12, 0, 12, 0);
-        AutomationProperties.SetName(args.ItemContainer, $"{item.Title}, {detail}");
+        // Named as its card names it.
+        var name = SharedContent.IsAudio(attachment) ? RecordingLabel.Describe(attachment.Name, attachment.IsVoiceNote)
+            : ReceivedFiles.Shown(attachment.Name, attachment.MimeType);
+        AutomationProperties.SetName(args.ItemContainer, $"{name}, {detail}");
     }
 }

@@ -316,14 +316,14 @@ internal sealed partial class PhotoGalleryDialog
         if (probe is not null)
         {
             try { await probe(this); }
-            finally { dialog.Hide(); }
+            finally { dialog.Hide(); await closed; }
         }
 #endif
         await closed;
         groups.Clear();
         links.Clear();
         files.Clear();
-        fileRows.Clear();
+        LetFileRowsGo();
         shown = [];
         dialog.Content = null;
         return goTo;
@@ -391,22 +391,22 @@ internal sealed partial class PhotoGalleryDialog
     {
         if (visibleHistory is not null)
         {
+            fills = Math.Min(AutomaticFills, visibleHistory.Held.UndrawnPages);
             CopyVisibleHistory();
-            var undrawn = Math.Max(0, messages.Count - visibleHistory.Messages.Count);
-            fills = Math.Min(AutomaticFills, (undrawn + ConversationViewModel.DrawnRows - 1) / ConversationViewModel.DrawnRows);
             return;
         }
         await LoadPageAsync(null);
     }
 
     // Everything the conversation holds, drawn behind this dialog or not, so nothing is drawn there for the gallery's sake.
-    // Taken whole each time: a send that has since arrived is held under its own identity instead of the one it had. A
-    // conversation that opened something else meanwhile (a notification was clicked) has nothing more for this gallery.
+    // Taken whole each time: a send that has since arrived is held under its own identity instead of the one it had. A window
+    // of older history adds to what is listed instead, because it lets its newest go. A conversation that opened something
+    // else meanwhile (a notification was clicked) has nothing more for this gallery.
     private void CopyVisibleHistory()
     {
         if (visibleHistory!.ActiveChatId != targetChatId) { hasMore = false; return; }
         var held = visibleHistory.Held;
-        messages.Clear();
+        if (!held.LetsGo) messages.Clear();
         foreach (var message in held.Messages) messages[MessageIdentity.Key(message)] = message;
         foreach (var row in visibleHistory.Messages) sources.TryAdd(row.Message.ChatId, row.SourceChat);
         hasMore = held.HasMore;

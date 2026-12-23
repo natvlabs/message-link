@@ -76,6 +76,17 @@ internal static class SharedMediaLayoutProbeChecks
                     }
                     Check(Enumerable.Range(0, rows.Count).Count(at => list.ContainerFromIndex(at) is not null) < rows.Count, $"{kind} drew every row at once.");
                 }
+                // A recording stops as its row leaves the screen, so another tab must take the rows off it at once.
+                gallery.ProbeShow(SharedContentKind.Audio);
+                await Task.Delay(120); content.UpdateLayout();
+                var recordings = Descendants(gallery.ProbeFiles).OfType<AudioAttachment>().Where(recording => recording.IsLoaded).ToArray();
+                Check(recordings.Length > 0, "Audio drew no recordings.");
+                gallery.ProbeSort(true); gallery.ProbeSort(false);
+                await Task.Delay(120); content.UpdateLayout();
+                Check(Descendants(gallery.ProbeFiles).OfType<AudioAttachment>().Contains(recordings[0]), "Sorting made a recording's row again.");
+                gallery.ProbeShow(SharedContentKind.Links);
+                await Task.Delay(120); content.UpdateLayout();
+                Check(recordings.All(recording => !recording.IsLoaded), "A recording stayed loaded, and could play on, behind the Links tab.");
                 gallery.ProbeShow(SharedContentKind.Media);
                 foreach (var width in new[] { 560, 1200 })
                 {

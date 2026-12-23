@@ -146,6 +146,14 @@ internal static partial class MergedConversationChecks
             if (everyRowDrawn) Check(history.DrawEveryHeldRow());
             var rows = history.Messages.ToArray();
             Check(history.Held is { HasMore: true } all && all.Messages.Count == 100 && all.Messages[0].Id == "f0" && held.OlderReads == 0);
+            // As many pages as Load earlier drew above before it read.
+            Check(history.Held.UndrawnPages == (everyRowDrawn ? 0 : 2));
+            // Deleted here and not confirmed yet: gone from what is held as from the conversation, and back if it is refused.
+            history.ShowPendingChange(rows[^1].Message, null, false);
+            Check(history.Held.Messages.Count == 99 && history.Held.Messages.All(m => m.Id != rows[^1].Message.Id));
+            history.ClearPendingChange(rows[^1].Message);
+            Check(history.Held.Messages.Count == 100);
+            rows = history.Messages.ToArray();
             await history.ReadEarlierAsync();
             Check(held.OlderReads == 1 && history.Held is { HasMore: false } read && read.Messages.Count == 101 && read.Messages[0].Id == "older");
             Check(history.HasMore && history.Messages.SequenceEqual(rows));
@@ -267,6 +275,25 @@ internal static partial class MergedConversationChecks
             await history.OpenAsync(a);
             Check(history.Messages.Count == drawn && history.SetSourceFilter(ConversationViewModel.SourceKey(b)));
             Check(history.Messages[0].Message.Id == "b8" && history.Messages.Count == 42);
+        }
+        // Held rows of the other service alone lie below the floor: still a page Load earlier draws before it reads, and none
+        // of them is held for the service shown.
+        var c = Chat("google-direct:fc", "Google Messages"); var d = Chat("messenger:fd", "Messenger");
+        f.Backend.Chats = [c, d];
+        f.Backend.Rows[c.Id] = [.. Enumerable.Range(0, 30).Select(n => Message(c.Id, "c" + n, n))];
+        f.Backend.Rows[d.Id] = [.. Enumerable.Range(0, drawn).Select(n => Message(d.Id, "d" + n, 100 + n))];
+        await f.Merges.MergeAsync("Below", [c, d]);
+        // All of the one shown is held; a service with more to read would keep the other's older rows back.
+        held.Hold(c.Id, f.Backend.Rows[c.Id], moreOlder: true, fresh: true);
+        held.Hold(d.Id, f.Backend.Rows[d.Id], fresh: true);
+        held.OlderReads = 0;
+        using (var history = new ConversationViewModel(f.Reader, new ConversationCache(), merges: f.Merges, copies: held))
+        {
+            await history.OpenAsync(c);
+            Check(history.SetSourceFilter(ConversationViewModel.SourceKey(d)));
+            Check(history.Held is { UndrawnPages: 1 } shown && shown.Messages.Count == drawn && shown.Messages.All(m => m.ChatId == d.Id));
+            await history.LoadOlderCommand.ExecuteAsync(null);
+            Check(held.OlderReads == 0 && history.Held.UndrawnPages == 0);
         }
         Console.WriteLine("PASS One service shown on its own draws its newest rows and never splits its photo set");
     }

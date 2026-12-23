@@ -88,6 +88,18 @@ public sealed partial class ConversationViewModel
         return true;
     }
 
+    // How many times LowerFloor would draw held rows before a read is next.
+    private int PagesBelowFloor(HistorySnapshot snapshot)
+    {
+        if (drawnFloor is not { } floor) return 0;
+        var rows = Drawable(snapshot);
+        var shown = ShownChatIds();
+        var pages = 0;
+        for (var at = FloorIndex(rows, floor); at > 0; pages++)
+            at = FloorAt(rows, PageBelow(rows, at, shown)) is { } next ? FloorIndex(rows, next) : 0;
+        return pages;
+    }
+
     /// <summary>
     /// Draws every held row, with nothing read, before a search that reads older pages (a quote's original): the pages it
     /// may read are for what is not held. False when every held row was drawn already.

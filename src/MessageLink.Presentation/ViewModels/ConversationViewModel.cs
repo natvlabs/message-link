@@ -801,6 +801,13 @@ public sealed partial class ConversationViewModel(IChatReader reader, Conversati
     // null, so Message details says nothing rather than "not encrypted".
     private static ChatSummary WithEncryption(ChatSummary source, IEnumerable<ChatMessage> messages) =>
         source with { IsEncrypted = ConversationEncryption.Decide(source, messages).Encrypted };
+    // These messages as the conversation shows them. One service shown on its own (SourceFilter) leaves every other member's
+    // out, system lines included, and one deleted here is gone before its service confirms it.
+    private ChatMessage[] AsShown(IEnumerable<ChatMessage> messages)
+    {
+        var shown = ShownChatIds();
+        return messages.Where(m => !m.IsHidden && (shown is null || shown.Contains(m.ChatId))).Select(WithPending).OfType<ChatMessage>().ToArray();
+    }
     private void RenderCore(bool preserveAnchor, bool preserveRecovery, bool quietIfUnchanged, RenderSteps steps)
     {
         if (current is null) return;
@@ -817,11 +824,8 @@ public sealed partial class ConversationViewModel(IChatReader reader, Conversati
         else { Subtitle = ConversationHeaderText.Subtitle(current.Chat, current.Chat.ExpectedTransport); SubtitleDetail = null; }
         UpdateHeaderBadge();
         steps.Ended(RenderStep.Header);
-        // A provider that says who read each message but not where each reader stopped gets its faces placed here. One
-        // service shown on its own (SourceFilter) leaves every other member's rows out, system lines included.
-        var shown = ShownChatIds();
-        var visible = ReceiptRules.DeriveReadMarks(DrawnMessages(current).Where(m => !m.IsHidden && (shown is null || shown.Contains(m.ChatId)))
-            .Select(WithPending).OfType<ChatMessage>().ToArray());
+        // A provider that says who read each message but not where each reader stopped gets its faces placed here.
+        var visible = ReceiptRules.DeriveReadMarks(AsShown(DrawnMessages(current)));
         var lookups = visible.GroupBy(m => m.ChatId).ToDictionary(g => g.Key, g => (IReadOnlyDictionary<string, ChatMessage>)g.ToDictionary(m => m.Id));
         var keys = Array.ConvertAll(visible, message => MessageFacts.Of(message).Key);
         // Reactions, receipts and edits must not be treated as newly arriving messages.
@@ -872,7 +876,7 @@ public sealed partial class ConversationViewModel(IChatReader reader, Conversati
         steps.Ended(RenderStep.Draw);
         var against = DrawnAgainst(current);
         drawnFrom = (current, visible, against, quotesFound);
-        ShowHistoryState(current, visible, shown, steps);
+        ShowHistoryState(current, visible, ShownChatIds(), steps);
         if (steps.Line(current.Messages.Count, desired.Count, Messages.Count, against.Count) is { } slow) Timed?.Invoke(this, slow);
     }
 

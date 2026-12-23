@@ -79,6 +79,11 @@ internal static class SharedContentChecks
         To("e", "d", "c", "a", "new");
         To("x", "c", "y");
         Check(To() == 3);
+        // The rows themselves are kept through a reversal, not made again: a row can know a download under way.
+        object[] first = [new(), new(), new()];
+        var rows = new System.Collections.ObjectModel.ObservableCollection<(int Id, object Row)>([(1, first[0]), (2, first[1]), (3, first[2])]);
+        CollectionReordering.Match<(int Id, object Row), int>(rows, [3, 2, 4, 1], (row, id) => row.Id == id, id => (Id: id, Row: new object()));
+        Check(rows.Select(row => row.Id).SequenceEqual([3, 2, 4, 1]) && rows[0].Row == first[2] && rows[1].Row == first[1] && rows[3].Row == first[0]);
         Console.WriteLine("PASS A shared content list keeps the rows it still wants when earlier ones arrive or one goes");
     }
     private static void Check(bool value) { if (!value) throw new InvalidOperationException("Shared content contract failed."); }
