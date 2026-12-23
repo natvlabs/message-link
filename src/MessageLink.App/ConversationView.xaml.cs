@@ -123,7 +123,12 @@ public sealed partial class ConversationView : UserControl
         {
             if (closed) return;
             if (e.PropertyName == nameof(Composer.IsLive)) { Transfers.SetLive(Composer.IsLive); Actions.SetLive(Composer.IsLive); }
-            if (e.PropertyName == nameof(Composer.Text)) { MessageLink.Presentation.Services.UiActivity.Keystroke(); ComposerTextChanged(); layoutWatch?.Cause("typing"); }
+            if (e.PropertyName == nameof(Composer.Text))
+            {
+                // The same words showing in another window are one keystroke, counted where they were typed.
+                if (windowActive) MessageLink.Presentation.Services.UiActivity.Keystroke();
+                ComposerTextChanged(); layoutWatch?.Cause("typing");
+            }
             // Chosen in this window: a reply chosen in another one shows here too, and focusing the box would bring this window's caret in.
             if (e.PropertyName == nameof(Composer.HasReply) && Composer.HasReply && windowActive) ComposeBox.Focus(FocusState.Programmatic);
         };
