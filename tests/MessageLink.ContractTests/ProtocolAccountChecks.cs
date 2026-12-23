@@ -770,8 +770,8 @@ internal static class ProtocolAccountChecks
 
         await Within(connection.Messenger.ConnectAsync(cookies));
         await Within(connection.Instagram.ConnectAsync(cookies));
-        // The Google sign-in of a client of a server also hands over the browser's other Google cookies: values are
-        // credentials too.
+        // An older client's Google sign-in also hands over the browser's other Google cookies: values are credentials
+        // too.
         IReadOnlyList<GoogleProfileCookie> jar = [new("LSID", Marker + "-lsid", "accounts.google.com", true, "/", true, true, "Lax", 1_900_000_000), new("SID", Marker + "-sid", "google.com", false, "/", true, false)];
         await Within(connection.Google.SignInAsync(cookies, new Progress<string>(), CancellationToken.None, true, jar));
         Check(rig.Google.ProfileCookiesSeen is { Count: 2 } seen && seen[0].Value.Contains(Marker, StringComparison.Ordinal), "the host's account did not get the profile cookies");
@@ -875,7 +875,12 @@ internal static class ProtocolAccountChecks
         Check(fromOlder is { ProfileCookies: null } && ParamsShape.IsComplete(fromOlder), "an older client's request is not read as having none");
         var newer = JsonSerializer.Deserialize<GoogleSignInParams>(SignIns()[0].GetRawText(), ProtocolJson.Options);
         Check(newer is { ProfileCookies.Count: 3 } && ParamsShape.IsComplete(newer));
-        Console.WriteLine("PASS A client's Google sign-in carries the browser's other Google cookies as the optional profileCookies member (camel-cased, nulls left out), the host's account is given them flag for flag, a sign-in without any is the request an older client wrote, and an older host or client reads the member as absent");
+
+        // A host's own account ignores them: the sign-in is the one the helper's cookies make.
+        var ignoring = new RemoteSignInFakes.PairingAccount();
+        await ((IGoogleMessagesAccount)ignoring).SignInAsync(Cookies("i"), new Progress<string>(), CancellationToken.None, true, jar);
+        Check(ignoring.SignIns is [(var given, true)] && given.OrderBy(cookie => cookie.Key).SequenceEqual(Cookies("i").OrderBy(cookie => cookie.Key)), "a host that uses none of them signs in differently with them");
+        Console.WriteLine("PASS A client's Google sign-in carries the browser's other Google cookies as the optional profileCookies member (camel-cased, nulls left out), the host's account is given them flag for flag, a sign-in without any is the request an older client wrote, an older host or client reads the member as absent, and a host's own account ignores it");
     }
 
     // ---- Progress ----

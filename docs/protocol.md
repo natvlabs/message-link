@@ -1461,7 +1461,7 @@ A connect or resume answers how many conversations joined. A refusal with a fixe
 | InstagramConnectParams | `cookies` | map<string,string> | yes | The sign-in's cookies. |
 | GoogleSignInParams | `cookies` | map<string,string> | yes | The cookies the helper reads. |
 | | `asNewDevice` | boolean | yes | Pair as a new device rather than renew. |
-| | `profileCookies` | GoogleProfileCookie[] | no | Every Google cookie the sign-in browser held, for a server that keeps its own browser profile. |
+| | `profileCookies` | GoogleProfileCookie[] | no | Every Google cookie an older client's sign-in browser held. The server ignores it. |
 | GoogleIndexingParams | `enabled` | boolean | yes | Index the phone's archive for search. |
 | GoogleResetParams | `profile` | string | yes | The local profile to reset. |
 | SimForParams | `chatId` | string | no | The conversation; absent for the default line. |

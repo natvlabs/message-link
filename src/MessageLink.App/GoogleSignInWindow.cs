@@ -34,7 +34,6 @@ internal sealed class GoogleSignInWindow : Window
     private bool browserStarted;
     private bool closed;
     private bool collecting;
-    private bool collectProfileCookies;
     // Google showed its "Couldn't sign you in" page in this attempt (GoogleSignInNotices.IsRejectedPage).
     private bool rejected;
 
@@ -58,12 +57,10 @@ internal sealed class GoogleSignInWindow : Window
         Closed += (_, _) => { closed = true; completion.TrySetCanceled(); };
     }
 
-    /// <param name="collectProfileCookies">Also take every Google cookie this browser holds, for a server to seed a browser profile of its own from.
-    /// Only a sign-in that is handed to a server asks for it.</param>
-    public static async Task<GoogleSignInResult> SignInAsync(Window owner, IProgress<string> progress, CancellationToken token, bool collectProfileCookies = false, GoogleSignInProfile? suppliedProfile = null)
+    public static async Task<GoogleSignInResult> SignInAsync(Window owner, IProgress<string> progress, CancellationToken token, GoogleSignInProfile? suppliedProfile = null)
     {
         token.ThrowIfCancellationRequested();
-        var window = new GoogleSignInWindow(owner, suppliedProfile) { collectProfileCookies = collectProfileCookies };
+        var window = new GoogleSignInWindow(owner, suppliedProfile);
         // Closing the main app or the sign-in window cancels this attempt, preserving the saved pairing.
         void OwnerClosed(object sender, WindowEventArgs args) => window.completion.TrySetCanceled();
         owner.Closed += OwnerClosed;
@@ -101,8 +98,8 @@ internal sealed class GoogleSignInWindow : Window
 
     private async Task InitializeAsync(CancellationToken token)
     {
-        // The same environment for every sign-in, a hand-over to a server's included. With Device Bound Session Credentials switched off for a server, Google
-        // issues no timestamp cookie at all, so Google Messages refuses the sign-in; collecting the browser's cookies is its own control and changes nothing about the browser.
+        // The plain environment. With Device Bound Session Credentials switched off, Google issues no timestamp cookie at
+        // all, so Google Messages refuses the sign-in.
         var environment = await CoreWebView2Environment.CreateWithOptionsAsync(null, profile.Path, new CoreWebView2EnvironmentOptions());
         environment.BrowserProcessExited += (_, _) => browserExited.TrySetResult();
         token.ThrowIfCancellationRequested();
@@ -179,9 +176,7 @@ internal sealed class GoogleSignInWindow : Window
                     $"Google sign-in didn't finish for Google Messages. Try again."));
                 return;
             }
-            var extra = collectProfileCookies ? await CollectProfileCookiesAsync(sender) : null;
-            if (closed || completion.Task.IsCompleted || !GoogleSignInRules.IsCompletionUrl(sender.Source)) return;
-            var outcome = new GoogleSignInResult(result, profile) { ProfileCookies = extra };
+            var outcome = new GoogleSignInResult(result, profile);
             result = new(StringComparer.Ordinal); // The cookies now belong to the outcome.
             if (completion.TrySetResult(outcome)) profileLeaseReturned = true; // And the outcome, with the profile, to the caller.
             else await outcome.DisposeAsync();
@@ -193,32 +188,6 @@ internal sealed class GoogleSignInWindow : Window
         }
         finally { result.Clear(); collecting = false; }
     }
-
-    // Every cookie this sign-in browser holds for Google, with accounts.google.com's own host cookies (LSID, __Host-*) that the named cookies above never
-    // include, kept exactly as the browser has them so a server can seed a profile that renews as this one does. The page's address would not return them: a cookie
-    // comes back for a URI only if it applies to it, so the whole jar is read and filtered to Google's domains and sizes (GoogleProfileCookieRules). The sign-in
-    // does not depend on any of it: a jar that cannot be read means a server with the cookies it had before, said in the log as a fixed word. Counts only.
-    private static async Task<IReadOnlyList<GoogleProfileCookie>?> CollectProfileCookiesAsync(CoreWebView2 sender)
-    {
-        try
-        {
-            var jar = await sender.CookieManager.GetCookiesAsync("");
-            var taken = GoogleProfileCookieRules.Select(jar.Select(cookie => GoogleProfileCookieRules.FromBrowser(cookie.Name, cookie.Value, cookie.Domain, cookie.Path,
-                cookie.IsSecure, cookie.IsHttpOnly, cookie.SameSite.ToString(), Expiry(cookie))));
-            GoogleMessagesLog.Write($"sign_in profile_cookies n={taken.Count} host_only={taken.Count(cookie => cookie.HostOnly)}");
-            GoogleMessagesLog.Write("sign_in " + GoogleSignInBinding.RtsWord(taken));
-            return taken.Count == 0 ? null : taken;
-        }
-        catch (Exception)
-        {
-            GoogleMessagesLog.Write("sign_in profile_cookies=unavailable");
-            return null;
-        }
-    }
-
-    // WebView2 reports a cookie's expiry as Unix seconds. Null for a session cookie, or a time that is none.
-    private static long? Expiry(CoreWebView2Cookie cookie) =>
-        cookie.IsSession || !double.IsFinite(cookie.Expires) || cookie.Expires <= 0 || cookie.Expires > 253_402_300_799 ? null : (long)cookie.Expires;
 
     // The window goes first, so nobody watches an empty one while the browser exits. The exit is awaited whoever owns the
     // profile now: a result the account layer turns down deletes it as soon as this returns.

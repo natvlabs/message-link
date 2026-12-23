@@ -111,9 +111,8 @@ public sealed record AccountOpParams(string ClientOpId) : MutationParams(ClientO
 public sealed record MessengerConnectParams(string ClientOpId, Dictionary<string, string>? Cookies = null) : MutationParams(ClientOpId);
 public sealed record InstagramConnectParams(string ClientOpId, Dictionary<string, string> Cookies) : MutationParams(ClientOpId);
 /// <summary>
-/// A Google sign-in: the cookies the helper reads, and, from a client of a server only, every Google cookie the sign-in
-/// browser held (<c>profileCookies</c>, for a host that seeds a browser profile of its own). The second is an added
-/// optional member: an older host ignores it, an older client never sends it.
+/// A Google sign-in: the cookies the helper reads, and, from an older client, every Google cookie its sign-in browser
+/// held (<c>profileCookies</c>). The second is an optional member that every host accepts and ignores.
 /// </summary>
 public sealed record GoogleSignInParams(string ClientOpId, Dictionary<string, string> Cookies, bool AsNewDevice, IReadOnlyList<GoogleProfileCookie>? ProfileCookies = null) : MutationParams(ClientOpId);
 public sealed record GoogleIndexingParams(string ClientOpId, bool Enabled) : MutationParams(ClientOpId);

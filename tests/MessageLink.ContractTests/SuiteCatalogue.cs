@@ -156,7 +156,7 @@ internal static class SuiteCatalogue
         Of(SecurityPageChecks.Run, 0.1),
         Of(VoiceServerChecks.RunAsync, 4.3),
         Of(MetaServerSignInChecks.RunAsync, 0.7),
-        Of(GoogleProfileCookieChecks.RunAsync, 0.1),
+        Of(GoogleProfileCookieChecks.Run, 0.1),
         Of(RealtimeBufferChecks.RunAsync, 0.1),
         Of(ChatListHolderChecks.RunAsync, 0.1),
         Of(ProtocolChecks.RunAsync, 0.5),
