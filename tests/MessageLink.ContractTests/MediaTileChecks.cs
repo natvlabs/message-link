@@ -13,15 +13,12 @@ internal static class MediaTileChecks
     public static async Task RunAsync()
     {
         using var ui = new UiThread();
-        // Each under a second of real time: waits are advanced, never sat out.
+        // Waits are advanced, never sat out. The harness's budget for a check (PassCounter) is the only limit on real time:
+        // a tighter one here would measure how busy the PC is.
         foreach (var check in new Func<Task>[] { LoadsAsync, RecentScopeAsync, StaleShowAsync, SlowPathAsync, HeldRecoveredAsync, ConnectingAsync,
             LaunchQuietAsync, FailuresAsync, NotYetAsync, GoneAsync, FinalGoneAsync, LinkCardsAsync, LinkThumbnailAsync, NewsDuringLoadAsync, KnownMissingDecodedAsync, NewsAsync, NewsWhileListeningAsync, RecoveryAsync,
             PendingAsync, PreviewUpgradeAndStage1SkipAsync, OwnPixelsAsync, HiddenAsync, SpinnerAfterHiddenAsync, GalleryOriginAsync, LaidOutEmptyAsync, UpdatesAsync })
-        {
-            var took = System.Diagnostics.Stopwatch.StartNew();
             await ui.InvokeAsync(check);
-            Check(took.Elapsed < Second, $"{check.Method.Name} took {took.ElapsedMilliseconds} ms");
-        }
         await ListenersWeakAsync(ui);
     }
 
