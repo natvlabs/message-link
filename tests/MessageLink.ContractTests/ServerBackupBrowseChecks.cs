@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using MessageLink.Server.Backup;
 
 // The backup location's browser: the folders a server offers a person choosing where backups go, on Windows (its
@@ -14,7 +16,6 @@ internal static partial class ServerBackupChecks
             await SilentDriveAsync(root);
             Console.WriteLine("PASS The backup location's browser waits only so long for a drive that doesn't answer, and lists it by its letter");
         }
-        // Its own check: Windows takes 2 s to refuse the real connection it makes, and the folders above take as long.
         await ShareSignInAsync(root);
         Console.WriteLine("PASS Browsing a file server refuses an incomplete sign-in, says when the server doesn't answer, and holds the next try");
     }
@@ -128,15 +129,21 @@ internal static partial class ServerBackupChecks
     private static async Task ShareSignInAsync(string root)
     {
         var paths = NewServer(root, "share-browse", out var protector);
-        var service = new ServerBackupService(paths, protector, null, null, "9.9.9", _ => { }) { FileServer = new SmbFileServer(1) };
+        // It hangs up on the one connection it takes: Windows spends two seconds on a port nothing listens on.
+        using var hangsUp = new TcpListener(IPAddress.Loopback, 0);
+        hangsUp.Start();
+        var hungUp = Task.Run(async () => (await hangsUp.AcceptTcpClientAsync()).Dispose());
+        var service = new ServerBackupService(paths, protector, null, null, "9.9.9", _ => { }) { FileServer = new SmbFileServer(((IPEndPoint)hangsUp.LocalEndpoint).Port) };
         var signIn = new BackupDestination("smb", Server: "127.0.0.1", Share: "", Subfolder: "", User: "nobody", Domain: "", Password: "synthetic");
         using var limit = new CancellationTokenSource(Patience);
         Check((await service.BrowseSmbAsync(signIn with { User = "" }, limit.Token)).Outcome == "path");
         Check((await service.BrowseSmbAsync(signIn with { Password = "" }, limit.Token)).Outcome == "path");
         Check((await service.BrowseSmbAsync(signIn with { Share = "a/b" }, limit.Token)).Outcome == "path");
         Check((await service.BrowseSmbAsync(signIn with { Share = "backups", Subfolder = "..\\up" }, limit.Token)).Outcome == "path");
+        Check(!hungUp.IsCompleted, "an incomplete sign-in reached the file server");
         var first = await service.BrowseSmbAsync(signIn, limit.Token);
         Check(first.Outcome == "unavailable" && first.Names.Count == 0, "unanswered: " + first.Outcome);
+        await Within(hungUp);
         Check((await service.BrowseSmbAsync(signIn, limit.Token)).Outcome == "wait", "a failed sign-in was tried again at once");
         Check(await service.ChooseSmbAsync("127.0.0.1", "backups", "", "nobody", "", "synthetic", limit.Token) == "wait", "choosing a share skipped the browser's wait");
         // A local folder signs in to nothing, so it doesn't wait.
