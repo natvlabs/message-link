@@ -80,12 +80,35 @@ const publishing = [
   bash('gh issue comment 12 --body-file body.md'),
   bash('"C:/Program Files/GitHub CLI/gh.exe" pr create --body \'from jane example\''),
   bash('cd x && gh api repos/o/r/issues -f body="Jane Example said"'),
+  // A read excuses nothing else on its line, and an unknown form is not a read.
+  bash('gh issue view 12 && gh issue comment 12 --body "jane example"'),
+  bash('gh pr view 5; gh api repos/o/r/issues/5/comments --field body="jane example"'),
+  bash('gh api -X PATCH repos/o/r/issues/5 --input "/c/hostname-kestrel/body.json"'),
+  bash('gh api --method=DELETE repos/o/r/issues/comments/5 # jane example'),
+  bash('gh api graphql -f query="jane example"'),
+  bash('gh api repos/o/r/issues/5/comments -fbody="jane example"'),
+  bash('gh api -XPOST repos/o/r/issues/5/comments # jane example'),
+  bash('gh issue edit 12 --title "jane example"'),
+  bash('gh repo edit --description "jane example"'),
+  bash('gh issue $verb 12 --body "jane example"'),
+  bash('gh api repos/o/r/issues/5/comments \\\n  -f body="jane example"'),
+  bash('gh api repos/o/r/issues/5/comments 2>&1 -f body="jane example"'),
+  bash('gh api repos/o/r/issues/5/comments -H "a \\" -f body=jane example'),
+  bash(`$post = '-f body="jane example"'; gh api repos/o/r/issues/5/comments $post`),
+  bash('gh pr view 5 --json body $(gh pr comment 5 --body "jane example")'),
   { tool_name: 'mcp__t3-code__create_issue', tool_input: { title: 't', body: 'jane example' } },
 ];
 const quiet = [
   bash('gh issue create --title "Sync stalls" --body "Seen on the server"'),
   bash('grep -n "Jane Example" private/notes.md'), // not a gh call: nothing published
   bash('gh issue view 12'),
+  // Reads publish nothing, whatever folder is on the line.
+  bash('cd "/c/hostname-kestrel/repo" && gh pr list --repo o/r --json number,title'),
+  bash('gh issue view 12 --comments > "/c/hostname-kestrel/issue.txt"'),
+  bash('gh pr checks 5 | tee /c/hostname-kestrel/checks.txt'),
+  bash('gh pr diff 5 --name-only; gh release list; gh repo view o/r > /c/hostname-kestrel/r.txt'),
+  bash('gh api repos/o/r/actions/runs --jq ".workflow_runs[].name" > /c/hostname-kestrel/runs.txt'),
+  bash('gh api -X GET repos/o/r/pulls/5 --paginate > /c/hostname-kestrel/p.json'),
   { tool_name: 'mcp__t3-code__create_issue', tool_input: { title: 't', body: 'counts only' } },
 ];
 for (const event of publishing) {

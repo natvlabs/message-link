@@ -3,8 +3,8 @@
 // personal phone or the public:
 //   1. a repo build of Message Link started without MESSAGELINK_DATA_ROOT opens the real data (and can mark chats read);
 //   2. an adb command that names no device goes to whichever one is attached, often a personal phone;
-//   3. a gh command or issue tool carrying a word from the maintainer's private list publishes it (the repository is
-//      public; .githooks/private-words covers commits).
+//   3. a gh command that can write, or an issue tool, publishes any word it carries from the maintainer's private list
+//      (the repository is public; .githooks/private-words covers commits).
 // It reads only the call's own text (and a gh --body-file), so it is a backstop for honest mistakes, not a sandbox: a
 // path hidden in a variable set by an earlier call gets through. Exit 2 refuses the call and shows stderr to the agent;
 // anything else allows it.
@@ -73,6 +73,25 @@ function refusals(command) {
 // gh commands that can write to GitHub; their text is public once sent.
 // In command position as adbCall's is, a quoted path allowing spaces.
 const ghCall = /(?:^|[;\n|(`&]|\$\()\s*(?:(['"])(?:[^'"\n]*[\\/])?gh(?:\.exe)?\1|(?:[^\s'";|&]*[\\/])?gh(?:\.exe)?)\s+(?:issue|pr|api|release|gist|repo)\b/im;
+// The gh calls that only read. A line whose every `gh` is one publishes nothing, so a folder named beside them is no
+// leak. Each `gh` counts wherever it stands, and a form not known here is taken for a write.
+const ghWord = /(?<![\w-])gh(?:\.exe)?(?![\w./\\-])['"]?/gi;
+const ghRead = /^\s+(?:issue|pr|release|repo|gist)\s+(?:view|list|status|diff|checks)\b/;
+// gh api reads until told otherwise. Its arguments run to a separator outside quotes, over a continued line.
+const apiArguments = /^(?:[\\`]\r?\n|\d?>&\d|"[^"]*"|'[^']*'|[^"';|&\n])*/;
+const apiGet = /\s(?:-X\s*|--method[=\s]\s*)GET\b/g;
+const apiMayWrite = /[\s"'](?:-[A-Za-z]*[fFX]|--(?:method|field|raw-field|input)\b)|(?<!>)\s[$@]\w|\\["']/;
+function onlyReads(command) {
+  for (const word of command.matchAll(ghWord)) {
+    const rest = command.slice(word.index + word[0].length);
+    if (ghRead.test(rest)) continue;
+    if (!/^\s+api\s/.test(rest)) return false;
+    const args = rest.match(apiArguments)[0];
+    const quoteLeftOpen = /["']/.test(rest.charAt(args.length));
+    if (quoteLeftOpen || apiMayWrite.test(args.replace(apiGet, ''))) return false;
+  }
+  return true;
+}
 const bodyFile = /--body-file[=\s]+(?:"([^"\n]+)"|'([^'\n]+)'|(\S+))/g;
 
 // The words of <main checkout>/private/blocked-words.txt (format in .githooks/private-words); none when there is none.
@@ -100,7 +119,7 @@ function publishedText(event) {
   const tool = String(event?.tool_name ?? '');
   if (tool.startsWith('mcp__')) return JSON.stringify(event?.tool_input ?? {});
   const command = String(event?.tool_input?.command ?? '');
-  if (!ghCall.test(command)) return '';
+  if (!ghCall.test(command) || onlyReads(command)) return '';
   let text = command;
   for (const match of command.matchAll(bodyFile)) {
     try { text += '\n' + fs.readFileSync(path.resolve(event?.cwd ?? '.', match[1] ?? match[2] ?? match[3]), 'utf8'); } catch {}
