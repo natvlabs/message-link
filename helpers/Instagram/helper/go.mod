@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/coder/websocket v1.8.16
 	github.com/rs/zerolog v1.35.1
-	go.mau.fi/mautrix-meta v0.2612.1-0.20261217213421-3fd0a309bb89
+	go.mau.fi/mautrix-meta v0.2612.1-0.20261223023547-fcd011b4fe66
 	go.mau.fi/util v0.12.0
 	messagelink.local/webfetch v0.0.0
 )
