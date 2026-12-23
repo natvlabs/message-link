@@ -93,7 +93,7 @@ internal static class LinuxGoogleChecks
             {
                 var options = LinuxServerOptions.Parse(["--restore"], name => name switch
                 {
-                    "MESSAGES_GOOGLE" or "MESSAGES_CHROMIUM_HEADED" or "MESSAGES_NETWORK_ISOLATED" => "1",
+                    "MESSAGES_GOOGLE" or "MESSAGES_NETWORK_ISOLATED" => "1",
                     "MESSAGES_GOOGLE_CHROME" => asked ? "1" : null,
                     "MESSAGES_CHROME" => Path.Combine(folder, "missing"),
                     "MESSAGES_CHROMIUM" => chromium,

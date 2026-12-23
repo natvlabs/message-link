@@ -70,7 +70,7 @@ fi
 image="messages-server:local"
 dockerfile="Dockerfile"
 # MESSAGES_NETWORK_ISOLATED=1: this container is published with -p on a bridge network, so it has a network namespace of its own; the remote Google sign-in is offered only on that proof.
-extra_env=(-e MESSAGES_GOOGLE=1 -e MESSAGES_GOOGLE_CHROME=1 -e MESSAGES_CHROMIUM_NO_SANDBOX=1 -e MESSAGES_CHROMIUM_HEADED=1 -e MESSAGES_NETWORK_ISOLATED=1)
+extra_env=(-e MESSAGES_GOOGLE=1 -e MESSAGES_GOOGLE_CHROME=1 -e MESSAGES_CHROMIUM_NO_SANDBOX=1 -e MESSAGES_NETWORK_ISOLATED=1)
 # The image always takes the newest stable Chrome: the build time is an argument the Chrome layer names, so Docker never reuses a cached Chrome. It is also how old the server says Chrome is.
 build_args=(--build-arg "CHROME_REFRESH=$(date -u +%Y%m%dT%H%M%SZ)")
 if [ "$ghcr" = 1 ]; then
