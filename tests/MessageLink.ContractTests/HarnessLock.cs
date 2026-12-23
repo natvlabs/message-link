@@ -16,7 +16,6 @@ internal static class HarnessLock
             Acquire(Timeout.InfiniteTimeSpan);
             Console.WriteLine($"WAIT over after {waited.Elapsed.TotalSeconds:0} s");
         }
-        HarnessIsolation.Passes.Restart();
     }
 
     private static bool Acquire(TimeSpan wait)

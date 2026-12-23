@@ -30,12 +30,9 @@ internal static class HarnessRun
         var chosen = SuiteCatalogue.Chosen();
         var serial = args.Contains("--serial", StringComparer.Ordinal);
         // The Hermes suites run Python scripts. Its first start on this machine is nobody's check, so it is timed apart.
-        if (chosen.Any(entry => entry.Name.StartsWith("Hermes", StringComparison.Ordinal)))
-        {
-            await HermesReportScriptChecks.FirstStartAsync();
-            HarnessIsolation.Passes.Restart();
-        }
+        if (chosen.Any(entry => entry.Name.StartsWith("Hermes", StringComparison.Ordinal))) await HermesReportScriptChecks.FirstStartAsync();
         var outcome = serial ? await SerialAsync(chosen) : await ShardedAsync(chosen, ShardCount(args));
+        if (!Only.Active && outcome is { Failed.Count: 0, Slow.Count: > 0 }) await SlowAgainAsync(outcome, chosen);
         await HarnessIsolation.RemoveAsync();
         return Finish(outcome, chosen, serial, args.Contains("--times", StringComparer.Ordinal));
     }
@@ -50,7 +47,6 @@ internal static class HarnessRun
     // where the coordinator reads it. No lock: the coordinator holds it for the whole PC.
     private static async Task<int> ShardAsync(string listFile, string resultFile)
     {
-        HarnessIsolation.Passes.Restart();
         foreach (var name in await File.ReadAllLinesAsync(listFile)) await Suite.RunAsync(SuiteCatalogue.Named(name));
         await HarnessIsolation.RemoveAsync();
         await File.WriteAllTextAsync(resultFile, JsonSerializer.Serialize(Outcome.OfThisProcess()));
@@ -69,8 +65,23 @@ internal static class HarnessRun
     {
         var shards = Plan(chosen, count);
         Say($"SHARDS {shards.Count} processes for {chosen.Count} suites; the longest share measured {shards.Max(share => share.Sum(entry => entry.Seconds)):0} s");
-        var outcomes = await Task.WhenAll(shards.Select((share, index) => RunShardAsync(index + 1, share)));
+        var outcomes = await Task.WhenAll(shards.Select((share, index) => RunShardAsync($"shard {index + 1}", share)));
         return Outcome.Combine([Outcome.OfThisProcess(), .. outcomes]);
+    }
+
+    // A full run whose only trouble is a slow check: the suites with one run once more, with nothing of this run beside
+    // them, and that decides. A check that sits through a real timer is as slow alone; one that a busy PC held up is not.
+    // Never for a failed check: a failure that passes a second time is a fault still to be found. The repeat's checks are
+    // already counted, so only what it finds wrong is taken from it.
+    private static async Task SlowAgainAsync(Outcome run, IReadOnlyList<CatalogueEntry> chosen)
+    {
+        var suites = chosen.Where(entry => run.Slow.Any(slow => slow.Suite == entry.Name)).ToList();
+        foreach (var slow in run.Slow) Say($"SLOW {slow.Seconds:0.0} s beside the other suites, up to: {slow.Line}");
+        Say($"AGAIN alone: {string.Join(", ", suites.Select(entry => entry.Name))}");
+        var alone = await RunShardAsync("the repeat alone", suites);
+        Say($"AGAIN done: the longest check took {alone.Longest.Seconds:0.0} s alone");
+        run.Failed = alone.Failed;
+        run.Slow = alone.Slow;
     }
 
     /// <summary>The suites in shares of about equal measured time: each one that must have a process to itself in its
@@ -87,7 +98,7 @@ internal static class HarnessRun
         return [.. alone, .. shares.Select(share => share.OrderBy(entry => order[entry]).ToList())];
     }
 
-    private static async Task<Outcome> RunShardAsync(int number, List<CatalogueEntry> share)
+    private static async Task<Outcome> RunShardAsync(string shard, List<CatalogueEntry> share)
     {
         // The shard's %TEMP% is a folder of its own, so the suites that look through %TEMP% by pattern
         // (ProtocolMediaChecks, HermesSetupScriptChecks) see only their own shard's files, and so does every process a
@@ -143,9 +154,9 @@ internal static class HarnessRun
         if (outcome is not null && missing.Count == 0) return outcome;
         // A shard that crashed, hung or lost suites fails the run, naming the suite it was in and every one after it.
         var failure = outcome is null
-            ? (missing.Count == 0 ? $"shard {number} {ended} after its suites finished"
-                : $"shard {number} {ended} during {missing[0]}; never finished: {string.Join(", ", missing)}")
-            : $"shard {number} did not run every suite of its share; never finished: {string.Join(", ", missing)}";
+            ? (missing.Count == 0 ? $"{shard} {ended} after its suites finished"
+                : $"{shard} {ended} during {missing[0]}; never finished: {string.Join(", ", missing)}")
+            : $"{shard} did not run every suite of its share; never finished: {string.Join(", ", missing)}";
         Say("FAIL (" + failure + ")");
         outcome ??= new Outcome { Ran = finished };
         outcome.Failed.Add(failure);
@@ -171,10 +182,12 @@ internal static class HarnessRun
         // `--times` lists every suite by how long it took; every run names the slowest few.
         if (times)
             foreach (var timing in outcome.Timings.OrderByDescending(timing => timing.Seconds)) Console.WriteLine($"TIME {timing.Seconds,6:0.00} s {timing.Name}");
-        Console.WriteLine($"TIME {Suite.Wall.Elapsed.TotalSeconds:0.0} s; longest check {outcome.Longest.Seconds:0.0} s; slowest: " +
+        // Over 1 when the suites took longer than the catalogue says: a busy PC, or suites that have grown.
+        var load = outcome.Timings.Sum(timing => timing.Seconds) / Math.Max(1, chosen.Sum(entry => entry.Seconds));
+        Console.WriteLine($"TIME {Suite.Wall.Elapsed.TotalSeconds:0.0} s, {load:0.00} times the catalogue's; longest check {outcome.Longest.Seconds:0.0} s; slowest: " +
             string.Join(", ", outcome.Timings.OrderByDescending(timing => timing.Seconds).Take(8).Select(timing => $"{timing.Name} {timing.Seconds:0.0} s")));
         // A check over the budget fails the run as a failed check does (PassCounter says why), each named with what it took.
-        foreach (var slow in outcome.Slow) Console.WriteLine($"SLOW {slow.Seconds:0.0} s up to: {slow.Name}");
+        foreach (var slow in outcome.Slow) Console.WriteLine($"SLOW {slow.Seconds:0.0} s up to: {slow.Line}");
         var unfinished = chosen.Select(entry => entry.Name).Except(outcome.Ran).ToList();
         var failures = outcome.Failed.Concat(unfinished.Select(name => name + " (never finished)")).Distinct().ToList();
         if (failures.Count > 0) Console.WriteLine($"{failures.Count} FAILED, first: {failures[0]}");
@@ -210,12 +223,15 @@ internal static class HarnessRun
 
 internal sealed record Timed(string Name, double Seconds);
 
+// A check over the budget: its suite, and its line as it was printed.
+internal sealed record SlowCheck(string Suite, string Line, double Seconds);
+
 // What one process's suites did, in a form a shard writes and the coordinator adds up.
 internal sealed class Outcome
 {
     public int Passes { get; set; }
     public List<string> Failed { get; set; } = [];
-    public List<Timed> Slow { get; set; } = [];
+    public List<SlowCheck> Slow { get; set; } = [];
     public List<string> Skipped { get; set; } = [];
     public List<Timed> Timings { get; set; } = [];
     public List<string> Matched { get; set; } = [];
@@ -226,7 +242,7 @@ internal sealed class Outcome
     {
         Passes = HarnessIsolation.Passes.Count,
         Failed = [.. Suite.Failed],
-        Slow = [.. HarnessIsolation.Passes.Slow.Select(slow => new Timed(slow.Line, slow.Took.TotalSeconds))],
+        Slow = [.. HarnessIsolation.Passes.Slow],
         Skipped = [.. HarnessIsolation.Passes.Skipped],
         Timings = [.. Suite.Timings.Select(timing => new Timed(timing.Name, timing.Took.TotalSeconds))],
         Matched = [.. Only.Matched],

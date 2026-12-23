@@ -201,7 +201,9 @@ with `global.json`. Record the results on the PR.
   uses those. A fake that records or scripts behavior for one suite stays in that suite. The repository's root is
   `RepositoryRoot()`.
 - **SLOW at 5 s.** A check that takes over 5 s fails the run with `SLOW`. Set the timer the check waits on short
-  (`Quick.cs`, or the timer's property in the check) instead of raising the budget.
+  (`Quick.cs`, or the timer's property in the check) instead of raising the budget. When a full run's only trouble is a
+  slow check, the run repeats that check's suite once by itself and fails only if a check there is over 5 s again. This is
+  for the time budget alone. A check that fails is never repeated.
 - **Flaky checks.** Timed harness checks can fail under heavy load, which is why a run stays alone. Probes fail with
   the displays asleep, the mouse moving, over Remote Desktop, or behind other windows. Keep the output and
   report failures instead of repeating a batch.

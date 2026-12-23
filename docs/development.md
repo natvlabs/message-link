@@ -249,5 +249,5 @@ with `tools\Run-DevBuild.ps1 -Exe`.
 
 ### `SLOW <seconds> s up to: <check>`
 
-A harness check took over 5 seconds, which fails the run. Shorten the timer property the check waits on instead of
-waiting it out.
+A harness check took over 5 seconds. A full run with no other trouble then repeats its suite alone, and fails if a check is
+that slow again. Shorten the timer property the check waits on instead of waiting it out.

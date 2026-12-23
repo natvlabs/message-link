@@ -383,7 +383,8 @@ network door or the tailnet door, and keeps an inbox cache between runs. `docs/a
   `ProtocolServer.Compose`, as the real servers do.
 - `tools/MessageLink.WindowsChecks` holds checks that need Windows' own APIs.
 
-**Invariant:** a check that takes over 5 s fails with `SLOW`. Enforced by `HarnessIsolation.Budget`.
+**Invariant:** a check that takes over 5 s, and does so again when a full run repeats its suite alone, fails with `SLOW`.
+Enforced by `PassCounter.Budget` and `HarnessRun`.
 
 ## Cross-cutting concerns
 

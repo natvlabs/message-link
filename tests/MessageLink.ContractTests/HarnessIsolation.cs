@@ -83,6 +83,7 @@ internal static class Suite
     public static async Task RunAsync(CatalogueEntry entry)
     {
         var started = Wall.Elapsed;
+        HarnessIsolation.Passes.Begin(entry.Name);
         try { await entry.Run(); }
         catch (Exception ex) { Failed.Add(entry.Name); Console.WriteLine($"FAIL (suite) {entry.Name}: {ex.GetType().Name} {HarnessIsolation.Where(ex)}"); }
         finally
@@ -133,11 +134,11 @@ internal static class Only
 // The suites keep their own counters and print their own PASS lines, and none returns a count, so the run's total is
 // counted where every one of them ends up: the PASS lines written to standard output.
 //
-// It also times each check, as the time since the PASS or FAIL line before it, since that is the only mark every suite
-// leaves. Unchecked, the run grew from about 60 s to 410 s in eleven days, nearly all of the growth checks sitting
+// It also times each check that passes, as the time since the PASS or FAIL line before it or since its suite began, since
+// those are the only marks every suite leaves. Unchecked, the run grew from about 60 s to 410 s in eleven days, nearly all of the growth checks sitting
 // through the app's real timers (12 s of outbox lookups, the protocol client's 12 s cancel grace), and nothing said so.
-// A check over Budget fails the run; the fix is the timer's property set short in the check (Quick.cs), not a
-// larger budget.
+// A check over Budget fails the run, unless it was only held up by a busy PC: HarnessRun runs its suite again alone, where
+// a real timer takes just as long. The fix is the timer's property set short in the check (Quick.cs), not a larger budget.
 internal sealed class PassCounter(TextWriter inner) : TextWriter
 {
     public static readonly TimeSpan Budget = TimeSpan.FromSeconds(5);
@@ -145,11 +146,12 @@ internal sealed class PassCounter(TextWriter inner) : TextWriter
     readonly object timing = new();
     long previous = System.Diagnostics.Stopwatch.GetTimestamp();
     public int Count => Volatile.Read(ref passes);
-    // The first check's time counts from here, not from start, so a wait for another run's lock (HarnessLock) isn't
-    // billed to it.
-    public void Restart() { lock (timing) previous = System.Diagnostics.Stopwatch.GetTimestamp(); }
+    string suite = "";
+    /// <summary>A suite starts: its first check's time counts from here, so the end of the suite before it isn't billed
+    /// to it, nor a wait for another run's lock (HarnessLock).</summary>
+    public void Begin(string name) { lock (timing) { suite = name; previous = System.Diagnostics.Stopwatch.GetTimestamp(); } }
     public volatile string? Tag;
-    public List<(string Line, TimeSpan Took)> Slow { get; } = [];
+    public List<SlowCheck> Slow { get; } = [];
     /// <summary>The checks left out and why, as their SKIP lines say.</summary>
     public List<string> Skipped { get; } = [];
     public (string Line, TimeSpan Took) Longest { get; private set; } = ("", TimeSpan.Zero);
@@ -174,9 +176,13 @@ internal sealed class PassCounter(TextWriter inner) : TextWriter
                 var now = System.Diagnostics.Stopwatch.GetTimestamp();
                 var took = System.Diagnostics.Stopwatch.GetElapsedTime(previous, now);
                 previous = now;
-                var line = value.Length > 140 ? value[..137] + "..." : value;
-                if (took > Longest.Took) Longest = (line, took);
-                if (took > Budget) Slow.Add((line, took));
+                // A failed check's time is its wait running out, and it fails the run by itself.
+                if (value.StartsWith("PASS ", StringComparison.Ordinal))
+                {
+                    var line = value.Length > 140 ? value[..137] + "..." : value;
+                    if (took > Longest.Took) Longest = (line, took);
+                    if (took > Budget) Slow.Add(new(suite, line, took.TotalSeconds));
+                }
             }
         inner.WriteLine(value);
     }
