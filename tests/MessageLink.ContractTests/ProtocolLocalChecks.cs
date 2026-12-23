@@ -930,14 +930,16 @@ internal static class ProtocolLocalChecks
         Check(made.Count >= 25, "the walk found too little: " + made.Count);
         foreach (var (service, instance) in made)
             Check(instance.Assembly != backends || ClientPortRegistrations.ClientOnlyBackendTypes.Contains(instance), $"{service.Name} resolves {instance.Name} from the backends");
-        // Every port the window reads is a proxy over the one client, and the client is what reports the outcome of a
-        // send whose answer was lost.
+        // Every port of the set is a proxy over the one client, also those the window reads through its own decorators. The
+        // client is what reports the outcome of a send whose answer was lost.
         var protocol = typeof(ProtocolClient).Assembly;
+        var seams = provider.GetRequiredService<ProtocolSeams>();
+        foreach (var port in typeof(ClientPorts).GetProperties())
+            Check(port.GetValue(seams.Ports)!.GetType().Assembly == protocol, port.Name + " is not a proxy in the port set");
         foreach (var port in new[] { typeof(IMessageSender), typeof(IChatSettingsBackend), typeof(IChatDeletion), typeof(IMessageActions), typeof(IMessageMutations), typeof(IContactBackend), typeof(IGroupBackend),
             typeof(IGroupManagement), typeof(IMediaReader), typeof(IAttachmentBackend), typeof(IChatBackend), typeof(IMessengerAccount), typeof(IInstagramAccount), typeof(IGoogleMessagesAccount),
             typeof(IGoogleVoiceAccounts), typeof(IServerDiagnostics), typeof(IServerIdentity), typeof(IAccessTokenStore), typeof(IMediaPreparer), typeof(IIncomingCards), typeof(ICaughtUpFeed), typeof(IOperationOutcomes) })
             Check(provider.GetRequiredService(port).GetType().Assembly == protocol, port.Name + " is not a proxy in the local composition");
-        var seams = provider.GetRequiredService<ProtocolSeams>();
         Check(ReferenceEquals(provider.GetRequiredService<IOperationOutcomes>(), seams.Client) && ReferenceEquals(provider.GetRequiredService<IMessageSender>(), seams.Messaging)
             && provider.GetRequiredService<IChatBackend>() is ChatBackendProxy, "the local ports are not the one client's proxies");
         // None of that started a provider here, or a server (the link only begins when the application says so).
@@ -1074,8 +1076,6 @@ internal static class ProtocolLocalChecks
         Check(Regex.Replace(Source("src/MessageLink.Client/ComposedClient.cs"), "//[^\\r\\n]*", "")
                 .Contains("new Outbox(ports.Sender, outcomes: over?.Client, dispatcher: host.Dispatcher)", StringComparison.Ordinal)
             && Source("src/MessageLink.App/Services/ClientPortRegistrations.cs").Contains("Dispatcher = sp.GetRequiredService<MessageLink.Presentation.Services.IUiDispatcher>(),", StringComparison.Ordinal), "the outbox is not given the outcomes and the dispatcher");
-        Check(Source("src/MessageLink.App/Services/ClientPortRegistrations.cs").Contains("AddSingleton<IOperationOutcomes>(sp => sp.GetRequiredService<ProtocolSeams>().Client)", StringComparison.Ordinal)
-            && !protocol.Contains("IOperationOutcomes", StringComparison.Ordinal), "the outcomes are registered anywhere but with the client's ports");
         // The carried sends are made once the services are, only for local, so the reconcile the composition wires asks
         // at once; and the window's launch connect waits (bounded) for the first state only with a link.
         Check(protocol.Contains("provider.GetRequiredService<InterruptedSends>();", StringComparison.Ordinal) && protocol.Contains("if (!LocalRequested) return;", StringComparison.Ordinal)

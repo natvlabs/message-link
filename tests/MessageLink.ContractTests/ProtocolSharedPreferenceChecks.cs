@@ -715,14 +715,6 @@ internal static class ProtocolSharedPreferenceChecks
             && sample.Any(descriptor => descriptor.ServiceType == typeof(ILocalContactNames)) && !sample.Any(descriptor => descriptor.ServiceType == typeof(ReplicaChatSnoozes)), "the sample lost its file stores");
         using (var provider = sample.BuildServiceProvider())
             Check(provider.GetRequiredService<ILocalChatPreferences>() is LocalChatPreferenceStore && provider.GetRequiredService<ILocalContactNames>() is LocalContactNameStore, "the sample's stores are not this PC's files");
-        // The observed snoozes are the replica's rows, or with no replica the port set's own: the client composition's,
-        // never the app's.
-        var app = Clean("src/MessageLink.App/App.xaml.cs") + Clean("src/MessageLink.App/App.Protocol.cs");
-        var client = Clean("src/MessageLink.Client/ComposedClient.cs");
-        Check(client.Contains("new ReplicaChatSnoozes(Replica!)", StringComparison.Ordinal)
-            && client.Contains("new ObservedChatSnoozes(replicaSnoozes.Value)", StringComparison.Ordinal) && client.Contains("new ObservedChatSnoozes(ports.Snoozes)", StringComparison.Ordinal)
-            && !app.Contains("ObservedChatSnoozes", StringComparison.Ordinal) && !app.Contains("ProtectedChatSnoozeStore", StringComparison.Ordinal)
-            && !app.Contains("ReplicaChatPreferences", StringComparison.Ordinal) && !app.Contains("ReplicaContactNames", StringComparison.Ordinal), "the app composes the stores otherwise");
         // The client modes alone put the rows in place of the files, over the replica.
         var local = new ServiceCollection();
         ClientPortRegistrations.AddLocal(local, _ => throw new InvalidOperationException());

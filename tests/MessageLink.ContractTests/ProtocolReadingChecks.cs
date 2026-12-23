@@ -1314,29 +1314,22 @@ internal static class ProtocolReadingChecks
         var named = windows.SelectMany(path => ConcreteBackends.Where(word => Regex.IsMatch(WithoutComments(System.IO.File.ReadAllText(path)), $"\\b{word}\\b")).Select(word => Path.GetFileName(path) + ":" + word)).ToList();
         Check(named.Count == 0, "a window names a concrete backend: " + string.Join(", ", named));
         // The composition root names none either: a client of the server registers proxies and the sample its
-        // stand-ins, and no provider runs in the app. The one exception is App.Backup.cs while it remains: the backup
-        // read and restored Messenger's history through the backend itself, and it is being removed.
+        // stand-ins, and no provider runs in the app.
         var wiring = files.Where(path => !Window(path) && Path.GetFileName(path).StartsWith("App", StringComparison.Ordinal) && !path.Contains($"{Path.DirectorySeparatorChar}Services{Path.DirectorySeparatorChar}"))
             .Where(path => ConcreteBackends.Any(word => Regex.IsMatch(WithoutComments(System.IO.File.ReadAllText(path)), $"\\b{word}\\b"))).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();
-        string[] documented = System.IO.File.Exists(Path.Combine(app, "App.Backup.cs")) ? ["App.Backup.cs"] : [];
-        Check(wiring.SequenceEqual(documented), "the files outside the windows that name a concrete backend changed: " + string.Join(", ", wiring));
+        Check(wiring.Length == 0, "a file outside the windows names a concrete backend: " + string.Join(", ", wiring));
         // The restart table is backend-side (Backends/Services/HelperRestartTargets.cs), and the window reaches it
         // through IHelperRestarter: the server's, or the proxy over host.restartHelper.
         var restartWindow = WithoutComments(System.IO.File.ReadAllText(Path.Combine(app, "MainWindow.HelperRestart.cs")));
         Check(restartWindow.Contains("HelperRestarter", StringComparison.Ordinal) && !restartWindow.Contains("HelperRestartTarget", StringComparison.Ordinal),
             "the window's Restart is not asked of the IHelperRestarter port alone");
 
-        // 3. Under the switch nothing is delegated: the seams hand each proxy the client and the cache, and the host
-        // wraps its read-state and typing ports.
-        var seams = AppSource.Seams(RepositoryRoot());
-        Check(seams.Contains("new MessagingProxy(client, state, log: AppLog.Write)", StringComparison.Ordinal) && seams.Contains("new DirectoryProxy(client, state)", StringComparison.Ordinal)
-            && seams.Contains("new MediaProxy(client, state,", StringComparison.Ordinal) && seams.Contains("new SearchProxy(client)", StringComparison.Ordinal)
-            && seams.Contains("new TypingProxy(client, state)", StringComparison.Ordinal), "the loopback seams do not hand the reading proxies the client and the cache");
-        // The servers' reading ports and typing feed: asked of the composed servers (ServerCompositionChecks).
-        Check(seams.Contains("Typing = new TypingProxy(client, state),", StringComparison.Ordinal) && seams.Contains("ReadState = messaging,", StringComparison.Ordinal)
-            && System.IO.File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "MessageLink.Client", "ComposedClient.cs")).Contains("new PrivateReadingGate(ports.ReadState, ports.Typing", StringComparison.Ordinal),
-            "the private-reading gate does not wrap the typing proxy under the switch");
-        Console.WriteLine($"PASS Offline: all {proxies.Count} proxies are made from a client and the host's state alone, none takes a real object, {windows.Count} window and view files name no concrete backend, and the composition root names none{(documented.Length > 0 ? " but the backup being removed" : "")}");
+        // 3. The private-reading gate wraps the port set's read-state and typing ports, which are proxies
+        // (ProtocolLocalChecks). The servers' reading ports and typing feed: asked of the composed servers
+        // (ServerCompositionChecks).
+        Check(System.IO.File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "MessageLink.Client", "ComposedClient.cs")).Contains("new PrivateReadingGate(ports.ReadState, ports.Typing", StringComparison.Ordinal),
+            "the private-reading gate does not wrap the port set's reads and typing");
+        Console.WriteLine($"PASS Offline: all {proxies.Count} proxies are made from a client and the host's state alone, none takes a real object, {windows.Count} window and view files name no concrete backend, and the composition root names none");
     }
 
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)

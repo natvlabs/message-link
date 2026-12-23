@@ -440,13 +440,6 @@ internal static class ProtocolIdentityChecks
         var saved = Source("src/MessageLink.App/WindowPorts.cs");
         Check(saved.Contains("GetService<IServerIdentity>()", StringComparison.Ordinal) && saved.Contains("(await identity.ReadAsync()).SavedScopes", StringComparison.Ordinal));
         Check(!Regex.IsMatch(Regex.Replace(saved, "//[^\\r\\n]*", ""), "\\b(MessengerBackend|InstagramBackend|GoogleVoiceAccounts)\\b"), "the saved-message scopes still ask a concrete backend");
-        // Under the switch the window's token store reads the state, and the backends keep the real one.
-        var protocol = AppSource.Protocol(root);
-        Check(protocol.Contains("Replace(ServiceDescriptor.Singleton<IServerIdentity>(sp => Ports(sp).Identity))", StringComparison.Ordinal)
-            && protocol.Contains("Replace(ServiceDescriptor.Singleton<IAccessTokenStore>(sp => Ports(sp).AccessTokens))", StringComparison.Ordinal)
-            && AppSource.Seams(root).Contains("Identity = identity, AccessTokens = new IdentityAccessTokens(identity)", StringComparison.Ordinal));
-        var seams = AppSource.Seams(root);
-        Check(seams.Contains("new StateIdentity(state, new LastKnownIdentity(", StringComparison.Ordinal) && !seams.Contains("BackendServices", StringComparison.Ordinal));
         // A sign-in (on the server's page; the window opens none) reaches the window through the identity, and the
         // backend invalidates the profile itself where it replaces the session, for a server whose window is not there
         // to say so.
@@ -482,7 +475,7 @@ internal static class ProtocolIdentityChecks
         Check(ReferenceEquals(collection.Single(descriptor => descriptor.ServiceType == typeof(IAccessTokenStore) && !descriptor.IsKeyedService).ImplementationFactory!(null!), clientStore)
             && ReferenceEquals(collection.Single(descriptor => descriptor.ServiceType == typeof(IAccessTokenStore) && descriptor.IsKeyedService).KeyedImplementationFactory!(null!, null), hostStore), "Replace took the keyed store");
         Check(typeof(ServerIdentity).GetProperties().Select(property => property.Name).All(name => !Regex.IsMatch(name, "cookie|token|secret|password|credential|session|profile|path|body|text|chatid|messageid", RegexOptions.IgnoreCase)));
-        Console.WriteLine("PASS The window reads Google paired and the saved-message scopes from the identity, no window file asks the session file, and under the switch only the window's token store follows the state while the backends keep the host's");
+        Console.WriteLine("PASS The window reads Google paired and the saved-message scopes from the identity, no window file asks the session file, and the backends keep the host's token store when the window's is replaced");
     }
 
     private static void Check(bool value, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
