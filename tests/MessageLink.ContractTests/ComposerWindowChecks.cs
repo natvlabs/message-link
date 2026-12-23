@@ -23,6 +23,7 @@ internal static class ComposerWindowChecks
     {
         await SendClearsBothAsync();
         await NoSecondSendWhileSchedulingAsync();
+        await CaptionLeavesOnceAsync();
         await EditInOneWindowKeepsTheDraftAsync();
         await OneEditOfARowAsync();
         await NoFilesSentWhileLettingGoAsync();
@@ -79,12 +80,43 @@ internal static class ComposerWindowChecks
         var create = rig.Link!.HoldNext(Verb.Create);
         var scheduling = popout.ScheduleAsync(rig.Clock.GetUtcNow().AddHours(1));
         await Within(create.Reached);
-        Check(!main.CanSendOrQueue && !main.CanSchedule && !main.SendCommand.CanExecute(null) && told > 0, "the main window could send words being scheduled in the other");
+        Check(!main.CanSendOrQueue && !main.CanSendFiles && !main.CanScheduleWith(files: true) && !main.CanSchedule && !main.SendCommand.CanExecute(null) && told > 0, "the main window could send words being scheduled in the other");
         create.Release();
         Check(await scheduling && main.Text == "" && popout.Text == "", "scheduled words stayed in a window");
         main.Text = "next";
         Check(main.CanSchedule && popout.CanSchedule, "the hold outlasted the schedule");
         Console.WriteLine("PASS Composer windows: words being kept for Send later in one window are not sent or scheduled from the other");
+    }
+
+    // A captioned photo is sent from one window. While its checks run the caption is still in both boxes, and neither window sends, queues or
+    // schedules it again; a send refused by them leaves it to be sent. No caption holds nothing, so words typed meanwhile can follow the photo.
+    private static async Task CaptionLeavesOnceAsync()
+    {
+        using var rig = await Rig.CreateAsync();
+        var drafts = new ComposerDrafts();
+        using var main = Composer(rig, drafts);
+        using var popout = Composer(rig, drafts);
+        await main.SelectAsync(Chat);
+        await popout.SelectAsync(Chat);
+        popout.Text = "Yes";
+        using (popout.LeaveWords())
+        {
+            Check(!main.CanSendOrQueue && !main.CanSendFiles && !popout.CanSendOrQueue && main.LeaveWords() is null, "a caption on its way could be sent again");
+            await main.SendOrQueueAsync();
+            Check(rig.Sender.Sends == 0 && main.Text == "Yes", "the caption went on its own");
+        }
+        Check(main.CanSendOrQueue && popout.CanSendFiles, "a send refused by its checks kept its caption from being sent");
+        using (var words = popout.LeaveWords()!)
+        {
+            Check(words.Take() && main.Text == "", "the caption stayed");
+            main.Text = "Yes please";
+            Check(main.CanSendOrQueue && words.Take() && popout.Text == "Yes please", $"words typed after the caption went were taken with it: '{popout.Text}'");
+        }
+        main.Text = "";
+        using var bare = popout.LeaveWords();
+        main.Text = "after the photo";
+        Check(bare is { Text: "" } && main.CanSendOrQueue && !bare.Take() && main.Text == "after the photo", "a photo without words held the words typed after it");
+        Console.WriteLine("PASS Composer windows: a photo's caption leaves once, from every window, and never takes words typed after it");
     }
 
     // A sent message is edited in one window while the draft is written in the other: the draft comes back as it is now.

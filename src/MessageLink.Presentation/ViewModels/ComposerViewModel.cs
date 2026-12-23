@@ -156,13 +156,13 @@ public sealed partial class ComposerViewModel : ObservableObject, INoticeSource,
     // since sending would quote a message the user didn't press Enter on.
     private (string ChatId, string Text, string? ReplyId, long QueuedAt, string WaitingFor)? queuedSend;
     public const string QueuedReplyChangedStatus = "The reply changed, so the message wasn't sent. Press Enter to send it.";
-    public bool CanSendOrQueue => !SchedulingHere && IsReady && editing is null && chatId is not null && !string.IsNullOrWhiteSpace(Text) && TextFits;
+    public bool CanSendOrQueue => !LeavingHere && IsReady && editing is null && chatId is not null && !string.IsNullOrWhiteSpace(Text) && TextFits;
     /// <summary>
     /// Whether Send may hand over the staged photos and files now, with the box's words as their caption (the window checks the files themselves): as for words, the
-    /// conversation is open here with its draft restored, and no edit is in the box. A window letting the conversation go (closing, or opening it in a window of its own)
-    /// is not ready from the start of that: otherwise a photo sent while its draft is saved is kept from the hand-off, and stranded in a closed composer when refused.
+    /// conversation is open here with its draft restored, no edit is in the box, and its words are not on their way out already. A window closing is not ready from the start
+    /// of that: a photo sent while it saves its draft would be on its way from a window that closes.
     /// </summary>
-    public bool CanSendFiles => IsReady && editing is null && chatId is not null;
+    public bool CanSendFiles => !LeavingHere && IsReady && editing is null && chatId is not null;
     // Durations only, for Settings > Troubleshooting.
     public string SendDelaySummary { get; private set; } = "No sends from the composer measured yet this session.";
     public async Task SendOrQueueAsync()
@@ -193,7 +193,7 @@ public sealed partial class ComposerViewModel : ObservableObject, INoticeSource,
         if (queuedSend is { } queued && queued.ReplyId != SelectedReplyId(queued.ChatId)) queuedReplyChanged = true;
     }
     partial void OnIsCheckingChanged(bool value) => SendCommand.NotifyCanExecuteChanged();
-    private bool CanSend() => !SchedulingHere && IsReady && editing is null && allowed && IsLive && !IsChecking && !string.IsNullOrWhiteSpace(Text) && TextFits && WrittenAsSignedInAccount();
+    private bool CanSend() => !LeavingHere && IsReady && editing is null && allowed && IsLive && !IsChecking && !string.IsNullOrWhiteSpace(Text) && TextFits && WrittenAsSignedInAccount();
     private bool CanRestore() => chatId is not null && editing is null && outbox.ForChat(chatId).Any(m => m.State == OutgoingState.Rejected && m.CanRestoreText);
 
     private bool reopening;
@@ -322,12 +322,12 @@ public sealed partial class ComposerViewModel : ObservableObject, INoticeSource,
         foreach (var id in ids.Where(id => id == open).Concat(ids.Where(id => id != open)).ToArray()) released &= await ReleaseAsync(id);
         return released;
     }
-    /// <summary>Words handed to a send leave the conversation's draft, in every window. False when they were edited since, and then there is nothing to put back.</summary>
-    public bool ClearSubmittedText(string id, string submitted) => book.TakeSubmitted(this, id, submitted);
+    /// <summary>The open conversation's words start on their way out (<see cref="WordsLeaving"/>). Null when they already are, from any window, or none is open.</summary>
+    public WordsLeaving? LeaveWords() => chatId is { } id && Holds(id) ? book.Leave(this, id) : null;
 
     /// <summary>
-    /// Text a send took and then definitely did not send (a rejected captioned photo) goes back to its conversation's draft, after anything typed meanwhile, open
-    /// here or not. Never for an uncertain send, which may already have arrived.
+    /// Text that comes back to a conversation (an undone or refused send, an edited scheduled message) goes after its draft, open here or not.
+    /// Never for an uncertain send, which may already have arrived.
     /// </summary>
     public void RestoreSubmittedText(string id, string submitted) => book.Restore(this, id, submitted);
     // Undo send: a send this composer made came back before reaching the provider. Its words go back where they came

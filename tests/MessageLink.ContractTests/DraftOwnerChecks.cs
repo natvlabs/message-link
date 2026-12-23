@@ -438,20 +438,27 @@ internal static partial class DraftOwnerChecks
         void SignedIn(string? account) { identity.Messenger = account; owners.RefreshAsync().GetAwaiter().GetResult(); }
         SignedIn(A);
         var staged = new StagedAttachments<StagedAttachment>(owners);
-        Check(staged.Add(Group, [Photo("as A")]) is null && staged.Add("google-direct:g", [Photo("google")]) is null && Ids(staged, Group) == "as A");
+        Check(staged.Add(staged.PlaceFor(Group), [Photo("as A")]) is null && staged.Add(staged.PlaceFor("google-direct:g"), [Photo("google")]) is null && Ids(staged, Group) == "as A");
 
         SignedIn(B);
         Check(Ids(staged, Group) == "" && !staged.Remove(Group, "as A") && staged.Leave(Group) is null);
-        Check(staged.Add(Group, [Photo("as B")]) is null && Ids(staged, Group) == "as B" && Ids(staged, "google-direct:g") == "google");
+        Check(staged.Add(staged.PlaceFor(Group), [Photo("as B")]) is null && Ids(staged, Group) == "as B" && Ids(staged, "google-direct:g") == "google");
 
         SignedIn(A);
         Check(Ids(staged, Group) == "as A");
 
         SignedIn(null);
-        Check(Ids(staged, Group) == "" && staged.Add(Group, [Photo("for nobody")]) == StagedAttachments<StagedAttachment>.AccountUnknown && !staged.Keep(Group, [Photo("for nobody")]));
-        Check(staged.Any && staged.Add("google-direct:g", [Photo("google two")]) is null);
+        Check(Ids(staged, Group) == "" && staged.Add(staged.PlaceFor(Group), [Photo("for nobody")]) == StagedAttachments<StagedAttachment>.AccountUnknown && !staged.Keep(staged.PlaceFor(Group), [Photo("for nobody")]));
+        Check(staged.Any && staged.Add(staged.PlaceFor("google-direct:g"), [Photo("google two")]) is null);
         SignedIn(A);
         Check(Ids(staged, Group) == "as A");
+        // Chosen as A and ready only once B is signed in: not B's. Files an Edit took back are nowhere else, so they wait for A.
+        var chosenAsA = staged.PlaceFor(Group);
+        SignedIn(B);
+        Check(staged.Add(chosenAsA, [Photo("late")]) == StagedAttachments<StagedAttachment>.AccountChanged && Ids(staged, Group) == "as B");
+        Check(staged.Keep(chosenAsA, [Photo("taken back")]) && Ids(staged, Group) == "as B");
+        SignedIn(A);
+        Check(Ids(staged, Group) == "as A,taken back");
         Console.WriteLine("PASS Staged photos for a Messenger thread belong to the account that staged them, and cannot be staged or found while it is unknown");
     }
 
@@ -468,7 +475,7 @@ internal static partial class DraftOwnerChecks
         void Refresh() => owners.RefreshAsync().GetAwaiter().GetResult();
         Refresh();
         var staged = new StagedAttachments<StagedAttachment>(owners);
-        staged.Add(Group, [Photo("one"), Photo("two")]);
+        staged.Add(staged.PlaceFor(Group), [Photo("one"), Photo("two")]);
         using (var send = staged.Leave(Group)!)
         {
             // During the upload the account reads unknown...
@@ -483,11 +490,11 @@ internal static partial class DraftOwnerChecks
         identity.Messenger = A; Refresh();
         Check(Ids(staged, Group) == "" && staged.Leave(Group) is null);
         // Photos staged since, in another conversation or during the next send, are not let go with it.
-        staged.Add("google-direct:g", [Photo("google")]);
-        staged.Add(Group, [Photo("three")]);
+        staged.Add(staged.PlaceFor("google-direct:g"), [Photo("google")]);
+        staged.Add(staged.PlaceFor(Group), [Photo("three")]);
         using (var send = staged.Leave(Group)!)
         {
-            staged.Add(Group, [Photo("after")]);
+            staged.Add(staged.PlaceFor(Group), [Photo("after")]);
             send.Taken(["three"]);
         }
         Check(Ids(staged, Group) == "after" && Ids(staged, "google-direct:g") == "google");

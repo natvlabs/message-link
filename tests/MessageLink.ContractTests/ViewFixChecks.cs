@@ -104,15 +104,24 @@ internal static class ViewFixChecks
         using var composer = new ComposerViewModel(backend, outbox) { IsLive = true };
         await composer.SelectAsync(backend.Chat.Id);
         // Text edited after it was submitted is not the submitted text: nothing is taken, so nothing is put back later.
-        composer.Text = "At the beach";
-        Check(!composer.ClearSubmittedText(backend.Chat.Id, "At the lake") && composer.Text == "At the beach");
-        // Typed after Send while the photo got going: the sent words leave, what was typed stays.
-        composer.Text = "At the lake" + Environment.NewLine + "and the dog";
-        Check(composer.ClearSubmittedText(backend.Chat.Id, "At the lake") && composer.Text == "and the dog");
         composer.Text = "At the lake";
-        Check(composer.ClearSubmittedText(backend.Chat.Id, "At the lake"));
-        Check(composer.Text == "");
-        composer.RestoreSubmittedText(backend.Chat.Id, "At the lake");
+        var edited = composer.LeaveWords()!;
+        composer.Text = "At the beach";
+        Check(!edited.Take() && composer.Text == "At the beach");
+        edited.GiveBack();
+        Check(composer.Text == "At the beach");
+        // Typed after Send while the photo got going: the sent words leave, what was typed stays.
+        composer.Text = "At the lake";
+        var followed = composer.LeaveWords()!;
+        composer.Text = "At the lake" + Environment.NewLine + "and the dog";
+        Check(followed.Take() && composer.Text == "and the dog");
+        // Taken once: words typed since that begin the same way are the person's own, and are not taken as the send ends.
+        composer.Text = "At the lake again";
+        Check(followed.Take() && composer.Text == "At the lake again");
+        composer.Text = "At the lake";
+        var refused = composer.LeaveWords()!;
+        Check(refused.Take() && composer.Text == "");
+        refused.GiveBack(); refused.GiveBack();
         Check(composer.Text == "At the lake");
         composer.Text = "Typed meanwhile";
         composer.RestoreSubmittedText(backend.Chat.Id, "At the lake");

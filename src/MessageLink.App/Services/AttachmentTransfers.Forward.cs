@@ -41,6 +41,7 @@ public sealed partial class AttachmentTransfers
     {
         if (!CanSend || currentChat != chatId || RefusedWhileRecording() || items.Count == 0) return false;
         if (!staged.HasRoom(chatId)) { Status = StagedAttachments<Photo>.NoRoom; return false; }
+        var place = staged.PlaceFor(chatId);
         using var hold = holds.Begin(); Advisory(items.Count == 1 ? "Preparing the forwarded photo..." : "Preparing the forwarded photos...");
         try
         {
@@ -65,7 +66,7 @@ public sealed partial class AttachmentTransfers
             }
             if (currentChat != chatId || !await at.StillAsync())
             { Status = "Conversation or connection changed. Forward the photos again."; return false; }
-            if (!TryAdd(chatId, additions)) return false;
+            if (!TryAdd(place, additions)) return false;
             Advisory(items.Count == 1 ? "Photo ready. Add text if you like, then press Enter to send." : "Photos ready. Add text if you like, then press Enter to send.");
             return true;
         }

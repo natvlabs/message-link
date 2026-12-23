@@ -11,7 +11,7 @@ internal static partial class DraftOwnerChecks
         await TwoWindowsShowOneDraftAsync();
         await TwoWindowsOpenAtOnceAsync();
         // Two composers at work at once are on the one interface thread, as the app's are.
-        using (var ui = new UiThread()) await ui.Run(async () => { await AccountSwitchWithTwoWindowsAsync(); return true; });
+        using (var ui = new UiThread()) await ui.Run(async () => { await AccountSwitchWithTwoWindowsAsync(); await WordsComeBackToTheirAccountAsync(); await FailedReadThenSecondWindowAsync(); return true; });
         await HeldSendReturnsToAConversationNoBoxHoldsAsync();
         await AccountSwitchDuringARestoreAsync();
         await UndoAfterTheWindowClosedAsync();
@@ -143,6 +143,66 @@ internal static partial class DraftOwnerChecks
         await Until(() => main.IsReady && window.IsReady && main.Text == "Written as A" && window.Text == "Written as A");
     }
 
+    // Words queued behind an upload as A come back once B is signed in to the same thread: into A's draft, after what A had left there, and never B's.
+    private static async Task WordsComeBackToTheirAccountAsync()
+    {
+        foreach (var failing in new[] { false, true })
+        {
+            var f = Fixture();
+            var profile = (await f.State.ProfileAsync())!;
+            var rowA = DraftOwners.FileUnder(profile, Group, A);
+            f.Identity.Messenger = A; await f.Owners.RefreshAsync();
+            var book = new ComposerDrafts(f.Owners);
+            using var main = f.Composer(book); using var window = f.Composer(book);
+            await main.SelectAsync(Group); await window.SelectAsync(Group);
+            window.Text = "Queued as A";
+            var words = window.LeaveWords()!;
+            BookCheck(words.Take());
+            main.Text = "Left by A";
+            f.Identity.Messenger = B; await f.Owners.RefreshAsync();
+            await Until(() => main.IsReady && window.IsReady && main.Text == "" && window.Text == "");
+            main.Text = "Written as B";
+            // Storage that fails for a moment loses nothing: the words are kept for A and saved with the next save.
+            if (failing) f.Store.FailWrite = _ => true;
+            words.GiveBack();
+            BookCheck(main.Text == "Written as B" && window.Text == "Written as B");
+            f.Store.FailWrite = null;
+            BookCheck(await main.FlushDraftsAsync());
+            var both = "Left by A" + Environment.NewLine + "Queued as A";
+            await Until(async () => (await f.State.ReadAsync<Draft>(rowA, "draft", Group))?.Text == both);
+            BookCheck((await f.State.ReadAsync<Draft>(DraftOwners.FileUnder(profile, Group, B), "draft", Group))?.Text == "Written as B");
+            f.Identity.Messenger = A; await f.Owners.RefreshAsync();
+            await Until(() => main.IsReady && window.IsReady && main.Text == both && window.Text == both);
+        }
+    }
+
+    // The first window could not read the saved draft, and words were typed there. The second window reads it: the two are joined in both,
+    // or, once the typed words were saved over it, they stay as they are now.
+    private static async Task FailedReadThenSecondWindowAsync()
+    {
+        const string X = "google-direct:failed-read";
+        foreach (var savedSince in new[] { false, true })
+        {
+            var f = Fixture();
+            var profile = (await f.State.ProfileAsync())!;
+            await f.State.WriteAsync(profile, "draft", X, new Draft("Saved before", null, null));
+            var book = new ComposerDrafts(f.Owners);
+            var main = new Box(book, f); var window = new Box(book, f);
+            var failed = false;
+            f.Store.FailRead = _ => !failed && (failed = true);
+            await main.OpenAsync(X);
+            f.Store.FailRead = null;
+            BookCheck(failed && main.Text == "");
+            main.Type("Typed since");
+            if (savedSince) { BookCheck(await book.FlushAsync(X, main)); main.Type("Typed since, and more"); }
+            await window.OpenAsync(X);
+            var expected = savedSince ? "Typed since, and more" : "Saved before" + Environment.NewLine + "Typed since";
+            BookCheck(main.Text == expected && window.Text == expected);
+            BookCheck(await book.FlushAsync(X, main) && (await f.State.ReadAsync<Draft>(profile, "draft", X))?.Text == expected);
+            main.Close(); window.Close();
+        }
+    }
+
     // Undo send at quit, for a conversation no window shows: the saved draft is read first and the words follow it. A
     // Messenger conversation with no account known keeps them for none, and they are the account's once it is known.
     private static async Task HeldSendReturnsToAConversationNoBoxHoldsAsync()
@@ -243,7 +303,7 @@ internal static partial class DraftOwnerChecks
         string? IDraftBox.Open => Open;
         string IDraftBox.Box => Text;
         public void Take(string words) => Text = words;
-        public void SchedulingChanged() { }
+        public void LeavingChanged() { }
         public int RepliesHeard;
         public void RepliesChanged() => RepliesHeard++;
         public void ReportStorage(string? status) { }

@@ -1,6 +1,17 @@
 namespace MessageLink.Presentation.Services;
 
 /// <summary>
+/// Where files being prepared will be staged, fixed as that begins: a conversation, as the Messenger account signed in then. Reading and converting files takes a
+/// while, and the account can change meanwhile; they are the first account's, never the next one's.
+/// </summary>
+public sealed record StagingPlace
+{
+    internal StagingPlace(string chatId, string? key) { ChatId = chatId; Key = key; }
+    public string ChatId { get; }
+    internal string? Key { get; }
+}
+
+/// <summary>
 /// The photos and files waiting to be sent, by conversation: one copy for every window's composer, so a conversation shown in two windows shows the same
 /// ones in both and what one window sends the other cannot send again. Used on the interface thread.
 /// A Messenger conversation's are also by account (DraftOwners): the same thread under another account is another entry, so what is staged as one account is
@@ -12,6 +23,7 @@ public sealed class StagedAttachments<T>(DraftOwners? owners = null) where T : S
     public const int ConversationLimit = 4;
     public const string NoRoom = "Attachments can wait to be sent in up to four conversations at once. Send or remove one of those first.";
     public const string AccountUnknown = "Messenger's signed-in account isn't confirmed yet, so attachments can't be added. Try again in a moment.";
+    public const string AccountChanged = "The signed-in Messenger account changed, so nothing was added. Add the attachment again.";
     public const string OneFile = "Send or remove the existing file before adding another. Multiple selection is available for photos.";
 
     private readonly Dictionary<string, List<T>> items = new(StringComparer.Ordinal);
@@ -50,21 +62,28 @@ public sealed class StagedAttachments<T>(DraftOwners? owners = null) where T : S
             items.Values.SelectMany(list => list).Sum(item => item.Bytes.LongLength), additions);
     }
 
+    /// <summary>Where files prepared from now on are to be staged.</summary>
+    public StagingPlace PlaceFor(string chatId) => new(chatId, KeyOf(chatId));
+
+    /// <summary>Whether the account signed in is still the one a place was given for.</summary>
+    public bool IsStill(StagingPlace place) => KeyOf(place.ChatId) == place.Key;
+
     /// <summary>Stages these after what is there. The reason, with nothing added, when they can't join it.</summary>
-    public string? Add(string chatId, IReadOnlyList<T> additions)
+    public string? Add(StagingPlace place, IReadOnlyList<T> additions)
     {
-        if (Refusal(chatId, [.. additions.Select(item => new AttachmentBatchItem(item.Type, item.Bytes.LongLength))]) is { } refused) return refused;
-        Keep(chatId, additions);
+        if (!IsStill(place)) return AccountChanged;
+        if (Refusal(place.ChatId, [.. additions.Select(item => new AttachmentBatchItem(item.Type, item.Bytes.LongLength))]) is { } refused) return refused;
+        Keep(place, additions);
         return null;
     }
 
-    /// <summary>Stages these whatever the limits say, for files that are nowhere else now. False only when the account they would belong to isn't known.</summary>
-    public bool Keep(string chatId, IReadOnlyList<T> additions)
+    /// <summary>Stages these whatever the limits say and whoever is signed in now, for files that are nowhere else. False only when the account they belong to was never known.</summary>
+    public bool Keep(StagingPlace place, IReadOnlyList<T> additions)
     {
-        if (KeyOf(chatId) is not { } key) return false;
+        if (place.Key is not { } key) return false;
         if (!items.TryGetValue(key, out var list)) items[key] = list = [];
         list.AddRange(additions);
-        Changed?.Invoke(chatId);
+        Changed?.Invoke(place.ChatId);
         return true;
     }
 

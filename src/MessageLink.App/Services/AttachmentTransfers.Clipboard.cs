@@ -95,8 +95,8 @@ public sealed partial class AttachmentTransfers
     public async Task PastePhotoAsync(DataPackageView clipboard)
     {
         if (IsBusy || currentChat is null || RefusedWhileRecording()) return;
-        var target = currentChat;
-        if (!staged.HasRoom(target)) { Status = StagedAttachments<Photo>.NoRoom; return; }
+        if (!staged.HasRoom(currentChat)) { Status = StagedAttachments<Photo>.NoRoom; return; }
+        var place = staged.PlaceFor(currentChat);
         // A GIF copied as a file (for example from the Windows emoji panel) is staged as is, so it stays animated (AttachmentPaste).
         Func<Task<IReadOnlyList<StorageFile?>>>? read = clipboard.Contains(StandardDataFormats.StorageItems)
             ? async () => (await clipboard.GetStorageItemsAsync()).Select(item => item as StorageFile).ToArray() : null;
@@ -104,14 +104,14 @@ public sealed partial class AttachmentTransfers
             async files =>
             {
                 Advisory(files.Count > 1 ? "Preparing photos..." : "Preparing GIF...");
-                await StageFilesAsync(target, files, await ProfileEpochs.ReadAsync(tokens));
+                await StageFilesAsync(place, files, await ProfileEpochs.ReadAsync(tokens));
             },
-            () => StagePastedPictureAsync(target, clipboard));
+            () => StagePastedPictureAsync(place, clipboard));
         if (said is not null) Status = said;
     }
 
     // The copied picture, re-encoded. Runs under the paste's hold (AttachmentPaste).
-    private async Task StagePastedPictureAsync(string target, DataPackageView clipboard)
+    private async Task StagePastedPictureAsync(StagingPlace place, DataPackageView clipboard)
     {
         Advisory("Preparing clipboard photo...");
         var at = await ProfileEpochs.ReadAsync(tokens);
@@ -127,9 +127,9 @@ public sealed partial class AttachmentTransfers
         var preview = new BitmapImage { DecodePixelWidth = decode.Width, DecodePixelHeight = decode.Height };
         encoded.Seek(0); await preview.SetSourceAsync(encoded);
         if (!await at.StillAsync()) { Status = "Connection changed. Paste the photo again."; return; }
-        var permission = await backend.GetFilePermissionAsync(target, StagedAttachment.Picture(bytes, mimeType));
+        var permission = await backend.GetFilePermissionAsync(place.ChatId, StagedAttachment.Picture(bytes, mimeType));
         if (!permission.Allowed) { Status = permission.Reason; return; }
-        if (!TryAdd(target, [new(Guid.NewGuid().ToString("N"), bytes, preview, at.Profile, true, MimeType: mimeType, Width: dimensions.Width, Height: dimensions.Height)])) return;
+        if (!TryAdd(place, [new(Guid.NewGuid().ToString("N"), bytes, preview, at.Profile, true, MimeType: mimeType, Width: dimensions.Width, Height: dimensions.Height)])) return;
         // The photo appearing in the composer says it is ready.
         Advisory("Photo ready. Add text if you like, then press Enter to send.");
     }
@@ -141,9 +141,9 @@ public sealed partial class AttachmentTransfers
             throw new NotSupportedException();
         return await file.OpenReadAsync();
     }
-    private bool TryAdd(string chatId, IReadOnlyList<Photo> additions)
+    private bool TryAdd(StagingPlace place, IReadOnlyList<Photo> additions)
     {
-        if (staged.Add(chatId, additions) is not { } refused) return true;
+        if (staged.Add(place, additions) is not { } refused) return true;
         Status = refused;
         return false;
     }

@@ -87,6 +87,7 @@ public sealed partial class AttachmentTransfers : ObservableObject, MessageLink.
     {
         if (!CanSend || owner is null || RefusedWhileRecording()) return;
         using var hold = holds.Begin();
+        var place = staged.PlaceFor(chatId);
         try
         {
             var at = await ProfileEpochs.ReadAsync(tokens);
@@ -96,7 +97,7 @@ public sealed partial class AttachmentTransfers : ObservableObject, MessageLink.
             if (chosen.Count == 0) return;
             var files = new List<StorageFile>();
             foreach (var item in chosen) files.Add(await StorageFile.GetFileFromPathAsync(item.Path));
-            await StageFilesAsync(chatId, files, at);
+            await StageFilesAsync(place, files, at);
         }
         catch (Exception) { Status = "Could not prepare the attachment. Check the file and connection, then try again."; }
     }
@@ -106,10 +107,11 @@ public sealed partial class AttachmentTransfers : ObservableObject, MessageLink.
     public async Task StageDroppedAsync(string chatId, Func<Task<IReadOnlyList<IStorageItem>>> read)
     {
         if (!CanSend || currentChat != chatId || RefusedWhileRecording()) return;
+        var place = staged.PlaceFor(chatId);
         var said = await AttachmentDrop.StageAsync<StorageFile>(holds.Begin,
             async () => (await read()).Select(item => item as StorageFile).ToArray(),
             () => currentChat == chatId,
-            async files => await StageFilesAsync(chatId, files, await ProfileEpochs.ReadAsync(tokens)));
+            async files => await StageFilesAsync(place, files, await ProfileEpochs.ReadAsync(tokens)));
         if (said is not null) Status = said;
     }
 
@@ -131,9 +133,10 @@ public sealed partial class AttachmentTransfers : ObservableObject, MessageLink.
         catch (Exception failure) { AppLog.Write($"attachment heic converted=no reason={failure.GetType().Name}"); return null; }
     }
 
-    private async Task StageFilesAsync(string chatId, IReadOnlyList<StorageFile> files, ProfileEpoch at)
+    private async Task StageFilesAsync(StagingPlace place, IReadOnlyList<StorageFile> files, ProfileEpoch at)
     {
         if (files.Count == 0) return;
+        var chatId = place.ChatId;
         var described = new List<(StorageFile File, long Size)>();
         foreach (var file in files)
         {
@@ -178,7 +181,7 @@ public sealed partial class AttachmentTransfers : ObservableObject, MessageLink.
                 Width: dimensions.Width, Height: dimensions.Height));
         }
         if (!await at.StillAsync()) { Status = "Connection changed. Choose the file again."; return; }
-        if (TryAdd(chatId, prepared)) Status = "";
+        if (TryAdd(place, prepared)) Status = "";
     }
 
     // The whole file, or null past the conversation's limit (AttachmentBatchRules.FileBytesLimit). The buffer starts at

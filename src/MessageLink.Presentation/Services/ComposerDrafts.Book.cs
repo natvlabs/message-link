@@ -19,8 +19,8 @@ internal interface IDraftBox
     void Take(string words);
     /// <summary>The open conversation's reply may have changed.</summary>
     void RepliesChanged();
-    /// <summary>The open conversation's words began or stopped being kept for Send later (<see cref="ComposerDrafts.IsScheduling"/>).</summary>
-    void SchedulingChanged();
+    /// <summary>The open conversation's words started on their way out, or that ended (<see cref="ComposerDrafts.AreLeaving"/>).</summary>
+    void LeavingChanged();
     /// <summary>How saving went, for this box's notice; null leaves the text as it is.</summary>
     void ReportStorage(string? status);
     /// <summary>What to say above the box about the words it shows (<see cref="ComposerDrafts.Notice"/>).</summary>
@@ -165,7 +165,10 @@ public sealed partial class ComposerDrafts
 
     /// <summary>Whether what is held for this conversation was written as the account signed in now. Always for one whose id names its account.</summary>
     internal bool HeldAsSignedInAccount(string id) =>
-        owners is null || !DraftOwners.Partitioned(id) || (draftScopes.GetValueOrDefault(id) ?? awaitingMerge.GetValueOrDefault(id)) == owners.Messenger;
+        owners is null || !DraftOwners.Partitioned(id) || AccountOf(id) == owners.Messenger;
+
+    // The account the held words are, filed as its or waiting to be. Null when none is known, or the id names its account.
+    private string? AccountOf(string id) => draftScopes.GetValueOrDefault(id) ?? awaitingMerge.GetValueOrDefault(id);
 
     // Writes (or lets go of) the row for words that have no account to be filed under. Under the draft gate. False only when
     // they could not be written: the words are still held here, and that is the one thing the user is told.
@@ -312,10 +315,14 @@ public sealed partial class ComposerDrafts
             try
             {
                 var filed = DraftOwners.FileUnder(draftProfile, key.Id, key.Scope);
-                if (IsEmpty(back.Draft)) await privateState.RemoveAsync(filed, SharedCategories.Draft.Category, key.Id);
-                else await privateState.WriteAsync(filed, SharedCategories.Draft.Category, key.Id, back.Draft);
+                var draft = back.Draft;
+                // Never read here, so what is saved is not in them: they join it.
+                if (!back.Loaded && await ReadSavedAsync(draftProfile, key.Id, key.Scope) is { } saved)
+                    draft = draft.ReplyId is null ? saved with { Text = JoinWords(saved.Text, draft.Text) } : draft with { Text = JoinWords(saved.Text, draft.Text) };
+                if (IsEmpty(draft)) await privateState.RemoveAsync(filed, SharedCategories.Draft.Category, key.Id);
+                else await privateState.WriteAsync(filed, SharedCategories.Draft.Category, key.Id, draft);
                 if (parked.TryGetValue(key, out var now) && ReferenceEquals(now, back)) parked.Remove(key);
-                Saved(key.Id, back.Draft.Text, key.Scope);
+                Saved(key.Id, draft.Text, key.Scope);
             }
             catch (Exception) { /* Still parked; the next save, account change or quit tries again. */ }
         }
@@ -447,9 +454,12 @@ public sealed partial class ComposerDrafts
                 if (!current()) return default;
                 if (profile is not null) NoteRead(profile, id, scope, saved);
                 loadedDrafts.Add(id);
-                unreadableDrafts.Remove(id);
+                // Typed in another box since the draft could not be read: kept, and joined to it unless they were saved over it since.
+                var typedSince = !carried && WordsOf(id).Length > 0;
+                if (!unreadableDrafts.Remove(id) && typedSince) supersedesSaved = true;
+                carried |= typedSince;
                 // The saved draft was read (a conversation with none reads as none): the carried words are the account's now.
-                if (carried && profile is not null) { draftScopes[id] = scope!; awaitingMerge.Remove(id); unfiledOnly.Remove(id); }
+                if (carried && partitioned && profile is not null) { draftScopes[id] = scope!; awaitingMerge.Remove(id); unfiledOnly.Remove(id); }
                 if (saved is not null)
                 {
                     SetWords(id, !carried ? saved.Text : supersedesSaved ? WordsOf(id) : JoinWords(saved.Text, WordsOf(id)));
@@ -510,31 +520,6 @@ public sealed partial class ComposerDrafts
         SetWords(id, Follow(WordsOf(id), submitted));
         NoteChanged(id);
         _ = FlushAsync(id, by);
-    }
-
-    /// <summary>
-    /// Words handed to a send leave the draft, in every box that shows it. False when they were edited since, and so stay. Words typed after them while the send got
-    /// going (a photo's checks) are not an edit: the submitted ones go from the front and what was typed stays, rather than all of it staying as a draft of words already sent.
-    /// </summary>
-    internal bool TakeSubmitted(IDraftBox by, string id, string submitted)
-    {
-        var words = WordsOf(id);
-        if (words != submitted && (submitted.Length == 0 || !words.StartsWith(submitted, StringComparison.Ordinal))) return false;
-        SetWords(id, words[submitted.Length..].TrimStart());
-        SaveSoon(id, by);
-        return true;
-    }
-
-    // Conversations whose words are being kept for Send later. The words stay in the draft until the schedule is kept, so a refusal has nothing to give back; until
-    // then no box offers them again, or a second time picked would schedule them twice (a client's create takes no name to match the first by) and Enter would send them too.
-    private readonly HashSet<string> scheduling = new(StringComparer.Ordinal);
-
-    internal bool IsScheduling(string id) => scheduling.Contains(id);
-
-    internal void SetScheduling(string id, bool held)
-    {
-        if (held ? !scheduling.Add(id) : !scheduling.Remove(id)) return;
-        foreach (var box in BoxesOf(id)) box.SchedulingChanged();
     }
 
     // Notices that go with words put back in a conversation's draft and were not said yet: no box held the conversation when they came.

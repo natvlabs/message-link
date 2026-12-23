@@ -43,13 +43,14 @@ public sealed partial class AttachmentTransfers
     /// <paramref name="problem"/>, and the caller holds it to add again. Only a conversation or account that changed while
     /// it was being made loses it, since it would otherwise go to someone else.
     /// </summary>
-    public async Task<(RecordingStaged Outcome, string? Problem)> StageRecordingAsync(string chatId, ProfileEpoch? atStart, VoiceNote note)
+    public async Task<(RecordingStaged Outcome, string? Problem)> StageRecordingAsync(StagingPlace place, ProfileEpoch? atStart, VoiceNote note)
     {
+        var chatId = place.ChatId;
         if (Refusal(chatId) is { } refused) return refused;
         using var hold = holds.Begin();
         try
         {
-            var still = atStart is not null && await atStart.StillAsync();
+            var still = atStart is not null && await atStart.StillAsync() && staged.IsStill(place);
             if (currentChat != chatId) return (RecordingStaged.Lost, VoiceNoteRules.LeftConversation);
             if (!still) return (RecordingStaged.Lost, VoiceNoteRules.ConnectionChanged);
             var file = VoiceNoteRules.File(note.Bytes, note.Duration);
@@ -57,20 +58,23 @@ public sealed partial class AttachmentTransfers
             try { permission = await backend.GetFilePermissionAsync(chatId, file); }
             catch (Exception) { permission = new(false, $""); }
             // And after it: an account that changed while the service was asked takes the recording with it, as one that changed while it was made does.
-            still = await atStart!.StillAsync();
+            still = await atStart!.StillAsync() && staged.IsStill(place);
             if (currentChat != chatId) return (RecordingStaged.Lost, VoiceNoteRules.LeftConversation);
             if (!still) return (RecordingStaged.Lost, VoiceNoteRules.ConnectionChanged);
             // Asked again after the wait: a drop that was being read may have landed meanwhile.
             if (Refusal(chatId, ignoreBusy: true) is { } late) return late;
             var recording = new Photo(Guid.NewGuid().ToString("N"), note.Bytes, new BitmapImage(), atStart.Profile, true, File: file,
                 MimeType: VoiceNoteRules.MimeType, Seconds: note.Duration.TotalSeconds);
-            if (!TryAdd(chatId, [recording])) return (RecordingStaged.Kept, VoiceNoteRules.KeptFailed);
+            if (!TryAdd(place, [recording])) return (RecordingStaged.Kept, VoiceNoteRules.KeptFailed);
             if (!permission.Allowed && !string.IsNullOrWhiteSpace(permission.Reason)) Status = permission.Reason;
             else Status = "";
             return (RecordingStaged.Staged, null);
         }
         catch (Exception) { return (RecordingStaged.Kept, VoiceNoteRules.KeptFailed); }
     }
+
+    /// <summary>Where a recording begun now is to be added when it ends.</summary>
+    public StagingPlace PlaceFor(string chatId) => staged.PlaceFor(chatId);
 
     private (RecordingStaged, string?)? Refusal(string chatId, bool ignoreBusy = false) =>
         VoiceNoteRules.StageRefusal(currentChat != chatId, !ignoreBusy && IsBusy,

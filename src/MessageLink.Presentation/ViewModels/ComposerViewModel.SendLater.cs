@@ -14,10 +14,11 @@ public sealed partial class ComposerViewModel
 
     /// <summary>As <see cref="CanSchedule"/>, for a message with photos or files when <paramref name="files"/>: its words may then be empty, as a send's may.</summary>
     public bool CanScheduleWith(bool files) =>
-        !SchedulingHere && scheduledSends is not null && IsReady && editing is null && chatId is not null && (files || !string.IsNullOrWhiteSpace(Text)) && TextFits;
+        !LeavingHere && scheduledSends is not null && IsReady && editing is null && chatId is not null && (files || !string.IsNullOrWhiteSpace(Text)) && TextFits;
 
-    private bool SchedulingHere => chatId is not null && book.IsScheduling(chatId);
-    void IDraftBox.SchedulingChanged()
+    // The words are on their way out already, from this window or another.
+    private bool LeavingHere => chatId is not null && book.AreLeaving(chatId);
+    void IDraftBox.LeavingChanged()
     {
         OnPropertyChanged(nameof(CanSchedule)); OnPropertyChanged(nameof(CanSendOrQueue)); SendCommand.NotifyCanExecuteChanged();
     }
@@ -29,19 +30,17 @@ public sealed partial class ComposerViewModel
     public async Task<bool> ScheduleAsync(DateTimeOffset due, IReadOnlyList<ScheduledAttachment>? files = null)
     {
         if (!CanScheduleWith(files is { Count: > 0 }) || scheduledSends is null || chatId is null) return false;
-        var target = chatId; var body = Text;
+        var target = chatId;
         var reply = book.ReplyOf(target);
-        book.SetScheduling(target, true);
-        try
-        {
-            try { await scheduledSends.ScheduleAsync(target, body, due, reply?.MessageId, reply?.Preview, files); }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { Status = ex.Message; return false; }
-            catch (Exception) { Status = "Couldn't schedule this message: Message Link couldn't save it."; return false; }
-            // The words go only once they are kept; typing that happened meanwhile stays, as it does for a send.
-            if (reply is not null) book.LetGoOfReply(target, reply);
-            ClearSubmittedText(target, body);
-        }
-        finally { book.SetScheduling(target, false); }
+        // They stay in the draft until the schedule is kept, so a refusal has nothing to give back. A second time picked meanwhile would schedule them twice.
+        using var words = LeaveWords();
+        if (words is null) return false;
+        try { await scheduledSends.ScheduleAsync(target, words.Text, due, reply?.MessageId, reply?.Preview, files); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { Status = ex.Message; return false; }
+        catch (Exception) { Status = "Couldn't schedule this message: Message Link couldn't save it."; return false; }
+        // The words go only once they are kept; typing that happened meanwhile stays, as it does for a send.
+        if (reply is not null) book.LetGoOfReply(target, reply);
+        words.Take();
         await FlushDraftAsync(target);
         return true;
     }

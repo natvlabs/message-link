@@ -40,8 +40,8 @@ public sealed partial class AttachmentTransfers
     /// <summary>A scheduled message's files, read and ready for this composer, waiting for its Edit to be taken.</summary>
     public sealed class TakenBack
     {
-        internal TakenBack(string chatId, IReadOnlyList<Photo> files) { ChatId = chatId; Files = files; }
-        internal string ChatId { get; }
+        internal TakenBack(StagingPlace place, IReadOnlyList<Photo> files) { Place = place; Files = files; }
+        internal StagingPlace Place { get; }
         internal IReadOnlyList<Photo> Files { get; }
     }
 
@@ -61,13 +61,14 @@ public sealed partial class AttachmentTransfers
         // The composer's own limits, all its conversations' drafts counted, asked before the edit: once the message is taken back these files are only here.
         if (staged.Refusal(chatId, [.. files.Select(file => new AttachmentBatchItem(file.MimeType ?? "application/octet-stream", file.Size ?? 0))]) is { } problem)
         { Status = problem; return null; }
+        var place = staged.PlaceFor(chatId);
         using var hold = holds.Begin();
         var at = await ProfileEpochs.ReadAsync(tokens);
         var prepared = new List<Photo>(files.Count);
-        foreach (var (attachment, place) in files.Select((attachment, place) => (attachment, place)))
+        foreach (var (attachment, index) in files.Select((attachment, index) => (attachment, index)))
         {
             byte[] bytes;
-            try { bytes = held is null ? await ReadAsync(attachment, AttachmentBatchRules.FileBytesLimit(chatId), cancellationToken) : await ReadHeldAsync(held[place].File, cancellationToken); }
+            try { bytes = held is null ? await ReadAsync(attachment, AttachmentBatchRules.FileBytesLimit(chatId), cancellationToken) : await ReadHeldAsync(held[index].File, cancellationToken); }
             catch (OperationCanceledException) { throw; }
             catch (Exception) { Status = "Couldn't edit this message: its files couldn't be read."; return null; }
             var mimeType = attachment.MimeType ?? "application/octet-stream";
@@ -90,7 +91,7 @@ public sealed partial class AttachmentTransfers
             prepared.Add(new(Guid.NewGuid().ToString("N"), bytes, preview, at.Profile, true, mimeType == "image/gif", file, mimeType, dimensions.Width, dimensions.Height));
         }
         if (!await at.StillAsync()) { Status = "Connection changed. Choose Edit again."; return null; }
-        return new TakenBack(chatId, prepared);
+        return new TakenBack(place, prepared);
     }
 
     /// <summary>
@@ -104,7 +105,7 @@ public sealed partial class AttachmentTransfers
         // is a race it lost; what was read still joins, and the count says what could not.
         if (left > taken.Files.Count) AppLog.Write($"scheduled-send edit files_missing={left - taken.Files.Count}");
         var files = taken.Files.Skip(Math.Max(0, taken.Files.Count - left)).ToList();
-        if (files.Count == 0 || TryAdd(taken.ChatId, files)) return;
-        if (!staged.Keep(taken.ChatId, files)) AppLog.Write("scheduled-send edit files_unkept reason=account_unknown");
+        if (files.Count == 0 || TryAdd(taken.Place, files)) return;
+        if (!staged.Keep(taken.Place, files)) AppLog.Write("scheduled-send edit files_unkept reason=account_unknown");
     }
 }

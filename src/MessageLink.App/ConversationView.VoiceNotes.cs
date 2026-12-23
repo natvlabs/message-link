@@ -28,11 +28,12 @@ public sealed partial class ConversationView
     private static ConversationView? recordingView;
     private VoiceNoteSession? recording;
     // The send route the recording is for, and the conversation shown when it began: leaving either ends it.
-    private string? recordingChat, recordingConversation;
+    private StagingPlace? recordingPlace;
+    private string? recordingConversation;
     private ProfileEpoch? recordingEpoch;
     // A finished recording the composer could not take just then (another attachment being prepared or waiting). Kept in
     // memory only, until Add recording puts it in the composer or the conversation changes.
-    private (string Chat, ProfileEpoch? Epoch, VoiceNote Note)? heldRecording;
+    private (StagingPlace Place, ProfileEpoch? Epoch, VoiceNote Note)? heldRecording;
     private bool IsHoldingRecording => recording is not null || heldRecording is not null;
     private readonly VoiceNoteMeter meter = new(MeterBars);
     private readonly List<Border> meterBars = [];
@@ -173,7 +174,7 @@ public sealed partial class ConversationView
         catch (Exception failure) { AppLog.Write($"voice note start outcome=start_failed detail=create_{failure.GetType().Name}"); ShowRecordingNotice(VoiceNoteRules.CouldNotStart, false); return; }
         var session = new VoiceNoteSession(made, RecordingsFolder);
         recording = session; recordingView = this;
-        recordingChat = chat; recordingConversation = History.ActiveChatId;
+        recordingPlace = Transfers.PlaceFor(chat); recordingConversation = History.ActiveChatId;
         Transfers.StagingHeld = VoiceNoteRules.Recording;
         recordingEpoch = await ProfileEpochs.ReadAsync(accessTokens);
         if (closed || !ReferenceEquals(recording, session)) return;
@@ -232,28 +233,28 @@ public sealed partial class ConversationView
         recordingTimer?.Stop();
         RecordingStop.IsEnabled = false;
         var note = await session.StopAsync();
-        var chat = recordingChat; var epoch = recordingEpoch;
+        var place = recordingPlace; var epoch = recordingEpoch;
         AppLog.Write($"voice note stop how={how} outcome={session.Outcome} seconds={(int)(note?.Duration.TotalSeconds ?? 0)} kb={(note?.Bytes.Length ?? 0) / 1024}");
         if (!ReferenceEquals(recording, session)) return; // The window closed or the conversation changed meanwhile.
         ReleaseRecording();
         ShowRecordingBar(false);
         if (closed) return;
         if (note is null) { ShowRecordingNotice(session.Problem, false); return; }
-        if (chat is null) return;
-        await AddRecordingAsync(chat, epoch, note, how);
+        if (place is null) return;
+        await AddRecordingAsync(place, epoch, note, how);
         if (!closed) ComposeBox.Focus(FocusState.Programmatic);
     }
 
     // Hands a finished recording to the composer. One it cannot take just then is kept here, in memory, with a way to add
     // it again; only one whose conversation or connection changed is let go, and that is said.
-    private async Task AddRecordingAsync(string chat, ProfileEpoch? epoch, VoiceNote note, string how)
+    private async Task AddRecordingAsync(StagingPlace place, ProfileEpoch? epoch, VoiceNote note, string how)
     {
-        var (outcome, problem) = await Transfers.StageRecordingAsync(chat, epoch, note);
+        var (outcome, problem) = await Transfers.StageRecordingAsync(place, epoch, note);
         AppLog.Write($"voice note staged={outcome.ToString().ToLowerInvariant()} how={how}");
         if (closed) return;
         if (outcome == RecordingStaged.Kept)
         {
-            heldRecording = (chat, epoch, note);
+            heldRecording = (place, epoch, note);
             ShowHeldRecording(problem ?? VoiceNoteRules.Waiting);
             return;
         }
@@ -268,7 +269,7 @@ public sealed partial class ConversationView
         try
         {
             if (closed || heldRecording is not { } held || recording is not null) return;
-            await AddRecordingAsync(held.Chat, held.Epoch, held.Note, "again");
+            await AddRecordingAsync(held.Place, held.Epoch, held.Note, "again");
             if (!closed) ComposeBox.Focus(FocusState.Programmatic);
         }
         catch (Exception failure) { AppLog.Write($"voice note add failed type={failure.GetType().Name}"); }
@@ -291,7 +292,7 @@ public sealed partial class ConversationView
             EndRecording("left");
             SayDiscarded(VoiceNoteRules.LeftConversation);
         }
-        if (heldRecording is { } held && History.SendChatId != held.Chat)
+        if (heldRecording is { } held && History.SendChatId != held.Place.ChatId)
         {
             heldRecording = null;
             AppLog.Write("voice note waiting discarded how=left");
@@ -304,12 +305,12 @@ public sealed partial class ConversationView
     // being recorded (CanChangeAutomaticRoute), so this is the user's own choice, or the route's service leaving.
     private void SendRouteChangedForRecording(string? id)
     {
-        if (recording is not null && VoiceNoteRules.RouteEndsRecording(recordingChat, id))
+        if (recording is not null && VoiceNoteRules.RouteEndsRecording(recordingPlace?.ChatId, id))
         {
             EndRecording("switched");
             SayDiscarded(VoiceNoteRules.RouteChanged);
         }
-        if (heldRecording is { } held && VoiceNoteRules.RouteEndsRecording(held.Chat, id))
+        if (heldRecording is { } held && VoiceNoteRules.RouteEndsRecording(held.Place.ChatId, id))
         {
             heldRecording = null;
             AppLog.Write("voice note waiting discarded how=switched");
@@ -344,7 +345,7 @@ public sealed partial class ConversationView
 
     private void ReleaseRecording()
     {
-        recording = null; recordingChat = null; recordingEpoch = null; recordingConversation = null;
+        recording = null; recordingPlace = null; recordingEpoch = null; recordingConversation = null;
         Transfers.StagingHeld = null;
         if (ReferenceEquals(recordingView, this)) recordingView = null;
         meter.Clear();

@@ -10,6 +10,7 @@ public sealed partial class AttachmentTransfers
     {
         if (IsBusy || currentChat != target || RefusedWhileRecording()) return false;
         if (!staged.HasRoom(target)) { Status = StagedAttachments<Photo>.NoRoom; return false; }
+        var place = staged.PlaceFor(target);
         using var hold = holds.Begin();
         var bytes = await catalog.DownloadAsync(gif.Original, token);
         var permission = await backend.GetFilePermissionAsync(target, StagedAttachment.Picture(bytes, "image/gif"), token);
@@ -22,7 +23,7 @@ public sealed partial class AttachmentTransfers
         token.ThrowIfCancellationRequested();
         if (currentChat != target || !await at.StillAsync(token))
         { Status = "Conversation or connection changed. Choose the GIF again."; return false; }
-        if (!TryAdd(target, [new(Guid.NewGuid().ToString("N"), bytes, preview, at.Profile, true, true, Width: dimensions.Width, Height: dimensions.Height)])) return false;
+        if (!TryAdd(place, [new(Guid.NewGuid().ToString("N"), bytes, preview, at.Profile, true, true, Width: dimensions.Width, Height: dimensions.Height)])) return false;
         Status = "";
         return true;
     }

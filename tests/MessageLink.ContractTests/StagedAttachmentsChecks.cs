@@ -27,7 +27,7 @@ internal static class StagedAttachmentsChecks
         var staged = new StagedAttachments<StagedAttachment>();
         var told = new List<string?>();
         staged.Changed += told.Add;
-        Check(staged.Add(Chat, [Photo("a"), Photo("b")]) is null && staged.Add(Chat, [Photo("c")]) is null, "photos refused");
+        Check(staged.Add(staged.PlaceFor(Chat), [Photo("a"), Photo("b")]) is null && staged.Add(staged.PlaceFor(Chat), [Photo("c")]) is null, "photos refused");
         Check(staged.Move(Chat, "c", 0) && staged.Remove(Chat, "a") && Ids(staged.Shown(Chat)) == "c,b", $"the order is {Ids(staged.Shown(Chat))}");
         Check(told.SequenceEqual([Chat, Chat, Chat, Chat]), "a change was not told, or was told for another conversation");
         Check(!staged.Remove(Chat, "gone") && !staged.Move(Chat, "gone", 0) && !staged.Remove(Other, "b") && told.Count == 4, "nothing changed, and it was told");
@@ -44,8 +44,8 @@ internal static class StagedAttachmentsChecks
         {
             var staged = new StagedAttachments<StagedAttachment>();
             Check(staged.Leave(Chat) is null, "nothing was staged, and it left");
-            staged.Add(Chat, [Photo("a"), Photo("b")]);
-            staged.Add(Other, [Photo("z")]);
+            staged.Add(staged.PlaceFor(Chat), [Photo("a"), Photo("b")]);
+            staged.Add(staged.PlaceFor(Other), [Photo("z")]);
             var first = staged.Leave(Chat, schedule);
             Check(first is not null && Ids(first.Files) == "a,b" && staged.IsLeaving(Chat), "the first window's send");
             Check(staged.Leave(Chat) is null && staged.Leave(Chat, schedule: true) is null, "a second window took the same photos");
@@ -65,7 +65,7 @@ internal static class StagedAttachmentsChecks
     private static void DrawnThenTaken()
     {
         var staged = new StagedAttachments<StagedAttachment>();
-        staged.Add(Chat, [Photo("a"), Photo("b")]);
+        staged.Add(staged.PlaceFor(Chat), [Photo("a"), Photo("b")]);
         using (var send = staged.Leave(Chat)!)
         {
             Check(Ids(staged.Shown(Chat)) == "a,b", "left the strips before their row was drawn");
@@ -74,7 +74,7 @@ internal static class StagedAttachmentsChecks
             send.Taken(["a", "b"]);
             Check(!staged.Any && staged.IsLeaving(Chat), "taken, and still staged");
         }
-        Check(!staged.IsLeaving(Chat) && staged.Add(Chat, [Photo("c")]) is null && Ids(staged.Shown(Chat)) == "c", "the next photo after a send");
+        Check(!staged.IsLeaving(Chat) && staged.Add(staged.PlaceFor(Chat), [Photo("c")]) is null && Ids(staged.Shown(Chat)) == "c", "the next photo after a send");
         Console.WriteLine("PASS A sent photo leaves every window's strip as its row is drawn, and is not staged once handed over");
     }
 
@@ -82,12 +82,12 @@ internal static class StagedAttachmentsChecks
     private static void AnUnsentRemainderComesBack()
     {
         var staged = new StagedAttachments<StagedAttachment>();
-        staged.Add(Chat, [Photo("a"), Photo("b"), Photo("c")]);
+        staged.Add(staged.PlaceFor(Chat), [Photo("a"), Photo("b"), Photo("c")]);
         using (var send = staged.Leave(Chat)!)
         {
             send.Drawn(["a", "b", "c"]);
             send.Taken(["a"]);
-            Check(staged.Add(Chat, [Photo("d")]) is null && Ids(staged.Shown(Chat)) == "d", "staged from another window during a send");
+            Check(staged.Add(staged.PlaceFor(Chat), [Photo("d")]) is null && Ids(staged.Shown(Chat)) == "d", "staged from another window during a send");
         }
         Check(Ids(staged.Shown(Chat)) == "b,c,d", $"after a send that stopped: {Ids(staged.Shown(Chat))}");
         Console.WriteLine("PASS Photos a send did not hand over show again when it ends, with any staged meanwhile");
@@ -97,7 +97,7 @@ internal static class StagedAttachmentsChecks
     private static void WordsFollowTheSendFromAnyWindow()
     {
         var staged = new StagedAttachments<StagedAttachment>();
-        staged.Add(Chat, [Photo("a")]);
+        staged.Add(staged.PlaceFor(Chat), [Photo("a")]);
         using (var send = staged.Leave(Chat)!)
         {
             Check(staged.SendTo(Chat) is { Tail: null }, "a wait before the send has an outcome");
@@ -113,14 +113,14 @@ internal static class StagedAttachmentsChecks
     private static void Limits()
     {
         var staged = new StagedAttachments<StagedAttachment>();
-        staged.Add(Chat, [Photo("a")]);
-        Check(staged.Add(Chat, [Pdf("p")]) == StagedAttachments<StagedAttachment>.OneFile, "a file joined a photo");
-        staged.Add(Other, [Pdf("p")]);
-        Check(staged.Add(Other, [Photo("b")]) == StagedAttachments<StagedAttachment>.OneFile, "a photo joined a file");
+        staged.Add(staged.PlaceFor(Chat), [Photo("a")]);
+        Check(staged.Add(staged.PlaceFor(Chat), [Pdf("p")]) == StagedAttachments<StagedAttachment>.OneFile, "a file joined a photo");
+        staged.Add(staged.PlaceFor(Other), [Pdf("p")]);
+        Check(staged.Add(staged.PlaceFor(Other), [Photo("b")]) == StagedAttachments<StagedAttachment>.OneFile, "a photo joined a file");
         Check(staged.Refusal(Chat, [.. Enumerable.Repeat(new AttachmentBatchItem("image/png", 1), 10)]) is not null, "eleven photos in one conversation");
-        staged.Add("google-direct:c", [Photo("c")]); staged.Add("google-direct:d", [Photo("d")]);
-        Check(!staged.HasRoom("google-direct:e") && staged.Add("google-direct:e", [Photo("e")]) == StagedAttachments<StagedAttachment>.NoRoom, "a fifth conversation");
-        Check(staged.HasRoom(Chat) && staged.Add(Chat, [Photo("a2")]) is null, "no room left in a conversation that has some staged");
+        staged.Add(staged.PlaceFor("google-direct:c"), [Photo("c")]); staged.Add(staged.PlaceFor("google-direct:d"), [Photo("d")]);
+        Check(!staged.HasRoom("google-direct:e") && staged.Add(staged.PlaceFor("google-direct:e"), [Photo("e")]) == StagedAttachments<StagedAttachment>.NoRoom, "a fifth conversation");
+        Check(staged.HasRoom(Chat) && staged.Add(staged.PlaceFor(Chat), [Photo("a2")]) is null, "no room left in a conversation that has some staged");
         Check(Ids(staged.In(Chat)) == "a,a2" && Ids(staged.In(Other)) == "p", "a refusal changed what is staged");
         staged.Clear();
         Check(!staged.Any && staged.HasRoom("google-direct:e"), "cleared");
@@ -131,8 +131,8 @@ internal static class StagedAttachmentsChecks
     private static void KeptWhateverTheLimits()
     {
         var staged = new StagedAttachments<StagedAttachment>();
-        staged.Add(Chat, [Photo("a")]);
-        Check(staged.Keep(Chat, [Pdf("p")]) && Ids(staged.Shown(Chat)) == "a,p", "files with nowhere else to be were not kept");
+        staged.Add(staged.PlaceFor(Chat), [Photo("a")]);
+        Check(staged.Keep(staged.PlaceFor(Chat), [Pdf("p")]) && Ids(staged.Shown(Chat)) == "a,p", "files with nowhere else to be were not kept");
         Console.WriteLine("PASS Files an Edit took back are staged in their conversation whatever is waiting there");
     }
 

@@ -186,22 +186,20 @@ public sealed partial class ConversationView
         if (Transfers.HasPhoto && !Composer.CanSendFiles) return;
         if (Transfers.HasPhoto && History.SendChatId is { } target)
         {
-            var text = Composer.Text;
-            // The text leaves the composer as its message is drawn (see SendPhotoAsync). Its saved draft goes with it
-            // then, before the outcome is known: an uncertain send must not leave a retryable copy behind, and a
-            // rejected one puts it back. Clearing again on return covers a path that did not hand it over. Only what was
-            // taken goes back, so text edited before the hand-off is not followed by a second copy of the original.
-            var taken = false;
+            // The text leaves the composer as its message is drawn (see SendPhotoAsync), and until then no window can send it
+            // again. Its saved draft goes with it then, before the outcome is known: an uncertain send must not leave a
+            // retryable copy behind, and a rejected one puts it back. Taking it on return covers a path that did not hand it over.
+            using var words = Composer.LeaveWords();
+            if (words is null) return;
             // Sent from this composer: a merged conversation's filter shows every service again if it hides this one.
             if (Transfers.CanSendPhoto) History.ShowAllForOwnSend(target);
-            if (await Transfers.SendPhotoAsync(text, () =>
+            if (await Transfers.SendPhotoAsync(words.Text, () =>
                 {
-                    taken = Composer.ClearSubmittedText(target, text);
                     // What was typed after Send stays; the caret stays after it rather than jumping to the start.
-                    if (taken && ComposeBox.Text is { Length: > 0 } left) ComposeBox.SelectionStart = left.Length;
+                    if (words.Take() && ComposeBox.Text is { Length: > 0 } left) ComposeBox.SelectionStart = left.Length;
                 },
-                () => { if (taken) Composer.RestoreSubmittedText(target, text); }))
-            { Composer.ClearSubmittedText(target, text); await Composer.FlushDraftsAsync(); }
+                words.GiveBack))
+            { words.Take(); await Composer.FlushDraftsAsync(); }
         }
         else await Composer.SendOrQueueAsync();
     }
@@ -212,17 +210,18 @@ public sealed partial class ConversationView
     // app.log: "upload enter outcome=queued", then "outcome=withheld" when they come back.
     private async Task QueueAfterUploadAsync(string target)
     {
-        var text = Composer.Text;
+        using var words = Composer.LeaveWords();
+        if (words is null) return;
         (string LocalId, Task<bool> After, Task<bool> Accepted)? queued;
-        try { queued = Transfers.QueueAfterUpload(target, text); }
+        try { queued = Transfers.QueueAfterUpload(target, words.Text); }
         catch (InvalidOperationException) { Composer.Status = "Review pending sends before sending more messages."; return; }
-        if (queued is not { } words) return;
+        if (queued is not { } row) return;
         History.ShowAllForOwnSend(target);
-        var taken = Composer.ClearSubmittedText(target, text);
+        words.Take();
         _ = Composer.FlushDraftAsync(target);
         AppLog.Write("upload enter outcome=queued");
-        if (await words.After) return;
-        if (taken) Composer.RestoreSubmittedText(target, text);
+        if (await row.After) return;
+        words.GiveBack();
         if (!closed && Composer.ChatId == target) Composer.Status = AttachmentBatchRules.QueuedTextKept;
         AppLog.Write("upload enter outcome=withheld");
     }
