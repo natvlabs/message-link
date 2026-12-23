@@ -20,23 +20,29 @@ internal static class HermesApprovalChecks
     {
         Parsing();
         Shown();
-        await ApproveAsync();
-        await DenyAsync();
-        await NoLongerWaitingAsync();
-        await AuthorityAsync();
-        await ExpiryAsync();
-        await TurnEndAsync();
-        await UnknownAsync();
-        await OneAnswerAtATimeAsync();
-        Console.WriteLine("PASS HermesApproval: parsed, approved once or denied, no longer waiting, expired, closed, unknown and one answer at a time");
-        await RestartAsync();
-        await CutAsync();
-        await SavedByAnEarlierVersionAsync();
-        await UnsaidWaitAsync();
-        await AnswerOutAtDeadlineAsync();
-        await UnknownThenDeadlineAsync();
-        await WireAsync();
-        Console.WriteLine("PASS HermesApproval: held again after a restart, judged again when an earlier version saved it, denied only when not all shown, unsaid waits, late answers and the wire");
+        // A line each, so the budget per check times each scenario by itself.
+        foreach (var (scenario, proves) in new (Func<Task>, string)[]
+        {
+            (ApproveAsync, "a request is told as new and approved once, at its run's route, with the outcome below it"),
+            (DenyAsync, "a request Hermes advised against is denied"),
+            (NoLongerWaitingAsync, "one answered elsewhere is no longer waiting, and nothing more is sent"),
+            (AuthorityAsync, "session authority takes an answer with its generation, and one already resolved is never said approved"),
+            (ExpiryAsync, "one past Hermes's wait expires and isn't answered"),
+            (TurnEndAsync, "one whose turn ended is closed"),
+            (UnknownAsync, "an answer that may not have arrived is said so, never sent again by itself, and can be given again"),
+            (OneAnswerAtATimeAsync, "one answer at a time, to a request in its own conversation"),
+            (RestartAsync, "one pending at a restart is held and answered again, or closed when its run ended meanwhile"),
+            (CutAsync, "a command cut short can only be denied"),
+            (SavedByAnEarlierVersionAsync, "one an earlier version saved is judged again when it is held again"),
+            (UnsaidWaitAsync, "with no wait said by Hermes there is no deadline, and it closes with its turn"),
+            (AnswerOutAtDeadlineAsync, "a deadline that passes while an answer is out waits for that answer, then closes the request"),
+            (UnknownThenDeadlineAsync, "an answer of unknown outcome is closed at the deadline, never said expired"),
+            (WireAsync, "on the wire a client of protocol 32 answers, and only a request carries the approval"),
+        })
+        {
+            await scenario();
+            Console.WriteLine("PASS HermesApproval: " + proves);
+        }
     }
 
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
@@ -136,6 +142,7 @@ internal static class HermesApprovalChecks
         var deny = JsonNode.Parse(HermesClient.ApprovalBody(fenced!, approve: false))!.AsObject();
         Check(deny.Select(p => p.Key).SequenceEqual(["request_id", "execution_generation", "choice"]) && deny["choice"]!.GetValue<string>() == "deny"
             && deny["execution_generation"]!.GetValue<long>() == 3, "exactly the fields session authority takes, with its generation");
+        Console.WriteLine("PASS HermesApproval: a request is parsed with Hermes's wait and generation, cut or hidden text marks it denied only, and an answer has exactly the fields Hermes takes");
     }
 
     // How the command is drawn and when Approve can be pressed: the table the phone's ApprovalsTest holds its own to, and
