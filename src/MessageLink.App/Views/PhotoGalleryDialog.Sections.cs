@@ -2,7 +2,6 @@ using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using MessageLink.Presentation.Services;
 
 namespace MessageLink.App.Views;
@@ -18,17 +17,24 @@ internal sealed partial class PhotoGalleryDialog
     // recording that could not be read is not asked for again each time it is scrolled past.
     private readonly Dictionary<SharedContentItem, FrameworkElement> fileRows = new(ReferenceEqualityComparer.Instance);
     private readonly Button earlier = new() { Content = "Load earlier", HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
-    private readonly StackPanel tabs = new() { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 0, 0, 12) };
+    // Its items' own padding reaches past the edge, so the first word starts where the title does.
+    private readonly SelectorBar tabs = new() { Margin = new Thickness(-12, -8, 0, 4) };
 
     private void AddSections(Grid content)
     {
         foreach (var kind in Enum.GetValues<SharedContentKind>())
         {
-            var button = new ToggleButton { Content = kind.ToString(), Tag = kind, Padding = new Thickness(12, 5, 12, 5) };
-            AutomationProperties.SetName(button, "Show " + kind.ToString().ToLowerInvariant());
-            button.Click += (_, _) => Show(kind);
-            tabs.Children.Add(button);
+            var tab = new SelectorBarItem { Text = kind.ToString(), Tag = kind };
+            tabs.Items.Add(tab);
+            if (kind == section) tabs.SelectedItem = tab;
         }
+        AutomationProperties.SetName(tabs, "Shared content");
+        tabs.SelectionChanged += (_, _) =>
+        {
+            // Ctrl+click on the selected tab clears it, and its content is still what shows.
+            if (tabs.SelectedItem is not { Tag: SharedContentKind kind }) tabs.SelectedItem = tabs.Items.First(tab => (SharedContentKind)tab.Tag == section);
+            else if (kind != section) Show(kind);
+        };
         earlier.Click += async (_, _) => await LoadEarlierAsync();
         linkList.ItemTemplate = LinkTemplate;
         linkList.ItemsSource = links;
@@ -51,7 +57,7 @@ internal sealed partial class PhotoGalleryDialog
     private void Show(SharedContentKind kind)
     {
         // Out of the list at once, not only out of sight: a recording stops when its row leaves the screen (AudioAttachment).
-        if (kind != section) { files.Clear(); LetFileRowsGo(); }
+        files.Clear(); LetFileRowsGo();
         section = kind;
         MarkSection();
         Rebuild();
@@ -61,7 +67,6 @@ internal sealed partial class PhotoGalleryDialog
 
     private void MarkSection()
     {
-        foreach (var tab in tabs.Children.OfType<ToggleButton>()) tab.IsChecked = (SharedContentKind)tab.Tag == section;
         static Visibility When(bool shows) => shows ? Visibility.Visible : Visibility.Collapsed;
         photos.Visibility = When(section == SharedContentKind.Media);
         linkList.Visibility = When(section == SharedContentKind.Links);

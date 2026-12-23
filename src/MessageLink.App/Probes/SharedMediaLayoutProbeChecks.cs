@@ -61,6 +61,12 @@ internal static class SharedMediaLayoutProbeChecks
                 {
                     gallery.ProbeShow(kind);
                     await Task.Delay(120); content.UpdateLayout();
+                    Check(gallery.ProbeTabs.SelectedItem?.Text == kind.ToString() && gallery.ProbePhotos.Visibility == (kind == SharedContentKind.Media ? Visibility.Visible : Visibility.Collapsed),
+                        $"Choosing {kind} did not show it.");
+                    // As Ctrl+click on the selected tab does.
+                    gallery.ProbeTabs.SelectedItem = null;
+                    await Task.Delay(60); content.UpdateLayout();
+                    Check(gallery.ProbeTabs.SelectedItem?.Text == kind.ToString(), $"Clearing the {kind} tab left none selected.");
                     if (kind is not (SharedContentKind.Files or SharedContentKind.Audio)) continue;
                     var list = gallery.ProbeFiles;
                     var rows = SharedContent.Collect(history.Messages, kind);

@@ -365,7 +365,8 @@ internal sealed partial class PhotoGalleryDialog
     internal ListView ProbeFiles => fileList;
     internal TextBlock ProbeStatus => status;
     internal Task ProbeLoadEarlierAsync() => LoadEarlierAsync();
-    internal void ProbeShow(SharedContentKind kind) => Show(kind);
+    internal SelectorBar ProbeTabs => tabs;
+    internal void ProbeShow(SharedContentKind kind) => tabs.SelectedItem = tabs.Items.First(tab => (SharedContentKind)tab.Tag == kind);
     internal void ProbeSort(bool oldest) { oldestFirst = oldest; Rebuild(); }
     internal GridView ProbePhotos => photos;
     internal Grid? ProbeTitle => dialog?.Title as Grid;

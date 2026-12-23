@@ -17,15 +17,9 @@ public sealed class UniversalSearchBackend(ISearchBackend archive, LocalSearchCa
     // would show twice or never.
     private sealed record Place(DateTimeOffset? Time, string ChatId, string? MessageId);
     private sealed record Cursor(string Request, int Generation, string? ArchiveNext, bool ArchiveDone, SearchHit[] Buffer, Place? LastLocal);
-    private static readonly string[] SessionServices = ["Messenger", "Instagram", "Voice"];
-    // Instagram's and Voice's recent conversations are in the catalogue from their saved copies too, once the app puts them
-    // there (SavedSearchSeeding); Messenger's are its helper's own store.
-    public string SearchScopeDescription => kept is null
-        ? "Searches Google Messages history saved on this PC, the Messenger, Instagram and Voice messages opened since Message Link started, and call records."
-        : $"Searches Google Messages and {kept.Covers} history saved on this PC, the " +
-          $"{Join([.. SessionServices.Where(service => service != kept.Covers)])} messages opened since Message Link started" +
-          (catalog.HoldsSavedCopies && kept.Covers == "Messenger" ? " or kept on this PC" : "") + ", and call records.";
-    private static string Join(string[] names) => names.Length < 2 ? string.Concat(names) : string.Join(", ", names[..^1]) + " and " + names[^1];
+    // Only what a search can miss. Google Messages and Messenger answer from a history kept for them; these two from what the
+    // catalogue holds: messages loaded since the app started and saved copies of recent conversations (SavedSearchSeeding).
+    public string SearchScopeDescription => "Google Voice and Instagram: recent messages only.";
     private const int PageSize = 30;
 
     public async Task<Page<SearchHit>> SearchAsync(SearchRequest request, string? cursor = null, CancellationToken cancellationToken = default)
