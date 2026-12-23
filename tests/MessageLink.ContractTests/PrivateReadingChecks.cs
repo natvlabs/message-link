@@ -337,39 +337,20 @@ internal static class PrivateReadingChecks
         // The chat console (mlink) reads only when asked, through the gate's explicit writer.
         Check(File.ReadAllText(Path.Combine(app, "..", "MessageLink.Terminal", "Session", "MlinkSession.cs")).Contains("new ExplicitRead(gate.Explicit,", StringComparison.Ordinal));
         // The open conversation's read is VisibleRead's (Presentation), given its writer by the view (checked above);
-        // what it does is VisibleReadChecks'. The order rules below stay checked from its source as well.
+        // what it does is VisibleReadChecks'.
         var view = File.ReadAllText(Path.Combine(app, "ConversationView.ReadState.cs"));
         var read = File.ReadAllText(Path.Combine(root, "src", "MessageLink.Presentation", "Services", "VisibleRead.cs"));
         Check(read.Contains("ports.Reads().MarkReadAsync(", StringComparison.Ordinal) && !read.Contains("Router", StringComparison.Ordinal) && !view.Contains("Router", StringComparison.Ordinal));
-        // A plain conversation of another service than Google is shown read only once its service said it can be: shown
-        // first, a refused read would flicker. Nor between the service's yes and its read being taken: seeing it only
-        // undoes Mark unread and a snooze there (ApplySeen), and a read the service then fails would be drawn read and
-        // unread again.
-        Check(read.Contains("var localAttempt = chat is null || !shownFirst ? 0 : chats.ApplyPendingRead(chatId, activityAtRead);", StringComparison.Ordinal)
-            && read.IndexOf("allowed = await ports.Reads().CanMarkReadAsync(chatId, request.Token);", StringComparison.Ordinal) is var asked and > 0
-            && read.IndexOf("if (chat is not null) chats.ApplySeen(chatId);", asked, StringComparison.Ordinal) is var seen and > 0
-            && read.IndexOf("if (!allowed) return;", seen, StringComparison.Ordinal) > seen
-            && read.IndexOf("ports.Reads().MarkReadAsync(chatId, message.Id, request.Token);", asked, StringComparison.Ordinal) is var told && told > seen
-            && !read[asked..told].Contains("ApplyPendingRead", StringComparison.Ordinal));
         // Every conversation, Google's included, is read against its own service's live connection, not only the
         // launch's connect: a launch that met the server renewing Google's sign-in would otherwise read no plain Google
         // chat for the whole session.
         Check(view.Contains("private static bool OwnServiceConnected(string id) => App.Ports.ProviderConnectionsIfAny?.IsConnected(id) == true;", StringComparison.Ordinal)
             && view.Contains("ServiceConnected: ReadConnected,", StringComparison.Ordinal));
-        // A plain conversation whose service has just connected is not read from what it showed before the connection:
-        // the read waits for the reload the connection starts (or ReloadWait), before the message is chosen and again
-        // after the delay.
+        // The view says when a service connects and when the reload that starts has settled, which the read waits for.
         var shell = File.ReadAllText(Path.Combine(app, "ConversationView.xaml.cs"));
         var motion = File.ReadAllText(Path.Combine(app, "ConversationView.Motion.cs"));
-        Check(read.IndexOf("if (ReloadAwaited(chatId)) return;", StringComparison.Ordinal) is var held and > 0
-            && held < read.IndexOf("var message = history.Messages.LastOrDefault(", StringComparison.Ordinal)
-            && read.Contains("history.ActiveChatId != chatId || ReloadAwaited(chatId)) return;", StringComparison.Ordinal)
-            && shell.Contains("if (visibleRead.ServiceConnected(scope))", StringComparison.Ordinal)
+        Check(shell.Contains("if (visibleRead.ServiceConnected(scope))", StringComparison.Ordinal)
             && motion.Contains("{ visibleRead.HistorySettled(); ScheduleVisibleRead(); }", StringComparison.Ordinal));
-        // A merged conversation tells its unread members first: the rest stop when another conversation is opened, and
-        // a Voice missed call listed last would stay bold.
-        Check(read.IndexOf("pending = [.. pending.OrderByDescending(entry => unreadNow.Contains(entry.Message.ChatId))];", StringComparison.Ordinal) is var ordered and > 0
-            && ordered < read.IndexOf("for (var i = 0; i < pending.Count; i++)", StringComparison.Ordinal));
         Check(File.ReadAllText(Path.Combine(root, "src", "MessageLink.Backends", "Services", "Messenger", "MessagingRouter.cs")).Contains("PrivateReadingGate.Refuses(reading, chatId, \"read\")", StringComparison.Ordinal));
         Check(File.ReadAllText(Path.Combine(root, "src", "MessageLink.Backends", "Services", "Messenger", "TypingRouter.cs")).Contains("PrivateReadingGate.Refuses(reading, chatId, \"typing\")", StringComparison.Ordinal));
         Console.WriteLine("PASS Every read and typing call in the app goes through the private reading gate, and the routers refuse one that did not");

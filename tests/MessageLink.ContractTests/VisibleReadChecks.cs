@@ -144,7 +144,17 @@ internal static class VisibleReadChecks
         f.Read.HistorySettled();
         await f.Read.ScheduleAsync();
         Check(f.Reads.Marks.Count == 1);
-        Console.WriteLine("PASS A read waits for the reload its service's connection starts, and is told once it settles");
+        // A connection during the settle holds that read too: the second look at the screen is the one after it.
+        await using var late = await Fixture.OpenAsync([chat], chat);
+        late.Read.HistorySettled();
+        var looks = 0;
+        late.Present = () => { if (++looks == 2) late.Read.ServiceConnected(ProviderScopes.Messenger); return true; };
+        await late.Read.ScheduleAsync();
+        Check(looks == 2 && late.Reads.Marks.Count == 0 && late.Reads.Asks == 0);
+        late.Read.HistorySettled();
+        await late.Read.ScheduleAsync();
+        Check(late.Reads.Marks.Count == 1);
+        Console.WriteLine("PASS A read waits for the reload its service's connection starts, also one made as the read settles, and is told once it settles");
     }
 
     // Google's read is shown before its service is told and put back if the marker fails; nothing asks Google whether
@@ -199,11 +209,12 @@ internal static class VisibleReadChecks
     // only once the marker was taken. Mark unread is undone by seeing it either way.
     private static async Task OthersShownWhenTakenAsync()
     {
-        var chat = Chat("instagram:request", "Instagram", 5, unread: 1);
+        var chat = Chat("instagram:request", "Instagram", 5, unread: 1) with { IsMarkedUnread = true };
         await using var f = await Fixture.OpenAsync([chat], chat);
         f.Reads.Unavailable.Add(chat.Id);
         await f.Read.ScheduleAsync();
         Check(f.Reads.Asks == 1 && f.Reads.Marks.Count == 0 && f.Chats.Inbox.UnreadChatCount == 1);
+        Check(!f.Chats.Inbox.AllLoadedChats.Single(c => c.Id == chat.Id).IsMarkedUnread);
         f.Reads.Unavailable.Clear(); f.Reads.Throw.Add(chat.Id);
         var during = -1;
         f.Reads.During = () => during = f.Chats.Inbox.UnreadChatCount;
@@ -212,7 +223,7 @@ internal static class VisibleReadChecks
         f.Reads.Throw.Clear();
         await f.Read.ScheduleAsync();
         Check(during == 1 && f.Chats.Inbox.UnreadChatCount == 0 && f.Reads.Marks.Count == 2);
-        Console.WriteLine("PASS Another service's read is asked first, never shown when refused or failed, and shown once taken");
+        Console.WriteLine("PASS Another service's read is asked first, never shown when refused or failed, and shown once taken; seeing it undoes Mark unread even when refused");
     }
 
     // A read the service took and then lost: within the grace it is not told again; once the grace is over and the
