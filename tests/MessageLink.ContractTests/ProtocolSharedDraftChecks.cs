@@ -29,6 +29,7 @@ internal static class ProtocolSharedDraftChecks
         await ClosedAndUntouchedAsync();
         await TypingWinsAsync();
         await CaretWinsAsync();
+        await WaitingUnderAnotherServiceAsync();
         await QuitAndSwitchFlushAsync();
         await FlushDuringRemoteApplyAsync();
         await PutsAreCoalescedAsync();
@@ -300,6 +301,65 @@ internal static class ProtocolSharedDraftChecks
         Check(onB.Text == "typed at the caret");
         Check(await b.ReplicaTextAsync(chat) == "typed at the caret");
         Console.WriteLine("PASS A draft that comes while the caret is in the box waits, and is taken when the caret leaves unless words were typed");
+    }
+
+    // ---- A merged conversation's box showing the draft of another of its services ----
+
+    private static async Task WaitingUnderAnotherServiceAsync()
+    {
+        using var root = new Folder();
+        using var host = new TestServer();
+        using var a = new Rig(host, root.Sub("a"));
+        using var b = new Rig(host, root.Sub("b"));
+        await a.ReadyAsync();
+        await b.ReadyAsync();
+        const string waits = "google-direct:waits", sends = "google-direct:sends";
+        var onA = a.Composer();
+        var onB = b.Composer();
+        async Task WriteOnAAsync(string words)
+        {
+            await onA.SelectAsync(waits);
+            onA.Text = words;
+            await SwitchAwayAsync(onA);
+        }
+        await WriteOnAAsync("from A");
+        await Until(async () => await b.ReplicaTextAsync(waits) == "from A", "A's draft on B");
+        await onB.SelectAsync(sends);
+        await onB.ShowWaitingDraftAsync([waits, sends]);
+        Check(onB.Text == "from A" && onB.ChatId == sends);
+        // Untouched, it follows what A does with the draft: changed, then sent.
+        await WriteOnAAsync("from A, changed");
+        await Until(() => onB.Text == "from A, changed", "B's box taking A's change");
+        await WriteOnAAsync("");
+        await Until(() => onB.Text == "", "B's box taking the clearing");
+        // The caret holds the words, as in any box, and nothing is saved over A's.
+        await WriteOnAAsync("A writes again");
+        await Until(async () => await b.ReplicaTextAsync(waits) == "A writes again", "A's new draft on B");
+        await onB.ShowWaitingDraftAsync([waits, sends]);
+        onB.InputFocused = true;
+        await WriteOnAAsync("A writes on");
+        await Until(() => b.Lines.Has("^drafts remote applied=0 kept=1$"), "B told");
+        Check(onB.Text == "A writes again" && await onB.FlushDraftsAsync());
+        await b.SettledAsync("B's saves");
+        Check(await HostTextAsync(host, waits) == "A writes on");
+        // Written in on B, they are the draft of the service B sends with. A's newer words are not what B took, so they stay.
+        onB.Text = "A writes again, and B";
+        Check(await onB.FlushDraftAsync(sends));
+        await HostHoldsAsync(host, sends, "A writes again, and B", "B's draft");
+        await b.SettledAsync("B's draft");
+        Check(await HostTextAsync(host, waits) == "A writes on" && await b.ReplicaTextAsync(waits) == "A writes on");
+        // With nothing written since, they move: one draft, on every device.
+        onB.InputFocused = false;
+        onB.Text = "";
+        Check(await onB.FlushDraftAsync(sends));
+        await onB.ShowWaitingDraftAsync([waits, sends]);
+        Check(onB.Text == "A writes on");
+        onB.Text = "A writes on, and B sends it";
+        Check(await onB.FlushDraftAsync(sends));
+        await HostHoldsAsync(host, sends, "A writes on, and B sends it", "the words under B's service");
+        await HostHoldsAsync(host, waits, null, "the words gone from the other");
+        Check(a.Sender.Sends == 0 && b.Sender.Sends == 0);
+        Console.WriteLine("PASS A box showing the draft of a merged conversation's other service follows it, and moves it only when nobody has written there since");
     }
 
     // ---- Leaving and quitting ----

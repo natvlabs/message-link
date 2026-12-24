@@ -16,7 +16,38 @@ internal static class InboxStateChecks
         await PinnedAsync();
         await MergedRowsAsync();
         await FindLoadedAsync();
+        await IncludeAsync();
         await LinkedCallsUnreadAsync();
+    }
+
+    // A conversation opened by starting a chat with its person comes as the service says it, with none of what the person set for it here. The row the
+    // list already holds keeps those, and its newer line.
+    private static async Task IncludeAsync()
+    {
+        var line = new ChatMessage("line", "known", "p-known", "Synthetic", Start, "line", "Synthetic words", "text", false, false, false, null, null, [], [],
+            new(null, null, null, null, new Dictionary<string, bool?>()));
+        var known = Chat("known", 60) with
+        {
+            Title = "Name given here", Participants = [new("p-known", "Name given here")], IsPinned = true, IsMuted = true, MutedUntil = Start.AddHours(2),
+            IsMarkedUnread = true, SnoozedUntil = Start.AddHours(1), Preview = line,
+        };
+        var plain = Chat("known", 60) with { ExpectedTransport = "RCS" };
+        var state = new PrivateState(new MemoryState(), new FakeTokens("synthetic-credential"));
+        using var inbox = new InboxState(new Reader([known]), state, clock: new ManualClock(Start));
+        await inbox.RefreshAsync(announce: false);
+        inbox.Include(plain);
+        Check(Row(inbox, "known") is { Title: "Name given here", IsPinned: true, IsMuted: true, IsMarkedUnread: true } row && row.MutedUntil == Start.AddHours(2) &&
+            row.SnoozedUntil == Start.AddHours(1) && row.Participants.Single().DisplayName == "Name given here", "a started chat's row keeps what was set for it here");
+        Check(Row(inbox, "known") is { ExpectedTransport: "RCS", Preview.Id: "line" }, "it takes what the service says, and keeps the line known for the same activity");
+        // The service's answer was read before the newest message reached the list.
+        inbox.Include(plain with { LastActivity = Start.AddMinutes(-5), Preview = line with { Id = "older", Timestamp = Start.AddMinutes(-5) } });
+        Check(Row(inbox, "known") is { Preview.Id: "line" } newest && newest.LastActivity == Start, "an older answer replaced a newer row");
+        // Reading it ends the snooze and the mark, which it can only if the row still says it has them.
+        string? cleared = null, unsnoozed = null;
+        inbox.MarkedUnreadCleared += (_, id) => cleared = id; inbox.SnoozeCleared += (_, id) => unsnoozed = id;
+        inbox.ApplySeen("known");
+        Check(cleared == "known" && unsnoozed == "known", "reading a started chat ends its snooze and its mark");
+        Console.WriteLine("PASS Inbox state: a conversation started again keeps its name, pin, mute, snooze and mark, and an older answer never replaces a newer row");
     }
 
     // What a shown row stands for, as the window's list asks it once per row: a merge's members are shown only through its row, a filter matches the

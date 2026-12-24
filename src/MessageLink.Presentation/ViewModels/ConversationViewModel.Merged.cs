@@ -22,6 +22,25 @@ public sealed partial class ConversationViewModel
     public static bool AutomaticRouteMayMove(bool composerReady, bool hasText, bool hasReply, bool hasAttachments, bool hasRecording) =>
         composerReady && !hasText && !hasReply && !hasAttachments && !hasRecording;
     public event EventHandler<string?>? SendChatChanged;
+    /// <summary>A merged conversation was opened and its history has said which service it sends with: the time to look for a draft waiting under another (<see cref="ShowWaitingDraftAsync"/>).</summary>
+    public event EventHandler? RouteSettled;
+    /// <summary>
+    /// The merged conversation's box, once its route is settled: the draft waiting under another of its services when the one it sends with has none
+    /// (<see cref="ComposerViewModel.ShowWaitingDraftAsync"/>). The words are not a reason to choose a service, so the route is taken as the history left it before they show.
+    /// From then they hold it, as any words in the box do.
+    /// </summary>
+    /// <param name="selected">The composer's last change of route, done.</param>
+    public async Task ShowWaitingDraftAsync(ComposerViewModel composer, Func<Task> selected)
+    {
+        var visit = generation;
+        // A route that moved while the composer was still opening the one before waits for it (AutomaticRouteMayMove).
+        await selected();
+        if (visit != generation || sendChatId is null) return;
+        RefreshAutomaticSendRoute();
+        await selected();
+        if (visit != generation || CanChangeAutomaticRoute?.Invoke() != true || composer.ChatId != sendChatId || CurrentChat is not { } chat) return;
+        await composer.ShowWaitingDraftAsync(chat.MemberChatIds);
+    }
     public bool ContainsChat(string? id) => id is not null && (id == ActiveChatId || IsMerged &&
         (CurrentChat?.MemberChatIds.Contains(id) == true || merges?.DisplayId(id) == ActiveChatId));
     public ChatSummary SourceChat(string id) => merges?.Source(id) ?? CurrentChat!;

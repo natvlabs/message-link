@@ -575,14 +575,16 @@ public sealed partial class InboxState(IChatReader reader, PrivateState? state =
 
     /// <summary>
     /// Adds a conversation no page has loaded yet (a new conversation, one opened from outside the list), or replaces the loaded row,
-    /// keeping its pin and mute: they are local preferences the service's summary doesn't carry.
+    /// keeping what the person set for it (<see cref="WithShared"/>), which the service's summary doesn't carry, and its known line. A summary
+    /// read before the loaded row's newest activity replaces nothing.
     /// </summary>
     public void Include(ChatSummary chat)
     {
         if (MergedConversations.IsMerged(chat.Id) || chat.DefaultMemberChatId == chat.Id) { Publish(); return; }
         var index = loaded.FindIndex(c => c.Id == chat.Id);
-        if (index >= 0) loaded[index] = chat with { IsPinned = loaded[index].IsPinned, IsMuted = loaded[index].IsMuted };
-        else loaded.Add(chat);
+        if (index < 0) loaded.Add(chat);
+        else if (loaded[index] is var known && !(known.LastActivity > (chat.LastActivity ?? DateTimeOffset.MinValue)))
+            loaded[index] = KeepKnownPreview(WithShared(chat, known), known);
         // A newly created empty conversation may not yet appear in the phone's inbox response.
         Publish();
     }

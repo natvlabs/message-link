@@ -81,6 +81,49 @@ internal static class SendEchoChecks
             Check(failures.Count == 1 && System.Text.RegularExpressions.Regex.IsMatch(failures[0], $"^send outcome={word} ms=\\d+ service=messenger$"));
         }
         Console.WriteLine("PASS A send reports confirmed, unconfirmed, failed or unknown once, in fixed words and milliseconds");
+        await ChangedSinceAsync();
+    }
+
+    // What a view keeps of a confirmed send only fills the gap until the history holds it. A message edited, reacted to or deleted elsewhere while the
+    // view shows another conversation is drawn as the history has it, in the view it was sent from and in one that has not opened it yet.
+    private static async Task ChangedSinceAsync()
+    {
+        var backend = new Backend { Accept = true };
+        ChatMessage sent = new("transaction-1", "c", "me", null, DateTimeOffset.UtcNow, "z1", "first words", "text", true, false, false, null, null, [], [],
+            new("SUCCESS", null, null, null, new Dictionary<string, bool?>()));
+        using var outbox = new Outbox(backend, followUpDelays: [], lookupStep: TimeSpan.FromMilliseconds(10));
+        var kept = new ConversationCache();
+        using var from = new ConversationViewModel(backend, kept); using var other = new ConversationViewModel(backend, kept); using var away = new ConversationViewModel(backend, kept);
+        var elsewhere = backend.Chat with { Id = "d" };
+        foreach (var view in new[] { from, other, away }) view.AttachOutbox(outbox);
+        await from.OpenAsync(backend.Chat); await other.OpenAsync(elsewhere); await away.OpenAsync(elsewhere);
+        // The service confirms the send before any history holds it: it stays drawn.
+        backend.Known = [sent];
+        await outbox.SendAsync("c", "first words");
+        Check(!outbox.HasUnsettled && from.Messages.Single().Message is { Id: "transaction-1", Text: "first words" });
+        await from.OpenAsync(elsewhere);
+        await from.OpenAsync(backend.Chat);
+        Check(from.Messages.Single().Message.Text == "first words");
+
+        await from.OpenAsync(elsewhere);
+        backend.Rows = [sent with { Text = "edited words", EditedAt = DateTimeOffset.UtcNow, Reactions = [new("❤️", "them")] }];
+        RealtimeEvent[] edited = [new(RealtimeKind.MessageChanged, "c", ["transaction-1"], false)];
+        kept.Invalidate(edited, false);
+        await from.ApplyEventsAsync(backend, edited, false, default); await other.ApplyEventsAsync(backend, edited, false, default);
+        foreach (var view in new[] { from, other })
+        {
+            await view.OpenAsync(backend.Chat);
+            Check(view.Messages.Single().Message is { Text: "edited words", Reactions.Count: 1 });
+        }
+
+        // Deleted while the service was not connected here, so the batch only passed the view by.
+        backend.Rows = [];
+        RealtimeEvent[] deleted = [new(RealtimeKind.MessageDeleted, "c", ["transaction-1"])];
+        kept.Invalidate(deleted, false);
+        away.PassedBy(deleted, false);
+        await away.OpenAsync(backend.Chat);
+        Check(away.Messages.Count == 0);
+        Console.WriteLine("PASS A sent message changed or deleted elsewhere is drawn as it is now, in every view, and one the history does not hold yet stays drawn");
     }
 
     private static void Check(bool value) { if (!value) throw new Exception("Send echo assertion failed"); }
@@ -91,13 +134,14 @@ internal static class SendEchoChecks
         public bool Accept, Unknown;
         public int Sends;
         public ChatSummary Chat { get; } = new("c", "a", "Chat", "Network", "single", null, 0, false, false, false, false, null, null, [], null, null, ChatCapabilities.Unknown, [], 0);
-        public ChatMessage[] Rows = [];
-        public Task<ChatSummary> GetChatAsync(string chatId, CancellationToken cancellationToken = default) => Task.FromResult(Chat);
+        // The history, and what only a lookup by id finds.
+        public ChatMessage[] Rows = [], Known = [];
+        public Task<ChatSummary> GetChatAsync(string chatId, CancellationToken cancellationToken = default) => Task.FromResult(Chat with { Id = chatId });
         public Task<Page<ChatSummary>> GetChatsAsync(string? olderThan = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<Page<ChatMessage>> GetMessagesAsync(string chatId, string? olderThan = null, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new Page<ChatMessage>(Rows, false, null, null));
+            Task.FromResult(new Page<ChatMessage>([.. Rows.Where(m => m.ChatId == chatId)], false, null, null));
         public Task<ChatMessage> ResolveMessageAsync(string chatId, string messageId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Rows.First(m => m.Id == messageId));
+            Task.FromResult(Rows.Concat(Known).First(m => m.Id == messageId));
         public Task<SendPermission> GetSendPermissionAsync(string chatId, CancellationToken cancellationToken = default) => Task.FromResult(new SendPermission(true, $"test"));
         public async Task<SendReceipt> SendTextAsync(string chatId, string text, CancellationToken cancellationToken = default)
         {

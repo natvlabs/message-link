@@ -53,9 +53,9 @@ internal sealed class ListFollower : IListFollower, IChatReader, ILinkPreviewLoa
     private readonly SemaphoreSlim saving = new(1, 1);
     // A follow's changes until the list has been handed them (FollowAsync).
     private Changes? unpresented;
-    // Conversations the server said it deleted, and when: a row it built before the deletion and announced after it is not taken (one that moved
-    // since, a conversation that came back with a message, is). Kept a minute.
-    private readonly Dictionary<string, DateTimeOffset> deletedAt = new(StringComparer.Ordinal);
+    // Conversations the server said it deleted, and when it did: a row it built before the deletion and announced after it is not taken (one that moved
+    // since, a conversation that came back with a message, is). Kept a minute from when it was heard here, which a connection that was away makes later.
+    private readonly Dictionary<string, (DateTimeOffset At, DateTimeOffset Heard)> deletions = new(StringComparer.Ordinal);
     private static readonly TimeSpan DeletionKept = TimeSpan.FromMinutes(1);
 
     public ListFollower(ProtocolClient client, IChatReader server, PrivateState state, Action<string> log)
@@ -83,7 +83,7 @@ internal sealed class ListFollower : IListFollower, IChatReader, ILinkPreviewLoa
     {
         if (change.Kind != RealtimeKind.ChatDeleted) return;
         var ids = (change.ChatId is { } one ? [one] : Array.Empty<string>()).Concat(change.Ids ?? []).Distinct(StringComparer.Ordinal).ToArray();
-        if (ids.Length > 0) Enqueue(new Gone(ids, DateTimeOffset.UtcNow));
+        if (ids.Length > 0) Enqueue(new Gone(ids, change.ReceivedAt ?? DateTimeOffset.UtcNow));
     }
 
     // Taken at the next follow, which the resync's own pass makes anyway.
@@ -303,9 +303,8 @@ internal sealed class ListFollower : IListFollower, IChatReader, ILinkPreviewLoa
     // A row of a conversation the server said it deleted, built before the deletion: its activity is no later than the deletion. Under the turn.
     private bool Outdated(ChatSummary row)
     {
-        if (!deletedAt.TryGetValue(row.Id, out var at)) return false;
-        if (DateTimeOffset.UtcNow - at > DeletionKept) { deletedAt.Remove(row.Id); return false; }
-        if ((row.LastActivity ?? DateTimeOffset.MinValue) > at) { deletedAt.Remove(row.Id); return false; }
+        if (!deletions.TryGetValue(row.Id, out var deletion)) return false;
+        if (DateTimeOffset.UtcNow - deletion.Heard > DeletionKept || row.LastActivity > deletion.At) { deletions.Remove(row.Id); return false; }
         log("list kept a deleted conversation out against a row built before its deletion");
         return true;
     }
@@ -320,7 +319,7 @@ internal sealed class ListFollower : IListFollower, IChatReader, ILinkPreviewLoa
                 case Row { Chat: { } row }: changes.Take(row); break;
                 case Row { ChatId: var id }: changes.Remove(id); break;
                 case Gone gone:
-                    foreach (var id in gone.Ids) { changes.Remove(id); deletedAt[id] = gone.At; }
+                    foreach (var id in gone.Ids) { changes.Remove(id); deletions[id] = (gone.At, DateTimeOffset.UtcNow); }
                     break;
                 case Let let: foreach (var id in held.Keys.Where(let.Matches).ToArray()) changes.Remove(id); break;
             }

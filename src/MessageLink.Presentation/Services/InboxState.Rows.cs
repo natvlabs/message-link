@@ -30,7 +30,8 @@ public sealed partial class InboxState
 
     /// <summary>
     /// What a row's draft line shows: nothing while it, or any member of a merged one, is open in a composer, whose words belong to whoever is writing
-    /// them; otherwise the first member's saved draft, then the row's own.
+    /// them; otherwise the first member's saved draft, then the row's own. Opening the row shows the same words when the service it sends with has none of its
+    /// own (<see cref="ComposerDrafts.WaitingInAsync"/>).
     /// </summary>
     public string? DraftLine(ChatSummary row)
     {

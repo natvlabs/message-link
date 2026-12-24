@@ -385,6 +385,7 @@ public sealed partial class ConversationViewModel(IChatReader reader, Conversati
             catch (OperationCanceledException) { }
             catch (Exception ex) { if (version == generation) ReportLoadError(ex, version); }
             finally { if (version == generation) IsBusy = false; }
+            if (version == generation && IsMerged) RouteSettled?.Invoke(this, EventArgs.Empty);
         }
         finally { MarkDrawn(); }
     }

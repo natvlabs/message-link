@@ -28,6 +28,7 @@ internal static class ProtocolSharedMergeChecks
         await VoiceCallsAsync();
         await TwoGroupsAsync();
         await SameChatAsync();
+        await AddLeftOutAsync();
         await LabelsAsync();
         await RedrawAsync();
         await RenamedOpenAsync();
@@ -455,6 +456,54 @@ internal static class ProtocolSharedMergeChecks
             return shown.Contains(mine) && !shown.Contains(x.Id) && !shown.Contains(y.Id) && shown.Contains(z.Id) && !shown.Contains(theirs);
         }, "A's merge on B's list");
         Console.WriteLine("PASS Two devices merge the same conversation at once: one wins, the other's merge is left out, it is told (\"Changed on another device.\" in the window's notice), its list and merges become the winner's, and the label its merge took is handed back");
+    }
+
+    // ---- An addition left out ----
+
+    // B adds a conversation to a merge while cut off, its labels moving to the merge as the window moves them. A had meanwhile unmerged it, or filled it: the
+    // addition is left out, and no conversation is without a label it wore.
+    private static async Task AddLeftOutAsync()
+    {
+        using var root = new Folder();
+        using var host = new TestServer();
+        using var a = new Peer(host, root.Sub("a"));
+        using var b = new Peer(host, root.Sub("b"));
+        await a.ReadyAsync();
+        await b.ReadyAsync();
+        ChatSummary[] ended = [Person("messenger:e1"), Person("messenger:e2")], filled = [Person("messenger:f1"), Person("messenger:f2")];
+        var extra = Enumerable.Range(3, MergedConversations.MaxMembers - 2).Select(i => Person("messenger:f" + i)).ToArray();
+        var (late, later) = (Person("messenger:late"), Person("messenger:later"));
+        using var window = new ListWindow(b, [.. ended, .. filled, late, later], TimeSpan.FromMilliseconds(20));
+        await window.OpenAsync();
+        var unmerged = await a.Merges.MergeAsync("Unmerged elsewhere", ended);
+        var full = await a.Merges.MergeAsync("Filled elsewhere", filled);
+        var family = a.Labels.Create("Family", "teal", applyTo: unmerged);
+        var work = a.Labels.Create("Work", "blue", applyTo: late.Id);
+        a.Labels.Set(later.Id, work.Id, true);
+        await Until(() => b.Merges.GroupIds.Count == 2 && b.Labels.Has(unmerged, family.Id) && b.Labels.Has(later.Id, work.Id), "A's merges and labels on B");
+
+        b.Cut();
+        await a.Merges.UnmergeAsync(unmerged);
+        a.Labels.Follow(unmerged, MembershipMove.Ended, ended.Select(chat => chat.Id));
+        await a.Merges.AddMembersAsync(full, extra);
+        await a.SettledAsync("A's changes sent");
+        foreach (var (id, added) in new[] { (unmerged, late), (full, later) })
+        {
+            await b.Merges.AddMembersAsync(id, [added]);
+            await window.Ui.InvokeAsync(() => { b.Labels.Follow(id, MembershipMove.Joined, b.Merges.Members(id).Select(member => member.Id)); return Task.CompletedTask; });
+            Check(b.Labels.Has(id, work.Id) && !b.Labels.Has(added.Id, work.Id));
+        }
+        b.Mend();
+
+        await Until(() => b.Dropped == 2 && b.Merges.GroupIds.SequenceEqual([full]), "B's additions left out");
+        foreach (var peer in new[] { b, a })
+        {
+            await Until(() => peer.Labels.Has(late.Id, work.Id) && peer.Labels.Has(later.Id, work.Id), "the added conversations' labels back on them");
+            await Until(() => ended.All(chat => peer.Labels.Has(chat.Id, family.Id)) && !peer.Labels.AssignedChatIds.Contains(unmerged), "the unmerged conversations' labels, and none left on the merge");
+        }
+        await b.SettledAsync("B's labels sent");
+        Check((await HostMergesAsync(host)).Single().Members.Length == MergedConversations.MaxMembers && !b.Merges.Members(full).Any(member => member.Id == later.Id), "the filled merge");
+        Console.WriteLine("PASS An addition to a merge that another device unmerged or filled meanwhile is left out, and every conversation wears the labels it had");
     }
 
     // ---- Labels ----

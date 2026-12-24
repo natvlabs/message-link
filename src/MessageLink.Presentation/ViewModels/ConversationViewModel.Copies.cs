@@ -174,9 +174,6 @@ public sealed partial class ConversationViewModel
             else if (!IsNotReady(failed) && initialFailureDelay is null && recoveryRetry is null) Status = Error(failed);
         }
         current = WithCards(current, Copied(current) ?? current);
-        var held = current.Messages.Select(MessageIdentity.Key).ToHashSet(StringComparer.Ordinal);
-        foreach (var key in confirmations.Keys.Where(key => key.IndexOf('\n') is var cut and > 0 && held.Contains(MessageIdentity.Key(key[..cut], key[(cut + 1)..]))).ToArray())
-            confirmations.Remove(key);
         await PeekQuotesAsync(current.Messages, lookup as IMessagePeek, version, token);
         if (version != generation) { if (details is not null) Observe(details); return; }
         var manualRoute = IsMerged ? merges!.Find(current.Chat.Id)?.SendingRoute : null;

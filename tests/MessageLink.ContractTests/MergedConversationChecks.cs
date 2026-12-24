@@ -97,6 +97,7 @@ internal static partial class MergedConversationChecks
         Console.WriteLine("PASS Per-source read targets exclude an unavailable service's rows kept in its thread copy");
         await UnseenMemberIsReadAsync();
         await SavedCopyIsNeverUnreadAsync();
+        await WaitingDraftsAsync();
 
         using (var outbox = new Outbox(f.Backend, []))
         using (var composer = new ComposerViewModel(f.Backend, outbox, f.Backend, f.State))

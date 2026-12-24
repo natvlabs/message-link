@@ -247,6 +247,19 @@ internal static class ProtocolListFollowChecks
                 Check(window.Rows().All(row => row.Id != Id(30)) && session.Conversations.All(row => row.Id != Id(30)), "a row built before its deletion brought the conversation back");
                 Console.WriteLine("PASS A row the server built before deleting its conversation does not bring the conversation back");
 
+                // A device that was away hears of a deletion later than the server made it. The conversation came back with a message in between, so its
+                // row is newer than the deletion and is taken. A row from before the deletion is still not taken, however long ago the deletion was.
+                var deletion = now.AddMinutes(-10);
+                Change(host, Id(31), row => row with { UnreadCount = 6, LastActivity = deletion.AddMinutes(5) });
+                host.Provider.Chats = [.. host.Provider.Chats.Where(row => row.Id != Id(32))];
+                foreach (var id in new[] { Id(31), Id(32) })
+                    host.Log.Append(new RealtimeEvent(RealtimeKind.ChatDeleted, id, [id], ReceivedAt: deletion, Scope: ProviderScopes.Messenger));
+                host.Log.AppendRow(new HistoryRowChange(Id(32), Row(32, now)));
+                host.Log.AppendRow(new HistoryRowChange(Id(31), host.Provider.Chats.Single(row => row.Id == Id(31))));
+                await Until(() => Unread(window.Rows(), Id(31)) == 6 && Unread(session.Conversations, Id(31)) == 6, "the conversation that came back, in both lists");
+                Check(window.Rows().All(row => row.Id != Id(32)) && session.Conversations.All(row => row.Id != Id(32)), "a deletion heard late let in a row from before it");
+                Console.WriteLine("PASS A deletion heard late keeps out only the rows from before it: a conversation that came back since stays in both lists");
+
                 // A catch-up whose feed was read but whose newest page could not be: what the feed brought still reaches the list when it is tried again.
                 host.Provider.FailLists = true;
                 Change(host, Id(240), row => row with { UnreadCount = 4 });

@@ -651,7 +651,7 @@ public sealed partial class MergedConversations
             if (existing.Any(g => g.Id == id)) return existing;
             Validate(existing, distinct);
             return [.. existing, new(id, string.IsNullOrWhiteSpace(title) ? distinct[0].Title : title.Trim(), distinct)];
-        }, makes: id, members: [.. distinct.Select(m => m.Id)]);
+        }, new(id, [.. distinct.Select(m => m.Id)]));
         return id;
     }
     public const int MaxMembers = 8;
@@ -682,7 +682,7 @@ public sealed partial class MergedConversations
                 Members = [.. g.Members, .. distinct],
                 SendingRoute = MergedRoute.Carried(g.SendingRoute, now, seen, adding)
             })];
-        });
+        }, Adding(id, distinct));
     }
     // Nothing already merged, this merge's own members included, and no Voice person whose call records a merge already
     // takes in: one person's call records cannot belong to two histories.
@@ -838,8 +838,8 @@ public sealed partial class MergedConversations
     // The change shows at once (Changed, raised before its write lands), and the task completes once that write has landed, or fails with what failed it;
     // a failed change is undone, which raises Changed again (possibly first, for a write that fails at once: Changed says only that the merges moved). A
     // change that leaves the merges as they were writes nothing and raises nothing.
-    // `makes` and `members`: a new merge's id and its members, for what a client of a server is told if the change is left out (MergesDropped).
-    private async Task ChangeAsync(Func<MergedConversation[], MergedConversation[]> update, string? makes = null, string[]? members = null)
+    // `note`: what a client of a server is told if the change is left out (MergesDropped).
+    private async Task ChangeAsync(Func<MergedConversation[], MergedConversation[]> update, Note? note = null)
     {
         Task saved;
         await gate.WaitAsync();
@@ -847,7 +847,7 @@ public sealed partial class MergedConversations
         {
             // Stale: a client of a server whose replica could not bring it to the server's row refuses changes until it has read the row again.
             if (profile is null || row.Stale || !(await state.EpochAsync()).Holds(profile)) throw new InvalidOperationException(Refused);
-            switch (row.Change(update, new Note(makes, members ?? []), out saved))
+            switch (row.Change(update, note ?? NoNote, out saved))
             {
                 case SharedRowChange.Unavailable: throw new InvalidOperationException(Refused);
                 case SharedRowChange.Unchanged: return;
