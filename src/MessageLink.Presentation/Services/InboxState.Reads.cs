@@ -211,7 +211,7 @@ public sealed partial class InboxState
 
     private async Task TrustServiceAfterGraceAsync(string chatId, long kept)
     {
-        try { await Task.Delay(ReadTrustGrace, lifetime.Token); }
+        try { await Task.Delay(ReadTrustGrace, clock, lifetime.Token); }
         catch (OperationCanceledException) { return; }
         bool Current() => localReads.TryGetValue(chatId, out var read) && read.Confirmed && read.Attempt == kept;
         if (!Current()) return;

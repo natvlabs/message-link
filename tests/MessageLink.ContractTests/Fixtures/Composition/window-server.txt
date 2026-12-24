@@ -1,3 +1,4 @@
+Private reading starts on for: GoogleMessages, Messenger, Instagram, GoogleVoice
 ActivityStream = ActivityStream
 AttachmentTransfers = AttachmentTransfers
 ChatListViewModel = ChatListViewModel

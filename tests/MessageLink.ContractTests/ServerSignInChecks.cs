@@ -9,8 +9,8 @@ using MessageLink.WindowsPlatform;
 // Google's sign-in renewal inside MessageLinkServer.exe. The browser itself is WebView2 and the thread is Windows',
 // which the harness cannot start, so what is checked here is what is plain C#: the queue contract the browser runs
 // through (the same file the app and the server compile), the server's answers to the keeper, and, in the files, that
-// the keeper starts only with --restore, that the Windows library names no WinUI or App SDK, and that the app's adapter
-// is the pass-through it must be. The thread, the context and the browser themselves are checked by
+// the keeper starts only with --restore and that the app's adapter is the pass-through it must be (that the Windows
+// library names no WinUI or App SDK is ProtocolStateChecks'). The thread, the context and the browser are checked by
 // `MessageLinkServer.exe --browser-selftest`.
 internal static class ServerSignInChecks
 {
@@ -21,7 +21,6 @@ internal static class ServerSignInChecks
         await HostAnswersAsync();
         await ReconnectAsync();
         KeeperStartsWithRestore();
-        BrowserLibrary();
         AppAdapter();
         SelfTest();
     }
@@ -286,7 +285,7 @@ internal static class ServerSignInChecks
         // The composed server starts the first account's keeper in one place, the paced restore's own, for both servers.
         var engine = Source("src", "MessageLink.Server", "Composition", "ServerComposition.cs");
         Check(Regex.Matches(engine, "GoogleSignInKeeper>\\(\\)\\.Start\\(").Count == 1, "the keeper is started other than once");
-        Check(Regex.Matches(engine, "StartKeeper\\(stop\\)").Count == 1 && engine.IndexOf("StartKeeper(stop)", StringComparison.Ordinal) > engine.IndexOf("internal async Task PacedRestoreAsync", StringComparison.Ordinal),
+        Check(Regex.Matches(engine, "StartKeeper\\(stop\\)").Count == 1 && InOrder(engine, "internal async Task PacedRestoreAsync", "StartKeeper(stop)"),
             "the keeper is started other than by the paced restore");
         // Where the restore starts it (before the launch's connect and the other providers, as the window starts it as
         // it is built), and the launch's connect holding its mark and ending the load, are asked of the composed servers
@@ -314,59 +313,6 @@ internal static class ServerSignInChecks
         Console.WriteLine("PASS The sign-in keeper is started once, by the restore, ahead of the launch's connect, and a restore runs only with --restore");
     }
 
-    // The Windows library's browser half names WebView2 and nothing of WinUI or the App SDK
-    // (ProtocolStateChecks.WindowsLibrary checks the rest).
-    private static void BrowserLibrary()
-    {
-        var root = RepositoryRoot();
-        var folder = Path.Combine(root, "src", "MessageLink.Windows");
-        var project = Regex.Replace(File.ReadAllText(Path.Combine(folder, "MessageLink.Windows.csproj")), "<!--.*?-->", "", RegexOptions.Singleline);
-        Check(Regex.IsMatch(project, "<TargetFramework>net10\\.0-windows10\\.0\\.\\d+\\.0</TargetFramework>"));
-        foreach (var word in new[] { "WindowsAppSDK", "WinUI", "UseWPF", "UseWindowsForms", ".xaml" })
-            Check(!project.Contains(word, StringComparison.OrdinalIgnoreCase), "the browser library's project names " + word);
-        var webView = Regex.Match(project, "<PackageReference Include=\"Microsoft\\.Web\\.WebView2\" Version=\"(\\d+\\.\\d+\\.\\d+\\.\\d+)\" />");
-        Check(webView.Success, "the browser library does not reference one exact WebView2 version");
-        var webViewVersion = Regex.Escape(webView.Groups[1].Value);
-        Check(project.Contains("<WebView2EnableCsWinRTProjection>true</WebView2EnableCsWinRTProjection>", StringComparison.Ordinal) && !project.Contains("WebView2UseWinRT", StringComparison.Ordinal));
-        var references = Regex.Matches(project, "ProjectReference Include=\"([^\"]+)\"").Select(match => match.Groups[1].Value).ToList();
-        Check(references.Count == 3 && references.All(reference => reference.EndsWith("MessageLink.Core.csproj", StringComparison.Ordinal) || reference.EndsWith("MessageLink.Presentation.csproj", StringComparison.Ordinal) || reference.EndsWith("MessageLink.Backends.csproj", StringComparison.Ordinal)),
-            "the browser library references " + string.Join(", ", references));
-        var locks = File.ReadAllText(Path.Combine(folder, "packages.lock.json"));
-        Check(!Regex.IsMatch(locks, "\"(Microsoft\\.WindowsAppSDK|Microsoft\\.WinUI)[^\"]*\""), "the browser library's packages include the App SDK or WinUI");
-        Check(Regex.IsMatch(locks, "\"Microsoft\\.Web\\.WebView2\": \\{\\s*\"type\": \"Direct\",\\s*\"requested\": \"\\[" + webViewVersion + ", \\)\",\\s*\"resolved\": \"" + webViewVersion + "\""));
-        // The app resolves this one copy, the App SDK's request included (a second would split the runtime files the
-        // app publishes).
-        var appLocks = File.ReadAllText(Path.Combine(root, "src", "MessageLink.App", "packages.lock.json"));
-        var appResolved = Regex.Matches(appLocks, "\"Microsoft\\.Web\\.WebView2\": \\{\\s*\"type\": \"\\w+\",\\s*\"resolved\": \"([^\"]+)\"").Select(match => match.Groups[1].Value).ToList();
-        Check(appResolved.Count > 0 && appResolved.All(version => version == webView.Groups[1].Value), "the app's WebView2 is not the browser library's version");
-        foreach (var source in Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories).Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal) && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal)))
-            Check(!Regex.IsMatch(File.ReadAllText(source), "Microsoft\\.(UI|Windows\\.(AppLifecycle|AppNotifications|ApplicationModel|PushNotifications|Storage|Management|Security|System))|DispatcherQueue"),
-                Path.GetFileName(source) + " names the App SDK, WinUI or a dispatcher queue");
-
-        var built = Directory.EnumerateFiles(Path.Combine(folder, "bin"), "MessageLink.Windows.dll", SearchOption.AllDirectories).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
-        Check(built is not null, "the browser library is not built; build the solution before the harness");
-        using var stream = File.OpenRead(built!);
-        using var pe = new System.Reflection.PortableExecutable.PEReader(stream);
-        var metadata = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
-        var names = metadata.AssemblyReferences.Select(handle => metadata.GetString(metadata.GetAssemblyReference(handle).Name)).ToList();
-        var allowed = new[] { "System.", "MessageLink.", "netstandard", "mscorlib", "WinRT.Runtime", "Microsoft.Windows.SDK.NET", "Microsoft.Web.WebView2.Core" };
-        var foreign = names.Where(name => !allowed.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal))).ToList();
-        Check(foreign.Count == 0, "the browser library's assembly references " + string.Join(", ", foreign));
-
-        // The browser's two files live in the Windows library alone, asking only for a thread; nobody but the app and
-        // the server composes the browser.
-        var recovery = File.ReadAllText(Path.Combine(folder, "GoogleBrowserRecovery.cs"));
-        Check(recovery.Contains("CoreWebView2Controller", StringComparison.Ordinal) && recovery.Contains("HWND_MESSAGE", StringComparison.Ordinal) && !File.Exists(Path.Combine(root, "src", "MessageLink.App", "GoogleBrowserRecovery.cs")));
-        Check(!File.Exists(Path.Combine(root, "src", "MessageLink.App", "WebViewGoogleBrowser.cs")));
-        // Neither the Windows library nor the harness-visible libraries reach back.
-        Check(!File.ReadAllText(Path.Combine(root, "src", "MessageLink.Windows", "MessageLink.Windows.csproj")).Contains("Windows.Browser", StringComparison.Ordinal));
-        Check(File.ReadAllText(Path.Combine(root, "src", "MessageLink.App", "MessageLink.App.csproj")).Contains("MessageLink.Windows.csproj", StringComparison.Ordinal));
-        Check(File.ReadAllText(Path.Combine(root, "src", "MessageLink.Server.Windows", "MessageLink.Server.Windows.csproj")).Contains("MessageLink.Windows.csproj", StringComparison.Ordinal));
-        Check(File.ReadAllText(Path.Combine(root, "MessageLink.slnx")).Contains("MessageLink.Windows.csproj", StringComparison.Ordinal));
-        Check(File.ReadAllText(Path.Combine(root, "src", "MessageLink.Backends", "MessageLink.Backends.csproj")).Contains("InternalsVisibleTo Include=\"MessageLink.Windows\"", StringComparison.Ordinal));
-        Console.WriteLine("PASS The browser library names WebView2 (the App SDK's own version, in its WinRT form) and no WinUI, App SDK or dispatcher queue, in its project, packages, sources and built assembly");
-    }
-
     // The window's thread as the browser sees it: the window's DispatcherQueue, its thread test and the
     // default-priority enqueue, with the rest of the logic in IStaQueue.RunAsync (checked above).
     private static void AppAdapter()
@@ -379,10 +325,6 @@ internal static class ServerSignInChecks
         var app = Source("src", "MessageLink.App", "App.xaml.cs");
         Check(app.Contains("AddSingleton<IGoogleBrowser>(new WebViewGoogleBrowser(new DispatcherStaQueue()))", StringComparison.Ordinal));
         Check(!Regex.IsMatch(app, "IGoogleBrowser, WebViewGoogleBrowser|new WebViewGoogleBrowser\\(\\)"));
-        // The shared queue contract: on the thread it is called as it is, otherwise queued, and a refusal cancels.
-        var contract = Source("src", "MessageLink.Windows", "IStaQueue.cs");
-        Check(contract.Contains("if (OnThread) return action();", StringComparison.Ordinal) && contract.Contains("})) completion.TrySetCanceled();", StringComparison.Ordinal)
-            && contract.Contains("RunContinuationsAsynchronously", StringComparison.Ordinal));
         Console.WriteLine("PASS The app's interface thread reaches the browser through the same DispatcherQueue, thread test and default-priority enqueue");
     }
 

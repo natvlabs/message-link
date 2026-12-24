@@ -47,7 +47,7 @@ internal static class LocalDataHygieneChecks
         save = save[..save.IndexOf("public static void Forget()", StringComparison.Ordinal)];
         Check(save.Contains("WriteFile(key);", StringComparison.Ordinal) && !save.Contains("PasswordVault", StringComparison.Ordinal), "a saved key still goes to Credential Manager");
         var move = giphy[giphy.IndexOf("internal static void MoveFromVault()", StringComparison.Ordinal)..];
-        Check(move.IndexOf("WriteFile(key);", StringComparison.Ordinal) > 0 && move.IndexOf("WriteFile(key);", StringComparison.Ordinal) < move.IndexOf("RemoveFromVault();", StringComparison.Ordinal),
+        Check(InOrder(move, "WriteFile(key);", "RemoveFromVault();"),
             "the vault's key is removed before the file holds it");
         Check(giphy.Contains("new[] { Resource }.Concat(EarlierResources)", StringComparison.Ordinal), "an earlier vault name is not moved");
         // At every launch, so a key nobody uses is still moved before an uninstall; a file that cannot give the key

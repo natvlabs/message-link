@@ -178,7 +178,8 @@ internal static class ServerLocalFixChecks
         Check((await Within(running)).Conversations == 9);
         Check((await Within(slow.Client.MutateAsync<AccountOpParams, AccountRestore>(ProtocolMethods.AccountsMessengerRestore, Op("after")))).Conversations == 9 && slowMessenger.Restores == 1);
 
-        // A server restore that fails is the client's answer too (a fixed code word), and still no second login.
+        // A server restore that fails is the client's answer too (its fixed code word, as the port itself throws it), and
+        // still no second login.
         var failing = new Messenger { Restoring = () => throw new InvalidOperationException("login_failed") };
         var failOnce = new RestoreOnce([RestoreOnce.Messenger]);
         using var failed = ProtocolRig.Start(All(new Fake()) with { MessengerAccount = failing, Restores = failOnce }, "9.9.9");
@@ -186,7 +187,7 @@ internal static class ServerLocalFixChecks
         var asked = failed.Client.MutateAsync<AccountOpParams, AccountRestore>(ProtocolMethods.AccountsMessengerRestore, Op("failure"));
         await Catch(() => failOnce.RunAsync(RestoreOnce.Messenger, () => failing.RestoreAsync(() => false)));
         var failure = await Catch(() => asked);
-        Check(failure is BackendException { Message: "login_failed" } || failure is not null, "the server's failed restore was not the client's answer");
+        Check(failure is InvalidOperationException { Message: "login_failed" }, "the server's failed restore was not the client's answer: " + failure);
         Check(failing.Restores == 1, "a failed server restore was retried for the client");
 
         // A server with no restore of its own (the app's server, a server without --restore): the client's restore is
@@ -500,12 +501,11 @@ internal static class ServerLocalFixChecks
         await Catch(() => journal.ExecuteAsync("op-3", "fp", _ => throw new InvalidOperationException("x"), CancellationToken.None));
         Check(journal.RunningCount == 0);
 
-        // The server's quit and shutdown ask for it: a send in the journal is a send under way, whether or not a helper
-        // has been reached yet.
+        // The server's quit asks for it, and its shutdown follows the quit's rule (ProtocolShutdownChecks): a send in the
+        // journal is a send under way, whether or not a helper has been reached yet.
         var run = Source("src", "MessageLink.Server.Windows", "ServerRun.cs");
         Check(Regex.IsMatch(run, "public string\\? RefuseQuit\\(\\) => HelperConnection\\.MutationsInFlight > 0 \\|\\| Volatile\\.Read\\(ref startup\\)\\?\\.Host\\.Journal\\.RunningCount > 0 \\? \"busy\" : null;"));
-        Check(run.Contains("new ServerShutdown(options.OwnerPid is not null, RefuseQuit,", StringComparison.Ordinal));
-        Console.WriteLine("PASS The journal counts its running operations cheaply (a repeat or a finished one is not another), and the server's quit and host.shutdown are refused as busy while it has any");
+        Console.WriteLine("PASS The journal counts its running operations cheaply (a repeat or a finished one is not another), and the server's quit is refused as busy while it has any");
     }
 
     // ---- The quit waits as long as a stop can take ----
@@ -698,12 +698,12 @@ internal static class ServerLocalFixChecks
         // (ServerCompositionChecks); the pipe's step comes after the first state is complete (the pipe listens only
         // then).
         var run = Source("src", "MessageLink.Server.Windows", "ServerRun.cs");
-        Check(run.IndexOf("step.Took(\"pipe\")", StringComparison.Ordinal) > run.IndexOf("await served.StartAsync()", StringComparison.Ordinal));
+        Check(InOrder(run, "await served.StartAsync()", "step.Took(\"pipe\")"));
         Check(Source("src", "MessageLink.Server", "ProtocolServer.cs").Contains("step.Took(\"host.first_state\")", StringComparison.Ordinal));
         // The warm-up begins once this process holds the lease and the mutex, and reads and writes nothing of the data
         // root.
         var program = Source("src", "MessageLink.Server.Windows", "Program.cs");
-        Check(program.IndexOf("ServerWarmUp.Start();", StringComparison.Ordinal) > program.IndexOf("Refused(\"mutex_held\")", StringComparison.Ordinal));
+        Check(InOrder(program, "Refused(\"mutex_held\")", "ServerWarmUp.Start();"));
         var warm = Source("src", "MessageLink.Server.Windows", "ServerWarmUp.cs");
         Check(!Regex.IsMatch(warm, @"\bFile\.|\bDirectory\.|AppPaths|ServerLease|ClientToken|PrivateState|Sqlite"), "the warm-up touches the data root");
         Console.WriteLine("PASS The start logs each of its steps as 'server compose step=<word> ms=<n>' in order, the pipe's step after the first state, and the warm-up begins after the lease and touches no file");

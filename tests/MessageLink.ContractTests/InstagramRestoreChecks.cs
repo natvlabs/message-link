@@ -22,36 +22,20 @@ internal static class InstagramRestoreChecks
         await SavedSessionProblems();
         await SavedListBesideConnect();
         await BackToBackChatReadsDeduplicate();
-        AccountPort();
+        FailureSentences();
     }
 
-    // The window reaches the account through IInstagramAccount, whose restore (LaunchRestoreChecks) says a failure back as
-    // a sentence rather than as an exception.
-    private static void AccountPort()
+    // A failed restore is said back as a sentence, not an exception (LaunchRestoreChecks), and it is the one Connect
+    // shows: a backend failure's own message, otherwise the code's sentence.
+    private static void FailureSentences()
     {
-        Check(Source("src/MessageLink.Backends/Services/Instagram/InstagramAccountLifecycle.cs").Contains("InstagramBackend.AnySavedSession", StringComparison.Ordinal));
-        // The sentence is the one Connect shows: a backend failure's own message, otherwise the code's sentence.
         Check(InstagramConnectionFailure.SentenceFor(new BackendException(BackendFailure.Unavailable, $"The Instagram helper is not installed."))
             == "The Instagram helper is not installed.");
         Check(InstagramConnectionFailure.SentenceFor(Helper("checkpoint_required")) == InstagramConnectionFailure.Sentence("checkpoint_required"));
         Check(InstagramConnectionFailure.SentenceFor(Helper("invalid_cookies"), true) == InstagramConnectionFailure.Sentence("invalid_cookies", true));
         Check(InstagramConnectionFailure.SentenceFor(new IOException("private text")) == InstagramConnectionFailure.Sentence("IOException"));
-        Check(Source("src/MessageLink.Backends/Services/BackendServices.cs").Contains("AddSingleton<IInstagramAccount, InstagramAccountLifecycle>()", StringComparison.Ordinal));
-
-        // No window code names the concrete backend, except the static saved-session checks that run before a backend
-        // exists (the first-run and startup decisions) and a comment.
-        var app = Path.Combine(RepositoryRoot(), "src", "MessageLink.App");
-        foreach (var path in Directory.EnumerateFiles(app, "*.cs").Where(path => Path.GetFileName(path).StartsWith("MainWindow", StringComparison.Ordinal)
-                     || Path.GetFileName(path).StartsWith("ConversationView", StringComparison.Ordinal)))
-            foreach (var line in File.ReadAllLines(path).Where(line => line.Contains("InstagramBackend", StringComparison.Ordinal)))
-                Check(line.Contains("InstagramBackend.AnySavedSession", StringComparison.Ordinal) || line.TrimStart().StartsWith("//", StringComparison.Ordinal));
-        var instagram = Source("src/MessageLink.App/MainWindow.Instagram.cs");
-        // The window restores nothing itself: the server does, with --restore.
-        Check(!instagram.Contains("SavedSessionProblem", StringComparison.Ordinal) && !instagram.Contains("RestoreAsync(", StringComparison.Ordinal));
-        Console.WriteLine("PASS Instagram account port: a failure is said as the sentence Connect shows; the window holds no backend and restores nothing");
+        Console.WriteLine("PASS Instagram account port: a failure is said as the sentence Connect shows");
     }
-
-    private static string Source(string path) => File.ReadAllText(Path.Combine(RepositoryRoot(), path));
 
     // What the helper answers, as the connection hands it over: its fixed code, through the same sanitizer.
     // The helper's answer of the code to a send, as the transport hands it over.

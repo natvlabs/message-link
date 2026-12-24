@@ -946,37 +946,53 @@ internal static class StandaloneChecks
             // thread opens, writes, flushes and closes a file there, which costs nothing measurable and allocates nothing —
             // so it leaves no counter, no allocation and no collection behind it, and the responsiveness log can only record
             // that the thread was gone. The switch lets that be ruled in or out without a rebuild.
-            var logs = new[]
-            {
-                typeof(MessageLink.App.Services.AppLog),
-                typeof(MessageLink.App.Services.GoogleMessages.GoogleMessagesLog),
-                typeof(MessageLink.App.Services.GoogleVoice.GoogleVoiceLog),
-                typeof(MessageLink.App.Services.Instagram.InstagramLog),
-            };
-            foreach (var log in logs)
-            {
-                var write = log.GetMethod("Write", [typeof(string)]);
-                Check(write is not null && log.GetMethod("Drain", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static) is not null);
-            }
-            // Against the harness's own log (HarnessIsolation), which nothing else writes. On the real one, any Message Link
-            // copy appending between the two reads would fail this check. The first half proves the drain writes at all, so
-            // the second half's unchanged length means the switch held, not that nothing was ever going to arrive.
+            //
+            // Instagram's log has its own suite (InstagramLogChecks), whose check of the run before it needs that log's
+            // first line.
+            var messenger = Path.GetDirectoryName(MessageLink.App.Services.Messenger.MessengerBackend.SessionPath)!;
+            var provider = MessageLink.App.Services.Diagnostics.ProviderLogFile;
+            (string File, Action<string> Write, Action Flush)[] logs =
+            [
+                (MessageLink.App.Services.AppLog.FilePath, MessageLink.App.Services.AppLog.Write, MessageLink.App.Services.AppLog.Flush),
+                (MessageLink.App.Services.AppPaths.Combine("GoogleMessages", provider),
+                    MessageLink.App.Services.GoogleMessages.GoogleMessagesLog.Write, MessageLink.App.Services.GoogleMessages.GoogleMessagesLog.Flush),
+                (Path.Combine(messenger, provider),
+                    MessageLink.App.Services.Messenger.MessengerLog.Write, MessageLink.App.Services.Messenger.MessengerLog.Flush),
+                (MessageLink.App.Services.AppPaths.Combine("GoogleVoice", provider),
+                    MessageLink.App.Services.GoogleVoice.GoogleVoiceLog.Write, MessageLink.App.Services.GoogleVoice.GoogleVoiceLog.Flush),
+            ];
             var recording = MessageLink.App.Services.Diagnostics.Recording;
-            var file = MessageLink.App.Services.AppLog.FilePath;
-            static long Length(string path) { try { return new FileInfo(path).Length; } catch (FileNotFoundException) { return 0; } }
             try
             {
-                MessageLink.App.Services.Diagnostics.Recording = true;
-                var start = Length(file);
-                MessageLink.App.Services.AppLog.Write("contract check line");
-                await Until(() => Length(file) > start);
-                Check(Length(file) > start);
-                MessageLink.App.Services.Diagnostics.Recording = false;
-                var before = Length(file);
-                for (var i = 0; i < 50; i++) MessageLink.App.Services.AppLog.Write("contract check line");
-                // Fixed: the log writes in the background and nothing signals that it has dropped lines it will never write.
-                await Task.Delay(200);
-                Check(Length(file) == before);
+                foreach (var (file, write, flush) in logs)
+                {
+                    // The harness's own log (HarnessIsolation), never the real one.
+                    Check(file.StartsWith(Path.GetFullPath(HarnessIsolation.DataRoot) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+                    string Write(bool recorded)
+                    {
+                        MessageLink.App.Services.Diagnostics.Recording = recorded;
+                        var line = "contract check line " + Guid.NewGuid().ToString("N");
+                        write(line);
+                        return line;
+                    }
+                    // Shared, as a line another check left to this log's drain can still be arriving.
+                    bool Holds(string line)
+                    {
+                        if (!File.Exists(file)) return false;
+                        using var text = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+                        return text.ReadToEnd().Contains(line, StringComparison.Ordinal);
+                    }
+                    // The background drain writes it, with nothing here asking.
+                    var on = Write(true);
+                    await Until(() => Holds(on), file);
+                    // Flush writes what is queued on this thread, so a line not in the file by then was never queued.
+                    var off = Write(false);
+                    flush();
+                    Check(!Holds(off));
+                    var resumed = Write(true);
+                    flush();
+                    Check(Holds(resumed) && !Holds(off));
+                }
             }
             finally { MessageLink.App.Services.Diagnostics.Recording = recording; }
         });

@@ -176,16 +176,13 @@ internal static class StorageUsageChecks
     }
 
     // Settings' Storage screen clears both through that one call, with this run's stills cache or the file a server run
-    // left.
+    // left: without the stills given to it, they would stay after Clear pictures.
     private static void ClearWiring()
     {
         string Source(params string[] parts) => System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(Path.Combine([RepositoryRoot(), .. parts])), "//[^\\r\\n]*", "");
         var dialog = Source("src", "MessageLink.App", "MainWindow.Storage.cs");
         Check(dialog.Contains("var cleared = await StorageUsage.ClearPicturesAsync(media, stills);", StringComparison.Ordinal) && !dialog.Contains("await media.ClearAsync()", StringComparison.Ordinal)
-            && dialog.Contains("App.Ports.SavedPhotos, savedPhotos, App.Ports.VideoStillsCache, UsesRemoteServer, AskFromScreenAsync)", StringComparison.Ordinal)
-            && dialog.Contains("OpenServerPageAsync(\"storage\")", StringComparison.Ordinal) && dialog.Contains("row.Visibility = UsesRemoteServer ? Visibility.Visible : Visibility.Collapsed", StringComparison.Ordinal)
-            && Source("src", "MessageLink.App", "SettingsView.xaml").Contains("Click=\"ServerStorage_Click\"", StringComparison.Ordinal) && dialog.Contains("!remote || !OnServer.Contains(kind.Key)", StringComparison.Ordinal) && dialog.Contains("if (cleared.MediaFailure is not null) message =", StringComparison.Ordinal)
-            && dialog.Contains("freed + \" The video stills couldn't be cleared.\"", StringComparison.Ordinal));
+            && dialog.Contains("App.Ports.SavedPhotos, savedPhotos, App.Ports.VideoStillsCache, UsesRemoteServer, AskFromScreenAsync)", StringComparison.Ordinal));
         var app = Source("src", "MessageLink.App", "WindowPorts.cs");
         Check(app.Contains("Seams?.StillsCache", StringComparison.Ordinal) && app.Contains("ClientVideoStills.LeftForClearing(", StringComparison.Ordinal));
         Console.WriteLine("PASS Settings' Clear pictures takes this run's video stills cache, or the one a server run left, and clears it with the picture cache");

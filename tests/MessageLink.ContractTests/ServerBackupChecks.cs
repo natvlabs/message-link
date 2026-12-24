@@ -337,10 +337,6 @@ internal static partial class ServerBackupChecks
         Check(File.Exists(Path.Combine(paths.PushProject, ServerBackupPaths.FirebaseAccount)) && File.Exists(paths.JoinPause));
         // The page's password hash, as the network server reads it: unsealed in place, never staged in the clear.
         Check(MessageLink.Server.Network.StoredPassword.Read(paths.PagePassword)?.Line == PageHash, "the page's password did not come back");
-        // A server whose password is in its environment keeps its own page password: the backup's is not restored.
-        var (envPaths, _, envOutcome, _) = await RestoreOntoAsync(root, "b-env", made.Folder, written.Name, Password, pagePassword: false,
-            before: target => File.WriteAllText(target.PagePassword, "this server's own"));
-        Check(envOutcome?.Outcome == RestoreOutcomes.Restored && File.ReadAllText(envPaths.PagePassword) == "this server's own", "the backup's page password replaced one in use");
         var restored = new ServerBackupService(paths, protector, made.Folder, null, "9.9.9", _ => { });
         Check(restored.HasPassword && restored.Settings.Install == written.Service.Settings.Install, "the restored server would not go on backing up under its tag");
         // Messenger's pages wait for Messenger, and go in once it is signed in again as the same account.
@@ -353,6 +349,12 @@ internal static partial class ServerBackupChecks
         messenger.Key = Account;
         Check(await PendingImports.TryMessengerAsync(paths, protector, messenger, log.Add) == "imported" && messenger.ImportedPages.Count == 3 && PendingImports.Waiting(paths) == (0, false));
         Console.WriteLine("PASS A server backup restored onto a server with another key: every part comes back sealed under that server's key alone, the shared state and the history start over under new epochs, every scheduled message is held, one still to come saying why, and Messenger's pages wait for the same account");
+
+        // A server whose password is in its environment keeps its own page password: the backup's is not restored.
+        var (envPaths, _, envOutcome, _) = await RestoreOntoAsync(root, "b-env", made.Folder, written.Name, Password, pagePassword: false,
+            before: target => File.WriteAllText(target.PagePassword, "this server's own"));
+        Check(envOutcome?.Outcome == RestoreOutcomes.Restored && File.ReadAllText(envPaths.PagePassword) == "this server's own", "the backup's page password replaced one in use");
+        Console.WriteLine("PASS A restore onto a server whose page password is in its environment leaves that password alone");
     }
 
     // The device list: kept devices come back and their tokens work (data lost, devices intact; new hardware), one
@@ -373,16 +375,18 @@ internal static partial class ServerBackupChecks
         Check(await devices.RevokeAsync(made.Tablet) && !devices.RefusesAsRestored(made.TabletToken));
         Check(!(await RestoredMark.LoadAsync(paths.Restored, protector))!.RefusesAsRestored(SHA256.HashData(made.TabletToken), DateTimeOffset.UtcNow), "the removal was not kept");
         Check(!devices.Restored!.RefusesAsRestored(SHA256.HashData(later), DateTimeOffset.UtcNow + RestoredMark.Window + TimeSpan.FromDays(1)), "the window never ends");
+        Console.WriteLine("PASS The restore's device list: kept devices reconnect with their tokens whatever the keys folder recorded, and a token from after the backup is told the server was restored until a removal or the window says otherwise");
 
         var (one, oneProtector, oneOutcome, _) = await RestoreOntoAsync(root, "devices-review", made.Folder, written.Name, Password, forget: [made.Tablet]);
         var reviewed = await DeviceRegistry.LoadAsync(one.Data, oneProtector, TimeProvider.System, _ => { }, one.Keys);
         Check(reviewed.Count == 1 && reviewed.Has(made.Phone) && !reviewed.Has(made.Tablet) && oneOutcome is { Devices: 1, Forgotten: 1 }, "an unticked device came back");
         Check((await PushRegistry.LoadAsync(one.Data, oneProtector, _ => { }, reviewed.Has)).All().Count == 1);
+        Console.WriteLine("PASS A device unticked in a restore does not come back, and the one kept has its push address");
 
         var (none, noneProtector, noneOutcome, _) = await RestoreOntoAsync(root, "devices-none", made.Folder, written.Name, Password, forget: ["*"]);
         var forgotten = await DeviceRegistry.LoadAsync(none.Data, noneProtector, TimeProvider.System, _ => { }, none.Keys);
         Check(forgotten.Count == 0 && noneOutcome is { Devices: 0, Forgotten: 2 } && (await PushRegistry.LoadAsync(none.Data, noneProtector, _ => { }, forgotten.Has)).All().Count == 0);
-        Console.WriteLine("PASS The restore's device list: kept devices reconnect with their tokens whatever the keys folder recorded, an unticked one is gone with its push address, every one can be forgotten, and a token from after the backup is told the server was restored until a removal or the window says otherwise");
+        Console.WriteLine("PASS A restore can forget every device, and their push addresses go with them");
     }
 
     // A wrong password, a damaged file and a missing one are refused, and nothing is written.
@@ -542,9 +546,11 @@ internal static partial class ServerBackupChecks
             && commit.Moves.Single(move => move.To == paths.Devices).From.StartsWith(dataStaged, StringComparison.Ordinal)
             && commit.Moves.All(move => move.From.StartsWith(move.To.StartsWith(paths.Keys + Path.DirectorySeparatorChar, StringComparison.Ordinal) ? keysStaged : dataStaged, StringComparison.Ordinal)),
             "a file was staged on another disk than its place");
+        Check(commit.Moves.All(move => move.Digest is { Length: 44 }), "a move was listed without what its place will hold");
+        Console.WriteLine("PASS A restore stages each file on its own disk, and lists each move with what its place will hold");
+
         // Lost: the devices' staged copy gone, and its place never written; the key's staged copy gone, and its place
         // still the old key.
-        Check(commit.Moves.All(move => move.Digest is { Length: 44 }), "a move was listed without what its place will hold");
         File.Delete(commit.Moves.Single(move => move.To == paths.Devices).From);
         File.Delete(commit.Moves.Single(move => move.To == paths.TlsKey).From);
         Check(!File.Exists(paths.Devices) && File.ReadAllText(paths.TlsKey) == "the old key");
@@ -576,6 +582,8 @@ internal static partial class ServerBackupChecks
         Check(File.Exists(paths.Devices) && File.ReadAllText(paths.TlsKey).Contains("PRIVATE KEY", StringComparison.Ordinal)
             && (await new SqlitePrivateStateStore(paths.State, protector).KeysAsync("labels:")).Count == 1
             && RestoreStaging.Folders(paths).All(folder => !Directory.Exists(folder)), "the rerun left the server part restored");
+        Console.WriteLine("PASS A staged file lost part way restores again from the same backup, waiting while it can't be opened");
+
         // Lost with the old file still in its place: its staged copy gone, the key there is not the backup's, so it is
         // not taken as moved.
         var kept = NewServer(root, "lost-kept", out var keptProtector);
@@ -589,7 +597,7 @@ internal static partial class ServerBackupChecks
         Check(Opened(await ServerRestore.StartAsync(kept, keptProtector, made.Folder, () => false, log.Add))?.Outcome == RestoreOutcomes.Restored
             && File.ReadAllText(kept.TlsKey).Contains("PRIVATE KEY", StringComparison.Ordinal) && log.Count("^server restore lost moves=\\d+ action=rerun$") == 2,
             "a lost move whose place kept the old file was taken as made");
-        Console.WriteLine("PASS A restore stages each file on its own disk, and a file lost part way restores again from the same backup, waiting while it can't be opened");
+        Console.WriteLine("PASS A staged file lost with the old file still in its place is not taken as moved, and restores again from the same backup");
     }
 
     // A move that fails once the list of moves is written is thrown, never swept or called "nothing was changed": the
@@ -823,6 +831,8 @@ internal static partial class ServerBackupChecks
                 Check(outcome?.Outcome == RestoreOutcomes.Retired && ServerRestore.Pending(paths) == PendingRestore.None && PendingImports.Waiting(paths) == (0, false) && !File.Exists(paths.Devices),
                     $"{target} was restored, or not refused as in an older format");
             }
+        Console.WriteLine("PASS A server's and a PC's backup in an older format, its manifest or only its Messenger pages, are refused as such before anything is staged");
+
         // The server's own check of its latest backup says so too, and the page words each case, none of them as a
         // wrong password or damage.
         var checkFolder = Directory.CreateDirectory(Path.Combine(root, "earlier-check")).FullName;
@@ -843,6 +853,7 @@ internal static partial class ServerBackupChecks
         File.Move(firstPath + ".earlier", firstPath, overwrite: true);
         Check(await service.CheckNowAsync() == "retired" && service.Status().Check == "retired", "the check did not find the older format");
         Check((await service.BackUpNowAsync()).Succeeded && service.Status() is { Check: null, CheckedAt: null }, "a newer backup still said the latest backup is in an older format");
+        Console.WriteLine("PASS The check says a latest backup in an older format is, and a newer backup clears it");
 
         // Staged under the old names: the PC backup's pages, as a restore left them. Refused for good, the batch is
         // marked so and kept whole, and is not tried again or counted as waiting; two servers, each saying so once.
@@ -875,7 +886,7 @@ internal static partial class ServerBackupChecks
         File.Delete(PendingImports.MessengerPagePath(retried, 2));
         Check(await PendingImports.TryMessengerAsync(retried, retriedProtector, new Messenger { Key = Account }, retriedLog.Add) == "failed" && PendingImports.Waiting(retried) == (3, true)
             && !File.Exists(PendingImports.MessengerRefusedPath(retried)), "a failure that may pass marked the batch refused");
-        Console.WriteLine("PASS A server's and a PC's backup in an older format, its manifest or only its Messenger pages, are refused as such before anything is staged, and a newer backup clears the check that found one; Messenger pages staged under the earlier name, or refused for good otherwise, are marked refused, kept whole, said once and never tried again, while a failure that may pass is retried");
+        Console.WriteLine("PASS Messenger pages staged under the earlier name, or refused for good otherwise, are marked refused, kept whole, said once and never tried again, while a failure that may pass is retried");
     }
 
     // Each staged Messenger page, unsealed, changed by `change` and sealed again, as a restore made by an earlier build

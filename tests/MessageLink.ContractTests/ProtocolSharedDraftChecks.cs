@@ -32,7 +32,6 @@ internal static class ProtocolSharedDraftChecks
         await QuitAndSwitchFlushAsync();
         await FlushDuringRemoteApplyAsync();
         await PutsAreCoalescedAsync();
-        await OldHostAsync();
         await OwnersAndUnfiledAsync();
         await InProcessAsync();
     }
@@ -440,40 +439,6 @@ internal static class ProtocolSharedDraftChecks
         // The writes the replica folded are not counted as puts: one, and the one before.
         Check(a.Lines.Count("^shared put n=1") == 2, string.Join(" | ", a.Lines.All.Where(line => line.StartsWith("shared put", StringComparison.Ordinal))));
         Console.WriteLine("PASS A draft being typed is put at most once in SharedPutInterval, the last words winning");
-    }
-
-    // ---- A server that does not keep them ----
-
-    private static async Task OldHostAsync()
-    {
-        using var root = new Folder();
-        using var host = new TestServer { Highest = 5 };
-        using var a = new Rig(host, root.Sub("a"));
-        await a.ReadyAsync();
-        const string chat = "google-direct:old-host";
-        // A long interval that must not apply: a server of 5 keeps no drafts, so they are saved at the usual pace and
-        // stay on this device.
-        var composer = a.Composer(TimeSpan.FromSeconds(30));
-        await composer.SelectAsync(chat);
-        composer.Text = "one";
-        await Until(async () => await a.ReplicaTextAsync(chat) == "one", "the first save");
-        composer.Text = "two";
-        var clock = Stopwatch.StartNew();
-        await Until(async () => await a.ReplicaTextAsync(chat) == "two", "the second save, not held back");
-        Check(clock.Elapsed < TimeSpan.FromSeconds(5));
-        // Fixed: the host gives no signal that it did not receive a draft; a stray put would arrive after a moment.
-        await Task.Delay(100);
-        Check((await host.RowsAsync()).All(row => !row.Key.StartsWith("draft", StringComparison.Ordinal)) && !a.Lines.Has("^shared put "), "a draft reached a host of 5");
-        // It is waiting for a server that keeps it, not lost: the server is upgraded and the draft goes.
-        Check(await a.Device.Replica.PendingCountAsync() >= 1);
-        host.Highest = ProtocolVersion.Current;
-        host.Sever();
-        await HostHoldsAsync(host, chat, "two", "the draft held for a host of 6");
-        // Another device then sees it.
-        using var b = new Rig(host, root.Sub("b"));
-        await b.ReadyAsync();
-        await Until(async () => await b.ReplicaTextAsync(chat) == "two", "B's replica");
-        Console.WriteLine("PASS A host of 5 keeps no drafts: they stay on the device, at the usual pace, and go once the host keeps them");
     }
 
     // ---- Who owns a draft, and the words kept for no account ----

@@ -311,16 +311,13 @@ internal static class GoogleStartupSignInChecks
         Console.WriteLine("PASS An expired sign-in is told to renew it; a pairing that is needed says so; both point to the server's page");
     }
 
-    // The window keeps no renewal of its own: the server's keeper renews, and the window draws every change of the
-    // sign-in state from one event.
+    // The server's keeper renews. The window listens for every change of the account's state, and a refused or lost
+    // sign-in stops its status line.
     private static void WindowWiring()
     {
         var host = Source("src/MessageLink.App/MainWindow.GoogleRecovery.cs");
-        Check(!host.Contains("IGoogleSignInHost", StringComparison.Ordinal) && !host.Contains("GoogleSignInKeeper", StringComparison.Ordinal));
-        Check(host.Contains("private void ShowGoogleSignInState(IGoogleMessagesAccount account)", StringComparison.Ordinal));
-        // It listens for every change of the account's state, and a refused or lost sign-in stops its status line.
         Check(host.Contains("account.Changed += StateChanged;", StringComparison.Ordinal) && host.Contains("Connection.ReportStopped(", StringComparison.Ordinal));
-        Console.WriteLine("PASS The window renews nothing itself and draws the sign-in state from one event");
+        Console.WriteLine("PASS The window draws the sign-in state from one event, and a refused sign-in reaches its status line");
     }
 
     private static string Source(string path) => File.ReadAllText(Path.Combine(RepositoryRoot(), path));

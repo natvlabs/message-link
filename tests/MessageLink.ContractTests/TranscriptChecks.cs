@@ -151,7 +151,7 @@ internal static class TranscriptChecks
         Check(lines[2].ReplyPrefix == "↪ (earlier message)" && lines[3].ReplyPrefix == "↪ (earlier message)");
         var text = ConversationTranscript.ToText("Header", lines, Zone);
         Check(!text.Contains("secret original", StringComparison.Ordinal));
-        Check(text.IndexOf("↪ (earlier message)", StringComparison.Ordinal) < text.IndexOf("Alex: what?", StringComparison.Ordinal));
+        Check(InOrder(text, "↪ (earlier message)", "Alex: what?"));
         Console.WriteLine("PASS A reply quotes its original only from the loaded messages, and otherwise says it answers an earlier message");
     }
 

@@ -25,11 +25,18 @@ internal static partial class MergedConversationChecks
         f.Merges.Observe([.. members, .. calls, .. known]);
         var all = f.Merges.Members(id);
         Expect(all.Count == 227, $"The merge did not take in the person's call records ({all.Count} members).");
-        f.Merges.ServiceRouteLabel(voice);
-        var started = Stopwatch.GetTimestamp();
-        var labels = all.Select(f.Merges.ServiceRouteLabel).ToArray();
-        var ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        Expect(ms < 50, $"Labelling 227 members over 20,000 known conversations took {ms:0} ms.");
+        // The fastest of three renders, each the first after a change to what is known: a paused thread or a collection
+        // spoils one, a walk per member all of them.
+        string[] labels = [];
+        var ms = Enumerable.Range(0, 3).Min(_ =>
+        {
+            f.Merges.Observe([voice with { }]);
+            f.Merges.ServiceRouteLabel(voice);
+            var started = Stopwatch.GetTimestamp();
+            labels = all.Select(f.Merges.ServiceRouteLabel).ToArray();
+            return Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        });
+        Expect(ms < 50, $"Labelling 227 members over 20,000 known conversations took {ms:0} ms at its fastest.");
         Expect(labels.Count(label => label == "Google Voice · Account 1") == 225 &&
             f.Merges.ServiceRouteLabel(voice with { AccountId = "voice-b" }) == "Google Voice · Account 2" &&
             f.Merges.ServiceRouteLabel(voice with { AccountId = "voice-0" }) == "Google Voice · Account 1",

@@ -1,7 +1,8 @@
 using MessageLink.WindowsPlatform;
 
-// First, while nothing else has had a reason to load a graphics driver. "recordings" runs these alone.
-await RecordingWaveformCheck.RunAsync();
+// First, while nothing else has had a reason to load a graphics driver. "recordings" runs these alone, and
+// "--without-recordings" leaves them out, as the harness does (SeparateProgramChecks).
+if (args is not ["--without-recordings"]) await RecordingWaveformCheck.RunAsync();
 if (args is ["recordings"]) return 0;
 
 var protector = new WindowsStateProtector();

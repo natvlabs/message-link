@@ -278,8 +278,8 @@ public static class ProtocolVersion
     /// <summary>
     /// The oldest version a server keeps serving in full (the support window): the server updates nightly and its
     /// clients only when the user installs a release, so every client from here to <see cref="Current"/> is served as
-    /// it was. The floor is the oldest version whose wire is kept as a fixture at or above <see cref="Minimum"/>: 27,
-    /// the phone's. A change that cannot easily support older clients may raise it, with a clear update request when a
+    /// it was. The floor's own wire is kept as a fixture the harness holds this build to: 27, the oldest phone
+    /// build's still in use. A change that cannot easily support older clients may raise it, with a clear update request when a
     /// client cannot be served. Each protocol step checks whether a new client build is needed. Versions from
     /// <see cref="Minimum"/> below it still connect, without the promise.
     /// </summary>

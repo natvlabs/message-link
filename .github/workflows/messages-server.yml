@@ -54,6 +54,7 @@ on:
       - '.github/scripts/install-cosign.sh'
       - 'tools/Publish-ServerRelease.ps1'
       - 'tests/server-release.ps1'
+      - 'tests/linux-install-sign-in.sh'
 
 permissions:
   contents: read
@@ -76,6 +77,7 @@ jobs:
         run: &offline-checks |
           python3 docker/messages-server/tests/check_install.py
           python3 docker/messages-server/tests/check_proxmox.py
+          sh tests/linux-install-sign-in.sh
           python3 integrations/hermes-messagelink/tests/selftest.py
           python3 integrations/hermes-messagelink/tests/setup_selftest.py
 

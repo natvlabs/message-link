@@ -398,23 +398,16 @@ internal static class ProtocolIncomingChecks
             var source = Regex.Replace(Read(path), "//.*", "");
             Check(concrete.All(word => !Regex.IsMatch(source, $"\\b{word}\\b")), path + " names a concrete backend");
         }
-        // The services ask through the ports, with the switch off and on alike.
+        // The services ask through the ports.
         var incoming = Read("src/MessageLink.App/App.IncomingPhotos.cs");
         Check(incoming.Contains("GetService<IMediaPreparer>()", StringComparison.Ordinal) && incoming.Contains("GetService<IIncomingCards>()", StringComparison.Ordinal)
             && incoming.Contains("GetService<ICaughtUpFeed>()", StringComparison.Ordinal) && incoming.Contains("caughtUp.CaughtUp +=", StringComparison.Ordinal));
         Check(Read("src/MessageLink.App/App.RecentPhotos.cs").Contains("GetService<IMediaPreparer>()", StringComparison.Ordinal));
-        var protocol = AppSource.Protocol(root);
-        foreach (var port in new[] { "IMediaPreparer", "IIncomingCards", "ICaughtUpFeed" })
-            Check(protocol.Contains($"Singleton<{port}>(sp => Ports(sp).", StringComparison.Ordinal), port + " is not replaced by its proxy under the switch");
         var backends = Read("src/MessageLink.Backends/Services/BackendServices.cs");
         foreach (var port in new[] { "IMediaPreparer", "IIncomingCards" })
             Check(backends.Contains($"AddSingleton<{port}>(", StringComparison.Ordinal), port + " has no in-process implementation");
         // The catch-up feed is the server's own, built with the added accounts (below); one registered here had none.
         Check(!backends.Contains("AddSingleton<ICaughtUpFeed>(", StringComparison.Ordinal), "the backends register a catch-up feed without the added accounts");
-        var seams = AppSource.Seams(root);
-        Check(seams.Contains("new MediaPrepareProxy(client, stills)", StringComparison.Ordinal) && seams.Contains("new IncomingCardsProxy(client)", StringComparison.Ordinal)
-            && seams.Contains("new CaughtUpProxy(state)", StringComparison.Ordinal),
-            "the client's seams do not hand the 3.0b proxies the client and the cache");
         // The servers serve the preparer and the cards from their own router and requester, and announce catch-ups:
         // asked of the composed servers (ServerCompositionChecks).
         // Messenger announces its messages (their own events follow); the others' are page reads that nothing follows.
@@ -433,7 +426,7 @@ internal static class ProtocolIncomingChecks
         foreach (var path in new[] { "src/MessageLink.Protocol/ProtocolDispatcher.Incoming.cs", "src/MessageLink.Protocol/IncomingMediaProxies.cs", "src/MessageLink.Backends/Services/BackendCaughtUp.cs" })
             Check(!Regex.IsMatch(Read(path), "(log\\?\\.Invoke|log|Write)\\(\\$\""), path + " writes an interpolated line");
         Check(!Regex.IsMatch(Read("src/MessageLink.Protocol/ProtocolDispatcher.Incoming.cs"), "\\blog\\b", RegexOptions.IgnoreCase), "the dispatcher's 3.0b routes log");
-        Console.WriteLine("PASS the incoming-photo, recent-photo and kept-history services name no backend and ask through the ports, with the switch off and on; the host serves them and announces catch-ups; log lines are unchanged");
+        Console.WriteLine("PASS the incoming-photo, recent-photo and kept-history services name no backend and ask through the ports; the host serves them and announces catch-ups; log lines are unchanged");
     }
 
     private static void Check(bool value, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)

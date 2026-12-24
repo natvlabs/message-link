@@ -72,9 +72,12 @@ class GrowingReplyTest {
 
     private fun neverShorter(reply: String) {
         val drops = ArrayList<String>()
-        for ((before, after) in tokens(reply).runningReduce { so, token -> so + token }.zipWithNext()) {
-            val length = HermesMarkdown.lengthOf(HermesMarkdown.blocksOf(before, Color.Black))
-            val at = (0..length).firstOrNull { lines(after, it) < lines(before, it) } ?: continue
+        // Each text is parsed once, not again at every position the reveal can stand at: the parsing was nearly all of this check's time.
+        val grown = tokens(reply).runningReduce { so, token -> so + token }.map { it to HermesMarkdown.blocksOf(it, Color.Black) }
+        for ((earlier, later) in grown.zipWithNext()) {
+            val (before, had) = earlier
+            val (after, has) = later
+            val at = (0..HermesMarkdown.lengthOf(had)).firstOrNull { lines(has, 0, StreamReveal(after, it)) < lines(had, 0, StreamReveal(before, it)) } ?: continue
             drops += "at $at, \"${after.substring(before.length)}\" after \"${before.takeLast(40)}\""
         }
         assertTrue("lines went as words came:\n" + drops.joinToString("\n"), drops.isEmpty())

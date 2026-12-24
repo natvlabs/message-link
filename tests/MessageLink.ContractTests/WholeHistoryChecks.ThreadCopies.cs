@@ -69,6 +69,7 @@ internal static partial class WholeHistoryChecks
             while (await before.Copies.OlderAsync(chat) is { MoreOlder: true }) { }
         }
         Check(before.Copies.Copy(A) is { Messages.Count: 12, MoreOlder: false, Fresh: true } && before.Copies.Copy(B) is { Messages.Count: 6 }, "both read whole");
+        Check(await CaughtUpAsync(before) is { Same: 2 }, "both at the server's revision");
         // Closed, and everything it owed written: what is on this device is what the next run starts from.
         first.Dispose();
         await before.Copies.FlushAsync();
@@ -125,6 +126,7 @@ internal static partial class WholeHistoryChecks
         var feed = await SubscribedAsync(client);
         await proxy.GetMessagesAsync(A);
         while (await proxy.Copies.OlderAsync(A) is { MoreOlder: true }) { }
+        Check(await CaughtUpAsync(proxy) is { Same: 1 }, "at the server's revision");
         var revision = proxy.Copies.Copy(A)!.Revision;
         door.Cut();
         await Until(() => !client.IsConnected, "the connection is lost");
@@ -316,9 +318,15 @@ internal static partial class WholeHistoryChecks
         }
         Check(Drawn().SequenceEqual(order) && !history.HasMore && !history.OlderLoadFailed,
             $"reading back the member holding the rest back draws every row once, in order: {Drawn().Length}");
-        Check(await proxy.Copies.CheckAsync() is { Same: 2, Differ: 0 }, "history.verify finds no drift");
+        Check(await CaughtUpAsync(proxy) is { Same: 2, Differ: 0 }, "history.verify finds no drift");
         Console.WriteLine("PASS A merge is drawn from its members' copies at their own revisions, down to where all reach, and reads back the one holding it");
     }
+
+    // What history.verify says once no copy is behind. An older page the server had to read from its service is a change
+    // too, and comes on the feed after the page's answer: a copy closed, cut off or compared before it is a revision
+    // short, and one saved so follows nothing after.
+    private static Task<(int Same, int Differ, int Behind, int Unknown)?> CaughtUpAsync(MessagingProxy proxy) =>
+        Until(() => proxy.Copies.CheckAsync(), check => check is not { Behind: > 0 }, "the copies take the changes their own reads made");
 
     // A subscription with its opening resync read, so the copies it unsettles are unsettled before the check reads.
     private static async Task<ClientEvents> SubscribedAsync(ProtocolClient client, long? since = null, string? epoch = null)

@@ -100,8 +100,8 @@ internal static class MlinkSessionChecks
     }
 
     // The console opens after the feed's first pass, so that pass must not wait out the resync delay meant for a
-    // reconnection or a failure, which would hold every launch for a second. With the delay long, the console still
-    // opens at once, its first full read done.
+    // reconnection or a failure, which would hold every launch for a second. With a delay no check could sit out, the
+    // console still opens with its first full read done.
     private static async Task QuickOpenAsync()
     {
         using var host = new Host();
@@ -110,18 +110,13 @@ internal static class MlinkSessionChecks
         var lines = new LogLines();
         var context = new MlinkContext(folder, new UnmarkedXorProtector(), lines.Add, "0.0.0-test", new StringWriter(), _ => null);
         var previous = MlinkSession.ResyncDelay;
-        MlinkSession.ResyncDelay = TimeSpan.FromSeconds(3);
+        MlinkSession.ResyncDelay = TimeSpan.FromHours(1);
         try
         {
             var link = host.Link();
-            var clock = Stopwatch.StartNew();
-            var session = await MlinkSession.CreateAsync(link, context, _ => { }, CancellationToken.None);
-            var opened = clock.Elapsed;
-            try
-            {
-                Check(opened < TimeSpan.FromSeconds(1.5), $"the console took {opened.TotalMilliseconds:0} ms to open with a 3 s resync delay");
-                Check(lines.Has("^mlink resync "), "the console opened before the feed's first full read");
-            }
+            var session = await Within(MlinkSession.CreateAsync(link, context, _ => { }, CancellationToken.None), "the console's opening");
+            // The opening is bounded (StartWait), so a first pass that waited the delay leaves a console open without its read.
+            try { Check(lines.Has("^mlink resync "), "the console opened before the feed's first full read"); }
             finally { await session.DisposeAsync(); }
             await link.DisposeAsync();
         }
@@ -395,8 +390,9 @@ internal static class MlinkSessionChecks
             await Until(() => host.Provider.Sent.Count == 2, "the held send reaching the provider");
             session.SettleBound = TimeSpan.FromMilliseconds(300);
             var clock = Stopwatch.StartNew();
-            await session.DisposeAsync();
-            Check(clock.Elapsed >= TimeSpan.FromMilliseconds(250) && clock.Elapsed < TimeSpan.FromSeconds(4), "the quit did not wait its bound, or waited past it");
+            // One that waited the app's own 5 s instead would show as SLOW (PassCounter).
+            await Within(session.DisposeAsync().AsTask(), "the quit");
+            Check(clock.Elapsed >= TimeSpan.FromMilliseconds(250), "the quit did not wait its bound");
             Check(Regex.Matches(said.ToString(), Regex.Escape(MlinkSession.UnknownOutcomeLine)).Count == 1, "the unknown outcome was not said once");
         }
         finally { await session.DisposeAsync(); }

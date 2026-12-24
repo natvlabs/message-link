@@ -65,6 +65,8 @@ internal static partial class ServerBackupChecks
                         Check(BackupSettings.Load(made.Paths.BackupSettings).LastWrittenAt == writes[^1]);
                         Check(service.Settings is { LastFailed: true, LastFailure: "messenger" } settings && (settings.MessengerLeftOut == "not_connected") == disconnected);
                     }
+                    // Not sooner: a failing export's fifth partial, written at this hour, is what puts the last complete
+                    // backup past the newest five.
                     if (hour == 96) break;
                     clock.Now = start.AddHours(hour + 1);
                     timer.Fire();
@@ -74,8 +76,8 @@ internal static partial class ServerBackupChecks
             Check(writes.Count >= 2 && writes.Zip(writes.Skip(1)).All(pair => pair.Second - pair.First >= BackupSettings.Interval));
             Check(told == 1 && service.Status().Stale, "partial writes suppressed the stale warning");
             Check(service.Status().Kept <= BackupFolder.Keep + 1 && File.Exists(Path.Combine(made.Folder, daily[^1])));
+            Console.WriteLine($"PASS Four simulated days {(disconnected ? "with an added account disconnected" : "of an added account's export failing")} write partial archives no more than daily across restart, preserve older dailies and complete anchors, and still warn when stale");
         }
-        Console.WriteLine("PASS Four simulated days of added-account disconnection or repeated export failure write partial archives no more than daily across restart, preserve older dailies and complete anchors, and still warn when stale");
     }
 
     // Hands each timer the schedule sets to the check, which fires it whatever its due time once it has moved the time on

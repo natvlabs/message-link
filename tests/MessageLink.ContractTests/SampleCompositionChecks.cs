@@ -212,23 +212,20 @@ internal static class SampleCompositionChecks
         foreach (var path in folders.SelectMany(folder => Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)).Where(path => !Generated(path)))
             Check(!Regex.IsMatch(Regex.Replace(File.ReadAllText(path), "//[^\\r\\n]*", ""), "\\bAddBackends\\b"), Path.GetFileName(path) + " registers the backends");
         var app = Code("src/MessageLink.App/App.xaml.cs");
-        var configure = app.IndexOf("if (!LocalRequested) client = SampleConversations.Configure(collection);", StringComparison.Ordinal);
-        Check(configure > app.IndexOf("AddProtocolLocal(collection);", StringComparison.Ordinal) && configure < app.IndexOf("collection.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true", StringComparison.Ordinal),
+        Check(InOrder(app, "AddProtocolLocal(collection);", "if (!LocalRequested) client = SampleConversations.Configure(collection);", "collection.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true"),
             "every run that is not a server's client is not given the sample's composition before the container is built");
         Check(Code("src/MessageLink.App/Probes/ShellNavigationProbe.cs").Contains("SampleConversations.Configure(services);", StringComparison.Ordinal), "the shell navigation probe has a composition of its own");
         Check(Code("src/MessageLink.App/App.Protocol.cs").Contains("ClientPortRegistrations.AddLocal(collection, ProtocolSeams.CreateLocal);", StringComparison.Ordinal), "a client of the server is not given the client's ports");
         // What the decorators wrap is the port set's (ClientPorts), which only a server's proxies or the sample's
         // stand-ins fill: the compiler holds that. What the window resolves from the backends' library by type:
-        // nothing but the stores a client keeps too. The backup's reach into Messenger's history is the one exception
-        // while App.Backup.cs remains (it is being removed with Settings' backup; a server keeps its own backups).
+        // nothing but the stores a client keeps too.
         var backendClasses = typeof(BackendServices).Assembly.GetTypes().Where(type => type.IsClass && !type.IsAbstract && type.Namespace?.StartsWith("MessageLink.App.Services", StringComparison.Ordinal) == true
             && !ClientPortRegistrations.ClientOnlyBackendTypes.Contains(type)).Select(type => type.Name).ToHashSet(StringComparer.Ordinal);
         var found = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var path in folders.SelectMany(folder => Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)).Where(path => !Generated(path) && !Path.GetFileName(path).Contains("Probe", StringComparison.Ordinal)))
             foreach (Match resolved in Regex.Matches(Regex.Replace(File.ReadAllText(path), "//[^\\r\\n]*", ""), "Get(?:Required)?(?:Keyed)?Service<([A-Za-z0-9_.]+)>"))
                 if (backendClasses.Contains(resolved.Groups[1].Value.Split('.')[^1])) found.Add(Path.GetFileName(path) + ":" + resolved.Groups[1].Value.Split('.')[^1]);
-        string[] expected = File.Exists(Path.Combine(appFolder, "App.Backup.cs")) ? ["App.Backup.cs:MessengerBackend"] : [];
-        Check(found.SequenceEqual(expected), "the window resolves a backend by type: " + string.Join(", ", found.Except(expected)));
+        Check(found.Count == 0, "the window resolves a backend by type: " + string.Join(", ", found));
         // And the sample's own files name no provider, router or helper.
         var sample = Code("src/MessageLink.App/SampleConversations.cs") + Code("src/MessageLink.App/SampleConversations.Ports.cs");
         foreach (var word in new[] { "MessengerBackend", "InstagramBackend", "GoogleMessagesBackend", "GoogleVoiceBackend", "HermesBackend", "ConversationOwners", "MessagingRouter", "DirectoryRouter",

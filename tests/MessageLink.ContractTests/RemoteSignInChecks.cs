@@ -671,7 +671,7 @@ internal static class RemoteSignInChecks
             Check(rig.Fake.SessionsOf("Target.setAutoAttach").SequenceEqual([null, "FAKE-SESSION"]));
             // Ahead of the first navigation: the sign-in page is not requested before the rules are on.
             var order = rig.Fake.Sessions.Select(item => item.Method).ToList();
-            Check(order.IndexOf("Target.setAutoAttach") < order.IndexOf("Page.navigate") && order.IndexOf("Fetch.enable") < order.IndexOf("Page.navigate"));
+            Check(new[] { "Target.setAutoAttach", "Fetch.enable" }.All(rule => order.IndexOf(rule) is >= 0 and var at && at < order.IndexOf("Page.navigate")));
 
             // A window the page opened, held at its start: closed, and nothing is turned on in it or run.
             await rig.Fake.AttachAsync("page", "POPUP-A", "S-POPUP");

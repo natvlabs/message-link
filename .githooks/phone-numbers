@@ -1,0 +1,27 @@
+#!/bin/sh
+# Refuses staged lines that add a real-shaped phone number. The repository is public, and any pushed branch already
+# shows it, so the harness's own scan (RepositoryHygieneChecks) comes too late to keep one in. That check owns the rule:
+# it holds this pattern and these constants to its own. Examples use 555 as the area code or the exchange. Vendored and
+# generated files are left out. Output names files and line numbers, never the number.
+
+command -v perl > /dev/null 2>&1 || exit 0
+git -c core.quotePath=false diff --cached -U0 --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ --diff-filter=ACMR | perl -ne '
+    BEGIN { %known = map { $_ => 1 } qw(2147483647 2147483648 4294967295 4294967296 2166136261 2114060288); }
+    if (/^diff --git /) { $header = 1; next }
+    if ($header && m{^\+\+\+ b/(.*?)\t?$}) { $file = $1; $skip = $file =~ m{(?:^|/)(?:third_party|generated)/}; next }
+    if (/^@@ \S+ \+(\d+)/) { $header = 0; $line = $1; next }
+    next if $header || !s/^\+//;
+    while (!$skip && /(\+1[2-9]\d{2}[2-9]\d{6}|\(?\b[2-9]\d{2}\)?[ .-]?[2-9]\d{2}[ .-]\d{4}\b|\b1?[2-9]\d{2}[2-9]\d{6}\b)/g) {
+        (my $digits = $1) =~ s/\D//g;
+        $digits = substr($digits, 1) if length($digits) == 11;
+        next if length($digits) != 10 || substr($digits, 0, 3) eq "555" || substr($digits, 3, 3) eq "555" || $known{$digits};
+        print STDERR "phone numbers: $file, line $line\n";
+        $found = 1;
+        last;
+    }
+    $line++;
+    END {
+        print STDERR "Refused: the repository is public. Use an invented number with 555 in it.\n" if $found;
+        $? = 1 if $found;
+    }
+'

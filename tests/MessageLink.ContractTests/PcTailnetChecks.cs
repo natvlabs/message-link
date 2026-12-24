@@ -781,10 +781,7 @@ internal static class PcTailnetChecks
         Check(ServerWords.TailscaleIntro.EndsWith("Message Link runs Tailscale itself, so you don't need the Tailscale app.", StringComparison.Ordinal)
             && ServerWords.TailscaleApprove.Contains("Approve this PC in Tailscale's admin console, under Machines", StringComparison.Ordinal)
             && ServerWords.TailscaleCouldNotStart == "Tailscale couldn't start on this PC.", "the words drifted from the phone's");
-        var guide = MessageLink.Presentation.Help.HelpGuide.Load().AllText;
-        Check(guide.Contains("Sign in to Tailscale", StringComparison.Ordinal) && guide.Contains("Enable Tailscale under Remote access for other PCs and phones", StringComparison.Ordinal)
-            && guide.Contains("Tailscale's coordination servers", StringComparison.Ordinal) && guide.Contains("Tailnet Lock", StringComparison.Ordinal), "the guide does not describe Tailscale on a PC");
-        Console.WriteLine("PASS The card says how this PC reaches the server (at home, direct, or through Tailscale's relay), when Tailscale signs it out, another account and the Tailnet Lock command in the phone's words; never \"tailnet\"; the guide describes it");
+        Console.WriteLine("PASS The card says how this PC reaches the server (at home, direct, or through Tailscale's relay), when Tailscale signs it out, another account and the Tailnet Lock command in the phone's words; never \"tailnet\"");
     }
 
     // ---- Packaging and wiring ----

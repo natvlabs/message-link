@@ -69,7 +69,6 @@ internal static partial class ServerScheduledChecks
         await LostAnswerAsync();
         await AccountScopeAsync();
         await WindowAndRetryAsync();
-        await InProcessUnchangedAsync();
         await ReviewUnknownIsSharedAsync();
         await NumberedRowsNamedAsync();
         await ManyNumberedRowsNamedAsync();
@@ -104,23 +103,24 @@ internal static partial class ServerScheduledChecks
         Composition();
     }
 
+    /// <summary>The checks whose clients do over the connection what only the schedule does: a message made, edited and sent now,
+    /// files sent up and read back, a crash and a lost connection. The rest is the schedule's own rules, which no connection
+    /// changes (SuiteCatalogue).</summary>
+    public static async Task OverAWireAsync()
+    {
+        await TwoClientsSendNowAsync();
+        await ReviewOrdinarySendCrashIsSharedAsync();
+        await OfflineRefusedAsync();
+        await FilesScheduledFromADeviceAsync();
+        await FilesReadAndEditByVersionAsync();
+    }
+
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
     {
         if (!value) throw new Exception($"Assertion failed at ServerScheduledChecks.cs:{line}{(what is null ? "" : " " + what)}");
     }
 
     // ---- Fakes ----
-
-    private sealed class MemoryState : IPrivateStateStore
-    {
-        private readonly ConcurrentDictionary<string, byte[]> values = new(StringComparer.Ordinal);
-        public Task<byte[]?> ReadAsync(string key, CancellationToken cancellationToken = default) => Task.FromResult(values.TryGetValue(key, out var value) ? value : null);
-        public Task WriteAsync(string key, byte[] value, CancellationToken cancellationToken = default) { values[key] = value; return Task.CompletedTask; }
-        public Task DeleteAsync(string key, CancellationToken cancellationToken = default) { values.TryRemove(key, out _); return Task.CompletedTask; }
-        public Task<IReadOnlyList<string>> KeysAsync(string prefix, CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<string>>([.. values.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal))]);
-        public IEnumerable<string> Texts => values.Values.Select(System.Text.Encoding.UTF8.GetString);
-    }
 
     private sealed class MemoryJournal : IOperationJournalStore
     {
@@ -1417,6 +1417,9 @@ internal static partial class ServerScheduledChecks
     private static async Task ManyNumberedRowsNamedAsync()
     {
         using var host = new Host();
+        // This server's own load ends before there are rows to name. Still running, it would name some of them itself
+        // and move them under the next server's writes.
+        await host.Scheduled!.StartAsync();
         string Key(string id) => SharedCategories.Scheduled.KeyOf(Profile, id);
         var items = Enumerable.Range(0, SharedLimits.PageRows + 1)
             .Select(i => new ScheduledSend($"host:scheduled:many-{i:D4}", Chat, Words, Start.AddDays(2), Start.AddDays(-1))).ToList();
@@ -1439,6 +1442,8 @@ internal static partial class ServerScheduledChecks
     private static async Task NumberedRowsNamedAsync()
     {
         using var host = new Host();
+        // Loaded before there are any rows, so it is the next server that names them.
+        await host.Scheduled!.StartAsync();
         var late = new ScheduledSend("host:scheduled:numbered", Chat, Words, Start.AddMinutes(-30), Start.AddDays(-1), State: ScheduledSendState.NotSent, Reason: ScheduledSendReason.Late);
         var waiting = new ScheduledSend("host:scheduled:numbered-later", Chat, Words, Start.AddDays(2), Start.AddDays(-1));
         string Key(string id) => SharedCategories.Scheduled.KeyOf(Profile, id);
@@ -1806,8 +1811,9 @@ internal static partial class ServerScheduledChecks
         TaskCompletionSource hold = null!;
         host.Restart(whileDown: () => hold = host.HoldKeys());
         var replay = host.Scheduled.CreateAsync(request);
-        // Fixed: the replayed create is parked on the held key read with no signal that it got there.
-        await Task.Delay(300);
+        // The schedule's thread runs what it is given in order, so once it answers this the start and the replay have
+        // each gone as far as the held key lets them.
+        await host.Scheduled.CountAsync();
         hold.SetResult();
         var answer = await replay;
         await host.Scheduled.StartAsync();
@@ -1825,14 +1831,20 @@ internal static partial class ServerScheduledChecks
         await host.Scheduled!.StartAsync();
         var request = new ScheduledCreateParams("op-cancel-race", Chat, Words, Start.AddHours(30));
         var made = await host.Scheduled.CreateAsync(request);
-        var hold = host.HoldKey();
+        // The create reads the key before its look at the retired ids, and again before it makes the message: the second
+        // read is held.
+        TaskCompletionSource? hold = null;
+        host.KeyRead = () => hold ??= host.HoldKey();
         var replay = host.Scheduled.CreateAsync(request);
-        // Fixed: the replayed create is parked on the held key read with no signal that it got there.
-        await Task.Delay(300);
+        await Until(() => hold is not null && host.KeyHoldReached, "the replay to be about to make the message");
+        host.KeyRead = null;
+        var reads = host.KeyReads;
         var cancel = host.Scheduled.CancelAsync(new(ProtocolClient.NewOperationId(), made.Id!, made.Rev));
-        // Fixed: the cancel is parked behind the same held key read with no signal that it got there.
-        await Task.Delay(300);
-        hold.SetResult();
+        // The schedule's thread runs what it is given in order, so once it answers this the cancel has gone as far as it
+        // can: it waits for the replay, before its own first read of the key.
+        await host.Scheduled.CountAsync();
+        Check(host.KeyReads == reads, "the cancel did not wait for the create it raced");
+        hold!.SetResult();
         var cancelled = await cancel;
         await replay;
         Check(cancelled.Status == ScheduledStatuses.Done, "the cancel: " + cancelled.Status);
@@ -2230,71 +2242,22 @@ internal static partial class ServerScheduledChecks
         Console.WriteLine("PASS Scheduled sends: the host waits for an unreachable service within the window and sends once when it returns; past the window the message is held and Send now from a client sends it once");
     }
 
-    // ---- In-process and loopback ----
-
-    private static async Task InProcessUnchangedAsync()
-    {
-        // No link, no attempt number: the in-process schedule writes no Attempt field (an Attempt of 0 is not written),
-        // so its rows are the ones a PC before protocol 9 reads, and its custody is its own.
-        var state = new MemoryState();
-        var clock = new ManualClock(Start);
-        var sender = new LocalSender();
-        using var outbox = new Outbox(sender, []);
-        using var scheduled = new ScheduledSends(outbox, sender, sender, new PrivateState(state, new FakeTokens(LocalKey)), null, clock);
-        await scheduled.StartAsync();
-        var item = await scheduled.ScheduleAsync(Chat, Words, Start.AddMinutes(5));
-        Check(item.Id.StartsWith("local:scheduled:", StringComparison.Ordinal) && item.Attempt == 0);
-        var stored = state.Texts.Single();
-        Check(!stored.Contains("Attempt", StringComparison.Ordinal) && stored.Contains(Words, StringComparison.Ordinal), "the in-process row carries a field it never had");
-        clock.Advance(TimeSpan.FromMinutes(5));
-        await scheduled.Idle;
-        Check(sender.Sends == 1 && !state.Texts.Any(text => text.Contains("Attempt", StringComparison.Ordinal)));
-        // The row of a message is the bytes of its record, with no field a PC before protocol 9 did not write.
-        var plain = new ScheduledSend("local:scheduled:x", Chat, Words, Start, Start);
-        Check(JsonSerializer.Serialize(plain) == JsonSerializer.Serialize(plain with { Attempt = 0 }) && !JsonSerializer.Serialize(plain).Contains("Attempt", StringComparison.Ordinal)
-            && JsonSerializer.Serialize(plain with { Attempt = 2 }).Contains("\"Attempt\":2", StringComparison.Ordinal));
-        Console.WriteLine("PASS Scheduled sends: the in-process schedule keeps its rows without an attempt field, fires its own and has no link to a server");
-    }
-
     // ---- Who is given the schedule ----
 
     private static string Clean(string path) => Regex.Replace(File.ReadAllText(Path.Combine(RepositoryRoot(), path.Replace('/', Path.DirectorySeparatorChar))), "//[^\\r\\n]*", "");
 
     private static void Composition()
     {
-        // Only the two servers give their host a schedule; the app hosts nothing, and the sample's schedule fires
-        // nothing to a server.
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories))
-        {
-            var name = Path.GetRelativePath(RepositoryRoot(), file).Replace('\\', '/');
-            if (Clean(name).Contains("new ServerScheduled(", StringComparison.Ordinal))
-                Check(name is "src/MessageLink.Server/Composition/ServerComposition.cs", name + " gives a host a schedule");
-        }
         // Every server fires its clients' scheduled sends, says so in its state and serves the commands: asked of the
-        // composed servers and the sample (ServerCompositionChecks).
-        // Send later's client half is made in one place: the composed client's, which the window, the rigs and the
-        // layout probe all take theirs from, so the window's wiring is the one the scheduled and interrupted suites
-        // run.
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories))
-        {
-            var name = Path.GetRelativePath(RepositoryRoot(), file).Replace('\\', '/');
-            var text = Clean(name);
-            if (name is not "src/MessageLink.Client/SendLater.cs" && (text.Contains("new ScheduledSends(", StringComparison.Ordinal) || text.Contains("new InterruptedSends(", StringComparison.Ordinal)))
-                Check(false, name + " makes Send later's parts by hand");
-        }
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories))
-        {
-            var name = Path.GetRelativePath(RepositoryRoot(), file).Replace('\\', '/');
-            if (name is not ("src/MessageLink.Client/ComposedClient.cs") && Clean(name).Contains("new ScheduledServerLink(", StringComparison.Ordinal))
-                Check(false, name + " makes a link to a server's schedule");
-        }
+        // composed servers and the sample (ServerCompositionChecks). The schedule and both halves of Send later are
+        // each made by one file (RepositoryHygieneChecks).
         // The server keeps nothing of its own outside the shared state: on the Windows server the server's private
         // state is the root's state.db, whose rows are the in-process app's.
         Check(!Clean("src/MessageLink.Server/ServerScheduledSends.cs").Contains("PrivateState", StringComparison.Ordinal), "the host's schedule reads or writes a private state");
         // A client of a server has no engine of its own to fire anything: the module makes one only with no link.
         var module = Clean("src/MessageLink.Presentation/Services/ScheduledSends.cs");
         Check(module.Contains("if (hostLink is null)", StringComparison.Ordinal) && module.Split("new ScheduledSendEngine(").Length == 2, "a client of a server makes an engine of its own");
-        Console.WriteLine("PASS Scheduled sends: only the two servers are given a schedule, a host states it fires, and only a client of a server registers the link, with no engine of its own");
+        Console.WriteLine("PASS Scheduled sends: a host's schedule keeps no private state, and a client of a server has no engine of its own");
     }
 
     // Exceptions asserted without a test framework.

@@ -930,14 +930,16 @@ internal static class ProtocolLocalChecks
         Check(made.Count >= 25, "the walk found too little: " + made.Count);
         foreach (var (service, instance) in made)
             Check(instance.Assembly != backends || ClientPortRegistrations.ClientOnlyBackendTypes.Contains(instance), $"{service.Name} resolves {instance.Name} from the backends");
-        // Every port the window reads is a proxy over the one client, and the client is what reports the outcome of a
-        // send whose answer was lost.
+        // Every port of the set is a proxy over the one client, also those the window reads through its own decorators. The
+        // client is what reports the outcome of a send whose answer was lost.
         var protocol = typeof(ProtocolClient).Assembly;
+        var seams = provider.GetRequiredService<ProtocolSeams>();
+        foreach (var port in typeof(ClientPorts).GetProperties())
+            Check(port.GetValue(seams.Ports)!.GetType().Assembly == protocol, port.Name + " is not a proxy in the port set");
         foreach (var port in new[] { typeof(IMessageSender), typeof(IChatSettingsBackend), typeof(IChatDeletion), typeof(IMessageActions), typeof(IMessageMutations), typeof(IContactBackend), typeof(IGroupBackend),
             typeof(IGroupManagement), typeof(IMediaReader), typeof(IAttachmentBackend), typeof(IChatBackend), typeof(IMessengerAccount), typeof(IInstagramAccount), typeof(IGoogleMessagesAccount),
             typeof(IGoogleVoiceAccounts), typeof(IServerDiagnostics), typeof(IServerIdentity), typeof(IAccessTokenStore), typeof(IMediaPreparer), typeof(IIncomingCards), typeof(ICaughtUpFeed), typeof(IOperationOutcomes) })
             Check(provider.GetRequiredService(port).GetType().Assembly == protocol, port.Name + " is not a proxy in the local composition");
-        var seams = provider.GetRequiredService<ProtocolSeams>();
         Check(ReferenceEquals(provider.GetRequiredService<IOperationOutcomes>(), seams.Client) && ReferenceEquals(provider.GetRequiredService<IMessageSender>(), seams.Messaging)
             && provider.GetRequiredService<IChatBackend>() is ChatBackendProxy, "the local ports are not the one client's proxies");
         // None of that started a provider here, or a server (the link only begins when the application says so).
@@ -1013,21 +1015,20 @@ internal static class ProtocolLocalChecks
         Check(!app.Contains("MessengerKeptHistory", StringComparison.Ordinal) && !app.Contains("new MessageLink.Storage.MessageArchive(", StringComparison.Ordinal)
             && !app.Contains("GoogleSignInKeeper", StringComparison.Ordinal), "the window builds a provider's store or keeps a sign-in of its own");
         Check(!File.Exists(Path.Combine(RepositoryRoot(), "src", "MessageLink.App", "App.Backup.cs")) && !app.Contains("Backup?.", StringComparison.Ordinal), "the app makes a backup of its own");
-        Check(app.Contains("StartLocalProtocol(services);", StringComparison.Ordinal) && app.IndexOf("StartLocalProtocol(services);", StringComparison.Ordinal) > app.IndexOf("collection.BuildServiceProvider(", StringComparison.Ordinal)
-            && app.IndexOf("LogProtocolChoice();", StringComparison.Ordinal) < app.IndexOf("var collection = new ServiceCollection();", StringComparison.Ordinal), "the protocol choice is logged first, and the link begins after the services");
+        Check(InOrder(app, "collection.BuildServiceProvider(", "StartLocalProtocol(services);")
+            && InOrder(app, "LogProtocolChoice();", "var collection = new ServiceCollection();"), "the protocol choice is logged first, and the link begins after the services");
         var lifecycle = Source("src/MessageLink.App/App.Lifecycle.cs");
         Check(lifecycle.Contains("if (services is not null && LocalRequested) await StopLocalAsync(budget);", StringComparison.Ordinal)
             && !lifecycle.Contains("BackendShutdown", StringComparison.Ordinal), "shutdown closes providers the app does not have");
         // A client's Quit waits for its own sends, within the sends bound, ahead of letting the connection go with the
         // services; the server is asked to stop only through LocalQuit.
         Check(protocol.Contains("outbox?.SendingCount ?? 0", StringComparison.Ordinal) && protocol.Contains("budget.Sends", StringComparison.Ordinal) && protocol.Contains("seams?.Link?.OwnsServer == true", StringComparison.Ordinal)
-            && lifecycle.IndexOf("await StopLocalAsync(budget);", StringComparison.Ordinal) < lifecycle.IndexOf("services?.Dispose();", StringComparison.Ordinal), "a client's quit does not wait for its sends and stop only its own server before the connection is let go");
+            && InOrder(lifecycle, "await StopLocalAsync(budget);", "services?.Dispose();"), "a client's quit does not wait for its sends and stop only its own server before the connection is let go");
         // The override of the server to start is a Debug build's; a Release build always starts the one beside the
         // application.
         var local = Source("src/MessageLink.App/Services/LocalLink.cs");
         var overridePath = local.IndexOf("public static string? OverridePath()", StringComparison.Ordinal);
-        Check(overridePath > 0 && local.IndexOf("#if DEBUG", overridePath, StringComparison.Ordinal) is var debug and > 0 && debug < local.IndexOf("Environment.GetEnvironmentVariable(OverrideVariable)", overridePath, StringComparison.Ordinal)
-            && local.IndexOf("#else", debug, StringComparison.Ordinal) < local.IndexOf("return null;", debug, StringComparison.Ordinal)
+        Check(overridePath > 0 && InOrder(local[overridePath..], "#if DEBUG", "Environment.GetEnvironmentVariable(OverrideVariable)", "#else", "return null;")
             && Regex.Matches(local, "Environment\\.GetEnvironmentVariable\\(OverrideVariable\\)").Count == 1 && local.Contains("LocalServer.Locate(baseDirectory, LocalServer.OverridePath())", StringComparison.Ordinal), "the server override is read outside a Debug build");
         // At launch the window restores nothing itself: the server is started with --restore and does, and the window
         // waits for it and draws what it pushes.
@@ -1046,7 +1047,7 @@ internal static class ProtocolLocalChecks
             && serverCard.Contains("client.ConnectionChanged += Moved;", StringComparison.Ordinal), "the server card polls its connection");
         // Asked as the server's state changes (FollowAccountHealth), not by a poll.
         var health = Source("src/MessageLink.App/MainWindow.AccountHealth.cs");
-        Check(hosted.IndexOf("ConnectOnceServerGoogleIsUp();", StringComparison.Ordinal) > hosted.IndexOf("await ConnectAndLoadAsync();", StringComparison.Ordinal)
+        Check(InOrder(hosted, "await ConnectAndLoadAsync();", "ConnectOnceServerGoogleIsUp();")
             && health.Contains("ConnectOnceServerGoogleIsUp();", StringComparison.Ordinal) && !hosted.Contains("Task.Delay(", StringComparison.Ordinal)
             && hosted.Contains("if (closed || !launchConnectDone || Connection.IsConnected || Connection.IsBusy || connectingAndLoading || !HealthOf(GoogleScope).IsConnected) return;", StringComparison.Ordinal)
             && hosted.Contains("await Connection.ConnectCommand.ExecuteAsync(null);", StringComparison.Ordinal), "a launch that met Google renewing on the server never asks again");
@@ -1075,8 +1076,6 @@ internal static class ProtocolLocalChecks
         Check(Regex.Replace(Source("src/MessageLink.Client/ComposedClient.cs"), "//[^\\r\\n]*", "")
                 .Contains("new Outbox(ports.Sender, outcomes: over?.Client, dispatcher: host.Dispatcher)", StringComparison.Ordinal)
             && Source("src/MessageLink.App/Services/ClientPortRegistrations.cs").Contains("Dispatcher = sp.GetRequiredService<MessageLink.Presentation.Services.IUiDispatcher>(),", StringComparison.Ordinal), "the outbox is not given the outcomes and the dispatcher");
-        Check(Source("src/MessageLink.App/Services/ClientPortRegistrations.cs").Contains("AddSingleton<IOperationOutcomes>(sp => sp.GetRequiredService<ProtocolSeams>().Client)", StringComparison.Ordinal)
-            && !protocol.Contains("IOperationOutcomes", StringComparison.Ordinal), "the outcomes are registered anywhere but with the client's ports");
         // The carried sends are made once the services are, only for local, so the reconcile the composition wires asks
         // at once; and the window's launch connect waits (bounded) for the first state only with a link.
         Check(protocol.Contains("provider.GetRequiredService<InterruptedSends>();", StringComparison.Ordinal) && protocol.Contains("if (!LocalRequested) return;", StringComparison.Ordinal)

@@ -17,7 +17,8 @@ using static SharedRig;
 // The client composition's safety nets for the window, recorded from the code (FixtureFiles):
 // - the window's container in each mode, from the window itself: a development build started with
 //   --composition-inventory builds its services as that mode's launch does, resolves every registration and writes
-//   what each resolved to (App.CompositionInventory.cs), then ends before a window, a link or a notification starts.
+//   what each resolved to and which services private reading starts on for (App.CompositionInventory.cs), then ends
+//   before a window, a link or a notification starts.
 //   Types are compared by name, so a move to another namespace changes nothing;
 // - the files the window's client of a server opens under its data root, each shown by what the client does with it:
 //   a file planted where the client should read it is read, and what the client writes lands where it should.
@@ -127,18 +128,19 @@ internal static class CompositionFixtureChecks
         foreach (var name in start.Environment.Keys.Where(name => name.StartsWith("MESSAGELINK_", StringComparison.OrdinalIgnoreCase)).ToList()) start.Environment.Remove(name);
         start.Environment["MESSAGELINK_DATA_ROOT"] = root;
         using var process = Process.Start(start)!;
-        using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        // Only for one that never ends: the budget per check says when it is slow.
+        using var bound = new CancellationTokenSource(Patience);
         try { await process.WaitForExitAsync(bound.Token); }
         catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-            throw new Exception($"Assertion failed at CompositionFixtureChecks.cs the window's {mode} inventory did not end within 4 s");
+            throw new Exception($"Assertion failed at CompositionFixtureChecks.cs the window's {mode} inventory did not end within {Patience.TotalSeconds:0} s");
         }
         Check(process.ExitCode == 0 && File.Exists(file), $"the window's {mode} inventory ended with {process.ExitCode} and no list");
         var lines = File.ReadAllLines(file).Where(line => line.Length > 0).ToList();
         Check(lines.All(line => !line.Contains(" = ! ", StringComparison.Ordinal)), "a registration did not resolve: " + string.Join(" ; ", lines.Where(line => line.Contains(" = ! ", StringComparison.Ordinal))));
         FixtureFiles.Same($"window-{mode}.txt", lines);
-        Console.WriteLine($"PASS The window's container for {what} registers and resolves the {lines.Count} services recorded, each to the same type");
+        Console.WriteLine($"PASS The window's container for {what} registers and resolves the {lines.Count - 1} services recorded, each to the same type, and private reading starts on for the services recorded");
     }
 
     // ---- The files the window's client opens ----

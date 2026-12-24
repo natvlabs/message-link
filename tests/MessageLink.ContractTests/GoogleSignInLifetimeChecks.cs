@@ -695,8 +695,8 @@ internal static class GoogleSignInLifetimeChecks
     }
 
     // Outside the backend: how long Google set the short-lived cookie to last is put in words; the helper only watches the
-    // cookies Google's answers set and takes new ones in place; the window pairs nothing itself; and while the sign-in is
-    // renewed nobody is sent to Settings.
+    // cookies Google's answers set and takes new ones in place; and while the sign-in is renewed nobody is sent to
+    // Settings.
     private static void OutsideTheBackend()
     {
         Check(GoogleRefreshResult.Lifetime(true, 0, At) == "session" && GoogleRefreshResult.Lifetime(false, -1, At) == "session" &&
@@ -706,7 +706,6 @@ internal static class GoogleSignInLifetimeChecks
         var helperWatch = Source("helpers/GoogleMessages/helper/cookie_watch.go");
         Check(!helperWatch.Contains("net/http", StringComparison.Ordinal) && !File.Exists(Path.Combine(RepositoryRoot(), "helpers/GoogleMessages/helper/cookie_rotation.go")));
         Check(Source("helpers/GoogleMessages/helper/main.go").Contains("case \"cookies.replace\":", StringComparison.Ordinal));
-        Check(!File.Exists(Path.Combine(RepositoryRoot(), "src/MessageLink.App/MainWindow.GoogleSignIn.cs")));
         Check(GoogleReadFailure.Renewing().Failure == MessageLink.Core.Backend.BackendFailure.AuthenticationRequired &&
             !GoogleReadFailure.Renewing().Message.Contains("Settings", StringComparison.Ordinal));
         Console.WriteLine("PASS Cookie lifetimes are put in words, the helper takes cookies in place without asking Google, and nothing sends a renewing person to Settings");

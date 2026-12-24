@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Checks of app code that needs Windows' own APIs, which the harness (plain net10.0) cannot compile. Run by hand
-       (docs/development.md); synthetic data only, and nothing ships from here. -->
+  <!-- Checks of app code that needs Windows' own APIs, which the harness (plain net10.0) cannot compile. A full harness
+       run starts them (docs/testing.md); synthetic data only, and nothing ships from here. -->
   <PropertyGroup><TargetFramework>net10.0-windows10.0.22621.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/MessageLink.Core/MessageLink.Core.csproj" />

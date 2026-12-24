@@ -2,13 +2,43 @@ using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
 // What the repository itself must never carry: a real phone number, in a comment or a test fixture. Every example
-// number is a fictional one. A failure names the file and line only, never the number it found.
+// number is a fictional one. A failure names the file and line only, never the number it found. And the parts of a
+// server and its clients that one file alone may make.
 internal static partial class RepositoryHygieneChecks
 {
     public static void Run()
     {
         Phones();
         HelperStampCoversEmbeds();
+        MadeInOnePlace();
+    }
+
+    // Each of these is made by one file, which the suites run: a second one made by hand elsewhere (a schedule with no
+    // link to its server, a store over a file of its own) would send a message again or keep rows no device shares, and
+    // no suite would run it.
+    private static void MadeInOnePlace()
+    {
+        const string server = "src/MessageLink.Server/Composition/ServerComposition.cs", store = "src/MessageLink.Server/SharedStateStore.cs",
+            client = "src/MessageLink.Client/ComposedClient.cs", sendLater = "src/MessageLink.Client/SendLater.cs";
+        (string Made, string By)[] rules =
+        [
+            ("new SharedStateStore(", server), ("SharedChatSnoozes.Over(", server), ("new ServerScheduled(", server), ("new ServerUnarchive(", server),
+            (".AttachSpace(", "src/MessageLink.Server/ProtocolServer.cs"), ("new SharedSpace(", store), ("new SpaceIdentity(", store),
+            ("new ReplicatedStateStore(", client), ("new ScheduledServerLink(", client),
+            ("new ScheduledSends(", sendLater), ("new InterruptedSends(", sendLater),
+            // The private reading choice, which only a client of a server follows from its shared rows.
+            ("new SharedPrivateReading(", "src/MessageLink.App/Services/ClientPortRegistrations.cs"), ("reading.Follow(", "src/MessageLink.Client/SharedPrivateReading.cs"),
+        ];
+        var root = RepositoryRoot();
+        var found = new HashSet<(string, string)>();
+        foreach (var file in TextFiles(Path.Combine(root, "src")).Where(file => file.EndsWith(".cs", StringComparison.Ordinal)))
+        {
+            var text = Regex.Replace(File.ReadAllText(file), "//[^\\r\\n]*", "");
+            foreach (var (made, _) in rules)
+                if (text.Contains(made, StringComparison.Ordinal)) found.Add((made, Path.GetRelativePath(root, file).Replace('\\', '/')));
+        }
+        Check(found.SetEquals(rules), "made elsewhere, or no longer where it was: " + string.Join(", ", found.Except(rules).Concat(rules.Except(found))));
+        Console.WriteLine("PASS Repository: a server's shared state, space, schedule and unarchiver, and a client's replica, schedule and shared private reading, are each made by one file");
     }
 
     // tools\HelperStamp.ps1 hashes the kinds of file a helper compiles in, so a release refuses a helper built from
@@ -42,9 +72,14 @@ internal static partial class RepositoryHygieneChecks
         // Not a phone number: a run of digits inside a longer one or beside letters (an id, a hex digest), and the
         // numeric constants this source uses (2^31 for ENDSESSION_LOGOFF, the FNV-1a hash seed).
         Check(Phone().Matches("177777" + "7777777 a777777" + "7777 777777" + "7777b").Count == 0, "digits inside a longer run or an id were taken for a number");
-        Check(!RealShaped(((long)int.MaxValue + 1).ToString()) && !RealShaped(0x811C9DC5u.ToString()) && !RealShaped(uint.MaxValue.ToString()) &&
+        Check(!RealShaped(((long)int.MaxValue + 1).ToString()) && !RealShaped(0x811C9DC5u.ToString()) && !RealShaped(uint.MaxValue.ToString()) && !RealShaped(0x7E020000u.ToString()) &&
             !RealShaped("202555" + "0147"), "a known constant or a fictional bare number was taken for a phone");
         var root = RepositoryRoot();
+        // The commit hook asks the same of what is staged, in Perl. One that drifts lets a number through to a branch, or
+        // refuses a commit this scan passes.
+        var hook = File.ReadAllText(Path.Combine(root, ".githooks", "phone-numbers"));
+        Check(hook.Contains($"/({Phone()})/g", StringComparison.Ordinal) &&
+            Constants.SetEquals(Regex.Match(hook, @"%known = map \{[^}]*\} qw\(([^)]*)\)").Groups[1].Value.Split(' ')), ".githooks/phone-numbers and this scan look for different numbers");
         var found = new List<string>();
         foreach (var file in TextFiles(root))
         {
@@ -64,9 +99,10 @@ internal static partial class RepositoryHygieneChecks
         return digits.Length == 10 && digits[..3] != "555" && digits[3..6] != "555" && !Constants.Contains(digits);
     }
 
-    // Ten-digit numbers that are no one's phone: 2^31 and 2^32 either side of one, and the FNV-1a 32-bit seed. Written
-    // so that this file holds none of them in decimal.
-    private static readonly HashSet<string> Constants = new[] { (long)int.MaxValue, (long)int.MaxValue + 1, uint.MaxValue, (long)uint.MaxValue + 1, 0x811C9DC5L }
+    // Ten-digit numbers that are no one's phone: 2^31 and 2^32 either side of one, the FNV-1a 32-bit seed, and clone's
+    // seven namespace flags together (docker/messages-server/chrome-seccomp.json). Written so that this file holds none
+    // of them in decimal.
+    private static readonly HashSet<string> Constants = new[] { (long)int.MaxValue, (long)int.MaxValue + 1, uint.MaxValue, (long)uint.MaxValue + 1, 0x811C9DC5L, 0x7E020000L }
         .Select(constant => constant.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToHashSet(StringComparer.Ordinal);
 
     private static IEnumerable<string> TextFiles(string root)
@@ -76,7 +112,7 @@ internal static partial class RepositoryHygieneChecks
         // by android/baselineprofile/Profiles.ps1) are tracked but machine-made method lists, whose Kotlin-mangled
         // names carry ten-digit hashes after "$s-".
         string[] skipped = ["third_party", ".local", "artifacts", ".git", ".vs", "bin", "obj", "node_modules", ".claude", "build", ".gradle", ".kotlin", "generated"];
-        string[] kinds = [".cs", ".go", ".md", ".ps1", ".xaml", ".js", ".py", ".sh", ".yml", ".txt", ".iss"];
+        string[] kinds = [".cs", ".go", ".md", ".ps1", ".xaml", ".js", ".py", ".sh", ".yml", ".yaml", ".txt", ".iss", ".kt", ".kts", ".json", ".xml", ".csproj"];
         var pending = new Stack<string>([root]);
         while (pending.Count > 0)
         {

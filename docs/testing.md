@@ -1,26 +1,26 @@
 # How Message Link is tested
 
-Every layer that checks Message Link, what each one catches and leaves out, and the rules for running them. The
-figures were measured on 0.1.514.
+Every layer that checks Message Link, what each one catches and leaves out, and the rules for running them.
 
-- **Contract harness** (`tests/MessageLink.ContractTests`): 3837 checks in 367 suites, about 95 s in parallel shards
-  and about 7 min with `--serial`. It holds the server engine both servers run, the protocol over three transports,
-  the Windows app's logic and `mlink`.
+- **Contract harness** (`tests/MessageLink.ContractTests`): about two minutes in parallel shards and ten with
+  `--serial`. It holds the server engine both servers run, the protocol over three transports, the Windows app's logic
+  and `mlink`.
 - **`--only` runs**: the suites and checks whose names hold a word, for working on one area. They never count as a
   full run.
-- **Windows checks** (`tools/MessageLink.WindowsChecks`): checks of app code that needs Windows' own APIs.
+- **Windows checks** (`tools/MessageLink.WindowsChecks`): checks of app code that needs Windows' own APIs. A full
+  harness run includes them, except the waveform checks.
 - **Native probes** (`src/MessageLink.App/Probes`, Debug builds only): history, merged, message and navigation on
   synthetic services, plus the shell, tray and session-end scripts. They open windows.
-- **Android** (`android\Build.ps1`, `android\Test-Protocol.ps1`): 764 JVM tests in 102 files, run against the sample
-  server and the harness's shared fixtures.
+- **Android** (`android\Build.ps1`, `android\Test-Protocol.ps1`): JVM tests, run against the sample server and the
+  harness's shared fixtures.
 - **Sample server** (`tools/MessageLink.SampleServer`): the real network door over made-up people on four made-up
   accounts. A fixture for the Android tests, `mlink` and the server page, not a suite of its own.
-- **Go helper tests**: 766 test functions (Messenger 423, Google Messages 150, Instagram 105, Google Voice 59,
-  the tailnet door and PC node 29), run by each helper's `Build.ps1`.
+- **Go helper tests**: Messenger, Google Messages, Instagram, Google Voice, the tailnet door and the PC node, each run
+  by its `Build.ps1`.
 - **Video decoder** (`docker/messages-server/video-still/tests`): attacks the Linux server's decoder isolation from
   inside, then decodes real, damaged and hostile samples. Run by the server image's build, which fails with it.
-- **Hooks** (`.githooks`): pre-commit and commit-msg refuse dashes, private words and malformed messages; pre-push
-  refuses a push to `main` without a harness pass for its tree.
+- **Hooks** (`.githooks`): pre-commit and commit-msg refuse dashes, private words, phone numbers and malformed
+  messages; pre-push refuses a push to `main` of anything but documents.
 - **GitHub Actions** (`.github/workflows`): the Checks workflow runs on manual dispatch only.
   It checks locked restore, read-only Go module builds and the SDK pin. The Windows job builds all five
   helpers and runs the full contract suite with Python.
@@ -28,13 +28,14 @@ figures were measured on 0.1.514.
 
 ## Contract harness
 
-**What it catches.** Both servers run `MessageLink.Server`, so the harness checks one engine for both. The protocol
-suites run three times: in process, over a real named pipe and over TCP+TLS, each its own catalogue entry, so a
-transport difference fails a named suite. A suite that needs a server builds it with `HarnessServer`, which assembles
-it through `ProtocolServer.Compose` as both servers do; a suite that checks the dispatcher alone keeps a bare one and
-says why beside it. `LinuxServerChecks` links the Linux server's composition, keys and refusals
-and runs them on Windows. The `protocol-wire-<n>.json` fixtures hold the wire as a peer outside .NET sees it, one per
-protocol version, so a change to a method, event or row shape fails against the version it breaks. Shared fixtures in
+**What it catches.** Both servers run `MessageLink.Server`, so the harness checks one engine for both. The suites that
+can fail on one kind of connection alone run three times: in process, over a real named pipe and over TCP+TLS, each its
+own catalogue entry, so a transport difference fails a named suite. A suite about rules above the connection runs once.
+A suite that needs a server builds it with `HarnessServer`, which assembles it through `ProtocolServer.Compose` as both
+servers do; a suite that checks the dispatcher alone keeps a bare one and says why beside it. `LinuxServerChecks` links the Linux server's composition, keys and refusals
+and runs them on Windows. The `protocol-wire-<n>.json` fixtures hold the wire as a peer outside .NET sees it. The current
+wire is compared with the oldest supported protocol's and the installed release's, so a change to a method, event or row
+shape that breaks either fails. Shared fixtures in
 `Fixtures/` (account health, the phone's shared rows, a sealed push) are read by the phone's tests too, so the PC and
 the phone are held to the same cases.
 
@@ -46,7 +47,7 @@ the phone are held to the same cases.
 - `--serial` runs everything in one process, for an ordering or load problem. Both modes count the same checks and
   print a `SUITE` line per suite. Refresh the catalogue's times from a `--serial --times` run when the shares drift
   apart.
-- A full run ends `ALL <n> checks passed` and records a pass for its tree, which the pre-push hook reads.
+- A full run ends `ALL <n> checks passed` and records a pass for its tree, which a pull request can name.
 - A run holds the PC's harness lock and locks the harness's bin. `dotnet build` then fails MSB3027 and `--no-build`
   runs the old binaries. Leave the run going, build to a scratch `-p:OutDir=` and run `--only` there. Suites that
   look for the repository root fail there.
@@ -83,7 +84,7 @@ For example, `CompositionFixtureChecks` needs the Debug app and `LinuxServerChec
 server assembly. A contract project build alone can leave those files missing or stale.
 `tools\Release.ps1 -Suites <words> -NoPackage` also builds the solution first.
 
-**What it leaves out.** Everything else. It records no pass for the pre-push hook, except through `Release.ps1 -Suites`.
+**What it leaves out.** Everything else. It records no pass.
 
 ## Windows checks
 
@@ -91,10 +92,12 @@ server assembly. A contract project build alone can leave those files missing or
 protection, the pasted-photo encoder, the protected notification records, the count of helpers left running from
 the install folder, and the size a recording is decoded to for its waveform.
 
-**How to run it.** `dotnet run --project tools\MessageLink.WindowsChecks`, after changing one of those. Add
-`-- recordings` to run only the waveform checks. Don't add a check that uses `MediaTranscoder` in a loop: Windows makes a
-graphics device for each of its jobs, and enough of them at once can take the display driver down. The full run leaves its
-scratch records under `.local\notification-store-check` in the folder it is run from.
+**How to run it.** A full harness run starts the built program and fails if it is missing or older than its source. It
+leaves out the waveform checks, which time decodes: after changing the waveform, run
+`dotnet run --project tools\MessageLink.WindowsChecks -- recordings`. Without `-- recordings` the program runs all of them
+and leaves scratch records under `.local\notification-store-check` in the folder it is run from. Don't add a check that
+uses `MediaTranscoder` in a loop: Windows makes a graphics device for each of its jobs, and enough of them at once can
+take the display driver down.
 
 **What it leaves out.** Real data. It uses synthetic data and never reads the clipboard or the app's data folder.
 
@@ -120,8 +123,9 @@ session-end probes on a scratch server. Release builds compile no probe (`tools\
 **What it catches.** The phone's protocol client against a real sample server on the PC's JVM, and the phone's own
 reading of the harness's fixtures (account health, shared rows, saved messages, a sealed push).
 
-**How to run it.** `android\Build.ps1`, then `android\Test-Protocol.ps1`. `-WriteFixture` rewrites the shared-rows
-fixture after a deliberate change. `docs/android.md` covers the tools and the emulator.
+**How to run it.** `android\Build.ps1`, then `android\Test-Protocol.ps1`, which also compiles the tests that need a
+device. `-WriteFixture` rewrites the shared-rows fixture after a deliberate change. `docs/android.md` covers the tools,
+the emulator and the device tests.
 
 **What it leaves out.** The Tailscale node's native half, which a JVM can't load, and loopback. Loopback is `::1` on
 Android and 127.0.0.1 on the JVM, so a JVM pass proves nothing about it. Screens are reviewed on the emulator by hand.
@@ -147,15 +151,12 @@ Messages' builds also test the upstream package they patch.
 ## Hooks and continuous integration
 
 **What it catches.** `commit-msg` refuses a subject over 72 characters, a body of 1000 characters or more, an em or en
-dash, and a word from the maintainer's private list. `pre-commit` refuses those words in staged files and dashes in
-added Markdown lines. `pre-push` refuses a push to `main` whose tree has no recorded harness pass. A push that
-changes only Markdown outside `src/` and `tests/`, files under `android/`, the coding agent's settings, the hooks
-themselves, or GitHub metadata no build reads (issue forms, `FUNDING.yml`, `CODEOWNERS`) needs none. Workflows stay
-gated.
+dash, and a word from the maintainer's private list. `pre-commit` refuses those words in staged files, real-shaped
+phone numbers in added lines and dashes in added Markdown lines. `pre-push` refuses a push to `main` that changes
+anything but Markdown outside `src/` and `tests/`. Everything else goes through a pull request.
 Turn the hooks on once per clone with `git config core.hooksPath .githooks`.
 
-**What it leaves out.** Merges on GitHub run no local hook, and `--no-verify` skips them. A local pass marker
-can also come from selected suites.
+**What it leaves out.** Merges on GitHub run no local hook, and `--no-verify` skips them.
 
 ### Optional GitHub checks
 
@@ -184,8 +185,12 @@ with `global.json`. Record the results on the PR.
   - A behavior change needs focused checks that show the new behavior.
   - Shared, high-risk or uncertain changes need the full local contract harness with Python and the other
     applicable checks above, once on the final code combined with current `main`.
-  - Ordinary prose and a version bump alone need no app run. Check links and examples in guides. Shipped help
-    is an input to `HelpGuideChecks`. Android-only changes use the Android checks above.
+  - Ordinary prose and a version bump alone need no app run. Check links and examples in guides.
+    Android-only changes use the Android checks above.
+  - `RepositoryHygiene` looks for real phone numbers in every Markdown file. Some files have a suite of their own too,
+    named here by its `--only` word: the in-app guide is `HelpGuide`, `docs/protocol.md` is `ProtocolDoc`, `SECURITY.md`
+    is `SecurityPage`, `THIRD_PARTY_NOTICES.md` is `HermesClient`, the server README is `ServerLimits,SpaceReset` and
+    `integrations/hermes-messagelink` is `HermesReportScript`.
 - **Reuse a pass** when the inputs are unchanged. If either branch moves, check the diff and rerun the
   checks the changed inputs need.
 - **After merging**, do not repeat the suite or probes for landing or packaging.
@@ -200,7 +205,9 @@ with `global.json`. Record the results on the PR.
   uses those. A fake that records or scripts behavior for one suite stays in that suite. The repository's root is
   `RepositoryRoot()`.
 - **SLOW at 5 s.** A check that takes over 5 s fails the run with `SLOW`. Set the timer the check waits on short
-  (`Quick.cs`, or the timer's property in the check) instead of raising the budget.
+  (`Quick.cs`, or the timer's property in the check) instead of raising the budget. When a full run's only trouble is a
+  slow check, the run repeats that check's suite once by itself and fails only if a check there is over 5 s again. This is
+  for the time budget alone. A check that fails is never repeated.
 - **Flaky checks.** Timed harness checks can fail under heavy load, which is why a run stays alone. Probes fail with
   the displays asleep, the mouse moving, over Remote Desktop, or behind other windows. Keep the output and
   report failures instead of repeating a batch.

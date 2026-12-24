@@ -20,23 +20,29 @@ internal static class HermesApprovalChecks
     {
         Parsing();
         Shown();
-        await ApproveAsync();
-        await DenyAsync();
-        await NoLongerWaitingAsync();
-        await AuthorityAsync();
-        await ExpiryAsync();
-        await TurnEndAsync();
-        await UnknownAsync();
-        await OneAnswerAtATimeAsync();
-        Console.WriteLine("PASS HermesApproval: parsed, approved once or denied, no longer waiting, expired, closed, unknown and one answer at a time");
-        await RestartAsync();
-        await CutAsync();
-        await SavedByAnEarlierVersionAsync();
-        await UnsaidWaitAsync();
-        await AnswerOutAtDeadlineAsync();
-        await UnknownThenDeadlineAsync();
-        await WireAsync();
-        Console.WriteLine("PASS HermesApproval: held again after a restart, judged again when an earlier version saved it, denied only when not all shown, unsaid waits, late answers and the wire");
+        // A line each, so the budget per check times each scenario by itself.
+        foreach (var (scenario, proves) in new (Func<Task>, string)[]
+        {
+            (ApproveAsync, "a request is told as new and approved once, at its run's route, with the outcome below it"),
+            (DenyAsync, "a request Hermes advised against is denied"),
+            (NoLongerWaitingAsync, "one answered elsewhere is no longer waiting, and nothing more is sent"),
+            (AuthorityAsync, "session authority takes an answer with its generation, and one already resolved is never said approved"),
+            (ExpiryAsync, "one past Hermes's wait expires and isn't answered"),
+            (TurnEndAsync, "one whose turn ended is closed"),
+            (UnknownAsync, "an answer that may not have arrived is said so, never sent again by itself, and can be given again"),
+            (OneAnswerAtATimeAsync, "one answer at a time, to a request in its own conversation"),
+            (RestartAsync, "one pending at a restart is held and answered again, or closed when its run ended meanwhile"),
+            (CutAsync, "a command cut short can only be denied"),
+            (SavedByAnEarlierVersionAsync, "one an earlier version saved is judged again when it is held again"),
+            (UnsaidWaitAsync, "with no wait said by Hermes there is no deadline, and it closes with its turn"),
+            (AnswerOutAtDeadlineAsync, "a deadline that passes while an answer is out waits for that answer, then closes the request"),
+            (UnknownThenDeadlineAsync, "an answer of unknown outcome is closed at the deadline, never said expired"),
+            (WireAsync, "on the wire a client of protocol 32 answers, and only a request carries the approval"),
+        })
+        {
+            await scenario();
+            Console.WriteLine("PASS HermesApproval: " + proves);
+        }
     }
 
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
@@ -77,6 +83,16 @@ internal static class HermesApprovalChecks
     }
 
     private static async Task<AgentApproval?> StateAsync(Rig rig, string id) => (await rig.Backend.ResolveMessageAsync("hermes:mltest", id)).Approval;
+
+    // Hermes's deadline, on a clock the check moves, so a slow PC never passes it before the check means to. Moved once
+    // the backend waits for it: a wait begun after the move would start over.
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
+
+    private static async Task DeadlinePassesAsync(Rig rig)
+    {
+        await Until(() => rig.Clock!.HasTimerDueIn(Wait), "the wait for Hermes's deadline");
+        rig.Clock!.Advance(Wait);
+    }
 
     private static void NothingLogged(Rig rig)
     {
@@ -136,6 +152,7 @@ internal static class HermesApprovalChecks
         var deny = JsonNode.Parse(HermesClient.ApprovalBody(fenced!, approve: false))!.AsObject();
         Check(deny.Select(p => p.Key).SequenceEqual(["request_id", "execution_generation", "choice"]) && deny["choice"]!.GetValue<string>() == "deny"
             && deny["execution_generation"]!.GetValue<long>() == 3, "exactly the fields session authority takes, with its generation");
+        Console.WriteLine("PASS HermesApproval: a request is parsed with Hermes's wait and generation, cut or hidden text marks it denied only, and an answer has exactly the fields Hermes takes");
     }
 
     // How the command is drawn and when Approve can be pressed: the table the phone's ApprovalsTest holds its own to, and
@@ -281,10 +298,11 @@ internal static class HermesApprovalChecks
 
     private static async Task ExpiryAsync()
     {
-        await using var rig = await Rig.StartAsync();
+        await using var rig = await Rig.StartAsync(clock: new());
         rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        rig.Hermes.Script = _ => Turn(Request(timeout: 0.3));
+        rig.Hermes.Script = _ => Turn(Request(timeout: Wait.TotalSeconds));
         var card = await HeldAsync(rig);
+        await DeadlinePassesAsync(rig);
         await Until(async () => (await StateAsync(rig, card.Id))?.State == AgentApprovalStates.Expired, "the request expired with Hermes's wait");
         Check(await rig.Backend.AnswerApprovalAsync("hermes:mltest", card.Id, approve: true) == AgentApprovalStates.Expired && rig.Hermes.Approvals.Length == 0,
             "an expired request isn't answered");
@@ -435,16 +453,17 @@ internal static class HermesApprovalChecks
     // as closed, never "didn't run".
     private static async Task AnswerOutAtDeadlineAsync()
     {
-        await using var rig = await Rig.StartAsync();
+        await using var rig = await Rig.StartAsync(clock: new());
         rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        rig.Hermes.Script = _ => Turn(Request(timeout: 0.4));
+        rig.Hermes.Script = _ => Turn(Request(timeout: Wait.TotalSeconds));
         rig.Hermes.HoldApproval = new(TaskCreationOptions.RunContinuationsAsynchronously);
         rig.Hermes.BreakApproval = true;
         var card = await HeldAsync(rig);
         var answer = rig.Backend.AnswerApprovalAsync("hermes:mltest", card.Id, approve: true);
         await Until(() => rig.Hermes.Approvals.Length == 1, "the answer out");
-        // Fixed: Hermes's 0.4 s approval deadline is real time, and it has to pass without closing the card while the answer is out.
-        await Task.Delay(600);
+        await DeadlinePassesAsync(rig);
+        // Fixed: a request that should not be closed while its answer is out has no event to wait for, only time for it to land.
+        await Task.Delay(200);
         Check((await StateAsync(rig, card.Id))!.State == AgentApprovalStates.Pending, "left to the answer while it is out");
         rig.Hermes.HoldApproval.SetResult();
         await answer;
@@ -457,14 +476,14 @@ internal static class HermesApprovalChecks
     // it.
     private static async Task UnknownThenDeadlineAsync()
     {
-        await using var rig = await Rig.StartAsync();
+        await using var rig = await Rig.StartAsync(clock: new());
         rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        rig.Hermes.Script = _ => Turn(Request(timeout: 0.5));
+        rig.Hermes.Script = _ => Turn(Request(timeout: Wait.TotalSeconds));
         rig.Hermes.BreakApproval = true;
         var card = await HeldAsync(rig);
         Check(await rig.Backend.AnswerApprovalAsync("hermes:mltest", card.Id, approve: true) == AgentApprovalStates.Unknown, "unknown");
-        // Fixed: Hermes's 0.5 s approval deadline is real time, and it has to pass.
-        await Task.Delay(700);
+        await DeadlinePassesAsync(rig);
+        await Until(async () => (await StateAsync(rig, card.Id))!.State != AgentApprovalStates.Unknown, "the deadline settling it");
         Check((await StateAsync(rig, card.Id))!.State == AgentApprovalStates.Closed, "past the deadline: closed, not expired");
         rig.Hermes.HoldBeforeEnd.SetResult();
     }

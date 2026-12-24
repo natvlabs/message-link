@@ -163,9 +163,16 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+    // The cases these checks share with the PC's harness, and the server they run against, are named as inputs, which an environment variable is not. A change
+    // to either alone would otherwise leave the last run up to date, and the checks would pass without running.
+    inputs.dir(rootDir.resolve("../tests/MessageLink.ContractTests/Fixtures")).withPropertyName("sharedFixtures").withPathSensitivity(PathSensitivity.RELATIVE)
     // Where the sample server is, when Test-Protocol.ps1 gives it; without it the protocol checks are skipped.
-    System.getenv("MESSAGES_SAMPLE_SERVER")?.let { environment("MESSAGES_SAMPLE_SERVER", it) }
+    System.getenv("MESSAGES_SAMPLE_SERVER")?.let {
+        environment("MESSAGES_SAMPLE_SERVER", it)
+        inputs.dir(file(it).parentFile).withPropertyName("sampleServer").withPathSensitivity(PathSensitivity.RELATIVE)
+    }
     // The shared rows the phone writes, held against the fixture the PC's harness reads (SharedRowsFixtureTest).
     listOf("MESSAGES_ROW_FIXTURE", "MESSAGES_ROW_FIXTURE_WRITE").forEach { name -> System.getenv(name)?.let { environment(name, it) } }
+    inputs.property("writesRowFixture", System.getenv("MESSAGES_ROW_FIXTURE_WRITE") == "1")
     testLogging { events("passed", "skipped", "failed"); showStandardStreams = true }
 }

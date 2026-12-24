@@ -261,15 +261,17 @@ internal static class HermesChecks
         public HermesBackend Backend { get; private set; } = null!;
         /// <summary>The store under <see cref="Backend"/>, whose retry a check can lengthen.</summary>
         public HermesStore Store { get; private set; } = null!;
+        /// <summary>The backend's time, for a check that moves it; the system's when null.</summary>
+        public ManualClock? Clock { get; private init; }
         /// <summary>How long the next <see cref="Boot"/>'s backend follows a run before its answer counts as
         /// lost.</summary>
         public TimeSpan FollowFor { get; set; } = TimeSpan.FromDays(1);
         private readonly CancellationTokenSource stop = new();
         private readonly List<Task> running = [];
 
-        public static async Task<Rig> StartAsync(bool configure = true)
+        public static async Task<Rig> StartAsync(bool configure = true, ManualClock? clock = null)
         {
-            var rig = new Rig();
+            var rig = new Rig { Clock = clock };
             rig.Boot();
             if (configure)
             {
@@ -288,8 +290,8 @@ internal static class HermesChecks
         public void Boot()
         {
             Store = new HermesStore(Root, Sealer) { RetryDelay = TimeSpan.FromMilliseconds(20) };
-            Backend = new HermesBackend(new Protector(), Store, new HttpClient(Hermes) { Timeout = Timeout.InfiniteTimeSpan }, log: Log.Enqueue)
-            { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero, LoadRetryDelay = TimeSpan.Zero, FollowSteps = [TimeSpan.FromMilliseconds(20)], FollowFor = FollowFor };
+            Backend = new HermesBackend(new Protector(), Store, new HttpClient(Hermes) { Timeout = Timeout.InfiniteTimeSpan }, Clock, Log.Enqueue)
+            { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero, LoadRetryDelay = TimeSpan.Zero, FollowSteps = [Clock is null ? TimeSpan.FromMilliseconds(20) : TimeSpan.Zero], FollowFor = FollowFor };
             running.Add(Task.Run(() => Backend.RunAsync((change, _) => { Events.Enqueue(change); return Task.CompletedTask; }, stop.Token)));
             running.Add(Task.Run(async () => { try { await foreach (var update in Backend.WatchAsync(stop.Token)) Typing.Enqueue(update); } catch (OperationCanceledException) { } }));
         }
@@ -433,9 +435,11 @@ internal static class HermesChecks
         var receipt = await rig.Backend.SendTextAsync("hermes:mltest", "hi");
         Check((await rig.Backend.ResolveMessageAsync("hermes:mltest", receipt.PendingMessageId)).Text == "hi", "the receipt resolves at once");
         await Until(() => rig.Typing.Any(t => t.Participants.Any(p => p.Status == "Using terminal: date -u")), "the tool line in the typing indicator");
-        await Until(async () => (await rig.MessagesAsync()).Any(m => !m.IsOutgoing && m.Text == "Hello"), "the reply half filled in");
+        ChatMessage? half = null;
+        await Until(async () => (half = (await rig.MessagesAsync()).SingleOrDefault(m => !m.IsOutgoing && m.Text == "Hello")) is not null, "the reply half filled in");
+        // By its own id: the message sent is told as changed too.
+        await Until(() => rig.Events.Any(e => e.Kind == RealtimeKind.MessageChanged && e.Ids?.Contains(half!.Id) == true), "the half reply shown as it fills");
         Check(!rig.Events.Any(e => e.IsNewMessage == true), "no notification for a half reply");
-        Check(rig.Events.Any(e => e.Kind == RealtimeKind.MessageChanged && e.IsNewMessage == false), "the half reply shown as it fills");
         Check((await rig.Backend.GetChatAsync("hermes:mltest")).UnreadCount == 0, "a reply still filling in is not unread yet");
         rig.Hermes.HoldBeforeEnd.SetResult();
         await Until(() => rig.Events.Any(e => e.IsNewMessage == true), "the whole reply told as new");
@@ -445,7 +449,8 @@ internal static class HermesChecks
         Check((await rig.Backend.GetChatAsync("hermes:mltest")).UnreadCount == 1, "the reply is unread");
         await rig.Backend.MarkReadAsync("hermes:mltest", reply.Id);
         Check((await rig.Backend.GetChatAsync("hermes:mltest")).UnreadCount == 0, "read here");
-        Check(rig.Log.Any(l => l.StartsWith("hermes reply outcome=stop kind=message profile=", StringComparison.Ordinal)), "the reply's log line");
+        // Written after the reply is saved and told.
+        await Until(() => rig.Log.Any(l => l.StartsWith("hermes reply outcome=stop kind=message profile=", StringComparison.Ordinal)), "the reply's log line");
     }
 
     private static async Task NewConversationAsync()
@@ -889,7 +894,7 @@ internal static class HermesChecks
             await Until(async () => (await rig.MessagesAsync()).LastOrDefault()?.Text == note, "the note: " + note);
             var messages = await rig.MessagesAsync();
             Check(kept is null || messages.Any(m => !m.IsOutgoing && m.Type is null && m.Text == kept), "what came stays: " + note);
-            Check(rig.Log.Any(l => l.StartsWith($"hermes reply outcome={outcome} ", StringComparison.Ordinal)), "logged as " + outcome);
+            await Until(() => rig.Log.Any(l => l.StartsWith($"hermes reply outcome={outcome} ", StringComparison.Ordinal)), "logged as " + outcome);
         }
         // A reply that ended early (a length limit, the iteration budget): runs can't say which, so the thread says it
         // stopped before finishing.

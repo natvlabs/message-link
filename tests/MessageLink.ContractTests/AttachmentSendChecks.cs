@@ -11,6 +11,14 @@ internal static class AttachmentSendChecks
 
     public static async Task RunAsync()
     {
+        using var ui = new UiThread();
+        await ui.InvokeAsync(RunOnUiAsync);
+    }
+
+    // Outbox is interface-thread owned. Without a synchronization context a send taken back for quitting resumes on a
+    // pool thread and can withdraw itself before TakeQueued has recorded that it was taken.
+    private static async Task RunOnUiAsync()
+    {
         await CaptionAsync();
         await OneByOneAsync();
         await AlbumAsync();

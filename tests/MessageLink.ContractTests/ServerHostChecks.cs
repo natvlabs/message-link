@@ -255,7 +255,7 @@ internal static class ServerHostChecks
         var stopAsync = run[run.IndexOf("public async Task StopAsync", StringComparison.Ordinal)..];
         var cancel = stopAsync.IndexOf("stop.Cancel();", StringComparison.Ordinal);
         Check(cancel > 0 && cancel < stopAsync.IndexOf("HelperConnection.RefuseStarts = true;", StringComparison.Ordinal)
-            && stopAsync.IndexOf("HelperConnection.RefuseStarts = true;", StringComparison.Ordinal) < stopAsync.IndexOf("starting.WaitAsync", StringComparison.Ordinal));
+            && InOrder(stopAsync, "HelperConnection.RefuseStarts = true;", "starting.WaitAsync"));
         // The restore's order, its stop and the feed it lets go are asked of the composed servers
         // (ServerCompositionChecks).
 
@@ -340,7 +340,7 @@ internal static class ServerHostChecks
         var server = File.ReadAllText(Path.Combine(root, "src", "MessageLink.Server.Windows", "Program.cs"));
         Check(server.Contains("Mutex.TryOpenExisting(AppPaths.AppDataLockName", StringComparison.Ordinal) && server.Contains("Refused(\"app_running\")", StringComparison.Ordinal));
         // The server looks before it takes its own lease, so a refusal leaves nothing of the server's behind.
-        Check(server.IndexOf("AppRunning()", StringComparison.Ordinal) < server.IndexOf("ServerLease.TryAcquire", StringComparison.Ordinal));
+        Check(InOrder(server, "AppRunning()", "ServerLease.TryAcquire"));
         // A held mutex of that name is found by the same call the server makes; a name nobody holds is not.
         var name = @"Local\Messages.Harness." + Guid.NewGuid().ToString("N");
         using (new Mutex(false, name))

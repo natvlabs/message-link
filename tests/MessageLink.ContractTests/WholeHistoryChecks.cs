@@ -1887,13 +1887,14 @@ internal static partial class WholeHistoryChecks
     private static async Task WorkQueueBudgetAsync()
     {
         const string X = "svc:x";
+        var retry = TimeSpan.FromSeconds(1);
         var folder = Path.Combine(Path.GetTempPath(), "messagelink-history-" + Guid.NewGuid().ToString("N"));
         var service = new Service();
         service.Thread(X, 3);
         var lines = new List<string>();
         try
         {
-            using var history = Make(folder, new AesProtector(), service, lines, refuse: X, openRefresh: TimeSpan.Zero, retryAfter: TimeSpan.FromSeconds(1));
+            using var history = Make(folder, new AesProtector(), service, lines, refuse: X, openRefresh: TimeSpan.Zero, retryAfter: retry);
             history.Start();
             await history.Opened;
             using var events = new EventLog(history.Over(service));
@@ -1911,13 +1912,17 @@ internal static partial class WholeHistoryChecks
             Check(await service.ReadHeld.WaitAsync(Patience), "an open of a stale conversation reads it again");
             service.Emit(new RealtimeEvent(RealtimeKind.MessageChanged, X, null));
             await Until(() => (history.Queued == 1), "the background refresh is queued while the open reads");
+            var released = Environment.TickCount64;
             hold.SetResult();
-            // Fixed: the walker re-queues work the budget refuses, so no state says the refresh was put off.
-            await Task.Delay(400);
-            Check(service.ReadsOf(X) == reads, "a refresh queued during an open read past the spent budget as the open's retry");
+            // The next read is the retry's, no sooner than its time: a refresh let past the budget reads at once. Told by
+            // when it read, since a look after a wait can find the retry's own read there on a slow PC.
             await Until(() => (service.ReadsOf(X) == reads + 1), "the open's retry reads at its own time");
+            Check(service.LastReadAt(X) - released >= retry.TotalMilliseconds, "a refresh queued during an open read past the spent budget as the open's retry");
             Console.WriteLine("PASS A refresh queued while an open's read fails waits for the budget; the open's retry reads at its own time");
 
+            // The service counts a read as it starts. An open in the moment the read settles finds the conversation
+            // read just now and queues nothing, so the next waits for the line written after that.
+            await Until(() => { lock (lines) return lines.Any(line => line.Contains(" reason=open outcome=joined ", StringComparison.Ordinal)); }, "the retry's read settles");
             reads = service.ReadsOf(X);
             hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             // Stale only once a millisecond has passed since the last read (OpenRefreshAfter is zero here).
@@ -1925,13 +1930,13 @@ internal static partial class WholeHistoryChecks
             service.FailNextRead = hold;
             await history.GetMessagesAsync(X);
             Check(await service.ReadHeld.WaitAsync(Patience), "the second open reads");
+            released = Environment.TickCount64;
             hold.SetResult();
-            await Until(() => (history.Queued == 1), "the open's retry is queued");
+            // Or it has read already, where a slow PC let its time come before this looked.
+            await Until(() => (history.Queued == 1 || service.ReadsOf(X) > reads), "the open's retry is queued");
             service.Emit(new RealtimeEvent(RealtimeKind.MessageChanged, X, null));
-            // Fixed: the walker re-queues work the budget refuses, so no state says the refresh was put off.
-            await Task.Delay(400);
-            Check(service.ReadsOf(X) == reads, "a refresh queued after an open's retry read past the spent budget as the open");
             await Until(() => (service.ReadsOf(X) == reads + 1), "the open's retry reads at its own time");
+            Check(service.LastReadAt(X) - released >= retry.TotalMilliseconds, "a refresh queued after an open's retry read past the spent budget as the open");
             Console.WriteLine("PASS A refresh queued after an open's retry waits for the budget; the retry reads at its own time");
         }
         finally
@@ -1965,13 +1970,17 @@ internal static partial class WholeHistoryChecks
             service.FailNextRead = hold;
             await history.GetMessagesAsync(X);
             Check(await service.ReadHeld.WaitAsync(Patience), "the open's read");
-            hold.SetResult();
-            await Until(() => (history.Queued == 1), "the open's retry is queued");
             var reads = service.ReadsOf(X);
+            // Queued before the open's read fails, so it is read next, with the retry still waiting. Queued after, on a
+            // slow PC the retry's time can come first, and both read.
             service.Emit(new RealtimeEvent(RealtimeKind.MessageChanged, X, null));
+            await Until(() => (history.Queued == 1), "the background refresh is queued while the open reads");
+            hold.SetResult();
             await Until(() => (service.ReadsOf(X) == reads + 1), "the background refresh reads within the budget");
             Volatile.Write(ref budget, false);
-            // Fixed: the walker re-queues work the budget refuses, so no state says the retry was put off.
+            // Counted as it starts; only once it has settled does it retire the retry.
+            await Until(() => history.Queued == 0, "the refresh's read settles and retires the open's retry");
+            // Fixed: past the retry's time, when one kept somewhere would read.
             await Task.Delay(1400);
             Check(service.ReadsOf(X) == reads + 1 && history.Queued == 0, "an open's retry read again after a refresh had read the conversation, past the spent budget");
             await history.GetMessagesAsync(X);
@@ -2010,6 +2019,7 @@ internal static partial class WholeHistoryChecks
     {
         private readonly Dictionary<string, List<ChatMessage>> threads = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> reads = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, long> readAt = new(StringComparer.Ordinal);
         private readonly Channel<RealtimeEvent> feed = Channel.CreateUnbounded<RealtimeEvent>();
         private int minute;
         public int PageReads, Resolves;
@@ -2025,6 +2035,8 @@ internal static partial class WholeHistoryChecks
         public readonly HashSet<string> Spam = new(StringComparer.Ordinal);
         public bool RejectReads;
         public int ReadsOf(string chat) { lock (threads) return reads.GetValueOrDefault(chat); }
+        /// <summary>When the conversation was last read, by the clock the history's queue keeps its times on.</summary>
+        public long LastReadAt(string chat) { lock (threads) return readAt[chat]; }
 
         public void Thread(string chat, IEnumerable<ChatMessage> messages)
         {
@@ -2090,6 +2102,7 @@ internal static partial class WholeHistoryChecks
                 if (Refused.Contains(chatId)) throw new NoSuchChatException($"No such conversation.");
                 Interlocked.Increment(ref PageReads);
                 reads[chatId] = reads.GetValueOrDefault(chatId) + 1;
+                readAt[chatId] = Environment.TickCount64;
                 var list = threads[chatId];
                 var end = olderThan is null ? list.Count : list.FindIndex(m => m.Id == olderThan);
                 if (end < 0) throw new InvalidOperationException("Unknown position.");

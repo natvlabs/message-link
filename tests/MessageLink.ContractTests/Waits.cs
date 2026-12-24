@@ -6,8 +6,8 @@ using System.Runtime.CompilerServices;
 //
 // It has one patience, long enough for a PC loaded with other work, since a check that passes never spends it; the
 // 5 s budget per check (PassCounter) is what keeps waits short, and a wait that holds late shows there as SLOW rather
-// than failing as a timeout. A wait that runs out names what it waited for, the condition's own text, and the last
-// value it saw.
+// than failing as a timeout. A wait that runs out names what it waited for, the condition's own text, how many answers
+// it had and the last value it saw.
 //
 // That something does not happen is never shown by waiting a while and looking: wait for the fence the code gives (an
 // Idle or Settled task, a line it writes when it has decided) and then look. Where no fence exists the check keeps its
@@ -21,37 +21,23 @@ internal static class Waits
     private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(1);
 
     /// <summary>Waits until <paramref name="condition"/> holds.</summary>
-    public static async Task Until(Func<bool> condition, string? what = null, [CallerArgumentExpression(nameof(condition))] string expression = "")
-    {
-        var clock = Stopwatch.StartNew();
-        while (!condition())
-        {
-            if (clock.Elapsed > Patience) throw NeverHeld(what, expression, seen: null, hasSeen: false);
-            await Task.Delay(Poll);
-        }
-    }
+    public static Task Until(Func<bool> condition, string? what = null, [CallerArgumentExpression(nameof(condition))] string expression = "") =>
+        Until(condition, answer => answer, what, expression);
 
     /// <summary>Waits until <paramref name="condition"/> holds, asking it again once each answer has come.</summary>
-    public static async Task Until(Func<Task<bool>> condition, string? what = null, [CallerArgumentExpression(nameof(condition))] string expression = "")
-    {
-        var clock = Stopwatch.StartNew();
-        while (!await Answer(condition(), clock, what, expression))
-        {
-            if (clock.Elapsed > Patience) throw NeverHeld(what, expression, seen: null, hasSeen: false);
-            await Task.Delay(Poll);
-        }
-    }
+    public static Task Until(Func<Task<bool>> condition, string? what = null, [CallerArgumentExpression(nameof(condition))] string expression = "") =>
+        Until(condition, answer => answer, what, expression);
 
     /// <summary>Waits until what <paramref name="read"/> returns <paramref name="holds"/>, and returns it. A wait that
     /// runs out names the last value read.</summary>
     public static async Task<T> Until<T>(Func<T> read, Func<T, bool> holds, string? what = null, [CallerArgumentExpression(nameof(holds))] string expression = "")
     {
         var clock = Stopwatch.StartNew();
-        while (true)
+        for (var answers = 1; ; answers++)
         {
             var seen = read();
             if (holds(seen)) return seen;
-            if (clock.Elapsed > Patience) throw NeverHeld(what, expression, seen, hasSeen: true);
+            if (clock.Elapsed > Patience) throw NeverHeld(what, expression, answers, seen);
             await Task.Delay(Poll);
         }
     }
@@ -60,11 +46,17 @@ internal static class Waits
     public static async Task<T> Until<T>(Func<Task<T>> read, Func<T, bool> holds, string? what = null, [CallerArgumentExpression(nameof(holds))] string expression = "")
     {
         var clock = Stopwatch.StartNew();
-        while (true)
+        T seen = default!;
+        for (var answers = 1; ; answers++)
         {
-            var seen = await Answer(read(), clock, what, expression);
+            // A question counts against the patience too, so one that is never answered still ends the wait. After earlier
+            // answers it is the condition that never held: the last question often has next to no time left.
+            var asked = read();
+            var left = Patience - clock.Elapsed;
+            try { seen = await asked.WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero); }
+            catch (TimeoutException) when (!asked.IsFaulted) { throw answers == 1 ? RanOut(what, expression, "was never answered") : NeverHeld(what, expression, answers - 1, seen); }
             if (holds(seen)) return seen;
-            if (clock.Elapsed > Patience) throw NeverHeld(what, expression, seen, hasSeen: true);
+            if (clock.Elapsed > Patience) throw NeverHeld(what, expression, answers, seen);
             await Task.Delay(Poll);
         }
     }
@@ -74,26 +66,21 @@ internal static class Waits
     public static async Task Within(Task task, string? what = null, [CallerArgumentExpression(nameof(task))] string expression = "")
     {
         try { await task.WaitAsync(Patience); }
-        catch (TimeoutException) when (!task.IsCompleted) { throw NeverHeld(what, expression, null, false, "never completed"); }
+        catch (TimeoutException) when (!task.IsFaulted) { throw RanOut(what, expression, "never completed"); }
     }
 
     /// <summary>Waits for <paramref name="task"/> and returns its result.</summary>
     public static async Task<T> Within<T>(Task<T> task, string? what = null, [CallerArgumentExpression(nameof(task))] string expression = "")
     {
         try { return await task.WaitAsync(Patience); }
-        catch (TimeoutException) when (!task.IsCompleted) { throw NeverHeld(what, expression, null, false, "never completed"); }
+        catch (TimeoutException) when (!task.IsFaulted) { throw RanOut(what, expression, "never completed"); }
     }
 
-    // A question the condition asks counts against the patience too, so one that is never answered still ends the wait.
-    private static async Task<T> Answer<T>(Task<T> asked, Stopwatch clock, string? what, string expression)
-    {
-        var left = Patience - clock.Elapsed;
-        try { return await asked.WaitAsync(left > TimeSpan.Zero ? left : TimeSpan.Zero); }
-        catch (TimeoutException) when (!asked.IsCompleted) { throw NeverHeld(what, expression, null, false, "was never answered"); }
-    }
+    private static TimeoutException NeverHeld(string? what, string expression, int answers, object? seen) =>
+        RanOut(what, expression, "never held", $"; answers: {answers}; last seen: {Show(seen)}");
 
-    private static TimeoutException NeverHeld(string? what, string expression, object? seen, bool hasSeen, string verb = "never held") =>
-        new($"{what ?? "a wait"} {verb} in {Patience.TotalSeconds:0} s ({expression.ReplaceLineEndings(" ")})" + (hasSeen ? "; last seen: " + Show(seen) : ""));
+    private static TimeoutException RanOut(string? what, string expression, string verb, string rest = "") =>
+        new($"{what ?? "a wait"} {verb} in {Patience.TotalSeconds:0} s ({expression.ReplaceLineEndings(" ")}){rest}");
 
     private static string Show(object? value) => value switch
     {

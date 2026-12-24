@@ -1080,25 +1080,17 @@ internal static class ProtocolStateChecks
         Console.WriteLine("PASS The state's log lines are fixed words and counts: no scope, account, number, name or exception text");
     }
 
-    // A client of a server's account ports are the proxies over the cache its link keeps; the real adapters are the
-    // servers' (AddBackends), and the sample has stand-ins.
+    // A server pushes its state to the cache its client's link keeps, which the client's proxies read
+    // (ProtocolLocalChecks); the real account adapters are the servers' (AddBackends).
     private static void Switch()
     {
         var root = RepositoryRoot();
-        var protocol = AppSource.Protocol(root);
-        var seams = AppSource.Seams(root);
         var host = System.IO.File.ReadAllText(Path.Combine(root, "src/MessageLink.Server/ProtocolServer.cs"));
         var backends = System.IO.File.ReadAllText(Path.Combine(root, "src/MessageLink.Backends/Services/BackendServices.cs"));
-        Check(protocol.Contains("if (!LocalRequested) return;", StringComparison.Ordinal), "a run that is not a server's client registers the client's ports");
         foreach (var port in new[] { "IMessengerAccount", "IInstagramAccount", "IGoogleMessagesAccount", "IGoogleVoiceAccounts" })
-        {
-            Check(protocol.Contains($"ServiceDescriptor.Singleton<{port}>(sp => Ports(sp).", StringComparison.Ordinal), port + " is not its proxy for a client");
             Check(backends.Contains($"AddSingleton<{port},", StringComparison.Ordinal), port + " is no longer the real adapter on a server");
-        }
         Check(System.IO.File.ReadAllText(Path.Combine(root, "src/MessageLink.App/Services/LocalLink.cs")).Contains("State = new ServerStateCache();", StringComparison.Ordinal)
             && host.Contains("BeforeSourceEvent = change => publisher?.Watch(change)", StringComparison.Ordinal) && host.Contains("statePublisher.Start()", StringComparison.Ordinal)
-            && seams.Contains("new MessagingProxy(client, state,", StringComparison.Ordinal) && seams.Contains("new DirectoryProxy(client, state)", StringComparison.Ordinal)
-            && seams.Contains("new MediaProxy(client, state,", StringComparison.Ordinal) && seams.Contains("new RealtimeFeedProxy(client, state)", StringComparison.Ordinal)
             && host.Contains("StatePublisher.Dispose()", StringComparison.Ordinal), "the host does not push its state to the proxies' cache");
         // The Host library is what a Linux host will run: it and every MessageLink assembly it reaches name no Windows
         // or WinUI assembly, and its project is plain net10.0.
@@ -1123,12 +1115,12 @@ internal static class ProtocolStateChecks
         }
         Check(reached.Contains("MessageLink.Server") && reached.Contains("MessageLink.Backends") && !reached.Contains("MessageLink"), "the Host library's reach is not what it should be: " + string.Join(", ", reached));
         Check(windowsNames.Count == 0, "the Host library reaches a Windows assembly: " + string.Join(", ", windowsNames));
-        Console.WriteLine("PASS A client's proxies and account ports read the server's pushed state through its link's cache; the real adapters are the servers'");
+        Console.WriteLine("PASS A server pushes its state to its client's cache, keeps the real account adapters, and its library reaches no Windows assembly");
     }
 
     // MessageLinkServer.exe carries no Windows App SDK, so the library it shares with the app may use only the Windows
-    // SDK's own projection and WebView2 (the Google renewal's browser, ServerSignInChecks.BrowserLibrary): not the SDK
-    // package, WinUI or XAML, in its project, its packages, its sources or the assembly it builds.
+    // SDK's own projection and WebView2 (the Google renewal's browser, in its WinRT form): not the SDK package, WinUI or
+    // XAML, in its project, its packages, its sources or the assembly it builds.
     private static void WindowsLibrary()
     {
         var root = RepositoryRoot();
@@ -1137,6 +1129,14 @@ internal static class ProtocolStateChecks
         Check(Regex.IsMatch(project, "<TargetFramework>net10\\.0-windows10\\.0\\.\\d+\\.0</TargetFramework>"), "the Windows library is not a net10.0-windows project");
         foreach (var word in new[] { "WindowsAppSDK", "WinUI", "UseWPF", "UseWindowsForms", ".xaml" })
             Check(!project.Contains(word, StringComparison.OrdinalIgnoreCase), "the Windows library's project names " + word);
+        // The app resolves the library's one copy of WebView2, the App SDK's request included: a second would split the
+        // runtime files the app publishes.
+        var webView = Regex.Match(project, "<PackageReference Include=\"Microsoft\\.Web\\.WebView2\" Version=\"(\\d+\\.\\d+\\.\\d+\\.\\d+)\" />").Groups[1].Value;
+        var appLocks = System.IO.File.ReadAllText(Path.Combine(root, "src", "MessageLink.App", "packages.lock.json"));
+        var appResolved = Regex.Matches(appLocks, "\"Microsoft\\.Web\\.WebView2\": \\{\\s*\"type\": \"\\w+\",\\s*\"resolved\": \"([^\"]+)\"").Select(match => match.Groups[1].Value).ToList();
+        Check(webView.Length > 0 && appResolved.Count > 0 && appResolved.All(version => version == webView), "the app's WebView2 is not the Windows library's version");
+        Check(project.Contains("<WebView2EnableCsWinRTProjection>true</WebView2EnableCsWinRTProjection>", StringComparison.Ordinal) && !project.Contains("WebView2UseWinRT", StringComparison.Ordinal),
+            "the Windows library does not use WebView2 in its WinRT form");
         foreach (var reference in Regex.Matches(project, "ProjectReference Include=\"([^\"]+)\"").Select(match => match.Groups[1].Value))
             Check(reference.Contains("MessageLink.Core", StringComparison.Ordinal) || reference.Contains("MessageLink.Presentation", StringComparison.Ordinal)
                 || reference.Contains("MessageLink.Backends", StringComparison.Ordinal), "the Windows library references " + reference);
@@ -1155,7 +1155,7 @@ internal static class ProtocolStateChecks
         var allowed = new[] { "System.", "MessageLink.", "netstandard", "mscorlib", "WinRT.Runtime", "Microsoft.Windows.SDK.NET", "Microsoft.Web.WebView2.Core" };
         var foreign = references.Where(name => !allowed.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal))).ToList();
         Check(foreign.Count == 0, "the Windows library's assembly references " + string.Join(", ", foreign));
-        Console.WriteLine("PASS The Windows library names neither the Windows App SDK, WinUI nor XAML, in its project, packages, sources or built assembly");
+        Console.WriteLine("PASS The Windows library names neither the Windows App SDK, WinUI nor XAML, in its project, packages, sources or built assembly, and the app resolves its one WebView2");
     }
 
     private static void Check(bool value, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)

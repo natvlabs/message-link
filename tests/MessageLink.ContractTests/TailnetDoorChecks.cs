@@ -96,13 +96,13 @@ internal static class TailnetDoorChecks
             // The door disposes of a process once it has ended with it.
             static bool Ended(Process door) { try { return door.HasExited; } catch (InvalidOperationException) { return true; } }
             var doors = new TailnetSwitch(board, () => TailnetDoor.Start(stand, Path.Combine(root, "Tailnet"), "relay.sock", "messages-server", 8787, log.Add, log.Add,
-                // A door that takes about a second to close its node once its input ends.
+                // The first door takes about a second to close its node once its input ends.
                 given =>
                 {
                     lock (launched)
                     {
                         beside |= launched.Any(earlier => !Ended(earlier));
-                        var door = Stand(given, "type " + report + "& more >nul& ping -n 2 127.0.0.1 >nul");
+                        var door = Stand(given, "type " + report + "& more >nul" + (launched.Count == 0 ? "& ping -n 2 127.0.0.1 >nul" : ""));
                         launched.Add(door);
                         return door;
                     }
@@ -114,14 +114,16 @@ internal static class TailnetDoorChecks
             var clock = Stopwatch.StartNew();
             Check(board.Turn!(false) && clock.Elapsed < TimeSpan.FromMilliseconds(500), "turning off waited for the door to close before the page could answer");
             Check(!board.Enabled && board.Latest is null && !Attention(board) && kept.SequenceEqual([false]), "turning off left the door or its Needs attention item");
-            await Until(() => log.Count("^server tailnet stopped code=0") == 1, "the door closed");
-            Check(log.Count("^server tailnet turned on=no$") == 1 && log.Count("^server tailnet stop forced$") == 0, string.Join(" | ", log.All()));
+            // Straight back on: the new door starts only once the old one has closed, never beside it.
             Check(board.Turn!(true) && board.Enabled && kept.SequenceEqual([false, true]), "turning on again");
             await Until(() => board.Latest is { NeedsLogin: true } && log.Count("^server tailnet started$") == 2, "the door started again");
-            // Off and straight back on: the new door starts only once the old one has closed, never beside it.
-            Check(board.Turn!(false) && board.Turn!(true), "off and on again");
-            await Until(() => log.Count("^server tailnet started$") == 3, "the door started a third time");
             Check(!beside, "a door started while the one turned off was still closing");
+            Check(log.Count("^server tailnet stopped code=0") == 1 && log.Count("^server tailnet turned on=no$") == 1 && log.Count("^server tailnet stop forced$") == 0, string.Join(" | ", log.All()));
+            // Off, closed, and on again.
+            Check(board.Turn!(false), "turning off again");
+            await Until(() => log.Count("^server tailnet stopped code=0") == 2, "the door closed");
+            Check(board.Turn!(true), "turning on a third time");
+            await Until(() => log.Count("^server tailnet started$") == 3, "the door started a third time");
             await doors.StopAsync();
             Check(launched.All(Ended), "the stop left a door running");
         }
@@ -471,11 +473,12 @@ internal static class TailnetDoorChecks
         // The door's word on the node: its Tailscale name, the only Host the page socket answers.
         var board = new TailnetBoard(true);
         board.Set(new TailnetView("Running", Name: "messages-server", DnsName: "messages-server.tail1234.ts.net."));
+        var clock = new ManualClock();
         var host = await NetworkServer.StartAsync(All(new Fake()), new OperationJournal(), "9.9.9",
             new NetworkServerOptions(Path.Combine(root, "data"), new UnmarkedXorProtector(), log.Add)
             {
                 BindAddress = "127.0.0.1", Port = 0, KeysFolder = Path.Combine(root, "keys"), PagePassword = password, PasswordGrace = TimeSpan.Zero, MaxPending = 8, MaxPendingPerAddress = 2, RelaySocket = socket,
-                Tailnet = board,
+                Tailnet = board, Time = clock,
             });
         var streams = new List<Stream>();
         try
@@ -543,7 +546,8 @@ internal static class TailnetDoorChecks
                     }
                     var (askingTls, askingHead) = await AskAsync(await RelayAsync(staleSocket, device, 50002, owners),
                         $"GET {NetworkEndpoint.Target} HTTP/1.1\r\nHost: messages-server\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {Convert.ToBase64String(RandomNumberGenerator.GetBytes(16))}\r\nSec-WebSocket-Version: 13\r\n{NetworkPairing.JoinHeader}: 1\r\n\r\n");
-                    streams.Add(askingTls);
+                    // Hung up before the server stops, which would otherwise wait three seconds for it.
+                    await using var asking = askingTls;
                     // The second asks within the first's pacing: told to wait, not refused.
                     Check((askingHead.StartsWith("HTTP/1.1 101", StringComparison.Ordinal) || askingHead.StartsWith("HTTP/1.1 429", StringComparison.Ordinal)) == owners, $"asking to join from {device}, owner's={owners}: {askingHead}");
                     // The page's own socket goes by the same word.
@@ -594,19 +598,11 @@ internal static class TailnetDoorChecks
             // A phone that scanned Add a phone's code pairs through the tailnet door with the code alone, as it would
             // at home.
             var code = host.IssuePairingCode();
-            // Codes are checked at most once a second from anywhere (PairingCodes): one too soon after the claim above
-            // is told to wait, and tries again.
-            string pairHead;
-            for (var attempt = 0; ; attempt++)
-            {
-                var (pairTls, answered) = await AskAsync(await RelayAsync(socket, "100.101.102.104", 50003 + attempt),
-                    $"GET {NetworkEndpoint.Target} HTTP/1.1\r\nHost: messages-server\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {Convert.ToBase64String(RandomNumberGenerator.GetBytes(16))}\r\nSec-WebSocket-Version: 13\r\n{NetworkPairing.Header}: {code}\r\n\r\n");
-                streams.Add(pairTls);
-                pairHead = answered;
-                if (!answered.StartsWith("HTTP/1.1 429", StringComparison.Ordinal) || attempt == 2) break;
-                // Fixed: the pairing limit's window is real time.
-                await Task.Delay(1100);
-            }
+            // Codes are checked at most once a second from anywhere, and the claim above was one.
+            clock.Advance(PairingCodes.GlobalSpacing);
+            var (pairTls, pairHead) = await AskAsync(await RelayAsync(socket, "100.101.102.104", 50003),
+                $"GET {NetworkEndpoint.Target} HTTP/1.1\r\nHost: messages-server\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {Convert.ToBase64String(RandomNumberGenerator.GetBytes(16))}\r\nSec-WebSocket-Version: 13\r\n{NetworkPairing.Header}: {code}\r\n\r\n");
+            streams.Add(pairTls);
             Check(pairHead.StartsWith("HTTP/1.1 101", StringComparison.Ordinal) && !host.Pairing.Open, "a pairing code through the tailnet door was not taken: " + pairHead);
             await Until(() => log.Count("^protocol connection accepted transport=network purpose=pairing$") == 2, "the pairing through the door");
 
@@ -732,11 +728,9 @@ internal static class TailnetDoorChecks
         Check(TailnetDoor.Start("messages-tailnet", "state", "relay.sock", "Bad_Name", 8787, log.Add, shown.Add) is null && log.Count("^server tailnet refused reason=name$") == 1);
         Check(TailnetDoor.Start(Path.Combine(Path.GetTempPath(), "no-such-door-" + Guid.NewGuid().ToString("N")), "state", "relay.sock", "messages-server", 8787, log.Add, shown.Add) is null
             && log.Count("^server tailnet refused reason=no_door$") == 1);
-        if (!OperatingSystem.IsWindows())
-        {
-            Console.WriteLine("PASS The door supervisor refuses a bad name and a missing door (its process checks use cmd.exe, so they run on Windows only)");
-            return;
-        }
+        Console.WriteLine("PASS The door supervisor refuses a bad name and a missing door");
+        // The rest starts cmd.exe as the door.
+        if (!OperatingSystem.IsWindows()) return;
         var root = Path.Combine(Path.GetTempPath(), "messages-door-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var stand = Path.Combine(root, "messages-tailnet.exe");
@@ -766,6 +760,7 @@ internal static class TailnetDoorChecks
             Check(log.Count("^server tailnet stopped code=0 unreadable_lines=1$") == 1, string.Join(" | ", log.All()));
             Check(board.Latest is null, "a stopped door's last report still showed");
             Check(!log.All().Concat(shown.All()).Any(line => line.Contains("100.64.1.2", StringComparison.Ordinal)), "a line outside the door's form was passed on");
+            Console.WriteLine("PASS The door supervisor passes the door's lines on and its report to the page's board alone, and ends it by ending its input (no kill)");
 
             // One that ends by itself is started again after its wait, doubling.
             TailnetDoor.FirstWait = TimeSpan.FromMilliseconds(30);
@@ -774,6 +769,7 @@ internal static class TailnetDoorChecks
             await Until(() => quitting.Count("^server tailnet started$") >= 3, "the door started again");
             await again!.StopAsync();
             Check(quitting.Count("^server tailnet exited code=7 restart_s=1$") >= 2 && quitting.Count("^server tailnet start failed") == 0, string.Join(" | ", quitting.All()));
+            Console.WriteLine("PASS A door that ends by itself is started again after a doubling wait");
 
             // An auth key reaches the door as its input's first line, and the door still ends when the input ends; a
             // key not of Tailscale's form is never handed on.
@@ -798,6 +794,8 @@ internal static class TailnetDoorChecks
             await unkeyed!.StopAsync();
             Check(refused.Count("^server tailnet authkey refused reason=form$") == 1 && plain is { } bare && !bare.ArgumentList.Contains("--authkey-stdin")
                 && !refused.All().Any(line => line.Contains("not a key", StringComparison.Ordinal)), string.Join(" | ", refused.All()));
+            Console.WriteLine("PASS An auth key reaches the door on its input alone, and one not of Tailscale's form isn't handed on");
+
             // The way out (Hermes on another computer): each run is given a new secret for its dial door on its input,
             // after the key, and the way out opens on the port that run says and closes when it ends. The secret
             // reaches no log. (The key goes first when there is one, as above: two "set /p" in a row lose a line on a
@@ -813,6 +811,8 @@ internal static class TailnetDoorChecks
             Check(dialing.Count("^tailnet dial port=4242$") == 1 && !dialing.All().Concat(shown.All()).Any(line => Regex.IsMatch(line, "[0-9a-f]{64}")), string.Join(" | ", dialing.All()));
             Check(TailnetDoor.DialPort("tailnet dial port=4242") == 4242 && TailnetDoor.DialPort("tailnet dial port=0") is null && TailnetDoor.DialPort("tailnet dial port=65536") is null
                 && TailnetDoor.DialPort("tailnet dial port=+1") is null && TailnetDoor.DialPort("tailnet dial port=") is null && TailnetDoor.DialPort("tailnet listening port=8787") is null);
+            Console.WriteLine("PASS The way out to a Hermes on another computer opens on the port the door's run says, with a secret that reaches no log, and closes when that run ends");
+
             // Use another Tailscale account: "logout" on the running door's input; it signs out and ends with the
             // forget code, its state folder is emptied (a link in it unlinked, never followed), and it starts again at
             // once, so it asks for a new sign-in. With no door running there is nothing to ask.
@@ -845,6 +845,8 @@ internal static class TailnetDoorChecks
             Check(File.Exists(Path.Combine(outside, "keep.txt")) || !linked, "forgetting followed a link out of the state folder");
             await signing!.StopAsync();
             Check(signBoard.SignOut?.Invoke() == false, "a stopped door was asked to sign out");
+            Console.WriteLine("PASS Use another Tailscale account signs the door out, forgets its state and starts it again at once");
+
             // Reset server on a PC's own server: the same sign-out, waited for, and the door stays off afterwards; with
             // none running it says so.
             var leavingLines = new Lines();
@@ -866,6 +868,8 @@ internal static class TailnetDoorChecks
                 Directory.GetFileSystemEntries(leaveState).Length == 0, string.Join(" | ", leavingLines.All()));
             Check(await leaveBoard.Leave!(TimeSpan.FromSeconds(1)) == false, "a door that left was asked again");
             await leaving!.StopAsync();
+            Console.WriteLine("PASS Reset server on a PC's own server signs the tailnet door out of Tailscale and forgets it, and the door stays off");
+
             // A sign-out Tailscale did not confirm (offline): the door still ends with the forget code, but the reset
             // is told it did not leave, so the page says to remove the PC by hand. Two resets at once share the one
             // leave.
@@ -880,10 +884,12 @@ internal static class TailnetDoorChecks
             var second = failBoard.Leave!(TimeSpan.FromSeconds(6));
             Check(!await first && !await second && failingLines.Count("^server tailnet sign_out asked$") == 1 && failingLines.Count("^server tailnet left$") == 1,
                 string.Join(" | ", failingLines.All()));
-            await failing!.StopAsync();            var page = RepoSource("src", "MessageLink.Server.Network", "ServerPage.Backups.cs");
+            await failing!.StopAsync();
+            Console.WriteLine("PASS A reset is told when Tailscale didn't confirm the sign-out, and two resets at once ask the door once");
+
+            var page = RepoSource("src", "MessageLink.Server.Network", "ServerPage.Backups.cs");
             var reset = page[page.IndexOf("private async Task ResetAsync", StringComparison.Ordinal)..];
-            Check(reset.Contains("tailnetOutcome == \"not_left\" ? Para(", StringComparison.Ordinal) && reset.IndexOf("SignOutAll", StringComparison.Ordinal) < reset.IndexOf("await leave(TailnetLeaveWait)", StringComparison.Ordinal) &&
-                reset.IndexOf("await leave(TailnetLeaveWait)", StringComparison.Ordinal) < reset.IndexOf("ServerRestore.StageResetAsync", StringComparison.Ordinal) &&
+            Check(reset.Contains("tailnetOutcome == \"not_left\" ? Para(", StringComparison.Ordinal) && InOrder(reset, "SignOutAll", "await leave(TailnetLeaveWait)", "ServerRestore.StageResetAsync") &&
                 reset.Contains("if (ResetLeavesTailnet)", StringComparison.Ordinal), "the reset does not leave the tailnet before it is staged");
             Check(RepoSource("src", "MessageLink.Server.Windows", "ServerNetwork.cs").Contains("DesktopTrust = true, ResetLeavesTailnet = true,", StringComparison.Ordinal) &&
                 RepoSource("src", "MessageLink.Server.Network", "NetworkServerOptions.cs").Contains("public bool ResetLeavesTailnet { get; init; }", StringComparison.Ordinal) &&
@@ -897,9 +903,7 @@ internal static class TailnetDoorChecks
                 doorSource.Contains("var placement = HelperJob.Assign(process);", StringComparison.Ordinal) &&
                 doorSource.Contains("log($\"server tailnet job={placement}\");", StringComparison.Ordinal),
                 "the tailnet door is not assigned to HelperJob with failure logging on Windows");
-            Console.WriteLine("PASS Reset server on a PC's own server signs the tailnet door out of Tailscale and forgets it before the reset is staged, and the door stays off; a Linux server keeps its node");
-            TailnetDoor.FirstWait = wait;
-            Console.WriteLine("PASS The door supervisor refuses a bad name and a missing door, passes the door's lines on and its report to the page's board, ends it by ending its input (no kill), starts one that ended again after a doubling wait, hands an auth key to the door on its input alone, and on Use another Tailscale account signs it out, forgets its state and starts it again at once");
+            Console.WriteLine("PASS A PC's own server leaves the tailnet before its reset is staged and takes the door with it when it ends; a Linux server keeps its node");
         }
         finally
         {
@@ -965,7 +969,7 @@ internal static class TailnetDoorChecks
         Check(main.Contains("logtail.Disable()", StringComparison.Ordinal) && Regex.IsMatch(main, @"commands\(input, func\(\) \{[\s\S]*?\}\)\s*cancel\(\)\s*listener\.Close\(\)"),
             "the door uploads Tailscale's log or ignores its input ending");
         Check(Read("src", "MessageLink.Server.Linux", "LinuxServerRun.cs") is var run
-            && run.IndexOf("await network.StopAsync(", StringComparison.Ordinal) < run.IndexOf("await doors.StopAsync()", StringComparison.Ordinal), "the door stops before the host's drain");
+            && InOrder(run, "await network.StopAsync(", "await doors.StopAsync()"), "the door stops before the host's drain");
         Console.WriteLine("PASS Both images build the tailnet door from source with its modules' licences; the Unraid template, the install script and compose carry its switch, off; Dependabot watches it and a change to it rebuilds the images; it ends with the server, uploads nothing, and stops after the host's drain");
     }
 }

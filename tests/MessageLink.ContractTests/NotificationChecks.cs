@@ -472,13 +472,13 @@ internal static class NotificationChecks
             var fixture = await Fixture.CreateAsync(); await fixture.Router.HandleAsync("../credentials", "reply", "reply");
             Check(fixture.Backend.Sends == 0);
         });
-        foreach (var suppression in new[] { "outgoing", "muted", "read", "active", "focused on another chat", "backfill", "edited", "deleted", "disabled", "snoozed" })
+        foreach (var suppression in new[] { "outgoing", "muted", "read", "active", "focused on another chat", "backfill", "edited", "deleted", "disabled", "snoozed", "spam" })
             await Test($"Notification policy suppresses {suppression}", async () =>
             {
                 var fixture = await Fixture.CreateAsync(); fixture.Store.Record = null;
                 var prefs = new NotificationPreferences { Enabled = suppression != "disabled", WindowFocused = suppression is "active" or "focused on another chat",
                     ActiveChatId = suppression == "focused on another chat" ? "other" : "c" };
-                fixture.Backend.Chat = fixture.Backend.Chat with { IsMuted = suppression == "muted", IsArchived = suppression == "archived", UnreadCount = suppression == "read" ? 0 : 1,
+                fixture.Backend.Chat = fixture.Backend.Chat with { IsMuted = suppression == "muted", IsArchived = suppression == "archived", IsSpam = suppression == "spam", UnreadCount = suppression == "read" ? 0 : 1,
                     SnoozedUntil = suppression == "snoozed" ? DateTimeOffset.UtcNow.AddHours(1) : null };
                 fixture.Backend.Message = fixture.Backend.Message with { IsOutgoing = suppression == "outgoing", IsDeleted = suppression == "deleted",
                     EditedAt = suppression == "edited" ? DateTimeOffset.UtcNow : null, Timestamp = suppression == "backfill" ? DateTimeOffset.UtcNow.AddDays(-1) : DateTimeOffset.UtcNow.AddSeconds(1) };

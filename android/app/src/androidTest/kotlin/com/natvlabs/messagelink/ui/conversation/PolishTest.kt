@@ -18,6 +18,7 @@ import androidx.test.uiautomator.Until
 import com.natvlabs.messagelink.InboxStore
 import com.natvlabs.messagelink.MainActivity
 import com.natvlabs.messagelink.Mode
+import com.natvlabs.messagelink.OpenRequest
 import com.natvlabs.messagelink.sample.SampleWorld
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.Member
@@ -74,7 +75,7 @@ class PolishTest {
                     val store = ViewModelProvider(activity)[InboxStore::class.java]
                     assertTrue(store.mode == Mode.NotJoined || store.mode is Mode.Sample)
                     store.useSample()
-                    store.requestOpen(chatId, "search")
+                    store.requestOpen(chatId, OpenRequest.Via.Search)
                 }
                 assertNotNull(device.wait(Until.findObject(By.res("compose.field")), 10_000))
                 check(scenario)

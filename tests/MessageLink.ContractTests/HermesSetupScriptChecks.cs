@@ -19,7 +19,6 @@ using Rig = HermesReportChecks.Rig;
 // stand-in, Python and the system's own tools.
 internal static class HermesSetupScriptChecks
 {
-    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(4);
     private const string Profile = "mltest";
     // The server gateway that serves every profile, without --yes so Hermes refuses while a chat runs (install.py,
     // restart_hermes).
@@ -116,7 +115,7 @@ sys.exit(code)
 
     private sealed record Ran(int Exit, string Out, string Err, ProcessStartInfo Start);
 
-    private static async Task<Ran> StartAsync(string file, IEnumerable<string> args, IDictionary<string, string?> environment, string? stdin = null, TimeSpan? deadline = null)
+    private static async Task<Ran> StartAsync(string file, IEnumerable<string> args, IDictionary<string, string?> environment, string? stdin = null)
     {
         var start = new ProcessStartInfo(file)
         {
@@ -137,13 +136,14 @@ sys.exit(code)
             process.StandardInput.Close();
         }
         catch (IOException) { }
-        using var timer = new CancellationTokenSource(deadline ?? Deadline);
+        // Only for one that never ends: a run that is slow says SLOW, and the checks after it still run.
+        using var timer = new CancellationTokenSource(Patience);
         try { await process.WaitForExitAsync(timer.Token); }
         catch (OperationCanceledException)
         {
             process.Kill(entireProcessTree: true);
             process.WaitForExit();
-            throw new Exception($"{Path.GetFileName(file)} ran past {(deadline ?? Deadline).TotalSeconds:0} s and was stopped: {await output} {await error}");
+            throw new Exception($"{Path.GetFileName(file)} ran past {Patience.TotalSeconds:0} s and was stopped: {await output} {await error}");
         }
         var ran = new Ran(process.ExitCode, await output, await error, start);
         // No code, token or connection code is ever printed, and none is ever in a command line.
@@ -251,13 +251,14 @@ sys.exit(code)
             File.WriteAllText(Path.Combine(scratch.Folder(), "config.yaml"), "terminal:\n  a: 1\nterminal:\n  b: 2\n");
             var twice = await InstallAsync(python, scratch, issued.Code, door);
             Check(twice.Exit == 2 && twice.Out.Contains("appears twice", StringComparison.Ordinal), "a key twice: " + twice.Out);
+            Console.WriteLine("PASS Hermes setup installer: config.yaml it can't edit with certainty is refused before anything changes, and a working code keeps working");
             // .env it can't rewrite with certainty, too.
             File.WriteAllText(Path.Combine(scratch.Folder(), "config.yaml"), Config);
             File.WriteAllText(Path.Combine(scratch.Folder(), ".env"), "KEY=\"never closed\nOTHER=1\n");
             var quoted = await InstallAsync(python, scratch, issued.Code, door);
             Check(quoted.Exit == 2 && quoted.Out.Contains(".env has a quoted value that isn't closed", StringComparison.Ordinal) && scratch.Calls.Length == 0, "an unclosed quote in .env: " + quoted.Out);
         }
-        Console.WriteLine("PASS Hermes setup installer: config.yaml or .env it can't edit with certainty is refused before anything changes, and a working code keeps working");
+        Console.WriteLine("PASS Hermes setup installer: .env it can't rewrite with certainty is refused before anything changes");
 
         // Hermes can't enable the plugin: it stops there and says so, with the settings already in place; the same
         // command then finishes.
@@ -353,6 +354,7 @@ sys.exit(code)
         stopHangUp.Cancel();
         hangUp.Stop();
         await hanging;
+        Console.WriteLine("PASS Hermes setup installer: with no address working it names the fix (one Docker network, and the host's finding), changing nothing; the current code's address is tried first");
 
         using var fresh = new Scratch(python, env: null);
         // A server with another certificate gets no request byte; a redirect is an answer, never followed.
@@ -375,7 +377,7 @@ sys.exit(code)
             await redirecting.SettledAsync();
             Check(redirected.Exit == 2 && redirected.Out.Contains("the server answered 302", StringComparison.Ordinal) && redirecting.Requests == 1, "a redirect: " + redirected.Out);
         }
-        Console.WriteLine("PASS Hermes setup installer: with no address working it names the fix (one Docker network, and the host's finding), changing nothing; the current code's address is tried first");
+        Console.WriteLine("PASS Hermes setup installer: a server with another certificate is passed over before a request is sent, and a redirect is never followed");
     }
 
     private static async Task LostAnswerAsync(string python, Rig rig, Door door)
@@ -586,6 +588,7 @@ sys.exit(code)
                     && run.Out.Contains("short: its API key is one Hermes can't use", StringComparison.Ordinal) && !several.Read(".env", "short").Contains("tooshort", StringComparison.Ordinal), "keys kept or replaced");
                 Check(Agents().Contains("keeper") && Agents().Contains("short") && !Agents().Contains("unpicked") && several.Read(".env", "unpicked") == "" && !several.Has("scripts/ml-report", "unpicked")
                     && several.Calls == "-p keeper plugins enable messagelink\n-p short plugins enable messagelink\n" + RestartCall, "only the chosen, one restart: " + several.Calls);
+                Console.WriteLine("PASS Hermes add installer: several profiles left are listed and asked for; the numbers chosen are added with one restart, and a number not listed changes nothing");
 
                 // `all` adds every one left.
                 MakeProfile(several, "extra", "");
@@ -599,7 +602,7 @@ sys.exit(code)
                 Check(none.Exit == 0 && none.Out.TrimEnd().EndsWith("Every Hermes profile here is already in Message Link. Nothing changed.", StringComparison.Ordinal) && several.Calls == calls,
                     $"none left: {none.Exit} {none.Out}");
             }
-            Console.WriteLine("PASS Hermes add installer: several profiles left are listed and asked for; the numbers chosen, or all, are added with one restart; a number not listed or none left changes nothing");
+            Console.WriteLine("PASS Hermes add installer: all adds every profile left, and with none left nothing changes");
 
             // Run from standard input, as install.sh runs it: it lists the profiles and exits 3, changing nothing, and
             // takes the person's answer from --choice on the next run.
@@ -687,6 +690,7 @@ sys.exit(code)
                 Check(quiet.Exit == 2 && quiet.Out.Contains("isn't answering on port", StringComparison.Ordinal) && quiet.Out.Contains("Check that Hermes is running", StringComparison.Ordinal)
                     && rig.Backend.SetupState(quietCode.Id)?.Phase == AgentSetupPhase.Waiting && !quietScratch.Has("scripts/ml-report", "quiet"), $"no API server: {quiet.Exit} {quiet.Out}");
             }
+            Console.WriteLine("PASS Hermes add installer: with no API server here it stops with what to change and adds nothing");
 
             // The server reaches a Hermes that refuses the key: it says what to change, nothing is added or placed, and
             // the next run asks again rather than finishing this one.
@@ -699,6 +703,7 @@ sys.exit(code)
                     && !Agents().Contains("elsewhere") && !elsewhereScratch.Has("scripts/ml-report", "elsewhere") && !elsewhereScratch.Has(".messagelink-setup", "elsewhere"),
                     $"refused by the server's Hermes: {elsewhere.Exit} {elsewhere.Out}");
             }
+            Console.WriteLine("PASS Hermes add installer: when a Hermes at the server's address refuses the key it stops with what to change and adds nothing");
 
             // No Hermes home here at all.
             using (var empty = new Scratch(python))
@@ -707,7 +712,7 @@ sys.exit(code)
                 var nothing = await AddRunAsync(python, empty, door, rig.Backend.IssueAddCode().Code, 1);
                 Check(nothing.Exit == 2 && nothing.Out.Contains("Hermes has no profiles here", StringComparison.Ordinal), $"no Hermes home: {nothing.Exit} {nothing.Out}");
             }
-            Console.WriteLine("PASS Hermes add installer: no API server here, a Hermes at the server's address refusing the key, or no Hermes home stops with what to change and adds nothing");
+            Console.WriteLine("PASS Hermes add installer: with no Hermes home here it says so");
         }
         finally { rig.Hermes.KeyOf = null; }
     }
@@ -787,7 +792,7 @@ sys.exit(code)
             // Only the stand-in, Python and the system's own tools: a real hermes on this PC is never found.
             var path = string.Join(';', scratch.Bin, Path.GetDirectoryName(python)!, system, Path.GetDirectoryName(shell)!);
             var run = await StartAsync(shell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-"],
-                new Dictionary<string, string?> { ["PATH"] = path, ["HERMES_HOME"] = scratch.Home, ["PSModulePath"] = null }, command + "\r\nexit $LASTEXITCODE\r\n", TimeSpan.FromSeconds(4.5));
+                new Dictionary<string, string?> { ["PATH"] = path, ["HERMES_HOME"] = scratch.Home, ["PSModulePath"] = null }, command + "\r\nexit $LASTEXITCODE\r\n");
             return (run, scratch);
         }
 
@@ -858,7 +863,7 @@ sys.exit(code)
             {
                 ["PATH"] = string.Join(';', path, curlBin),
                 ["WINDOWS_CURL"] = Path.Combine(system, "curl.exe").Replace('\\', '/'),
-            }, edit(command) + "\n", TimeSpan.FromSeconds(4.5));
+            }, edit(command) + "\n");
         }
         // Checked and run: install.sh starts and, with no Docker and no hermes here, stops where it would look for
         // Hermes.
@@ -888,7 +893,7 @@ sys.exit(code)
             {
                 ["PATH"] = string.Join(';', scratch.Bin, Path.GetDirectoryName(python)!, dockerPath), ["HERMES_HOME"] = scratch.Home.Replace('\\', '/'),
                 ["FAKE_DOCKER_LOG"] = log, ["FAKE_SHARED"] = shared ? "1" : "0", ["HERMES_PYTHON"] = python.Replace('\\', '/'),
-            }, command + "\n", TimeSpan.FromSeconds(4.5));
+            }, command + "\n");
             return (run, scratch, File.Exists(log) ? File.ReadAllText(log) : "");
         }
         var (inDocker, dockerScratch, calls) = await InDocker(shared: true);
@@ -936,7 +941,7 @@ sys.exit(code)
                 ["PATH"] = string.Join(';', scratch.Bin, Path.GetDirectoryName(python)!, dockerPath), ["HERMES_HOME"] = scratch.Home.Replace('\\', '/'),
                 ["FAKE_DOCKER_LOG"] = log, ["FAKE_SHARED"] = shared ? "1" : "0", ["HERMES_PYTHON"] = python.Replace('\\', '/'),
                 ["API_SERVER_PORT"] = portInEnv ? "1" : api.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), ["FAKE_NOPUBLISH"] = published ? "0" : "1",
-            }, command + "\n", TimeSpan.FromSeconds(4.5));
+            }, command + "\n");
             rig.Hermes.KeyOf = null;
             var calls = File.Exists(log) ? File.ReadAllText(log) : "";
             if (another is null)

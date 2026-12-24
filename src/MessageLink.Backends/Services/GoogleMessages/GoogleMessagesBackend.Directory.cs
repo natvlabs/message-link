@@ -141,7 +141,9 @@ internal sealed partial class GoogleMessagesBackend : ISearchBackend, ISearchSco
             GoogleChat[] archivedChats = [];
             var archiveRead = false;
             // Both folders expose expanding prefixes. Advance them together so an inbox with fewer rows than the
-            // requested count cannot make an archive with more than a 300-row prefix look exhausted.
+            // requested count cannot make an archive with more than a 300-row prefix look exhausted. The archive is
+            // asked for once the inbox has answered: the helper takes one list at a time (lists.go), so asking for both
+            // together saves nothing.
             try
             {
                 var folder = await ReadAsync("ui.chatList", new { count, folder = "archive" }, cancellationToken);

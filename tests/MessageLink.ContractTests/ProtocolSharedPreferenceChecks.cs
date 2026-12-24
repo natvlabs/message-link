@@ -715,31 +715,16 @@ internal static class ProtocolSharedPreferenceChecks
             && sample.Any(descriptor => descriptor.ServiceType == typeof(ILocalContactNames)) && !sample.Any(descriptor => descriptor.ServiceType == typeof(ReplicaChatSnoozes)), "the sample lost its file stores");
         using (var provider = sample.BuildServiceProvider())
             Check(provider.GetRequiredService<ILocalChatPreferences>() is LocalChatPreferenceStore && provider.GetRequiredService<ILocalContactNames>() is LocalContactNameStore, "the sample's stores are not this PC's files");
-        // The observed snoozes are the replica's rows, or with no replica the port set's own: the client composition's,
-        // never the app's.
-        var app = Clean("src/MessageLink.App/App.xaml.cs") + Clean("src/MessageLink.App/App.Protocol.cs");
-        var client = Clean("src/MessageLink.Client/ComposedClient.cs");
-        Check(client.Contains("new ReplicaChatSnoozes(Replica!)", StringComparison.Ordinal)
-            && client.Contains("new ObservedChatSnoozes(replicaSnoozes.Value)", StringComparison.Ordinal) && client.Contains("new ObservedChatSnoozes(ports.Snoozes)", StringComparison.Ordinal)
-            && !app.Contains("ObservedChatSnoozes", StringComparison.Ordinal) && !app.Contains("ProtectedChatSnoozeStore", StringComparison.Ordinal)
-            && !app.Contains("ReplicaChatPreferences", StringComparison.Ordinal) && !app.Contains("ReplicaContactNames", StringComparison.Ordinal), "the app composes the stores otherwise");
         // The client modes alone put the rows in place of the files, over the replica.
         var local = new ServiceCollection();
         ClientPortRegistrations.AddLocal(local, _ => throw new InvalidOperationException());
         Check(local.Count(descriptor => descriptor.ServiceType == typeof(ILocalChatPreferences)) == 1 && local.Count(descriptor => descriptor.ServiceType == typeof(ILocalContactNames)) == 1
             && local.Any(descriptor => descriptor.ServiceType == typeof(ReplicaChatSnoozes)));
         Check(!local.Any(descriptor => descriptor.ImplementationType == typeof(LocalChatPreferenceStore)), "a client still registers the files themselves");
-        // Only the two servers serve snoozes from rows, over their own files.
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories))
-        {
-            var name = Path.GetRelativePath(RepositoryRoot(), file).Replace('\\', '/');
-            if (Regex.Replace(File.ReadAllText(file), "//[^\\r\\n]*", "").Contains("SharedChatSnoozes.Over(", StringComparison.Ordinal))
-                Check(name is "src/MessageLink.Server/Composition/ServerComposition.cs", name + " serves snoozes from rows");
-        }
-        // Each server's rows over its own files: the Linux image's sealed ones are asked of the composed server
-        // (ServerCompositionChecks); the PC's protected ones are Windows' own, which the harness cannot build, so they
-        // are read from its adapter.
+        // Only the two servers serve snoozes from rows (RepositoryHygieneChecks), each over its own files: the Linux
+        // image's sealed ones are asked of the composed server (ServerCompositionChecks); the PC's protected ones are
+        // Windows' own, which the harness cannot build, so they are read from its adapter.
         Check(Clean("src/MessageLink.Server.Windows/WindowsServerStartup.cs").Contains("new ProtectedChatSnoozeStore(AppPaths.Combine(ProtectedChatSnoozeStore.FolderName))", StringComparison.Ordinal));
-        Console.WriteLine("PASS Only a client of a server registers the row stores (over the replica alone); the sample keeps the files in its own folder, and only the two servers serve snoozes from rows");
+        Console.WriteLine("PASS Only a client of a server registers the row stores (over the replica alone); the sample keeps the files in its own folder, and the PC's server serves snoozes over its protected files");
     }
 }

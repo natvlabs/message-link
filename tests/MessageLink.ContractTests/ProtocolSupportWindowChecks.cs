@@ -21,13 +21,15 @@ internal static class ProtocolSupportWindowChecks
     /// fixture when a newer release is installed; Release.ps1 refuses a protocol with no fixture.</summary>
     public const int InstalledRelease = 41;
 
-    /// <summary>The protocol the phone's build speaks (`PROTOCOL` in android's Wire.kt), behind the PC's.
-    /// Its wire stays held while the phone runs it.</summary>
+    /// <summary>The protocol the oldest phone build still in use speaks (`PROTOCOL` in that build's Wire.kt, not this
+    /// commit's). Its wire stays held while a phone runs it.</summary>
     public const int InstalledPhone = 27;
 
     /// <summary> The versions whose wire is held, each by a fixture made from its release's commit: the floor's, and
     /// the installed release's when it is above the floor (a version inside the window that nothing compares would be
-    /// promised and not held). When the floor rises, its old fixture may go.
+    /// promised and not held). When the floor rises, its old fixture may go. The versions between them need none: each
+    /// release's wire was held to the one before it. Besides these, the first public release's (38) is kept for a floor
+    /// that rises to it, and 18's is what <see cref="Detects"/> breaks on purpose.
     /// </summary>
     internal static int[] Held => [.. new[] { ProtocolVersion.Supported, InstalledPhone, InstalledRelease }.Where(version => version >= ProtocolVersion.Supported).Distinct()];
 

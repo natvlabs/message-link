@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -65,12 +66,18 @@ internal static class MoveMarkerChecks
         using var root = new Root();
         MoveMarker.Write(root.Path, new(MoveState.Moved, "id", Server, At: 1));
         FileStream hold = new(root.File, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-        var release = Task.Run(async () => { await Task.Delay(400); hold.Dispose(); });
-        var read = MoveMarker.Read(root.Path);
+        var release = Task.Run(async () => { await Task.Delay(150); hold.Dispose(); });
+        // Tries for as long as the harness waits, so a release that a busy PC runs late is still read. The default number of
+        // tries is checked on the lock that stays.
+        var read = MoveMarker.Read(root.Path, attempts: 300);
         await release;
         Check(read is { State: MoveState.Moved, At: 1 }, "a marker locked for a moment read as " + read.State);
         using (new FileStream(root.File, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-            Check(MoveMarker.Read(root.Path, attempts: 3).State == MoveState.Unreadable, "a marker that stays locked read as readable");
+        {
+            var clock = Stopwatch.StartNew();
+            Check(MoveMarker.Read(root.Path).State == MoveState.Unreadable, "a marker that stays locked read as readable");
+            Check(clock.Elapsed >= TimeSpan.FromMilliseconds(400), $"a locked marker was given up on after {clock.ElapsedMilliseconds} ms");
+        }
         Console.WriteLine("PASS A marker locked for a moment is read again before it counts as unreadable, and one that stays locked is unreadable");
     }
 
@@ -143,7 +150,7 @@ internal static class MoveMarkerChecks
         // Held open by another process: unreadable for now, not local.
         File.WriteAllText(root.File, """{"Version":1,"State":"moved","Id":"a","Server":"b","Rev":1,"At":1}""");
         using (new FileStream(root.File, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-            Check(MoveMarker.Read(root.Path).State == MoveState.Unreadable, "a locked marker read as local");
+            Check(MoveMarker.Read(root.Path, attempts: 2).State == MoveState.Unreadable, "a locked marker read as local");
         Check(MoveMarker.Read(root.Path).State == MoveState.Moved);
         // A folder where the file should be.
         File.Delete(root.File);

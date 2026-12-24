@@ -19,4 +19,7 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
 $local = Join-Path $checkout '.local'
 $portable = Join-Path $local 'toolchains\go\bin\go.exe'
 $go = if (Test-Path -LiteralPath $portable) { $portable } else { (Get-Command go -ErrorAction Stop).Source }
+# Without -trimpath Go files every build and test result under the checkout's own folder, so each worktree would run tests another has already passed,
+# and compile everything twice: once for the tests and again for the helper, which is built with it. A script that needs flags of its own sets them after.
+if ($env:GOFLAGS -notmatch 'trimpath') { $env:GOFLAGS = "$env:GOFLAGS -trimpath".Trim() }
 [pscustomobject]@{ Go = $go; Local = $local }

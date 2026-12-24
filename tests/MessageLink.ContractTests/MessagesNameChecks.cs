@@ -19,10 +19,6 @@ internal static class MessagesNameChecks
     // The program's name, and everything that finds it by that name.
     private static void Program()
     {
-        var project = Source(@"src\MessageLink.App\MessageLink.App.csproj");
-        Check(project.Contains("<AssemblyName>MessageLink</AssemblyName>", StringComparison.Ordinal) &&
-            project.Contains("<RootNamespace>MessageLink.App</RootNamespace>", StringComparison.Ordinal));
-        Check(Source(@"src\MessageLink.App\Program.cs").Contains("?? \"MessageLink.exe\"", StringComparison.Ordinal));
         // Scripts that run, publish or package the program name MessageLink.exe, and none names the program under its
         // earlier code name: no copy that old is installed anywhere.
         var tools = Path.Combine(RepositoryRoot(), "tools");
@@ -40,10 +36,9 @@ internal static class MessagesNameChecks
         foreach (var copier in new[] { build, Source(@"tools\Build-MergedDev.ps1") })
             Check(copier.Contains(priNames, StringComparison.Ordinal) && copier.Contains("$resources = @($priNames) + $xbf", StringComparison.Ordinal) &&
                 System.Text.RegularExpressions.Regex.Matches(copier, @"-Filter \*\.pri").Count == 1 && copier.Contains("Where-Object Name -notin $priNames", StringComparison.Ordinal));
+        // The Messenger diagnostics open the app's own encrypted device, so they refuse while it runs under either name.
         Check(Source(@"helpers\Messenger\MessageLink.Messenger.Diagnostics\Program.cs").Contains("GetProcessesByName(\"MessageLink\").Length + System.Diagnostics.Process.GetProcessesByName(\"Messages\").Length > 0)", StringComparison.Ordinal));
-        // Files written beside the user's own while a save is under way, and the GIF key's entry in Credential Manager.
-        foreach (var saver in new[] { @"src\MessageLink.App\MainWindow.Export.cs", @"src\MessageLink.App\Services\AttachmentTransfers.cs", @"src\MessageLink.Presentation\Services\PhotoSetSaver.cs" })
-            Check(Source(saver).Contains("\".messages-\" + Guid.NewGuid()", StringComparison.Ordinal) && !Source(saver).Contains(".messagelink-", StringComparison.OrdinalIgnoreCase));
+        // The GIF key's entry in Credential Manager.
         var giphy = Source(@"src\MessageLink.App\Services\GiphyKeyStore.cs");
         Check(giphy.Contains("Resource = \"Message Link.Giphy\"", StringComparison.Ordinal) && giphy.Contains("EarlierResources = [\"Messages.Giphy\"];", StringComparison.Ordinal) &&
             giphy.Contains("vault.Remove(vault.Retrieve(resource, User))", StringComparison.Ordinal));
@@ -52,16 +47,11 @@ internal static class MessagesNameChecks
 
     // Tools ask a running Message Link to quit as the tray's Quit does (MessageLink.exe --quit), so a stop before a
     // build or an install is not taken for a crash at the next launch (the crash notice). Only the exact argument
-    // counts; with nothing running the launch gives the instance key back and ends; the running copy acts on it before
-    // its relaunch check and shows nothing, refusing instead of asking while anything would be lost.
+    // counts (LaunchPlanChecks); with nothing running the launch gives the instance key back and ends; the running copy
+    // acts on it before its relaunch check and shows nothing, refusing instead of asking while anything would be lost.
     private static void QuitCommand()
     {
         const string exe = @"C:\Users\Jo Smith\AppData\Local\Programs\Messages\MessageLink.exe";
-        // How the argument is read, at a first launch and a redirect alike, is LaunchPlanChecks'.
-        Check(LaunchPlan.ForCommandLine($"\"{exe}\" --quit", "MessageLink.exe") is LaunchPlan.Quit && LaunchPlan.For(["--quit"], "MessageLink.exe") is LaunchPlan.Quit &&
-            LaunchPlan.ForCommandLine($"\"{exe}\" --quit --background", "MessageLink.exe") is not LaunchPlan.Quit &&
-            LaunchPlan.ForCommandLine($"\"{exe}\" --share \"C:\\Files\\a --quit b.txt\"", "MessageLink.exe") is LaunchPlan.Share &&
-            LaunchCommand.Parse(["--quit"]) is null);
         var program = Source(@"src\MessageLink.App\Program.cs");
         var quit = program.IndexOf("if (Launch is MessageLink.Presentation.Services.LaunchPlan.Quit or MessageLink.Presentation.Services.LaunchPlan.QuitFromMenu)", StringComparison.Ordinal);
         Check(quit > 0 && quit < program.IndexOf("if (primary is { IsCurrent: false }) { Redirect(primary, Activation); return 0; }", StringComparison.Ordinal) &&
@@ -81,7 +71,7 @@ internal static class MessagesNameChecks
         var tray = Source(@"src\MessageLink.App\MainWindow.Tray.cs");
         var body = tray[tray.IndexOf("internal async Task QuitForCommandAsync()", StringComparison.Ordinal)..];
         body = body[..body.IndexOf("\n    }", StringComparison.Ordinal)];
-        Check(!body.Contains("ConfirmLeaveAsync", StringComparison.Ordinal) && !body.Contains("BringToFront", StringComparison.Ordinal) &&
+        Check(!body.Contains("ReadyToLeaveAsync", StringComparison.Ordinal) && !body.Contains("BringToFront", StringComparison.Ordinal) &&
             body.Contains("quit command refused reason={early}", StringComparison.Ordinal) && body.Contains("LeaveWay.ToolQuit", StringComparison.Ordinal) &&
             body.Contains("CloseWithConversationWindowsAsync(surface: false)", StringComparison.Ordinal));
         // A person's Quit, from the jump list, is the tray's: it shows what is keeping it open. --quit, for tools,
@@ -93,10 +83,10 @@ internal static class MessagesNameChecks
         Check(MessageLink.Presentation.Services.NewGroupWords.Confirm(["Sam", "Nina", "Leo"]).StartsWith("Sam, Nina and Leo will see it", StringComparison.Ordinal) && NewGroupWords.Confirm(["Sam"]).StartsWith("Sam will see it", StringComparison.Ordinal));
         var pane = Source(@"src\MessageLink.App\MainWindow.NewChatPane.cs");
         Check(pane.Contains("await ConfirmNewGroupAsync(model.Participants)) await RunStartAsync(\"Creating your group", StringComparison.Ordinal));
-        var stop = Source(@"tools\Stop-MessageLink.ps1");
-        Check(stop.Contains("-ArgumentList '--quit'", StringComparison.Ordinal) && stop.Contains(@"'Message Link\MessageLink.exe', 'Messages\MessageLink.exe', 'Messages\Messages.exe'", StringComparison.Ordinal) &&
-            stop.Contains("Stop-Process -Force", StringComparison.Ordinal) && Source(@"tools\Release.ps1").Contains("'Stop-MessageLink.ps1'", StringComparison.Ordinal));
-        Console.WriteLine("PASS Tools ask Message Link (or Messages before the name) to quit as the tray's Quit does, showing nothing; anything left is stopped");
+        // Where the stop script looks for an installed copy to ask. How it asks, and what it does after, is
+        // ServerHostChecks'.
+        Check(Source(@"tools\Stop-MessageLink.ps1").Contains(@"'Message Link\MessageLink.exe', 'Messages\MessageLink.exe', 'Messages\Messages.exe'", StringComparison.Ordinal));
+        Console.WriteLine("PASS Tools ask Message Link (or Messages before the name) to quit as the tray's Quit does, showing nothing");
     }
 
     private static void DataFolder()

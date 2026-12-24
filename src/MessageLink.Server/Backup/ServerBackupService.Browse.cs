@@ -24,9 +24,19 @@ internal sealed partial class ServerBackupService
         AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,
     };
 
-    // How long the start waits for the drives (or mounts) to say their names and free space: a mapped drive whose
-    // server is off answers only after Windows' own long timeout, and a dead network mount on Linux never.
-    private static readonly TimeSpan DriveWait = TimeSpan.FromSeconds(2);
+    /// <summary>How long the start waits for the drives (or mounts) to say their names and free space: a mapped drive
+    /// whose server is off answers only after Windows' own long timeout, and a dead network mount on Linux never. The
+    /// harness makes it short.</summary>
+    internal TimeSpan DriveWait { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>Windows' drives, or the harness's own.</summary>
+    internal Func<IEnumerable<ServerDrive>> Drives { get; init; } = MachineDrives;
+
+    /// <summary>One of Windows' drives, by its root (<c>D:\</c>). Asking its <paramref name="Facts"/> can take as long as
+    /// the drive likes; the rest is known without it.</summary>
+    internal sealed record ServerDrive(string Root, DriveType Type, Func<(string? Name, bool Ready, long? Free, long? Total)> Facts);
+
+    internal static IEnumerable<ServerDrive> MachineDrives() => DriveInfo.GetDrives().Select(drive => new ServerDrive(drive.Name, drive.DriveType, () => DriveFacts(drive)));
 
     /// <summary>The folders at one place; an empty one is the start. A place that isn't there opens the nearest one
     /// above it that is. A network path names a file server by itself, and Windows signs in to whichever it is given, so
@@ -170,17 +180,17 @@ internal sealed partial class ServerBackupService
         {
             // Each drive asked at once and for at most two seconds. One that doesn't answer in time is still listed, by
             // its letter, without its free space.
-            var drives = DriveInfo.GetDrives().Where(drive => drive.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Network)
-                .Select(drive => (Drive: drive, Facts: Task.Run(() => DriveFacts(drive)))).ToArray();
+            var drives = Drives().Where(drive => drive.Type is DriveType.Fixed or DriveType.Removable or DriveType.Network)
+                .Select(drive => (Drive: drive, Facts: Task.Run(drive.Facts))).ToArray();
             Task.WaitAll(drives.Select(drive => (Task)drive.Facts).ToArray(), DriveWait);
             foreach (var (drive, facts) in drives)
             {
-                var (name, ready, free, total) = facts.IsCompletedSuccessfully ? facts.Result : (drive.Name.TrimEnd('\\'), true, null, null);
+                var (name, ready, free, total) = facts.IsCompletedSuccessfully ? facts.Result : (drive.Root.TrimEnd('\\'), true, null, null);
                 if (name is null) continue;
-                var network = drive.DriveType == DriveType.Network;
+                var network = drive.Type == DriveType.Network;
                 // A network drive's size is the share's quota or the whole array's, depending on the server: only its
                 // free space is said.
-                folders.Add(new(name, drive.RootDirectory.FullName, drive.DriveType == DriveType.Removable ? "Removable drive" : null, Free: free, Total: network ? null : total,
+                folders.Add(new(name, drive.Root, drive.Type == DriveType.Removable ? "Removable drive" : null, Free: free, Total: network ? null : total,
                     Kind: network ? "network" : "drive", Available: ready));
             }
         }

@@ -310,10 +310,12 @@ internal static class ProtocolIdentityChecks
 
     private static async Task ProfileAsync()
     {
-        if (!AppPaths.IsIsolated) { Console.WriteLine("SKIP The Google profile on real files (set MESSAGELINK_DATA_ROOT)"); return; }
+        Check(AppPaths.IsIsolated, "these are a real pairing's files outside the harness's own data folder");
+        // An earlier suite can leave some of these (a saved session of another service leaves the marker): set aside, and
+        // put back for the suites after this one.
         string[] files = [GoogleSessionProfile.SessionPath, KeptFile, Path.Combine(Path.GetDirectoryName(GoogleSessionProfile.SessionPath)!, "unpaired-profile.marker")];
-        if (files.Any(File.Exists)) { Console.WriteLine("SKIP The Google profile on real files (the data root already holds a pairing)"); return; }
         Directory.CreateDirectory(Path.GetDirectoryName(GoogleSessionProfile.SessionPath)!);
+        var before = files.Select(file => (File: file, Bytes: File.Exists(file) ? File.ReadAllBytes(file) : null)).ToList();
         string KeyOf(string device) => GoogleLocalProfile.DeviceProfile("\"" + device + "\"");
         async Task WriteSession(string device, string account, int revision)
         {
@@ -323,6 +325,7 @@ internal static class ProtocolIdentityChecks
         }
         try
         {
+            foreach (var file in files) File.Delete(file);
             // A read that failed is not kept: the next call reads again, instead of failing until a file changes.
             var protector = new Plain();
             var profile = new GoogleSessionProfile(protector);
@@ -415,7 +418,11 @@ internal static class ProtocolIdentityChecks
             stop.Cancel();
             await Within(running);
         }
-        finally { foreach (var file in files) try { File.Delete(file); } catch (IOException) { } }
+        finally
+        {
+            foreach (var (file, bytes) in before)
+                if (bytes is null) File.Delete(file); else File.WriteAllBytes(file, bytes);
+        }
         Console.WriteLine("PASS The Google profile never keeps a failed read, keeps its last key through a failure the files did not announce, ignores a session rewrite and follows the kept record; Google stays paired when the key cannot be read; a sign-in refreshes the host's identity at once");
     }
 
@@ -433,20 +440,11 @@ internal static class ProtocolIdentityChecks
         var saved = Source("src/MessageLink.App/WindowPorts.cs");
         Check(saved.Contains("GetService<IServerIdentity>()", StringComparison.Ordinal) && saved.Contains("(await identity.ReadAsync()).SavedScopes", StringComparison.Ordinal));
         Check(!Regex.IsMatch(Regex.Replace(saved, "//[^\\r\\n]*", ""), "\\b(MessengerBackend|InstagramBackend|GoogleVoiceAccounts)\\b"), "the saved-message scopes still ask a concrete backend");
-        // Under the switch the window's token store reads the state, and the backends keep the real one.
-        var protocol = AppSource.Protocol(root);
-        Check(protocol.Contains("Replace(ServiceDescriptor.Singleton<IServerIdentity>(sp => Ports(sp).Identity))", StringComparison.Ordinal)
-            && protocol.Contains("Replace(ServiceDescriptor.Singleton<IAccessTokenStore>(sp => Ports(sp).AccessTokens))", StringComparison.Ordinal)
-            && AppSource.Seams(root).Contains("Identity = identity, AccessTokens = new IdentityAccessTokens(identity)", StringComparison.Ordinal));
-        var seams = AppSource.Seams(root);
-        Check(seams.Contains("new StateIdentity(state, new LastKnownIdentity(", StringComparison.Ordinal) && !seams.Contains("BackendServices", StringComparison.Ordinal));
         // A sign-in (on the server's page; the window opens none) reaches the window through the identity, and the
         // backend invalidates the profile itself where it replaces the session, for a server whose window is not there
         // to say so.
-        Check(!File.Exists(Path.Combine(root, "src/MessageLink.App/MainWindow.GoogleSignIn.cs"))
-            && !Regex.Replace(Source("src/MessageLink.App/MainWindow.GoogleVoice.cs"), "//[^\\r\\n]*", "").Contains("is GoogleSessionProfile", StringComparison.Ordinal)
+        Check(!Regex.Replace(Source("src/MessageLink.App/MainWindow.GoogleVoice.cs"), "//[^\\r\\n]*", "").Contains("is GoogleSessionProfile", StringComparison.Ordinal)
             && !Source("src/MessageLink.App/MainWindow.GoogleVoice.cs").Contains("GoogleSessionProfile profile", StringComparison.Ordinal), "the window invalidates a store it no longer holds");
-        Check(!File.Exists(Path.Combine(root, "src", "MessageLink.App", "MainWindow.GoogleSignIn.cs")));
         var authentication = Source("src/MessageLink.Backends/Services/GoogleMessages/GoogleMessagesBackend.Authentication.cs");
         Check(authentication.IndexOf("await CommitSessionAsync(encrypted);", StringComparison.Ordinal) is var commit and > 0
             && authentication.IndexOf("if (tokens is GoogleSessionProfile profile) profile.Invalidate();", StringComparison.Ordinal) > commit, "the backend does not invalidate the profile after it replaces the session");
@@ -475,7 +473,7 @@ internal static class ProtocolIdentityChecks
         Check(ReferenceEquals(collection.Single(descriptor => descriptor.ServiceType == typeof(IAccessTokenStore) && !descriptor.IsKeyedService).ImplementationFactory!(null!), clientStore)
             && ReferenceEquals(collection.Single(descriptor => descriptor.ServiceType == typeof(IAccessTokenStore) && descriptor.IsKeyedService).KeyedImplementationFactory!(null!, null), hostStore), "Replace took the keyed store");
         Check(typeof(ServerIdentity).GetProperties().Select(property => property.Name).All(name => !Regex.IsMatch(name, "cookie|token|secret|password|credential|session|profile|path|body|text|chatid|messageid", RegexOptions.IgnoreCase)));
-        Console.WriteLine("PASS The window reads Google paired and the saved-message scopes from the identity, no window file asks the session file, and under the switch only the window's token store follows the state while the backends keep the host's");
+        Console.WriteLine("PASS The window reads Google paired and the saved-message scopes from the identity, no window file asks the session file, and the backends keep the host's token store when the window's is replaced");
     }
 
     private static void Check(bool value, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)

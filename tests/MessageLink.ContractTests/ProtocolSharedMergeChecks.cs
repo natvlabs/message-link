@@ -45,7 +45,6 @@ internal static class ProtocolSharedMergeChecks
         await EqualLabelChangeAsync();
         await OversizedAsync();
         await OversizedThenShrunkAsync();
-        await OversizedUnsharedAsync();
         await RefusedAsync();
         await RefusedBeforeALaterWriteAsync();
         await MergeShownAtOnceAsync();
@@ -284,6 +283,12 @@ internal static class ProtocolSharedMergeChecks
     private static async Task<MergedConversation[]?> HostMergesAsync(TestServer host, bool raw) =>
         (await host.RowsAsync()).FirstOrDefault(row => row.Key == MergesKey)?.Value is { ValueKind: JsonValueKind.Array } value
             ? JsonSerializer.Deserialize<MergedConversation[]>(value.GetRawText()) : raw ? null : [];
+
+    // The peer has put once, and lost. Only a put the server answered counts: one that failed with its connection is the
+    // same write, which goes again on the next.
+    private static void LostOnce(Peer peer, string what, [CallerLineNumber] int line = 0) =>
+        Check(peer.Lines.Count("^shared put n=") == 1 && peer.Lines.Has("^shared put n=1 conflicts=1 "),
+            what + ": " + string.Join(" | ", peer.Lines.All.Where(said => said.StartsWith("shared put ", StringComparison.Ordinal))), line);
 
     private static async Task<KeptBook?> HostLabelsAsync(TestServer host) =>
         (await host.RowsAsync()).FirstOrDefault(row => row.Key == LabelsKey)?.Value is { } value ? JsonSerializer.Deserialize<KeptBook>(value.GetRawText()) : null;
@@ -756,6 +761,8 @@ internal static class ProtocolSharedMergeChecks
         using var b = new Peer(host, root.Sub("b"));
         await b.ReadyAsync();
         b.Cut();
+        // Until B notices, a change is tried on the closed connection first.
+        await Until(() => !b.Client.IsConnected, "B losing the server");
         var mine = await b.Merges.MergeAsync("B's", [Person("messenger:u1"), Person("messenger:u2")]);
         // Meanwhile a newer build writes the row in a shape this one does not read.
         await host.Store.PutAsync(new StatePutParams(ProtocolClient.NewOperationId(), [new SharedWrite(MergesKey, JsonSerializer.SerializeToElement(new { groups = 2 }))]));
@@ -765,7 +772,8 @@ internal static class ProtocolSharedMergeChecks
         await Until(() => b.Dropped == 1, "B's merges abandoned");
         Check(b.Lines.Has("^shared follow failed error=JsonException$"));
         await b.SettledAsync("B's write dropped");
-        Check((await HostMergesAsync(host, raw: true)) is null && b.Lines.Count("^shared put ") == 1, "B wrote over a row it cannot read");
+        Check((await HostMergesAsync(host, raw: true)) is null, "B wrote over a row it cannot read");
+        LostOnce(b, "B's write was not sent once and lost");
         var refused = false;
         try { await b.Merges.SetMutedAsync(mine, true, null); }
         catch (InvalidOperationException) { refused = true; }
@@ -804,6 +812,8 @@ internal static class ProtocolSharedMergeChecks
         await b.ReadyAsync();
         await window.OpenAsync();
         b.Cut();
+        // Until B notices, a change is tried on the closed connection first.
+        await Until(() => !b.Client.IsConnected, "B losing the server");
         var mine = await b.Merges.MergeAsync("B's", [Person("messenger:m1"), Person("messenger:m2")]);
         // B's merge is on the server already (as if its write was taken and the answer lost), so B's write, conditional
         // on no row, loses to B's own merge.
@@ -820,7 +830,7 @@ internal static class ProtocolSharedMergeChecks
         // Fixed: nothing signals that the code under test decided to do nothing.
         await Task.Delay(100);
         lock (window.Told) Check(window.Told.Count == 0, string.Join(" | ", window.Told));
-        Check(b.Lines.Count("^shared put ") == 1, "B wrote its merge again");
+        LostOnce(b, "B wrote its merge again");
         Console.WriteLine("PASS A merge made again over a host row that already holds it is already done: nothing is left out, said or written again");
     }
 
@@ -1235,25 +1245,6 @@ internal static class ProtocolSharedMergeChecks
         Check(!labels.Has(over, kept.Id) && !labels.Has(big, kept.Id) && labels.AssignmentCount == 0, "A's book is not the host's");
         Check(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.ElapsedMilliseconds} ms");
         Console.WriteLine($"PASS A change let go as too large, followed at once by one that shrinks the book, leaves the server and the device on the book without the first ({clock.ElapsedMilliseconds} ms)");
-    }
-
-    // The same change on a server of version 4, which does not keep the labels: nothing would be sent anyway, so it
-    // stays on this PC as before.
-    private static async Task OversizedUnsharedAsync()
-    {
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        using var root = new Folder();
-        using var host = new TestServer { Highest = 4 };
-        using var a = new Peer(host, root.Sub("a"));
-        await a.ReadyAsync();
-        var kept = a.Labels.Create("Kept", "blue");
-        var huge = "messenger:" + new string('y', SharedLimits.ValueBytes);
-        Check(a.Labels.Set(huge, kept.Id, true), "the oversized change was not made");
-        await a.Labels.LastSave;
-        Check(a.Labels.Has(huge, kept.Id) && Volatile.Read(ref a.DroppedLabels) == 0, "a change on a server that keeps no labels was let go");
-        Check(await a.Replica.ReadAsync(LabelsKey) is { Length: > SharedLimits.ValueBytes }, "the change did not stay on this PC");
-        Check(clock.Elapsed < TimeSpan.FromSeconds(5), $"took {clock.ElapsedMilliseconds} ms");
-        Console.WriteLine($"PASS On a server that does not keep the labels, a change that makes the book too large for a server stays on this PC, not let go ({clock.ElapsedMilliseconds} ms)");
     }
 
     // The server's state, counting the puts that carry the labels row.

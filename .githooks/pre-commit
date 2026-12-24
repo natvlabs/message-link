@@ -1,6 +1,7 @@
 #!/bin/sh
 # Refuses staged files holding a word from the private list (see private-words), and a Markdown file whose added lines
-# use an em or en dash (see dashes.sh). Only added lines decide, so a file that already has one can still change.
+# use an em or en dash (see dashes.sh) or a real-shaped phone number (see phone-numbers). Only added lines decide those
+# two, so a file that already has one can still change.
 
 found=0
 names=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR -- '*.md') || exit 1
@@ -17,4 +18,5 @@ $names
 NAMES
 [ "$found" = 0 ] || exit 1
 
+sh "$(dirname "$0")/phone-numbers" || exit 1
 exec sh "$(dirname "$0")/private-words" staged

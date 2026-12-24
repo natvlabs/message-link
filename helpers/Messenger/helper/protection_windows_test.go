@@ -5,8 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"unsafe"
@@ -28,52 +26,13 @@ func sealWith(t *testing.T, plain []byte, prefix, entropy []byte) []byte {
 	return append(append([]byte{}, prefix...), unsafe.Slice(out.Data, int(out.Size))...)
 }
 
-// The C# reader's active declarations, comments stripped and spacing free: a stale value left in a comment cannot
-// pass, and reformatting cannot fail it.
-var (
-	csharpLineComment   = regexp.MustCompile(`//[^\n]*`)
-	csharpBlockComment  = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	csharpPrefixDecl    = regexp.MustCompile(`\bbyte\s*\[\s*\]\s+Prefix\s*=\s*\[([^\]]*)\]\s*;`)
-	csharpEntropyDecl   = regexp.MustCompile(`\bbyte\s*\[\s*\]\s+Entropy\s*=\s*Encoding\s*\.\s*ASCII\s*\.\s*GetBytes\s*\(\s*"([^"\\]*)"\s*\)\s*;`)
-	csharpByteCharValue = regexp.MustCompile(`^\(\s*byte\s*\)\s*'(.)'$`)
-)
-
-func readerDeclarations(t *testing.T) ([]byte, []byte) {
-	t.Helper()
-	source, err := os.ReadFile(filepath.Join("..", "..", "..", "src", "MessageLink.Windows", "MessengerSealedCells.cs"))
-	if err != nil {
-		t.Fatal("reader source missing")
-	}
-	code := csharpLineComment.ReplaceAllString(csharpBlockComment.ReplaceAllString(string(source), ""), "")
-	prefixes, entropies := csharpPrefixDecl.FindAllStringSubmatch(code, -1), csharpEntropyDecl.FindAllStringSubmatch(code, -1)
-	if len(prefixes) != 1 || len(entropies) != 1 {
-		t.Fatalf("the reader declares %d prefixes and %d entropies, not one each", len(prefixes), len(entropies))
-	}
-	var prefix []byte
-	for _, item := range strings.Split(prefixes[0][1], ",") {
-		item = strings.TrimSpace(item)
-		if quoted := csharpByteCharValue.FindStringSubmatch(item); quoted != nil {
-			prefix = append(prefix, quoted[1][0])
-		} else if number, err := strconv.ParseUint(item, 10, 8); err == nil {
-			prefix = append(prefix, byte(number))
-		} else {
-			t.Fatal("the reader's prefix has an item this check does not read")
-		}
-	}
-	return prefix, []byte(entropies[0][1])
-}
-
+// The app's reader keeps its own copy of both; MessengerHistorySearchChecks compares the two.
 func TestWindowsProtectionConstants(t *testing.T) {
 	if !bytes.Equal(protectedPrefix, []byte{'M', 'L', 'P', 1}) {
 		t.Fatal("prefix changed")
 	}
 	if string(protectedEntropy) != "Message Link Messenger retained history v1" {
 		t.Fatal("entropy changed")
-	}
-	// The app's reader keeps its own copy; the contract harness compares them too, this catches a drift here first.
-	prefix, entropy := readerDeclarations(t)
-	if !bytes.Equal(prefix, protectedPrefix) || !bytes.Equal(entropy, protectedEntropy) {
-		t.Fatal("the app's reader does not use the helper's prefix and entropy")
 	}
 }
 

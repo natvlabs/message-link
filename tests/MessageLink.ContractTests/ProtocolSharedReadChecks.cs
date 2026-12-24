@@ -1905,23 +1905,12 @@ internal static class ProtocolSharedReadChecks
         choice.Set(ReadService.Messenger, true);
         Check(saved is not null && saved.Order().SequenceEqual(new[] { ReadService.Messenger, ReadService.Instagram }.Order()) && !choice.Followed && choice.IsOn(ReadService.Messenger));
 
-        // The wiring: the in-process app starts the choice from the saved one and saves a change there; only a client
-        // of a server (LocalRequested) starts private for every service and hands the choice to SharedPrivateReading,
-        // which only ClientPortRegistrations.AddLocal makes and only StartLocalProtocol starts.
+        // The wiring: only a client of a server starts private for every service (CompositionFixtureChecks) and hands the
+        // choice to SharedPrivateReading, which it alone registers and only StartLocalProtocol starts.
         var app = Clean("src/MessageLink.App/App.xaml.cs");
-        Check(app.Contains("new PrivateReading(LocalRequested ? PrivateReading.All : MessageLink.App.Services.AppPreferences.PrivateReading,") && app.Contains("services => MessageLink.App.Services.AppPreferences.PrivateReading = [.. services]"));
         Check(app.Contains("if (!LocalRequested) reading.LogState(\"launch\");") && app.Contains("if (reading.Followed) return;"));
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories).Where(path => !path.Contains("\\obj\\") && !path.Contains("\\bin\\")))
-        {
-            var text = Clean(Path.GetRelativePath(RepositoryRoot(), file));
-            var name = Path.GetFileName(file);
-            if (name is "SharedPrivateReading.cs" or "ClientPortRegistrations.cs" or "App.Protocol.cs" or "PrivateReading.cs") continue;
-            Check(!Regex.IsMatch(text, "\\bSharedPrivateReading\\b") && !Regex.IsMatch(text, "\\.Follow\\(\\s*\\w+\\s*\\)"), name + " names the shared choice");
-        }
-        var local = Clean("src/MessageLink.App/Services/ClientPortRegistrations.cs");
         var start = Clean("src/MessageLink.App/App.Protocol.cs");
-        Check(Regex.IsMatch(local, "AddLocal[\\s\\S]*new SharedPrivateReading\\(") && !Regex.IsMatch(local.Split("public static WindowClient AddLocal")[0], "SharedPrivateReading"));
         Check(Regex.IsMatch(start, "StartLocalProtocol\\(IServiceProvider provider\\)\\s*\\{\\s*if \\(!LocalRequested\\) return;[\\s\\S]*GetRequiredService<SharedPrivateReading>\\(\\)"));
-        Console.WriteLine("PASS In process nothing changes: the marks are written whole to the store they always had (the same row, nothing kept), the choice is saved by the saver it was made with, the app starts it from the saved choice, and the shared choice exists only in a client of a server");
+        Console.WriteLine("PASS In process nothing changes: the marks are written whole to the store they always had (the same row, nothing kept), the choice is saved by the saver it was made with, and the shared choice is started only in a client of a server");
     }
 }

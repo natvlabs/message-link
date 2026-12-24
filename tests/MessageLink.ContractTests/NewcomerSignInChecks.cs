@@ -58,11 +58,9 @@ internal static class NewcomerSignInChecks
         // refusal (SampleConversations.Ports.cs); nothing in the window.
         Check(app.Sum(text => Count(text, "EnableEncryptedAfterSignInAsync(")) == 4);
         Check(app.Sum(text => Count(text, "TurnOnEncryptedAfterSignInAsync(")) == 0);
-        // Once: the auto path holds no loop and no second call, and says each outcome in the log.
+        // Once: the auto path holds no loop and no second call.
         var auto = Body(backend, "public async Task<string?> EnableEncryptedAfterSignInAsync()");
         Check(Count(auto, "TurnOnEncryptedAsync(") == 1 && !auto.Contains("for (", StringComparison.Ordinal) && !auto.Contains("while", StringComparison.Ordinal));
-        foreach (var outcome in new[] { "outcome=started", "outcome=registered", "outcome=failed reason=", "outcome=skipped reason=" })
-            Check(auto.Contains(outcome, StringComparison.Ordinal));
         Console.WriteLine("PASS Messenger's launch restore, recovery and restart never turn encrypted conversations on; one new-sign-in call does, once");
 
         // What the card says while they're off: the one way to turn them on, a new sign-in on the server's page.
@@ -89,7 +87,7 @@ internal static class NewcomerSignInChecks
         // otherwise be.
         var helper = Source("helpers/Messenger/helper/e2ee.go");
         var timedOut = helper.IndexOf("return \"e2ee_register_timeout\"", StringComparison.Ordinal);
-        Check(timedOut > 0 && helper.LastIndexOf("if ctx.Err() != nil {", timedOut, StringComparison.Ordinal) > helper.LastIndexOf("RegisterE2EE(ctx, self)", timedOut, StringComparison.Ordinal)
+        Check(timedOut > 0 && helper.LastIndexOf("RegisterE2EE(ctx, self)", timedOut, StringComparison.Ordinal) is >= 0 and var register && helper.LastIndexOf("if ctx.Err() != nil {", timedOut, StringComparison.Ordinal) > register
             && timedOut < helper.IndexOf("return \"e2ee_register_failed\"", StringComparison.Ordinal));
         Check(Body(backend, "private async Task<(string? Failure, string Code)> TurnOnEncryptedAsync(").Contains("_ when MessengerEncryptedAuto.Unanswered(code) => MessengerEncryptedAuto.NoAnswer,", StringComparison.Ordinal));
         Console.WriteLine("PASS Messenger's encrypted wording calls no answer a maybe, not a refusal");

@@ -532,9 +532,9 @@ internal static class ServerUnarchiveChecks
 
     private static async Task ArrivalNoticeAsync()
     {
-        // The push to a phone and the PC's own notification judge an arrival by one rule (ArrivalNotice): archived
-        // never quiets it, since the server returns it to the inbox; muted, spam and snoozed do; a merge's settings
-        // stand in for its member's, a timed mute only until its end.
+        // The push to a phone (PushChecks) and the PC's own notification (NotificationChecks) judge an arrival by one
+        // rule (ArrivalNotice): archived never quiets it, since the server returns it to the inbox; muted, spam and
+        // snoozed do; a merge's settings stand in for its member's, a timed mute only until its end.
         var now = DateTimeOffset.UtcNow;
         var provider = new Provider();
         var plain = provider.Add("messenger:plain", "single", false);
@@ -559,15 +559,7 @@ internal static class ServerUnarchiveChecks
             await merges.SetAsync(id, change);
             Check(Judged(member with { IsMuted = true }, merges.Find(id)) == expected, $"a merge judged {Judged(member, merges.Find(id))}, not {expected}");
         }
-        // Both judges ask it, and neither keeps a word of its own on the shared state.
-        string Read(string path) => File.ReadAllText(Path.Combine(RepositoryRoot(), path));
-        var push = Read("src/MessageLink.Server.Network/PushNotifier.cs");
-        var pc = Read("src/MessageLink.Presentation/Services/NotificationObserver.cs");
-        Check(push.Contains("ArrivalNotice.Announced(", StringComparison.Ordinal) && push.Contains("ArrivalNotice.Quiet(", StringComparison.Ordinal)
-            && pc.Contains("ArrivalNotice.Announced(", StringComparison.Ordinal) && pc.Contains("ArrivalNotice.Quiet(", StringComparison.Ordinal)
-            && !pc.Contains("ShownUnread.Of(chat).Silenced", StringComparison.Ordinal) && !push.Contains("chat.IsMuted || chat.IsArchived", StringComparison.Ordinal),
-            "a judge decides the shared state by a rule of its own");
-        Console.WriteLine("PASS The push and the PC judge an arrival by one rule: archived is announced, muted, spam and snoozed are not, and a merge's mute and snooze stand in for its member's");
+        Console.WriteLine("PASS The rule an arrival is announced by: archived is announced, muted, spam and snoozed are not, and a merge's mute and snooze stand in for its member's");
     }
 
     private static async Task NotificationAsync()
@@ -733,19 +725,11 @@ internal static class ServerUnarchiveChecks
         Check(!app.Contains("IncomingMessageUnarchiver", StringComparison.Ordinal) && app.Contains("new NotificationRealtimeFeed(", StringComparison.Ordinal),
             "the window returns conversations to the inbox itself");
         // Every server runs it over its shared state's merges and says so in its state, for apps installed from before:
-        // asked of the composed servers and the sample (ServerCompositionChecks).
-        // Only the two servers give their host one; the app hosts nothing.
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src"), "*.cs", SearchOption.AllDirectories))
-        {
-            var name = Path.GetRelativePath(RepositoryRoot(), file).Replace('\\', '/');
-            if (Clean(name).Contains("new ServerUnarchive(", StringComparison.Ordinal))
-                Check(name is "src/MessageLink.Server/Composition/ServerComposition.cs", name + " gives a host the incoming unarchive");
-        }
-        // Both servers' servers are given it, over the server's own state.db rows: asked of the composed servers
-        // (ServerCompositionChecks).
+        // asked of the composed servers and the sample (ServerCompositionChecks). Only their composition makes one
+        // (RepositoryHygieneChecks), over the server's own state.db rows.
         // Left alone, the unarchiver has no merges and asks the settings port itself.
         var plain = new IncomingMessageUnarchiver(new Provider(), new Provider(), new PrivateState(new MemoryState(), new FakeTokens(LocalKey)));
         Check(plain.MergeOf is null && plain.MergeArrived is null && plain.Submit is null);
-        Console.WriteLine("PASS Host unarchive: only the servers run it, the window runs none, and the plain unarchiver has no merges");
+        Console.WriteLine("PASS Host unarchive: the window runs none, and the plain unarchiver has no merges");
     }
 }

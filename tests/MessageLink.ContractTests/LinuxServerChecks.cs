@@ -442,6 +442,10 @@ internal static class LinuxServerChecks
             foreach (var text in new[] { Cookie, Secret, code, code.Replace("-", "") }) secrets.Add((text, System.Text.Encoding.UTF8.GetBytes(text)));
             foreach (var part in File.ReadAllText(Path.Combine(keys.Folder, "tls", "server.key")).Split('\n').Where(line => line.Length > 20 && !line.StartsWith("-----", StringComparison.Ordinal)))
                 secrets.Add(("tls key", System.Text.Encoding.ASCII.GetBytes(part.Trim())));
+            // The folder as a copied disk or a backup holds it: the server has stopped, so none of its temporary files
+            // can go between the listing and the reading, and history.db holds what was in its write-ahead log.
+            await HarnessServer.DisposeComposedAsync(composed);
+            composed = null;
             var files = Directory.EnumerateFiles(data, "*", SearchOption.AllDirectories).Append(sessionPath).ToList();
             // At least the sealed list of devices, the key id and the saved session: what a sign-in and a pairing
             // leave.
@@ -449,12 +453,7 @@ internal static class LinuxServerChecks
                 && files.Contains(sessionPath), "the scan did not see what it should: " + string.Join(",", files.Select(Path.GetFileName)));
             foreach (var file in files)
             {
-                // Shared for writing: a store the running server holds open (history.db and its write-ahead log) is
-                // read as it stands.
-                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var buffer = new MemoryStream();
-                stream.CopyTo(buffer);
-                var bytes = buffer.ToArray();
+                var bytes = File.ReadAllBytes(file);
                 foreach (var (what, secret) in secrets)
                     Check(bytes.AsSpan().IndexOf(secret) < 0, $"{Path.GetFileName(file)} holds the {what}");
             }
@@ -667,7 +666,7 @@ internal static class LinuxServerChecks
         var spawned = 0;
         var previousSpawn = HelperConnection.AfterSpawn;
         var previousAllowed = HelperConnection.Allowed;
-        HelperConnection.AfterSpawn = () => Interlocked.Increment(ref spawned);
+        HelperConnection.AfterSpawn = _ => Interlocked.Increment(ref spawned);
         HelperConnection.Allowed = UnavailableProviders.Runs;
         var live = HelperConnection.LiveCount;
         ComposedServer? composed = null;
@@ -764,7 +763,7 @@ internal static class LinuxServerChecks
         Check(privateRoot > keys && privateRoot < composed && MessageLink.App.Services.Messenger.MessengerKeptAccount.PrivateRootVariable == "MESSAGES_HELPER_PRIVATE_ROOT"
             && File.ReadAllText(Path.Combine(RepositoryRoot(), "helpers", "Messenger", "helper", "storage.go")).Contains("const privateRootVariable = \"MESSAGES_HELPER_PRIVATE_ROOT\"", StringComparison.Ordinal),
             "the helper's private root is not set before the composition, or the two sides name it differently");
-        Check(program.IndexOf("ServerLease.TryAcquire", StringComparison.Ordinal) < program.IndexOf("AppLog.UseFile(\"server.log\"", StringComparison.Ordinal), "the log opens before the lease");
+        Check(InOrder(program, "ServerLease.TryAcquire", "AppLog.UseFile(\"server.log\""), "the log opens before the lease");
         foreach (var signal in new[] { "PosixSignal.SIGTERM", "PosixSignal.SIGINT" }) Check(program.Contains(signal, StringComparison.Ordinal), signal);
         Check(run.Contains("composed.StopAsync(budget, budget.Sends, BackupStopWait)", StringComparison.Ordinal) && run.Contains("HelperConnection.RefuseStarts = true;", StringComparison.Ordinal));
         // With Google, Google Voice's feed joins it whenever Voice runs here (left out, no Voice arrival reaches a

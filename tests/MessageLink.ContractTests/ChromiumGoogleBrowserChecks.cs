@@ -123,8 +123,7 @@ internal static class ChromiumGoogleBrowserChecks
         // Only the Linux server sets it, and before its first line, beside the server log's own mirror; the window does
         // not.
         var program = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "MessageLink.Server.Linux", "Program.cs")).ReplaceLineEndings("\n");
-        Check(program.IndexOf("GoogleMessagesLog.HistoryMirror = Console.Out.Write;", StringComparison.Ordinal) > program.IndexOf("AppLog.Mirror = Console.Out.Write;", StringComparison.Ordinal)
-            && program.IndexOf("GoogleMessagesLog.HistoryMirror = Console.Out.Write;", StringComparison.Ordinal) < program.IndexOf("LinuxServerKeys.Prepare(", StringComparison.Ordinal));
+        Check(InOrder(program, "AppLog.Mirror = Console.Out.Write;", "GoogleMessagesLog.HistoryMirror = Console.Out.Write;", "LinuxServerKeys.Prepare("));
         Check(!new[] { "MessageLink.App", "MessageLink.Client" }.SelectMany(project => Directory.EnumerateFiles(Path.Combine(RepositoryRoot(), "src", project), "*.cs", SearchOption.AllDirectories))
             .Any(file => File.ReadAllText(file).Contains("GoogleMessagesLog.HistoryMirror", StringComparison.Ordinal)), "the window sets the mirror");
         Console.WriteLine("PASS A Linux Google browser run says headed=yes or no, and the keeper's renewal and the other sign-in history lines are mirrored to the server's standard output with their time and the same words, only on the Linux server");
@@ -663,7 +662,7 @@ internal static class ChromiumGoogleBrowserChecks
         var program = File.ReadAllText(Path.Combine(folder, "Program.cs")).ReplaceLineEndings("\n");
         var prepare = program.IndexOf("var google = LinuxGoogle.Prepare(options, keys, AppLog.Write);", StringComparison.Ordinal);
         var widened = program.IndexOf("if (google is not null)\n        {\n            google.UseProfilesFolder();\n            LinuxGoogle.SweepProfiles(AppLog.Write, google.VoiceKept(keys));\n            HelperConnection.Allowed = name => UnavailableProviders.Runs(name) || name == LinuxGoogle.Helper;", StringComparison.Ordinal);
-        Check(prepare > program.IndexOf("LinuxServerKeys.Prepare(", StringComparison.Ordinal) && widened > prepare && program.IndexOf("new LinuxServerRun(", StringComparison.Ordinal) > widened
+        Check(program.IndexOf("LinuxServerKeys.Prepare(", StringComparison.Ordinal) is >= 0 and var ready && prepare > ready && widened > prepare && program.IndexOf("new LinuxServerRun(", StringComparison.Ordinal) > widened
             // Named twice: in the widened helper rule above, and in the start's helpers line only when Google runs.
             && System.Text.RegularExpressions.Regex.Matches(program, "LinuxGoogle\\.Helper").Count == 2
             && program.Contains("var helpers = google is null ? new[] { UnavailableProviders.MessengerHelper, UnavailableProviders.InstagramHelper }", StringComparison.Ordinal),
