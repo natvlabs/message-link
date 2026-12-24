@@ -69,13 +69,6 @@ public readonly record struct ShownUnread(int Count, bool Marked, bool Counted, 
     public static DateTimeOffset? Reach(ChatMessage message, ChatSummary? row, bool newerToo = false) =>
         row is null || row.LastActivity <= message.Timestamp ? message.Timestamp : newerToo ? row.LastActivity : null;
 
-    /// <summary>
-    /// A row as shown, its mark taken off. The mark alone counts as one, and a shown row no longer says which one it is, so a count of one goes with
-    /// the mark; a message behind it is counted again once the service lists the conversation.
-    /// </summary>
-    public static ChatSummary Unmarked(ChatSummary shown) =>
-        !shown.IsMarkedUnread ? shown : shown with { IsMarkedUnread = false, UnreadCount = shown.UnreadCount > 1 ? shown.UnreadCount : 0 };
-
     /// <summary>Whether a read made at <paramref name="through"/> covers a conversation whose newest activity is <paramref name="activity"/>.</summary>
     public static bool Covers(DateTimeOffset? activity, DateTimeOffset? through) => activity is { } last && through is { } at && last <= at;
 

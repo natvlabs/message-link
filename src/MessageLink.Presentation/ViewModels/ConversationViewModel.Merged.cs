@@ -54,8 +54,7 @@ public sealed partial class ConversationViewModel
         if (CurrentChat is { } chat) members = members.Concat(chat.MemberChatIds.Select(m => listed.GetValueOrDefault(m)).OfType<ChatSummary>());
         int unread = 0, onPage = 0, unavailable = 0, nothing = 0, fromList = 0, spam = 0;
         var unseen = new List<ChatMessage>();
-        // A copy the list no longer holds counts its mark as one unread message, which is nothing to tell a service.
-        foreach (var member in members.DistinctBy(m => m.Id).Select(m => listed.GetValueOrDefault(m.Id) ?? ShownUnread.Unmarked(m)))
+        foreach (var member in members.DistinctBy(m => m.Id).Select(m => listed.GetValueOrDefault(m.Id) ?? m))
         {
             if (member.UnreadCount <= 0) continue;
             unread++;

@@ -138,9 +138,10 @@ public sealed partial class InboxState
         using var held = PublishOnce();
         ClearMarkedUnread(chatId);
         ClearSnooze(chatId);
-        // A merged conversation's member that has dropped off the list is shown from the merges' copy of it.
+        // A merged conversation's member that has dropped off the list is shown from the merges' copy of it. Its count stays: one can be the mark alone
+        // or a message, and the copy does not say which, so it is unread until its service, or a read kept here, says otherwise.
         if (merges?.LastListed(chatId) is not { } copy || !copy.IsMarkedUnread && copy.SnoozedUntil is null || loaded.Exists(c => c.Id == chatId)) return;
-        merges.Observe([ShownUnread.Unmarked(copy) with { SnoozedUntil = null }]);
+        merges.Observe([copy with { IsMarkedUnread = false, SnoozedUntil = null }]);
         if (copy.IsMarkedUnread) MarkedUnreadCleared?.Invoke(this, chatId);
         if (copy.SnoozedUntil is not null) SnoozeCleared?.Invoke(this, chatId);
         Publish();

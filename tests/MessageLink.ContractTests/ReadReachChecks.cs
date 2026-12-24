@@ -22,6 +22,7 @@ internal static class ReadReachChecks
             await LateRowExplicitAsync();
             await ArrivalInSettleAsync();
             await SeenEndsMarksAsync();
+            await DroppedMarkedMemberAsync();
             await SpamMemberAsync();
             await MarkMadeMeanwhileAsync();
             await ReceiptAsync();
@@ -87,13 +88,23 @@ internal static class ReadReachChecks
             f.Rows.Histories[messenger.Id] = [];
             return f.MergeAndReadAsync();
         });
-        await Counts("open, merged, one off the page, only marked unread and dropped from the list", 1, 1,
-            [google, messenger with { UnreadCount = 0, IsMarkedUnread = true }], false, async f =>
+        // Its copy counts one, which could be a message as well as the mark, so it is told as an unread one is, unless its service can say as the merge opens.
+        var marked = messenger with { UnreadCount = 0, IsMarkedUnread = true };
+        foreach (var (answers, looks) in new[] { (false, 1), (false, 3), (true, 1), (true, 3) })
+            await Counts($"open, merged, one off the page, only marked unread and dropped from the list, {(answers ? "its service answering, " : "")}looked at {looks} times",
+                answers ? 1 : 2, answers ? 1 : 2, [google, marked], false, async f =>
+            {
+                f.Rows.Histories[messenger.Id] = [];
+                await f.MergeAsync();
+                await f.DropAsync(messenger.Id, answers ? marked : null);
+                await f.OpenMergedAsync();
+                for (var i = 0; i < looks; i++) await f.Read.ScheduleAsync();
+            });
+        await Counts("open, merged, a spam one off the page, marked unread and dropped from the list", 1, 1, [google, messenger], false, async f =>
         {
             f.Rows.Histories[messenger.Id] = [];
-            await f.MergeAsync();
-            f.Rows.Chats = [google];
-            await f.List.RefreshCommand.ExecuteAsync(null);
+            await f.MergeAsync(() => f.Include(spam with { IsMarkedUnread = true }));
+            await f.DropAsync(messenger.Id);
             await f.OpenMergedAsync();
             await f.Read.ScheduleAsync();
         });
@@ -250,12 +261,8 @@ internal static class ReadReachChecks
             await using var f = await Fixture.CreateAsync([google, marked], hidden: false);
             f.Rows.Histories[marked.Id] = [];
             await f.MergeAsync();
-            if (dropped)
-            {
-                f.Rows.Chats = [google];
-                await f.List.RefreshCommand.ExecuteAsync(null);
-                Check(f.List.Inbox.AllLoadedChats.All(c => c.Id != marked.Id), "off the list");
-            }
+            // Asked for by name as the merge opens, it is marked and has nothing unread.
+            if (dropped) await f.DropAsync(marked.Id, answer: marked);
             await f.Merges.SetAsync(f.DisplayId, g => g with { SnoozedUntil = until });
             Check(f.List.Inbox.UnreadChats.Single().IsMarkedUnread, "bold before");
             await f.OpenMergedAsync();
@@ -292,6 +299,31 @@ internal static class ReadReachChecks
             Check(f.List.Inbox.UnreadChats.Single() is { UnreadCount: 2, IsMarkedUnread: false } && f.Service.Marks.Count == 0);
         }
         Console.WriteLine("PASS Opening a merged conversation ends its own and every member's Mark unread and reminder, once, on the page or not");
+    }
+
+    // A member the list no longer holds, marked unread with one message unread: its copy looks the same as one only marked, so it is never taken for read
+    // without its service saying so, or the read being kept here.
+    private static async Task DroppedMarkedMemberAsync()
+    {
+        var google = Chat("google-direct:pat", "Google Messages", 5);
+        var marked = Chat("messenger:pat", "Messenger", 40, unread: 1) with { IsMarkedUnread = true };
+        foreach (var (hidden, refused) in new[] { (false, false), (false, true), (true, false) })
+        {
+            await using var f = await Fixture.CreateAsync([google, marked], hidden);
+            f.Rows.Histories[marked.Id] = [];
+            if (refused) f.Service.Unavailable.Add(marked.Id);
+            await f.MergeAsync();
+            await f.DropAsync(marked.Id);
+            await f.OpenMergedAsync();
+            // Its service cannot be asked for it by name, before the read or after, so only what the read itself did is shown.
+            await f.Read.ScheduleAsync();
+            var what = hidden ? "private" : refused ? "refused" : "told";
+            Check(f.Service.Marks.Where(m => m.Chat == marked.Id).SequenceEqual(hidden || refused ? [] : [(marked.Id, marked.Preview!.Id)]), what);
+            Check(f.Marks.Through(marked.Id) == (hidden ? marked.LastActivity : null), what);
+            Check(f.Unmarked.SequenceEqual([marked.Id]) && f.Merges.Source(marked.Id) is { IsMarkedUnread: false, UnreadCount: 1 }, what);
+            Check(f.List.Inbox.UnreadChatCount == (hidden ? 0 : 1), what);
+        }
+        Console.WriteLine("PASS A merged conversation's member off the list, marked unread with one message unread, is told or read here, and stays unread if refused");
     }
 
     private static async Task SpamMemberAsync()
@@ -478,6 +510,14 @@ internal static class ReadReachChecks
             List.Inbox.Publish();
             await Task.WhenAll(settledCalls);
             return DisplayId;
+        }
+        // A refresh that no longer lists it. Its service still answers for it by name when `answer` is given.
+        public async Task DropAsync(string id, ChatSummary? answer = null)
+        {
+            Rows.Chats = [.. Rows.Chats.Where(c => c.Id != id)];
+            if (answer is not null) Rows.Unlisted = [answer];
+            await List.RefreshCommand.ExecuteAsync(null);
+            Check(List.Inbox.AllLoadedChats.All(c => c.Id != id) && Merges.LastListed(id) is { UnreadCount: 1, IsMarkedUnread: true }, "off the list, its copy marked");
         }
         public async Task OpenMergedAsync()
         {
