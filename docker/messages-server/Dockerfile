@@ -9,7 +9,7 @@
 # Chrome also needs MESSAGES_CHROMIUM_NO_SANDBOX=1, unless the container is given chrome-seccomp.json or seccomp=unconfined (see the ENV below). Chrome always runs headed on its own Xvfb. Written for the classic builder as well as BuildKit.
 
 # ---- Google Messages helper (Go). The version is helpers/GoogleMessages/helper/go.mod's "go" line. -------------------------------------------
-FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS gmessages-helper
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS gmessages-helper
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 # go.mod replaces go.mau.fi/mautrix-gmessages with ../../../third_party/mautrix-gmessages, and
 # messagelink.local/hostpipe and webfetch with ../../hostpipe and ../../webfetch, so the tree keeps the repo's layout.
@@ -24,7 +24,7 @@ COPY helpers/GoogleMessages/helper/ ./
 RUN go test ./... messagelink.local/hostpipe messagelink.local/webfetch/... && go build -trimpath -o /out/gmessages-helper .
 
 # ---- Messenger helper (Go), built from its own source. ----------------------------------------------------------------------------------------
-FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS messenger-helper
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS messenger-helper
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 COPY third_party/mautrix-meta/ /source/third_party/mautrix-meta/
 COPY helpers/hostpipe/ /source/helpers/hostpipe/
@@ -37,7 +37,7 @@ RUN go test ./... messagelink.local/hostpipe messagelink.local/webfetch/... go.m
  && go build -trimpath -o /out/messenger-helper .
 
 # ---- Instagram helper (Go), built from its own source. ----------------------------------------------------------------------------------------
-FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS instagram-helper
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS instagram-helper
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 COPY third_party/mautrix-meta/ /source/third_party/mautrix-meta/
 COPY helpers/hostpipe/ /source/helpers/hostpipe/
@@ -51,7 +51,7 @@ RUN go test ./... \
 
 # ---- Google Voice helper (Go). Its one library (go.mau.fi/mautrix-gvoice) is fetched and verified from go.sum, like the others' dependencies. ---------
 # Started only beside the server's own Chrome (Google Voice on the server), which signs Voice in and renews it; one process per Voice account.
-FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS gvoice-helper
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS gvoice-helper
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 COPY helpers/hostpipe/ /source/helpers/hostpipe/
 WORKDIR /source/helpers/GoogleVoice/helper
@@ -64,7 +64,7 @@ RUN go test ./... messagelink.local/hostpipe && go build -trimpath -o /out/gvoic
 # ---- Tailnet door (Go): the server's own node on the owner's tailnet (TailnetDoor.cs), run only with MESSAGES_TAILNET=1. -------
 # Tailscale's tsnet: userspace networking, so the container needs no capability or tun device for it. The licence files of every module it links (and
 # Go's own) are copied beside it, as the app's THIRD_PARTY_NOTICES.md lists only what the PC installer ships; a module without one stops the build.
-FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS tailnet-door
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS tailnet-door
 ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOTOOLCHAIN=local GOFLAGS=-mod=readonly
 WORKDIR /source/helpers/Tailnet/door
 # The local door the phone and the PC's helper share with it; go.mod finds it at ../localdoor.
