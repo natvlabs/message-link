@@ -91,6 +91,7 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
     public int SyncRefreshesPerMinute { get => timings.SyncRefreshesPerMinute; init => timings.SyncRefreshesPerMinute = value; }
     public IReadOnlyList<TimeSpan> ConfirmAfter { get => timings.ConfirmAfter; init => timings.ConfirmAfter = value; }
     public TimeSpan AbsenceGrace { get => timings.AbsenceGrace; init => timings.AbsenceGrace = value; }
+    public TimeSpan AbsenceAgreesAfter { get => timings.AbsenceAgreesAfter; init => timings.AbsenceAgreesAfter = value; }
     public TimeSpan RetryAfter { get => timings.RetryAfter; init => timings.RetryAfter = value; }
     public TimeSpan ResolveWait { get => timings.ResolveWait; init => timings.ResolveWait = value; }
     public TimeSpan SettleWait { get => timings.SettleWait; init => timings.SettleWait = value; }

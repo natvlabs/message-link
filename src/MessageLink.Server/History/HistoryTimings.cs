@@ -46,6 +46,13 @@ internal sealed class HistoryTimings
     /// <summary>A held message this young is not taken as gone for missing from a page: the service's page may not have
     /// it yet.</summary>
     public TimeSpan AbsenceGrace { get; set; } = TimeSpan.FromSeconds(5);
+    /// <summary>
+    /// How long after a first read of the newest page lacked a held message newer than everything on it a later read
+    /// that still lacks it says it went (<see cref="MessageLink.App.Services.HistoryFacts.AnnouncesRemovals"/>). Long
+    /// enough that both can't be the same moment-old answer, and shorter than the time between two reads of an open or a
+    /// mirror check, so no read is made for it.
+    /// </summary>
+    public TimeSpan AbsenceAgreesAfter { get; set; } = TimeSpan.FromMinutes(5);
     /// <summary>How long a background read put off (its page partial, the budget spent) waits before it is tried
     /// again.</summary>
     public TimeSpan RetryAfter { get; set; } = TimeSpan.FromMinutes(2);
@@ -77,6 +84,6 @@ internal sealed class HistoryTimings
     /// </summary>
     public TimeSpan SentReadBack { get; set; } = TimeSpan.FromSeconds(1.5);
     /// <summary>The day a refusal is counted on (<see cref="RefusalLedger"/>): the checks move it across the two weeks
-    /// the rule waits.</summary>
+    /// the rule waits. <see cref="AbsenceAgreesAfter"/> is timed by it too.</summary>
     public TimeProvider Clock { get; set; } = TimeProvider.System;
 }

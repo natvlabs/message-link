@@ -17,6 +17,9 @@ namespace MessageLink.Server.Backup;
 /// cookies), Messenger's encrypted-device database, the tailnet door's identity, the refused sends (<c>refused:</c>
 /// rows) and the journal, and the caches and logs. A send in flight is never repeated by a restore, and a sign-in
 /// restored beside the one still in use would be two clients on one device.
+/// <para>Hermes's own folder is not in it either: its address, assistants, API keys and report codes, its threads and
+/// the files sent and received. Only the messages are, as the history holds them. Once an assistant is added again under
+/// the same profile, its new thread joins them (HistoryCopy never starts over a conversation kept on the server).</para>
 /// </remarks>
 internal static class ServerBackupExport
 {

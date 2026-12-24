@@ -12,7 +12,8 @@ recently active conversations.
   the conversation is read.
 - **A message deleted:** its row is marked removed.
 - **A conversation changed:** its list row is read, and the conversation is read again if the row moved past the newest
-  held message, once per move. Instagram's are left alone: its arrivals come as their own events.
+  held message, once per move. Instagram's are left alone: its arrivals come as their own events. This check never
+  replaces a read that is already due, and a read it starts is tried again if it fails.
 - **A conversation deleted:** forgotten, and its list row leaves the feed.
 - **A disconnect:** everything in its scope becomes suspect. **A connect or resync:** the 100 most recently active
   conversations are read again, the rest when opened.
@@ -58,7 +59,7 @@ The helper's store announces messages, receipts and deletions with ids, and conv
 | Encrypted, deleted elsewhere | Conversation deleted, from a notice on the encrypted connection; when newer messages are already held, Message deleted for the older ones | unconfirmed: built from upstream's reading, not seen live |
 | Encrypted and empty, deleted here without Messenger's confirmation | Conversation deleted | no |
 | Spam | Only a folder field | unverified |
-| Reconnect | Connect, plus a conversation event naming every conversation (64 read at once; 100 caught up) | partial: the rest wait for an open, the walk or the mirror check |
+| Reconnect | Connect, plus a conversation event naming every conversation (64 read at once; 100 caught up, whether or not their rows moved) | partial: the rest wait for an open, the walk or the mirror check |
 | A row the router cannot read (`GetChatAsync` throws) | The walk's check failed (`history work failed work=Check error=BackendException`) | no: the walk reads the conversation from the row it already holds |
 
 ## Google Voice
@@ -70,7 +71,7 @@ seen.
 | Change | What reaches the server | Gap |
 |---|---|---|
 | Arrives (text, call, voicemail), sent here or elsewhere | Message event with the new ids after the relist, 10 s or more | no |
-| A message deleted elsewhere | Nothing: only the newest time falls | yes: the mirror check |
+| A message deleted elsewhere | Nothing: only the newest time falls | yes: the mirror check. The newest message needs two reads (below). |
 | A voicemail transcript added later | Nothing (same id, same time) | yes: the mirror check |
 | Read here or elsewhere | Conversation event | no |
 | Archived or marked spam, here or elsewhere | Nothing from the relist (main list only); the list read takes the archive and spam folders' first pages | within those first pages no; past them, the row leaves the list (below) |
@@ -99,7 +100,7 @@ See [the protocol evidence](INSTAGRAM_PROTOCOL_BOUNDARY.md) for the limits of th
 | Edited or reacted to here | Read back at 1.5 s and 6 s | no |
 | Edited or reacted to elsewhere | Nothing | yes: the mirror check, within budget |
 | Unsent here | Message deleted | no |
-| Unsent elsewhere | Nothing; a page read that spans it shows it went | yes: the mirror check |
+| Unsent elsewhere | Nothing; a page read that spans it shows it went | yes: the mirror check. The newest message needs two reads (below). |
 | Read by them | Message event, receipt only | no |
 | Read by me, renamed, archived | Conversation event, left alone | list only |
 | Created elsewhere | The walk fills it | delayed up to 30 minutes |
@@ -123,6 +124,13 @@ next daily deep read.
 
 ## Other edge cases
 
+- No page can span a conversation's newest message, and one read without it may be a moment old. For Voice and
+  Instagram, which do not announce a removal, the message goes once a second read at least 5 minutes later also lacks
+  it. No read is made for this. The other services announce removals, so a message they have not announced stays. If
+  the removed message was the only one, the page is empty and the copy keeps it.
+- A server backup holds Hermes messages but not its assistants or threads. An assistant added again after a restore
+  starts an empty thread, so the copy keeps messages that thread lacks. For Hermes, only an announced removal takes a
+  message out.
 - A copy emptied by removals (every held message removed while older ones exist) would answer an empty newest page
   that says there is more. The server reads such a conversation again from its newest.
 - Google's `MESSAGE_DELETED`: one deletion on the phone, read in Messages for Web, would settle whether it should hide

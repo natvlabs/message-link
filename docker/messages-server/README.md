@@ -619,7 +619,9 @@ account has the username and password you entered before, choose **Test** instea
 
 A server backup holds the history and the server's identity: its certificate, devices and push setup. It never holds a
 service sign-in, Messenger's encrypted device or the Tailscale identity, so after restoring one, sign the accounts in
-again on the page. Copying the backups folder elsewhere is up to your own backup tool.
+again on the page. It holds Hermes messages, but not Hermes assistants, their API keys or Hermes files. Add each
+assistant again with the same profile to continue its conversation. Copying the backups folder elsewhere is up to your
+own backup tool.
 
 For a full copy by hand, keys and sign-ins included, back up only while the container is stopped, and keep every copy
 private, never in an exported share. `umask 077` makes the archives readable by root alone. The destinations below are

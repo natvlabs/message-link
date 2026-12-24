@@ -15,8 +15,14 @@ namespace MessageLink.App.Services;
 /// <param name="KeptOnServer">The conversation itself is kept on this server and read with no request (Hermes's
 /// threads). The history then reads it to its oldest message whenever it reads it again, and while it is suspect (every
 /// one after a start) without waiting for its list to move: a change whose event the history never took (the server
-/// stopped between the thread's save and its event) is taken at the next read, however old the message.</param>
-public sealed record HistoryFacts(bool ReadsCostBudget = false, bool EchoesOwnSends = true, bool EventsNameEveryArrival = true, bool KeptOnServer = false)
+/// stopped between the thread's save and its event) is taken at the next read, however old the message. What
+/// is held and not in the thread stays: after a restore the history has messages the assistant's new thread never
+/// had.</param>
+/// <param name="AnnouncesRemovals">Announces a message taken back or deleted elsewhere. Where one does not (Instagram's
+/// unsends, Google Voice's deletions), only a read shows it, and the newest message, which no page can span, is taken as
+/// gone once two reads agree.</param>
+public sealed record HistoryFacts(bool ReadsCostBudget = false, bool EchoesOwnSends = true, bool EventsNameEveryArrival = true, bool KeptOnServer = false,
+    bool AnnouncesRemovals = true)
 {
     public static HistoryFacts Plain { get; } = new();
 }

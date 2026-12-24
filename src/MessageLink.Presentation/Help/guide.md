@@ -828,6 +828,8 @@ Before saving, the server writes, reads, renames and deletes a test file. After 
 
 Backups include conversations, server settings, certificate, devices, saved photos, scheduled messages and Messenger history. They exclude service sign-ins and share credentials. The server protects share credentials separately from the backup password.
 
+Hermes messages are included. **Hermes assistants, their API keys and Hermes files aren't.** Download any files you want to keep.
+
 The server keeps the five newest backups and always retains the latest with Messenger history. It checks the newest backup after a day and then weekly.
 
 #### Password and checks
@@ -858,6 +860,7 @@ The page's password goes back to the one in the backup, so use that password aft
 - Retained devices reconnect, reload chats and keep drafts. Devices added since the backup must ask to join again.
 - **Review every scheduled message** and send or discard it yourself. The backup may include messages you later canceled or sent early. Nothing in progress is resent.
 - Sign in to each account to catch up on missed messages. Signing in to Messenger restores its history. Older PC backups also restore to a server, including history and choices after sign-in.
+- [Add each Hermes assistant](#service-hermes) again with the same profile. Its earlier messages stay in the chat. Files from before the restore are no longer on the server.
 - If the server moved, update its address in **Settings → Connections → Message Link Server**. Its certificate preserves this PC's pairing.
 
 ### Export a conversation {#export}

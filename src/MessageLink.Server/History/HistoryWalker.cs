@@ -51,7 +51,7 @@ internal sealed class HistoryWalker(HistoryCopy copy, HistoryRows rows, HistoryM
                 if (!asked && !facts.TryTakeUnaskedRead(item.ChatId))
                 {
                     if (item.Work == HistoryWork.Mirror) mirror.Read(item.ChatId, null);
-                    else Queue.Later(item.ChatId, item.Work, TimeSpan.FromMinutes(10), item.Tries);
+                    else Later(item, TimeSpan.FromMinutes(10), item.Tries);
                     continue;
                 }
                 var (_, taken) = await copy.RefreshAsync(chat, item.Work switch
@@ -64,22 +64,27 @@ internal sealed class HistoryWalker(HistoryCopy copy, HistoryRows rows, HistoryM
                 // Whatever the read was asked for, it compared the service's newest page with the copy: a mirror check
                 // waiting on this conversation counts it.
                 mirror.Read(item.ChatId, taken ? chat.LastDifference : null);
-                if (!taken && item.Work != HistoryWork.Mirror && item.Tries < 5) Queue.Later(item.ChatId, item.Work, timings.RetryAfter * (1 << item.Tries), item.Tries + 1);
-                // The conversation was read: a failed open's retry still waiting has what it was for, and read as an
-                // open it would pass the budget . An open asked for again since is not a retry, and stays.
-                if (taken) Queue.RetireRetry(item.ChatId);
+                if (!taken && item.Work != HistoryWork.Mirror && item.Tries < 5) Later(item, timings.RetryAfter * (1 << item.Tries), item.Tries + 1);
+                // The conversation was read: work still put off for it has what it was for, and a failed open's retry
+                // would pass the budget. An open asked for again since is not put off, and stays.
+                if (taken) Queue.RetirePutOff(item.ChatId);
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
             catch (Exception failure)
             {
                 log($"history work failed chat={Tag(item.ChatId)} work={item.Work} error={failure.GetType().Name}");
-                if (item.Work != HistoryWork.Mirror && item.Tries < 5) Queue.Later(item.ChatId, item.Work, timings.RetryAfter * (1 << item.Tries), item.Tries + 1);
+                if (item.Work != HistoryWork.Mirror && item.Tries < 5) Later(item, timings.RetryAfter * (1 << item.Tries), item.Tries + 1);
             }
             // However the work ended (a check that found no move, a read put off, merged into other work), a mirror
             // check waiting on it is not left to wait out its 20 minutes; one already counted is not counted again.
             finally { mirror.Read(item.ChatId, null); }
         }
     }
+
+    // Puts work back until later. A check comes back as the read it decided on: the move it saw is taken as seen, so
+    // checked again it would find none and read nothing.
+    private void Later(HistoryWorkQueue.Item item, TimeSpan after, int tries) =>
+        Queue.Later(item.ChatId, item.Work == HistoryWork.Check ? HistoryWork.Refresh : item.Work, after, tries);
 
     /// <summary>
     /// Walks the list now and then: every row is kept for the feed, a conversation not held yet is filled (the most
