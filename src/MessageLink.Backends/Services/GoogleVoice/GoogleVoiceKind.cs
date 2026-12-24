@@ -24,16 +24,7 @@ internal sealed class GoogleVoiceKind(GoogleVoiceAccounts voice) : AccountKind
     public override (IHelperRestartTarget Target, Func<bool> SigningIn)? RestartTarget(ConnectionScope scope, ProviderAccounts accounts, bool signingIn) =>
         (voice.RestartTarget(scope.Account!), () => signingIn);
 
-    // Every number at once: one after another, at up to three seconds each, a few numbers would outrun the bound by
-    // themselves. Each finishes its protected cookie save before its close completes.
-    public override IEnumerable<(string Name, Func<Task> Stop)> Stops(ProviderAccounts accounts) =>
-    [
-        ("voice", async () =>
-        {
-            await Task.WhenAll(voice.Accounts.Select(account => account.DisposeAsync().AsTask()));
-            await voice.DisposeAsync();
-        }),
-    ];
+    public override IEnumerable<(string Name, Func<Task> Stop)> Stops(ProviderAccounts accounts) => [("voice", () => voice.DisposeAsync().AsTask())];
 
     /// <summary>The kind's step of the start's restore: each saved number through its own helper, a stale sign-in first
     /// renewed from its own browser profile; the outcome is how many failed.</summary>

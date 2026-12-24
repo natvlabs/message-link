@@ -810,11 +810,7 @@ internal static class RestartCaseChecks
 
         public override async Task SaveAsync() => key = await Voice.SaveAsync(Number, Voice.Profile(), madeAt: DateTimeOffset.UtcNow);
         protected override async Task ConnectAsync() => Check((await Within(Voice.Accounts.RestoreAsync())).Count == 0);
-        protected override async Task ShutDownAsync()
-        {
-            await Within(Task.WhenAll(Voice.Accounts.Accounts.Select(account => account.DisposeAsync().AsTask())));
-            await Within(Voice.Accounts.DisposeAsync().AsTask());
-        }
+        protected override Task ShutDownAsync() => Within(Voice.Accounts.DisposeAsync().AsTask());
         protected override Task SignOutAsync() => Within(Voice.Accounts.SignOutAsync(key));
         // Its paced restart waits fifteen seconds before the first attempt, which the check is well inside. The stop is
         // heard once the accounts say they changed.

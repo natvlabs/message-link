@@ -21,6 +21,8 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
     private readonly IStateProtector protector;
     private readonly SemaphoreSlim gate = new(1);
     private readonly List<GoogleVoiceAccount> accounts = [];
+    // The accounts are shutting down (DisposeAsync). Set and read under gate.
+    private bool closing;
     public event EventHandler? Changed;
     public IReadOnlyList<GoogleVoiceAccount> Accounts { get { lock (accounts) return accounts.ToArray(); } }
 
@@ -407,6 +409,7 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
                 await gate.WaitAsync(cancellationToken);
                 try
                 {
+                    if (closing) throw new OperationCanceledException("The Google Voice accounts are closing.");
                     if (recoveryOf is not null && !Accounts.Contains(recoveryOf)) throw new InvalidOperationException("recovery_cancelled");
                     if (signOutsSeen is { } seen && signOuts.Since(account.Key, seen)) throw new InvalidOperationException("signed_out");
                     // Persist the fully validated candidate before changing the live account set. A disk/protection
@@ -709,21 +712,23 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
         finally { CryptographicOperations.ZeroMemory(plain); }
     }
 
+    /// <summary>Shuts every number down. A start already saving its session is waited for, so its number is closed with
+    /// the others. One that comes later is refused before it saves or lists anything.</summary>
     public async ValueTask DisposeAsync()
     {
         await ageTimer.DisposeAsync();
-        foreach (var account in Accounts) await account.DisposeAsync();
+        await gate.WaitAsync();
+        closing = true;
+        gate.Release();
+        // Every number at once: one after another, at up to three seconds each, a few numbers would outrun a shutdown's
+        // bound by themselves. Each stays listed until it has closed, so its last cookie save is taken.
+        await Task.WhenAll(Accounts.Select(account => account.DisposeAsync().AsTask()));
         lock (accounts) accounts.Clear();
     }
 
     // The service provider disposes synchronously at shutdown. Closing each pipe ends its helper process, so the rest
     // of the teardown does not need to be waited for.
-    public void Dispose()
-    {
-        ageTimer.Dispose();
-        foreach (var account in Accounts) _ = account.DisposeAsync().AsTask();
-        lock (accounts) accounts.Clear();
-    }
+    public void Dispose() => _ = DisposeAsync().AsTask();
 }
 
 internal sealed class GoogleVoiceAccount : IAsyncDisposable

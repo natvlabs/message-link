@@ -616,12 +616,7 @@ internal static partial class ServerAdminChecks
         }
         finally
         {
-            if (composed is not null)
-            {
-                try { await Within(composed.Host.StopBackgroundReadsAsync()); }
-                finally { composed.Dispose(); }
-            }
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            if (composed is not null) await HarnessServer.DisposeComposedAsync(composed);
             foreach (var folder in new[] { root, keysRoot }) Directory.Delete(folder, true);
         }
     }

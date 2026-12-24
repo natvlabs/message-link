@@ -81,6 +81,9 @@ internal sealed class ProtocolServer : IDisposable
     private readonly ServerSavedPhotos savedPhotos;
     private readonly ConversationHistory history;
     private Task startupReads = Task.CompletedTask;
+    // Every forget begun and not ended, as one task. A removal's own is held by nobody else.
+    private readonly Lock forgetGate = new();
+    private Task forgetting = Task.CompletedTask;
     internal ConversationHistory ConversationHistory => history;
     // The providers' catch-ups, which only the real server announces.
     private readonly BackendCaughtUp? caughtUp;
@@ -233,18 +236,32 @@ internal sealed class ProtocolServer : IDisposable
     internal Task ForgetAsync(string account, string? key, DateTimeOffset? createdBefore = null)
     {
         savedPhotos.Ended(account, key);
-        return Task.WhenAll(history.Ended(account, key), Scheduled.Ended(account, key, createdBefore),
+        var forget = Task.WhenAll(history.Ended(account, key), Scheduled.Ended(account, key, createdBefore),
             account == "voice" && key is not null ? VoiceLinks.SetAsync(key, false, CancellationToken.None) : Task.CompletedTask);
+        lock (forgetGate) forgetting = EndedAsync(forgetting, forget);
+        return forget;
+
+        static async Task EndedAsync(Task earlier, Task forget)
+        {
+            await earlier.ConfigureAwait(false);
+            await forget.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
     }
+
+    /// <summary>Every forget begun so far has ended. Never fails: the history and the schedule log their own failures,
+    /// and a Voice sign-out is told of its own. Ends only while the server is open, since <see cref="Dispose"/> closes
+    /// the thread the schedule's part runs on.</summary>
+    internal Task Forgotten { get { lock (forgetGate) return forgetting; } }
 
     /// <summary>Stops publishing state. A transport calls it before it closes its clients, and <see cref="Dispose"/>
     /// repeats it harmlessly.</summary>
     public void StopPublishing() => StatePublisher.Dispose();
 
     // A scratch server's folder goes away while the process keeps running. Stop the timers and let
-    // their reads finish before Dispose closes the serial thread that resumes the schedule's load.
+    // their reads, and what a removed account's forget still does, finish before Dispose closes the
+    // serial thread that resumes the schedule's work.
     internal Task StopBackgroundReadsAsync() =>
-        Task.WhenAll(startupReads, Scheduled.StopAsync(), Repeats?.StopAsync() ?? Task.CompletedTask);
+        Task.WhenAll(startupReads, Scheduled.StopAsync(), Repeats?.StopAsync() ?? Task.CompletedTask, Forgotten);
 
     public void Dispose()
     {
