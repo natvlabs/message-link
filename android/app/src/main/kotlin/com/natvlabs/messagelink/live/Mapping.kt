@@ -245,7 +245,7 @@ fun albumOf(message: ChatMessage, shown: Message): List<Message> {
     return items.mapIndexed { i, item ->
         if (i == 0) shown.copy(readBy = emptyList())
         else shown.copy(
-            id = shown.id + ALBUM_PART + i,
+            id = shown.id + ALBUM_PART + i, partOf = shown.id,
             body = Body.Photo(0, null, aspect = aspectOf(item), picture = Picture(item.id!!, item), video = item.type == "video"), ownText = null,
             reactions = emptyList(), replyTo = null, readBy = if (i == items.lastIndex) shown.readBy else emptyList(),
         )

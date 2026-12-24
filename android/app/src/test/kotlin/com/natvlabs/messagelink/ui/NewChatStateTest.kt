@@ -46,6 +46,29 @@ class NewChatStateTest {
         assertEquals("Sent once", recreate(state).firstText)
     }
 
+    @Test fun aFirstMessageTurnedDownCanBeSentAgainAsItIsWritten() {
+        val state = NewChatState().apply {
+            firstMessageFor(person)
+            firstText = "Synthetic first message"
+        }
+        assertTrue(state.canSendFirst(1000))
+        assertFalse("too long", state.canSendFirst(5))
+        assertFalse("no first message here", state.canSendFirst(0))
+        state.beginFirstMessage()
+        assertFalse("on its way", state.canSendFirst(1000))
+        state.finishFirstMessage(LiveInbox.Started.Failed("Nothing was sent."))
+        assertEquals("Nothing was sent.", state.firstProblem)
+        assertTrue("certainly not sent: Send takes the same words", state.canSendFirst(1000))
+        // One that may have gone is never offered again, nor by a form made anew.
+        for (outcome in listOf(LiveInbox.Started.Unsure("It may have been sent."), LiveInbox.Started.Opened("instagram:thread"))) {
+            state.finishFirstMessage(outcome)
+            assertFalse(state.canSendFirst(1000))
+            assertFalse(recreate(state).canSendFirst(1000))
+        }
+        state.beginFirstMessage()
+        assertFalse(recreate(state).canSendFirst(1000))
+    }
+
     @Test fun groupSelectionAndConfirmationStayOnTheirOriginalAccount() {
         val state = NewChatState().apply {
             group = true

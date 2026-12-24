@@ -838,8 +838,63 @@ internal static partial class ProtocolMediaChecks
         for (var i = 0; i < 8; i++) await raw.SendRequestAsync(ProtocolMethods.MediaUploadChunk, new UploadChunkParams(racing, 0, text));
         var results = new List<ResponseFrame>();
         for (var i = 0; i < 8; i++) results.Add(await raw.NextResponseAsync());
-        Check(results.Count(response => response.Error is null) == 1 && results.Count(response => response.Error?.Code == ProtocolErrorCodes.InvalidRequest) == 7, "of several chunks at one offset exactly one is taken");
-        Console.WriteLine("PASS Of eight chunks arriving at the same offset together, exactly one is taken");
+        Check(results.All(response => response.Error is null && response.ResultAs<UploadReceived>()!.Received == 1000), "one chunk arriving eight times is taken once, and each is answered with what is held");
+        Check(await Chunk_(racing, 1000, Bytes(Chunk - 1000)) is null, "and the upload goes on from there");
+        var contested = await Begin(Chunk);
+        for (var i = 0; i < 8; i++) await raw.SendRequestAsync(ProtocolMethods.MediaUploadChunk, new UploadChunkParams(contested, 0, Convert.ToBase64String(Bytes(1000, 30 + i))));
+        results.Clear();
+        for (var i = 0; i < 8; i++) results.Add(await raw.NextResponseAsync());
+        Check(results.Count(response => response.Error is null) == 1 && results.Count(response => response.Error?.Code == ProtocolErrorCodes.InvalidRequest) == 7, "of several different chunks at one offset exactly one is taken");
+        Console.WriteLine("PASS Of eight different chunks arriving at the same offset together exactly one is taken, and one chunk arriving eight times is taken once");
+        await RepeatedChunkAsync(null);
+        var spill = Path.Combine(Path.GetTempPath(), "mw-upload-" + Guid.NewGuid().ToString("N"));
+        try { await RepeatedChunkAsync(spill); }
+        finally { if (Directory.Exists(spill)) Directory.Delete(spill, true); }
+        Console.WriteLine("PASS A client that asks its last chunk again after a dropped connection goes on from what is held, in memory and on disk; any other gap, overlap or other bytes are refused");
+    }
+
+    // A chunk whose answer was lost is asked again, the same, on the next connection. One the connection ended under is
+    // stored whole or not at all.
+    private static async Task RepeatedChunkAsync(string? folder)
+    {
+        using var store = new UploadStore(folder) { MemoryThreshold = 0 };
+        var file = Bytes(3 * Chunk, 5);
+        ReadOnlyMemory<byte> Part(int number) => file.AsMemory(number * Chunk, Chunk);
+        var id = store.Begin("video/mp4", file.Length);
+        Check(await store.AppendAsync(id, 0, Part(0)) == Chunk);
+        Check(await store.AppendAsync(id, 0, Part(0)) == Chunk, "the last chunk asked again is answered with what is held");
+        // The connection ends while the next chunk is being stored: that ask is cancelled, and comes again.
+        using (var dropped = new CancellationTokenSource())
+            await Catch(() => store.AppendAsync(id, Chunk, new CancelsWhenRead(Part(1).ToArray(), dropped).Memory, dropped.Token));
+        Check(await store.AppendAsync(id, Chunk, Part(1)) == 2 * Chunk, "a chunk the connection ended under is taken once");
+        var other = Part(1).ToArray();
+        other[^1] ^= 1;
+        foreach (var (offset, data, why) in new (long, ReadOnlyMemory<byte>, string)[]
+        {
+            (Chunk, other, "other bytes at the last chunk's offset"),
+            (Chunk, Part(1)[..^1], "a shorter chunk at the last chunk's offset"),
+            (0, Part(0), "a chunk before the last"),
+            (Chunk + 1, Part(1), "an overlap"),
+            (2 * Chunk + 1, Part(2)[1..], "a gap"),
+        })
+            Check(await Catch(() => store.AppendAsync(id, offset, data)) is ProtocolException { Error.Code: ProtocolErrorCodes.InvalidRequest }, why + " is refused");
+        Check(await store.AppendAsync(id, 2 * Chunk, Part(2)) == file.Length && await store.AppendAsync(id, 2 * Chunk, Part(2)) == file.Length, "the chunk that fills it too");
+        Check(await store.EndAsync(id) == file.Length);
+        using var claim = store.Claim([new UploadRef(id, "clip.mp4", "video/mp4", file.Length)]);
+        await using var stored = await claim.FileAt(0).OpenRead(default);
+        using var copy = new MemoryStream();
+        await stored.CopyToAsync(copy);
+        Check(copy.ToArray().AsSpan().SequenceEqual(file), "what is held is the file, each chunk once");
+    }
+
+    // Bytes whose first reading ends the connection they came on.
+    private sealed class CancelsWhenRead(byte[] bytes, CancellationTokenSource source) : System.Buffers.MemoryManager<byte>
+    {
+        public override Memory<byte> Memory => CreateMemory(bytes.Length);
+        public override Span<byte> GetSpan() { source.Cancel(); return bytes; }
+        public override System.Buffers.MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+        public override void Unpin() { }
+        protected override void Dispose(bool disposing) { }
     }
 
     private static async Task ExpiryAndBoundsAsync()

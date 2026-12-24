@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using MessageLink.Core.Backend;
 using MessageLink.Core.Services;
 
@@ -6,8 +7,8 @@ namespace MessageLink.Protocol;
 /// <summary>
 /// Where a server keeps the files a client has sent up for a send that has not happened yet (<c>media.upload*</c>). One
 /// store serves every connection of a server. An upload is begun with its declared length (which is reserved at once),
-/// filled by chunks whose offsets follow one another, and ended; only a finished upload can be claimed by a send, and a
-/// send that has run (however it ended) deletes what it claimed.
+/// filled by chunks whose offsets follow one another (the last one may be asked again), and ended; only a finished
+/// upload can be claimed by a send, and a send that has run (however it ended) deletes what it claimed.
 /// <list type="bullet">
 /// <item>Bounds, each settable: <see cref="MaxUploadBytes"/> for one upload, <see cref="MaxTotalBytes"/> for everything
 /// held at once (declared lengths, so a client cannot open many large uploads and fill them later), and
@@ -41,6 +42,9 @@ public sealed class UploadStore : IDisposable
         public string? Path { get; } = path;
         public DateTimeOffset Touched = touched;
         public long Received;
+        // The last chunk taken: where it began, and its bytes' hash.
+        public long LastOffset;
+        public byte[]? LastHash;
         public bool Sealed;
         public bool Claimed;
         public bool Removed;
@@ -147,8 +151,10 @@ public sealed class UploadStore : IDisposable
 
     /// <summary>
     /// Adds <paramref name="data"/> at <paramref name="offset"/>, which must be where the last chunk ended. Returns the
-    /// bytes held now. A chunk that is too large, out of order, past the declared length or for an upload that is not
-    /// known (or is already ended) is refused <c>invalid_request</c> and changes nothing.
+    /// bytes held now. The last chunk again, the same bytes at the same offset, is answered the same and adds nothing:
+    /// a client whose connection ended before the answer asks it again on the next. A chunk that is too large, out of
+    /// order, past the declared length or for an upload that is not known (or is already ended) is refused
+    /// <c>invalid_request</c> and changes nothing.
     /// </summary>
     public async Task<long> AppendAsync(string uploadId, long offset, ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
     {
@@ -160,9 +166,14 @@ public sealed class UploadStore : IDisposable
         {
             if (upload.Removed) throw Unknown();
             if (upload.Sealed) throw Refuse($"The upload has ended.");
+            var hash = SHA256.HashData(data.Span);
+            if (offset == upload.LastOffset && offset + data.Length == upload.Received && hash.AsSpan().SequenceEqual(upload.LastHash)) return upload.Received;
             if (offset != upload.Received) throw Refuse($"The chunk does not continue the upload.");
             if (upload.Received + data.Length > upload.Length) throw Refuse($"The chunk is past the length the upload declared.");
-            await upload.Writer!.WriteAsync(data, cancellationToken).ConfigureAwait(false);
+            // Whole or not at all: a connection that ends here would leave part of the chunk written, and the same one, asked
+            // again, would follow it.
+            await upload.Writer!.WriteAsync(data, CancellationToken.None).ConfigureAwait(false);
+            (upload.LastOffset, upload.LastHash) = (offset, hash);
             upload.Received += data.Length;
             return upload.Received;
         }

@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.natvlabs.messagelink.model.Body
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.Message
 import com.natvlabs.messagelink.protocol.MessageActionOptions
@@ -72,6 +73,27 @@ fun pickedAllow(chat: Chat, picked: Set<String>, options: Map<String, MessageAct
         deleteForMe = all && answered.all { it!!.canDeleteForMe },
         deleteForEveryone = all && answered.all { it!!.canDeleteForEveryone },
     )
+}
+
+/** What deleting [ids] ([Message.wholeId]) asks, its title and its text. A message of several photos goes whole, whichever of them was picked, so it says so. */
+internal fun deleteQuestion(messages: List<Message>, ids: List<String>, everyone: Boolean): Pair<String, String> {
+    val n = ids.size
+    val title = if (n == 1) (if (everyone) "Delete for everyone?" else "Delete this message?") else if (everyone) "Delete $n messages for everyone?" else "Delete $n messages?"
+    val albums = messages.filter { it.wholeId in ids }.groupBy { it.wholeId }.values.filter { it.size > 1 }
+    val tiles = albums.flatten()
+    val videos = tiles.count { (it.body as? Body.Photo)?.video == true }
+    fun kinds(photo: String, video: String) = when (videos) { 0 -> photo; tiles.size -> video; else -> "$photo and $video" }
+    val with = when {
+        albums.isEmpty() -> ""
+        n == 1 -> ", with its ${tiles.size} ${kinds("photos", "videos")}"
+        else -> ", with every ${kinds("photo", "video")} in them"
+    }
+    val one = if (albums.isEmpty()) "It" else "The whole message"
+    return title to when {
+        everyone -> (if (n == 1) (if (albums.isEmpty()) "It's" else "$one is") else "They're") + " taken back for everyone in the conversation$with."
+        n == 1 -> "$one goes from this conversation on your devices$with. The others still have it."
+        else -> "They go from this conversation on your devices$with. The others still have them."
+    }
 }
 
 /**

@@ -178,12 +178,17 @@ data class Message(
     val notSent: NotSent? = null,
     /** On a message kept to send later: the photos and files still to go with it, each drawn as its own message, its words ([body]) after them. */
     val scheduledFiles: List<Message> = emptyList(),
+    /** On the second and later photos and videos of one message, each drawn on its own: that message's id here, its first photo's. */
+    val partOf: String? = null,
     /**
      * The phone's zone when it was made, which [time] reads [at] in. Part of the message, so one mapped again after the zone changed is not equal to the
      * row already drawn, which the live inbox would otherwise keep with the old zone's time.
      */
     val zone: ZoneId = ZoneId.systemDefault(),
 ) {
+    /** The one id for everything drawn from the same message: what is picked, counted and deleted, as a message only goes whole. */
+    val wholeId: String get() = partOf ?: id
+
     /** [at] on the phone's clock, for showing it. Worked out once, as the thread and the list read it at every draw. */
     val time: LocalDateTime = LocalDateTime.ofInstant(at, zone)
 }

@@ -1,5 +1,6 @@
 package com.natvlabs.messagelink.live
 
+import com.natvlabs.messagelink.live.LiveInbox.Companion.AFTER_ONE_NOT_SENT
 import com.natvlabs.messagelink.live.LiveInbox.Companion.COULD_NOT_KEEP
 import com.natvlabs.messagelink.live.LiveInbox.Companion.COULD_NOT_KEEP_RETRY
 import com.natvlabs.messagelink.live.LiveInbox.Companion.COULD_NOT_KEEP_TO_SEND
@@ -218,9 +219,9 @@ internal class Sends(
         return sendsWrite.withLock {
             // Words taken apart from a batch are kept as their own, not as one of its open sends.
             batches.removeAll { batch -> batch.sends?.none { it.batch === batch && stillOpen(it) } == true }
-            // Refused words are kept too, as their row: Retry is on the row, not in the message box, so the draft doesn't hold them.
-            // A Send later's files that will not go are kept as their rows too, each with its bytes.
-            val kept = pending.filter { it.batch == null && stillOpen(it) || it.refused && (it.words || laterFile(it)) }
+            // Refused words are kept too, as their row: Retry is on the row, not in the message box, so the draft doesn't hold them. So is a refused
+            // file's caption, until its row is retried or removed. A Send later's files that will not go are kept as their rows too, each with its bytes.
+            val kept = pending.filter { it.batch == null && stillOpen(it) || it.refused && (it.text.isNotEmpty() || laterFile(it)) }
                 .map { unreadFiles[it.operationId] ?: keptOf(it) } + batches.map { it.kept() } + earlierBatches
             if (kept == sendsKept) return@withLock true
             val wrote = withContext(Dispatchers.IO) {
@@ -324,10 +325,10 @@ internal class Sends(
         // the journal refused are Not sent for its reason, and their row's Retry, Edit and Remove take its record away.
         val refusal = words?.let { answers[it] as? Journaled.Refused }
         val back = if (!wordsBack) null else PendingSend(newLocal(), kept.chatId, kept.text, null, kept.at, words ?: ProtocolSession.newOperationId(), Status.Unknown,
-            listId = kept.listId, known = kept.known.toSet()).also { it.refusedOnServer = refusal != null; pending += it }
+            listId = kept.listId, known = kept.known.toSet()).also { it.refusedOnServer = refusal != null || kept.refusedOnServer; pending += it }
         earlierBatches.remove(kept)
         if (back == null) { keepSends(); return }
-        notSent(back, NOT_SENT_BEFORE.takeIf { !filesUnsure && filesWent }, refusal?.let { it.message.ifBlank { COULD_NOT_SEND } } ?: NOT_SENT_CLOSED)
+        notSent(back, NOT_SENT_BEFORE.takeIf { !filesUnsure && filesWent }, refusal?.let { it.message.ifBlank { COULD_NOT_SEND } } ?: kept.refused?.ifEmpty { null } ?: NOT_SENT_CLOSED)
     }
 
     /**
@@ -389,9 +390,12 @@ internal class Sends(
     // again at the next start, while the row says it couldn't open its file.
     private val unreadFiles = HashMap<String, KeptSend>()
 
-    // What the phone keeps of [send] for a next start: a send still open, refused words, or a Send later's file that will not go with what its row is
-    // drawn by.
+    // What the phone keeps of [send] for a next start: a send still open, refused words, a refused file's caption, or a Send later's file that will not go
+    // with what its row is drawn by.
     private fun keptOf(send: PendingSend): KeptSend {
+        // The file's bytes are not kept, so its row can't come back: kept as files that never left, whose words go back to the draft at a next start.
+        if (!send.words && send.text.isNotEmpty()) return KeptSend(emptyList(), send.listId, send.chatId, send.text, send.at, files = 1, parts = 1,
+            wordsOperation = send.operationId, known = send.known.toList(), refused = send.reason.orEmpty(), refusedOnServer = send.refusedOnServer)
         val file = send.file?.takeIf { laterFile(send) }
         return KeptSend(listOf(send.operationId), send.listId, send.chatId, send.text, send.at, send.replyTo, left = send.left, known = send.known.toList(),
             refused = if (send.refused) send.reason.orEmpty() else null, refusedOnServer = send.refused && send.refusedOnServer, sendLater = send.kind == SendKind.Later,
@@ -663,6 +667,10 @@ internal class Sends(
      * files in order and the words last. The batch is kept before [plan] is asked, which can wait on the server a moment, and [draftGone] runs once it
      * is, for the draft to let go of the words: the composer's emptied draft is saved meanwhile, so the words are always in one or the other.
      * Unkept, they stay in the draft as well as going: a copy too many, rather than none.
+     *
+     * One certainly not sent ends the set, as the PC and Send later end theirs: the files after it are Not sent on their own rows, asked of nobody, and
+     * words of their own go back to the draft with nothing said beyond the rows. One of unknown outcome may have reached the person, so what follows still
+     * goes; it is never sent again itself.
      */
     suspend fun sendFiles(pressed: FilesPressed, plan: suspend () -> SendPlan, draftGone: () -> Unit) {
         val (listId, chatId) = pressed.listId to pressed.chatId
@@ -681,17 +689,19 @@ internal class Sends(
         keepSends()
         host.publish(listOf(chatId), "send")
         val (fileSends, wordSends) = sends.partition { !it.words }
+        // Read before each piece: a lost answer can turn out to be a refusal while the next file is going.
+        fun stopped() = fileSends.any { it.refused }
         for ((i, send) in fileSends.withIndex()) {
+            if (stopped()) { refuse(send, AFTER_ONE_NOT_SENT, onServer = false); continue }
             // Its wait starts when the one before it is done: uploading the earlier ones is not waiting for a connection.
             if (i > 0) send.deadline = now().plusMillis(sendWaitMillis)
             deliverFiles(send)
             host.publish(listOf(chatId), "send")
         }
         // The words wait on the files, so the other person reads them last. A caption whose file was refused stays on that file's Not sent row and goes with
-        // it on Retry, as the PC keeps it. Photos of an album certainly not sent give its words back to the composer, as the PC does
-        // (textReturned), with nothing said beyond the album's own row; an uncertain album still sends them, since it may have reached the person.
+        // it on Retry, as the PC keeps it.
         wordSends.singleOrNull()?.let { text ->
-            if (fileSends.any { it.album != null && it.status == Status.Failed }) {
+            if (stopped()) {
                 notSent(text, null, null)
             } else {
                 text.deadline = now().plusMillis(sendWaitMillis)

@@ -45,10 +45,12 @@ internal class FileServer : FilePort {
     /** How much less than it was sent the server says it holds after each chunk. */
     var shortBy = 0L
     var answer: (String) -> SendReceipt = { SendReceipt("messenger:sam", "r-$it") }
+    /** Runs before each file's check. */
+    var before: suspend () -> Unit = {}
     private val held = HashMap<String, Long>()
 
     override suspend fun connectedBy(by: Instant) {}
-    override suspend fun permission(chatId: String, file: AttachmentMeta, by: Instant?) = allowed(file)
+    override suspend fun permission(chatId: String, file: AttachmentMeta, by: Instant?): SendPermission { before(); return allowed(file) }
     override suspend fun captionSupport(chatId: String, file: AttachmentMeta): AttachmentCaptionSupport {
         questions += "caption"
         return caption ?: throw java.io.IOException("no answer")

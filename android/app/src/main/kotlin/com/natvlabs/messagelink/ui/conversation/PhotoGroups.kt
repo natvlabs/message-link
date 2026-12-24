@@ -175,7 +175,7 @@ internal fun PhotoGroup(
     fill: Color,
     ink: Color,
     group: Boolean,
-    /** The messages picked in selection mode; null when not picking. */
+    /** The messages picked in selection mode ([Message.wholeId]); null when not picking. */
     picked: Set<String>?,
     /** The message the long-press menu holds up, if it is one of these: that part's place stays empty while its copy is in the menu. */
     lifted: String?,
@@ -231,7 +231,7 @@ internal fun PhotoGroup(
                                 }
                             }
                             PhotoTile(
-                                m, shape, more, extra, live = live, held = hidden, highlight = spotlight == m.id, picked = picked?.contains(m.id) == true,
+                                m, shape, more, extra, live = live, held = hidden, highlight = spotlight == m.id, picked = picked?.contains(m.wholeId) == true,
                 reactionsOn = if (i == MaxTiles - 1) listOf(m) + behind else listOf(m),
                                 modifier = Modifier
                                     .onPlaced { placed[m.id] = it; spots?.photos?.set(m.id, it); places?.set(m.id, it) }
