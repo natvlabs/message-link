@@ -137,6 +137,9 @@ internal sealed class LoopbackFileServer : IDisposable
         public long? ListedSize { get; set; }
         /// <summary>How long each read takes.</summary>
         public TimeSpan ReadTime { get; set; }
+        /// <summary>The attributes a stored name is listed with, if not a plain file's, and what kind of reparse point it
+        /// is.</summary>
+        public Dictionary<string, (FileAttributes Attributes, uint Tag)> Marked { get; } = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>How many made-up files the listing holds besides the stored ones.</summary>
         public int Padding { get; set; }
         public int Changes { get; set; }
@@ -177,13 +180,20 @@ internal sealed class LoopbackFileServer : IDisposable
 
         public NTStatus QueryDirectory(out List<QueryDirectoryFileInformation> result, object handle, string fileName, FileInformationClass informationClass)
         {
-            FileDirectoryInformation Entry(string name, long size, FileAttributes attributes) => new()
+            var now = DateTime.UtcNow;
+            // Only the full listing has room for a reparse point's kind, where another file's extended attributes' size
+            // goes (none here).
+            QueryDirectoryFileInformation Entry(string name, long size, (FileAttributes Attributes, uint Tag) mark) => informationClass == FileInformationClass.FileFullDirectoryInformation
+                ? new FileFullDirectoryInformation { FileName = name, EndOfFile = size, FileAttributes = mark.Attributes, EaSize = mark.Tag, LastWriteTime = now, CreationTime = now, LastAccessTime = now, ChangeTime = now }
+                : new FileDirectoryInformation { FileName = name, EndOfFile = size, FileAttributes = mark.Attributes, LastWriteTime = now, CreationTime = now, LastAccessTime = now, ChangeTime = now };
+            if (informationClass is not (FileInformationClass.FileDirectoryInformation or FileInformationClass.FileFullDirectoryInformation))
             {
-                FileName = name, EndOfFile = size, FileAttributes = attributes, LastWriteTime = DateTime.UtcNow, CreationTime = DateTime.UtcNow,
-                LastAccessTime = DateTime.UtcNow, ChangeTime = DateTime.UtcNow,
-            };
-            result = [Entry(".", 0, FileAttributes.Directory), .. Stored.Select(file => Entry(file.Key, ListedSize ?? file.Value.Length, FileAttributes.Normal)),
-                .. Enumerable.Range(0, Padding).Select(i => Entry($"padding {i}", 1, FileAttributes.Normal))];
+                result = null!;
+                return NTStatus.STATUS_NOT_SUPPORTED;
+            }
+            result = [Entry(".", 0, (FileAttributes.Directory, 0)),
+                .. Stored.Select(file => Entry(file.Key, ListedSize ?? file.Value.Length, Marked.GetValueOrDefault(file.Key, (FileAttributes.Normal, 0u)))),
+                .. Enumerable.Range(0, Padding).Select(i => Entry($"padding {i}", 1, (FileAttributes.Normal, 0)))];
             return NTStatus.STATUS_SUCCESS;
         }
 

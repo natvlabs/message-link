@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using MessageLink.App.Services.Backup;
 using MessageLink.Server.Backup;
+using FileAttributes = SMBLibrary.FileAttributes;
 using SignIns = LoopbackFileServer.SignIns;
 
 // The file server a share's backups go to, over real SMB to made-up servers on loopback: the ones that don't ask for
@@ -19,6 +20,8 @@ internal static class SmbDestinationChecks
         {
             foreach (var smb3 in new[] { false, true }) await InTime(() => Works(folder, smb3));
             Console.WriteLine("PASS A file server that doesn't ask for signing takes, lists, reads back and removes a backup, and lists its shares, on SMB 2.1 and 3.0");
+            foreach (var smb3 in new[] { false, true }) await InTime(() => CloudFilesAndLinks(smb3));
+            Console.WriteLine("PASS A share's listing keeps the files and folders a cloud service manages, downloaded or not, and leaves out links, on SMB 2.1 and 3.0");
             foreach (var smb3 in new[] { false, true })
                 foreach (var signIns in new[] { SignIns.Guest, SignIns.Anyone }) await InTime(() => Unconfirmed(signIns, smb3));
             Console.WriteLine("PASS A guest session, and a machine that lets anyone in, are refused before a file or a folder is asked for");
@@ -58,6 +61,30 @@ internal static class SmbDestinationChecks
         }
         Check(SmbBackupDestination.Browse(Saved with { Share = "" }, default, server.Port).Names.SequenceEqual(["backups"]), "the shares");
         Check(SmbBackupDestination.Browse(Saved, default, server.Port).Backups is { Count: 1 }, "the backup wasn't found by the browser");
+    }
+
+    // A cloud service's files and folders, and links, are all reparse points: only the kind the server lists tells them
+    // apart.
+    private static void CloudFilesAndLinks(bool smb3)
+    {
+        const uint cloudFile = 0x9000701A, symbolicLink = 0xA000000C, junction = 0xA0000003;
+        const FileAttributes point = FileAttributes.ReparsePoint, folder = FileAttributes.Directory, openedRemotely = (FileAttributes)0x400000;
+        using var server = new LoopbackFileServer(smb3: smb3);
+        void Store(string name, FileAttributes attributes, uint tag = 0) { server.Files.Stored[name] = new byte[10]; server.Files.Marked[name] = (attributes, tag); }
+        Store("plain" + BackupFile.Extension, FileAttributes.Archive);
+        Store("downloaded" + BackupFile.Extension, FileAttributes.Archive | point, cloudFile);
+        Store("online" + BackupFile.Extension, FileAttributes.Archive | point | openedRemotely, cloudFile);
+        Store("link" + BackupFile.Extension, FileAttributes.Archive | point, symbolicLink);
+        Store("Plain folder", folder);
+        Store("Cloud folder", folder | point, cloudFile);
+        Store("Linked folder", folder | point, symbolicLink);
+        Store("Junction", folder | point, junction);
+        using (var share = Open(server))
+            Check(share.List().OrderBy(file => file.Name, StringComparer.Ordinal).Select(file => (file.Name, file.OnlineOnly)).SequenceEqual(
+                [("downloaded" + BackupFile.Extension, false), ("online" + BackupFile.Extension, true), ("plain" + BackupFile.Extension, false)]), "the files Restore lists");
+        var browsed = SmbBackupDestination.Browse(Saved, default, server.Port);
+        Check(browsed.Backups is { Count: 3 }, "the backups the browser counts");
+        Check(browsed.Names.SequenceEqual(["Cloud folder", "Plain folder"]), "the folders the browser shows: " + string.Join(", ", browsed.Names));
     }
 
     private static void Unconfirmed(SignIns signIns, bool smb3)
