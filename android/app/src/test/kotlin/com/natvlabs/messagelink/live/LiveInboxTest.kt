@@ -2131,6 +2131,35 @@ class LiveInboxTest {
         inbox.close()
     }
 
+    /**
+     * Leaving a conversation keeps the draft the server has taken from it, here and on every device: the screen's way out closes the conversation, then
+     * says its composer left.
+     */
+    @Test
+    fun leavingAConversationKeepsItsSharedDraft() = runBlocking {
+        val saved = joined()
+        val memory = Kept()
+        val inbox = LiveInbox(scope, saved, "0.1-test", memory)
+        inbox.start()
+        val dad = "google-direct:dad"
+        inbox.until("the inbox") { list -> list.any { it.id == dad } }
+        withTimeout(10_000) { while (memory.kept?.profile == null) { inbox.keep(); delay(100) } }
+        val pc = pcOf(saved)
+        val key = DraftRows.key(memory.kept!!.profile!!, dad, null)!!
+        inbox.open(dad)
+        inbox.setDraft(dad, "On my way")
+        withTimeout(10_000) { while (sharedRow(pc, key)?.value != DraftRows.value("On my way")) delay(20) }
+        // The server's answer to the write is on its way here too.
+        delay(500)
+        inbox.close(dad)
+        inbox.composerLeft(dad)
+        delay(1_000)
+        assertEquals(DraftRows.value("On my way"), sharedRow(pc, key)?.value)
+        assertEquals("On my way", inbox.chats.value.single { it.id == dad }.draft)
+        pc.close()
+        inbox.close()
+    }
+
     /** Files that went and words that never left: what became of the files says nothing of the words, which go back to the draft. */
     @Test
     fun wordsThatNeverLeftComeBackThoughTheirFilesWent() = runBlocking {

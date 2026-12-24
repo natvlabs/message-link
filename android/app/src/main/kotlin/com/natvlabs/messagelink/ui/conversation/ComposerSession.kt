@@ -183,11 +183,11 @@ class ComposerSession(
      */
     fun wordsBack(back: WordsBack) {
         if (back.id != chatId) return
-        val editing = edit.value
-        if (editing != null) { edit.value = editing.copy(setAside = back.words); return }
         val chat = latest() ?: return
+        val answered = back.reply?.takeIf { memberOf(it, chat)?.blocked == null }
+        edit.value?.let { edit.value = it.settingAside(back.words, answered, back.via); return }
         putText(back.words)
-        if (reply.value == null) back.reply?.takeIf { memberOf(it, chat)?.blocked == null }?.let { reply.value = it }
+        if (reply.value == null) answered?.let { reply.value = it }
         memberOf(reply.value, chat)?.takeIf { it.blocked == null }?.let(::hold)
             ?: back.via?.let { id -> chat.members.firstOrNull { it.chatId == id } }?.takeIf { it.blocked == null }?.let { via = it }
     }

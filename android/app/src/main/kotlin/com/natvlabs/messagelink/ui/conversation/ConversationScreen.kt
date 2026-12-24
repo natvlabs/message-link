@@ -1964,13 +1964,17 @@ private fun Modifier.liftOnto(by: Int) = layout { measurable, constraints ->
 /** [words] after what [now] holds, on a line of their own. */
 internal fun joinedWords(now: String, words: String) = if (now.isBlank()) words else now.trimEnd() + "\n" + words
 
-/**
- * A Send later taken back while a message is edited: its words join what the edit set aside, with [answered] and its conversation unless a reply was set
- * aside already, else [route], the conversation it was to go through, as the composer takes one back outside an edit.
- */
+/** A Send later taken back while a message is edited: its words join what the edit set aside ([settingAside]). */
 internal fun com.natvlabs.messagelink.model.MessageEdit.takingBack(words: String, answered: com.natvlabs.messagelink.model.DraftReply?, route: String?) =
+    settingAside(joinedWords(setAside, words), answered, route)
+
+/**
+ * The whole draft is [words] while a message is edited: what the edit sets aside, with [answered] and its conversation unless a reply was set aside
+ * already, else [route], the conversation they were to go through, as the composer takes words back outside an edit.
+ */
+internal fun com.natvlabs.messagelink.model.MessageEdit.settingAside(words: String, answered: com.natvlabs.messagelink.model.DraftReply?, route: String?) =
     copy(
-        setAside = joinedWords(setAside, words),
+        setAside = words,
         setAsideReply = setAsideReply ?: answered,
         setAsideVia = if (setAsideReply != null) setAsideVia else answered?.chatId ?: route ?: setAsideVia,
     )

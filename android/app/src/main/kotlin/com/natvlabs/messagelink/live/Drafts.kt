@@ -103,6 +103,7 @@ internal class Drafts(
     private val words = HashMap<String, String>()
     // Which edit of each draft the last set was: what a send clears is only the draft as it stood when Send was pressed.
     private val edits = HashMap<String, Int>()
+    // The timed write of each draft typed in, only until it runs: one done is no word on the draft, which may be another device's since.
     private val writes = HashMap<String, Job>()
     private val written = HashMap<String, Long>()
     // The message each draft held here answers (null: none), by what the list shows; one with neither words nor a reply is the shared row's again, as
@@ -110,12 +111,10 @@ internal class Drafts(
     private val replies = HashMap<String, DraftReply?>()
     // Drafts whose words have reached the writer, so the shared row (or the write on its way to it) holds them too, unlike one typed before the phone knew whose it was.
     private val filed = HashSet<String>()
-    // The member each merge's draft was last filed under by this phone.
+    // The member each merge's draft was last filed under by this phone, while it holds the draft or the merge's composer is open ([settle]).
     private val filedUnder = HashMap<String, String>()
     // The route each merge's open composer last said it sends with. None said: the draft goes by the merge's route as the list knows it.
     private val composerRoutes = HashMap<String, ComposerRoute>()
-    // Merges whose words typed here wait for the composer's route: filed under no member yet, as the PC's composer has none then.
-    private val unrouted = HashSet<String>()
 
     /** Words of a Send later the server would not keep, back in their conversation's draft: the list id and the whole draft now. An open composer takes them. */
     val wordsBack: SharedFlow<WordsBack> get() = wordsBackFlow
@@ -137,6 +136,7 @@ internal class Drafts(
             delay(PAUSE_MS)
             val since = clock() - (written[id] ?: 0)
             if (since < INTERVAL_MS) delay(INTERVAL_MS - since)
+            writes.remove(id)
             write(id, text, reply, typed = true)
         }
     }
@@ -152,6 +152,7 @@ internal class Drafts(
     fun left(id: String) {
         share(id)
         composerRoutes.remove(id)
+        settle(id)
     }
 
     /**
@@ -159,14 +160,25 @@ internal class Drafts(
      * route, are filed now as [keep] files them, so the writes' queue kept with the list holds them. The open composer's word on its route stays.
      */
     fun keepAll() {
-        for (id in writes.filterValues { it.isActive }.keys + unrouted) share(id)
+        for (id in writes.keys + replies.keys.filter(::unfiled)) share(id)
     }
 
+    // Only what the shared row was not told yet: a draft filed already is the row's, which another device may have changed or taken since.
     private fun share(id: String) {
         val waiting = writes.remove(id)
-        if (waiting == null && id !in unrouted) return
+        if (waiting == null && !unfiled(id)) return
         waiting?.cancel()
         write(id, words[id].orEmpty(), replies[id])
+    }
+
+    // Held here alone though its typing paused: a merge's words waiting for the composer's route (filed under no member yet, as the PC's composer has none
+    // then), or ones typed before the phone knew whose they were.
+    private fun unfiled(id: String) = id in replies && id !in filed
+
+    // Once a merge's draft is not held here and its composer has gone, where this phone filed it says nothing of the next one, which may be another
+    // device's under another member. While the composer is open it still does: its box emptied after a send is no word on another member's draft.
+    private fun settle(id: String) {
+        if (id !in replies && id !in composerRoutes) filedUnder.remove(id)
     }
 
     /**
@@ -176,7 +188,7 @@ internal class Drafts(
     fun route(mergeId: String, route: ComposerRoute) {
         if (!isMerge(mergeId)) return
         composerRoutes[mergeId] = route
-        if (route is ComposerRoute.Via && mergeId in unrouted && writes[mergeId]?.isActive != true) write(mergeId, words[mergeId].orEmpty(), replies[mergeId])
+        if (route is ComposerRoute.Via && unfiled(mergeId) && mergeId !in writes) write(mergeId, words[mergeId].orEmpty(), replies[mergeId])
     }
 
     /** Which edit [id]'s draft is at, for [clearSent] to clear only that one. */
@@ -191,6 +203,7 @@ internal class Drafts(
     /** [id]'s draft goes, on every device: its words went (a Send later the server keeps). */
     fun clear(id: String) {
         words.remove(id)
+        replies.remove(id)
         writes.remove(id)?.cancel()
         write(id, "")
     }
@@ -204,10 +217,11 @@ internal class Drafts(
     // open conversation's, whose box is the device being typed on, nor any that may still be on its way.
     /** The shared rows have changed: each draft they now hold is theirs again, but [visible]'s. */
     fun letGo(visible: String?) {
-        if (words.isEmpty()) return
+        val held = words.keys + replies.keys
+        if (held.isEmpty()) return
         val me = host.profile ?: return
-        for (id in words.keys.toList()) {
-            if (id == visible || id !in filed || writes[id]?.isActive == true) continue
+        for (id in held) {
+            if (id == visible || id !in filed) continue
             val keys = host.membersOf(id).map { DraftRows.key(me, it, host.messengerScope) }
             if (keys.isEmpty() || keys.any { it == null || writer.pending(it) || writer.refused(it) }) continue
             words.remove(id)
@@ -295,20 +309,17 @@ internal class Drafts(
         // none picked, it sends with none, as the PC's chooses none then: typed words are not filed under the previews' guess, which could be another member
         // than the PC's, until it has one. Taking the words out is no filing and never waits: the draft goes from every device at once.
         val said = composerRoutes[id]
-        if (typed && isMerge(id) && answering == null && text.isNotBlank() && said == ComposerRoute.Waiting) {
-            unrouted += id
-            return
-        }
+        if (typed && isMerge(id) && answering == null && text.isNotBlank() && said == ComposerRoute.Waiting) return
         val chatId = if (!isMerge(id)) id else answering?.chatId ?: (said as? ComposerRoute.Via)?.chatId?.takeIf { it in host.membersOf(id) } ?: host.filingRoute(id) ?: return
         val key = DraftRows.key(me, chatId, scopeOf) ?: return
         filed += id
-        unrouted -= id
         // Moved to another of the merge's conversations (a reply came or went, the route moved): the row the shown draft came from goes, as its words
         // and reply are in this one now. The PC keeps a draft a member, so the other members' rows stay.
         val left = if (!isMerge(id)) emptyList() else {
             val from = filedUnder.put(id, chatId) ?: sourceOf(host.membersOf(id), host.view())?.first
             listOfNotNull(from).filter { it != chatId }.mapNotNull { DraftRows.key(me, it, scopeOf) }.filter { writer.row(it) != null }
         }
+        settle(id)
         left.forEach { writer.set(it, null) }
         val value = DraftRows.value(text, answering?.messageId?.let(host::realOf), answering?.preview)
         if (writer.row(key) != value) {

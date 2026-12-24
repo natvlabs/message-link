@@ -277,6 +277,146 @@ class DraftsTest {
         assertTrue(sam in w.inbox.redrawn)
     }
 
+    /**
+     * Leaving a conversation whose draft the shared row already holds writes nothing: the row stays as it was, words and reply. The screen's way out hands the
+     * draft back first (letGo) and tells the composer's leaving after (left).
+     */
+    @Test
+    fun leavingKeepsADraftAlreadyShared() = runTest {
+        val w = World(this)
+        val reply = DraftReply("m1", "Dinner?", sam)
+        w.drafts.set(sam, "On my way", reply)
+        advanceTimeBy(500)
+        val saved = w.rows.rows[key(sam)]
+        assertEquals(DraftRows.value("On my way", "m1", "Dinner?"), saved)
+
+        w.drafts.letGo(visible = null)
+        w.drafts.left(sam)
+        advanceTimeBy(5_000)
+        assertEquals(saved, w.rows.rows[key(sam)])
+        assertEquals(ShownDraft("On my way", reply), w.shown(sam))
+        assertEquals("written once", 1, w.rows.writes.size)
+    }
+
+    /** What another device wrote since this phone's last word on the draft stays when the phone leaves, whether the phone's words were shared or erased. */
+    @Test
+    fun leavingKeepsAnotherDevicesNewerDraft() = runTest {
+        val w = World(this)
+        val newer = DraftRows.value("Typed on the PC")!!
+        w.drafts.set(sam, "Typed here")
+        w.drafts.set(dad, "Typed here")
+        advanceTimeBy(500)
+        w.drafts.set(dad, "")
+        advanceTimeBy(3_000)
+        assertNull("erased on every device", w.written(dad))
+        for (id in listOf(sam, dad)) {
+            w.rows.rows[key(id)] = newer
+            w.drafts.letGo(visible = id)
+            w.drafts.letGo(visible = null)
+            w.drafts.left(id)
+            assertEquals(newer, w.rows.rows[key(id)])
+            assertEquals("Typed on the PC", w.shown(id).text)
+        }
+    }
+
+    /** Words whose write found no profile to file them under are still owed: leaving files them once it is known, and so does the app going behind. */
+    @Test
+    fun wordsTypedBeforeTheProfileIsKnownAreFiledLater() = runTest {
+        val w = World(this)
+        w.inbox.profile = null
+        w.drafts.set(sam, "Typed early")
+        w.drafts.set(dad, "Early too")
+        advanceTimeBy(3_000)
+        assertTrue(w.rows.writes.isEmpty())
+        w.inbox.profile = me
+        w.drafts.left(sam)
+        assertEquals("Typed early", w.written(sam)?.text)
+        w.drafts.keepAll()
+        assertEquals("Early too", w.written(dad)?.text)
+    }
+
+    /** A reply chosen with no words is the shared row's again too, once the row has it: used or canceled on another device, it goes here as well. */
+    @Test
+    fun aReplyAloneFollowsTheRowOnceTheRowHasIt() = runTest {
+        val w = World(this)
+        val reply = DraftReply("m1", "Dinner?", sam)
+        w.drafts.set(sam, "", reply)
+        w.drafts.set(dad, "", DraftReply("m2", "Lunch?", dad))
+        advanceTimeBy(500)
+        w.drafts.letGo(visible = null)
+        assertEquals("the row holds it", reply, w.shown(sam).reply)
+
+        w.drafts.set(sam, "", reply)
+        advanceTimeBy(3_000)
+        w.rows.rows.remove(key(sam))
+        w.rows.rows[key(dad)] = DraftRows.value("Typed on the PC", "m3", "Coffee?")!!
+        w.drafts.letGo(visible = null)
+        assertEquals(ShownDraft(null, null), w.shown(sam))
+        assertEquals(ShownDraft("Typed on the PC", DraftReply("m3", "Coffee?", dad)), w.shown(dad))
+    }
+
+    /**
+     * A merge's draft from another device goes from the member it is under once its words are sent or written on here, though this phone filed an earlier
+     * draft under another member: what it filed is forgotten once that draft is gone and its composer has left.
+     */
+    @Test
+    fun aMergesDraftFromAnotherDeviceLeavesItsMember() = runTest {
+        val w = World(this)
+        w.inbox.merges = mapOf(merge to listOf(sam, samOnVoice))
+        w.inbox.route = samOnVoice
+        val here = ComposerRoute.Via(samOnVoice)
+        fun visit(change: () -> Unit) {
+            w.drafts.route(merge, here)
+            change()
+            advanceTimeBy(3_000)
+            w.drafts.letGo(visible = null)
+            w.drafts.left(merge)
+        }
+        visit { w.drafts.set(merge, "Sent from here", route = here); w.drafts.clear(merge) }
+        assertNull(w.written(samOnVoice))
+
+        w.rows.rows[key(sam)] = DraftRows.value("From the PC")!!
+        assertEquals("From the PC", w.shown(merge).text)
+        visit { w.drafts.clear(merge) }
+        assertNull("sent, it is no draft anywhere", w.written(sam))
+        assertNull(w.shown(merge).text)
+
+        w.rows.rows[key(sam)] = DraftRows.value("From the PC")!!
+        visit { w.drafts.set(merge, "From the PC, and here", route = here) }
+        assertEquals("From the PC, and here", w.written(samOnVoice)?.text)
+        assertNull("the row it moved from goes", w.written(sam))
+    }
+
+    /** A send takes one draft of a merge: the box emptied after it is no word on the draft another of its conversations holds. */
+    @Test
+    fun aMergesOtherDraftOutlivesASend() = runTest {
+        val w = World(this)
+        w.inbox.merges = mapOf(merge to listOf(sam, samOnVoice, dad))
+        val here = ComposerRoute.Via(samOnVoice)
+        w.rows.rows[key(sam)] = DraftRows.value("The one shown")!!
+        w.rows.rows[key(dad)] = DraftRows.value("Another")!!
+        w.drafts.route(merge, here)
+        w.drafts.clear(merge)
+        w.drafts.set(merge, "", route = here)
+        advanceTimeBy(3_000)
+        w.drafts.left(merge)
+        assertNull(w.written(sam))
+        assertEquals("Another", w.written(dad)?.text)
+    }
+
+    /** An added Messenger account's draft is read where it is filed: it shows once the phone lets go of it, and words given back join it. */
+    @Test
+    fun anAddedMessengerAccountsDraftIsFound() = runTest {
+        val w = World(this)
+        val pat = "messenger:account:" + "a".repeat(32) + ":pat"
+        w.drafts.set(pat, "Typed here")
+        advanceTimeBy(500)
+        w.drafts.letGo(visible = null)
+        assertEquals("Typed here", w.shown(pat).text)
+        w.drafts.giveBack(pat, pat, "Not sent")
+        assertEquals(DraftRows.value("Typed here\nNot sent"), w.rows.rows[key(pat)])
+    }
+
     /** Words that did not go come back after what the draft holds, with the message they answered, and an open composer is told. */
     @Test
     fun aRepliesWordsAreGivenBack() = runTest {

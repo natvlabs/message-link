@@ -212,17 +212,15 @@ class SharedView(private val rows: Map<String, JsonElement>, private val profile
     private val drafts = java.util.concurrent.ConcurrentHashMap<String, Read>()
 
     /**
-     * A conversation's draft: words, or a reply chosen with or without them (ComposerDrafts.IsEmpty: a row with neither is none). A Messenger
-     * conversation's is filed under its account as well (DraftOwners.FileUnder), so another Messenger account signed in later never shows it; while the
-     * account is not known there is none to find.
+     * A conversation's draft: words, or a reply chosen with or without them (ComposerDrafts.IsEmpty: a row with neither is none). Read under the key it
+     * is written under (DraftRows.key): the first Messenger account's is filed under that account as well, so another signed in later never shows it, and
+     * while the account is not known there is none to find.
      */
     fun draftRow(chatId: String): DraftRow? = if (!hasDrafts) null else drafts.getOrPut(chatId) { Read(readDraft(chatId)) }.row
 
     private fun readDraft(chatId: String): DraftRow? {
         if (!hasDrafts) return null
-        val base = profile ?: return null
-        val filed = if (chatId.startsWith("messenger:")) base + "\nowner:" + (messengerScope ?: return null) else base
-        val value = rows[SharedKeys.Draft.keyOf(filed, chatId)] ?: return null
+        val value = rows[DraftRows.key(profile ?: return null, chatId, messengerScope)] ?: return null
         return runCatching { RowJson.decodeFromJsonElement(DraftRow.serializer(), value) }.getOrNull()?.takeIf { it.text.isNotEmpty() || it.replyId != null }
     }
 

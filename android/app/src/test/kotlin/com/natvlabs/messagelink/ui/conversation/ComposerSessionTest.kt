@@ -128,6 +128,41 @@ class ComposerSessionTest {
         assertEquals("again", w.box.text)
     }
 
+    /**
+     * Given back mid-edit, a refused reply is still a reply once the edit ends, through the conversation it was sent to, and refused words that answered
+     * nothing go back to theirs. A reply the edit set aside stays, and one whose conversation takes no message now doesn't come back.
+     */
+    @Test
+    fun wordsBackMidEditKeepTheirReplyAndRoute() {
+        val answered = DraftReply("m1", "Words m1", "google-direct:sam")
+        fun after(chat: Chat = merged, before: (World) -> Unit = {}, back: WordsBack): World = world(chat).also { w ->
+            before(w)
+            w.session.beginEdit(message("mine", "messenger:sam"), "old words")
+            w.session.wordsBack(back)
+            assertEquals("old words", w.box.text)
+            assertNull("the edit is no reply", w.session.reply.value)
+            w.session.endEdit()
+            assertEquals(back.words, w.box.text)
+        }
+
+        val reply = after(back = WordsBack(merged.id, "draft words\nrefused", answered, "google-direct:sam"))
+        assertEquals(answered, reply.session.reply.value)
+        assertEquals(google, reply.session.via)
+
+        val plain = after(back = WordsBack(merged.id, "draft words\nrefused", via = "google-direct:sam"))
+        assertNull(plain.session.reply.value)
+        assertEquals(google, plain.session.via)
+
+        val own = DraftReply("m2", "Words m2", "messenger:sam")
+        val kept = after(before = { it.session.reply.value = own }, back = WordsBack(merged.id, "draft words\nrefused", answered, "google-direct:sam"))
+        assertEquals(own, kept.session.reply.value)
+
+        val closed = merged.copy(members = listOf(messenger, google.copy(blocked = "Can't send here now.")))
+        val blocked = after(closed, back = WordsBack(merged.id, "draft words\nrefused", answered, "google-direct:sam"))
+        assertNull(blocked.session.reply.value)
+        assertEquals(messenger, blocked.session.via)
+    }
+
     /** A share arriving mid-edit joins what the edit set aside, its files join the chips, and the edit's words stay as they are. */
     @Test
     fun aShareMidEditJoinsWhatItSetAside() {
