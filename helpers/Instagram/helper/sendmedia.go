@@ -97,8 +97,8 @@ func (a *readOnlyAdapter) uiSendMedia(ctx context.Context, raw json.RawMessage) 
 		// message was sent.
 		return nil, "upload_failed"
 	}
-	// The upload above may be repeated harmlessly; this send may not (httpclient.SendOnce).
-	response, err := client.SendMedia(httpclient.SendOnce(ctx), &slidetypes.SendMediaRequest{
+	// The upload above may be repeated harmlessly; this send may not (changing).
+	response, err := client.SendMedia(changing(ctx), &slidetypes.SendMediaRequest{
 		AttachmentFBID:     strconv.FormatInt(attachment, 10),
 		ThreadID:           chat.shortID,
 		OfflineThreadingID: strconv.FormatInt(methods.GenerateEpochID(), 10),

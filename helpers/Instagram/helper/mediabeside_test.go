@@ -32,6 +32,9 @@ type busyWire struct {
 	// What a send is answered with first, and whether it has been.
 	reloadFirst bool
 	thread      *slidetypes.ThreadInfo
+	// How long a request of this name takes to be answered, and what an upload is answered with.
+	takes  map[string]time.Duration
+	upload string
 }
 
 func (w *busyWire) gate(name string) chan struct{} {
@@ -46,6 +49,10 @@ func (w *busyWire) gate(name string) chan struct{} {
 func (w *busyWire) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Body != nil {
 		_ = r.Body.Close()
+	}
+	// As the real transport does: a request whose time has already run out is never made.
+	if err := r.Context().Err(); err != nil {
+		return nil, err
 	}
 	name := r.Header.Get("x-fb-friendly-name")
 	media := strings.HasSuffix(r.URL.Hostname(), ".cdninstagram.com")
@@ -77,6 +84,13 @@ func (w *busyWire) RoundTrip(r *http.Request) (*http.Response, error) {
 		header := http.Header{"Set-Cookie": {"csrftoken=synthetic-" + name}, "X-Ig-Set-Www-Claim": {"synthetic-" + name}}
 		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), ContentLength: -1, Request: r}, nil
 	}
+	if takes := w.takes[name]; takes > 0 {
+		select {
+		case <-time.After(takes):
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	}
 	switch {
 	case strings.HasPrefix(name, "/held/"):
 		select {
@@ -93,6 +107,14 @@ func (w *busyWire) RoundTrip(r *http.Request) (*http.Response, error) {
 		return answer(http.StatusOK, `{"error":1357004}`)
 	case name == "IGDirectTextSendMutation":
 		return answer(http.StatusOK, `{"data":{"xig_direct_text_send_with_slide_messaging_response":{"message_id":"sent","id":"sent","timestamp_ms":"4000"}}}`)
+	case name == uploadPath:
+		return answer(http.StatusOK, w.upload)
+	case name == "IGDirectMediaSendMutation":
+		return answer(http.StatusOK, `{"data":{"xig_direct_media_send_with_slide_messaging_response":{"message_id":"sent","id":"sent","timestamp_ms":"4000"}}}`)
+	case name == "useCreateOpenGroupThreadOffMsysMutation":
+		return answer(http.StatusOK, `{"data":{"xig_ig_direct_create_thread":{"id":"group"}}}`)
+	case name == "IGDEditThreadNameDialogOffMsysMutation":
+		return answer(http.StatusOK, `{"data":{}}`)
 	case name == "IGDThreadDetailQuery":
 		raw, _ := json.Marshal(map[string]any{"data": slidetypes.ThreadInfoResponse{ThreadInfo: slidetypes.WrappedThreadInfo{AsIGDirectThread: w.thread}}})
 		return answer(http.StatusOK, string(raw))

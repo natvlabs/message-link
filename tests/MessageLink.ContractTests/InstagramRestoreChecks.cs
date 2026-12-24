@@ -108,7 +108,7 @@ internal static class InstagramRestoreChecks
         Check(InstagramRefusal.Start(Helper("chat_is_self"), synthetic) is SendException { OutcomeUnknown: false });
 
         // A refusal the helper gave before contacting Instagram is definite: nothing went, so it may be tried again.
-        foreach (var code in new[] { "invalid_params", "chat_unknown", "chat_not_writable", "read_only", "login_required", "unsupported" })
+        foreach (var code in new[] { "invalid_params", "chat_unknown", "chat_not_writable", "read_only", "login_required", "unsupported", "request_cancelled" })
         {
             Check(!InstagramRefusal.Send(Helper(code)).OutcomeUnknown);
             Check(!InstagramRefusal.File(Helper(code)).OutcomeUnknown);
