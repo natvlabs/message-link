@@ -100,7 +100,7 @@ internal static class ReadReachChecks
                 await f.OpenMergedAsync();
                 for (var i = 0; i < looks; i++) await f.Read.ScheduleAsync();
             });
-        await Counts("open, merged, a spam one off the page, marked unread and dropped from the list", 1, 1, [google, messenger], false, async f =>
+        await Counts("open, merged, a spam one off the page, marked unread and dropped from the list", 1, 1, [google, messenger with { IsMarkedUnread = true }], false, async f =>
         {
             f.Rows.Histories[messenger.Id] = [];
             await f.MergeAsync(() => f.Include(spam with { IsMarkedUnread = true }));
@@ -329,13 +329,13 @@ internal static class ReadReachChecks
     private static async Task SpamMemberAsync()
     {
         var google = Chat("google-direct:pat", "Google Messages", 5, unread: 1);
-        var other = Chat("messenger:pat", "Messenger", 10, unread: 1);
+        var other = Chat("messenger:pat", "Messenger", 10, unread: 1) with { IsMarkedUnread = true };
         foreach (var hidden in new[] { false, true })
             foreach (var shown in new[] { true, false })
             {
                 await using var f = await Fixture.CreateAsync([google, other], hidden);
                 if (!shown) f.Rows.Histories[other.Id] = [];
-                await f.MergeAndReadAsync(() => f.Include(other with { IsSpam = true, IsMarkedUnread = true }));
+                await f.MergeAndReadAsync(() => f.Include(other with { IsSpam = true }));
                 var what = $"{(hidden ? "private" : "told")} {(shown ? "on" : "off")} the page";
                 Check(!f.Service.Asks.Contains(other.Id) && f.Service.Marks.All(m => m.Chat != other.Id), what);
                 Check(f.Marks.Through(other.Id) is null && f.List.Inbox.FindLoaded(other.Id) is { UnreadCount: 1, IsMarkedUnread: false }, what);
