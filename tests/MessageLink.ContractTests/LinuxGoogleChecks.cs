@@ -66,7 +66,7 @@ internal static class LinuxGoogleChecks
         var folder = Path.Combine(RepositoryRoot(), "src", "MessageLink.Server.Linux");
         var program = File.ReadAllText(Path.Combine(folder, "Program.cs")).ReplaceLineEndings("\n");
         var prepare = program.IndexOf("var google = LinuxGoogle.Prepare(options, keys, AppLog.Write);", StringComparison.Ordinal);
-        var widened = program.IndexOf("if (google is not null)\n        {\n            google.UseProfilesFolder();\n            LinuxGoogle.SweepProfiles(AppLog.Write, google.VoiceKept(keys));\n            HelperConnection.Allowed = name => UnavailableProviders.Runs(name) || name == LinuxGoogle.Helper;", StringComparison.Ordinal);
+        var widened = program.IndexOf("if (google is not null)\n        {\n            google.UseProfilesFolder();\n            LinuxGoogle.SweepProfiles(new FileKeyStateProtector(keys.StateKey), AppLog.Write);\n            HelperConnection.Allowed = name => UnavailableProviders.Runs(name) || name == LinuxGoogle.Helper;", StringComparison.Ordinal);
         Check(program.IndexOf("LinuxServerKeys.Prepare(", StringComparison.Ordinal) is >= 0 and var ready && prepare > ready && widened > prepare && program.IndexOf("new LinuxServerRun(", StringComparison.Ordinal) > widened
             // Named twice: in the widened helper rule above, and in the start's helpers line only when Google runs.
             && Regex.Matches(program, "LinuxGoogle\\.Helper").Count == 2

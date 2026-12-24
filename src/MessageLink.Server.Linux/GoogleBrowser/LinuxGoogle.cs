@@ -3,6 +3,7 @@ using MessageLink.App.Services;
 using MessageLink.App.Services.GoogleMessages;
 using MessageLink.App.Services.GoogleVoice;
 using MessageLink.App.Services.Helpers;
+using MessageLink.Core.Services;
 
 namespace MessageLink.Server.Linux;
 
@@ -41,13 +42,6 @@ internal sealed record LinuxGoogle(string ProfilesRoot, ChromeGoogle? Chrome = n
     /// <summary>Whether Google Voice runs on this host: only with the server's own Chrome, which signs it in and renews
     /// it on a profile of each account's own.</summary>
     public bool VoiceRuns => Chrome is not null;
-
-    /// <summary>
-    /// The saved Voice sessions' profile ids for the start's sweep (<see cref="SweepProfiles"/>), read with this
-    /// server's key; null when Voice does not run here, which then keeps none.
-    /// </summary>
-    public Func<IReadOnlySet<string>?>? VoiceKept(LinuxServerKeys keys) =>
-        VoiceRuns ? () => GoogleVoiceAccounts.SavedProfileIdsAsync(new FileKeyStateProtector(keys.StateKey)).GetAwaiter().GetResult() : null;
 
     /// <param name="findXvfb">Where Xvfb is, or null; the harness gives its own answer. The real one looks in the
     /// browser's own folders.</param>
@@ -144,10 +138,10 @@ internal sealed record LinuxGoogle(string ProfilesRoot, ChromeGoogle? Chrome = n
     /// deleted. Each is a full Google sign-in, and they are left behind by a sign-in the server stopped in the middle
     /// of, or by a sign-in replaced while a delete could not finish. Those an earlier data folder left stay (its keys
     /// volume given to a new, empty one): that folder may still name them. Google Messages keeps only the profile its
-    /// pointer names, and only while a pairing is saved. Google Voice keeps the profiles its saved accounts name
-    /// (<paramref name="voiceKept"/>, given when Voice runs here beside the server's own Chrome) and loses only the
-    /// others; a list that cannot be read deletes nothing. Where Voice does not run (none given), none of its profiles
-    /// is kept. Counts only.
+    /// pointer names, and only while a pairing is saved. Google Voice keeps the profiles its saved accounts name, read
+    /// with <paramref name="protector"/> (the server's key), and loses only the others; a list that cannot be read
+    /// deletes nothing. Both are asked the same way when the server's Chrome cannot run: a start without it says
+    /// nothing about which sign-ins the next one needs. Counts only.
     /// <para>
     /// Only what is positively known to be unreferenced is deleted. A pointer or a pairing that exists but cannot be
     /// read (a permission, a disk error, a pointer that does not hold an id) is not "nothing kept": deleting on it
@@ -158,7 +152,7 @@ internal sealed record LinuxGoogle(string ProfilesRoot, ChromeGoogle? Chrome = n
     /// What stays is then cleared of typed text (<see cref="GoogleProfileSweep.Clear"/>).
     /// </para>
     /// </summary>
-    public static void SweepProfiles(Action<string> log, Func<IReadOnlySet<string>?>? voiceKept = null)
+    public static void SweepProfiles(IStateProtector protector, Action<string> log)
     {
         // Written once, when this data folder first met these keys. A folder without it says nothing.
         var since = File.GetLastWriteTimeUtc(Path.Combine(AppPaths.DataRoot, LinuxServerKeys.MarkerFile));
@@ -178,8 +172,7 @@ internal sealed record LinuxGoogle(string ProfilesRoot, ChromeGoogle? Chrome = n
             }
             catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { log("browser sweep skipped reason=pointer_unreadable"); }
         }
-        if (voiceKept is null) GoogleProfileSweep.Sweep(GoogleSignInProfile.VoiceService, (string?)null, log, since);
-        else GoogleProfileSweep.SweepVoice(voiceKept(), log, since);
+        GoogleProfileSweep.SweepVoiceAsync(protector, log, since).GetAwaiter().GetResult();
         foreach (var service in new[] { GoogleSignInProfile.MessagesService, GoogleSignInProfile.VoiceService }) GoogleProfileSweep.Clear(service, log);
     }
 

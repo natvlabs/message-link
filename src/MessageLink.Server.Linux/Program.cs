@@ -92,7 +92,7 @@ public static class Program
         if (google is not null)
         {
             google.UseProfilesFolder();
-            LinuxGoogle.SweepProfiles(AppLog.Write, google.VoiceKept(keys));
+            LinuxGoogle.SweepProfiles(new FileKeyStateProtector(keys.StateKey), AppLog.Write);
             HelperConnection.Allowed = name => UnavailableProviders.Runs(name) || name == LinuxGoogle.Helper;
             // Google Voice's helper too, but only beside the server's own Chrome, which signs Voice in and renews it.
             if (google.VoiceRuns) { var allowed = HelperConnection.Allowed; HelperConnection.Allowed = name => allowed(name) || name == LinuxGoogle.VoiceHelper; }
