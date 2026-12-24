@@ -29,6 +29,7 @@ internal static class ProtocolSharedDraftChecks
         await ClosedAndUntouchedAsync();
         await TypingWinsAsync();
         await CaretWinsAsync();
+        await CaretLeavesUntouchedAsync();
         await WaitingUnderAnotherServiceAsync();
         await QuitAndSwitchFlushAsync();
         await FlushDuringRemoteApplyAsync();
@@ -301,6 +302,60 @@ internal static class ProtocolSharedDraftChecks
         Check(onB.Text == "typed at the caret");
         Check(await b.ReplicaTextAsync(chat) == "typed at the caret");
         Console.WriteLine("PASS A draft that comes while the caret is in the box waits, and is taken when the caret leaves unless words were typed");
+    }
+
+    // Switching conversations from the keyboard leaves a box with the caret still in it. Nothing was written there, so another device's draft that came
+    // meanwhile stays: whether the box was empty or showed the draft from before, and whether the switch or a save of every draft comes first.
+    private static async Task CaretLeavesUntouchedAsync()
+    {
+        using var root = new Folder();
+        using var host = new TestServer();
+        using var a = new Rig(host, root.Sub("a"));
+        using var b = new Rig(host, root.Sub("b"));
+        await a.ReadyAsync();
+        await b.ReadyAsync();
+        var onA = a.Composer();
+        var onB = b.Composer();
+        async Task WriteOnAAsync(string chat, string words)
+        {
+            await onA.SelectAsync(chat);
+            onA.Text = words;
+            await SwitchAwayAsync(onA);
+            await HostHoldsAsync(host, chat, words, "A's draft");
+        }
+        foreach (var (before, savesAll) in new[] { ((string?)null, false), ("before", false), (null, true), ("before", true) })
+        {
+            var chat = $"google-direct:caret-leaves-{before ?? "empty"}-{(savesAll ? "all" : "switch")}";
+            if (before is not null)
+            {
+                await WriteOnAAsync(chat, before);
+                await Until(async () => await b.ReplicaTextAsync(chat) == before, "the first draft on B");
+            }
+            await onB.SelectAsync(chat);
+            onB.InputFocused = true;
+            Check(onB.Text == (before ?? ""));
+            var told = b.Lines.Count("^drafts remote applied=0 kept=1$");
+            await WriteOnAAsync(chat, "from A");
+            await Until(() => b.Lines.Count("^drafts remote applied=0 kept=1$") > told, "B told");
+            Check(onB.Text == (before ?? ""));
+            if (savesAll) Check(await onB.FlushDraftsAsync() && await b.ReplicaTextAsync(chat) == "from A", $"{chat} saved over");
+            await SwitchAwayAsync(onB);
+            await b.SettledAsync("B's puts");
+            Check(await b.ReplicaTextAsync(chat) == "from A" && await HostTextAsync(host, chat) == "from A", $"{chat} left");
+            await onB.SelectAsync(chat);
+            Check(onB.Text == "from A", $"{chat} opened again");
+
+            // Words changed at the caret stand against a draft that waited, even back to the ones from before it.
+            told = b.Lines.Count("^drafts remote applied=0 kept=1$");
+            await WriteOnAAsync(chat, "from A again");
+            await Until(() => b.Lines.Count("^drafts remote applied=0 kept=1$") > told, "B told again");
+            onB.Text = "from A, changed on B";
+            onB.Text = "from A";
+            await SwitchAwayAsync(onB);
+            await HostHoldsAsync(host, chat, "from A", "B's own words");
+            onB.InputFocused = false;
+        }
+        Console.WriteLine("PASS A draft another device writes for the box with the caret in it is still there after that box is left from the keyboard or every draft is saved");
     }
 
     // ---- A merged conversation's box showing the draft of another of its services ----

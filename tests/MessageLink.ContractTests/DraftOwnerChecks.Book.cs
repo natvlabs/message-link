@@ -12,6 +12,7 @@ internal static partial class DraftOwnerChecks
         // Two composers at work at once are on the one interface thread, as the app's are.
         using (var ui = new UiThread()) await ui.Run(async () => { await AccountSwitchWithTwoWindowsAsync(); await WordsComeBackToTheirAccountAsync(); await FailedReadThenSecondWindowAsync(); return true; });
         await HeldSendReturnsToAConversationNoBoxHoldsAsync();
+        await SavedReplyStaysWhenReadLateAsync();
         await EditedRefusalJoinsTheSavedDraftAsync();
         await AccountSwitchDuringARestoreAsync();
         await UndoAfterTheWindowClosedAsync();
@@ -231,8 +232,8 @@ internal static partial class DraftOwnerChecks
             var profile = (await f.State.ProfileAsync())!;
             var key = PrivateState.KeyOf(profile, "draft", X);
             await f.State.WriteAsync(profile, "draft", X, new Draft("Saved before", "m1", "What was said"));
-            f.Sender.Refuse = true;
-            await f.Outbox.SendAsync(X, "Refused");
+            // The refused message answers another than the saved draft does.
+            await f.Outbox.SendOperationAsync(X, "Refused", _ => throw new SendException(false, $"Refused"), canRestoreText: true, replyToId: "m2");
             using var composer = f.Composer(new ComposerDrafts(f.Owners));
             await composer.SelectAsync(Y);
             composer.Text = "Typed in another conversation";
@@ -258,6 +259,50 @@ internal static partial class DraftOwnerChecks
             await composer.SelectAsync(X);
             BookCheck(composer.Text == (typed ? "Typed since" : both));
         }
+    }
+
+    // Words given back with the message they replied to, to a conversation whose saved draft can be read only later. The saved draft keeps its own reply,
+    // as it does when it is read first, however it comes to be read; a reply chosen meanwhile is what the person wants, and stays.
+    private static async Task SavedReplyStaysWhenReadLateAsync()
+    {
+        const string X = "google-direct:read-late", Y = "google-direct:read-late-elsewhere";
+        var both = "Saved before" + Environment.NewLine + "Refused";
+        foreach (var opened in new[] { false, true })
+            foreach (var (saved, chosen, expected) in new[] { ("m1", (string?)null, "m1"), (null, null, "m2"), ("m1", "m3", "m3") })
+            {
+                var f = Fixture();
+                var profile = (await f.State.ProfileAsync())!;
+                await f.State.WriteAsync(profile, "draft", X, new Draft("Saved before", saved, null));
+                var book = new ComposerDrafts(f.Owners);
+                var box = new Box(book, f);
+                await box.OpenAsync(Y);
+                f.Store.FailRead = key => key == PrivateState.KeyOf(profile, "draft", X);
+                await book.GiveBackAsync(box, X, "Refused", new("m2", null));
+                if (chosen is not null) book.ChooseReply(X, new(chosen, null));
+                f.Store.FailRead = null;
+                if (opened) await box.OpenAsync(X);
+                BookCheck(await book.FlushAllAsync(box) && book.WordsOf(X) == both && book.ReplyOf(X)?.MessageId == expected);
+                BookCheck(await f.State.ReadAsync<Draft>(profile, "draft", X) is { } joined && joined.Text == both && joined.ReplyId == expected);
+            }
+
+        // A Messenger conversation while the account is not known: the words wait for it, and its saved draft is read then.
+        foreach (var opened in new[] { false, true })
+        {
+            var f = Fixture();
+            var profile = (await f.State.ProfileAsync())!;
+            var row = DraftOwners.FileUnder(profile, Group, A);
+            await f.State.WriteAsync(row, "draft", Group, new Draft("Saved before", "m1", null));
+            var book = new ComposerDrafts(f.Owners);
+            var box = new Box(book, f);
+            await box.OpenAsync(Y);
+            await book.GiveBackAsync(box, Group, "Refused", new("m2", null));
+            BookCheck(book.ReplyOf(Group)?.MessageId == "m2");
+            f.Identity.Messenger = A;
+            if (opened) await box.OpenAsync(Group); else await f.Owners.RefreshAsync();
+            await Until(() => book.WordsOf(Group) == both);
+            BookCheck(await book.FlushAllAsync(box) && await f.State.ReadAsync<Draft>(row, "draft", Group) is { ReplyId: "m1" } joined && joined.Text == both);
+        }
+        Console.WriteLine("PASS A saved draft that could be read only after a refused message's words came back keeps its own reply, unless it had none or another was chosen since");
     }
 
     // The account changes while a conversation's saved draft is read: what the read brings back was written as the

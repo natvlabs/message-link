@@ -361,6 +361,39 @@ internal static partial class MergedConversationChecks
         await AddedMemberColdOpenAsync();
         await RecoveryReadsWaitingMembersAsync();
         await UnsendLeavesAsync();
+        await LateReadKeepsSentAsync();
+    }
+
+    // A read of every service that began before a send, answered after the sent message is drawn: the message stays drawn. Once its service has been read
+    // again without it, which may be all that tells of a deletion, it goes.
+    private static async Task LateReadKeepsSentAsync()
+    {
+        var f = new Fixture();
+        var a = Chat("google-direct:late", "Google Messages"); var b = Chat("instagram:late", "Instagram");
+        f.Backend.Chats = [a, b];
+        f.Backend.Rows[a.Id] = Enumerable.Range(0, 5).Select(n => Message(a.Id, "g" + n, 2 * n)).ToList();
+        f.Backend.Rows[b.Id] = Enumerable.Range(0, 5).Select(n => Message(b.Id, "i" + n, 2 * n + 1)).ToList();
+        await f.Merges.MergeAsync("Late", [a, b]);
+        using var outbox = new Outbox(f.Backend, []);
+        using var history = new ConversationViewModel(f.Reader, new ConversationCache(), merges: f.Merges);
+        history.AttachOutbox(outbox);
+        await history.OpenAsync(b);
+        int Shown() => history.Messages.Count(m => m.Message.Text == "Synthetic sent");
+        var late = f.Backend.HistoryWait = new();
+        var reading = history.RefreshCommand.ExecuteAsync(null);
+        f.Backend.HistoryWait = null;
+        await outbox.SendOperationAsync(b.Id, "Synthetic sent", ct => f.Backend.SendTextAsync(b.Id, "Synthetic sent", ct));
+        var sent = f.Backend.Rows[b.Id].Single(m => m.Text == "Synthetic sent").Id;
+        await history.ApplyEventsAsync(f.Backend, [new(RealtimeKind.MessageChanged, b.Id, [sent])], false, default);
+        Check(Shown() == 1 && outbox.ForChat(b.Id).Count == 0 && !reading.IsCompleted);
+        late.SetResult();
+        await reading;
+        Check(Shown() == 1 && history.Messages.Count == 11);
+
+        f.Backend.Rows[b.Id].RemoveAll(m => m.Id == sent);
+        await history.ApplyEventsAsync(f.Backend, [new(RealtimeKind.ChatChanged, null, [b.Id])], false, default);
+        Check(Shown() == 0 && history.Messages.Count == 10);
+        Console.WriteLine("PASS A sent message stays drawn in a merged conversation when a read from before it is answered late, and goes once its service is read without it");
     }
 
     // Instagram tells of an unsend only that the conversation moved, so a message this PC has just sent and then unsent
@@ -1451,9 +1484,10 @@ internal static partial class MergedConversationChecks
             HistoryReadCount++;
             if (NotReady.Contains(chatId)) throw new BackendException(BackendFailure.NotReady, $"Synthetic service connecting.");
             if (Fail.Contains(chatId)) throw new IOException("Synthetic offline source");
-            if (HistoryWait is not null) await HistoryWait.Task.WaitAsync(cancellationToken);
             var offset = olderThan is null ? 0 : int.Parse(olderThan);
+            // As they are when they are asked for, however late the answer.
             var rows = Rows[chatId].OrderByDescending(m => m.Timestamp).ThenByDescending(m => m.SortKey, StringComparer.Ordinal).ToArray();
+            if (HistoryWait is not null) await HistoryWait.Task.WaitAsync(cancellationToken);
             var page = rows.Skip(offset).Take(17).ToArray(); var more = rows.Length > offset + page.Length;
             return new Page<ChatMessage>(page, more, more ? (offset + page.Length).ToString() : null, null, Refreshing.Contains(chatId));
         }

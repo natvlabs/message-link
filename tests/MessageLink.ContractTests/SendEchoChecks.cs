@@ -82,6 +82,7 @@ internal static class SendEchoChecks
         }
         Console.WriteLine("PASS A send reports confirmed, unconfirmed, failed or unknown once, in fixed words and milliseconds");
         await ChangedSinceAsync();
+        await LateReadAsync();
     }
 
     // What a view keeps of a confirmed send only fills the gap until the history holds it. A message edited, reacted to or deleted elsewhere while the
@@ -126,7 +127,40 @@ internal static class SendEchoChecks
         Console.WriteLine("PASS A sent message changed or deleted elsewhere is drawn as it is now, in every view, and one the history does not hold yet stays drawn");
     }
 
-    private static void Check(bool value) { if (!value) throw new Exception("Send echo assertion failed"); }
+    // A history read that began before a send was confirmed can be answered after the sent message is drawn. It does not hold the message, which stays drawn
+    // however the send was settled: by looking it up, or by its copy. A read that began since says what became of it, changed or gone.
+    private static async Task LateReadAsync()
+    {
+        foreach (var (byCopy, gone) in new[] { (false, false), (false, true), (true, false), (true, true) })
+        {
+            var backend = new Backend { Accept = true };
+            using var outbox = new Outbox(backend, followUpDelays: [], lookupStep: TimeSpan.FromMilliseconds(10));
+            using var history = new ConversationViewModel(backend, new());
+            history.AttachOutbox(outbox);
+            await history.OpenAsync(backend.Chat);
+            var late = backend.Late = new();
+            var reading = history.RefreshCommand.ExecuteAsync(null);
+            backend.Late = null;
+            await outbox.SendAsync("c", "first words");
+            ChatMessage sent = new(byCopy ? "real1" : "transaction-1", "c", "me", null, DateTimeOffset.UtcNow, "z1", "first words", "text", true, false, false, null, null, [], [],
+                new("SUCCESS", null, null, null, new Dictionary<string, bool?>()));
+            backend.Known = [sent];
+            await history.ApplyEventsAsync(backend, [new(RealtimeKind.MessageChanged, "c", [sent.Id])], false, default);
+            if (!byCopy) await outbox.ReconcileAsync("c");
+            Check(!outbox.HasUnsettled && history.Messages.Single().Message.Id == sent.Id && !reading.IsCompleted);
+            late.SetResult();
+            await reading;
+            Check(history.Messages.Count == 1 && history.Messages[0].Message is { Text: "first words" } drawn && drawn.Id == sent.Id);
+
+            backend.Rows = gone ? [] : [sent with { Text = "edited words" }];
+            await history.RefreshCommand.ExecuteAsync(null);
+            Check(gone ? history.Messages.Count == 0 : history.Messages.Single().Message.Text == "edited words");
+        }
+        Console.WriteLine("PASS A confirmed send stays drawn when a history read from before it is answered late, and a read that began since draws it as it is now, or gone");
+    }
+
+    private static void Check(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    { if (!value) throw new Exception($"Send echo assertion failed at SendEchoChecks.cs:{line}"); }
 
     private sealed class Backend : IChatReader, IMessageSender
     {
@@ -138,8 +172,14 @@ internal static class SendEchoChecks
         public ChatMessage[] Rows = [], Known = [];
         public Task<ChatSummary> GetChatAsync(string chatId, CancellationToken cancellationToken = default) => Task.FromResult(Chat with { Id = chatId });
         public Task<Page<ChatSummary>> GetChatsAsync(string? olderThan = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<Page<ChatMessage>> GetMessagesAsync(string chatId, string? olderThan = null, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new Page<ChatMessage>([.. Rows.Where(m => m.ChatId == chatId)], false, null, null));
+        // Holds back the answer to a history read, which is the history as it was when it was asked for.
+        public TaskCompletionSource? Late;
+        public async Task<Page<ChatMessage>> GetMessagesAsync(string chatId, string? olderThan = null, CancellationToken cancellationToken = default)
+        {
+            var page = new Page<ChatMessage>([.. Rows.Where(m => m.ChatId == chatId)], false, null, null);
+            if (Late is { } late) await late.Task;
+            return page;
+        }
         public Task<ChatMessage> ResolveMessageAsync(string chatId, string messageId, CancellationToken cancellationToken = default) =>
             Task.FromResult(Rows.Concat(Known).First(m => m.Id == messageId));
         public Task<SendPermission> GetSendPermissionAsync(string chatId, CancellationToken cancellationToken = default) => Task.FromResult(new SendPermission(true, $"test"));

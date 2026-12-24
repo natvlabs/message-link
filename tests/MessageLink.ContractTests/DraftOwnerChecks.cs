@@ -958,13 +958,10 @@ internal static partial class DraftOwnerChecks
         public int Sends;
         // A send the service accepts, for the checks that send; every other check expects no send at all.
         public bool Succeed;
-        // A send the service refuses outright.
-        public bool Refuse;
         public Task<SendPermission> GetSendPermissionAsync(string chatId, CancellationToken cancellationToken = default) => Task.FromResult(new SendPermission(true, $""));
         public Task<SendReceipt> SendTextAsync(string chatId, string text, CancellationToken cancellationToken = default)
         {
             Sends++;
-            if (Refuse) throw new SendException(false, $"Refused");
             return Succeed ? Task.FromResult(new SendReceipt(chatId, "pending-" + Sends)) : throw new NotSupportedException();
         }
         public Task<ChatMessage> ResolveMessageAsync(string chatId, string messageId, CancellationToken cancellationToken = default) => throw new NotSupportedException();

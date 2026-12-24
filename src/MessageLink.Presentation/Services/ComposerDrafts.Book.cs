@@ -242,7 +242,7 @@ public sealed partial class ComposerDrafts
                 if (saved is not null)
                 {
                     texts[id] = JoinWords(saved.Text, WordsOf(id));
-                    PutBackReply(id, DraftReply.Of(saved.ReplyId, saved.ReplyPreview));
+                    JoinSavedReply(id, saved);
                 }
                 draftScopes[id] = scope; loadedDrafts.Add(id); unfiledOnly.Remove(id); awaitingMerge.Remove(id);
                 await FlushAsync(id, null);
@@ -458,8 +458,9 @@ public sealed partial class ComposerDrafts
                 if (saved is not null)
                 {
                     SetWords(id, !carried ? saved.Text : supersedesSaved ? WordsOf(id) : JoinWords(saved.Text, WordsOf(id)));
-                    // Words carried from no account keep a reply held with them; otherwise the saved draft's reply is the one held.
-                    if (DraftReply.Of(saved.ReplyId, saved.ReplyPreview) is { } savedReply) { if (carried) PutBackReply(id, savedReply); else SetReply(id, savedReply); }
+                    // Words carried from no account keep a reply chosen with them; otherwise the saved draft's reply is the one held.
+                    if (carried) JoinSavedReply(id, saved);
+                    else if (DraftReply.Of(saved.ReplyId, saved.ReplyPreview) is { } savedReply) SetReply(id, savedReply);
                     // Told here: the box holds the conversation only once this returns, so SetReply finds no box to tell.
                     box.RepliesChanged();
                 }
@@ -494,7 +495,7 @@ public sealed partial class ComposerDrafts
     internal void Reset()
     {
         CancelAllPending();
-        draftProfile = null; loadedDrafts.Clear(); draftScopes.Clear(); edited.Clear(); heldRows.Clear(); waiting.Clear(); texts.Clear(); replies.Clear(); unsaved.Clear(); unjoined.Clear(); notices.Clear();
+        draftProfile = null; loadedDrafts.Clear(); draftScopes.Clear(); edited.Clear(); heldRows.Clear(); waitingForCaret.Clear(); waiting.Clear(); texts.Clear(); replies.Clear(); unsaved.Clear(); unjoined.Clear(); cameBack.Clear(); notices.Clear();
         borrowed.Clear(); takenOver.Clear();
     }
 
@@ -524,7 +525,7 @@ public sealed partial class ComposerDrafts
     internal async Task GiveBackAsync(IDraftBox by, string id, string words, DraftReply? reply)
     {
         if (!await LoadForReturnAsync(id)) unjoined.Add(id);
-        PutBackReply(id, reply);
+        GiveBackReply(id, reply);
         Restore(by, id, words);
     }
 
@@ -539,7 +540,7 @@ public sealed partial class ComposerDrafts
             if (!unjoined.Remove(id)) return true;
             loadedDrafts.Add(id);
             if (saved is null) return true;
-            PutBackReply(id, DraftReply.Of(saved.ReplyId, saved.ReplyPreview));
+            JoinSavedReply(id, saved);
             SetWords(id, JoinWords(saved.Text, WordsOf(id)));
             return true;
         }
@@ -572,7 +573,7 @@ public sealed partial class ComposerDrafts
     {
         var id = message.ChatId;
         if (!await LoadForReturnAsync(id)) return false;
-        PutBackReply(id, DraftReply.Of(message.ReplyToId));
+        GiveBackReply(id, DraftReply.Of(message.ReplyToId));
         SetWords(id, Follow(WordsOf(id), message.Text));
         return await FlushAsync(id, by);
     }
@@ -609,7 +610,7 @@ public sealed partial class ComposerDrafts
             if (Boxed(id) || loadedDrafts.Contains(id) || texts.ContainsKey(id)) return true; // Loaded meanwhile: memory is current.
             NoteRead(profile, id, scope, saved);
             if (saved is not null && saved.Text.Length > 0) texts[id] = saved.Text;
-            PutBackReply(id, DraftReply.Of(saved?.ReplyId, saved?.ReplyPreview));
+            JoinSavedReply(id, saved);
             loadedDrafts.Add(id); unreadableDrafts.Remove(id);
             if (scope is not null) draftScopes[id] = scope;
             return true;
@@ -740,6 +741,9 @@ public sealed partial class ComposerDrafts
     private readonly HashSet<string> edited = [];
     // What each draft row held when it was last read or written here (null: none), by stored key; a save of what is held already is not sent again.
     private readonly Dictionary<string, SavedDraft?> heldRows = [];
+    // Conversations another device wrote a draft for while the caret was in their box here, with nothing changed there: it waits, and is taken when the caret or
+    // the box leaves (ApplyRemoteDraftsAsync), unless words are changed here first.
+    private readonly HashSet<string> waitingForCaret = [];
     // When each row was last written while shared (a Stopwatch timestamp), for SharedPutInterval.
     private readonly Dictionary<string, long> lastPut = [];
 
@@ -772,7 +776,7 @@ public sealed partial class ComposerDrafts
         var filed = owners is null || !DraftOwners.Partitioned(id) ? profile : scope is null ? null : DraftOwners.FileUnder(profile, id, scope);
         if (filed is null) return;
         heldRows[PrivateState.KeyOf(filed, SharedCategories.Draft.Category, id)] = IsEmpty(saved) ? null : saved;
-        edited.Remove(id);
+        edited.Remove(id); waitingForCaret.Remove(id);
     }
 
     // Whether the store holds this draft already and the server keeps it: saving it again would only send the same words to every device (and, once a quit
@@ -835,13 +839,14 @@ public sealed partial class ComposerDrafts
                 // Decided here, with nothing awaited before the words are replaced: what is typed meanwhile is judged by this.
                 if (edited.Contains(id) || showing.Any(box => box.Guarded))
                 {
-                    // The words here stand, and the next save overwrites the other device's; saved even if they read as the stored ones by then.
-                    heldRows.Remove(key);
+                    // Changed here, the words stand, and the next save overwrites the other device's. Only shown where the caret is, they are never saved over it.
+                    if (edited.Contains(id)) heldRows.Remove(key); else waitingForCaret.Add(id);
                     if (!blur) kept++;
                     continue;
                 }
                 // Only shown where the caret is, by a box open on another conversation: nothing here is to be saved over it.
                 if (BorrowersOf(id).Any(box => box.Guarded)) { if (!blur) kept++; continue; }
+                waitingForCaret.Remove(id);
                 if (SameDraft(CaptureDraft(id), stored)) { heldRows[key] = IsEmpty(stored) ? null : stored; continue; }
                 TakeStored(id, key, stored);
                 applied++;
@@ -859,7 +864,7 @@ public sealed partial class ComposerDrafts
     {
         // The text box puts its own line ends in the words it is given: handed back with nothing else changed, they are not typing.
         if (BorrowedBy(box) is { } shown && ReplyOf(id) is null && SameLines(shown.Words, words)) return;
-        if (unjoined.Contains(id) && !SameLines(WordsOf(id), words)) unjoined.Remove(id);
+        if ((unjoined.Contains(id) || cameBack.Contains(id)) && !SameLines(WordsOf(id), words)) { unjoined.Remove(id); cameBack.Remove(id); }
         TakeOver(box);
         SetWords(id, words, typedIn: box);
         SaveSoon(id, box);
@@ -872,6 +877,8 @@ public sealed partial class ComposerDrafts
     {
         if (privateState is null || draftProfile is null) return false;
         if (hostRows is not null) edited.Add(id);
+        // The words changed here stand against the draft that waited, and are saved even if they read as the ones from before it.
+        if (waitingForCaret.Remove(id) && DraftKey(id) is { } key) heldRows.Remove(key);
         unsaved.Add(id);
         return true;
     }
@@ -931,6 +938,8 @@ public sealed partial class ComposerDrafts
         if (!Boxed(id) && !loadedDrafts.Contains(id) && !texts.ContainsKey(id) && !replies.ContainsKey(id) && !waiting.ContainsKey(id)) return true;
         await EnsureOwnersAsync([id]);
         if (!await JoinSavedAsync(id)) { Note(id, false); by?.ReportStorage(FailedStatus); return false; }
+        // The box left with the caret still in it: no blur tells of that.
+        if (waitingForCaret.Contains(id) && DraftKey(id) is { } waited) await ApplyRemoteDraftsAsync([waited], blur: true);
         var draft = CaptureDraft(id);
         // Taken with the words: ones taken over while this one is written are not in it.
         var source = takenOver.GetValueOrDefault(id);
@@ -1055,8 +1064,9 @@ public sealed partial class ComposerDrafts
     {
         foreach (var id in texts.Keys.Where(matches).ToArray()) texts.Remove(id);
         foreach (var id in replies.Keys.Where(matches).ToArray()) replies.Remove(id);
+        cameBack.RemoveWhere(id => matches(id));
         loadedDrafts.RemoveWhere(id => matches(id));
-        edited.RemoveWhere(id => matches(id)); heldRows.Clear();
+        edited.RemoveWhere(id => matches(id)); waitingForCaret.RemoveWhere(id => matches(id)); heldRows.Clear();
         foreach (var id in draftScopes.Keys.Where(matches).ToArray()) draftScopes.Remove(id);
         unsaved.RemoveWhere(id => matches(id));
         ForgetUnfiled(matches);
