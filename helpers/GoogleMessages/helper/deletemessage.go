@@ -25,12 +25,8 @@ func (a *adapter) deleteMessage(ctx context.Context, r request) (any, string) {
 	if p.Everyone {
 		return nil, "delete_everyone_unsupported"
 	}
-	a.mediaMu.Lock()
-	known := a.messageRefs[p.MessageID] != nil
-	a.mediaMu.Unlock()
-	if !known {
-		return nil, "message_unavailable"
-	}
+	// Not looked up in what this helper has drawn (messageRefs), which is empty after a restart and cleared when full: the
+	// server offers a delete only for a message it holds itself, and the request needs nothing else of it.
 	resp, err := a.client.DeleteMessage(ctx, p.MessageID)
 	if err != nil {
 		return nil, "delete_failed"

@@ -798,7 +798,7 @@ Check [backup alerts](#backup-and-restore), inspect [storage](#storage) or clear
 
 ### Troubleshooting {#settings-troubleshooting}
 
-**Record diagnostics** defaults to on. See [Troubleshooting](#troubleshooting) for logs and Connection health. [Reset Google Messages local data](#google-reset) appears only when Message Link stops you from sending through Google Messages because a chat could show the wrong person.
+**Record diagnostics** defaults to on. See [Troubleshooting](#troubleshooting) for logs and Connection health. [Reset Google Messages local data](#google-reset) appears only when Message Link stops you from sending, archiving, blocking or deleting in Google Messages because a chat could show the wrong person.
 
 ### About {#settings-about}
 
@@ -891,9 +891,11 @@ For Messenger, Google Voice and Instagram videos, update both the server and the
 
 ### Reset Google Messages local data {#google-reset}
 
-If Google Messages changes how it identifies chats, for example after you leave the beta and pair again, a conversation could show the wrong person. Message Link stops Google sends and offers **Reset Google Messages local data** in **Settings → Troubleshooting**.
+If Google Messages changes how it identifies chats, for example after you leave the beta and pair again, a conversation could show the wrong person. Message Link stops sending, archiving, blocking and deleting in Google Messages and offers **Reset Google Messages local data** in **Settings → Troubleshooting**.
 
 The reset clears what Message Link keeps for Google Messages (pins, labels, drafts, reminders, saved pictures and the search copy) on every device that uses your Message Link Server, and takes Google conversations out of merges. Nothing in Google Messages on your phone is deleted, and names and photos you set for people are kept.
+
+The reset covers your first Google Messages account. For one you added, **Remove** it on the [server page](#server-sign-in) and add it again. Removing it also deletes its scheduled messages.
 
 ### Where your data lives {#data-folder}
 

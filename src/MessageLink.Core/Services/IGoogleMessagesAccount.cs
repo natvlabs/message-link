@@ -78,9 +78,13 @@ public sealed record GoogleKnownChat(string Id, bool Group, IReadOnlyList<Google
 /// </summary>
 public interface IGoogleMessagesAccount
 {
-    /// <summary>The conversations were renumbered by the phone; the notice Google sends are refused with until a
-    /// reset.</summary>
+    /// <summary>The conversations were renumbered by the phone; the notice Google sends, archiving, blocking
+    /// and deleting are refused with until a reset.</summary>
     const string RenumberedNotice = "Google Messages renumbered its conversations on your phone. Open Settings → Troubleshooting and reset Google Messages local data.";
+
+    /// <summary>The same for an added account, which that reset does not cover: removing it forgets the numbers, and
+    /// adding it again starts from the phone's current ones.</summary>
+    const string AddedRenumberedNotice = "Google Messages renumbered its conversations on this account's phone. On your Message Link Server's page, remove this account and add it again.";
 
     /// <summary>The account as it is now. Time passes in some of it (settling ends on its own), so read it again rather
     /// than keep it.</summary>

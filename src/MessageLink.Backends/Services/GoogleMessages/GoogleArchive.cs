@@ -10,7 +10,10 @@ namespace MessageLink.App.Services.GoogleMessages;
 internal sealed record GoogleCrawlState(string ChatId, string? Cursor, bool Done, int Fetched, long Total, DateTimeOffset UpdatedAt,
     // The provider id at the newest edge of the last contiguous crawl. Catch-up continues until it reaches this exact
     // boundary; unrelated foreground/realtime archive writes are never treated as proof that the interval is complete.
-    string? NewestBoundary = null, string? CatchUpCursor = null, string? CatchUpHead = null);
+    string? NewestBoundary = null, string? CatchUpCursor = null, string? CatchUpHead = null,
+    // The conversation's activity as CatchUpHead was read, which is how recent the catch-up is once it reaches the
+    // boundary, however much later. Null in a catch-up saved before this was kept.
+    DateTimeOffset? CatchUpActivity = null);
 
 internal static class GoogleCrawlProgress
 {
@@ -18,6 +21,8 @@ internal static class GoogleCrawlProgress
         IReadOnlyList<string> messageIds, string? cursor, string? next, bool reachedLegacyKnown = false)
     {
         var head = state.CatchUpHead ?? (cursor is null ? messageIds.FirstOrDefault() : null);
+        // Not known for one an earlier version began: it then vouches for no more than the last finished one did.
+        var activity = cursor is null ? chatActivity : state.CatchUpActivity ?? state.UpdatedAt;
         // Crawl rows written before NewestBoundary existed use the old safe stop once. Completion below records
         // the current head, so every later catch-up uses the exact contiguous boundary.
         var reached = state.NewestBoundary is { } boundary
@@ -25,8 +30,8 @@ internal static class GoogleCrawlProgress
             : reachedLegacyKnown;
         var complete = reached || messageIds.Count == 0 || next is null || next == cursor;
         return complete
-            ? (state with { NewestBoundary = head ?? state.NewestBoundary, CatchUpCursor = null, CatchUpHead = null, UpdatedAt = chatActivity }, true)
-            : (state with { CatchUpCursor = next, CatchUpHead = head }, false);
+            ? (state with { NewestBoundary = head ?? state.NewestBoundary, CatchUpCursor = null, CatchUpHead = null, CatchUpActivity = null, UpdatedAt = activity }, true)
+            : (state with { CatchUpCursor = next, CatchUpHead = head, CatchUpActivity = activity }, false);
     }
 }
 // WholeList: read by the paged request. A list saved without it holds only the phone's first 50, so it answers at

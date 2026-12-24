@@ -99,5 +99,7 @@ See the [tile detector](../../helpers/GoogleMessages/helper/letter_tile.go).
 State kept by Google conversation id goes stale if the phone renumbers its conversations, as it did after one re-pair.
 That state includes kept pictures, pins, labels, drafts, snoozes, merges, history snapshots, the search archive and
 notification records. A one-way fingerprint of each conversation's people detects the renumbering
-(`google renumbered`). It blocks Google sends until Settings > Troubleshooting > Google Messages local data > Reset
-clears those rows. Names and photos are keyed by phone number and survive.
+(`google renumbered`). It blocks Google sends, archiving, blocking and deleting until Settings > Troubleshooting >
+Google Messages local data > Reset clears those rows. Names and photos are keyed by phone number and survive. The reset
+covers the first account only. Removing an added account clears its fingerprints and search archive, so it can be added
+again.

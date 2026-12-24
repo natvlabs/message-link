@@ -4,16 +4,21 @@ using MessageLink.Core.Backend;
 
 namespace MessageLink.App.Services.GoogleMessages;
 
+// How slowly the crawl goes. Gentle on the phone: avatars and history for what is on screen share the same phone
+// connection, and the helper allows avatar thumbnails only 5 s. Only the offline checks set another.
+internal sealed record GoogleIndexPace(TimeSpan StartDelay, TimeSpan QuietPeriod, TimeSpan PageDelay, TimeSpan RealtimePause)
+{
+    public static readonly GoogleIndexPace Gentle = new(TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(15), TimeSpan.FromMilliseconds(2500), TimeSpan.FromSeconds(30));
+}
+
 // Gradually downloads older history into the encrypted search archive. It waits for a quiet
 // period after user activity, never queues behind the helper (skipIfBusy), pauses between
 // pages, backs off on errors and resumes from saved cursors after a restart.
 internal sealed partial class GoogleMessagesBackend
 {
-    // Gentle on the phone: avatars and history for what is on screen share the same phone
-    // connection, and the helper allows avatar thumbnails only 5 s.
-    private static readonly TimeSpan IndexStartDelay = TimeSpan.FromSeconds(45), IndexQuietPeriod = TimeSpan.FromSeconds(15), IndexPageDelay = TimeSpan.FromMilliseconds(2500), IndexRealtimePause = TimeSpan.FromSeconds(30);
+    internal GoogleIndexPace IndexPace { get; set; } = GoogleIndexPace.Gentle;
     private const int IndexPageSize = 50;
-    private static readonly TimeSpan IndexLoadRetryMost = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan IndexRetryMost = TimeSpan.FromMinutes(10);
     private readonly GoogleIndexRun indexing = new();
     // Always on: there is no switch for it, and a saved choice of off from an earlier version is ignored. It pauses
     // while someone is active.
@@ -58,37 +63,57 @@ internal sealed partial class GoogleMessagesBackend
             // at once, the crawl would stay off until the next reconnect, on a server for days, even after a search had
             // loaded the archive.
             string? profile;
-            var retry = archive.LoadRetryAfter + TimeSpan.FromMilliseconds(250);
-            while ((profile = await LoadArchiveAsync(token)) is null)
+            for (var failures = 0; (profile = await LoadArchiveAsync(token)) is null; failures++)
             {
                 GoogleMessagesLog.Write("index unavailable");
-                await Task.Delay(retry, token);
-                retry = TimeSpan.FromTicks(Math.Min(retry.Ticks * 2, IndexLoadRetryMost.Ticks));
+                await Task.Delay(IndexRetryAfter(failures), token);
             }
             // Let the chat list, visible avatars and the open conversation load first.
-            await Task.Delay(IndexStartDelay, token);
-            var listed = new Dictionary<string, GoogleChat>();
-            foreach (var folder in new[] { "inbox", "archive" })
-                foreach (var chat in (await IndexCallAsync(profile, "ui.chatList", new { count = 2000, folder }, token)).Deserialize<GoogleChat[]>(Json) ?? [])
-                    if (chat.Id.Length > 0) listed[chat.Id] = chat;
-            archive.RememberChats(profile, listed.Values);
-            var ordered = listed.Values.OrderByDescending(c => c.At).ToArray();
+            await Task.Delay(IndexPace.StartDelay, token);
+            var listed = await IndexListAsync(profile, token);
+            archive.RememberChats(profile, listed);
+            var ordered = listed.OrderByDescending(c => c.At).ToArray();
             GoogleMessagesLog.Write($"index conversations={ordered.Length}");
             // The connection's own catch-up (PriorityCatchUp) pages the same conversations; two walks at once would
             // each record the other's cursor.
             try { await priorityCatchUp.WaitAsync(token); } catch (Exception ex) when (ex is not OperationCanceledException) { }
             // Messages that arrived while the app was closed are quick to catch up on, so go first.
-            foreach (var chat in ordered)
-                if (archive.CrawlState(chat.Id) is { Done: true } state && chat.At > state.UpdatedAt)
-                    await IndexNewestAsync(profile, chat, state, token);
+            foreach (var chat in ordered) await IndexNewestAsync(profile, chat, token);
             foreach (var chat in ordered)
                 if (archive.CrawlState(chat.Id) is not { Done: true })
+                {
                     await IndexOlderAsync(profile, chat, token);
+                    // A walk an earlier run began has read nothing that came since then.
+                    await IndexNewestAsync(profile, chat, token);
+                }
             var (done, known) = archive.CrawlProgress();
             GoogleMessagesLog.Write($"index completed={done} known={known}");
         }
         catch (OperationCanceledException) { GoogleMessagesLog.Write("index cancelled"); }
         catch (BackendException failure) { GoogleMessagesLog.Write($"index stopped reason={HelperFailure.Reason(failure)}"); } // Authentication and pairing problems surface through the main connection.
+    }
+
+    // The wait after a failed try of something the run cannot go on without, doubled for each failure before it.
+    private TimeSpan IndexRetryAfter(int earlier) =>
+        TimeSpan.FromSeconds(Math.Min((archive.LoadRetryAfter.TotalSeconds + 0.25) * Math.Pow(2, earlier), IndexRetryMost.TotalSeconds));
+
+    // Every conversation of both folders. A phone that does not answer is asked again, backing off as the archive's load
+    // does and for the same reason: nothing else starts the crawl while the connection stays up.
+    private async Task<IReadOnlyCollection<GoogleChat>> IndexListAsync(string profile, CancellationToken token)
+    {
+        for (var failures = 0; ; failures++)
+        {
+            try
+            {
+                var listed = new Dictionary<string, GoogleChat>();
+                foreach (var folder in new[] { "inbox", "archive" })
+                    foreach (var chat in (await IndexCallAsync(profile, "ui.chatList", new { count = 2000, folder }, token)).Deserialize<GoogleChat[]>(Json) ?? [])
+                        if (chat.Id.Length > 0) listed[chat.Id] = chat;
+                return listed.Values;
+            }
+            catch (BackendException ex) when (Retryable(ex)) { GoogleMessagesLog.Write($"index list unavailable reason={HelperFailure.Reason(ex)}"); }
+            await Task.Delay(IndexRetryAfter(failures), token);
+        }
     }
 
     private async Task IndexOlderAsync(string profile, GoogleChat chat, CancellationToken token)
@@ -109,18 +134,23 @@ internal sealed partial class GoogleMessagesBackend
             state = state with
             {
                 Cursor = next, Done = done,
-                Fetched = state.Fetched + list.Length, Total = total ?? state.Total, UpdatedAt = done ? chat.At : state.UpdatedAt,
+                Fetched = state.Fetched + list.Length, Total = total ?? state.Total,
+                // How recent the walk is belongs to its newest page, as the boundary does. The last page may come in a
+                // later run, after messages this walk never reads.
+                UpdatedAt = state.Cursor is null ? chat.At : state.UpdatedAt,
                 NewestBoundary = state.NewestBoundary ?? (state.Cursor is null ? list.FirstOrDefault()?.Id : null)
             };
             archive.SetCrawlState(profile, state);
-            await Task.Delay(IndexPageDelay, token);
+            await Task.Delay(IndexPace.PageDelay, token);
         }
     }
 
-    // Newest pages until the exact head of the last contiguous crawl is reached. Cached-message membership is not a
-    // boundary: opening a conversation or receiving realtime events can populate arbitrary newer rows first.
-    private async Task IndexNewestAsync(string profile, GoogleChat chat, GoogleCrawlState state, CancellationToken token)
+    // For a finished crawl with newer activity: newest pages until the exact head of the last contiguous crawl is
+    // reached. Cached-message membership is not a boundary: opening a conversation or receiving realtime events can
+    // populate arbitrary newer rows first.
+    private async Task IndexNewestAsync(string profile, GoogleChat chat, CancellationToken token)
     {
+        if (archive.CrawlState(chat.Id) is not { } state || !GoogleHeldRules.NeedsCatchUp(state, chat.At)) return;
         var cursor = state.CatchUpCursor;
         for (var pages = 0; pages < 20; pages++)
         {
@@ -136,8 +166,9 @@ internal sealed partial class GoogleMessagesBackend
                 list.Select(message => message.Id).ToArray(), cursor, next, reachedLegacyKnown);
             state = progress.State;
             archive.SetCrawlState(profile, state);
-            await Task.Delay(IndexPageDelay, token);
-            if (progress.Complete) return;
+            await Task.Delay(IndexPace.PageDelay, token);
+            // One an earlier run began ends where that run began, so what came since is walked next, from the newest.
+            if (progress.Complete && !GoogleHeldRules.NeedsCatchUp(state, chat.At)) return;
             cursor = state.CatchUpCursor;
         }
         // The cap is a pause, not completion. The continuation and original watermark remain, so a later run resumes
@@ -170,8 +201,8 @@ internal sealed partial class GoogleMessagesBackend
         {
             token.ThrowIfCancellationRequested();
             if (stopping || !historyIndexingEnabled || archive.Profile != profile) throw new OperationCanceledException();
-            var recentlyActive = RecentlyActive(IndexQuietPeriod);
-            if (!connected || helper is not { } connection || recentlyActive || RecentRealtimeMessage(IndexRealtimePause))
+            var recentlyActive = RecentlyActive(IndexPace.QuietPeriod);
+            if (!connected || helper is not { } connection || recentlyActive || RecentRealtimeMessage(IndexPace.RealtimePause))
             {
                 if (recentlyActive && !pausedForActivity)
                 {
