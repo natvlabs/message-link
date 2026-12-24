@@ -6,7 +6,16 @@ using MessageLink.Presentation.ViewModels;
 // A sent message's own copy from the network can arrive before the send call returns. It must not be drawn twice.
 internal static class SendEchoChecks
 {
+    // On one thread, as the app draws: a send's follow-up render would otherwise run beside the check's own.
     public static async Task RunAsync()
+    {
+        using var ui = new UiThread();
+        await ui.InvokeAsync(EchoesAsync);
+        await ui.InvokeAsync(ChangedSinceAsync);
+        await ui.InvokeAsync(LateReadAsync);
+    }
+
+    private static async Task EchoesAsync()
     {
         var backend = new Backend();
         using var outbox = new Outbox(backend);
@@ -81,8 +90,6 @@ internal static class SendEchoChecks
             Check(failures.Count == 1 && System.Text.RegularExpressions.Regex.IsMatch(failures[0], $"^send outcome={word} ms=\\d+ service=messenger$"));
         }
         Console.WriteLine("PASS A send reports confirmed, unconfirmed, failed or unknown once, in fixed words and milliseconds");
-        await ChangedSinceAsync();
-        await LateReadAsync();
     }
 
     // What a view keeps of a confirmed send only fills the gap until the history holds it. A message edited, reacted to or deleted elsewhere while the
