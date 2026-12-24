@@ -543,7 +543,10 @@ internal sealed class HistoryCopy
             }
             var (absent, missing, changed) = await CompareAsync(chat.ChatId, gathered, state.Floor, cancellationToken).ConfigureAwait(false);
             // Nor is one gone from here for being in no thread: a thread here announces each message it drops, and one it
-            // never had can be the restored backup's, from while both servers ran.
+            // never had can be the restored backup's, from while both servers ran. The cost is a stale line where the
+            // announcement is lost: the server stopped between dropping the message and announcing it, or Hermes's event
+            // buffer overflowed (256 slots, the oldest dropped) with the removal among what was lost. The thread is read
+            // again after either, and the line stays.
             if (whole) absent = [];
             var (gone, left) = await AboveAsync(chat, gathered, cancellationToken).ConfigureAwait(false);
             chat.LastDifference = new(missing, absent.Count + gone.Count, changed);

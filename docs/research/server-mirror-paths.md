@@ -130,7 +130,9 @@ next daily deep read.
   the removed message was the only one, the page is empty and the copy keeps it.
 - A server backup holds Hermes messages but not its assistants or threads. An assistant added again after a restore
   starts an empty thread, so the copy keeps messages that thread lacks. For Hermes, only an announced removal takes a
-  message out.
+  message out. A stale line can therefore stay in two cases: the server stops between dropping a message and announcing
+  it, or Hermes's event buffer overflows (256 slots, the oldest dropped) and the removal is among what was lost. The
+  server reads the thread again after either, but that read doesn't remove the line.
 - A copy emptied by removals (every held message removed while older ones exist) would answer an empty newest page
   that says there is more. The server reads such a conversation again from its newest.
 - Google's `MESSAGE_DELETED`: one deletion on the phone, read in Messages for Web, would settle whether it should hide
