@@ -8,7 +8,11 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.natvlabs.messagelink.live.InboxCache
 import com.natvlabs.messagelink.live.KeptReminder
+import com.natvlabs.messagelink.live.OfflineInbox
+import com.natvlabs.messagelink.live.Remembered
 import com.natvlabs.messagelink.live.ServerStore
+import com.natvlabs.messagelink.live.SharedWriter
+import kotlinx.serialization.json.JsonElement
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -18,7 +22,8 @@ import java.util.concurrent.TimeUnit
  * reminder at the time; without this the conversation would go quiet and nothing would ever come. Set here or on another
  * device, whatever the phone last knew is kept, sealed with its list, and one job waits for the soonest. The job names
  * nothing: WorkManager's own store is not sealed. Android may run it a little late while the phone sleeps, as it does any
- * job. A reminder set on another device while this phone had no reason to connect waits until it next does.
+ * job. A reminder set, moved or called off on another device while this phone had no reason to connect waits until it next
+ * does: the open list, or a background catch-up (PushCatchUp).
  */
 object Reminders {
     private const val WORK = "conversation-reminders"
@@ -26,11 +31,14 @@ object Reminders {
     // changed, firing a reminder twice or bringing back one called off.
     private val lock = Any()
 
-    /** The conversations snoozed now, as the list shows them. Called as it changes: a reminder gone is gone, one moved is moved, and each comes once. */
-    fun sync(context: Context, cache: InboxCache, wanted: List<KeptReminder>) {
+    /**
+     * The conversations snoozed now, as the list shows them, given those kept. Called as it changes: a reminder gone is gone, one moved is moved, and each
+     * comes once.
+     */
+    fun sync(context: Context, cache: InboxCache, wanted: (List<KeptReminder>) -> List<KeptReminder>) {
         synchronized(lock) {
             val held = cache.readReminders()
-            val next = merged(held, wanted, Instant.now())
+            val next = merged(held, wanted(held), Instant.now())
             if (held.toSet() == next.toSet()) return
             cache.writeReminders(next)
             // Under the lock too, so the job waits for the list last written rather than one the other just replaced.
@@ -45,6 +53,17 @@ object Reminders {
      */
     internal fun merged(held: List<KeptReminder>, wanted: List<KeptReminder>, now: Instant): List<KeptReminder> =
         wanted + held.filter { kept -> !kept.at.isAfter(now) && wanted.none { it.chatId == kept.chatId } }
+
+    /**
+     * What the list would say is snoozed (OfflineInbox.reminders) with the app closed: by the server's shared [rows] as a catch-up read them, under this
+     * phone's own changes the server has not taken yet ([unsent]), over the conversations [head] keeps and the reminders [held]. One set elsewhere on a
+     * conversation this phone keeps neither of waits for the app to open, as its name is not known.
+     */
+    internal fun wanted(held: List<KeptReminder>, head: Remembered, rows: Map<String, JsonElement>, unsent: List<SharedWriter.Kept>, now: Instant): List<KeptReminder> {
+        val shared = rows.toMutableMap()
+        for (write in unsent) if (write.value == null) shared.remove(write.key) else shared[write.key] = write.value
+        return OfflineInbox(head.copy(shared = shared)).reminders(now, held)
+    }
 
     fun forget(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(WORK)

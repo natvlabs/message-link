@@ -6,6 +6,7 @@ import com.natvlabs.messagelink.live.MergedConversation
 import com.natvlabs.messagelink.live.OfflineInbox
 import com.natvlabs.messagelink.live.ReadState
 import com.natvlabs.messagelink.live.ThreadCopy
+import com.natvlabs.messagelink.live.messageOf
 import com.natvlabs.messagelink.protocol.ChatMessage
 import com.natvlabs.messagelink.protocol.ChatSummary
 import java.time.Instant
@@ -42,8 +43,8 @@ object CarConversations {
         return listed.filter { it.id !in left }.sortedWith(newest).take(limit).map { chat ->
             val merge = mergeOf[chat.id]
             val kept = keptOf(chat.id)
-            if (merge == null) CarConversation(chat, messagesOf(chat, kept), unreadOf(chat, inbox, readHere), listOfNotNull(askOf(chat, kept)))
-            else CarConversation(chat, messagesOf(chat, kept), mergeUnread(chat, merge, inbox, readHere), mergeReads(merge, inbox, keptOf), merged = true)
+            if (merge == null) CarConversation(chat, messagesOf(chat, kept, inbox), unreadOf(chat, inbox, readHere), listOfNotNull(askOf(chat, kept)))
+            else CarConversation(chat, messagesOf(chat, kept, inbox), mergeUnread(chat, merge, inbox, readHere), mergeReads(merge, inbox, keptOf), merged = true)
         }
     }
 
@@ -52,7 +53,16 @@ object CarConversations {
         ThreadCopy.keptLines(copy?.let(::KeptConversation), chat.preview) { !it.isHidden && it.type != "system" }
 
     // The kept conversation's newest messages when it has some, with the list's newest after them if the conversation was kept before it came.
-    private fun messagesOf(chat: ChatSummary, kept: KeptConversation?): List<ChatMessage> = lines(chat, kept?.messages).takeLast(MESSAGES)
+    private fun messagesOf(chat: ChatSummary, kept: KeptConversation?, inbox: OfflineInbox): List<ChatMessage> =
+        lines(chat, kept?.messages).takeLast(MESSAGES).map { named(it, chat, inbox) }
+
+    // [line] with the name given on any device to who wrote it. It carries the service's, which messageOf shows first, and one without its writer's id is
+    // matched by that name, so by the service's row.
+    private fun named(line: ChatMessage, chat: ChatSummary, inbox: OfflineInbox): ChatMessage {
+        val writer = messageOf(line, inbox.served(chat.id))?.sender?.id ?: return line
+        val given = (if (chat.isGroup) inbox.givenName(chat, writer) else inbox.givenName(chat)) ?: return line
+        return line.copy(senderId = writer, senderName = given)
+    }
 
     // Read up to its newest message from someone else that the car would show.
     private fun askOf(chat: ChatSummary, kept: KeptConversation?): ReadState.Ask? =

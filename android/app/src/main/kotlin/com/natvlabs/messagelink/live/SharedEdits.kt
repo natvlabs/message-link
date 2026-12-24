@@ -380,9 +380,12 @@ object PreferenceRows {
 
 /** Drafts (ComposerDrafts.SavedDraft), filed as the PC files them (DraftOwners.FileUnder). */
 object DraftRows {
-    /** The key, or null for a Messenger conversation while its account is not known: unfiled words are not shared. */
+    /** Whether [chatId] means one conversation only beside the first Messenger account's scope: whichever account is first uses the same ids. An added account's name it. */
+    fun needsScope(chatId: String): Boolean = chatId.startsWith("messenger:") && !chatId.startsWith("messenger:account:")
+
+    /** The key, or null for the first Messenger account's conversation while that account is not known: unfiled words are not shared. */
     fun key(profile: String, chatId: String, messengerScope: String?): String? {
-        val filed = if (chatId.startsWith("messenger:") && !chatId.startsWith("messenger:account:")) profile + "\nowner:" + (messengerScope ?: return null) else profile
+        val filed = if (needsScope(chatId)) profile + "\nowner:" + (messengerScope ?: return null) else profile
         return SharedKeys.Draft.keyOf(filed, chatId)
     }
 

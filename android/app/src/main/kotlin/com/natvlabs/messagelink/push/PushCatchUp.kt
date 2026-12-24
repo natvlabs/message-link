@@ -27,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonElement
 
 /** Firebase delivery starts one bounded catch-up, even for a whole text or a read withdrawal. No standing socket or foreground service. */
 object PushCatchUp {
@@ -122,6 +123,19 @@ object PushCatchUp {
             var count = 0
             val batch = PushPictures.Batch(ahead.filter(::readsAhead), kept?.chats.orEmpty())
             fun away() = !com.natvlabs.messagelink.AppFront.inFront && target.stillCurrent()
+            // The server's shared rows as this read last found them, and whether the feed has brought the conversations they name.
+            var rows: Map<String, JsonElement>? = null
+            var fed = false
+            // Remind me later set, moved or called off on another device, or cleared by a Mark as read: the reminders this phone would raise follow now, not
+            // when the app next opens.
+            fun remind() {
+                val shared = rows?.takeIf { fed && sameServer() } ?: return
+                runCatching {
+                    // Without a profile no reminder's row can be found, which says nothing of whether it is set.
+                    val head = (cache.readHead() ?: kept)?.takeIf { it.profile != null } ?: return
+                    Reminders.sync(context, cache) { held -> Reminders.wanted(held, head, shared, cache.readPending(), java.time.Instant.now()) }
+                }.onFailure { PhoneDiary.write("catch-up reminders failed type=${it.javaClass.simpleName}") }
+            }
             withServer(context, saved, kept = { kept }) { connection ->
                 // Each step in the diary, so a job that stalls says where.
                 PhoneDiary.write("catch-up connected live=${target.toLive}")
@@ -144,6 +158,7 @@ object PushCatchUp {
                         runCatching { Notifications.rowsSeen(context, result.rows) }
                             .onSuccess { if (it > 0) PhoneDiary.write("catch-up cleared read=$it") }
                             .onFailure { PhoneDiary.write("catch-up clear failed type=${it.javaClass.simpleName}") }
+                        if (done != null && !fed) { fed = true; remind() }
                         if (target.stillCurrent()) batch.take(result, done != null, sync = { id ->
                             if (target.stillCurrent() && readAhead(target, connection, id)) {
                                 target.messagesWhileAway(id) ?: cache.readConversation(id)?.messages
@@ -173,10 +188,12 @@ object PushCatchUp {
                         }
                     },
                     // Read privately on another device, which its service and so the rows above never say (PushNotifier's "sync").
-                    shared = { rows ->
-                        runCatching { Notifications.marksSeen(context, SharedView(rows, kept?.profile).readHere) }
+                    shared = { now ->
+                        runCatching { Notifications.marksSeen(context, SharedView(now, kept?.profile).readHere) }
                             .onSuccess { if (it > 0) PhoneDiary.write("catch-up cleared private=$it") }
                             .onFailure { PhoneDiary.write("catch-up clear failed type=${it.javaClass.simpleName}") }
+                        rows = now
+                        remind()
                     },
                     lingerMs = linger,
                     // The screens' own feed takes over once the app is opened.

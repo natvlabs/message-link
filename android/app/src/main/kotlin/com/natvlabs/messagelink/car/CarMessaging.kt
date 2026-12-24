@@ -116,8 +116,9 @@ private class ConversationsScreen(context: CarContext) : Screen(context) {
         val carMessages = messages.takeLast(CarConversations.MESSAGES).map { message ->
             val shaped = messageOf(message, chat)
             val name = shaped?.sender?.name ?: chat.title
+            // Known by who they are, so a new name for them doesn't make them someone else to the car.
             CarMessage.Builder()
-                .setSender(if (message.isOutgoing) self else Person.Builder().setName(name).setKey(chat.id + "\n" + name).build())
+                .setSender(if (message.isOutgoing) self else Person.Builder().setName(name).setKey(chat.id + "\n" + (shaped?.sender?.id ?: name)).build())
                 .setBody(CarText.create(shaped?.let { messageWords(it) } ?: message.words.orEmpty()))
                 .setReceivedTimeEpochMillis(message.timestamp.toEpochMilli())
                 .setRead(message.isOutgoing || !conversation.unread)

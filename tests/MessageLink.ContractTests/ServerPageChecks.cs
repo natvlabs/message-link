@@ -1021,7 +1021,12 @@ internal static partial class ServerPageChecks
         public HttpStatusCode TokenAnswer = HttpStatusCode.OK;
         public HttpStatusCode SendAnswer = HttpStatusCode.OK;
         public string SendBody = "{}";
-        public bool Unreachable, Slow;
+        public TimeSpan? RetryAfter;
+        public bool Unreachable, Slow, SlowSend;
+        // What a send itself fails with, once the access token has been given.
+        public Exception? SendFailure;
+        // An address on this PC a send really goes to instead, for what a real connection does.
+        public string? SendTo;
         public int TokenRequests;
         public readonly List<string> Sends = [];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -1035,9 +1040,18 @@ internal static partial class ServerPageChecks
                     ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"access_token\":\"made-up\",\"expires_in\":3600}") }
                     : new HttpResponseMessage(TokenAnswer) { Content = new StringContent("{\"error\":\"invalid_grant\"}") };
             }
+            if (SendFailure is { } failure) throw failure;
+            if (SlowSend) await Task.Delay(Timeout.Infinite, cancellationToken);
+            if (SendTo is { } address)
+            {
+                using var real = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+                return await real.PostAsync(address, new StringContent("made up"), cancellationToken);
+            }
             var sent = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
             lock (Sends) Sends.Add(sent);
-            return new HttpResponseMessage(SendAnswer) { Content = new StringContent(SendBody) };
+            var answer = new HttpResponseMessage(SendAnswer) { Content = new StringContent(SendBody) };
+            if (RetryAfter is { } wait) answer.Headers.RetryAfter = new(wait);
+            return answer;
         }
     }
 

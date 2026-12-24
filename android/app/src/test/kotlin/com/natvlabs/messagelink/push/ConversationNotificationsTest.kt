@@ -21,6 +21,12 @@ class ConversationNotificationsTest {
         override fun showing(): Map<String, Long> = synchronized(shown) { shown.toMap() }.also { looked() }
         override fun cancel(tag: String) { synchronized(shown) { shown.remove(tag) } }
         override fun allows(kind: Kind) = kind !in off
+        /** What was added to a message notification that is up, and what was said in a notice of its own. */
+        val noted = mutableListOf<String>()
+        val told = mutableListOf<Pair<String, String>>()
+        override fun note(chatId: String, words: String, replacing: String): Boolean =
+            (NotificationIdentity.tag(null, chatId) in shown).also { if (it) noted += words }
+        override fun tell(chatId: String, words: String) { told += chatId to words }
         override fun ready(push: PushMessage, kind: Kind): () -> Unit = {
             posted += push.chatId to kind
             synchronized(shown) { shown[NotificationIdentity.tag(kind.tag, push.chatId)] = push.at?.toEpochMilli() ?: 0 }
@@ -117,6 +123,47 @@ class ConversationNotificationsTest {
         val shade = FakeShade().apply { show(google, 1, ConversationNotifications.REMINDER_TAG); show(google, 1, ConversationNotifications.SCHEDULED_TAG) }
         assertEquals(0, ConversationNotifications(shade, Merges.none).rowsSeen(listOf(row(google, 50))))
         assertEquals(2, shade.shown.size)
+    }
+
+    @Test
+    fun `a read push held back leaves what came after the read, and a reminder or held scheduled message`() {
+        val shade = FakeShade().apply {
+            show(google, 30); show(google, 20, "missed"); show(messenger, 20); show(messenger, 21, "voicemail"); show(other, 5)
+            show(google, 1, ConversationNotifications.REMINDER_TAG); show(google, 1, ConversationNotifications.SCHEDULED_TAG)
+            show(google, 23, ConversationNotifications.REACTION_TAG); show(messenger, 26, ConversationNotifications.REACTION_TAG)
+        }
+        ConversationNotifications(shade, merges).readElsewhere(google, through = Instant.ofEpochMilli(20), told = Instant.ofEpochMilli(25))
+        assertTrue("a message newer than the read stays", shade.has(google) && shade.has(messenger, "voicemail"))
+        assertTrue("what the read covers goes, in every member", !shade.has(google, "missed") && !shade.has(messenger))
+        assertTrue("a reaction shown before the push was sent goes",
+            !shade.has(google, ConversationNotifications.REACTION_TAG) && shade.has(messenger, ConversationNotifications.REACTION_TAG))
+        assertTrue(shade.has(google, ConversationNotifications.REMINDER_TAG) && shade.has(google, ConversationNotifications.SCHEDULED_TAG))
+        assertTrue("another conversation keeps its own", shade.has(other))
+    }
+
+    @Test
+    fun `a reply that did not plainly go is always said, once`() {
+        val shade = FakeShade().apply { show(google, 10) }
+        val notifications = ConversationNotifications(shade, merges)
+        notifications.replied(google, "Not sent", went = false)
+        assertEquals("beside the message it answered", listOf("Not sent") to emptyList<Pair<String, String>>(), shade.noted to shade.told)
+        // Swiped away, or read on another device, while the reply was on its way.
+        shade.cancel(NotificationIdentity.tag(null, google))
+        notifications.replied(google, "It may not have gone", went = false)
+        notifications.replied(google, "See you there", went = true)
+        assertEquals("in a notice of its own, and only when it did not go", listOf(google to "It may not have gone"), shade.told)
+        assertEquals(1, shade.noted.size)
+        // Reading the conversation takes that notice away with the rest.
+        shade.show(google, 1, ConversationNotifications.REPLY_TAG)
+        notifications.read(google)
+        assertTrue(shade.shown.isEmpty())
+    }
+
+    @Test
+    fun `only a message's notification offers Reply, as a call's own conversation takes none`() {
+        assertEquals(listOf(Kind.Message), Kind.entries.filter { it.replies })
+        // Their Mark as read stays, and is still known by its conversation.
+        for (kind in Kind.entries) assertTrue(NotificationIdentity.matches(NotificationIdentity.action(NotificationIdentity.tag(kind.tag, other), "phone"), other, "phone"))
     }
 
     @Test

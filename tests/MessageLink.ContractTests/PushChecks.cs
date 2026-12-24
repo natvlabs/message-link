@@ -25,6 +25,8 @@ internal static class PushChecks
         await NotifierAsync();
         await WithdrawnWhenGoneAsync();
         await SyncedWhenReadPrivatelyAsync();
+        await ReadThroughAsync();
+        await TriedAgainAsync();
         await DevicesAsync();
         await QuietAsync();
         await OutgoingSyncAsync();
@@ -38,6 +40,7 @@ internal static class PushChecks
         // Firebase made simple.
         FileKinds();
         await KeyCheckAsync();
+        await NotTakenAsync();
         await MissingAppAsync();
         await TestPushAsync();
         await ProtocolAsync();
@@ -410,6 +413,221 @@ internal static class PushChecks
             Check((await Marked("both read", (dad, one.Timestamp), (greg, other.Timestamp))) is [var wake] && wake.StartsWith("token-phone sync ", StringComparison.Ordinal), "two conversations read at once woke the phone other than once");
             Sent(await Marked("the row again", (dad, one.Timestamp), (greg, other.Timestamp)), "both read, the row written again");
             Console.WriteLine("PASS Several conversations read privately at once wake the phone once");
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    // A read withdraws no more than it covered: its push carries the time of the newest message the phone was told of,
+    // since Android can hold it past a newer one. A phone in front is sent it too: its list takes the read, but the
+    // notification it already had stays up. One for a conversation gone names no time, so everything of it goes.
+    private static async Task ReadThroughAsync()
+    {
+        var folder = Directory.CreateTempSubdirectory("messages-push-through").FullName;
+        try
+        {
+            var world = new SampleWorld();
+            var provider = new SampleProvider(world);
+            using var events = new EventLog(provider);
+            var registry = await PushRegistry.LoadAsync(folder, new CopyingProtector(), _ => { }, id => id == "phone");
+            using var phone = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+            var key = WebPushEncryption.Point(phone);
+            var auth = RandomNumberGenerator.GetBytes(16);
+            await registry.SetAsync(new("phone", "token-phone", "com.natvlabs.messagelink", key, auth, DateTimeOffset.UtcNow));
+            var transport = new KeptTransport();
+            var inFront = false;
+            await using var notifier = new PushNotifier(events, new ServiceMutes(provider), provider, registry, transport, _ => inFront, _ => { },
+                new Rows(NotificationIdentity.ProfileOf(LocalKey)!), () => LocalKey);
+            await Until(() => events.SubscriberCount == 1, "the reads' feed");
+            async Task<PushMessage[]> Sends(RealtimeEvent change, string what)
+            {
+                var seq = events.Append(change);
+                await Until(() => notifier.Through >= seq && notifier.Settled, what);
+                var said = transport.Sent.Select(sent => JsonSerializer.Deserialize<PushMessage>(PushCryptoChecks.Open(sent.Push, phone, key, auth), ProtocolJson.Options)!).ToArray();
+                transport.Sent.Clear();
+                return said;
+            }
+            Task<PushMessage[]> Told(ChatMessage message) => Sends(new(RealtimeKind.MessageChanged, message.ChatId, [message.Id], IsNewMessage: true), "an arrival");
+            var dad = SampleWorld.Google("dad");
+            var read = new RealtimeEvent(RealtimeKind.ChatChanged, dad, [dad]);
+
+            var (first, second) = (Arrive(world, dad, "Told second"), Arrive(world, dad, "Told first"));
+            await Told(second);
+            await Told(first);
+            world.Change(dad, chat => chat.Unread = 0);
+            Check(await Sends(read, "the read") is [{ Kind: "read" } through] && through.ChatId == dad && through.At == second.Timestamp,
+                "a read's push did not say how far the phone was told");
+
+            var third = Arrive(world, dad, "Shown before the app opened");
+            await Told(third);
+            inFront = true;
+            world.Change(dad, chat => chat.Unread = 0);
+            Check(await Sends(read, "a read with the phone in front") is [{ Kind: "read" } front] && front.At == third.Timestamp,
+                "a phone in front kept the notification of a conversation read elsewhere");
+            Check((await Sends(read, "the read announced again")).Length == 0, "a read was sent twice");
+
+            inFront = false;
+            await Told(Arrive(world, dad, "Then gone"));
+            Check(await Sends(new(RealtimeKind.ChatDeleted, dad), "the conversation going") is [{ Kind: "read", At: null }], "a conversation gone named a time, so a phone would keep what is newer");
+            Console.WriteLine("PASS A read's push says how far the phone was told, goes to a phone in front too, and names no time for a conversation gone");
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    // A push Google certainly did not take is tried again a few times, apart from the queue; any other failure is not,
+    // since the phone may have it. What has changed meanwhile decides: a conversation read, a newer message after a
+    // read, a phone now in front.
+    private static async Task TriedAgainAsync()
+    {
+        var folder = Directory.CreateTempSubdirectory("messages-push-again").FullName;
+        try
+        {
+            var world = new SampleWorld();
+            var provider = new SampleProvider(world);
+            using var events = new EventLog(provider);
+            var registry = await PushRegistry.LoadAsync(folder, new CopyingProtector(), _ => { }, id => id == "phone");
+            using var phone = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+            var key = WebPushEncryption.Point(phone);
+            var auth = RandomNumberGenerator.GetBytes(16);
+            await registry.SetAsync(new("phone", "token-phone", "com.natvlabs.messagelink", key, auth, DateTimeOffset.UtcNow, BackgroundSync: true));
+            PushResult notTaken = new(PushOutcome.Failed, 503, NotTaken: true), taken = new(PushOutcome.Sent, 200);
+            var google = new StatusTransport(taken);
+            var health = new PushHealth(TimeProvider.System, _ => { });
+            var inFront = false;
+            var rows = new Rows(NotificationIdentity.ProfileOf(LocalKey)!);
+            // Each pause asked for, and over only when the check says so.
+            var pauses = new ConcurrentQueue<TimeSpan>();
+            using var over = new SemaphoreSlim(0);
+            await using var notifier = new PushNotifier(events, new ServiceMutes(provider), provider, registry, google, _ => inFront, _ => { }, rows, () => LocalKey, health: health)
+            {
+                RetryWait = (pause, token) => { pauses.Enqueue(pause); return over.WaitAsync(token); },
+            };
+            await Until(() => events.SubscriberCount == 1, "the retries' feed");
+            string[] Said()
+            {
+                lock (google.Sent)
+                    return google.Sent.Select(sent => JsonSerializer.Deserialize<PushMessage>(PushCryptoChecks.Open(sent.Push, phone, key, auth), ProtocolJson.Options)!)
+                        .Select(push => push.Kind + (push.Text is { } text ? " " + text : "")).ToArray();
+            }
+            Task Waiting(int count, string what) => Until(() => pauses.Count == count, what);
+            Task Tried(int count, string what) => Until(() => { lock (google.Sent) return google.Sent.Count == count; }, what);
+            // Every push gone, dropped or given up on, and what went, in order.
+            async Task Expect(string what, params string[] expected)
+            {
+                await Until(() => notifier.Settled, what);
+                Check(Said().SequenceEqual(expected), $"{what}: sent [{string.Join(", ", Said())}]");
+                lock (google.Sent) google.Sent.Clear();
+                google.Result = taken;
+                pauses.Clear();
+            }
+            var (dad, greg) = (SampleWorld.Google("dad"), SampleWorld.Messenger("greg"));
+            Task Reached(long seq, string what) => Until(() => notifier.Through >= seq, what);
+            Task ArrivesAsync(ChatMessage message) => Reached(events.Append(new RealtimeEvent(RealtimeKind.MessageChanged, message.ChatId, [message.Id], IsNewMessage: true)), "an arrival");
+            Task ReadAsync(string chat)
+            {
+                world.Change(chat, one => one.Unread = 0);
+                return Reached(events.Append(new RealtimeEvent(RealtimeKind.ChatChanged, chat, [chat])), "a read");
+            }
+            PushPhone Phone() => health.Status(true, registry, [new("phone", "Pixel", DateTimeOffset.UtcNow, null)]).Phones!.Single();
+
+            // Another conversation's push goes while the first waits for its second try.
+            google.Result = notTaken;
+            await ArrivesAsync(Arrive(world, dad, "One"));
+            await Waiting(1, "a push not taken waiting");
+            google.Result = taken;
+            await ArrivesAsync(Arrive(world, greg, "Other"));
+            await Tried(2, "another conversation's push meanwhile");
+            over.Release();
+            await Expect("a push not taken", "message One", "message Other", "message One");
+            Check(Phone().State == PushPhoneStates.On, "a push that went at last still counts as failed");
+
+            // Never without end, each pause longer, and one failed push however many tries.
+            google.Result = notTaken;
+            over.Release(3);
+            await ArrivesAsync(Arrive(world, dad, "Two"));
+            await Tried(4, "every try");
+            await Until(() => notifier.Settled, "the last try");
+            Check(pauses.SequenceEqual([TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(90)]), "the pauses: " + string.Join(", ", pauses));
+            await Expect("a push never taken", "message Two", "message Two", "message Two", "message Two");
+            Check(Phone() is { State: PushPhoneStates.Failing, Failures: 1 }, $"one push's tries counted as {Phone().Failures} failed");
+
+            // The wait Google asks for, unless it runs past the time a message is news.
+            google.Result = notTaken with { RetryAfter = TimeSpan.FromMinutes(1) };
+            await ArrivesAsync(Arrive(world, dad, "Later"));
+            await Waiting(1, "a push told to wait");
+            Check(pauses.Single() == TimeSpan.FromMinutes(1), "the wait Google asks for was not kept");
+            google.Result = taken;
+            over.Release();
+            await Expect("a push told to wait", "message Later", "message Later");
+            google.Result = notTaken with { RetryAfter = TimeSpan.FromHours(1) };
+            await ArrivesAsync(Arrive(world, dad, "Three"));
+            await Expect("a push told to wait an hour", "message Three");
+
+            // Google may have it (a timeout, a gateway's answer): the phone could show it twice.
+            google.Result = new(PushOutcome.Failed);
+            await ArrivesAsync(Arrive(world, dad, "Four"));
+            await Expect("a push Google may have", "message Four");
+
+            // Read meanwhile, at its service or privately: it does not go, though a newer message came after the read.
+            await ReadAsync(dad);
+            await Expect("the reads so far", "read");
+            google.Result = notTaken;
+            await ArrivesAsync(Arrive(world, dad, "Five"));
+            await Waiting(1, "a push waiting as its conversation is read");
+            google.Result = taken;
+            await ReadAsync(dad);
+            await ArrivesAsync(Arrive(world, dad, "Six"));
+            await Tried(3, "the arrival after the read");
+            over.Release();
+            await Expect("a push whose conversation was read", "message Five", "read", "message Six");
+            await ReadAsync(dad);
+            await Expect("the read after it", "read");
+            google.Result = notTaken;
+            var seventh = Arrive(world, dad, "Seven");
+            await ArrivesAsync(seventh);
+            await Waiting(1, "a push waiting as its conversation is read privately");
+            google.Result = taken;
+            await Reached(events.AppendShared(rows.ReadHere((dad, seventh.Timestamp))), "the private read");
+            await Tried(2, "the private read's sync");
+            over.Release();
+            await Expect("a push read privately", "message Seven", "sync");
+
+            // Two waiting in one conversation, neither of them read: both go.
+            google.Result = notTaken;
+            await ArrivesAsync(Arrive(world, greg, "Eight"));
+            await ArrivesAsync(Arrive(world, greg, "Nine"));
+            await Waiting(2, "two pushes waiting");
+            google.Result = taken;
+            over.Release();
+            await Tried(3, "the first of two");
+            over.Release();
+            await Expect("two not taken", "message Eight", "message Nine", "message Eight", "message Nine");
+
+            // A read that did not go is sent again, unless the phone was told of something newer since.
+            google.Result = notTaken;
+            await ReadAsync(greg);
+            await Waiting(1, "a read not taken waiting");
+            google.Result = taken;
+            over.Release();
+            await Expect("a read not taken", "read", "read");
+            await ArrivesAsync(Arrive(world, greg, "Ten"));
+            await Expect("that arrival", "message Ten");
+            google.Result = notTaken;
+            await ReadAsync(greg);
+            await Waiting(1, "a read waiting as something newer comes");
+            google.Result = taken;
+            await ArrivesAsync(Arrive(world, greg, "Eleven"));
+            await Tried(2, "the newer arrival");
+            over.Release();
+            await Expect("a read older than the newest told", "read", "message Eleven");
+
+            // The phone came to the front, where it shows the message itself.
+            google.Result = notTaken;
+            await ArrivesAsync(Arrive(world, greg, "Twelve"));
+            await Waiting(1, "a push waiting as the phone opens");
+            (inFront, google.Result) = (true, taken);
+            over.Release();
+            await Expect("a push the phone no longer needs", "message Twelve");
+            Console.WriteLine("PASS A push Google certainly did not take is tried again a few times without holding up another, never one it may have, and not once its conversation was read, something newer was told or the phone came to the front");
         }
         finally { Directory.Delete(folder, true); }
     }
@@ -1080,6 +1298,54 @@ internal static class PushChecks
         finally { Directory.Delete(folder, true); }
         Check(lines.All(line => !line.Contains("test-project", StringComparison.Ordinal) && !line.Contains("123456", StringComparison.Ordinal)), "a project reached the log");
         Console.WriteLine("PASS The key is tried with a validate_only send to a topic: Google taking it, the API turned off (by its words or its reason), an account that may not send, a refused key, and no answer are told apart, and the switch keeps nothing for the API or the account");
+    }
+
+    // Which failures leave no doubt that Google never took a push: nothing reached it (no connection, no access token),
+    // or it answered that it would not take it now. After any other the phone may have the push.
+    private static async Task NotTakenAsync()
+    {
+        using var rsa = RSA.Create(2048);
+        async Task<PushResult> SendWith(Action<ServerPageChecks.GoogleStandIn> answer)
+        {
+            var google = new ServerPageChecks.GoogleStandIn();
+            answer(google);
+            var (setup, _, _) = FirebaseTransport.Read(ServerPageChecks.FirebaseSettings(), ServerPageChecks.FirebaseKey(rsa), _ => { }, new HttpClient(google) { Timeout = TimeSpan.FromMilliseconds(300) });
+            using var transport = (FirebaseTransport)setup!.Transport;
+            return await transport.SendWithStatusAsync("token", "sealed", true, PushCollapse.None);
+        }
+        foreach (var status in new[] { System.Net.HttpStatusCode.Unauthorized, System.Net.HttpStatusCode.TooManyRequests, System.Net.HttpStatusCode.InternalServerError, System.Net.HttpStatusCode.ServiceUnavailable })
+            Check(await SendWith(g => g.SendAnswer = status) is { Outcome: PushOutcome.Failed, NotTaken: true } said && said.Status == (int)status, $"{status} is Google not taking it");
+        Check((await SendWith(g => g.SendAnswer = System.Net.HttpStatusCode.TooManyRequests)).RetryAfter == TimeSpan.FromMinutes(1), "too many, with no time given, waits a minute");
+        Check(await SendWith(g => { g.SendAnswer = System.Net.HttpStatusCode.ServiceUnavailable; g.RetryAfter = TimeSpan.FromSeconds(45); }) is { RetryAfter: { TotalSeconds: 45 } }, "the wait Google asks for");
+        Check(await SendWith(g => g.TokenAnswer = System.Net.HttpStatusCode.ServiceUnavailable) is { NotTaken: true, Status: 503 }, "no access token just now, so nothing was sent");
+        foreach (var error in new[] { HttpRequestError.NameResolutionError, HttpRequestError.ConnectionError, HttpRequestError.SecureConnectionError, HttpRequestError.ProxyTunnelError })
+            Check(await SendWith(g => g.SendFailure = new HttpRequestException(error)) is { Outcome: PushOutcome.Failed, NotTaken: true, Status: 0 }, $"{error} never reached Google");
+        foreach (var status in new[] { System.Net.HttpStatusCode.BadRequest, System.Net.HttpStatusCode.Forbidden, System.Net.HttpStatusCode.BadGateway, System.Net.HttpStatusCode.GatewayTimeout })
+            Check(await SendWith(g => g.SendAnswer = status) is { Outcome: PushOutcome.Failed, NotTaken: false }, $"{status} tried again");
+        Check(await SendWith(g => g.TokenAnswer = System.Net.HttpStatusCode.BadRequest) is { Outcome: PushOutcome.Failed, NotTaken: false }, "a key Google refuses tried again");
+        foreach (var error in new[] { HttpRequestError.Unknown, HttpRequestError.ResponseEnded, HttpRequestError.InvalidResponse })
+            Check(await SendWith(g => g.SendFailure = new HttpRequestException(error)) is { Outcome: PushOutcome.Failed, NotTaken: false }, $"{error} after the push may have been written");
+        Check(await SendWith(g => g.SlowSend = true) is { Outcome: PushOutcome.Failed, NotTaken: false }, "a push that timed out may have been taken");
+        Check(await SendWith(g => g.SendAnswer = System.Net.HttpStatusCode.NotFound) is { Outcome: PushOutcome.Gone, NotTaken: false }, "a token that is gone tried again");
+        // Over a real connection, as .NET itself names it: broken off once the push was read, or before it could be
+        // written (the encryption never agreed).
+        using (var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+        {
+            listener.Start();
+            var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            foreach (var scheme in new[] { "http", "https" })
+            {
+                var taking = Task.Run(async () =>
+                {
+                    using var connection = await listener.AcceptTcpClientAsync();
+                    Check(await connection.GetStream().ReadAsync(new byte[4096]) > 0, "nothing came before the connection broke");
+                    connection.LingerState = new(true, 0);
+                });
+                Check(await SendWith(g => g.SendTo = $"{scheme}://127.0.0.1:{port}/") is { Outcome: PushOutcome.Failed } broken && broken.NotTaken == (scheme == "https"), $"a connection lost over {scheme}");
+                await taking;
+            }
+        }
+        Console.WriteLine("PASS A push is known not to have been taken when nothing reached Google or it answered 401, 429, 500 or 503, with the wait it asks for, and never after a timeout, a gateway's answer or a connection lost midway");
     }
 
     // A phone whose package the project lacks says so with an empty token (the phone already does): kept beside the

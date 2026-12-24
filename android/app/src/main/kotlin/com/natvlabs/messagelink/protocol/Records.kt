@@ -730,8 +730,9 @@ data class GroupOptions(
     val heartbeat: Boolean = false)
 
 /**
- * What a push says once opened (PushNotifier's PushMessage): a new message, or a conversation read elsewhere. [whole]: [text] is the message's own words,
- * uncut, and it carries nothing else (false from a server that doesn't say).
+ * What a push says once opened (PushNotifier's PushMessage): a new message, or a conversation read elsewhere, whose [at] is the newest message this phone
+ * was told of (none for one deleted or filed as spam, or from an older server). [whole]: [text] is the message's own words, uncut, and it carries nothing
+ * else (false from a server that doesn't say).
  */
 @Serializable
 data class PushMessage(

@@ -153,6 +153,10 @@ internal sealed class DevicePush(Func<PushSetup?> setupNow, PushRegistry registr
 /// <para><b>Off the log's reading.</b> Pushes wait in one bounded queue for Firebase, each send up to its timeout, so
 /// the log is read at its own pace; one that does not fit is dropped and counted. A resync after the feed opened (this
 /// reader fell behind) is logged.</para>
+/// <para><b>Tried again.</b> A push Google certainly did not take (<see cref="PushResult.NotTaken"/>) goes back into
+/// the queue up to three times, each after a longer pause and none past the time its message is news. One it may have
+/// is never repeated: the phone could show the message twice. Before each further try, what has happened meanwhile
+/// decides whether it still says anything (StillWanted).</para>
 /// </remarks>
 internal sealed class PushNotifier : IAsyncDisposable
 {
@@ -165,10 +169,20 @@ internal sealed class PushNotifier : IAsyncDisposable
     // not sent.
     private const int ToldLimit = 1000;
     private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(10);
+    // Firebase asks for ten seconds before a first retry, and longer each time.
+    private static readonly TimeSpan[] RetryPauses = [TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(90)];
 
-    private sealed record Outgoing(string DeviceId, PushMessage Push, bool Urgent);
-    // The newest message a phone was told of in a conversation, and whether it has been woken for a private read of it.
-    private readonly record struct Told(DateTimeOffset Newest, bool Woken = false);
+    // Tried: how many times Google has turned it down.
+    private sealed record Outgoing(string DeviceId, PushMessage Push, bool Urgent, int Tried = 0)
+    {
+        public DateTimeOffset Since { get; } = DateTimeOffset.UtcNow;
+    }
+    // The messages a phone was told of in a conversation since it was last read, oldest and newest, and whether it has
+    // been woken for a private read of them.
+    private readonly record struct Told(DateTimeOffset Oldest, DateTimeOffset Newest, bool Woken = false)
+    {
+        public Told With(DateTimeOffset at) => new(Woken || at < Oldest ? at : Oldest, at > Newest ? at : Newest);
+    }
 
     private readonly EventLog events;
     private readonly IChatReader chats;
@@ -184,14 +198,15 @@ internal sealed class PushNotifier : IAsyncDisposable
     private readonly PushHealth? health;
     private readonly Action<string> log;
     private readonly CancellationTokenSource stopping = new();
-    // Two writers: the log's reader, and a burst's wake once the user has stopped sending (BurstAsync).
+    // Written by the log's reader, a burst's wake once the user has stopped sending (BurstAsync), and a push tried again.
     private readonly Channel<Outgoing> outgoing = Channel.CreateBounded<Outgoing>(new BoundedChannelOptions(QueueLimit) { SingleReader = true });
     // A burst of the user's own sends, per device: when the last came, in which conversation, when the last urgent wake
     // went, and whether one is waiting.
     private sealed class Burst { public DateTimeOffset LastSend, LastWake = DateTimeOffset.MinValue; public string Chat = ""; public bool Waiting; }
     private readonly Dictionary<string, Burst> bursts = new(StringComparer.Ordinal);
     private readonly Task reading, sending, beating;
-    // Conversations a phone was told of and not yet told were read, by device. Only the log's reader touches it.
+    // Conversations a phone was told of and not yet told were read, by device. Only the log's reader changes it; the
+    // sender looks before it tries a push again.
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, Told>> told = new(StringComparer.Ordinal);
     // Outgoing echoes can be announced again as their send settles. A receipt must not become a new phone wake for
     // every status transition.
@@ -201,7 +216,7 @@ internal sealed class PushNotifier : IAsyncDisposable
     // announcement is judged. Only the log's reader touches it.
     private readonly Dictionary<(string Chat, string Message), DateTimeOffset> judgedOnce = [];
     private readonly Queue<((string Chat, string Message) Key, DateTimeOffset Until)> judgedOrder = new();
-    private int sent, failed, dropped, resyncs;
+    private int sent, failed, dropped, resyncs, retrying;
     private long through, queued, finished;
 
     /// <param name="localKey">The key the clients file their shared rows under (the server's state's identity), read
@@ -238,11 +253,15 @@ internal sealed class PushNotifier : IAsyncDisposable
     /// pushes show nothing.</summary>
     internal TimeSpan BurstSpacing { get; set; } = TimeSpan.FromMinutes(10);
 
+    /// <summary>How the pause before a push is tried again is waited out; the harness ends it when it likes.</summary>
+    internal Func<TimeSpan, CancellationToken, Task> RetryWait { get; set; } = Task.Delay;
+
     /// <summary>The sequence number of the last item of the log this has finished with (judged, and its pushes queued);
     /// the harness waits on it.</summary>
     internal long Through => Volatile.Read(ref through);
 
-    /// <summary>Whether every push queued so far has been sent, or has failed; the harness waits on it.</summary>
+    /// <summary>Whether every push queued so far has been sent, or has failed, with none waiting to be tried again; the
+    /// harness waits on it.</summary>
     internal bool Settled => Volatile.Read(ref finished) == Volatile.Read(ref queued);
 
     /// <summary>The reading of the log, which ends with it; the harness waits on it.</summary>
@@ -288,7 +307,7 @@ internal sealed class PushNotifier : IAsyncDisposable
                     else if (change.Kind == RealtimeKind.ChatChanged)
                         foreach (var id in ChatsOf(change)) await MaybeReadAsync(id, token).ConfigureAwait(false);
                     else if (change.Kind == RealtimeKind.ChatDeleted)
-                        foreach (var id in ChatsOf(change)) Withdraw(id);
+                        foreach (var id in ChatsOf(change)) Withdraw(id, read: false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
                 catch (Exception failure)
@@ -397,7 +416,7 @@ internal sealed class PushNotifier : IAsyncDisposable
                 // same queue.
                 var waiting = told.GetOrAdd(device.DeviceId, _ => new(StringComparer.Ordinal));
                 if (waiting.Count >= ToldLimit) waiting.Clear();
-                waiting[chatId] = new(waiting.TryGetValue(chatId, out var before) && before.Newest > message.Timestamp ? before.Newest : message.Timestamp);
+                waiting[chatId] = waiting.TryGetValue(chatId, out var before) ? before.With(message.Timestamp) : new(message.Timestamp, message.Timestamp);
             }
         }
     }
@@ -451,19 +470,12 @@ internal sealed class PushNotifier : IAsyncDisposable
     // goes, quietly.
     private async Task MaybeReadAsync(string chatId, CancellationToken token)
     {
-        var waiting = told.Where(pair => pair.Value.ContainsKey(chatId)).Select(pair => pair.Key).ToArray();
-        if (waiting.Length == 0) return;
+        if (!told.Values.Any(chatsTold => chatsTold.ContainsKey(chatId))) return;
         var chat = await chats.GetChatAsync(chatId, token).ConfigureAwait(false);
         // Filed as spam after its arrival was told (Google's filter takes seconds): nothing about it notifies, so that
         // one goes too.
-        if (chat.IsSpam) { Withdraw(chatId); return; }
-        if (chat.UnreadCount > 0) return;
-        foreach (var device in registry.All().Where(r => waiting.Contains(r.DeviceId)))
-        {
-            if (told.TryGetValue(device.DeviceId, out var chatsTold)) chatsTold.TryRemove(chatId, out _);
-            // A phone in front reads the change itself.
-            if (!inFront(device.DeviceId)) Enqueue(new(device.DeviceId, new PushMessage(1, "read", chatId), Urgent: false));
-        }
+        if (chat.IsSpam) { Withdraw(chatId, read: false); return; }
+        if (chat.UnreadCount == 0) Withdraw(chatId, read: true);
     }
 
     // The read-here row changed: each phone with a conversation a mark now covers is woken once, whatever it covers, as one
@@ -485,13 +497,15 @@ internal sealed class PushNotifier : IAsyncDisposable
         }
     }
 
-    // A conversation a phone was told of, gone from the list: a notification still offering Reply goes too. Sent to a
-    // phone in front as well, whose list takes the change but leaves the notification.
-    private void Withdraw(string chatId)
+    // A conversation a phone was told of, read or gone from the list: its notification goes. Sent to a phone in front as
+    // well, whose list takes the change but leaves the notification. Android can hold this push past a newer message's,
+    // so a read says how far the phone was told, and the phone keeps what is newer; one gone says nothing, and
+    // everything of it goes, a notification still offering Reply too.
+    private void Withdraw(string chatId, bool read)
     {
         foreach (var device in registry.All())
-            if (told.TryGetValue(device.DeviceId, out var chatsTold) && chatsTold.TryRemove(chatId, out _))
-                Enqueue(new(device.DeviceId, new PushMessage(1, "read", chatId), Urgent: false));
+            if (told.TryGetValue(device.DeviceId, out var chatsTold) && chatsTold.TryRemove(chatId, out var one))
+                Enqueue(new(device.DeviceId, new PushMessage(1, "read", chatId, At: read ? one.Newest : null), Urgent: false));
     }
 
     private static IEnumerable<string> ChatsOf(RealtimeEvent change) =>
@@ -645,14 +659,61 @@ internal sealed class PushNotifier : IAsyncDisposable
             await registry.RemoveAsync(device.DeviceId, "device_unpaired", device.Token).ConfigureAwait(false);
             return;
         }
-        if (await DeliverAsync(next.Push, device, transport, registry, health, next.Urgent, CollapseOf(next.Push.Kind), token).ConfigureAwait(false) is not { } result)
+        if (next.Tried > 0 && !StillWanted(next))
+        {
+            log($"push skipped kind={next.Push.Kind} reason=out_of_date tried={next.Tried}");
+            return;
+        }
+        // One push counts once against its phone, however often it is tried.
+        if (await DeliverAsync(next.Push, device, transport, registry, next.Tried == 0 ? health : null, next.Urgent, CollapseOf(next.Push.Kind), token).ConfigureAwait(false) is not { } result)
         {
             log($"push skipped kind={next.Push.Kind} reason=too_long");
             return;
         }
         var outcome = result.Outcome;
+        if (next.Tried > 0 && outcome != PushOutcome.Failed) health?.Report(device.DeviceId, result);
         if (outcome == PushOutcome.Sent) Interlocked.Increment(ref sent); else Interlocked.Increment(ref failed);
-        log($"push sent kind={next.Push.Kind} outcome={outcome.ToString().ToLowerInvariant()} total={Volatile.Read(ref sent)} failed={Volatile.Read(ref failed)}{(next.Push.Quiet == true ? " quiet=yes" : "")}{(next.Push.Kind == "sync" && next.Urgent ? " urgent=yes" : "")}");
+        log($"push sent kind={next.Push.Kind} outcome={outcome.ToString().ToLowerInvariant()} total={Volatile.Read(ref sent)} failed={Volatile.Read(ref failed)}{(next.Push.Quiet == true ? " quiet=yes" : "")}{(next.Push.Kind == "sync" && next.Urgent ? " urgent=yes" : "")}{(next.Tried > 0 ? $" tried={next.Tried}" : "")}");
+        if (result.NotTaken) TryAgain(next, result.RetryAfter);
+    }
+
+    // Back into the queue after a pause, waited out apart from it so no other push waits too. A heartbeat is not
+    // repeated: the next is its own second try.
+    private void TryAgain(Outgoing next, TimeSpan? asked)
+    {
+        if (next.Push.Kind == "heartbeat" || next.Tried >= RetryPauses.Length) return;
+        var pause = asked is { } wait && wait > RetryPauses[next.Tried] ? wait : RetryPauses[next.Tried];
+        if (DateTimeOffset.UtcNow + pause - next.Since > Fresh || Volatile.Read(ref retrying) >= QueueLimit) return;
+        Interlocked.Increment(ref retrying);
+        Interlocked.Increment(ref queued);
+        _ = WaitedAsync(stopping.Token);
+
+        async Task WaitedAsync(CancellationToken token)
+        {
+            try
+            {
+                await RetryWait(pause, token).ConfigureAwait(false);
+                Enqueue(next with { Tried = next.Tried + 1 });
+            }
+            catch (OperationCanceledException) { }
+            finally { Interlocked.Decrement(ref retrying); Interlocked.Increment(ref finished); }
+        }
+    }
+
+    // Whether a push that waited still says something: not a message read since (at its service or privately, with or
+    // without a newer one after it) or on a phone now in front, which shows its messages itself, nor a read older than
+    // a message told since. Asked as it is about to go, so whatever the log's reader queues for the conversation
+    // afterwards goes after it.
+    private bool StillWanted(Outgoing next)
+    {
+        Told? unread = told.TryGetValue(next.DeviceId, out var chatsTold) && chatsTold.TryGetValue(next.Push.ChatId, out var one) ? one : null;
+        return next.Push.Kind switch
+        {
+            "message" => unread is { Woken: false, Oldest: var oldest } && next.Push.At >= oldest && !inFront(next.DeviceId),
+            "read" => unread is null,
+            "reaction" or "sync" => !inFront(next.DeviceId),
+            _ => true,
+        };
     }
 
     /// <summary>

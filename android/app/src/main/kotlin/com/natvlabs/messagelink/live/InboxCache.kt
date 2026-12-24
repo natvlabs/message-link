@@ -137,7 +137,16 @@ data class KeptStandIn(
  */
 @Serializable
 data class KeptReply(val chatId: String, val text: String, val messengerScope: String? = null, val actionId: String? = null) {
+    /** Whether the words can go in their draft with [scope]'s as the first Messenger account: always, but for one of another first account's conversations. */
+    fun belongsTo(scope: String?): Boolean = messengerScope == null || !DraftRows.needsScope(chatId) || messengerScope == scope
+
     companion object {
+        /** [text] for [chatId]'s draft with [scope]'s as the first Messenger account; null when the conversation is that account's and it is not known. */
+        fun of(chatId: String, text: String, scope: String?, actionId: String?): KeptReply? {
+            val owner = if (DraftRows.needsScope(chatId)) scope ?: return null else null
+            return KeptReply(chatId, text, owner, actionId)
+        }
+
         /** [now] with [reply], unless a notification reply's words under the same action id are there already. */
         fun adding(now: List<KeptReply>, reply: KeptReply): List<KeptReply> =
             if (reply.actionId != null && now.any { it.actionId == reply.actionId }) now else now + reply

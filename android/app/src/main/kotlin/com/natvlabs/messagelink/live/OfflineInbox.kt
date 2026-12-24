@@ -1,6 +1,7 @@
 package com.natvlabs.messagelink.live
 
 import com.natvlabs.messagelink.protocol.ChatSummary
+import com.natvlabs.messagelink.protocol.PushMessage
 import com.natvlabs.messagelink.push.Merges
 import java.time.Instant
 
@@ -12,17 +13,20 @@ import java.time.Instant
  */
 class OfflineInbox(private val head: Remembered) {
     private val view = SharedView(head.shared, head.profile, head.messengerScope)
+    private val rows: Map<String, ChatSummary> by lazy { head.chats.associateBy { it.id } }
 
-    /** The kept conversations, in the order the list kept them. */
-    val chats: List<ChatSummary> get() = head.chats
-    val byId: Map<String, ChatSummary> by lazy { head.chats.associateBy { it.id } }
+    /** The kept conversations, in the order the list kept them, with the names given on any device as the list draws them: titles and people's names. */
+    val chats: List<ChatSummary> by lazy { head.chats.map(::named) }
+    val byId: Map<String, ChatSummary> by lazy { chats.associateBy { it.id } }
     val profile: String? get() = head.profile
     val messengerScope: String? get() = head.messengerScope
 
     fun chat(id: String): ChatSummary? = byId[id]
 
-    /** [chat] with the names given on any device, as the list draws it: its title, and its people's names. */
-    fun named(chat: ChatSummary): ChatSummary = NameRows.named(chat, view)
+    /** [id]'s row with its service's own names: only for finding who a push or a message names, as both carry those. */
+    fun served(id: String): ChatSummary? = rows[id]
+
+    private fun named(chat: ChatSummary): ChatSummary = NameRows.named(chat, view)
 
     /** The name given to [chat] on any device; null when none was, and the service's title stands. */
     fun givenName(chat: ChatSummary): String? = view.name(AvatarRows.idOf(chat))
@@ -37,7 +41,7 @@ class OfflineInbox(private val head: Remembered) {
     val merges: Merges by lazy { runCatching { Merges.of(merged) }.getOrDefault(Merges.none) }
 
     /** The merges over the rows the head keeps (MergedConversation): a member it does not keep may still be on the list the phone draws. */
-    val merged: List<MergedConversation> by lazy { MergedConversation.all(view, byId, MergedConversation.Rows.Newest) }
+    val merged: List<MergedConversation> by lazy { MergedConversation.all(view, rows, MergedConversation.Rows.Newest) }
 
     /** The merge naming [chatId] among its members; null when it is in none. */
     fun mergeOf(chatId: String): MergedConversation? = merged.firstOrNull { merge -> merge.merge.members.any { it.id == chatId } }
@@ -58,6 +62,21 @@ class OfflineInbox(private val head: Remembered) {
     fun mergedRow(merge: MergedConversation, readHere: Map<String, Instant> = emptyMap()): MergedRow =
         merge.row(view, Instant.now()) { ListState.shown(it, view, readHere) }
 
+    /**
+     * What Remind me later is set for at [now], as the list shows it: a merge's own under its name, never a member's. The head keeps only the newest
+     * conversations: one it doesn't keep is known by the reminder [held] for it, and gets the time its row has now.
+     */
+    fun reminders(now: Instant, held: List<KeptReminder> = emptyList()): List<KeptReminder> {
+        val folded = merged.flatMapTo(HashSet()) { it.ids }
+        val merges = merged.mapNotNull { merge ->
+            merge.preferences(view, now).snoozedUntil?.let { KeptReminder(merge.id, if (merge.merge.voiceCalls != null) named(merge.members.first()).title else merge.merge.title, it) }
+        }
+        val alone = chats.filter { it.id !in folded }.mapNotNull { chat -> ConversationPreferences.of(chat, view, now).snoozedUntil?.let { KeptReminder(chat.id, chat.title, it) } }
+        val older = held.filter { it.chatId !in rows && it.chatId !in folded && merged.none { merge -> merge.id == it.chatId } }
+            .mapNotNull { kept -> view.snooze(kept.chatId)?.takeIf { it.isAfter(now) }?.let { kept.copy(at = it) } }
+        return merges + alone + older
+    }
+
     /** Archived as the list shows a conversation (ConversationPreferences). */
     fun archived(chat: ChatSummary): Boolean = ConversationPreferences.archived(chat, view)
 
@@ -73,4 +92,20 @@ class OfflineInbox(private val head: Remembered) {
             ServerStore(context).read()?.let { of(InboxCache(context, it)) }
         }.getOrNull()
     }
+}
+
+/** What a push's notification calls its conversation and the person who wrote or reacted. */
+internal class Called(val title: String, val sender: String)
+
+/**
+ * [push]'s names as the list shows them: one given on any device in place of the service's, which the push carries. As pushed for a conversation the phone
+ * keeps no row of, and for a group's writer when two members go by that name, as the push doesn't say which wrote.
+ */
+internal fun OfflineInbox?.called(push: PushMessage): Called {
+    val title = push.title ?: push.sender ?: "Message Link"
+    val sender = push.sender ?: title
+    val chat = this?.served(push.chatId) ?: return Called(title, sender)
+    val given = givenName(chat)
+    val writer = if (!push.group) given else chat.participants.filter { it.isSelf != true && it.displayName == sender }.singleOrNull()?.let { givenName(chat, it.id) }
+    return Called(given ?: title, writer ?: sender)
 }

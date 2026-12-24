@@ -1656,6 +1656,20 @@ person reacting, `text` is a notification preview and `at` is the event time. It
 state. Older phones ignore this kind and older Windows clients ignore the optional reaction fields. An older server
 sends neither, so reaction alerts start when both the server and the receiving device have updated.
 
+A `read` push takes away the notifications of a conversation read on another device, on a phone in front too. Its `at`
+is the time of the newest message the phone was sent. Android can hold this push past a newer message, so the phone
+clears only messages no newer than `at` and reactions shown before the push was sent. Reminders and scheduled message
+notices stay. With no `at`, everything of that conversation goes: it was deleted or filed as spam, or the server is
+older. Older phones ignore `at`.
+
+A `backup` push names no conversation. It says no backup has worked for two days, and the phone shows that in its
+"Server status" category. Older phones ignore it.
+
+The server sends a push again only when Google certainly did not take it: it could not connect or get an access token,
+or Google answered 401, 429, 500 or 503. It tries up to three more times, after 10, 30 and 90 seconds or the wait Google
+asks for, and never more than 10 minutes after the first. A push that timed out or failed in any other way is not
+repeated, because the phone could show the message twice. A message read meanwhile is not sent again.
+
 | Method | Since | Kind | Params | Result |
 | --- | --- | --- | --- | --- |
 | `push.offer` | 22 | read | none | PushOffer |
