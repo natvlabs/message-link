@@ -521,7 +521,7 @@ Open **Settings → Other messaging apps** for the same list. Turn off **Server 
 
 ### Private reading {#private-reading}
 
-Private reading is on by default for Google Messages, Messenger, Google Voice and Instagram. It hides your typing and withholds read receipts. Chats appear read across Message Link devices and the console but unread to the service and other person. Replying sends no read receipt either. Message Link skips previews of others' links.
+Private reading is on by default for Google Messages, Messenger, Google Voice and Instagram. It hides your typing and withholds read receipts. Chats appear read across Message Link devices and the console but unread to the service and other person. Message Link sends no read receipt when you reply and skips previews of others' links.
 
 To send typing and read receipts on a service, turn it off in **Settings → Messaging → Private reading**. Google Voice has neither, so turning it off there only marks chats read in your Google Voice account. With it off for Messenger, sending a message also marks the chat read. Scheduled messages never do.
 

@@ -9,8 +9,8 @@ namespace MessageLink.Server;
 /// What the server knows of its clients (<c>client.state</c>): whether anybody is looking, whether a dialog is open,
 /// which services are read privately and whether link previews may be fetched. The host's own code reads these here
 /// instead of from the window's objects: <see cref="IAppPresence"/> for Instagram's poll, <see cref="IClientBusy"/> for
-/// the Google sign-in keeper, <see cref="Reading"/> for the routers' private-reading safety net and
-/// <see cref="LinkPreviews"/> for the cards the host fetches.
+/// the Google sign-in keeper, <see cref="Reading"/> for what the routers refuse and whether a send may mark its
+/// conversation read, and <see cref="LinkPreviews"/> for the cards the host fetches.
 /// </summary>
 /// <remarks>
 /// <para><b>Combined, fail closed.</b> Over the connections that have stated something: present and busy if any is; a
@@ -23,9 +23,10 @@ namespace MessageLink.Server;
 /// (protected, small, results only) so a headless server that restarts begins from it. Never known: every service
 /// private and link previews off, the most restrictive answers.</para>
 /// <para>Where the client and the server share a process the client states its truth a moment after the server starts.
-/// Until then the server is at the defaults, which only affect a call that skips the client's gate (refused as
-/// unadmitted) and a card fetched ahead (not fetched); the gate and the settings stay the authority on the
-/// client.</para>
+/// Until then the server goes by the saved answer, and with none saved by the most restrictive: a read or typing that
+/// skips the client's gate is refused as unadmitted, a send marks nothing read and no card is fetched ahead. The
+/// client's gate stays the authority on its own reads and typing. Whether a send may mark its conversation read is
+/// decided on the server alone, from <see cref="Reading"/> (PrivateReadingGate.SendMarksRead).</para>
 /// </remarks>
 public sealed class ServerClientState : IClientStateSink, IAppPresence, IClientBusy
 {
@@ -60,8 +61,9 @@ public sealed class ServerClientState : IClientStateSink, IAppPresence, IClientB
         if (remembered is not null) saved = Describe(Words(reading), linkPreviews);
     }
 
-    /// <summary>The server's private-reading choice, which the routers' safety net reads. Set only from what clients
-    /// state.</summary>
+    /// <summary>The server's private-reading choice. The routers refuse an unadmitted read or typing by it, and by it
+    /// decide whether a send may mark its conversation read. Set only from what clients state; until one has, the saved
+    /// answer, or every service private.</summary>
     public PrivateReading Reading => reading;
 
     public bool Present { get { lock (gate) return present; } }
