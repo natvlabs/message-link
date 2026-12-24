@@ -50,7 +50,7 @@ public sealed record GoogleSimChip(string Label, string? Color)
 }
 
 /// <summary>
-/// One cookie of the Google sign-in browser, as that browser held it, so a host can rebuild a profile of its own.
+/// One cookie of the Google sign-in browser, as that browser held it. Older clients send them; no host uses them.
 /// <paramref name="Domain"/> has no leading dot; <paramref name="HostOnly"/> says whether the cookie belongs to that
 /// host alone (accounts.google.com's own, every <c>__Host-</c> cookie) or to the domain and its subdomains.
 /// <paramref name="SameSite"/> is None, Lax or Strict, or null when the browser did not say; <paramref name="Expires"/>
@@ -110,10 +110,9 @@ public interface IGoogleMessagesAccount
     Task SignInAsync(IReadOnlyDictionary<string, string> cookies, IProgress<string> pairingEmoji, CancellationToken cancellationToken, bool asNewDevice = false);
 
     /// <summary>
-    /// The same sign-in, also handing over every Google cookie the sign-in browser held
-    /// (<see cref="GoogleProfileCookie"/>), for a host that keeps a browser profile of its own to renew from. A port
-    /// that keeps no profile ignores them, which is what this default does: the pairing needs only
-    /// <paramref name="cookies"/>. Only a client of a server sends any.
+    /// The same sign-in from an older client, which also hands over every Google cookie its sign-in browser held
+    /// (<see cref="GoogleProfileCookie"/>). They are ignored, which is what this default does: the pairing needs only
+    /// <paramref name="cookies"/>.
     /// </summary>
     Task SignInAsync(IReadOnlyDictionary<string, string> cookies, IProgress<string> pairingEmoji, CancellationToken cancellationToken, bool asNewDevice,
         IReadOnlyList<GoogleProfileCookie>? profileCookies) => SignInAsync(cookies, pairingEmoji, cancellationToken, asNewDevice);

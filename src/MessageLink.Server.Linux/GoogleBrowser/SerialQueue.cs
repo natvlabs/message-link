@@ -5,7 +5,7 @@ namespace MessageLink.Server.Linux;
 /// <summary>
 /// One thread that runs the work it is given in order, and whose awaits come back to it: what the keeper's decisions
 /// run on (its state is a single thread's, as the window's interface thread and the Windows server's STA thread give
-/// it). Plain .NET: on Linux there is no browser thread to borrow, since each renewal's Chromium is its own process.
+/// it). Plain .NET: on Linux there is no browser thread to borrow, since Chrome is a process of its own.
 /// </summary>
 internal sealed class SerialQueue : IDisposable
 {

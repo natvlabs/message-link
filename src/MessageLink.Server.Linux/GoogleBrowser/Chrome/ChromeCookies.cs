@@ -7,19 +7,19 @@ namespace MessageLink.Server.Linux;
 
 /// <summary>
 /// What a read of Chrome's cookie store found: the cookies a service needs (by the rules of its
-/// <see cref="ChromiumRenewalTarget"/>, Messages' unless the read says otherwise, each from the host it is accepted
+/// <see cref="ChromeCookieTarget"/>, Messages' unless the read says otherwise, each from the host it is accepted
 /// from), and how long Chrome was told to keep <c>__Secure-1PSIDTS</c>. Credentials: the type prints only its name, and
 /// the values go nowhere but the pairing, the add and the in-place adoption.
 /// </summary>
-internal sealed record ChromeCookieRead(Dictionary<string, string> Cookies, string SidtsLifetime, ChromiumRenewalTarget? Target = null)
+internal sealed record ChromeCookieRead(Dictionary<string, string> Cookies, string SidtsLifetime, ChromeCookieTarget? Target = null)
 {
     /// <summary>The value of <c>__Secure-1PSIDTS</c>, or null. Compared with the one before, in memory, and
     /// dropped.</summary>
     public string? Sidts => Cookies.TryGetValue("__Secure-1PSIDTS", out var value) ? value : null;
 
     /// <summary>Whether every cookie a sign-in needs is there (by the rules of <see cref="Target"/>,
-    /// <see cref="ChromiumRenewalTarget.Messages"/> when none is given).</summary>
-    public bool Complete => (Target ?? ChromiumRenewalTarget.Messages).IsComplete(Cookies);
+    /// <see cref="ChromeCookieTarget.Messages"/> when none is given).</summary>
+    public bool Complete => (Target ?? ChromeCookieTarget.Messages).IsComplete(Cookies);
 
     public override string ToString() => nameof(ChromeCookieRead);
 }
@@ -30,10 +30,10 @@ internal interface IChromeCookieSource
 {
     /// <summary>Null when the store cannot be read at all right now (not made yet, locked past the retries,
     /// unreadable); an empty read when it holds nothing of Google's.</summary>
-    Task<ChromeCookieRead?> ReadAsync(string profileFolder, ChromiumRenewalTarget target, CancellationToken cancellationToken);
+    Task<ChromeCookieRead?> ReadAsync(string profileFolder, ChromeCookieTarget target, CancellationToken cancellationToken);
 
     /// <summary>Google Messages' cookies.</summary>
-    Task<ChromeCookieRead?> ReadAsync(string profileFolder, CancellationToken cancellationToken) => ReadAsync(profileFolder, ChromiumRenewalTarget.Messages, cancellationToken);
+    Task<ChromeCookieRead?> ReadAsync(string profileFolder, CancellationToken cancellationToken) => ReadAsync(profileFolder, ChromeCookieTarget.Messages, cancellationToken);
 }
 
 /// <summary>
@@ -66,10 +66,10 @@ internal sealed class ChromeCookieStore : IChromeCookieSource
     private static readonly byte[] Key = Rfc2898DeriveBytes.Pbkdf2(Encoding.ASCII.GetBytes("peanuts"), Encoding.ASCII.GetBytes("saltysalt"), 1, HashAlgorithmName.SHA1, 16);
     private static readonly byte[] Iv = Enumerable.Repeat((byte)' ', 16).ToArray();
 
-    /// <summary>Google Messages' cookies (<see cref="ChromiumRenewalTarget.Messages"/>).</summary>
-    public Task<ChromeCookieRead?> ReadAsync(string profileFolder, CancellationToken cancellationToken) => ReadAsync(profileFolder, ChromiumRenewalTarget.Messages, cancellationToken);
+    /// <summary>Google Messages' cookies (<see cref="ChromeCookieTarget.Messages"/>).</summary>
+    public Task<ChromeCookieRead?> ReadAsync(string profileFolder, CancellationToken cancellationToken) => ReadAsync(profileFolder, ChromeCookieTarget.Messages, cancellationToken);
 
-    public async Task<ChromeCookieRead?> ReadAsync(string profileFolder, ChromiumRenewalTarget target, CancellationToken cancellationToken)
+    public async Task<ChromeCookieRead?> ReadAsync(string profileFolder, ChromeCookieTarget target, CancellationToken cancellationToken)
     {
         var source = StorePath(profileFolder);
         if (source is null) return null;
@@ -144,9 +144,9 @@ internal sealed class ChromeCookieStore : IChromeCookieSource
 
     // The store's servers for a service, each with and without its dot: constants of this server's own, never anything
     // read from a page or a client.
-    internal static string HostList(ChromiumRenewalTarget target) => string.Join(", ", target.StoreHosts.SelectMany(host => new[] { "'." + host + "'", "'" + host + "'" }));
+    internal static string HostList(ChromeCookieTarget target) => string.Join(", ", target.StoreHosts.SelectMany(host => new[] { "'." + host + "'", "'" + host + "'" }));
 
-    private ChromeCookieRead ReadCopy(string source, string profileFolder, ChromiumRenewalTarget target)
+    private ChromeCookieRead ReadCopy(string source, string profileFolder, ChromeCookieTarget target)
     {
         var folder = Path.Combine(profileFolder, CopyFolder);
         if (OperatingSystem.IsWindows()) Directory.CreateDirectory(folder);
@@ -185,7 +185,7 @@ internal sealed class ChromeCookieStore : IChromeCookieSource
             }
             // Messages' read carries no target: it is the default read, and a fake that makes one says nothing of it
             // either.
-            return new ChromeCookieRead(cookies, sidtsLifetime, ReferenceEquals(target, ChromiumRenewalTarget.Messages) ? null : target);
+            return new ChromeCookieRead(cookies, sidtsLifetime, ReferenceEquals(target, ChromeCookieTarget.Messages) ? null : target);
         }
         finally
         {

@@ -7,13 +7,24 @@ using MessageLink.Core.Backend;
 using MessageLink.Core.Services;
 using MessageLink.Protocol;
 using MessageLink.Server.Linux;
-using static RemoteSignInChecks;
+using static RemoteSignInFakes;
 
 // Helpers shared by suites that run a dispatcher over a loopback pair: a tap on what the host sent, a journal store
 // that keeps every write, a wire with peers, and a search of a folder for strings that must never be written to it.
 [NotASuite("Helpers for suites that run a dispatcher over a loopback pair.")]
 internal static class RemoteSignInProtocolChecks
 {
+    // One of each sign-in shape on the wire, for the round trip every shape makes (ProtocolChecks).
+    internal static IEnumerable<(Type Type, object Value)> Samples()
+    {
+        yield return (typeof(RemoteSignInInputParams), new RemoteSignInInputParams([
+            new RemoteSignInInput(RemoteSignIn.Mouse, "mouseWheel", 12.5, 30.25, "left", 1, 2, 4, -120, 8, "Enter", "é 😀 x", 640, 480),
+            new RemoteSignInInput(RemoteSignIn.Text, Text: "sample") ]));
+        yield return (typeof(RemoteSignInInput), new RemoteSignInInput(RemoteSignIn.Key, "keyDown", 1, 2, "none", 0, 0, 0, 0, 2, "a", "t", 0, 0));
+        yield return (typeof(RemoteSignInFrame), new RemoteSignInFrame("QUJD", 1280, 700));
+        yield return (typeof(RemoteSignInResult), new RemoteSignInResult(12, RemoteSignInEncryption.On));
+    }
+
     internal sealed class SendTap(IFrameChannel inner) : IFrameChannel
     {
         private readonly List<string> sent = [];

@@ -5,7 +5,7 @@ namespace MessageLink.Server.Linux;
 /// <summary>
 /// The sign-in's display key. The display the person's browser draws on is closed to every client that has no key: Xvfb
 /// is started with <c>-auth</c> on a file in the browser's own 0700 profile folder
-/// (<see cref="ChromiumLauncher.SignInScript"/>), holding one MIT-MAGIC-COOKIE-1 of 16 random bytes made for the run,
+/// (<see cref="ChromeLauncher.Script"/>), holding one MIT-MAGIC-COOKIE-1 of 16 random bytes made for the run,
 /// and the browser is told the file by XAUTHORITY. The entry is for any address and any display number (family 0xFFFF,
 /// both empty), because the display number is only known once Xvfb has picked it. The cookie is never logged, and the
 /// file is deleted when the run ends. Residual: other processes of the server's own account (the helpers, a compromised
@@ -95,9 +95,8 @@ internal static class XAuthority
 }
 
 /// <summary>
-/// The one guard every Google sign-in on the server runs under (remote, or the legacy cookie hand-over), from its first
-/// step to the kept profile and the pairing it commits: no two interleave, so the profile the renewals use is always
-/// the one whose session was committed last.
+/// The one guard every Google sign-in on the server runs under, from its first step to the kept profile and the pairing
+/// it commits: no two interleave, so the profile the renewals use is always the one whose session was committed last.
 /// </summary>
 internal sealed class SignInGuard
 {
@@ -118,11 +117,9 @@ internal sealed class SignInGuard
 
 /// <summary>
 /// Whether the server shares its network namespace with the machine it runs on (<c>docker run --network host</c>). The
-/// sign-in's browser listens for DevTools on 127.0.0.1, which in a container of its own is reachable only from that
-/// container; on the host's it is reachable from every process on the machine, and a process that reads
-/// <c>/json/version</c> can drive the page the person is typing a password into. So the remote sign-in is refused there
-/// (<c>server google remote_signin refused reason=host_network</c>) unless <c>MESSAGES_REMOTE_SIGNIN_HOST_NETWORK=1</c>
-/// says it is wanted anyway. It is also offered only on positive proof of a namespace of its own
+/// person signing in types a password into Chrome's display, so the remote sign-in is refused there (<c>server google
+/// remote_signin refused reason=host_network</c>) unless <c>MESSAGES_REMOTE_SIGNIN_HOST_NETWORK=1</c> says it is wanted
+/// anyway. It is also offered only on positive proof of a namespace of its own
 /// (<c>MESSAGES_NETWORK_ISOLATED=1</c> from the install script, and interfaces that could be read and show no host
 /// bridge), else <c>network_unproven</c>. The interfaces in view tell the host's namespace: a container on a bridge
 /// sees <c>lo</c> and <c>eth0</c>; the host's namespace has the bridges and virtual pairs the container runtime makes

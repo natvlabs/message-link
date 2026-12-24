@@ -9,33 +9,22 @@ namespace MessageLink.Server.Linux;
 /// <summary>
 /// Google Messages on the Linux server, on only with the hidden <c>MESSAGES_GOOGLE=1</c>. Decided once at start, before
 /// anything is composed: a host asked for it that has no helper (or no restore) says so in one line and runs without
-/// it, refused rather than taking sign-ins it could not keep for two hours. A missing browser does not refuse it: a QR
-/// pairing needs none.
+/// it, refused rather than taking sign-ins it could not keep. Only the server's own Chrome signs in and renews; a
+/// server where that Chrome cannot run says so and still runs Google Messages, since a saved session needs no browser
+/// until Google refuses it.
 /// <para>
-/// The profiles go to <c>&lt;keys&gt;/Google</c>: a profile is a working sign-in, unsealed (Chromium's cookie store on
+/// The profiles go to <c>&lt;keys&gt;/Google</c>: a profile is a working sign-in, unsealed (Chrome's cookie store on
 /// Linux without a keyring is protected by its folder alone), so it sits with the other secrets on the keys volume,
 /// private to the server's account, never on the data folder.
 /// </para>
 /// </summary>
-internal sealed record LinuxGoogle(ChromiumGoogleBrowser Browser, string ProfilesRoot, IChromiumSignInLauncher? SignIn = null, ChromeGoogle? Chrome = null)
+internal sealed record LinuxGoogle(string ProfilesRoot, ChromeGoogle? Chrome = null)
 {
-    /// <summary>What the keeper renews through: the server's own Chrome when it runs one (Chrome on the server), else
-    /// the Chromium that is started for each renewal.</summary>
-    public IGoogleBrowser KeeperBrowser => Chrome is not null ? Chrome.Browser : Browser;
+    /// <summary>What the keeper renews through: the server's own Chrome, or without one a browser that says it
+    /// cannot.</summary>
+    public IGoogleBrowser KeeperBrowser => Chrome is not null ? Chrome.Browser : new UnavailableGoogleBrowser();
 
-    /// <summary>Whether this host signs Google Messages in in a browser of its own: the hand-over from a client's
-    /// window is then refused.</summary>
-    public bool RemoteSignInOffered => Chrome is not null ? Chrome.SignInOffered : SignIn is not null;
-
-    /// <summary>
-    /// Whether a sign-in handed up from a client's window is refused (<c>sign_in_use_server</c>). Always in Chrome
-    /// mode, offered sign-in or not: the hand-over would seed a profile by starting the browser with DevTools attached,
-    /// and no Chrome the server runs is ever started that way.
-    /// </summary>
-    public bool RefusesHandOver => Chrome is not null || RemoteSignInOffered;
-
-    /// <summary>The one guard every Google sign-in on this server (remote, or the legacy hand-over) runs
-    /// under.</summary>
+    /// <summary>The one guard every Google sign-in on this server runs under.</summary>
     public SignInGuard Guard { get; init; } = new();
 
     /// <summary>The server's own Chrome's sandbox as last read (<see cref="ChromeSandboxReading"/>); null when it runs
@@ -60,44 +49,22 @@ internal sealed record LinuxGoogle(ChromiumGoogleBrowser Browser, string Profile
     public Func<IReadOnlySet<string>?>? VoiceKept(LinuxServerKeys keys) =>
         VoiceRuns ? () => GoogleVoiceAccounts.SavedProfileIdsAsync(new FileKeyStateProtector(keys.StateKey)).GetAwaiter().GetResult() : null;
 
-    /// <summary>The one line a server that runs Google says it started with; <paramref name="options"/> decide both
-    /// words.</summary>
-    internal static string EnabledLine(LinuxServerOptions options) =>
-        $"server google enabled sandbox={(options.ChromiumNoSandbox ? "off" : "on")} headed={(options.ChromiumHeaded ? "yes" : "no")}";
-
     /// <param name="findXvfb">Where Xvfb is, or null; the harness gives its own answer. The real one looks in the
     /// browser's own folders.</param>
     /// <param name="interfaces">The network interfaces in view, or the real list; the harness gives its own.</param>
     public static LinuxGoogle? Prepare(LinuxServerOptions options, LinuxServerKeys keys, Action<string> log, Func<string?>? findXvfb = null, Func<IReadOnlyList<string>>? interfaces = null)
     {
         if (!options.Google) return null;
-        // Only the restore starts the keeper, and a sign-in nobody renews dies at two hours; a host that would take one
-        // and seed a browser for it anyway (ProfileKeepingGoogleAccount) without ever renewing it is refused instead.
+        // Only the restore starts the keeper, and a sign-in nobody renews does not last: a host that would take one
+        // without ever renewing it is refused instead.
         if (!options.Restore) { log("server google refused reason=no_restore"); return null; }
-        // Chrome mode (MESSAGES_GOOGLE_CHROME=1) has its own refusals (no_browser, no_xvfb, no_policy, no_helper):
-        // Chrome is never started without its policy. Refused, it is not what runs, and the host falls through to the
-        // lines below as a host without the switch would; the Chromium lines say what is left.
+        // Chrome has refusals of its own (no_browser, no_xvfb, no_policy, sandbox_unavailable): it is never started
+        // without its policy, and no other browser stands in for it.
         if (options.GoogleChrome && PrepareChrome(options, keys, log, findXvfb, interfaces) is { } chrome) return chrome;
-        // A missing browser, or a headed one with no Xvfb, does not refuse Google; it only leaves the browser-based
-        // ways (a Gaia pairing's renewal, the sign-in in the server's own browser) unavailable, said in a word at
-        // start. What was asked for is then not what runs, and the line below says what does.
-        var headed = options.ChromiumHeaded;
-        if (!File.Exists(options.Chromium)) { log("server google browser=none reason=no_browser"); headed = false; }
-        else if (headed && (findXvfb ?? (() => ChromiumLauncher.FindXvfb()))() is null) { log("server google browser headed=no reason=no_xvfb"); headed = false; }
         if (!File.Exists(HelperExecutables.PathFor(Helper))) { log("server google refused reason=no_helper"); return null; }
-        options = options with { ChromiumHeaded = headed };
-        log(EnabledLine(options));
-        var launcher = new ChromiumLauncher(options.Chromium, options.ChromiumNoSandbox, options.ChromiumHeaded);
-        // The sign-in in the server's own browser needs a window to show, so only a headed host offers it (and Xvfb is
-        // there: checked above). And not on the host's own network: its DevTools port is on 127.0.0.1, which there
-        // every process on the machine can reach (HostNetwork), unless the server's owner says it is wanted anyway.
-        return new(new ChromiumGoogleBrowser(launcher, log) { Headed = options.ChromiumHeaded }, Path.Combine(keys.Folder, ProfilesFolder), OfferSignIn(options, launcher, interfaces, log));
+        log("server google enabled browser=none");
+        return new(Path.Combine(keys.Folder, ProfilesFolder));
     }
-
-    /// <summary>The launcher the remote sign-in uses, or null when this host does not offer it (not headed, or on the
-    /// host's own network without the server's owner's say-so).</summary>
-    internal static IChromiumSignInLauncher? OfferSignIn(LinuxServerOptions options, IChromiumSignInLauncher launcher, Func<IReadOnlyList<string>>? interfaces, Action<string> log) =>
-        options.ChromiumHeaded && NetworkAllowsSignIn(options, interfaces, log) ? launcher : null;
 
     /// <summary>
     /// Whether the sign-in's browser may be shown from this container: the server's owner's say-so, else positive proof
@@ -126,16 +93,14 @@ internal sealed record LinuxGoogle(ChromiumGoogleBrowser Browser, string Profile
 
     /// <summary>
     /// Google Messages through the server's own Chrome (<c>MESSAGES_GOOGLE_CHROME=1</c>): refused, with a fixed word,
-    /// without Chrome, Xvfb, its policy file or the helper. The Chromium renewal browser is built beside it and never
-    /// started: the host's types ask for one, and the hand-over from a client's window is refused whenever the sign-in
-    /// is offered.
+    /// without Chrome, Xvfb, its policy file or the helper.
     /// </summary>
     internal static LinuxGoogle? PrepareChrome(LinuxServerOptions options, LinuxServerKeys keys, Action<string> log, Func<string?>? findXvfb, Func<IReadOnlyList<string>>? interfaces,
         IChromeLauncher? launcher = null, IXConnector? connector = null, IChromeCookieSource? cookies = null, IFrameEncoder? encoder = null, ChromeBuild? build = null,
         Func<string?>? sandboxProbe = null)
     {
         if (launcher is null && !File.Exists(options.Chrome)) { log("server google refused reason=no_browser"); return null; }
-        if ((findXvfb ?? (() => ChromiumLauncher.FindXvfb()))() is null) { log("server google refused reason=no_xvfb"); return null; }
+        if ((findXvfb ?? (() => ChromeLauncher.FindXvfb()))() is null) { log("server google refused reason=no_xvfb"); return null; }
         if (!ChromePolicy.Present(options.ChromePolicy)) { log("server google refused reason=no_policy"); return null; }
         // Chrome with its own sandbox on (the default; MESSAGES_CHROMIUM_NO_SANDBOX=1 is the server's owner's word that
         // it cannot be) is started only where a user namespace can be made, which is what that sandbox is built from.
@@ -163,10 +128,7 @@ internal sealed record LinuxGoogle(ChromiumGoogleBrowser Browser, string Profile
             ? persistent.StopAsync() : Task.CompletedTask;
         var store = cookies ?? new ChromeCookieStore();
         var chrome = new ChromeGoogle(persistent, new ChromeKeptBrowser(persistent, store, log), store, encoder ?? new SkiaFrameEncoder(), build, NetworkAllowsSignIn(options, interfaces, log));
-        // Never started: it names no program that exists, so even a path that reached it could not launch Chrome, with
-        // or without DevTools.
-        var unused = new ChromiumGoogleBrowser(new ChromiumLauncher("/nonexistent/unused-browser", options.ChromiumNoSandbox, headed: true), log);
-        return new(unused, Path.Combine(keys.Folder, ProfilesFolder), null, chrome) { Sandbox = sandbox };
+        return new(Path.Combine(keys.Folder, ProfilesFolder), chrome) { Sandbox = sandbox };
     }
 
     /// <summary>Where every Google profile goes from now on; once, before anything is composed (it is
@@ -179,7 +141,7 @@ internal sealed record LinuxGoogle(ChromiumGoogleBrowser Browser, string Profile
 
     /// <summary>
     /// At start, before anything can open a profile: every profile on the keys volume that nothing names any more is
-    /// deleted. Each is a full Google sign-in, and they are left behind by a seeding the server stopped in the middle
+    /// deleted. Each is a full Google sign-in, and they are left behind by a sign-in the server stopped in the middle
     /// of, or by a sign-in replaced while a delete could not finish. Those an earlier data folder left stay (its keys
     /// volume given to a new, empty one): that folder may still name them. Google Messages keeps only the profile its
     /// pointer names, and only while a pairing is saved. Google Voice keeps the profiles its saved accounts name

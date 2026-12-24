@@ -47,7 +47,6 @@ services:
       # The server's own Chrome, in which the page signs accounts in, with its own sandbox (README, "Chrome's sandbox").
       MESSAGES_GOOGLE: "1"
       MESSAGES_GOOGLE_CHROME: "1"
-      MESSAGES_CHROMIUM_HEADED: "1"
       MESSAGES_CHROMIUM_NO_SANDBOX: "${MESSAGES_CHROMIUM_NO_SANDBOX:-0}"
       # Published with a port on a bridge network, so this container has a network of its own. Remove it with network_mode: host.
       MESSAGES_NETWORK_ISOLATED: "1"

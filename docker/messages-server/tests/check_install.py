@@ -203,7 +203,7 @@ class InstallerChecks(unittest.TestCase):
                 for flag in ['--stop-timeout=60', '--cap-drop=ALL', '--memory=5g', '--memory-swap=5g',
                              '--pids-limit=2345', '--cpus=1.5', '-p 192.0.2.10:8788:8787', 'messages-server-keys:/keys']:
                     self.assertIn(flag, parameters)
-                for key in ['MESSAGES_GOOGLE', 'MESSAGES_GOOGLE_CHROME', 'MESSAGES_CHROMIUM_HEADED', 'MESSAGES_NETWORK_ISOLATED']:
+                for key in ['MESSAGES_GOOGLE', 'MESSAGES_GOOGLE_CHROME', 'MESSAGES_NETWORK_ISOLATED']:
                     self.assertEqual(configs[key], '1')
                 # Chrome's sandbox is the default; only --no-chrome-sandbox turns it off.
                 self.assertEqual('MESSAGES_CHROMIUM_NO_SANDBOX' in configs, '--no-chrome-sandbox' in options)

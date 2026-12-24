@@ -93,9 +93,9 @@ internal sealed class ChromeKeptBrowser(PersistentChrome chrome, IChromeCookieSo
             try
             {
                 await chrome.StopAsync().ConfigureAwait(false);
-                var before = await cookies.ReadAsync(profile.Path, ChromiumRenewalTarget.Voice, cancellationToken).ConfigureAwait(false);
+                var before = await cookies.ReadAsync(profile.Path, ChromeCookieTarget.Voice, cancellationToken).ConfigureAwait(false);
                 if (!await chrome.EnsureAsync(profile.Path, cancellationToken, GoogleVoiceSignInRules.VoiceUrl).ConfigureAwait(false)) return new(null, "browser_slow");
-                var after = await WaitForStoreAsync(profile.Path, before?.Sidts, cancellationToken, ChromiumRenewalTarget.Voice).ConfigureAwait(false);
+                var after = await WaitForStoreAsync(profile.Path, before?.Sidts, cancellationToken, ChromeCookieTarget.Voice).ConfigureAwait(false);
                 if (after is null) return new(null, "browser_slow");
                 var rotated = after.Sidts is null ? "none" : after.Sidts != before?.Sidts ? "yes" : "no";
                 log($"google chrome renewed service=voice rotated={rotated} sidts={after.SidtsLifetime} complete={(after.Complete ? "yes" : "no")} ms={clock.ElapsedMilliseconds}");
@@ -116,14 +116,14 @@ internal sealed class ChromeKeptBrowser(PersistentChrome chrome, IChromeCookieSo
     // budget is spent; the last look is the answer. Voice's jar from Chrome may have no timestamp cookie at all
     // (observed: Google gave the server's Chrome none): a complete one then ends the wait at the first look, as there
     // is nothing to wait for.
-    private async Task<ChromeCookieRead?> WaitForStoreAsync(string profileFolder, string? before, CancellationToken cancellationToken, ChromiumRenewalTarget? target = null)
+    private async Task<ChromeCookieRead?> WaitForStoreAsync(string profileFolder, string? before, CancellationToken cancellationToken, ChromeCookieTarget? target = null)
     {
         var clock = Stopwatch.StartNew();
         ChromeCookieRead? latest = null;
         await Task.Delay(FirstLook, cancellationToken).ConfigureAwait(false);
         while (true)
         {
-            latest = await cookies.ReadAsync(profileFolder, target ?? ChromiumRenewalTarget.Messages, cancellationToken).ConfigureAwait(false) ?? latest;
+            latest = await cookies.ReadAsync(profileFolder, target ?? ChromeCookieTarget.Messages, cancellationToken).ConfigureAwait(false) ?? latest;
             if (latest is { Sidts: { } now } && (before is null || now != before)) return latest;
             if (target is not null && latest is { Complete: true, Sidts: null }) return latest;
             if (clock.Elapsed + PollGap > PollBudget) return latest;

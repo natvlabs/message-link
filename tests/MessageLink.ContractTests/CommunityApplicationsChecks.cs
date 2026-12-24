@@ -87,7 +87,7 @@ internal static class CommunityApplicationsChecks
         var environment = configs.Where(config => (string?)config.Attribute("Type") == "Variable")
             .ToDictionary(config => (string)config.Attribute("Target")!, config => config.Value);
         var options = LinuxServerOptions.Parse([], name => environment.GetValueOrDefault(name));
-        Check(options is { ChromiumNoSandbox: false, Google: true, GoogleChrome: true, ChromiumHeaded: true, NetworkIsolated: true, Restore: true, Tailnet: true, DataRoot: "/data" },
+        Check(options is { ChromiumNoSandbox: false, Google: true, GoogleChrome: true, NetworkIsolated: true, Restore: true, Tailnet: true, DataRoot: "/data" },
             "the template's variables do not start the server with Chrome sandboxed");
         Check(options.Backups(_ => false) is null, "the server would assume a backups folder");
         Check(configs.Single(config => (string?)config.Attribute("Target") == "MESSAGES_CHROMIUM_NO_SANDBOX") is { } sandbox

@@ -57,11 +57,10 @@ the phone are held to the same cases.
 - Run it alone. Timed waits fail beside a publish or another harness run.
 
 **What it leaves out.** No check reaches a real service or account. Real people are on the other end, and a test send
-can't be taken back. Helpers are fakes (`FakeHelper.cs`, `FakeChromium.cs`). The Linux server program itself isn't
-started, because the harness runs on Windows; it is smoke-tested under WSL. Windows-only APIs are left to the Windows
-checks and the windows themselves to the probes. A few modes run by hand only, never in a run: `--chromium-smoke` and
-`--chromium-signin-smoke` against a real Chromium and local pages, `--smb-fixture`, and `--hermes-live` against a
-throwaway Hermes test profile named in `MESSAGES_HERMES_LIVE_*`.
+can't be taken back. Helpers and Chrome are fakes (`FakeHelper.cs`, `ChromeFakes.cs`). The Linux server program itself
+isn't started, because the harness runs on Windows; it is smoke-tested under WSL. Windows-only APIs are left to the
+Windows checks and the windows themselves to the probes. Two modes run by hand only, never in a run: `--smb-fixture`,
+and `--hermes-live` against a throwaway Hermes test profile named in `MESSAGES_HERMES_LIVE_*`.
 
 ## `--only` runs
 

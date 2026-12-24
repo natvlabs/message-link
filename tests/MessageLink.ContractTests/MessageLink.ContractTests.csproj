@@ -119,7 +119,7 @@
     <Compile Include="../../src/MessageLink.Server.Linux/LinuxServerStartup.cs" Link="Linux/LinuxServerStartup.cs" />
     <Compile Include="../../src/MessageLink.Server.Linux/LinuxServerStartup.Accounts.cs" Link="Linux/LinuxServerStartup.Accounts.cs" />
     <Compile Include="../../src/MessageLink.Server.Linux/LinuxServerStartup.Google.cs" Link="Linux/LinuxServerStartup.Google.cs" />
-    <!-- Google's renewal browser on Linux, driven here against FakeChromium; nothing in it is Linux-only but the launcher's shell. -->
+    <!-- Google's sign-in and renewal on Linux, driven here against ChromeFakes; nothing in it is Linux-only but Chrome's start and its display. -->
     <Compile Include="../../src/MessageLink.Server.Linux/GoogleBrowser/*.cs" LinkBase="Linux/GoogleBrowser" />
     <Compile Include="../../src/MessageLink.Server.Linux/GoogleBrowser/Chrome/*.cs" LinkBase="Linux/GoogleBrowser/Chrome" />
     <Compile Include="../../src/MessageLink.Server.Linux/SealedChatSnoozeStore.cs" Link="Linux/SealedChatSnoozeStore.cs" />

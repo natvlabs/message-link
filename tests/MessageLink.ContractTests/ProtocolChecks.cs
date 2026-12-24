@@ -407,7 +407,7 @@ internal static class ProtocolChecks
         foreach (var (type, value) in ServerScheduledChecks.Samples()) samples[type] = value;
         foreach (var (type, value) in HermesChecks.Samples()) samples[type] = value;
         foreach (var (type, value) in StateImportChecks.Samples()) samples[type] = value;
-        foreach (var (type, value) in RemoteSignInChecks.Samples()) samples[type] = value;
+        foreach (var (type, value) in RemoteSignInProtocolChecks.Samples()) samples[type] = value;
         foreach (var (type, value) in ServerLogChecks.Samples()) samples[type] = value;
         foreach (var (type, value) in ServerAdminChecks.Samples()) samples[type] = value;
         // The server's own backup (protocol 26).

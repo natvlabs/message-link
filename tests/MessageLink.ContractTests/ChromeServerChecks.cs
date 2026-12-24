@@ -9,7 +9,7 @@ using MessageLink.Core.Backend;
 using MessageLink.Core.Services;
 using MessageLink.Protocol;
 using MessageLink.Server.Linux;
-using static RemoteSignInChecks;
+using static RemoteSignInFakes;
 
 // Chrome on the server (protocol 14): official Google Chrome kept running on a virtual
 // display, signed in BY HAND by the person through the client's window, never automated, renewing Google's sign-in
@@ -31,13 +31,13 @@ internal static class ChromeServerChecks
         await CookieStoreAsync();
         await SupervisorAsync();
         await SignInAsync();
+        await LimitsAndGuardAsync();
         await KeptWithoutTypedTextAsync();
         await AddedAccountAsync();
         await UnreadablePointerAsync();
         await RenewalAsync();
         await StartupAgeAsync();
         await RenewalLoopAsync();
-        await HandOverAsync();
         await ProfileChangeAsync();
         BuildAge();
         await FlagAsync();
@@ -74,6 +74,10 @@ internal static class ChromeServerChecks
         // SIGTERM reaches Chrome alone.
         var script = ChromeLauncher.Script;
         Check(script.Contains("-nolisten tcp -nolisten local -auth ./.xauth", StringComparison.Ordinal) && script.Contains("-displayfd 5", StringComparison.Ordinal));
+        Check(script.Contains("\n[ -S \"/tmp/.X11-unix/X$number\" ] || { kill \"$xvfb\" 2>/dev/null; exit 72; }\n", StringComparison.Ordinal) && script.Contains("\nrm -f ./.xauth\n", StringComparison.Ordinal)
+            && !script.Contains("xhost", StringComparison.Ordinal) && !script.Contains(" -ac", StringComparison.Ordinal), "the display runs without its socket file, opens to others, or leaves its key");
+        // Xvfb is looked for only where the script's PATH finds it.
+        Check(ChromeLauncher.FindXvfb(path => path == "/usr/bin/Xvfb") == "/usr/bin/Xvfb" && ChromeLauncher.FindXvfb(_ => false) is null && ChromeLauncher.FindXvfb(path => path == "/opt/x/Xvfb") is null);
         Check(script.Contains("trap 'kill -TERM \"$chrome\" 2>/dev/null' TERM INT HUP", StringComparison.Ordinal) && script.Contains("kill \"$xvfb\"", StringComparison.Ordinal));
         Check(!script.Contains("remote-debugging", StringComparison.Ordinal) && !script.Contains('\'', StringComparison.Ordinal) || script.Contains("trap '", StringComparison.Ordinal));
         Check(script.Contains("\"$0\" \"$@\" 2>./.chrome-error.log &", StringComparison.Ordinal), "the browser's path and arguments are never parsed by the shell");
@@ -280,7 +284,9 @@ internal static class ChromeServerChecks
         Check(T(new RemoteSignInInput(RemoteSignIn.Text, Text: "ab\tc\u0085")) is [{ Kind: XActionKind.Text, Text: "abc" }]);
         Check(XInputTranslator.KeysymFor('a') == 0x61 && XInputTranslator.KeysymFor(0xe9) == 0xe9 && XInputTranslator.KeysymFor(0x20ac) == 0x010020ac && XInputTranslator.KeysymFor(0x1f600) == 0x0101f600);
         // The types print only their names.
-        Check(new XAction(XActionKind.Text, Text: "PRIVATE-SENTINEL").ToString() == "XAction" && new RemoteSignInInput(RemoteSignIn.Text, Text: "PRIVATE-SENTINEL").ToString() == "RemoteSignInInput");
+        var typed = new RemoteSignInInput(RemoteSignIn.Text, Text: "PRIVATE-SENTINEL");
+        Check(new XAction(XActionKind.Text, Text: "PRIVATE-SENTINEL").ToString() == "XAction" && typed.ToString() == "RemoteSignInInput"
+            && new RemoteSignInInputParams([typed]).ToString() == "RemoteSignInInputParams" && new RemoteSignInFrame("PRIVATE-SENTINEL", 1, 1).ToString() == "RemoteSignInFrame");
         // The keyboard map.
         var keyboard = new FakeXServer().Keyboard;
         Check(keyboard.Find('a', 0) == FakeXServer.KeycodeOf('a') && keyboard.Find('A', 1) == FakeXServer.KeycodeOf('a') && keyboard.Find('A', 0) == 0 && keyboard.Spare() == 255 && keyboard.At(1, 0) == 0 && keyboard.At(300, 0) == 0);
@@ -602,7 +608,7 @@ internal static class ChromeServerChecks
         public ScriptedCookies Cookies { get; } = new();
         public FakeEncoder Encoder { get; } = new();
         public PersistentChrome Chrome { get; }
-        public RemoteSignInChecks.PairingAccount Account { get; } = new();
+        public PairingAccount Account { get; } = new();
         public ChromeRemoteSignIn Service { get; }
         public RecordingOutput Output { get; } = new();
         public Emoji Emoji { get; } = new();
@@ -685,7 +691,7 @@ internal static class ChromeServerChecks
             left = rig.Launcher.Starts[^1];
             SignedInOn(left);
             var sessions = Path.Combine(left, "Default", "Sessions");
-            using (SignInReviewChecks.Block(sessions, Path.Combine(sessions, "Session_1")))
+            using (Block(sessions, Path.Combine(sessions, "Session_1")))
             {
                 rig.Cookies.Set(ScriptedCookies.Jar("sidts-after", sid: "sid-new-session"));
                 await Within(run);
@@ -793,6 +799,13 @@ internal static class ChromeServerChecks
         Console.WriteLine("PASS A sign-in's profile is kept or deleted by what keeping it answered, also when the pointer can't be read back");
     }
 
+    // The profile Chrome runs on is a whole sign-in, so off Windows its folder is the server's user's alone.
+    private static void CheckPrivate(string folder)
+    {
+        if (!OperatingSystem.IsWindows())
+            Check((File.GetUnixFileMode(folder) & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute)) == 0, "a profile folder is readable by others");
+    }
+
     private static async Task SignInAsync()
     {
         // The whole sign-in by a person: Chrome starts on a new profile, the window shows the display, the person's
@@ -805,6 +818,7 @@ internal static class ChromeServerChecks
             Check(rig.Launcher.StartCount == 1 && rig.Chrome.Running && GoogleMessagesBrowserProfile.Id is null, "a new profile is not kept before the phone accepts");
             var profile = rig.Launcher.Starts.Single();
             Check(Directory.Exists(profile), "the profile exists");
+            CheckPrivate(profile);
             // The person clicks, scrolls and types.
             await rig.Service.InputAsync(rig.Owner, [
                 new RemoteSignInInput(RemoteSignIn.Mouse, "mouseMoved", 300.7, 200.2, "none", 0, 0),
@@ -854,6 +868,7 @@ internal static class ChromeServerChecks
                 "the sign-in did not open Google's account chooser");
             Check(File.ReadAllText(Path.Combine(copy, "Default", "Network", "Cookies")) == "cookie-store-stand-in" && File.Exists(Path.Combine(copy, "Default", "Preferences"))
                 && !Directory.Exists(Path.Combine(copy, "Default", "Cache")) && !Directory.Exists(Path.Combine(copy, ".home", "cache")) && !File.Exists(Path.Combine(copy, "SingletonLock")), "the copy has the profile and not its caches or lock");
+            CheckPrivate(copy);
             Check(GoogleMessagesBrowserProfile.Id == kept.Id, "the kept profile is still the kept one while the person signs in");
             // The sign-in that was already there is never taken, however long the window is open and whatever is typed
             // meanwhile.
@@ -874,7 +889,7 @@ internal static class ChromeServerChecks
         }
         // The session already there is the baseline even when Chrome's first look shows it incomplete: read only after
         // Chrome starts, there is no baseline, and the old session is taken as the new sign-in at the next look.
-        await RemoteSignInChecks.CleanUpAsync();
+        await CleanUpAsync();
         var half = await KeptProfileAsync();
         await using (var rig = new Rig())
         {
@@ -891,7 +906,7 @@ internal static class ChromeServerChecks
         }
         // A session cookie of the baseline that expires before a look, the SID the same: compared as one signature,
         // that would pass for a new sign-in. Only a changed SID is one.
-        await RemoteSignInChecks.CleanUpAsync();
+        await CleanUpAsync();
         var aging = await KeptProfileAsync();
         await using (var rig = new Rig())
         {
@@ -909,7 +924,7 @@ internal static class ChromeServerChecks
             Check(rig.Account.SignIns.Single().Cookies["SID"] == "sid-new-session", "the new session was not the one taken");
         }
         // A pairing as a new device with Chrome already signed in is the same: an unchanged set is never taken.
-        await RemoteSignInChecks.CleanUpAsync();
+        await CleanUpAsync();
         var signedIn = await KeptProfileAsync();
         await using (var rig = new Rig(total: TimeSpan.FromMilliseconds(500)))
         {
@@ -920,11 +935,11 @@ internal static class ChromeServerChecks
             Check(Directory.Exists(signedIn.Path) && GoogleMessagesBrowserProfile.Id == signedIn.Id && rig.Chrome.Running && rig.Launcher.Starts[^1] == signedIn.Path, "the kept profile is as it was, and Chrome is on it");
         }
 
-        // Cancelled, refused, timed out, or Chrome gone under the person: the copy is deleted and Chrome starts again
-        // on the kept profile, which is exactly as it was.
-        foreach (var how in new[] { "cancel", "refused", "idle", "display_gone", "display_silent" })
+        // Cancelled (also while the phone is asked), refused, timed out, or Chrome gone under the person: the copy is
+        // deleted and Chrome starts again on the kept profile, which is exactly as it was.
+        foreach (var how in new[] { "cancel", "cancel_pairing", "refused", "idle", "display_gone", "display_silent" })
         {
-            await RemoteSignInChecks.CleanUpAsync();
+            await CleanUpAsync();
             var original = await KeptProfileAsync();
             await using var rig = new Rig(idle: how == "idle" ? TimeSpan.FromMilliseconds(250) : null);
             using var cancel = new CancellationTokenSource();
@@ -936,13 +951,19 @@ internal static class ChromeServerChecks
             var copy = rig.Launcher.Starts[^1];
             Check(copy != original.Path);
             if (how == "cancel") cancel.Cancel();
-            if (how == "refused") rig.Cookies.Set(ScriptedCookies.Jar("sidts-x", sid: "sid-other"));
+            if (how == "cancel_pairing") rig.Account.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (how is "refused" or "cancel_pairing") rig.Cookies.Set(ScriptedCookies.Jar("sidts-x", sid: "sid-other"));
+            if (how == "cancel_pairing")
+            {
+                await Until(() => rig.Account.SignIns.Count == 1, "the pairing to begin");
+                cancel.Cancel();
+            }
             if (how == "display_gone") rig.X.Gone = true;
             if (how == "display_silent") rig.X.Silent = true;
             var failure = await Catch(() => Within(run));
             Check(how switch
             {
-                "cancel" => failure is OperationCanceledException,
+                "cancel" or "cancel_pairing" => failure is OperationCanceledException,
                 "refused" => failure is BackendException,
                 "idle" => failure is InvalidOperationException { Message: "sign_in_timeout" },
                 _ => failure is InvalidOperationException { Message: "sign_in_browser" },
@@ -954,7 +975,7 @@ internal static class ChromeServerChecks
         }
 
         // A new sign-in cancelled, refused or timed out leaves nothing: no profile, no pointer, Chrome closed.
-        await RemoteSignInChecks.CleanUpAsync();
+        await CleanUpAsync();
         await using (var rig = new Rig())
         {
             using var cancel = new CancellationTokenSource();
@@ -1004,7 +1025,7 @@ internal static class ChromeServerChecks
         }
         // Input in flight when the sign-in ends: it is stopped and waited for before the display is let go (nothing is
         // done to a closed connection), and a borrowed keycode is put back.
-        await RemoteSignInChecks.CleanUpAsync();
+        await CleanUpAsync();
         await using (var rig = new Rig(keyGap: TimeSpan.FromMilliseconds(3)))
         {
             await rig.Start(out var run);
@@ -1019,7 +1040,7 @@ internal static class ChromeServerChecks
         }
         // A display that goes away under the person: input does not throw at the window, and the sign-in ends (the
         // picture stopped).
-        await RemoteSignInChecks.CleanUpAsync();
+        await CleanUpAsync();
         await using (var rig = new Rig())
         {
             await rig.Start(out var run);
@@ -1028,8 +1049,53 @@ internal static class ChromeServerChecks
             Check(await Catch(() => rig.Service.InputAsync(rig.Owner, [new RemoteSignInInput(RemoteSignIn.Mouse, "mouseMoved", 1, 1, "none", 0, 0)], CancellationToken.None)) is null);
             Check(await Catch(() => Within(run)) is InvalidOperationException { Message: "sign_in_browser" } && GoogleMessagesBrowserProfile.Id is null);
         }
-        await RemoteSignInChecks.CleanUpAsync();
+        await CleanUpAsync();
         Console.WriteLine("PASS A sign-in by hand is made on a copy of the kept profile (or a new one): the window gets the display's pictures, the person's pointer, wheel, keys and text arrive as real X input at the right pixels, an incomplete sign-in, an unchanged one and a rotated timestamp are never taken, a new session is handed to the pairing as a renewal stays a renewal, the copy replaces the kept profile only after the phone accepts, and a cancel, a refusal, a limit or a display that went away deletes the copy and starts Chrome again on the kept profile; input in flight is stopped before the display is let go, and the display going away ends the sign-in");
+    }
+
+    private static async Task LimitsAndGuardAsync()
+    {
+        // Input keeps a sign-in alive well past the idle limit, and once the person is done the limit is over: the
+        // phone's pairing is not cut short by it.
+        await CleanUpAsync();
+        await using (var rig = new Rig(idle: TimeSpan.FromMilliseconds(500)))
+        {
+            rig.Account.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await rig.Start(out var run);
+            await rig.Ready();
+            for (var i = 0; i < 8; i++)
+            {
+                // Real time passes on purpose: the input comes within the idle limit each time.
+                await Task.Delay(100);
+                await rig.Service.InputAsync(rig.Owner, [new RemoteSignInInput(RemoteSignIn.Mouse, "mouseMoved", 1, 1, "none", 0, 0)], CancellationToken.None);
+            }
+            Check(!run.IsCompleted, "it timed out while the person was using it");
+            rig.Cookies.Set(ScriptedCookies.Jar());
+            await Until(() => rig.Account.SignIns.Count == 1, "the pairing to begin");
+            // Fixed: real time has to pass beyond the limit to show it does not cut the pairing short.
+            await Task.Delay(700);
+            Check(!run.IsCompleted, "the pairing was cut short");
+            rig.Account.Hold.SetResult();
+            await Within(run);
+            Check(GoogleMessagesBrowserProfile.Id is not null, "the profile was not kept after a slow pairing");
+        }
+        await CleanUpAsync();
+        // The guard is the host's, shared with the added accounts' sign-ins: with it held by another, or Chrome held by
+        // a renewal, a sign-in is busy and starts no Chrome; ended, it lets the guard go.
+        await using (var rig = new Rig())
+        {
+            var guard = new SignInGuard();
+            var shared = new ChromeRemoteSignIn(rig.Chrome, rig.Cookies, rig.Encoder, rig.Account, rig.Write, guard) { GateWait = TimeSpan.FromMilliseconds(100) };
+            Task Ask() => shared.SignInAsync(new RemoteSignInRequest(rig.Owner, "op-3", true, 0, 0), rig.Output, rig.Emoji, CancellationToken.None);
+            using (guard.TryEnter())
+                Check(await Catch(() => Within(Ask())) is InvalidOperationException { Message: "sign_in_busy" } && rig.Launcher.StartCount == 0, "a sign-in ran beside another one");
+            using (await rig.Chrome.HoldAsync(TimeSpan.FromSeconds(1), CancellationToken.None))
+                Check(await Catch(() => Within(Ask())) is InvalidOperationException { Message: "sign_in_busy" } && rig.Launcher.StartCount == 0, "a sign-in took Chrome from a renewal");
+            using var free = guard.TryEnter();
+            Check(free is not null, "a sign-in that ended kept the guard");
+        }
+        await CleanUpAsync();
+        Console.WriteLine("PASS Input keeps a sign-in alive past the idle limit, the limit doesn't cut the phone's pairing short, and a sign-in is busy, with no Chrome started, while another holds the host's guard or a renewal holds Chrome");
     }
 
     // ---- The renewal: F5, the store, rotation ----
@@ -1058,7 +1124,7 @@ internal static class ChromeServerChecks
         public async ValueTask DisposeAsync() { await Chrome.DisposeAsync(); await Profile.DeleteAsync(); }
     }
 
-    private sealed class StartupHost : IGoogleSignInHost
+    internal sealed class StartupHost : IGoogleSignInHost
     {
         public readonly List<Action> Posted = [];
         public bool Closed => false;
@@ -1288,43 +1354,11 @@ internal static class ChromeServerChecks
         Console.WriteLine("PASS The 100-minute reload: nothing before the sign-in is 100 minutes old or without a connection, a profile or a clock; at 100 minutes Chrome is reloaded and a rotated timestamp cookie goes into the running helper in place; a reload that rotated nothing is tried again after five minutes and said to be stuck once at the second, the keeper's own renewal after a refusal reloads and reads Chrome again before it asks; a refused adoption, an unchanged set and an unreadable store are logged and retried; a new sign-in starts the count again");
     }
 
-    // ---- The hand-over from a client's window ----
-
-    private static async Task HandOverAsync()
-    {
-        // A sign-in handed up from a client's window would have the server start a browser on a seeded profile with
-        // DevTools attached. In Chrome mode it is refused whether or not the sign-in in Chrome is offered (fail first:
-        // with the sign-in not offered, it runs), and no Chrome is started.
-        var launcher = new FakeChromeLauncher();
-        var persistent = new PersistentChrome(launcher, new FakeXConnector(new FakeXServer()), _ => { });
-        var kept = new ChromeKeptBrowser(persistent, new ScriptedCookies(), _ => { });
-        foreach (var offered in new[] { true, false })
-        {
-            var chrome = new ChromeGoogle(persistent, kept, new ScriptedCookies(), new FakeEncoder(), new ChromeBuild("1", null, "none"), offered);
-            var google = new LinuxGoogle(new ChromiumGoogleBrowser(new ChromiumLauncher("/nonexistent/unused-browser", true, true), _ => { }), "/keys/Google", null, chrome);
-            var inner = new RemoteSignInChecks.PairingAccount();
-            Check(google.RefusesHandOver && ReferenceEquals(google.KeeperBrowser, kept), "chrome mode refuses the hand-over, offered " + offered);
-            var account = new ProfileKeepingGoogleAccount(inner, google.Browser, google.Guard, refuseHandOver: google.RefusesHandOver);
-            var failure = await Catch(() => account.SignInAsync(new Dictionary<string, string> { ["SID"] = "synthetic" }, new Emoji(), CancellationToken.None));
-            Check(failure is InvalidOperationException { Message: "sign_in_use_server" } && inner.SignIns.Count == 0, "offered " + offered + ": " + failure?.GetType().Name);
-        }
-        Check(launcher.StartCount == 0, "a browser was started");
-        // Without the switch it is refused only where the Chromium sign-in is offered.
-        var plain = new LinuxGoogle(new ChromiumGoogleBrowser(new ChromiumLauncher("/nonexistent/unused-browser", true, true), _ => { }), "/keys/Google");
-        Check(!plain.RefusesHandOver && new LinuxGoogle(plain.Browser, "/keys/Google", new FakeChromium(_ => null)).RefusesHandOver);
-        // The composed host's Google port refuses it beside the server's Chrome (VoiceServerChecks, the host composed
-        // with Chrome). The Chromium browser the types ask for names no program that exists, so even a path that
-        // reached it could not start Chrome with DevTools.
-        var source = Read("src", "MessageLink.Server.Linux", "GoogleBrowser", "LinuxGoogle.cs");
-        Check(source.Contains("new ChromiumLauncher(\"/nonexistent/unused-browser\"", StringComparison.Ordinal) && !source.Contains("new ChromiumLauncher(options.Chrome", StringComparison.Ordinal));
-        Console.WriteLine("PASS In Chrome mode a sign-in handed up from a client's window is refused (sign_in_use_server) whether or not the sign-in in Chrome is offered, before the pairing or any browser is touched; the renewal browser of the old design names no program, so it cannot start Chrome with DevTools; without the switch the hand-over is as it was");
-    }
-
     // ---- The kept profile changes only with Chrome closed ----
 
     private static async Task ProfileChangeAsync()
     {
-        await RemoteSignInChecks.CleanUpAsync();
+        await CleanUpAsync();
         var launcher = new FakeChromeLauncher();
         var persistent = new PersistentChrome(launcher, new FakeXConnector(new FakeXServer()), _ => { }) { CloseBudget = TimeSpan.FromSeconds(1), StartBudget = TimeSpan.FromSeconds(1) };
         var seen = new List<string>();
@@ -1353,7 +1387,7 @@ internal static class ChromeServerChecks
         {
             GoogleMessagesBrowserProfile.BeforeChange = null;
             await persistent.DisposeAsync();
-            await RemoteSignInChecks.CleanUpAsync();
+            await CleanUpAsync();
         }
         var backend = Read("src", "MessageLink.Server.Linux", "GoogleBrowser", "LinuxGoogle.cs");
         // Only a Chrome on a Messages profile is closed: one running Google Voice's sign-in or renewal is left alone.
@@ -1365,7 +1399,7 @@ internal static class ChromeServerChecks
             Check(GoogleSignInProfile.IsUnder(messages.Path, GoogleSignInProfile.MessagesService) && !GoogleSignInProfile.IsUnder(voice.Path, GoogleSignInProfile.MessagesService),
                 "a Voice profile was taken for a Messages one");
         }
-        finally { await RemoteSignInChecks.CleanUpAsync(); }
+        finally { await CleanUpAsync(); }
         Console.WriteLine("PASS Chrome is closed before the kept profile's pointer moves or the profile is forgotten (the folder is still there when it is told), and nothing is stopped when nothing is kept");
     }
 
@@ -1547,13 +1581,7 @@ internal static class ChromeServerChecks
             .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") && !file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}") && !file.Contains("MessageLink.Server.Linux"))
             .Where(file => Regex.IsMatch(File.ReadAllText(file), @"\b(ChromeRemoteSignIn|PersistentChrome|ChromeKeptBrowser|ChromeCookieStore|XcbDisplay|ChromeGoogle)\b")).Select(Path.GetFileName).ToArray();
         Check(app.Length == 0, string.Join(",", app));
-        // A host without the switch runs the Chromium browser.
-        var google = Read("src", "MessageLink.Server.Linux", "GoogleBrowser", "LinuxGoogle.cs");
-        Check(google.Contains("if (options.GoogleChrome && PrepareChrome(", StringComparison.Ordinal) && InOrder(google, "if (options.GoogleChrome", "File.Exists(options.Chromium)"));
-        Check(LinuxServerOptions.Parse([], name => name == "MESSAGES_GOOGLE" ? "1" : null) is { Google: true, GoogleChrome: false }, "Chrome mode needs its own switch");
-        var withoutSwitch = new LinuxGoogle(new ChromiumGoogleBrowser(new FakeChromium(_ => null), _ => { }), "/keys/Google", new FakeChromium(_ => null));
-        Check(withoutSwitch.Chrome is null && withoutSwitch.RemoteSignInOffered && ReferenceEquals(withoutSwitch.KeeperBrowser, withoutSwitch.Browser), "without the switch the host keeps the Chromium browser");
-        Check(!new LinuxGoogle(new ChromiumGoogleBrowser(new FakeChromium(_ => null), _ => { }), "/keys/Google").RemoteSignInOffered);
+        Check(LinuxServerOptions.Parse([], name => name == "MESSAGES_GOOGLE" ? "1" : null) is { Google: true, GoogleChrome: false }, "Chrome needs its own switch");
         // The key file a client of the display reads is the one the server wrote.
         var file = Path.Combine(Path.GetTempPath(), "xauth-" + Guid.NewGuid().ToString("N"));
         try
@@ -1565,6 +1593,6 @@ internal static class ChromeServerChecks
             Check(XAuthority.ReadEntry(file) is null && XAuthority.ReadEntry(file + ".none") is null);
         }
         finally { File.Delete(file); }
-        Console.WriteLine("PASS Nothing outside the Linux host names a Chrome type, a host without MESSAGES_GOOGLE_CHROME is composed as it was (the Chromium renewal browser, the DevTools sign-in), and the display's key file is read back as it was written");
+        Console.WriteLine("PASS Nothing outside the Linux host names a Chrome type, Chrome runs only with MESSAGES_GOOGLE_CHROME, and the display's key file is read back as it was written");
     }
 }

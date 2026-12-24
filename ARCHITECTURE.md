@@ -271,7 +271,7 @@ Google keepers run on (`IServerKeepers`) and how long its stop waits for a backu
 
 **Invariant:** a profile of the Linux server's browser is kept only without the text typed into its pages, and with
 its cookies (`GoogleSignInProfile.ReadyToKeep`). Enforced by `ChromeServerChecks`, `VoiceServerChecks` and
-`SignInReviewChecks`.
+`LinuxGoogleChecks`.
 
 **Invariant:** behavior that both servers serve lives in `MessageLink.Server`, and a host adds only platform pieces.
 Not enforced: take care. `WindowsServerChecks` and `LinuxServerChecks` cover each host's own part.

@@ -21,10 +21,6 @@ internal sealed class GoogleSignInResult : IAsyncDisposable
 
     public Dictionary<string, string> Cookies { get; }
 
-    // Every other Google cookie the sign-in browser held, collected only when the sign-in is for a server
-    // (GoogleSignInWindow); null otherwise, always.
-    public IReadOnlyList<MessageLink.Core.Services.GoogleProfileCookie>? ProfileCookies { get; internal set; }
-
     // This is an opaque attempt identifier, not a filesystem path or an account identifier.
     public string ProfileId => profile.Id;
 
@@ -44,7 +40,6 @@ internal sealed class GoogleSignInResult : IAsyncDisposable
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         Cookies.Clear();
-        ProfileCookies = null;
         if (Volatile.Read(ref ownershipTransferred) == 0) await profile.DeleteAsync();
     }
 }
