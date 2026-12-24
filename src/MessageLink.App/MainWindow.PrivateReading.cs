@@ -53,8 +53,8 @@ public sealed partial class MainWindow
         catch (Exception e) { Services.AppLog.Write($"private-reading screen failed error={e.GetType().Name}"); }
     }
 
-    // Offered while a conversation behind this row was read here without its service being told and the service still
-    // has it unread. Choosing it tells the service, which is the one thing private reading held back.
+    // Offered while a conversation behind this row was read here without its service being told, nothing newer is waiting and the
+    // service still has it unread. Choosing it tells the service, which is the one thing private reading held back.
     private MenuFlyoutItem? SendReadReceiptItem(ChatSummary chat, Func<string, string, Func<Task>, MenuFlyoutItem> item)
     {
         if (Chats.Inbox.ReadHereOnly(chat) is not { Count: > 0 } ids) return null;
@@ -67,25 +67,12 @@ public sealed partial class MainWindow
         chatActionBusy = true;
         try
         {
-            var selected = ids.ToHashSet(StringComparer.Ordinal);
-            var members = Chats.Inbox.AllLoadedChats.Where(c => selected.Contains(c.Id))
-                .Concat(Merges.UnlistedCalls(chat.Id).Where(p => selected.Contains(p.Chat)).Select(p => p.Summary())).ToArray();
-            var target = new ChatTarget(chat.Id, chat.Title, chat.Title, chat.Type == "group", members,
-                [.. members.Select(m => m.Network).Distinct()], chat.LastActivity, false);
-            // Only the conversations read here privately: a merged row's other members are not read by this.
-            var outcome = await new ExplicitRead(App.Ports.ExplicitReadStateWriter, Chats.Inbox, Merges, ClearMergedSnoozeAsync).MarkAsync(target, _ => null);
-            Services.AppLog.Write($"private-reading receipt members={members.Length} outcome={outcome.ToString().ToLowerInvariant()}");
+            var outcome = await new ExplicitRead(App.Ports.ExplicitReadStateWriter, Chats.Inbox, Merges).SendReceiptAsync(chat, ids);
+            Services.AppLog.Write($"private-reading receipt offered={ids.Count} outcome={outcome.ToString().ToLowerInvariant()}");
             if (outcome is ReadOutcome.Failed) ShowChatListNotice("Couldn't send the read receipt. Nothing was retried.");
             else if (outcome is ReadOutcome.Unavailable) ShowChatListNotice("A read receipt isn't available for this conversation right now.");
         }
         catch (Exception) { ShowChatListNotice("Couldn't send the read receipt. Nothing was retried."); }
         finally { chatActionBusy = false; }
-    }
-
-    // Reading a merged conversation by hand ends its snooze, as reading it in its window does.
-    private async Task ClearMergedSnoozeAsync(string chatId)
-    {
-        if (await NotificationIdentity.ProfileAsync(accessTokens) is { } profile)
-            await App.Ports.ChatSnoozes.SetAsync(profile, chatId, null);
     }
 }

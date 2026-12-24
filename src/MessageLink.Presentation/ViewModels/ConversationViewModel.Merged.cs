@@ -35,6 +35,7 @@ public sealed partial class ConversationViewModel
     /// What reading this merged conversation marks: each linked conversation's newest shown message, and for one with
     /// unread but nothing shown, its newest incoming message from the list, as /read would. Its unread is above the
     /// loaded page (a missed call from weeks back), and the merged row is read as one conversation.
+    /// Not a member a read leaves alone, on the page or not (<see cref="MergedConversations.LeftByRead"/>): one in spam, whose sender would learn of it.
     /// Each service's own rules still apply when the marker is written: an Instagram request is never marked.
     /// </summary>
     public IReadOnlyList<ChatMessage> MergedReadTargets(IReadOnlyList<ChatSummary> loaded)
@@ -48,15 +49,18 @@ public sealed partial class ConversationViewModel
         // go unread). The list's copy where it has one, being the newer.
         var listed = new Dictionary<string, ChatSummary>(StringComparer.Ordinal);
         foreach (var row in loaded) if (row.DefaultMemberChatId != row.Id) listed.TryAdd(row.Id, row);
+        bool Left(string member) => (listed.GetValueOrDefault(member) ?? merges?.Source(member)) is { } copy && MergedConversations.LeftByRead(copy, null);
         IEnumerable<ChatSummary> members = merges?.Members(id) ?? [];
         if (CurrentChat is { } chat) members = members.Concat(chat.MemberChatIds.Select(m => listed.GetValueOrDefault(m)).OfType<ChatSummary>());
-        int unread = 0, onPage = 0, unavailable = 0, nothing = 0, fromList = 0;
+        int unread = 0, onPage = 0, unavailable = 0, nothing = 0, fromList = 0, spam = 0;
         var unseen = new List<ChatMessage>();
-        foreach (var member in members.DistinctBy(m => m.Id).Select(m => listed.GetValueOrDefault(m.Id) ?? m))
+        // A copy the list no longer holds counts its mark as one unread message, which is nothing to tell a service.
+        foreach (var member in members.DistinctBy(m => m.Id).Select(m => listed.GetValueOrDefault(m.Id) ?? ShownUnread.Unmarked(m)))
         {
             if (member.UnreadCount <= 0) continue;
             unread++;
             if (listed.ContainsKey(member.Id)) fromList++;
+            if (Left(member.Id)) { spam++; continue; }
             if (covered.Contains(member.Id)) { onPage++; continue; }
             if (current?.UnavailableSources?.Contains(member.Id) == true) { unavailable++; continue; }
             if (ExplicitRead.Through(member, null) is not { } newest) { nothing++; continue; }
@@ -66,8 +70,8 @@ public sealed partial class ConversationViewModel
             foreach (var point in merges.UnlistedCalls(id))
                 if (covered.Add(point.Chat) && current?.UnavailableSources?.Contains(point.Chat) != true)
                     unseen.Add(point.Boundary());
-        MergedReadNote = $"members_unread={unread} listed={fromList} on_page={onPage} unavailable={unavailable} no_message={nothing} saved_only={merges?.SavedOnly(id) ?? 0}";
-        return [.. shown, .. unseen];
+        MergedReadNote = $"members_unread={unread} listed={fromList} on_page={onPage} unavailable={unavailable} spam={spam} no_message={nothing} saved_only={merges?.SavedOnly(id) ?? 0}";
+        return [.. shown.Where(m => !Left(m.ChatId)), .. unseen];
     }
     /// <summary>The counts behind the last <see cref="MergedReadTargets"/>, for the merged read's log line.</summary>
     public string MergedReadNote { get; private set; } = "";

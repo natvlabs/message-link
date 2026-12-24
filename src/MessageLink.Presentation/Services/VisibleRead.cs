@@ -37,7 +37,6 @@ public sealed record VisibleReadPorts(
     Func<string, string?> ScopeOf,
     string GoogleScope,
     Func<MergedConversations> Merges,
-    Func<IChatSnoozes> Snoozes,
     Func<PrivateReading?> PrivateReading,
     Func<bool> Present,
     Action<string> Log);
@@ -216,11 +215,12 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
         // Every loaded conversation, not only the rows the current filter or scope shows: one opened from search, a
         // notification, Back or the rail may have no visible row, and a private read then would have nothing to record it here.
         var chat = chats.AllLoadedChats.FirstOrDefault(c => c.Id == chatId);
-        var activityAtRead = chat?.LastActivity;
+        // Newer activity of the row's too: a reaction or an edit has no message to be read through, and would keep it bold.
+        var through = ShownUnread.Reach(message, chat, newerToo: true);
         // Only Google's read is shown before its service is asked, since Google keeps every read it is told. Another service's waits for its own yes below:
         // shown first, an Instagram request, a spam thread or a missing Hermes profile would flip the row read and back again.
         var shownFirst = ports.ScopeOf(chatId) == ports.GoogleScope;
-        var localAttempt = chat is null || !shownFirst ? 0 : chats.ApplyPendingRead(chatId, activityAtRead);
+        var localAttempt = shownFirst ? chats.ApplyPendingRead(chatId, through) : 0;
         var confirmed = false;
         using var request = new CancellationTokenSource(); current = request;
         try
@@ -235,13 +235,13 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
             // Known only while the service agrees, once its grace is over: a read it took and then lost (unread again for the same
             // newest message) is told again, as the merged path does. Within the grace the list's copy can
             // still be the one from before the read.
-            if (acknowledged == key && chat is { UnreadCount: > 0 } && chat.LastActivity == activityAtRead
+            if (acknowledged == key && chat is { UnreadCount: > 0 }
                 && clock.GetElapsedTime(acknowledgedAt) >= InboxState.ReadTrustGrace)
                 acknowledged = null;
             if (acknowledged == key)
             {
-                if (chat is not null && !shownFirst) localAttempt = chats.ApplyPendingRead(chatId, activityAtRead);
-                if (chat is not null && localAttempt != 0) { chats.ApplyAcknowledgedRead(chatId, activityAtRead, localAttempt); confirmed = true; }
+                if (!shownFirst) localAttempt = chats.ApplyPendingRead(chatId, through);
+                if (localAttempt != 0) { chats.ApplyAcknowledgedRead(chatId, through, localAttempt); confirmed = true; }
                 return;
             }
             // The service's own rule decides, as the merged path asks it: Instagram answers a read it cannot say (helper gone, not
@@ -255,7 +255,7 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
                 if (history.ActiveChatId != chatId) return;
                 // Seeing it still undoes Mark unread and answers a snooze, as on the merged path, whatever the service says. The row itself shows read only
                 // once the service took the read (below): drawn before, a read the service then failed would show read and unread again.
-                if (chat is not null) chats.ApplySeen(chatId);
+                chats.ApplySeen(chatId);
                 if (!allowed) return;
             }
             writing = true;
@@ -263,13 +263,13 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
             if (!await at.StillAsync()) return;
             acknowledged = key; acknowledgedAt = clock.GetTimestamp();
             // Google's was shown pending (localAttempt); another service's is shown here for the first time, already taken.
-            if (chat is not null) { chats.ApplyAcknowledgedRead(chatId, activityAtRead, localAttempt); confirmed = true; }
+            chats.ApplyAcknowledgedRead(chatId, through, localAttempt); confirmed = true;
         }
         catch (OperationCanceledException) { }
         catch { /* Keep authoritative unread state; retry on the next viewing activity. */ }
         finally
         {
-            if (!confirmed && localAttempt != 0) chats.CancelPendingRead(chatId, activityAtRead, localAttempt);
+            if (!confirmed && localAttempt != 0) chats.CancelPendingRead(chatId, through, localAttempt);
             var wasWriting = writing;
             writing = false;
             if (ReferenceEquals(current, request)) current = null;
@@ -279,8 +279,11 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
 
     private async Task ReadMergedAsync(string displayId)
     {
-        var targets = history.MergedReadTargets(chats.AllLoadedChats);
-        var unseen = targets.Count - history.DisplayedReadTargets().Count;
+        // The rows as they are now, with the messages picked: one that arrives while the read settles, shown by nothing yet, is not covered.
+        var rows = chats.AllLoadedChats;
+        var targets = history.MergedReadTargets(rows).Select(message => (Message: message, Row: rows.FirstOrDefault(c => c.Id == message.ChatId))).ToArray();
+        var displayed = history.DisplayedReadTargets().Select(m => m.ChatId).ToHashSet(StringComparer.Ordinal);
+        var unseen = targets.Count(target => !displayed.Contains(target.Message.ChatId));
         var note = history.MergedReadNote;
         int marked = 0, known = 0, refused = 0, failed = 0;
         var stopped = "none";
@@ -295,25 +298,21 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
             var profile = at.Profile;
             if (profile is null || history.ActiveChatId != displayId || !ReadableNow()) return;
             writing = true;
-            var anyRead = false;
             // Every member that will be read shows read at once, before the first service is told. The services are told one
             // after another, and otherwise a row stays bold until its own turn: Voice listed last in a four-service thread showed
             // read four seconds after opening. One a service refuses is never shown read, so nothing flickers; one that fails
             // is shown unread again.
-            var pending = new List<(ChatMessage Message, DateTimeOffset? Boundary, long Attempt, bool Known)>(targets.Count);
+            var pending = new List<(ChatMessage Message, bool Listed, DateTimeOffset? Boundary, long Attempt, bool Known)>(targets.Length);
+            var seen = Task.CompletedTask;
             try
             {
                 var unreadNow = chats.AllLoadedChats.Where(c => c.UnreadCount > 0).Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
-                foreach (var message in targets)
+                foreach (var (message, row) in targets)
                 {
-                    var source = chats.AllLoadedChats.FirstOrDefault(c => c.Id == message.ChatId);
-                    // History may already show a message the list has yet to name. Cover it, never later activity.
-                    var unlistedCall = source is null && message.CallKind is "missed" or "voicemail";
-                    DateTimeOffset? boundary = unlistedCall || source?.LastActivity <= message.Timestamp ? message.Timestamp : null;
                     // Read privately, nothing else will ever record this read: the service is not told, so it never says read. Its
                     // newest activity can be newer than its newest shown message (a reaction, an edit, a hidden placeholder), and
                     // then the read is taken through that activity rather than lost.
-                    if (boundary is null && source?.LastActivity is { } newer && ports.PrivateReading()?.IsOn(message.ChatId) == true) boundary = newer;
+                    var boundary = ShownUnread.Reach(message, row, newerToo: ports.PrivateReading()?.IsOn(message.ChatId) == true);
                     // The list can still have the unread copy from before this marker landed. Trust the same message
                     // at the same activity only through its original grace, then let a lost read be told again.
                     var isKnown = mergedAcknowledgements.TryGetValue(profile + "\n" + MessageIdentity.Key(message), out var previous)
@@ -324,19 +323,9 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
                     // is never shown read, as when its own read failed.
                     try { allowed = isKnown || await ports.Reads().CanMarkReadAsync(message.ChatId, request.Token); }
                     catch (OperationCanceledException) { throw; }
-                    catch (Exception)
-                    {
-                        chats.CancelPendingRead(message.ChatId, boundary, chats.ApplyPendingRead(message.ChatId, boundary));
-                        failed++; continue;
-                    }
-                    if (!allowed)
-                    {
-                        // Seeing it still undoes Mark unread and answers a snooze (ApplyPendingRead); only the read itself is not
-                        // shown.
-                        chats.CancelPendingRead(message.ChatId, boundary, chats.ApplyPendingRead(message.ChatId, boundary));
-                        refused++; continue;
-                    }
-                    pending.Add((message, boundary, 0L, isKnown));
+                    catch (Exception) { failed++; continue; }
+                    if (!allowed) { refused++; continue; }
+                    pending.Add((message, row is not null, boundary, 0L, isKnown));
                 }
                 // The members still unread are told first. Each is a round trip to its service (about 0.8 s through a server), told one after another,
                 // and opening another conversation stops the rest: a Voice missed call listed after four other members would stay bold for someone
@@ -347,6 +336,10 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
                 // can have twenty of them: a redraw each came at every look at it.
                 using (chats.PublishOnce())
                 {
+                    // Seeing it undoes Mark unread and answers a snooze, the merge's own and every member's, whatever each service says of
+                    // the read. Once, here: a mark or a snooze made while a service is slow to answer is the person's newest word. Nothing shown
+                    // and nothing to tell (no service gave its history) is nothing seen.
+                    if (targets.Length > 0 || history.Messages.Count > 0) seen = chats.ApplyMergeSeenAsync(displayId);
                     for (var i = 0; i < pending.Count; i++)
                         pending[i] = pending[i] with { Attempt = chats.ApplyPendingRead(pending[i].Message.ChatId, pending[i].Boundary) };
                     for (var i = 0; i < pending.Count; i++)
@@ -358,11 +351,9 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
                 // first would be read. Only opening another conversation stops it.
                 for (var i = 0; i < pending.Count; i++)
                 {
-                    var (message, _, _, isKnown) = pending[i];
+                    var (message, _, _, _, isKnown) = pending[i];
                     if (history.ActiveChatId != displayId || screen.Closed || request.IsCancellationRequested) { stopped = "left"; break; }
-                    // Shown read above, but it counts as this read only once its turn comes: a mark or a snooze made while an earlier member's
-                    // service was slow to answer, and the conversation left, is the person's newest word.
-                    if (isKnown) { known++; anyRead = true; continue; }
+                    if (isKnown) { known++; continue; }
                     try
                     {
                         await ports.Reads().MarkReadAsync(message.ChatId, message.Id, request.Token);
@@ -371,7 +362,6 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
                         if (mergedAcknowledgements.Count > 2000) mergedAcknowledgements.Remove(mergedAcknowledgements.Keys.First());
                         marked++; told.Add(message.ChatId);
                         Confirm(i);
-                        anyRead = true;
                     }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception) { failed++; /* One unavailable account cannot prevent other displayed messages being read. */ }
@@ -380,22 +370,18 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
             finally
             {
                 // Whatever was shown read and not confirmed (a failure, leaving, a sign-out) is shown as it was.
-                using var held = chats.PublishOnce();
-                foreach (var (message, boundary, attempt, _) in pending)
-                    if (attempt != 0) chats.CancelPendingRead(message.ChatId, boundary, attempt);
+                using (chats.PublishOnce())
+                    foreach (var (message, _, boundary, attempt, _) in pending)
+                        if (attempt != 0) chats.CancelPendingRead(message.ChatId, boundary, attempt);
+                try { await seen; }
+                catch (Exception) { if (stopped == "none") stopped = "error"; }
             }
             void Confirm(int i)
             {
-                var (message, boundary, attempt, isKnown) = pending[i];
+                var (message, listed, boundary, attempt, isKnown) = pending[i];
                 // A known marker with no pending change must not restart its grace.
-                var linkedCall = message.CallKind is "missed" or "voicemail" && ports.Merges().Find(displayId)?.VoiceCalls is not null;
-                if (!isKnown || attempt != 0 || linkedCall) chats.ApplyAcknowledgedRead(message.ChatId, boundary, attempt, linkedCall);
+                if (!isKnown || attempt != 0 || !listed) chats.ApplyAcknowledgedRead(message.ChatId, boundary, attempt);
                 pending[i] = pending[i] with { Attempt = 0 };
-            }
-            if (anyRead && ports.Merges().Find(displayId) is { } group && (group.MarkedUnread || group.SnoozedUntil is not null))
-            {
-                await ports.Merges().SetAsync(displayId, g => g with { MarkedUnread = false, SnoozedUntil = null });
-                await ports.Snoozes().SetAsync(profile, displayId, null, request.Token);
             }
         }
         catch (OperationCanceledException) { if (stopped == "none") stopped = "cancelled"; }
@@ -405,7 +391,7 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
             var wasWriting = writing; writing = false;
             // What one merged read did, by count: a member left unread is then one of these numbers, not a guess.
             if (wasWriting)
-                ports.Log($"merged read targets={targets.Count} unseen={unseen} {note} marked={marked} known={known} refused={refused} failed={failed} stopped={stopped} " +
+                ports.Log($"merged read targets={targets.Length} unseen={unseen} {note} marked={marked} known={known} refused={refused} failed={failed} stopped={stopped} " +
                     $"shown_ms={shownMs} ms={(long)clock.GetElapsedTime(began).TotalMilliseconds}");
             if (ReferenceEquals(current, request)) current = null;
             if (wasWriting && readAgain) { readAgain = false; _ = ScheduleAsync(); }

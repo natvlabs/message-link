@@ -159,7 +159,7 @@ internal static class ProtocolSharedMergeChecks
             Check(privateInbox.UnreadChatCount == 1 && privateMarks.Through(call.Id) is null);
             using var named = new ConversationTargets(() => privateInbox.AllShownChats, partialList, present: privateInbox.Present);
             Check(named.Entries().Single().Unread("Google Voice"));
-            privateInbox.ApplyAcknowledgedRead(call.Id, call.LastActivity, linkedCall: true);
+            privateInbox.ApplyAcknowledgedRead(call.Id, call.LastActivity);
             Check(!named.Entries().Single().Unread("Google Voice"), "terminal follows off-page private reads");
             Check(privateInbox.ReadHereOnly(privateInbox.Snapshot.Rows.Single()).SequenceEqual([call.Id]), "private call receipt remains available");
             privateInbox.Include(call);

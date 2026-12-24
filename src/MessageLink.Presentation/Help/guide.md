@@ -525,7 +525,7 @@ Private reading is on by default for Google Messages, Messenger, Google Voice an
 
 To send typing and read receipts on a service, turn it off in **Settings → Messaging → Private reading**. Google Voice has neither, so turning it off there only marks chats read in your Google Voice account.
 
-To send a receipt while it's on, choose **Send read receipt** in the chat menu, **Mark read** on a notification or `/read name` in the console. With no name, `/read` uses the current target or whoever wrote last.
+To send a receipt while it's on, choose **Send read receipt** in the chat menu, **Mark read** on a notification or `/read name` in the console. The menu item appears once you've read the newest message. With no name, `/read` uses the current target or whoever wrote last.
 
 ### What stays in Message Link {#what-stays-local}
 

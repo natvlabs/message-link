@@ -157,10 +157,7 @@ public sealed class MlinkSession : IAsyncDisposable
         var search = composed.Search;
         // The rows as the list shows them, so a conversation read privately on another device is read here too; /read reads the service's own (ExplicitRead).
         targets = new ConversationTargets(() => chats.AllShownChats, merges, merges.VoiceTextRoute, chats.Present);
-        var reads = new ExplicitRead(gate.Explicit, chats, merges, async chatId =>
-        {
-            if (await NotificationIdentity.ProfileAsync(tokens) is { } profile) await snoozes.SetAsync(profile, chatId, null);
-        });
+        var reads = new ExplicitRead(gate.Explicit, chats, merges);
         sender = new ConsoleSender(messaging, outbox, targets, merges, null, log, replies: messaging);
         // /history reads only what this terminal already holds of the server's whole history (ThreadCopies.Copy, memory alone) and, failing that, each
         // conversation's newest message from the list: no call is made for it, so neither the server nor any service is asked for anything. No source is
