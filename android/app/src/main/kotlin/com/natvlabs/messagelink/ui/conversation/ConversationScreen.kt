@@ -772,7 +772,7 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     }
     OpenAtSaved(store, chat, listState, indexOf = { indexOf(it) },
         light = { id -> spotlight = null; spotlight = latestRows.firstNotNullOfOrNull { it.holding(id) }?.id ?: id },
-        onTooFar = { scope.launch { snackbars.showSnackbar("That message is further back. Keep scrolling up to reach it.") } })
+        say = { words -> scope.launch { snackbars.showSnackbar(words) } })
     // Near the top of what is read (the list runs bottom up), the next older page is asked for.
     val older = chat.olderAvailable
     LaunchedEffect(chatId, listState, older) {

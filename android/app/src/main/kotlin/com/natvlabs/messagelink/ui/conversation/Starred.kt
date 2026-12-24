@@ -36,7 +36,7 @@ private const val WINDOW_ROWS_MS = 2_000L
  * none there, it is read back to, as far as [OlderFor.Message] goes. Further back than that it says so, and the conversation stays as it opens.
  */
 @Composable
-internal fun OpenAtSaved(store: InboxStore, chat: Chat, listState: LazyListState, indexOf: (String) -> Int, light: (String) -> Unit, onTooFar: () -> Unit = {}) {
+internal fun OpenAtSaved(store: InboxStore, chat: Chat, listState: LazyListState, indexOf: (String) -> Int, light: (String) -> Unit, say: (String) -> Unit = {}) {
     val asked = store.openAt?.takeIf { it.listId == chat.id }
     val latest by rememberUpdatedState(chat)
     val find by rememberUpdatedState(indexOf)
@@ -49,10 +49,13 @@ internal fun OpenAtSaved(store: InboxStore, chat: Chat, listState: LazyListState
         snapshotFlow { latest.loaded && latest.fresh }.first { it }
         val end = store.lookBack(latest.id, OlderFor.Message) { find(id) >= 0 }
         store.openAt = null
-        when (end) {
-            OlderEnd.Found -> { list.scrollToItem(find(id)); light(id) }
-            OlderEnd.Start -> {}
-            OlderEnd.Limit, OlderEnd.Failed -> onTooFar()
-        }
+        if (end == OlderEnd.Found) { list.scrollToItem(find(id)); light(id) } else notReached(end)?.let(say)
     }
+}
+
+/** What a look for a message that ended [end] says; null when it was reached, or is nowhere in the conversation, which opens as it is. */
+internal fun notReached(end: OlderEnd): String? = when (end) {
+    OlderEnd.Found, OlderEnd.Start -> null
+    OlderEnd.Limit -> "That message is further back. Keep scrolling up to reach it."
+    OlderEnd.Failed -> "That message couldn't be loaded. Try again."
 }

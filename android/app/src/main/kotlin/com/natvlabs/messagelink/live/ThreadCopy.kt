@@ -100,8 +100,10 @@ internal class ThreadCopy(
     private val keptLatest = java.util.concurrent.ConcurrentHashMap<String, Keeping>()
     private val keptQueue = Channel<String>(Channel.UNLIMITED)
     private var keptWriter: Job? = null
-    /** How many conversations have left the list: a cached copy read before one did is not put back after it ([rewrite]). */
-    private var departures = 0
+    /** How often each conversation has left the list ([unlisted]): what was asked for before it last did, of the server or the phone, is not kept here after. */
+    private val departures = HashMap<String, Int>()
+    /** [departures] as a read ahead of each was asked for ([aheadSince], [notKept]), whose answer comes to [readAhead]. */
+    private val askedAhead = HashMap<String, Int?>()
     // In-flight disk recalls by member id, so a pre-warm and an opening arriving mid-read share one disk read instead of decrypting twice.
     private val recalling = HashMap<String, Deferred<KeptConversation?>>()
 
@@ -154,7 +156,8 @@ internal class ThreadCopy(
         if (onScreen) held[member]?.gone = true else forget(member)
         written.remove(member)
         writtenRevision.remove(member)
-        departures++
+        departures.merge(member, 1, Int::plus)
+        recalling.remove(member)
         queue(member, null)
     }
 
@@ -168,18 +171,18 @@ internal class ThreadCopy(
         return true
     }
 
-    // A sync's answer into what is held of [member], and kept on the phone.
-    private fun take(member: String, result: HistorySyncResult) {
+    // A sync's answer into what is held of [member], and kept on the phone unless it is [gone]: left the list since that was asked for.
+    private fun take(member: String, result: HistorySyncResult, gone: Boolean = false) {
         failed -= member
         val copy = held[member]
         // A change came in while it was on its way: the copy is newer than this answer, which would drop that arrival or put back an older edit.
         if (copy != null && WholeHistory.ahead(copy.revision, result.revision)) return
         val messages = WholeHistory.synced(copy?.messages, result, WholeHistory.order)
-        if (copy == null || result.reset) held[member] = Held(messages, null, result.moreOlder, revision = result.revision)
+        if (copy == null || result.reset) held[member] = Held(messages, null, result.moreOlder, revision = result.revision, gone = gone)
         else {
             copy.messages = messages
             copy.revision = result.revision
-            copy.gone = false
+            copy.gone = gone
         }
         stale -= member
         // The server's copy now: what a push put in ahead of it is in its place, or the gap before it is filled.
@@ -491,7 +494,10 @@ internal class ThreadCopy(
      * [member], on screen, is read from its copy's revision, its thread drawing as it is meanwhile; null when its page did not come. Asked on this thread, so
      * the answer is in its copy before a change that follows it is looked at, which would else find the copy behind and ask again.
      */
-    suspend fun readAgain(member: String): HistorySyncResult? = took(listOf(member to sync(member, syncRevision(member)))).single()
+    suspend fun readAgain(member: String): HistorySyncResult? {
+        val left = departures[member]
+        return took(listOf(Page(member, sync(member, syncRevision(member)), left))).single()
+    }
 
     /** What a [reconnect] changed: the list ids to draw again ([redraw]), and whether it [brought] the open thread a page it waited for, or something new. */
     class Reconnected(val redraw: List<String>, val brought: Boolean)
@@ -549,24 +555,27 @@ internal class ThreadCopy(
         try { return read() } finally { opening -= members.toSet() }
     }
 
+    // A page asked for: null for one that did not come. [left]: [departures] of its member as it was asked.
+    private data class Page(val member: String, val result: HistorySyncResult?, val left: Int?)
+
     // [members]' pages asked for together off this thread, each from the revision held here, taken first on this thread, which alone touches the copies.
-    private suspend fun ask(members: List<String>): List<Pair<String, HistorySyncResult?>> {
-        val since = members.map { it to syncRevision(it) }
-        return withContext(io) { since.map { (member, revision) -> async { member to sync(member, revision) } }.awaitAll() }
+    private suspend fun ask(members: List<String>): List<Page> {
+        val since = members.map { Triple(it, syncRevision(it), departures[it]) }
+        return withContext(io) { since.map { (member, revision, left) -> async { Page(member, sync(member, revision), left) } }.awaitAll() }
     }
 
     // Pages asked for ([ask]) into their copies. One that did not come with the phone connected is a failed page, which its thread says so of with Try again,
     // rather than waiting for the next change or connection; only while its copy is not the server's (none held, or stale): a read that failed after another
     // brought the page changes nothing.
-    private fun took(answers: List<Pair<String, HistorySyncResult?>>): List<HistorySyncResult?> {
-        for ((member, result) in answers) {
+    private fun took(answers: List<Page>): List<HistorySyncResult?> {
+        for ((member, result, left) in answers) {
             if (result != null) {
                 drawnAway -= member
-                take(member, result)
+                take(member, result, gone = departures[member] != left)
                 if (connected()) readSinceConnected += member
             } else if (connected() && (member !in held || member in stale)) failed += member
         }
-        return answers.map { it.second }
+        return answers.map { it.result }
     }
 
     /**
@@ -600,6 +609,7 @@ internal class ThreadCopy(
     private suspend fun recall(members: List<String>): List<KeptConversation>? {
         if (store == null) return null
         if (members.isEmpty()) return emptyList()
+        val left = members.associateWith { departures[it] }
         val reads = members.map { member ->
             member to recalling.getOrPut(member) {
                 scope.async(io) {
@@ -608,7 +618,7 @@ internal class ThreadCopy(
             }
         }
         val kept = try {
-            reads.mapNotNull { (member, deferred) -> deferred.await()?.let { member to it } }
+            reads.mapNotNull { (member, deferred) -> deferred.await()?.let { member to it } }.filter { (member, _) -> departures[member] == left[member] }
         } finally {
             for ((member, deferred) in reads) {
                 if (recalling[member] === deferred) recalling.remove(member)
@@ -733,14 +743,18 @@ internal class ThreadCopy(
     }
 
     /** What a push's catch-up asks [member] from (PushCatchUp's read ahead): the revision of the copy held or kept, as opening it would; null for its newest. */
-    suspend fun aheadSince(member: String): String? =
-        if (member in held) syncRevision(member) else readKept(member)?.takeIf { it.messages.isNotEmpty() }?.revision
+    suspend fun aheadSince(member: String): String? {
+        askedAhead[member] = departures[member]
+        return if (member in held) syncRevision(member) else readKept(member)?.takeIf { it.messages.isNotEmpty() }?.revision
+    }
 
     /**
      * A push's read of [member] from [since], so opening it draws it whole at once: into what is held when that is still at [since] (or the answer starts
-     * over), else into the cached copy (syncedKept), made by it when none is kept. True when it was taken.
+     * over), else into the cached copy (syncedKept), made by it when none is kept. True when it was taken: not for one that left the list since it was asked.
      */
     suspend fun readAhead(member: String, since: String?, result: HistorySyncResult): Boolean {
+        val left = if (member in askedAhead) askedAhead.remove(member) else departures[member]
+        if (departures[member] != left) return false
         if (member in held) {
             // Only what changed since the copy held: a newest page asked before it was held would drop the older pages read into it since.
             if (since == null || syncRevision(member) != since) return false
@@ -754,8 +768,9 @@ internal class ThreadCopy(
     /** Of [members], those with no copy held here, on its way to the phone or kept there: what the list's walk ahead reads (LiveInbox.keepAhead). */
     suspend fun notKept(members: List<String>): List<String> {
         val store = store ?: return emptyList()
+        val left = members.associateWith { departures[it] }
         val missing = withContext(io) { store.missingConversations(members) }
-        return missing.filter { it !in held && keptLatest[it]?.copy == null }
+        return missing.filter { it !in held && keptLatest[it]?.copy == null }.onEach { askedAhead[it] = left[it] }
     }
 
     /** The newest cached copy of [member]: the one on its way to the phone, else the one there; null without one. */
@@ -773,9 +788,9 @@ internal class ThreadCopy(
 
     // The cached copy of [member], one not held, as [change] makes it (from null when none is kept); null leaves it as it is. True when it is changed.
     private suspend fun rewrite(member: String, change: (KeptConversation?) -> KeptConversation?): Boolean {
-        val before = departures
+        val left = departures[member]
         val next = change(readKept(member)) ?: return false
-        if (departures != before) return false
+        if (departures[member] != left) return false
         queue(member, next)
         return true
     }

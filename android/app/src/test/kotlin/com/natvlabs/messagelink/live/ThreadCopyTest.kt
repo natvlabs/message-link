@@ -697,6 +697,62 @@ class ThreadCopyTest {
         assertEquals(emptySet<String>(), memory.conversations.keys.toSet())
     }
 
+    /** The server's answer for a conversation that went after it was asked is of the one that went: neither a push's read ahead nor the list's walk keeps it. */
+    @Test
+    fun aReadAheadAskedBeforeItsConversationWentIsNotKept() = runBlocking {
+        val memory = Memory()
+        val copies = copies(memory)
+        fun page(id: String) = HistorySyncResult("e.1", reset = true, messages = listOf(m("a", 1, id)))
+        val since = copies.aheadSince("push")
+        copies.unlisted("push", onScreen = false)
+        assertFalse(copies.readAhead("push", since, page("push")))
+        assertEquals(listOf("walk", "other"), copies.notKept(listOf("walk", "other")))
+        copies.unlisted("walk", onScreen = false)
+        assertFalse(copies.readAhead("walk", null, page("walk")))
+        assertTrue("one still listed is", copies.readAhead("other", null, page("other")))
+        assertEquals(setOf("other"), memory.conversations.keys.toSet())
+        assertTrue("and one that came back, asked for since", copies.readAhead("push", copies.aheadSince("push"), page("push")))
+        assertEquals(setOf("other", "push"), memory.conversations.keys.toSet())
+    }
+
+    /** Nor is the page of one on screen as it goes, which its thread still draws: nothing more is asked for it, and what is read with it is kept. */
+    @Test
+    fun aPageOnItsWayAsItsConversationGoesIsNotKept() = runBlocking {
+        val memory = Memory()
+        val copies = copies(memory)
+        for (id in listOf("goes", "stays")) answer(id, HistorySyncResult("e.1", reset = true, messages = listOf(m("a", 1, id))))
+        val gate = CompletableDeferred<Unit>().also { holding = it }
+        val opening = launch(Dispatchers.Unconfined) { copies.opened(shown("goes", "stays")) }
+        assertEquals(listOf("goes", "stays"), asked)
+        copies.unlisted("goes", onScreen = false)
+        gate.complete(Unit)
+        opening.join()
+        copies.keepAll()
+        assertEquals(setOf("stays"), memory.conversations.keys.toSet())
+        copies.reconnect(shown("goes", "stays"))
+        assertEquals("nothing asked again", listOf("goes", "stays"), asked)
+        val again = CompletableDeferred<Unit>().also { holding = it }
+        answer("stays", HistorySyncResult("e.2", messages = listOf(m("b", 2, "stays"))))
+        val read = launch(Dispatchers.Unconfined) { copies.readAgain("stays") }
+        copies.unlisted("stays", onScreen = false)
+        again.complete(Unit)
+        read.join()
+        copies.keepAll()
+        assertEquals(emptySet<String>(), memory.conversations.keys.toSet())
+    }
+
+    /** Nor its copy, on its way back from the phone for an opening. */
+    @Test
+    fun aCopyBeingReadBackAsItsConversationGoesIsNotHeld() = runBlocking {
+        val memory = Memory().apply { conversations["c"] = KeptConversation(listOf(m("a", 1)), revision = "e.1") }
+        lateinit var copies: ThreadCopy
+        copies = copies(object : InboxMemory by memory {
+            override fun readConversation(chatId: String) = memory.readConversation(chatId).also { copies.unlisted(chatId, onScreen = false) }
+        })
+        assertEquals(emptyList<KeptConversation>(), copies.warm(shown("c")))
+        assertFalse(copies.holds("c"))
+    }
+
     /** Deleted while it is on screen it stays drawn, but is not put back on the phone as the app leaves; one the server still has is kept again. */
     @Test
     fun aConversationThatLeftTheListOnScreenIsNotKeptAgain() {

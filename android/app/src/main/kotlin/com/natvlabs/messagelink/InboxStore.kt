@@ -13,6 +13,7 @@ import com.natvlabs.messagelink.live.LiveInbox
 import com.natvlabs.messagelink.live.OlderEnd
 import com.natvlabs.messagelink.live.OlderFor
 import com.natvlabs.messagelink.live.OlderPages
+import com.natvlabs.messagelink.live.OlderRoom
 import com.natvlabs.messagelink.live.PictureReads
 import com.natvlabs.messagelink.live.tileName
 import com.natvlabs.messagelink.live.MessageMatch
@@ -45,6 +46,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -1137,6 +1139,9 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
 
     /** Reads [id]'s older pages until [found], as many as [reason] may (OlderPages). */
     suspend fun lookBack(id: String, reason: OlderFor, found: () -> Boolean): OlderEnd = olderPages.look(id, reason, found)
+
+    /** Reads [id]'s older pages by itself while a screen of it is short of them, a few for one opening (OlderPages.fill). */
+    suspend fun fillBack(id: String, room: StateFlow<OlderRoom>, told: (OlderEnd?) -> Unit) = olderPages.fill(id, room, told)
 
     /** Mark all read: Instagram's are left out unless it is read privately, which a notice says (LiveInbox.markAllRead). */
     fun markAllRead(ids: List<String>) {

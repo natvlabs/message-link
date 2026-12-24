@@ -42,7 +42,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import com.natvlabs.messagelink.ui.common.MovingPicture
 import com.natvlabs.messagelink.ui.common.moves
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.natvlabs.messagelink.InboxStore
 import com.natvlabs.messagelink.live.OlderEnd
 import com.natvlabs.messagelink.live.OlderFor
+import com.natvlabs.messagelink.live.OlderRoom
 import com.natvlabs.messagelink.model.Body
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.Service
@@ -101,24 +102,18 @@ fun DetailsSheet(
     // The grid is short and nothing more is read into it by itself: the button is there to ask. [missed] says what the last look came to.
     var resting by remember { mutableStateOf(false) }
     var missed by remember { mutableStateOf<String?>(null) }
-    // Not while a photo is open over the grid: the grid is not being looked at then.
-    fun short() = viewingNow == null && latest.olderAvailable &&
-        grid.layoutInfo.let { info -> info.visibleItemsInfo.lastOrNull()?.let { it.index >= info.totalItemsCount - EARLIER_AHEAD } == true }
-    suspend fun look(reason: OlderFor, found: () -> Boolean): OlderEnd {
-        reading = true
-        missed = null
-        return try { store.lookBack(chat.id, reason, found) } finally { reading = false }
+    fun room(): OlderRoom {
+        // A photo open over the grid: the grid is not being looked at then.
+        if (viewingNow != null) return OlderRoom.Covered
+        val info = grid.layoutInfo
+        val last = info.visibleItemsInfo.lastOrNull()?.index
+        return if (latest.olderAvailable && last != null && last >= info.totalItemsCount - EARLIER_AHEAD) OlderRoom.Short else OlderRoom.Filled
     }
     LaunchedEffect(chat.id) {
-        while (true) {
-            snapshotFlow { short() }.first { it }
-            val end = look(OlderFor.Filling) { !short() }
-            if (end == OlderEnd.Found) continue
-            if (end == OlderEnd.Failed) missed = EarlierFailed
-            // Not again by itself until the grid has been filled, or scrolled away from its end and back.
-            resting = true
-            snapshotFlow { short() }.first { !it }
-            resting = false
+        store.fillBack(chat.id, snapshotFlow { room() }.stateIn(this)) { end ->
+            reading = end == null
+            resting = end != null && end != OlderEnd.Found
+            missed = if (end == OlderEnd.Failed) EarlierFailed else null
         }
     }
     val sheet = MaterialTheme.colorScheme.surfaceContainerLow
@@ -248,10 +243,12 @@ fun DetailsSheet(
                         TextButton(onClick = {
                             scope.launch {
                                 val had = shared
-                                when (look(OlderFor.Photo) { shared > had }) {
-                                    OlderEnd.Limit -> missed = "No earlier photos found yet."
-                                    OlderEnd.Failed -> missed = EarlierFailed
-                                    OlderEnd.Found, OlderEnd.Start -> {}
+                                reading = true
+                                val end = try { store.lookBack(chat.id, OlderFor.Photo) { shared > had } } finally { reading = false }
+                                missed = when (end) {
+                                    OlderEnd.Limit -> "No earlier photos found yet."
+                                    OlderEnd.Failed -> EarlierFailed
+                                    OlderEnd.Found, OlderEnd.Start -> null
                                 }
                             }
                         }, modifier = Modifier.padding(vertical = 8.dp).testTag("details.earlier")) { Text("Load earlier photos") }
