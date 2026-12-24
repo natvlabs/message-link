@@ -220,15 +220,13 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
             catch (InvalidOperationException failure) when (failure.Message == RestartSignInRefused) { refusal.Hear(); }
         }
         if (!refusal.TakeRenewal(Time.GetUtcNow())) throw new InvalidOperationException("renewal_waits");
-        try { return await RenewAndStartAsync(saved, key, recoveryOf, cancellationToken, signOutsSeen); }
-        // Another renewal had the browser throughout, so this one asked Google nothing.
-        catch (InvalidOperationException failure) when (failure.Message == "gate_timeout") { refusal.GiveBackRenewal(); throw; }
+        return await RenewAndStartAsync(saved, key, recoveryOf, refusal, cancellationToken, signOutsSeen);
     }
 
-    // A saved number started with a new sign-in from its kept browser profile, whose own is not used. Fails as refused
-    // only when the profile itself needs signing in or is gone. A browser that was busy, slow or failed outright says
-    // nothing of the sign-in, and fails in its own word.
-    private async Task<GoogleVoiceAccount> RenewAndStartAsync(SavedSession saved, string key, GoogleVoiceAccount? recoveryOf,
+    // A saved number started with a new sign-in from its kept browser profile, whose own is not used, by the renewal
+    // noted on its refusal. Fails as refused only when the profile itself needs signing in or is gone. A browser that was
+    // busy, slow or failed outright says nothing of the sign-in, and fails in its own word.
+    private async Task<GoogleVoiceAccount> RenewAndStartAsync(SavedSession saved, string key, GoogleVoiceAccount? recoveryOf, GoogleVoiceRefusal refusal,
         CancellationToken cancellationToken, int? signOutsSeen = null)
     {
         var tag = GoogleVoiceLog.Tag(key);
@@ -238,6 +236,8 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
         if (result.Cookies is not { } renewed)
         {
             GoogleVoiceLog.Write($"browser account={tag} recovery=unavailable reason={result.Reason}");
+            // Another renewal had the browser throughout, so this one asked Google nothing.
+            if (result.Reason == "gate_timeout") refusal.GiveBackRenewal();
             throw new InvalidOperationException(result.SignInNeeded ? RestartSignInRefused : result.Reason == "no_profile" ? "profile_missing" : result.Reason);
         }
         try
@@ -523,7 +523,8 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
 
     // The renewal a running helper's 'auth' event asks for. One that fails for a passing reason leaves the account
     // reconnecting with nothing tried here: that helper reads again every 15 minutes, and says so each time Google
-    // still refuses it.
+    // still refuses it. So does one whose new helper can't start, which a new sign-in wouldn't start either. A recovery
+    // that takes over once that helper ends goes on from the refusal and the renewal noted here.
     private async Task RecoverAsync(GoogleVoiceAccount account)
     {
         var recovery = account.Helper.Recovery;
@@ -532,14 +533,15 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
         try
         {
             account.ShowRecovering();
-            await RenewAndStartAsync(new(account.Number!, [], account.ProfileId), account.Key, account, account.RecoveryToken);
+            account.Refusal.HearAndRenew(Time.GetUtcNow());
+            await RenewAndStartAsync(new(account.Number!, [], account.ProfileId), account.Key, account, account.Refusal, account.RecoveryToken);
         }
         catch (OperationCanceledException) { }
         catch (Exception failure)
         {
             var reason = HelperFailure.Reason(failure);
             GoogleVoiceLog.Write($"browser account={GoogleVoiceLog.Tag(account.Key)} recovery=failed reason={reason}");
-            if (Refusals.Read(reason).Final) account.RequireSignIn();
+            if (Refusals.Read(reason).Final && !CannotStart(reason)) account.RequireSignIn();
         }
         finally
         {
@@ -557,7 +559,7 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
     // refuses the saved cookies, a recovery renews them from the kept profile (StartSavedAsync), and a restart stops at
     // Sign in again: renewing is Voice's own recovery, never a restart's. A failure another attempt may change is tried
     // again: a restart that ends in one hands the account to the recovery a stopped helper gets, exactly as after a
-    // crash.
+    // crash. A helper that can't start stops there, without asking for a sign-in.
     internal async Task<HelperResumed> ResumeAsync(GoogleVoiceAccount account, HelperRecoveryAttempt attempt)
     {
         var restart = attempt.Run.Kind == HelperResumeKind.Restart;
@@ -575,19 +577,23 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
             if (saved?.Cookies is not { Count: > 0 }) throw new InvalidOperationException("unreadable");
             saved = saved with { ProfileId = account.ProfileId };
             if (restart) await StartAsync(saved, account.Key, account, token);
-            else await StartSavedAsync(saved, account.Key, account, account.Refusal, token);
+            else
+            {
+                var started = await StartSavedAsync(saved, account.Key, account, account.Refusal, token);
+                // The step a restore ends with, for the one that couldn't connect the number. By its own token: the
+                // account it replaced has ended.
+                if (account.RestoreFailed && started.ProfileId is null) await AttachProfileAsync(started, started.RecoveryToken);
+            }
             return new HelperResumed.Connected("");
         }
         catch (Exception failure) when (token.IsCancellationRequested || restart && failure is OperationCanceledException) { return HelperResumed.Gone; }
         catch (Exception failure)
         {
             var code = HelperFailure.Reason(failure);
-            if (Refusals.Read(code).Final)
-            {
-                account.RequireSignIn();
-                return new HelperResumed.Failed(code);
-            }
-            return new HelperResumed.Failed(code, Then: restart ? () => account.Helper.Recovery.Begin("user_restart_failed") : null);
+            if (!Refusals.Read(code).Final)
+                return new HelperResumed.Failed(code, Then: restart ? () => account.Helper.Recovery.Begin("user_restart_failed") : null);
+            if (!CannotStart(code)) account.RequireSignIn();
+            return new HelperResumed.Failed(code);
         }
     }
 
@@ -799,7 +805,9 @@ internal sealed class GoogleVoiceAccount : IAsyncDisposable
     // It has no helper of its own running: that one ended by itself (not by a sign-out, a replacement or shutdown), or
     // its restore failed.
     internal bool HelperStopped { get; private set; }
-    /// <summary>Google refusing the saved sign-in while a recovery starts the number again.</summary>
+    /// <summary>Listed because its restore failed, and never connected since.</summary>
+    internal bool RestoreFailed { get; }
+    /// <summary>Google refusing the saved sign-in, as heard from this account's helper or its recovery.</summary>
     internal GoogleVoiceRefusal Refusal { get; } = new();
 
     public GoogleVoiceAccount(GoogleVoiceAccounts owner, string? profileId)
@@ -822,7 +830,7 @@ internal sealed class GoogleVoiceAccount : IAsyncDisposable
     /// <summary>A saved number whose restore failed, with no helper: <paramref name="refusal"/> is what that restore
     /// heard of its sign-in.</summary>
     public GoogleVoiceAccount(GoogleVoiceAccounts owner, string? profileId, string key, string number, GoogleVoiceRefusal refusal) : this(owner, profileId) =>
-        (Key, Number, Refusal, HelperStopped) = (key, number, refusal, true);
+        (Key, Number, Refusal, HelperStopped, RestoreFailed) = (key, number, refusal, true, true);
 
     // One attempt (HelperSlot.AttemptAsync) with Voice's sign-in steps. Its slot takes no account gate
     // (HelperSlot.MayStart): a Voice number is no row of the server's added accounts (ProviderAccounts), and a new

@@ -35,6 +35,8 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
     public ConcurrentQueue<(string Method, Dictionary<string, string> Cookies)> Given { get; } = new();
     /// <summary>How the helper answers a hand-over; it takes it by default.</summary>
     public Func<Dictionary<string, string>, Task> Replace { get; set; } = _ => Task.CompletedTask;
+    /// <summary>The protocol the helper answers hello with; the backend speaks 1.</summary>
+    public int Protocol { get; set; } = 1;
     /// <summary>The conversations the helper lists.</summary>
     public VoiceChat[] Chats { get; set; } = [];
     /// <summary>The messages the helper has in every conversation.</summary>
@@ -50,7 +52,7 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
         {
             switch (method)
             {
-                case "hello": return new { protocol = 1 };
+                case "hello": return new { protocol = Protocol };
                 case "login":
                     var cookies = Cookies(data);
                     Given.Enqueue((method, cookies));
@@ -101,6 +103,14 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
         profiles.Add(folder);
         if (!GoogleSignInProfile.TryOpen(id, out _)) throw new InvalidOperationException("the kept profile is not where it is looked for");
         return id;
+    }
+
+    /// <summary>A new kept profile holding that sign-in, as the browser makes one for a number that has none.</summary>
+    public GoogleSignInResult NewProfile(IReadOnlyDictionary<string, string> cookies)
+    {
+        var profile = GoogleSignInProfile.CreateAttempt();
+        profiles.Add(profile.Path);
+        return new(new(cookies), profile);
     }
 
     /// <summary>Saves a session for the number, as a sign-in made then would have; the SID cookie names the number the
@@ -161,8 +171,9 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
         }
     }
 
-    // A browser whose renewal answers as Refresh says, failing outright by default (WebView2 could not start), and
-    // which notes the profiles it is told to delete. No check signs in through it.
+    // A browser whose renewal answers as Refresh says, failing outright by default (WebView2 could not start), which
+    // makes a number its kept profile as Create says, and which notes the profiles it is told to delete. No check signs
+    // in through it.
     internal sealed class VoiceBrowser : IGoogleBrowser
     {
         public int Refreshes => Asked.Count;
@@ -170,6 +181,9 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
         public ConcurrentQueue<(string Service, string ProfileId)> Asked { get; } = new();
         public ConcurrentQueue<string> Deleted { get; } = new();
         public Func<GoogleRefreshResult> Refresh { get; set; } = () => throw new InvalidOperationException("webview_unavailable");
+        public int Created => Volatile.Read(ref created);
+        private int created;
+        public Func<IReadOnlyDictionary<string, string>, GoogleSignInResult?> Create { get; set; } = _ => throw new Exception("A check attempted sign-in.");
 
         public Task<GoogleRefreshResult> RefreshAsync(string service, string profileId, CancellationToken cancellationToken)
         {
@@ -178,7 +192,11 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
             return Task.Run(Refresh, cancellationToken);
         }
 
-        public Task<GoogleSignInResult?> CreateProfileAsync(IReadOnlyDictionary<string, string> cookies, CancellationToken cancellationToken) => throw new Exception("A check attempted sign-in.");
+        public Task<GoogleSignInResult?> CreateProfileAsync(IReadOnlyDictionary<string, string> cookies, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref created);
+            return Task.FromResult(Create(cookies));
+        }
         public bool HasProfile(string profileId, string service = GoogleSignInProfile.VoiceService) => true;
         public Task DeleteProfileAsync(string profileId, string service = GoogleSignInProfile.VoiceService) { Deleted.Enqueue(profileId); return Task.CompletedTask; }
     }

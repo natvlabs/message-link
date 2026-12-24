@@ -33,17 +33,20 @@ internal static class GoogleVoiceSignIn
 }
 
 /// <summary>
-/// Google refusing a number's saved sign-in, kept from the restore or recovery that heard it until the number connects.
-/// It is not sent again meanwhile, and the kept profile is asked for a new one at most once in fifteen minutes, as often
-/// as a helper still running hears the refusal and asks (backgroundRefresh in the helper): each renewal opens the browser
-/// at Google Voice, and on Linux takes it from Google Messages.
+/// Google refusing a number's saved sign-in, kept from the restore, recovery or running helper that heard it until the
+/// number connects. No recovery sends it again meanwhile, and one asks the kept profile for a new one no sooner than
+/// fifteen minutes after the last renewal that had the browser, whoever asked for that one: each opens the browser at
+/// Google Voice, and on Linux takes it from Google Messages. A running helper's own renewals aren't held to this. They
+/// come when it hears the refusal, about every fifteen minutes (backgroundRefresh in the helper), and one put off for
+/// falling a second short would wait for the read after it.
 /// </summary>
 internal sealed class GoogleVoiceRefusal
 {
     private static readonly TimeSpan Spacing = TimeSpan.FromMinutes(15);
     private readonly object sync = new();
-    // When the profile may next be asked, while the refusal stands.
+    // When the profile may next be asked, while the refusal stands; and what that was before the last renewal began.
     private DateTimeOffset? renewFrom;
+    private DateTimeOffset renewedFrom;
 
     public bool Stands { get { lock (sync) return renewFrom is not null; } }
     public void Hear() { lock (sync) renewFrom ??= DateTimeOffset.MinValue; }
@@ -55,13 +58,20 @@ internal sealed class GoogleVoiceRefusal
         lock (sync)
         {
             if (now < renewFrom) return false;
-            renewFrom = now + Spacing;
+            HearAndRenew(now);
             return true;
         }
     }
 
-    /// <summary>The renewal taken never had the browser, so the next one doesn't wait for it.</summary>
-    public void GiveBackRenewal() { lock (sync) renewFrom = DateTimeOffset.MinValue; }
+    /// <summary>A running helper heard the refusal, and the renewal it asks for starts now.</summary>
+    public void HearAndRenew(DateTimeOffset now)
+    {
+        lock (sync) (renewedFrom, renewFrom) = (renewFrom ?? DateTimeOffset.MinValue, now + Spacing);
+    }
+
+    /// <summary>The last renewal never had the browser, so the next one waits only for those before it. Nothing to give
+    /// back once the number connected meanwhile.</summary>
+    public void GiveBackRenewal() { lock (sync) if (renewFrom is not null) renewFrom = renewedFrom; }
 }
 
 // When one Voice account's sign-in is renewed early: once per sign-in, between 110 and 117 minutes after Google made it

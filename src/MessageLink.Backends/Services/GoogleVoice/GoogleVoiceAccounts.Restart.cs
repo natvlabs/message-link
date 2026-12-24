@@ -18,15 +18,19 @@ internal sealed partial class GoogleVoiceAccounts
     internal const string RestartSignInRefused = "auth_required";
 
     /// <summary>Every code as Voice reads it (<see cref="HelperRefusals"/>), for a restore, a recovery, a browser renewal
-    /// and a restart alike. Google refusing the sign-in with no kept profile to renew it waits on a new one, and an
-    /// answer for another number, or for none, stays the same. Anything else, a browser that only failed included, may
-    /// pass on another attempt.</summary>
+    /// and a restart alike. Google refusing the sign-in with no kept profile to renew it waits on a new one. An answer for
+    /// another number, or for none, stays the same, and so does a helper that can't start (<see cref="CannotStart"/>).
+    /// Anything else, a browser that only failed included, may pass on another attempt.</summary>
     internal static readonly HelperRefusals Refusals = new("Google Voice", HelperRecoveryPolicy.GoogleVoice, code => code switch
     {
         RestartSignInRefused or "profile_missing" => HelperVerdict.SignIn(AccountHealthReasons.SignedOut),
         "account_mismatch" or "no_voice_number" => HelperVerdict.Stop,
-        _ => HelperVerdict.Retry,
+        _ => CannotStart(code) ? HelperVerdict.Stop : HelperVerdict.Retry,
     });
+
+    // The helper itself: missing from the install, from another version, or refused by the system. Final, but signing in
+    // again wouldn't start it, so it is never said as that.
+    private static bool CannotStart(string code) => code is "unsupported_protocol" || HelperStartFailure.IsStartCode(code);
 
     /// <summary>Where every Voice account's helper comes from, one per account; a stand-in in the harness.</summary>
     internal IHelperLauncher Launcher { get; init; } = HelperProcesses.Launcher;

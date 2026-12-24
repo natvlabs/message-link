@@ -426,7 +426,7 @@ internal static class SuiteCatalogue
         Of(SignInStopChecks.RunAsync, 0.2),
         Of(VoiceSignOutChecks.RunAsync, 0.2),
         Of(VoiceSignInRenewalChecks.RunAsync, 0.1),
-        Of(VoiceReconnectChecks.RunAsync, 0.3),
+        Of(VoiceReconnectChecks.RunAsync, 1.5),
         Of(VoiceConversationChecks.RunAsync, 0.1),
         Of(MessengerHistoryRecoveryChecks.RunAsync, 0.1),
         Of(GoogleDefaultSmsFrequentChecks.RunAsync, 0.1),

@@ -516,8 +516,11 @@ The helper pins libgv from `mautrix-gvoice` and runs one helper process per Voic
 - Sends match upstream mautrix-gvoice, which does not compute Google's Waa request signature.
 - Only Google refusing a number and its kept browser profile being unable to renew it asks for a sign-in. Anything that
   may pass (no network, a browser that was busy or slow) keeps the number reconnecting at the helper recovery's pauses,
-  from the server's start too. A sign-in Google refused is not sent again in that recovery, and a renewal that loaded
-  the browser isn't repeated within 15 minutes, so waiting out an outage doesn't add sign-in traffic.
+  from the server's start too. That recovery never sends a sign-in Google refused again, and waits 15 minutes after the
+  last renewal that had the browser, including one the running helper asked for, so waiting out an outage doesn't add
+  sign-in traffic. A running helper asks for a renewal when Google refuses one of its own reads, about every 15 minutes.
+- A helper that is missing, blocked or from another version stops the number without asking for a sign-in, which
+  wouldn't start it.
 
 ### Open questions
 

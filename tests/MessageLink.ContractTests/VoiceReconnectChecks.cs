@@ -1,3 +1,4 @@
+using MessageLink.App.Services;
 using MessageLink.App.Services.GoogleMessages;
 using MessageLink.App.Services.GoogleVoice;
 using MessageLink.App.Services.Helpers;
@@ -14,12 +15,21 @@ internal static class VoiceReconnectChecks
     // The browser's answers that say nothing about the sign-in, then those that say it needs the person.
     private static readonly string[] Passing = ["gate_timeout", "browser_slow", "load_failed"];
     private static readonly string[] Refused = ["sign_in_needed", "missing_cookies", "incomplete", "new_window", "no_profile"];
+    // A helper gone from the install, kept from running, not started for another reason, or from another version.
+    private static readonly (string Code, Action<VoiceAccountsRig> Breaks)[] Unstartable =
+    [
+        (HelperStartFailure.Missing, rig => rig.Helpers.IsInstalled = false),
+        (HelperStartFailure.Blocked, rig => rig.Helpers.Starting = () => throw new System.ComponentModel.Win32Exception(5)),
+        (HelperStartFailure.Failed, rig => rig.Helpers.Starting = () => throw new System.ComponentModel.Win32Exception(1455)),
+        ("unsupported_protocol", rig => rig.Protocol = 2),
+    ];
 
     public static async Task RunAsync()
     {
         await OutageAtStartAsync();
         await EndedWhileWaitingAsync();
         await NotTriedAgainAsync();
+        await ProfileAfterOutageAsync();
         await RefusedAtStartAsync();
         await RunningHelperAsync();
         await StoppedHelperAsync();
@@ -67,7 +77,7 @@ internal static class VoiceReconnectChecks
     }
 
     // What another attempt can't change is not tried again: Google answers for another number, or for one without a
-    // Voice number.
+    // Voice number; or the helper itself can't start, which no sign-in mends either, so none is asked for.
     private static async Task NotTriedAgainAsync()
     {
         foreach (var (answers, code) in new[] { ("+15550299", "account_mismatch"), ("", "no_voice_number") })
@@ -76,7 +86,56 @@ internal static class VoiceReconnectChecks
             Check((await rig.RestoreAsync()).SequenceEqual([code]), code);
             Check(rig.Voice.Accounts.Accounts.Count == 0 && rig.Clock.Pending == 0 && rig.Health == AccountHealth.GaveUp, $"{code}: {rig.Health}");
         }
-        Console.WriteLine("PASS A saved Voice number Google answers with another number for, or with none, is not tried again");
+        foreach (var (code, breaks) in Unstartable)
+        {
+            await using (var rig = new Rig("+15550221"))
+            {
+                breaks(rig.Voice);
+                Check((await rig.RestoreAsync()).SequenceEqual([code]), code);
+                Check(rig.Voice.Accounts.Accounts.Count == 0 && rig.Clock.Pending == 0 && rig.Health == AccountHealth.GaveUp && rig.Voice.Accounts.RefusedAtRestore.Count == 0, $"{code}: {rig.Health}");
+            }
+            // It stopped starting while the number waited for the network: stopped then, until a restart finds it mended.
+            await using (var rig = new Rig("+15550222") { Login = _ => throw new InvalidOperationException("network_unavailable") })
+            {
+                await rig.RestoreAsync();
+                await rig.WaitsAsync(15);
+                breaks(rig.Voice);
+                rig.Clock.Advance(TimeSpan.FromSeconds(15));
+                await Until(() => rig.Health != AccountHealth.Reconnecting, code + " stopped it");
+                await Until(() => rig.Clock.Pending == 0 && !rig.Listed!.Helper.Recovery.IsRunning, "nothing left waiting");
+                Check(rig.Health == AccountHealth.GaveUp && rig.Listed is { NeedsSignIn: false } && !rig.Voice.Heard(RealtimeKind.AuthenticationRequired, rig.Key), $"{code}: {rig.Health}");
+                (rig.Voice.Protocol, rig.Voice.Helpers.IsInstalled, rig.Voice.Helpers.Starting) = (1, true, null);
+                rig.Login = _ => { };
+                Check(await Within(rig.Voice.Accounts.RestartTarget(rig.Key).RestartAsync(false)) is null && rig.Listed is { IsConnected: true }, code + " restart");
+            }
+        }
+        Console.WriteLine("PASS A saved Voice number Google answers with another number for, or with none, or whose helper can't start, is not tried again");
+    }
+
+    // A number with no kept profile gets one once it connects, as at a start: here on the retry that first connected it.
+    // Only then, so one the browser couldn't make waits for the next start, as before.
+    private static async Task ProfileAfterOutageAsync()
+    {
+        foreach (var made in new[] { true, false })
+        {
+            await using var rig = new Rig("+15550223") { Login = _ => throw new InvalidOperationException("network_unavailable") };
+            rig.Voice.Browser.Create = cookies => made ? rig.Voice.NewProfile(cookies) : null;
+            await rig.RestoreAsync(profile: false);
+            await rig.WaitsAsync(15);
+            Check(rig.Voice.Browser.Created == 0, "a profile was asked for before the number connected");
+            rig.Login = _ => { };
+            rig.Clock.Advance(TimeSpan.FromSeconds(15));
+            await Until(() => rig.Voice.Browser.Created == 1, "the profile was asked for");
+            await Until(() => rig.Listed is { IsConnected: true } listed && listed.ProfileId is null != made, "the number connected with it");
+            Check(rig.Voice.Browser.Refreshes == 0 && rig.Logins == (made ? 3 : 2), $"logins={rig.Logins}");
+            // Its helper ends later: started again, with no profile made then.
+            rig.Voice.Helpers.Started[^1].Kill();
+            await rig.WaitsAsync(15);
+            rig.Clock.Advance(TimeSpan.FromSeconds(15));
+            await Until(() => rig.Listed is { IsConnected: true } && rig.Logins == (made ? 4 : 3), "the number connected again");
+            Check(rig.Voice.Browser.Created == 1 && rig.Listed!.ProfileId is null != made, "a profile was asked for again");
+        }
+        Console.WriteLine("PASS A Voice number first connected by a retry gets its kept profile then, and only then");
     }
 
     // Google refuses the saved sign-in as the server starts. While the browser only fails, the number reconnects: one
@@ -154,6 +213,15 @@ internal static class VoiceReconnectChecks
             await rig.SettledAsync(1);
             Check(rig.Listed is { NeedsSignIn: false } && rig.Health == AccountHealth.Reconnecting, "no network: " + rig.Health);
         }
+        // Or that helper can't start: a new sign-in wouldn't start it either, and the one running asks again.
+        foreach (var (code, breaks) in Unstartable)
+        {
+            await using var rig = await Rig.ConnectedAsync("+15550217");
+            breaks(rig.Voice);
+            rig.Voice.Helpers.Started[^1].Emit("auth", null);
+            await rig.SettledAsync(1);
+            Check(rig.Listed is { NeedsSignIn: false } && rig.Health == AccountHealth.Reconnecting, $"{code}: {rig.Health}");
+        }
         foreach (var refusal in Refused.Append("renewal_refused"))
         {
             await using var rig = await Rig.ConnectedAsync("+15550218");
@@ -196,23 +264,85 @@ internal static class VoiceReconnectChecks
     }
 
     // The helper ends while its number's renewal has the browser, and the renewal then only fails: the recovery a
-    // stopped helper gets takes over, so the number doesn't stop with nothing coming.
+    // stopped helper gets takes over, so the number doesn't stop with nothing coming. It goes on from what that renewal
+    // knew: the sign-in Google refused is not sent again, and the browser is asked no sooner than fifteen minutes after
+    // it loaded, or at the next pause when it never had it.
     private static async Task StoppedWhileRenewingAsync()
     {
-        await using var rig = await Rig.ConnectedAsync("+15550220");
-        using var held = new ManualResetEventSlim();
-        rig.Voice.Browser.Refresh = () => { held.Wait(Waits.Patience); return new(null, "load_failed"); };
-        var helper = rig.Voice.Helpers.Started[^1];
-        helper.Emit("auth", null);
-        await Until(() => rig.Voice.Browser.Refreshes == 1, "the renewal");
-        helper.Kill();
-        await Until(() => !rig.Listed!.Helper.Running, "the stop");
-        held.Set();
-        await rig.WaitsAsync(15);
-        Check(rig.Health == AccountHealth.Reconnecting, "health " + rig.Health);
-        rig.Clock.Advance(TimeSpan.FromSeconds(15));
-        await Until(() => rig.Listed is { IsConnected: true }, "the recovery connected");
-        Console.WriteLine("PASS A Voice helper that ends while its number's renewal runs is started again when that renewal only fails");
+        foreach (var reason in new[] { "load_failed", "browser_slow", "gate_timeout" })
+        {
+            await using var rig = await Rig.ConnectedAsync("+15550220");
+            rig.Login = Rig.RefuseSaved;
+            using var held = new ManualResetEventSlim();
+            rig.Voice.Browser.Refresh = () => { held.Wait(Waits.Patience); return new(null, reason); };
+            var helper = rig.Voice.Helpers.Started[^1];
+            helper.Emit("auth", null);
+            await Until(() => rig.Voice.Browser.Refreshes == 1, "the renewal");
+            helper.Kill();
+            await Until(() => !rig.Listed!.Helper.Running, "the stop");
+            held.Set();
+            await rig.WaitsAsync(15);
+            Check(rig.Health == AccountHealth.Reconnecting, "health " + rig.Health);
+            // 15 and 30 seconds, 1, 2 and 5 minutes, then 5 more: all within fifteen minutes of that renewal.
+            if (reason != "gate_timeout")
+                foreach (var (pause, next) in new[] { (15, 30), (30, 60), (60, 120), (120, 300), (300, 300), (300, 300) })
+                {
+                    rig.Clock.Advance(TimeSpan.FromSeconds(pause));
+                    await rig.WaitsAsync(next);
+                    Check(rig.Logins == 1 && rig.Voice.Browser.Refreshes == 1 && rig.Health == AccountHealth.Reconnecting, $"{reason}, {rig.Clock.Elapsed} on: renewals={rig.Voice.Browser.Refreshes} logins={rig.Logins} {rig.Health}");
+                }
+            rig.Browser = null;
+            rig.Clock.Advance(TimeSpan.FromSeconds(reason == "gate_timeout" ? 15 : 300));
+            await Until(() => rig.Listed is { IsConnected: true }, "the recovery connected");
+            Check(rig.Logins == 2 && rig.Voice.Browser.Refreshes == 2 && rig.Voice.Given.Last().Cookies["SID"] == Rig.Renewed, $"{reason}: renewals={rig.Voice.Browser.Refreshes} logins={rig.Logins}");
+            Check(reason == "gate_timeout" || rig.Clock.Elapsed >= TimeSpan.FromMinutes(15), "renewed after " + rig.Clock.Elapsed);
+        }
+        // A renewal that loaded the browser, then ten minutes on one that never had it: the fifteen minutes still count
+        // from the first.
+        await using (var rig = await Rig.ConnectedAsync("+15550220"))
+        {
+            rig.Login = Rig.RefuseSaved;
+            var helper = rig.Voice.Helpers.Started[^1];
+            rig.Browser = "load_failed";
+            helper.Emit("auth", null);
+            await rig.SettledAsync(1);
+            rig.Clock.Advance(TimeSpan.FromMinutes(10));
+            rig.Browser = "gate_timeout";
+            helper.Emit("auth", null);
+            await rig.SettledAsync(2);
+            helper.Kill();
+            await rig.WaitsAsync(15);
+            foreach (var (pause, next) in new[] { (15, 30), (30, 60), (60, 120), (120, 300) })
+            {
+                rig.Clock.Advance(TimeSpan.FromSeconds(pause));
+                await rig.WaitsAsync(next);
+                Check(rig.Logins == 1 && rig.Voice.Browser.Refreshes == 2, $"{rig.Clock.Elapsed} after the page: renewals={rig.Voice.Browser.Refreshes} logins={rig.Logins}");
+            }
+            rig.Browser = null;
+            rig.Clock.Advance(TimeSpan.FromSeconds(300));
+            await Until(() => rig.Listed is { IsConnected: true }, "the recovery connected");
+            Check(rig.Logins == 2 && rig.Voice.Browser.Refreshes == 3 && rig.Clock.Elapsed >= TimeSpan.FromMinutes(15));
+        }
+        // The helper connects again while its renewal waits for the browser: Google takes the sign-in after all, so a
+        // later stop starts from it and asks the browser nothing.
+        await using (var rig = await Rig.ConnectedAsync("+15550220"))
+        {
+            using var held = new ManualResetEventSlim();
+            rig.Voice.Browser.Refresh = () => { held.Wait(Waits.Patience); return new(null, "gate_timeout"); };
+            var helper = rig.Voice.Helpers.Started[^1];
+            helper.Emit("auth", null);
+            await Until(() => rig.Voice.Browser.Refreshes == 1, "the renewal");
+            helper.Emit("connected", null);
+            await Until(() => rig.Listed is { IsConnected: true }, "connected again");
+            held.Set();
+            await Until(() => !rig.Listed!.Helper.Recovery.IsOwned, "the renewal's end");
+            helper.Kill();
+            await rig.WaitsAsync(15);
+            rig.Clock.Advance(TimeSpan.FromSeconds(15));
+            await Until(() => rig.Listed is { IsConnected: true } && rig.Logins == 2, "the recovery connected");
+            Check(rig.Voice.Browser.Refreshes == 1 && rig.Voice.Given.Last().Cookies["SID"] == rig.Number);
+        }
+        Console.WriteLine("PASS A Voice helper that ends while its number's renewal runs is started again when that renewal only fails, without the refused sign-in and with fifteen minutes between browser loads");
     }
 
     // One saved number over a clock the check moves. Login decides what Google says to each login, by the SID it was
@@ -256,9 +386,9 @@ internal static class VoiceReconnectChecks
             return rig;
         }
 
-        public async Task<IReadOnlyList<string>> RestoreAsync()
+        public async Task<IReadOnlyList<string>> RestoreAsync(bool profile = true)
         {
-            await Voice.SaveAsync(Number, Voice.Profile(), madeAt: DateTimeOffset.UtcNow);
+            await Voice.SaveAsync(Number, profile ? Voice.Profile() : null, madeAt: DateTimeOffset.UtcNow);
             return await Within(Voice.Accounts.RestoreAsync());
         }
 
