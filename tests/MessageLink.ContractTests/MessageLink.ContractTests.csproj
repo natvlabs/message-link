@@ -40,6 +40,9 @@
     <Compile Include="../../src/MessageLink.App/Services/NotificationActivationArguments.cs" Link="NotificationActivationArguments.cs" />
     <Compile Include="../../src/MessageLink.App/Services/NotificationAccountScope.cs" Link="NotificationAccountScope.cs" />
     <Compile Include="../../src/MessageLink.App/Services/NotificationRecordSweep.cs" Link="NotificationRecordSweep.cs" />
+    <Compile Include="../../src/MessageLink.App/Services/SettingsFile.cs" Link="SettingsFile.cs" />
+    <Compile Include="../../src/MessageLink.App/Services/NotificationOptionsStore.cs" Link="NotificationOptionsStore.cs" />
+    <Compile Include="../../src/MessageLink.App/Services/NotificationSoundFiles.cs" Link="NotificationSoundFiles.cs" />
     <Compile Include="../../src/MessageLink.App/Services/AppPreferences.cs" Link="AppPreferences.cs" />
     <Compile Include="../../src/MessageLink.App/Services/WindowCommands.cs" Link="WindowCommands.cs" />
     <Compile Include="../../src/MessageLink.App/Services/WindowMessages.cs" Link="WindowMessages.cs" />

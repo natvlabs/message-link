@@ -113,6 +113,16 @@ public sealed record NotificationOptions(IReadOnlySet<string> Off, IReadOnlyDict
         return this with { Sounds = sounds, CustomSounds = custom };
     }
 
+    /// <summary>What the person changed from <paramref name="was"/> to these, made to <paramref name="held"/> instead: its other choices stay.</summary>
+    public NotificationOptions ChangedSince(NotificationOptions was, NotificationOptions held)
+    {
+        foreach (var key in Off.Concat(was.Off).Where(key => IsOn(key) != was.IsOn(key)).ToList()) held = held.WithService(key, IsOn(key));
+        foreach (var key in Sounds.Keys.Union(was.Sounds.Keys).Where(key => SoundFor(key) != was.SoundFor(key) || CustomSoundFor(key) != was.CustomSoundFor(key)))
+            held = CustomSoundFor(key) is { } file ? held.WithCustomSound(key, file) : held.WithSound(key, SoundFor(key));
+        if (Detail != was.Detail) held = held with { Detail = Detail };
+        return SenderPhoto == was.SenderPhoto ? held : held with { SenderPhoto = SenderPhoto };
+    }
+
     // What a notification says, by the choice made here. Sender only keeps the conversation's name; No details keeps
     // nothing but the service line under it.
     public static (string Title, string Preview) Shape(string title, string preview, NotificationDetail detail) => detail switch
@@ -167,8 +177,9 @@ public sealed record NotificationOptions(IReadOnlySet<string> Off, IReadOnlyDict
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    // Unknown fields, keys and words are passed over. Text that is not a JSON object throws JsonException, and the
-    // caller loads the defaults.
+    // Unknown fields, keys and words are passed over, except how much a notification shows: a choice there that is not one of
+    // these words is one we can't read, so nothing is shown. Text that is not a JSON object throws JsonException, and the
+    // caller decides what stands in for it (NotificationOptionsStore).
     public static NotificationOptions FromJson(string json)
     {
         using var document = JsonDocument.Parse(json);
@@ -194,9 +205,11 @@ public sealed record NotificationOptions(IReadOnlySet<string> Off, IReadOnlyDict
         // A custom sound with no usable file is no choice at all.
         foreach (var unfiled in sounds.Where(pair => pair.Value == NotificationSound.Custom && !custom.ContainsKey(pair.Key)).Select(pair => pair.Key).ToList())
             sounds.Remove(unfiled);
-        var detail = NotificationDetail.SenderAndMessage;
-        if (root.TryGetProperty("detail", out var word) && word.ValueKind == JsonValueKind.String)
-            detail = word.GetString() switch { "sender_only" => NotificationDetail.SenderOnly, "none" => NotificationDetail.None, _ => detail };
+        var detail = !root.TryGetProperty("detail", out var word) ? NotificationDetail.SenderAndMessage
+            : (word.ValueKind == JsonValueKind.String ? word.GetString() : null) switch
+            {
+                "sender_and_message" => NotificationDetail.SenderAndMessage, "sender_only" => NotificationDetail.SenderOnly, _ => NotificationDetail.None,
+            };
         // Only an explicit false turns it off; anything else, or nothing (a file written before it), leaves it on, the default.
         var photo = !(root.TryGetProperty("sender_photo", out var switched) && switched.ValueKind == JsonValueKind.False);
         return new(off, sounds, detail, photo, custom);

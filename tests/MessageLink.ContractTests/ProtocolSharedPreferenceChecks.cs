@@ -38,6 +38,7 @@ internal static class ProtocolSharedPreferenceChecks
         await SpaceAsync();
         await HeldAsync();
         await RemindersAsync();
+        await MovedWhileAwayAsync();
         Composition();
     }
 
@@ -695,6 +696,93 @@ internal static class ProtocolSharedPreferenceChecks
         await Until(() => Volatile.Read(ref changes) > before, "the other device's snooze reaching the reminders");
         Check((await observed.ListAsync()).Single().ChatId == "messenger:snoozed");
         Console.WriteLine("PASS Another device's snooze reaches the reminders (ObservedChatSnoozes.Changed) with no set here");
+    }
+
+    // A PC that was away holds a reminder as due that another device has since set for later. Its pass ends the one it holds; the later one stays for every
+    // device, in the snooze's own row and in the merged conversation's. One nobody moved ends everywhere, as before.
+    private static async Task MovedWhileAwayAsync()
+    {
+        using var root = new Folder();
+        using var host = new TestServer();
+        using var other = new TestClient(host, root.Sub("other"));
+        using var away = new TestClient(host, root.Sub("away"));
+        await other.SyncedAsync();
+        await away.SyncedAsync();
+        DateTimeOffset due = SnoozeEnds.AddHours(-7), later = SnoozeEnds;
+        const string Moved = "messenger:moved", Left = "messenger:left", Own = "messenger:own";
+        ChatSummary Person(string id) => Chat(id, "Messenger", person: "person-1");
+        await other.Merges.EnsureLoadedAsync();
+        await away.Merges.EnsureLoadedAsync();
+        var merged = await other.Merges.MergeAsync("Synthetic person", [Person("messenger:m1"), Person("messenger:m2")]);
+        async Task SnoozeAsync(TestClient client, string id, DateTimeOffset until)
+        {
+            await client.Snoozes.SetAsync(Profile, id, until);
+            if (id == merged) await client.Merges.SetAsync(id, group => group with { SnoozedUntil = until });
+        }
+        foreach (var id in new[] { Moved, Left, merged }) await SnoozeAsync(other, id, due);
+        await Until(async () => (await away.Snoozes.ListAsync()).Count == 3 && away.Merges.Find(merged)?.SnoozedUntil == due, "the snoozes on the PC about to be away");
+
+        away.Cut();
+        await SnoozeAsync(other, Moved, later);
+        await SnoozeAsync(other, merged, later);
+        await other.Snoozes.SetAsync(Profile, Own, later);
+        await other.SettledAsync("the other device's changes");
+        // Set here while away, for a conversation the other device has snoozed too: the server has never had this one.
+        await away.Snoozes.SetAsync(Profile, Own, due);
+
+        var unread = Person("messenger:any") with
+        {
+            UnreadCount = 1,
+            Preview = new ChatMessage("m", "messenger:any", "person-1", "Synthetic person", due, "1", "Synthetic words", "text", false, false, false, null, null, [], [],
+                new(null, null, null, null, new Dictionary<string, bool?>())),
+        };
+        var observer = new NotificationObserver(null!, null!, null!, away.Tokens, new ReminderRecords(), new Unshown(), new() { RequireUnreadSnapshot = false });
+        var service = new NotificationSnoozeService(away.Composed.Snoozes, new OneChat(unread), observer, away.Tokens, away.Merges);
+        Check(await service.DeliverDueAsync() == 4 && (await away.Snoozes.ListAsync()).Count == 0 && away.Merges.Find(merged)!.SnoozedUntil is null, "the reminders due here were not all raised and ended");
+
+        var before = away.Client.ConnectionNumber;
+        away.Mend();
+        await away.ConnectedAsync(before);
+        await away.SettledAsync("what ended while away");
+        foreach (var (client, who) in new[] { (other, "the other device"), (away, "the PC that was away") })
+        {
+            await Until(async () => await client.Snoozes.GetAsync(Profile, Left) is null, $"the reminder nobody moved ending on {who}");
+            foreach (var id in new[] { Moved, merged, Own })
+                await Until(async () => await client.Snoozes.GetAsync(Profile, id) == later, $"the later reminder kept on {who}");
+            await Until(() => client.Merges.Find(merged)!.SnoozedUntil == later, $"the merged conversation's later reminder kept on {who}");
+        }
+        // Nothing is owed again for the moments already told of.
+        Check(await service.DeliverDueAsync() == 0);
+        Console.WriteLine("PASS A PC that was away ends only the reminders it held as due, and one another device set for later since stays on both");
+    }
+
+    private sealed class OneChat(ChatSummary chat) : IChatReader
+    {
+        public Task<ChatSummary> GetChatAsync(string chatId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(chat with { Id = chatId, Preview = chat.Preview! with { ChatId = chatId } });
+        public Task<Page<ChatSummary>> GetChatsAsync(string? olderThan = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<Page<ChatMessage>> GetMessagesAsync(string chatId, string? olderThan = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    private sealed class ReminderRecords : INotificationStore
+    {
+        private readonly Dictionary<string, NotificationRecord> records = [];
+        public Task<T> UpdateAsync<T>(string id, Func<NotificationRecord?, (NotificationRecord? Record, T Result)> mutation, CancellationToken cancellationToken = default)
+        {
+            lock (records)
+            {
+                var (next, result) = mutation(records.GetValueOrDefault(id));
+                if (next is not null) records[id] = next;
+                return Task.FromResult(result);
+            }
+        }
+    }
+
+    private sealed class Unshown : INotificationPresenter
+    {
+        public Task ShowMessageAsync(NotificationContent content) => Task.CompletedTask;
+        public Task ShowResultAsync(NotificationRecord record, string status) => Task.CompletedTask;
+        public Task RemoveAsync(string id) => Task.CompletedTask;
     }
 
     // ---- Who registers what ----

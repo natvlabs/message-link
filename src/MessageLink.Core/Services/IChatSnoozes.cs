@@ -6,6 +6,15 @@ public interface IChatSnoozes
     Task<DateTimeOffset?> GetAsync(string profile, string chatId, CancellationToken cancellationToken = default);
     // A null moment ends the snooze. Setting one that has already passed is the same as ending it.
     Task SetAsync(string profile, string chatId, DateTimeOffset? until, CancellationToken cancellationToken = default);
+    // Ends this snooze alone, once its reminder is dealt with: one set since for another moment, here or on another
+    // device, stays, and the answer is false.
+    async Task<bool> EndAsync(ChatSnooze snooze, CancellationToken cancellationToken = default)
+    {
+        if (await GetAsync(snooze.Profile, snooze.ChatId, cancellationToken).ConfigureAwait(false) is not { } until) return true;
+        if (until != snooze.Until) return false;
+        await SetAsync(snooze.Profile, snooze.ChatId, null, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
     // Every snooze this PC holds, including lapsed ones: a reminder whose moment passed while the app was
     // closed is still owed, so nothing is dropped for being late.
     Task<IReadOnlyList<ChatSnooze>> ListAsync(CancellationToken cancellationToken = default);

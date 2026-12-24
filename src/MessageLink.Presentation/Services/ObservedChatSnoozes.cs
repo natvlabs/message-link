@@ -36,5 +36,12 @@ public sealed class ObservedChatSnoozes : IChatSnoozes
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    public async Task<bool> EndAsync(ChatSnooze snooze, CancellationToken cancellationToken = default)
+    {
+        if (!await inner.EndAsync(snooze, cancellationToken)) return false;
+        Changed?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
     public Task<IReadOnlyList<ChatSnooze>> ListAsync(CancellationToken cancellationToken = default) => inner.ListAsync(cancellationToken);
 }

@@ -33,8 +33,11 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
     private readonly SemaphoreSlim passes = new(1, 1);
     private volatile bool reschedule = true, rebuild, started;
     private int hooked;
+    // Snoozes whose moment this PC could not show, its notifications or that service's being off (by their reminder's identity). The snooze is every
+    // device's: another PC may show it and ends it, so it is not looked at again here, nor raised late when they are turned on.
+    private readonly HashSet<string> leftToOthers = new(StringComparer.Ordinal);
 
-    // Raised with a conversation's id when its snooze ends, so the list can stop showing it as snoozed.
+    // Raised with a conversation's id when its snooze ends, or its moment passes with nothing to show here, so the list can stop showing it as snoozed.
     public event EventHandler<string>? Cleared;
 
     private volatile string summary = "No conversations are snoozed.";
@@ -119,6 +122,7 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
             profile = await NotificationIdentity.ProfileAsync(tokens, cancellationToken);
             await ReconcileAsync(all, profile, cancellationToken);
         }
+        leftToOthers.IntersectWith(all.Select(snooze => NotificationObserver.SnoozeReminderId(snooze.Profile, snooze.ChatId, snooze.Until)));
         foreach (var snooze in all)
         {
             if (snooze.Until - lead > now) continue;
@@ -126,10 +130,15 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
             // delivered or deleted: signing back in should find it where it was.
             profile ??= await NotificationIdentity.ProfileAsync(tokens, cancellationToken);
             if (profile is null || snooze.Profile != profile) continue;
-            string? scheduledId = null;
+            var scheduledId = NotificationObserver.SnoozeReminderId(profile, snooze.ChatId, snooze.Until);
+            var late = now - snooze.Until > Grace;
+            if (leftToOthers.Contains(scheduledId))
+            {
+                if (late) await EndAsync(snooze, cancellationToken);
+                continue;
+            }
             if (windows is not null)
             {
-                scheduledId = NotificationObserver.SnoozeReminderId(profile, snooze.ChatId, snooze.Until);
                 var handOff = await windows.TakeBackAsync(scheduledId, snooze.Until, messageReminder: false, cancellationToken);
                 if (handOff == ReminderHandOff.LeftToWindows) continue;
                 // Shown by Windows while Message Link was closed: the snooze is over, and nothing more is raised.
@@ -141,14 +150,21 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
             try
             {
                 var chat = await chats.GetChatAsync(snooze.ChatId, cancellationToken);
-                if (await observer.RemindAsync(chat, snooze.Until, cancellationToken))
+                switch (await observer.RemindAsync(chat, snooze.Until, cancellationToken))
                 {
-                    delivered++;
-                    if (scheduledId is not null) windows!.Delivered(scheduledId, messageReminder: false);
+                    case ReminderOutcome.Shown:
+                        delivered++;
+                        windows?.Delivered(scheduledId, messageReminder: false);
+                        break;
+                    case ReminderOutcome.Off:
+                        spent = late;
+                        if (!late) { leftToOthers.Add(scheduledId); Cleared?.Invoke(this, snooze.ChatId); }
+                        break;
+                    case ReminderOutcome.NotYet: spent = late; break;
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception) { spent = now - snooze.Until > Grace; }
+            catch (Exception) { spent = late; }
             if (!spent) continue;
             await EndAsync(snooze, cancellationToken);
         }
@@ -156,11 +172,13 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
         return delivered;
     }
 
+    // Only the snooze that came due. This PC may have been away while another device set the conversation's reminder for later, and then holds the old one
+    // until it has heard: both of its rows are ended only where they still say the moment judged here, on the server as well.
     private async Task EndAsync(ChatSnooze snooze, CancellationToken cancellationToken)
     {
-        await snoozes.SetAsync(snooze.Profile, snooze.ChatId, null, cancellationToken);
-        if (merges?.Find(snooze.ChatId) is not null) await merges.SetAsync(snooze.ChatId, g => g with { SnoozedUntil = null });
-        Cleared?.Invoke(this, snooze.ChatId);
+        var ended = await snoozes.EndAsync(snooze, cancellationToken);
+        if (merges?.Find(snooze.ChatId) is not null) await merges.SetAsync(snooze.ChatId, g => g.SnoozedUntil == snooze.Until ? g with { SnoozedUntil = null } : g);
+        if (ended) Cleared?.Invoke(this, snooze.ChatId);
     }
 
     /// <summary>

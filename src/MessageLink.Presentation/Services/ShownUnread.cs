@@ -44,7 +44,11 @@ public readonly record struct ShownUnread(int Count, bool Marked, bool Counted, 
     /// Whether a row as shown (<see cref="Present"/>'s, or a merged conversation's, whose count is its members' together) is counted among the unread
     /// conversations. Nothing is worked out again: a merged row's newest message can be this account's own while a member is still unread.
     /// </summary>
-    public static bool CountsShown(ChatSummary shown, bool countsSpam = false) => Counts(Math.Max(shown.UnreadCount, shown.IsMarkedUnread ? 1 : 0), shown, countsSpam);
+    public static bool CountsShown(ChatSummary shown, bool countsSpam = false) => Counts(WithMark(shown), shown, countsSpam);
+
+    /// <summary>The unread a row carries, and at least one while it, or a member of its merged conversation, is marked unread: what a snooze reminder
+    /// is owed for (<see cref="NotificationObserver.RemindAsync"/>).</summary>
+    public static int WithMark(ChatSummary chat) => Math.Max(chat.UnreadCount, chat.IsMarkedUnread ? 1 : 0);
 
     private static bool Counts(int count, ChatSummary chat, bool countsSpam) => count > 0 && !IsQuietCall(chat) && (countsSpam || !chat.IsSpam);
 

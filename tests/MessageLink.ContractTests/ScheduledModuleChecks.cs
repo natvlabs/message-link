@@ -24,6 +24,7 @@ internal static class ScheduledModuleChecks
         await ServerStandInAsync();
         await ServerLostEditKeepsACopyAsync();
         await HeldNoticesOnceAsync();
+        await HeldNoticesEachAloneAsync();
         await CancelOfStandInReachesServerAsync();
         await StandInSurvivesARestartAsync();
         await StandInWithFilesAsync();
@@ -286,6 +287,42 @@ internal static class ScheduledModuleChecks
             Check(fixture.Presenter.Shown.Count == 2 && fixture.Presenter.Shown[1].Record.MessageId == second.Item.Id);
         }
         Console.WriteLine("PASS Scheduled sends (module): a message held as not sent is told once, on a PC with no server and under the server's");
+    }
+
+    // One conversation that cannot be read holds back its own notices alone, is asked for once a look, and is told of once it can be.
+    private static async Task HeldNoticesEachAloneAsync()
+    {
+        using var rig = Rig.Linked();
+        rig.Sender.Summary = Summary(Chat);
+        const string Gone = "messenger:synthetic-gone";
+        rig.Sender.Unreadable.Add(Gone);
+        var fixture = new NotificationFixture();
+        await rig.Scheduled.StartAsync();
+        await rig.SettleAsync();
+        var now = rig.Clock.GetUtcNow();
+        ScheduledSend Held(string op, string chat, int minutesAgo) => new(ScheduledIds.Of(op), chat, Words, now.AddMinutes(-minutesAgo), now.AddHours(-1),
+            State: ScheduledSendState.NotSent, Reason: ScheduledSendReason.Offline);
+        var link = rig.Link!;
+        // The two of the conversation that is gone come first: the notices go by when each was due.
+        link.Put(Held("op-gone-1", Gone, 30));
+        link.Put(Held("op-gone-2", Gone, 25));
+        var readable = link.Put(Held("op-readable", Chat, 20));
+        await rig.SettleAsync();
+        Check(rig.Scheduled.All.Count == 3);
+        _ = new ScheduledHeldNotices(rig.Scheduled, fixture.Observer, rig.Sender, rig.Clock);
+        rig.Sender.Asked.Clear();
+        var looks = 0;
+        rig.Scheduled.Changed += (_, _) => Interlocked.Increment(ref looks);
+        await rig.Scheduled.ScheduleAsync("messenger:synthetic-other", "synthetic later words", now.AddHours(2));
+        await rig.SettleAsync();
+        Check(fixture.Presenter.Shown.Count == 1 && fixture.Presenter.Shown[0].Record.MessageId == readable.Item.Id);
+        Check(looks > 0 && rig.Sender.Asked.Count(chat => chat == Gone) == looks);
+        rig.Sender.Unreadable.Clear();
+        rig.Sender.Asked.Clear();
+        await rig.Scheduled.ScheduleAsync("messenger:synthetic-other", "synthetic words later still", now.AddHours(3));
+        await rig.SettleAsync();
+        Check(fixture.Presenter.Shown.Count == 3 && fixture.Presenter.Shown.Select(shown => shown.Record.MessageId).Distinct().Count() == 3);
+        Console.WriteLine("PASS Scheduled sends (module): a held message whose conversation cannot be read keeps no other from being told");
     }
 
     // ---- Lost answers and stand-ins ----

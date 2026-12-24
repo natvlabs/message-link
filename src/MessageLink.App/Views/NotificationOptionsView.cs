@@ -40,7 +40,8 @@ internal sealed class NotificationOptionsView : UserControl
 
     private readonly NotificationSettings settings;
     private readonly Microsoft.UI.WindowId owner;
-    private readonly IReadOnlyList<string> keptSounds;
+    private readonly IReadOnlyList<NotificationServiceRow> services;
+    private IReadOnlyList<string> keptSounds = [];
     private readonly List<Action<string>> offerSound = [];
     private readonly TextBlock soundError = new() { Text = "That file can't be used. Choose a WAV file under 2 MB.", TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed,
         Foreground = ThemeResources.Brush("SystemFillColorCriticalBrush") };
@@ -87,8 +88,28 @@ internal sealed class NotificationOptionsView : UserControl
     {
         this.settings = settings;
         this.owner = owner;
-        keptSounds = NotificationSoundPlayer.KeptFiles(settings.Options);
+        this.services = services;
         AutomationProperties.SetLiveSetting(soundError, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        ShowPause();
+        Build();
+        // The tray and the end of a pause change it too while the screen is open.
+        Loaded += (_, _) => settings.PauseChanged += Pause_Changed;
+        Unloaded += (_, _) => settings.PauseChanged -= Pause_Changed;
+    }
+
+    // Every choice made here. One that brings back what the options file holds (NotificationSettings.SetOptions) draws the screen again, so it never shows
+    // other choices than the ones in effect.
+    private void Set(NotificationOptions options)
+    {
+        settings.SetOptions(options);
+        if (settings.Options != options) DispatcherQueue.TryEnqueue(Build);
+    }
+
+    private void Build()
+    {
+        (Content as StackPanel)?.Children.Clear();
+        offerSound.Clear();
+        keptSounds = NotificationSoundPlayer.Files.Kept(settings.Options);
         // One table: a service's sound and switch sit in the same two columns as the choices below them, so the right edge is one line.
         var content = new StackPanel { Spacing = 10 };
         content.Children.Add(ColumnHeadings());
@@ -105,20 +126,16 @@ internal sealed class NotificationOptionsView : UserControl
         var photo = new ToggleSwitch { IsOn = settings.Options.SenderPhoto, OnContent = "", OffContent = "", MinWidth = 0, Width = SwitchWidth, HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center, IsEnabled = settings.Options.Detail != NotificationDetail.None };
         AutomationProperties.SetName(photo, "Show the sender's photo");
-        photo.Toggled += (_, _) => settings.SetOptions(settings.Options with { SenderPhoto = photo.IsOn });
+        photo.Toggled += (_, _) => Set(settings.Options with { SenderPhoto = photo.IsOn });
         detail.SelectionChanged += (_, _) =>
         {
             if (detail.SelectedIndex < 0) return;
-            settings.SetOptions(settings.Options with { Detail = Details[detail.SelectedIndex].Detail });
+            Set(settings.Options with { Detail = Details[detail.SelectedIndex].Detail });
             photo.IsEnabled = settings.Options.Detail != NotificationDetail.None;
         };
         content.Children.Add(LabelledRow("Show in notifications", detail));
         content.Children.Add(LabelledRow("Show the sender's photo", photo));
         content.Children.Add(pause);
-        ShowPause();
-        // The tray and the end of a pause change it too while the screen is open.
-        Loaded += (_, _) => settings.PauseChanged += Pause_Changed;
-        Unloaded += (_, _) => settings.PauseChanged -= Pause_Changed;
         Content = content;
     }
 
@@ -148,7 +165,7 @@ internal sealed class NotificationOptionsView : UserControl
         var chooser = SoundItem("Choose a file…", null);
         sound.Items.Add(chooser);
         sound.Items.Add(SoundItem("No sound", new(NotificationSound.None, null)));
-        var current = new SoundChoice(settings.Options.SoundFor(service.Key), settings.Options.CustomSoundFor(service.Key));
+        var current = new SoundChoice(settings.Options.SoundFor(service.Key), NotificationSoundFiles.Listed(keptSounds, settings.Options.CustomSoundFor(service.Key)));
         void Select(SoundChoice choice) => sound.SelectedItem = sound.Items.First(item => Equals(((ComboBoxItem)item).Tag, choice));
         Select(current);
         offerSound.Add(file =>
@@ -179,7 +196,7 @@ internal sealed class NotificationOptionsView : UserControl
                 var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(owner);
                 picker.FileTypeFilter.Add(".wav");
                 if (await picker.PickSingleFileAsync() is not { } file) return;
-                kept = NotificationSoundPlayer.Keep(file.Path);
+                kept = NotificationSoundPlayer.Files.Keep(file.Path);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
             {
@@ -201,14 +218,14 @@ internal sealed class NotificationOptionsView : UserControl
             }
             if (choice == current) return;
             current = choice;
-            settings.SetOptions(choice.File is { } file ? settings.Options.WithCustomSound(service.Key, file) : settings.Options.WithSound(service.Key, choice.Sound));
+            Set(choice.File is { } file ? settings.Options.WithCustomSound(service.Key, file) : settings.Options.WithSound(service.Key, choice.Sound));
             Enable();
             NotificationSoundPlayer.Preview(choice.Sound, choice.File);
         };
         on.Toggled += (_, _) =>
         {
             Enable();
-            settings.SetOptions(settings.Options.WithService(service.Key, on.IsOn));
+            Set(settings.Options.WithService(service.Key, on.IsOn));
         };
         Grid.SetColumn(name, 1); Grid.SetColumn(play, 2); Grid.SetColumn(sound, 3); Grid.SetColumn(on, 4);
         row.Children.Add(badge); row.Children.Add(name); row.Children.Add(play); row.Children.Add(sound); row.Children.Add(on);

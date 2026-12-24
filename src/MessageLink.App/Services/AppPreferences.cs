@@ -340,32 +340,12 @@ internal static class AppPreferences
         damaged = false;
         try
         {
-            // Read, not looked for: File.Exists is false for a file whose existence cannot be determined (the folder denied, a filesystem
-            // error) as much as for one that is not there, and that would load the defaults, the least private choices, for a file that is there.
-            // Only an absence the read itself confirms is "no file"; every other failure is retried and then Unreadable.
-            string text;
-            try { text = ReadFile(); }
-            catch (FileNotFoundException) { return new(); }
-            // The data folder itself is not there (a first run): nothing was ever chosen. Any other path failure is not that.
-            catch (DirectoryNotFoundException) when (!Directory.Exists(Path.GetDirectoryName(FilePath))) { return new(); }
+            if (SettingsFile.Read(FilePath, ReadText) is not { } text) return new();
             var values = JsonSerializer.Deserialize<Values>(text) ?? throw new JsonException("The file holds no preferences.");
             // JSON accepts a null colour without complaint; only what a choice could have saved is kept.
             return values with { BubbleColours = MessageLink.Presentation.Services.BubbleColours.Clean(values.BubbleColours) };
         }
         catch (Exception e) { return Unreadable(e); }
-    }
-
-    // A transient lock (a backup or a scanner reading the file as Message Link starts) is not damage, and neither is a file
-    // that is momentarily denied while another program replaces it (UnauthorizedAccessException): a second of trying
-    // costs only a launch that would otherwise treat a healthy file as lost.
-    private static string ReadFile()
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            try { return ReadText(FilePath); }
-            // A missing file or folder is an answer, not a lock: waiting a second for it would only slow every first run.
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException && e is not (FileNotFoundException or DirectoryNotFoundException) && attempt < 10) { Thread.Sleep(100); }
-        }
     }
 
     // What a file that exists but cannot be read means. The privacy choices fall to their most private answer rather
@@ -406,8 +386,7 @@ internal static class AppPreferences
     {
         try
         {
-            if (baseline is null || !File.Exists(FilePath)) return false;
-            var text = ReadFile();
+            if (baseline is null || !File.Exists(FilePath) || SettingsFile.Read(FilePath, ReadText) is not { } text) return false;
             _ = JsonSerializer.Deserialize<Values>(text) ?? throw new JsonException("The file holds no preferences.");
             var merged = System.Text.Json.Nodes.JsonNode.Parse(text)!.AsObject();
             var changed = JsonSerializer.SerializeToNode(current)!.AsObject();
@@ -447,7 +426,7 @@ internal static class AppPreferences
         if (damaged)
         {
             if (!userChange) return true;
-            if (!TryRecover() && !KeepUnreadableCopy()) return false;
+            if (!TryRecover() && !SettingsFile.KeepUnreadableCopy(FilePath, "preferences")) return false;
         }
         var temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -464,25 +443,5 @@ internal static class AppPreferences
             return false;
         }
         finally { try { File.Delete(temp); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
-    }
-
-    // The damaged file is kept beside the original, as app-preferences.json.unreadable, before anything replaces it.
-    private static bool KeepUnreadableCopy()
-    {
-        try
-        {
-            var copy = FilePath + ".unreadable";
-            if (File.Exists(copy)) copy += "." + DateTime.UtcNow.ToString("yyyyMMddHHmmss");
-            // Copied rather than looked for, as Load reads: a file whose existence cannot be told is not one that may be replaced unkept.
-            try { File.Copy(FilePath, copy, true); }
-            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return true; }
-            AppLog.Write("preferences unreadable copy kept");
-            return true;
-        }
-        catch (Exception e)
-        {
-            AppLog.Write($"preferences save failed error={e.GetType().Name}");
-            return false;
-        }
     }
 }

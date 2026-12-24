@@ -57,6 +57,7 @@ public sealed class NotificationSettings : ObservableObject
         catch (IOException) { Status = "Couldn't read repeat notification preferences."; }
         preferences.RepeatInterval = repeatUnread ? TimeSpan.FromMinutes(15) : null;
         preferences.Options = optionsStore.Load();
+        if (optionsStore.Unreadable) Status = OptionsUnreadable;
         // The pause comes first and being away second: either one sends a notification silently to Notification Center.
         if (NotificationPauseFile.Attach(preferences, Pause, pausePath)) { AppLog.Write("notifications pause restored"); ArmPauseTimer(); }
         // Every change is announced from here, the end of a pause included: Resume on one that has run out still clears it.
@@ -66,12 +67,20 @@ public sealed class NotificationSettings : ObservableObject
     // Notification options: services turned off, sounds, and what a notification shows. Every change applies at once
     // and is saved as it is made.
     private readonly NotificationOptionsStore optionsStore = new(NotificationOptionsStore.DefaultPath);
+    private const string OptionsUnreadable = "Your notification settings couldn't be read, so notifications show no details until you change it.";
+    private const string OptionsNotSaved = "That notification setting couldn't be saved, so it may not last after Message Link closes.";
     public NotificationOptions Options => preferences.Options;
+    // What is in effect afterwards is Options, not always what was asked: the first change after a file that couldn't be read brings back the choices it holds.
     public void SetOptions(NotificationOptions options)
     {
         if (options == preferences.Options) return;
         preferences.Options = options;
-        optionsStore.Save(options);
+        if (optionsStore.Save(options) is { } kept)
+        {
+            preferences.Options = kept;
+            if (Status is OptionsUnreadable or OptionsNotSaved) Status = "";
+        }
+        else Status = OptionsNotSaved;
         OnPropertyChanged(nameof(Options));
     }
 
