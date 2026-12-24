@@ -174,25 +174,9 @@ internal sealed class ServerNetwork : IAsyncDisposable
         var relay = RelaySocket(AppPaths.InstanceSuffix);
         var tailnet = new TailnetBoard(settings.Tailnet, settings.Port);
         var backups = serverBackup is { } backup && protocolServer.Services.Admin is { } admin
-            ? new ServerPageBackups(backup, async ct => (await admin.AccountsAsync(ct).ConfigureAwait(false)).Count, async ct =>
-            {
-                int signedOut = 0, left = 0;
-                foreach (var account in await admin.AccountsAsync(ct).ConfigureAwait(false))
-                {
-                    if (!account.Removable) { left++; continue; }
-                    try { if ((await admin.RemoveAccountAsync(account.Provider, account.Key, ct).ConfigureAwait(false)).Removed) signedOut++; }
-                    catch (Exception failure) when (failure is not OperationCanceledException)
-                    {
-                        log($"server reset sign_out failed provider={account.Provider} type={failure.GetType().Name}");
-                        return (signedOut, left, true);
-                    }
-                }
-                return (signedOut, left, false);
-            },
             // A restore or a reset is applied by the next start, before anything opens the root (PcServerRestore): this
             // server stops, and the window, or with no window open the server itself, starts again.
-            restart ?? (_ => false))
-            : null;
+            ? ServerPageBackups.Over(backup, admin, log, restart) : null;
         NetworkServer network;
         try
         {

@@ -24,7 +24,7 @@ internal sealed class BackupWriting(ZipArchive zip, IStateProtector protector, S
     public CancellationToken Token => token;
     public byte[] Open(byte[] sealedBytes) => protector.UnprotectAsync(sealedBytes).GetAwaiter().GetResult();
     public void Put(string entry, byte[] content) => ServerBackupArchive.Put(zip, entry, content);
-    public void PutJson<T>(string entry, T value) => Put(entry, JsonSerializer.SerializeToUtf8Bytes(value, ServerBackupArchive.Json));
+    public long PutJson<T>(string entry, T value) => ServerBackupArchive.PutJson(zip, entry, value);
     public PartWriter<T> Part<T>(string part) => new(this, part);
 }
 

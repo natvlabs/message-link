@@ -1631,11 +1631,11 @@ A revoked device's token stops working at once and its connections close, the as
 | `lastGood` | date | no | When the newest backup was written. |
 | `next` | date | no | When the next is due. |
 | `bytes` | integer | no | The newest's size. |
-| `failure` | string | no | Why the last attempt failed: `folder`, `space`, `password`, `messenger`, `local`, `write`, `busy`, `no_folder`, `no_password`, or a network share's own word. |
+| `failure` | string | no | Why the last attempt failed: `folder`, `space`, `password`, `messenger`, `local`, `write`, `busy`, `too_large`, `no_folder`, `no_password`, or a network share's own word. |
 | `failedAt` | date | no | When it failed. |
 | `check` | string | no | What reading the newest back found, such as `ok` or `unreadable`. |
 | `checkedAt` | date | no | When it was read back. |
-| `stale` | boolean | no | No good backup in the last two days although backups are on. |
+| `stale` | boolean | no | No good backup in the last two days although backups are on. With none yet, the two days start when the password was set or the location was chosen, whichever is later. |
 | `kept` | integer | no | How many backups are kept. |
 
 | Backup records | Field | Type | Required | Meaning |
@@ -2073,7 +2073,7 @@ These fields are plain strings with a fixed set of words.
 | Server account state | ServerAccount `state` | `connected`, `saved`, `paired` |
 | Chrome sandbox | ServerStatus `chromeSandbox` | `active`, `inactive`, `unknown`, `off` |
 | Backup state | ServerBackupStatus `state` | `no_folder`, `off`, `no_password`, `on`, `failing`, `running`, `restoring` |
-| Backup failure | ServerBackupStatus `failure` | `folder`, `space`, `password`, `messenger`, `local`, `write`, `busy`, `no_folder`, `no_password` |
+| Backup failure | ServerBackupStatus `failure` | `folder`, `space`, `password`, `messenger`, `local`, `write`, `busy`, `too_large`, `no_folder`, `no_password` |
 | Server log | ServerLogReadParams `name` | `server`, `server.previous`, `google-messages`, `google-messages.previous`, `google-messages.sign-in-history`, `google-voice`, `google-voice.previous`, `instagram`, `instagram.previous`, `messenger`, `messenger-helper`, `messenger-helper.previous` |
 | History copy outcome | HistoryCopyCheck `outcome` | `same`, `differ`, `behind`, `unknown` |
 | State import status | StateImportResult `status` | `done`, `space_mismatch`, `invalid`, `space_in_use` |

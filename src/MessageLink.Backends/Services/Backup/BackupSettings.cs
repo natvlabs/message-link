@@ -25,6 +25,12 @@ internal sealed record BackupSettings(bool Enabled = false, string? Folder = nul
     public string? LastCompleteName { get; init; }
     // A usable partial still consumes the day's archive slot; success and stale warnings remain separate.
     public DateTimeOffset? LastWrittenAt { get; init; }
+    // When the location in use was chosen; none for one never changed, or chosen before this was kept.
+    public DateTimeOffset? DestinationChosenAt { get; init; }
+    /// <summary>Since when no backup has been good: the last good one, or the later of the password and the location
+    /// when there has been none here.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal DateTimeOffset? NoneGoodSince => LastSuccess ?? (PasswordSetAt > DestinationChosenAt ? PasswordSetAt : DestinationChosenAt ?? PasswordSetAt);
     [System.Text.Json.Serialization.JsonIgnore]
     internal DateTimeOffset? LatestWrite => LastWrittenAt ?? LastSuccess;
     [System.Text.Json.Serialization.JsonIgnore]

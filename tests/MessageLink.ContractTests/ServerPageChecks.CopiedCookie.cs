@@ -59,7 +59,7 @@ internal static partial class ServerPageChecks
         var service = new ServerBackupService(paths, new StateImportChecks.Protector(), null, null, "9.9.9", _ => { }, serviceClock) { FileServer = fileServer };
         try
         {
-            await using var site = await Site.StartAsync(Password, passwordGrace: Grace, backups: new ServerPageBackups(service, _ => Task.FromResult(0), _ => Task.FromResult((0, 0, false)), _ => false));
+            await using var site = await Site.StartAsync(Password, passwordGrace: Grace, backups: new ServerPageBackups(service, _ => Task.FromResult(0), () => Task.FromResult((0, 0, false)), _ => false));
             var (cookie, token) = await SignedInAsync(site);
             async Task<(HttpResponseMessage Response, string Body, string To)> Post(string path, params (string Name, string Value)[] fields)
             {

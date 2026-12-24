@@ -80,7 +80,7 @@ internal static partial class ServerPageChecks
             Check((await service.BackUpNowAsync()).Succeeded, "no backup to restore");
             await using var site = await Site.StartAsync(Password, passwordGrace: Grace, tailnet: board, google: new GoogleStandIn(), admin: admin,
                 services: new ProtocolServices(MessengerAccount: new ServerPageSignInChecks.Messenger(), MetaRemoteSignIn: new ServerPageSignInChecks.Browser()),
-                backups: new ServerPageBackups(service, _ => Task.FromResult(0), _ => { signedOut++; return Task.FromResult((1, 0, false)); }, _ => { restarts++; return true; }),
+                backups: new ServerPageBackups(service, _ => Task.FromResult(0), () => { signedOut++; return Task.FromResult((1, 0, false)); }, _ => { restarts++; return true; }),
                 parts: parts => parts with { Setup = new ServerPageSetup(null, new TailscaleAdmin(parts.KeysFolder, new XorProtector(), _ => { })) });
             var (cookie, token) = await SignedInAsync(site);
             Task<(HttpResponseMessage Response, string Body)> Post(string path, params (string Name, string Value)[] fields) =>

@@ -69,8 +69,8 @@ public static class ServerBackupStates
 public static class ServerBackupFailures
 {
     public const string Folder = "folder", Space = "space", Password = "password", Messenger = "messenger", Local = "local", Write = "write", Busy = "busy",
-        NoFolder = "no_folder", NoPassword = "no_password";
-    public static IReadOnlyList<string> All { get; } = [Folder, Space, Password, Messenger, Local, Write, Busy, NoFolder, NoPassword];
+        TooLarge = "too_large", NoFolder = "no_folder", NoPassword = "no_password";
+    public static IReadOnlyList<string> All { get; } = [Folder, Space, Password, Messenger, Local, Write, Busy, TooLarge, NoFolder, NoPassword];
 }
 
 /// <summary>
@@ -107,6 +107,7 @@ public static class ServerBackupStanding
         "unavailable" => "The file server didn't answer.",
         "settings" => "The server couldn't save the backup result. Check its own disk space and permissions.",
         ServerBackupFailures.Local => "The server's own data couldn't be read.",
+        ServerBackupFailures.TooLarge => "Something saved on the server is too large to back up.",
         _ => "The backup couldn't be written.",
     };
 

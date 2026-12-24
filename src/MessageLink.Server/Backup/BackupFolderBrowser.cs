@@ -23,7 +23,14 @@ internal sealed record FolderListing(string? Place, string? Up, IReadOnlyList<Br
 
 /// <summary>How many backup files (.msgbackup) a folder holds, and when the newest was written: what Restore would find
 /// there.</summary>
-internal sealed record BackupsFound(int Count, DateTimeOffset? Newest);
+internal sealed record BackupsFound(int Count, DateTimeOffset? Newest)
+{
+    public static BackupsFound Of(IEnumerable<BackupListing> backups)
+    {
+        var written = backups.Select(backup => backup.Written).ToArray();
+        return new(written.Length, written.Length == 0 ? null : written.Max());
+    }
+}
 
 /// <summary>One place on a file server, for the browser: how it went ("ok" or why not), the shares or folders in it
 /// (the first <see cref="BackupFolderBrowser.Most"/> by name; <paramref name="More"/> when some were left out), and the

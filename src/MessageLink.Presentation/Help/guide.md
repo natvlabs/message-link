@@ -834,7 +834,7 @@ The server keeps the five newest backups and always retains the latest with Mess
 
 - Choose **Set a password** and enter at least 12 characters twice. Older short passwords still work. **Forgot your backup password? Nobody can read those backups without it.** Choose **Back up now** for an immediate backup.
 - **Check now** reads the latest backup without restoring it. Checking or restoring from a network share first copies the backup to the server's own disk, which needs room for it and 256 MB to spare.
-- If no backup has worked for two days, the server notifies your phone.
+- If no backup has worked for two days, the server notifies your phone. A new location gets two days for its first backup.
 - If a backup couldn't be written, the server tries again within an hour whenever a backup is due.
 - If a share refuses your sign-in, backups pause until you enter an account that works. A share that is unavailable doesn't mean the backup is damaged.
 - If your backups went to a share as a guest, the first one after the update fails and backups pause. The server page says the file server didn't confirm the username and password. Backups already on the share stay there. On the file server, add an account with a password that can write to the share. Then choose **Backups → Location → Network share**, connect with that account and choose the same folder. If the new account has the username and password you entered before, choose **Test** instead.

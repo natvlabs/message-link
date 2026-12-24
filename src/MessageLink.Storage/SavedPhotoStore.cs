@@ -12,8 +12,9 @@ namespace MessageLink.Storage;
 public sealed partial class SavedPhotoStore(string path, IStateProtector protector, long capacity = SavedPhotoStore.DefaultCapacity) : ISavedPhotoStore
 {
     public const long DefaultCapacity = 1024L * 1024 * 1024;
-    // As the media cache: a photo larger than this is not something a conversation draws either.
-    private const int ItemLimit = 50 * 1024 * 1024;
+    /// <summary>The largest photo kept, as the media cache: a larger one is not something a conversation draws
+    /// either.</summary>
+    public const int ItemLimit = 50 * 1024 * 1024;
     private readonly SemaphoreSlim gate = new(1);
     // Every photo key held, read once, so asking whether a photo is kept costs no query: the media reader asks for
     // every picture it draws. Null until first read; changed only under the gate, after the database has.

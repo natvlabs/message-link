@@ -64,9 +64,7 @@ internal sealed class LinuxServerRun(string root, LinuxServerKeys keys, LinuxSer
         // The page's Backups card, restore and reset, and the record of the restore this server was made from, if it
         // was.
         var backups = host.Services.Backup is MessageLink.Server.Backup.ServerBackupService backup && host.Services.Admin is { } admin
-            ? new MessageLink.Server.Network.ServerPageBackups(backup, async ct => (await admin.AccountsAsync(ct).ConfigureAwait(false)).Count, ct => SignOutAllAsync(admin, log, ct),
-                restart ?? (_ => false))
-            : null;
+            ? MessageLink.Server.Network.ServerPageBackups.Over(backup, admin, log, restart) : null;
         var restored = await MessageLink.Server.Backup.RestoredMark.LoadAsync(Path.Combine(options.DataRoot, MessageLink.Server.Backup.RestoredMark.FileName), protector).ConfigureAwait(false);
         var network = await MessageLink.Server.Network.NetworkServer.StartAsync(host,
             new MessageLink.Server.Network.NetworkServerOptions(options.DataRoot, protector, log)
@@ -106,24 +104,6 @@ internal sealed class LinuxServerRun(string root, LinuxServerKeys keys, LinuxSer
     };
 
     private static void Show(string line) => Console.Out.Write($"{DateTimeOffset.Now:HH:mm:ss.fff} {line}\n");
-
-    // Reset server: every account the server can remove is removed, as the page removes one (each through its own
-    // sign-out; Google Messages asking the phone to unpair when it can). A removal that fails stops the reset.
-    private static async Task<(int SignedOut, int Left, bool Failed)> SignOutAllAsync(MessageLink.Protocol.IServerAdmin admin, Action<string> log, CancellationToken cancellationToken)
-    {
-        int signedOut = 0, left = 0;
-        foreach (var account in await admin.AccountsAsync(cancellationToken).ConfigureAwait(false))
-        {
-            if (!account.Removable) { left++; continue; }
-            try { if ((await admin.RemoveAccountAsync(account.Provider, account.Key, cancellationToken).ConfigureAwait(false)).Removed) signedOut++; }
-            catch (Exception failure) when (failure is not OperationCanceledException)
-            {
-                log($"server reset sign_out failed provider={account.Provider} type={failure.GetType().Name}");
-                return (signedOut, left, true);
-            }
-        }
-        return (signedOut, left, false);
-    }
 
     /// <summary>No transport: the server is composed and restored, and nothing can reach it (development, and the
     /// harness).</summary>

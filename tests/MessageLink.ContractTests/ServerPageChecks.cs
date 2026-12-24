@@ -32,6 +32,7 @@ internal static partial class ServerPageChecks
         await PushWizardAsync();
         await PushHealthAsync();
         await BackupsAsync();
+        await ResetOutlivesTheBrowserAsync();
         await BackupBrowseAsync();
         await DesktopAsync();
         PasswordAgainRule();
@@ -1816,7 +1817,7 @@ internal static partial class ServerPageChecks
             "the whole history's place");
         Directory.CreateDirectory(paths.Data);
         var service = new MessageLink.Server.Backup.ServerBackupService(paths, new StateImportChecks.Protector(), null, null, "9.9.9", _ => { });
-        var backups = new ServerPageBackups(service, _ => Task.FromResult(0), _ => Task.FromResult((0, 0, false)), _ => false);
+        var backups = new ServerPageBackups(service, _ => Task.FromResult(0), () => Task.FromResult((0, 0, false)), _ => false);
         try
         {
             var offered = new List<string?>();
@@ -2062,7 +2063,7 @@ internal static partial class ServerPageChecks
             if (Interlocked.Exchange(ref holdSignedIn, null) is { } hold) { hold.Item1.SetResult(); await hold.Item2.Task; }
             return signedIn;
         }
-        var backups = new ServerPageBackups(service, _ => SignedIn(), _ => { signedOut++; return Task.FromResult((1, 0, false)); },
+        var backups = new ServerPageBackups(service, _ => SignedIn(), () => { signedOut++; return Task.FromResult((1, 0, false)); },
             why => { restarted = why; return true; });
         try
         {
@@ -2188,6 +2189,62 @@ internal static partial class ServerPageChecks
         }
         finally { try { Directory.Delete(root, true); } catch (Exception) { } }
         Console.WriteLine("PASS The server's page has a Backups card: the backup's password set only twice the same and with the page's own, Back up now, Restore from a backup only with no account signed in, the old server confirmed off, a wrong password keeping nothing, the device review and a start again; and Reset server only with RESET typed");
+    }
+
+    // A reset once confirmed is finished whatever the browser does: closed while the first account is being removed, it
+    // still removes the rest and leaves the reset for the next start.
+    private static async Task ResetOutlivesTheBrowserAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "messages-page-reset-" + Guid.NewGuid().ToString("N"));
+        var paths = new MessageLink.Server.Backup.ServerBackupPaths(Path.Combine(root, "server-data"), Path.Combine(root, "server-keys"));
+        Directory.CreateDirectory(paths.Data);
+        var service = new MessageLink.Server.Backup.ServerBackupService(paths, new XorProtector(), null, null, "9.9.9", _ => { });
+        var accounts = new SlowAccounts();
+        var restarted = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            await using var site = await Site.StartAsync(Password, backups: ServerPageBackups.Over(service, accounts, _ => { }, why => restarted.TrySetResult(why)));
+            var (cookie, token) = await SignedInAsync(site);
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/reset")
+                { Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["form"] = token, ["word"] = "RESET", ["password"] = Password }) };
+            request.Headers.Add("Cookie", cookie);
+            request.Headers.Add("Origin", site.Origin);
+            using var closing = new CancellationTokenSource();
+            var sent = site.Browser.SendAsync(request, closing.Token);
+            await Within(accounts.Removing.Task, "the first account's removal");
+            closing.Cancel();
+            Check(await Throws<OperationCanceledException>(() => sent), "the browser waited for the reset");
+            await Within(accounts.Noticed.Task, "the server to see the browser go, or the removal to be let on");
+            Check(await Within(restarted.Task, "the reset to be left for the next start") == "reset"
+                && accounts.Removed.SequenceEqual([ServerAccountProviders.GoogleMessages, ServerAccountProviders.Messenger])
+                && MessageLink.Server.Backup.ServerRestore.Pending(paths) == MessageLink.Server.Backup.PendingRestore.ResetWaiting, "closing the browser stopped a reset part way");
+        }
+        finally { try { Directory.Delete(root, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
+        Console.WriteLine("PASS Reset server, once confirmed, signs every account out and is left for the next start though the browser is closed meanwhile");
+    }
+
+    // Two accounts, the first slow to go: its removal ends once it is told to stop, or after the time a closed browser
+    // takes to be noticed.
+    private sealed class SlowAccounts : IServerAdmin
+    {
+        public TaskCompletionSource Removing { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Noticed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public List<string> Removed { get; } = [];
+        public Task<ServerStatus> StatusAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ServerAccount>> AccountsAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ServerAccount>>(
+            [.. new[] { ServerAccountProviders.GoogleMessages, ServerAccountProviders.Messenger }.Select(provider => new ServerAccount(provider, ServerAccountStates.Connected, Removable: true))]);
+        public async Task<AccountRemoved> RemoveAccountAsync(string provider, string? key, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Removing.TrySetResult())
+            {
+                // The removal itself is not stopped part way, as Google's is not.
+                try { await Task.Delay(500, cancellationToken); } catch (OperationCanceledException) { }
+                Noticed.TrySetResult();
+            }
+            Removed.Add(provider);
+            return new(true);
+        }
     }
 
     // The sign-in survives the server starting again (the nightly update), and a new password ends it; a key file that
