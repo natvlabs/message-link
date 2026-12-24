@@ -1,5 +1,4 @@
 using System.Globalization;
-using MessageLink.App.Services.Messenger;
 using MessageLink.Core.Backend;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
@@ -115,15 +114,8 @@ internal sealed partial class TerminalHost
     public async Task<ConsoleActionResult> DeleteMessageAsync(ConsoleMessageMenu menu, bool everyone) =>
         Mutation(await parts.Actions.DeleteAsync(menu.Message, everyone, menu.Epoch));
 
-    // The account a saved message belongs to, as the server names it (App.SavedMessageScopeAsync): none for a row that outlived an account switch.
-    private async Task<string?> SavedScopeAsync(ChatSummary source)
-    {
-        var scopes = (await parts.Identity.ReadAsync()).SavedScopes;
-        if (scopes.FirstOrDefault(scope => scope.AccountId == source.AccountId) is not { } found) return null;
-        if (source.AccountId == MessengerModels.Account && source.Participants.FirstOrDefault(p => p.IsSelf == true) is { } self &&
-            found.Scope != "messenger:" + NotificationIdentity.Hash(self.Id)) return null;
-        return found.Scope;
-    }
+    // The account a saved message belongs to: none for a row that outlived an account switch.
+    private async Task<string?> SavedScopeAsync(ChatSummary source) => AccountScopes.Of(source, (await parts.Identity.ReadAsync()).SavedScopes);
 
     public async Task<ConsoleActionResult> SaveMessageAsync(ChatSummary chat, ChatMessage message)
     {

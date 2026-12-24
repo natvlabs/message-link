@@ -279,7 +279,7 @@ had finished.
 | `invalid_response` | The service's answer could not be read. |
 | `server_error` | The service reported its own failure. |
 | `not_ready` | The service is still connecting, or (a held-only read) the server doesn't hold what was asked yet. Ask again later. |
-| `send_failed` | A send was refused and did not go. |
+| `send_failed` | A send, or an answer to a command Hermes holds for approval, was refused and did not go. `message` says why. |
 | `outcome_unknown` | A send may or may not have gone. Report it; never resend it. |
 | `first_message_required` | The service starts this conversation only with a first message (`contacts.startWithMessage`). |
 | `not_supported` | This server or this connection's version doesn't offer the method. |
@@ -1351,6 +1351,10 @@ while it is not connected.
 A created row's id is `host:scheduled:` followed by the create's `clientOpId`, so a client that lost the answer knows
 which row to look for. `scheduled.edit` takes a row back for the composer, and its words come back in the answer.
 `outbox.dismiss` keeps the name protocol 9 gave it: it removes a `refused:` row for every client and sends nothing.
+
+A server that stopped while a row was `sending` settles it by its journal at its next start. If the message went, the row
+is removed. If it certainly didn't go, the row is `waiting` again or becomes `notSent`. Otherwise a `refused:` row says
+the outcome is unknown. Whatever went, or may have gone, is never sent again.
 
 | ScheduledCreateParams | Type | Required | Meaning |
 | --- | --- | --- | --- |

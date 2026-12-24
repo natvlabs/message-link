@@ -20,7 +20,8 @@ public sealed class ScheduledStoreException(Sentence message) : IOException(mess
 /// Message Link was closed, the PC asleep, the service unreachable the whole time — is not sent by itself: it stays in its
 /// conversation as not sent, with Send now, Edit and Cancel. Within the window it goes as soon as its service can take it.</para>
 /// <para>It is marked as sending, and that is saved, before the outlet is called. A run that ends after that point cannot
-/// know whether the service has it, so the next load records it as an interrupted send and never sends it again.
+/// know whether the service has it, so the next load records it as an interrupted send and never sends it again, unless
+/// the outlet can prove what became of it (<see cref="IScheduledSendOutlet.Proof"/>).
 /// Quitting while a message is only waiting sends nothing; it waits for the next run.</para>
 /// <para>Signing out of a service keeps its scheduled messages, unsent: while the service is away its messages cannot go,
 /// and once their window has passed they are held as not sent like any other, until the user decides.</para>
@@ -52,12 +53,12 @@ public sealed class ScheduledSendEngine : IDisposable
     private readonly Dictionary<string, Pending> inFlight = new(StringComparer.Ordinal);
     private sealed record Pending(ScheduledSend? After, string ChatId, long Generation, TaskCompletionSource Done);
     // What the outlet answered for a message, where the store did not keep it: true however the store failed, so drawn over the stored rows and written again, alone,
-    // at the next pass (RepayAsync). A run that ends first leaves the message stored as sending, which the next load carries as interrupted, never sent.
+    // at the next pass (RepayAsync). A run that ends first leaves the message stored as sending, which the next load settles, never sending it again.
     private readonly Dictionary<string, ScheduledSend?> owed = new(StringComparer.Ordinal);
     // Counts loads: a change made from one load's rows is not kept after another (another profile's, or this one's read again).
     private long generation;
     // Every message this run saved as sending, kept for the run: a load finds one of them sending only while the outlet may still ask for it, so only a message an
-    // earlier run left is ever judged never asked (Unasked).
+    // earlier run left is ever judged by what the outlet can prove (Proof).
     private readonly HashSet<string> handed = new(StringComparer.Ordinal);
     // Due messages that have already waited for their service at least once this run, so one that runs out of its window
     // that way is said to have been unreachable rather than missed.
@@ -159,7 +160,8 @@ public sealed class ScheduledSendEngine : IDisposable
         alarm.WakeAt(clock.GetUtcNow());
     }
 
-    // Under the writer: each message found sending is carried as interrupted and leaves the list, each long overdue is held, in one commit. Returns those held.
+    // Under the writer: each message found sending is settled by what the outlet can prove, or carried as interrupted and out of the list; each long overdue is held. All in
+    // one commit. Returns those held.
     // Anything that fails fails the load (loaded is false again): the store still holds the messages as they were, so the next load reads them and settles them again, and no
     // change is kept meanwhile (ApplyAsync keeps nothing before a load has finished).
     private async Task<List<ScheduledSend>> SettleLoadedAsync()
@@ -169,24 +171,31 @@ public sealed class ScheduledSendEngine : IDisposable
         var changes = new List<ScheduledRowChange>();
         foreach (var item in stored.ToArray())
         {
-            // Left by an earlier run, which the outlet can show never asked the service for some of it (a stop between the save as sending, or a piece's progress, and
-            // the ask): that much is still to go, never dropped as "may not have gone". One this run handed over is the outlet's to answer, however long it takes.
-            if (item.State == ScheduledSendState.Sending && !handed.Contains(item.Id) && outlet.StateOf(item.Id) is null && outlet.Unasked(item) is { } unasked)
+            // Left by an earlier run, and the outlet can show what became of it: its service took it (a stop between the service's answer and the save that follows it), or
+            // was never asked for some of it (a stop between the save as sending, or a piece's progress, and the ask), which is still to go. Neither is told as "may not have
+            // gone". One this run handed over is the outlet's to answer, however long it takes.
+            if (item.State == ScheduledSendState.Sending && !handed.Contains(item.Id) && outlet.StateOf(item.Id) is null && outlet.Proof(item) is { } proof)
             {
-                var back = unasked.Message with { Asking = null, SendingAt = null };
-                if (unasked.NothingAsked && !unasked.Refused && now - item.Due <= SendWindow)
+                if (!proof.Message.AnythingLeft)
+                {
+                    changes.Add(ScheduledRowChange.Remove(item.Id));
+                    Log("sent", item, "reason=stopped");
+                    continue;
+                }
+                var back = proof.Message with { Asking = null, SendingAt = null };
+                if (proof.NothingAsked && !proof.Refused && now - item.Due <= SendWindow)
                 {
                     changes.Add(ScheduledRowChange.Put(back with { State = ScheduledSendState.Waiting }));
                     Log("not_handed_over", item, "reason=stopped");
                     continue;
                 }
-                // Refused by its service, too late to go by itself now, or part of it went before the stop (every piece before the one taken back was answered): held as
-                // not sent, as the outlet's refusal or a message found overdue or partly sent is, with nothing recorded as may not have gone.
-                var stays = back with { State = ScheduledSendState.NotSent, Reason = unasked.Refused ? ScheduledSendReason.Refused : ScheduledSendReason.Closed };
+                // Refused by its service, too late to go by itself now, or part of it went before the stop (every piece counted as gone was answered): held as not sent, as
+                // the outlet's refusal or a message found overdue or partly sent is, with nothing recorded as may not have gone.
+                var stays = back with { State = ScheduledSendState.NotSent, Reason = proof.Refused ? ScheduledSendReason.Refused : ScheduledSendReason.Closed };
                 changes.Add(ScheduledRowChange.Put(stays));
-                Log("overdue_held", stays, $"reason={(unasked.Refused ? "refused" : "closed")}{(unasked.NothingAsked ? "" : " partly=1")}");
+                Log("overdue_held", stays, $"reason={(proof.Refused ? "refused" : "closed")}{(proof.NothingAsked ? "" : " partly=1")}");
                 // A refusal is told as the outlet's own is, with no hold notice.
-                if (!unasked.Refused) held.Add(stays);
+                if (!proof.Refused) held.Add(stays);
                 continue;
             }
             if (item.State == ScheduledSendState.Sending)
@@ -196,7 +205,7 @@ public sealed class ScheduledSendEngine : IDisposable
                 Log("interrupted", item);
                 // A message sent in pieces keeps what was never asked (its progress was saved before each piece, the piece counted as gone): held as not sent for Send now
                 // to send only that, or Cancel.
-                if (item.Files is not null && (item.FilesLeft.Any() || !string.IsNullOrWhiteSpace(item.TextLeft)))
+                if (item.Files is not null && item.AnythingLeft)
                 {
                     var rest = item with { State = ScheduledSendState.NotSent, Reason = ScheduledSendReason.Closed, SendingAt = null, Asking = null };
                     changes.Add(ScheduledRowChange.Put(rest));
@@ -646,7 +655,7 @@ public sealed class ScheduledSendEngine : IDisposable
         var sent = outlet.StateOf(localId);
         if (sent is OutgoingState.Sending) return;
         // What the outlet answered is so whatever the store does: drawn at once, and owed to the store if it does not keep it (written again at the next pass; a
-        // restart before then finds the message sending and carries it as interrupted, never sent).
+        // restart before then finds the message sending and settles it, never sending it again).
         // Part of a message with files went (a piece refused, or one whose outcome is unknown, which is never sent again): what is left stays, as not sent, for Send now to send
         // only that, or Cancel.
         if (KeepsRejected && sent is OutgoingState.Rejected or OutgoingState.Unknown && outlet.Left(item) is { } left)

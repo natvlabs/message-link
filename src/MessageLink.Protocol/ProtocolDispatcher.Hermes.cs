@@ -20,12 +20,9 @@ public sealed partial class ProtocolDispatcher
                 if (!HermesIds.Owns(p.ChatId) || HermesIds.ProfileOf(p.MessageId) != HermesIds.ProfileOf(p.ChatId))
                     throw new ProtocolException(new ProtocolError(ProtocolErrorCodes.InvalidRequest, $"That isn't a Hermes conversation."));
                 try { return new HermesApprovalAnswer(await port.AnswerApprovalAsync(p.ChatId, p.MessageId, p.Approve, ct).ConfigureAwait(false)); }
-                // Hermes's own refusal says its words; any other argument check keeps its code, in fixed words.
-                catch (ArgumentException refused)
-                {
-                    throw refused is RefusedException own ? new ProtocolException(new ProtocolError(ProtocolErrorCodes.InvalidRequest, own.Sentence))
-                        : Invalid($"Hermes couldn't take this answer. Try again.");
-                }
+                // Hermes's own refusal, certainly not taken: in its words, as a send's is, since those say what to do and invalid_request's are never shown.
+                catch (RefusedException refused) { throw new SendException(false, refused.Sentence); }
+                catch (ArgumentException) { throw Invalid($"Hermes couldn't take this answer. Try again."); }
             });
         routes[ProtocolMethods.RepeatsCreate] = Mutation<IRepeatCommands, RepeatCreateParams, RepeatAnswer>(s => s.Repeats, (port, p, ct) => port.CreateAsync(p, ct));
         routes[ProtocolMethods.RepeatsCancel] = Mutation<IRepeatCommands, RepeatCancelParams, RepeatAnswer>(s => s.Repeats, (port, p, ct) => port.CancelAsync(p, ct));

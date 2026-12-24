@@ -49,6 +49,9 @@ public sealed record ScheduledSend(string Id, string ChatId, string Text, DateTi
     /// <summary>The words still to go: none once they went, or when there were none.</summary>
     [JsonIgnore] public string TextLeft => TextSent ? "" : Text;
 
+    /// <summary>Whether any of it is still to go: files or words.</summary>
+    [JsonIgnore] public bool AnythingLeft => FilesLeft.Any() || !string.IsNullOrWhiteSpace(TextLeft);
+
     /// <summary>The files left, as a conversation draws them (read from the server by id).</summary>
     [JsonIgnore] public IReadOnlyList<MessageAttachment> Attachments => [.. FilesLeft.Select(left => ScheduledFiles.Attachment(Id, left.Place, left.File))];
 }

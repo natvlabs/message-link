@@ -397,7 +397,7 @@ internal sealed class HostedScheduledSends(IScheduledSendServerLink link, Profil
         Raise(chatId);
     }
 
-    public const string FilesAskAgainSentence = "Choose Edit to schedule this message again, or cancel it.";
+    public const string AskAgainSentence = "Choose Edit to schedule this message again, or cancel it.";
     // After a restart the PC holds none of its files, and Edit can bring them back only once the server shows it has the message.
     public const string FilesGoneSentence = "This message's files are no longer on this PC. Edit it once the server confirms it, or cancel it.";
 
@@ -405,12 +405,13 @@ internal sealed class HostedScheduledSends(IScheduledSendServerLink link, Profil
 
     // The create asked again under the operation id it was first asked under, with the words and the time it had. Journaled, so the server makes the message once whichever of
     // the two requests it saw and answers the second with the first's answer. Returns the message as the server holds it, or null when the server holds none and will make none
-    // (it refused, or the id has since gone from it). With no connection, or no answer, it throws and the stand-in stays: nothing is guessed about what the server has.
+    // (the id has since gone from it). Otherwise it throws and the stand-in stays: refused, in the server's own words, and with no connection or no answer nothing is guessed
+    // about what the server has.
     private async Task<(HostedScheduledRow? Row, bool Retired)> AskAgainAsync(Placeholder stand, string verb)
     {
         // With files it is never asked again: without them a server that never saw the first create would keep the words alone, and with new uploads a server that did would
         // refuse the repeat as a different request. Edit gives the words and files back to schedule again; its discard closes the id, so nothing can send twice.
-        if (stand.Item.Files is { Count: > 0 }) throw new InvalidOperationException(stand.Held is null ? FilesGoneSentence : FilesAskAgainSentence);
+        if (stand.Item.Files is { Count: > 0 }) throw new InvalidOperationException(stand.Held is null ? FilesGoneSentence : AskAgainSentence);
         try
         {
             var created = await link.CreateAsync(stand.Item.ChatId, stand.Item.Text, stand.Item.Due, stand.Item.ReplyToId, stand.Item.ReplyPreview, stand.OperationId).ConfigureAwait(false);
@@ -425,10 +426,10 @@ internal sealed class HostedScheduledSends(IScheduledSendServerLink link, Profil
         {
             throw new ScheduledAnswerLostException($"Can't {verb} yet: the server hasn't said whether it has this message. Try again in a moment.");
         }
-        // The server answered in words that it will not make it: it does not have it.
-        catch (InvalidOperationException)
+        // The server answered in its own words that it will not make it (its time has passed, say): it does not have it, and Edit is the way on.
+        catch (InvalidOperationException refused) when (refused.GetType() == typeof(InvalidOperationException))
         {
-            return (null, false);
+            throw new InvalidOperationException($"{refused.Message} {AskAgainSentence}");
         }
     }
 
@@ -513,7 +514,7 @@ internal sealed class HostedScheduledSends(IScheduledSendServerLink link, Profil
         var (row, retired) = await AskAgainAsync(stand, "send").ConfigureAwait(false);
         if (row is null)
         {
-            // Not made, and the id has gone from the server or was refused: the words are the person's again, as a message not sent that cannot be sent from here.
+            // Not made, and the id may have gone from the server: the words are the person's again, as a message not sent that cannot be sent from here.
             if (retired) await DroppedAsync(id, item.ChatId, at).ConfigureAwait(false);
             return false;
         }
