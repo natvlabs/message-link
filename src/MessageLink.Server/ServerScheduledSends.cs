@@ -917,7 +917,7 @@ internal sealed class ServerScheduledSends : IScheduledCommands, IDisposable
                 }
                 // Saved as gone before it is asked, so a server that stops while it is asked never sends it again, and
                 // finds what follows it still to go; named, so one that stops before it is asked (the account check
-                // below, the journal's start) finds it never went (Unasked) and still to go.
+                // below, the journal's start) finds it never went (Proof) and still to go.
                 var asking = new ScheduledPieceAsked(number, piece.Files.Count, piece.CarriesWords, clock.GetUtcNow());
                 if (SaveProgress is { } save && !await save(Advance(reached[item.Id], piece) with { Asking = asking }).ConfigureAwait(true))
                 {

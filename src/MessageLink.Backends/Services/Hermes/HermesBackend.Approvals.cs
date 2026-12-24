@@ -207,15 +207,12 @@ internal sealed partial class HermesBackend
             await SettleAsync(entry, AgentApprovalStates.Unknown, answered: true).ConfigureAwait(false);
             return AgentApprovalStates.Unknown;
         }
+        // Certainly not taken: Hermes refused the key, or was never reached.
         catch (HermesException failure)
         {
             log($"hermes approval answered profile={Tag(profile)} choice={choice} outcome=refused failure={failure.Failure} code={failure.Code}");
-            throw new RefusedException(failure.Failure switch
-            {
-                HermesFailure.Unreachable => Sentence.Of("Hermes isn't reachable. Try again."),
-                HermesFailure.KeyRejected => Sentence.Of("Hermes rejected this profile's API key. Change it in Settings."),
-                _ => Sentence.Of("Hermes couldn't take that answer. Try again."),
-            });
+            throw new RefusedException(failure.Failure == HermesFailure.KeyRejected ? Sentence.Of("Hermes rejected this profile's API key. Change it in Settings.")
+                : Sentence.Of("Hermes isn't reachable. Try again."));
         }
         finally
         {
