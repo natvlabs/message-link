@@ -25,7 +25,7 @@ function Check-NotificationSetup($collected, [string]$run) {
 # What Windows recorded about a crash since a run began: the faulting module, exception and stack, nothing of the user's.
 function Save-Crashes([datetime]$since, [string]$file, [string]$run) {
     $crashes = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $since } -ErrorAction SilentlyContinue |
-        Where-Object { $_.ProviderName -in 'Application Error', '.NET Runtime', 'Windows Error Reporting' -and $_.Message -match 'Messages\.exe' })
+        Where-Object { $_.ProviderName -in 'Application Error', '.NET Runtime', 'Windows Error Reporting' -and $_.Message -match '\bMessageLink(Server)?\.exe' })
     if ($crashes.Count -gt 0) {
         $crashes | ForEach-Object { "[$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName) $($_.Id)]`r`n$($_.Message)`r`n" } |
             Set-Content -LiteralPath (Join-Path $results $file) -Encoding utf8

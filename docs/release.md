@@ -28,7 +28,8 @@ holds a `MessageLink.App*` file. `installer\New-AppIcon.ps1` regenerates `Assets
 the upload file, and it is unsigned because the Store signs what it publishes. With `-StoreIdentityTest` the script
 also makes `MessageLink-StoreSigned-<version>.msix` and its `.cer`, the same package signed for sideloading.
 `tools\Test-StorePackage.ps1` installs the StoreSigned copy into Windows Sandbox and runs the certification kit. It puts
-a window on screen for several minutes.
+a window on screen for several minutes. Run `powershell -NoProfile -File tests/store-package.ps1` to check its crash
+report offline.
 
 mlink, Message Link in a terminal (`src\MessageLink.Terminal`), ships in two places:
 
