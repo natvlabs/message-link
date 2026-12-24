@@ -4,7 +4,7 @@ using MessageLink.Core.Services;
 
 namespace MessageLink.Server.Network;
 
-// Hermes Agent on the server's page (protocol 31): where its address and each profile's key are set, as every account
+// Hermes Agent on the server's page: where its address and each profile's key are set, as every account
 // is set up here rather than from a client (the protocol has no way to set it up). Its line sits after
 // Instagram in Accounts and opens /manage/hermes, which says how each profile stands; the form is a page of its own
 // (/hermes) so the status page can look again by itself without wiping what is being typed. A key is never written back

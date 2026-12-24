@@ -8,12 +8,12 @@ namespace MessageLink.Server;
 
 /// <summary>What a server needs to fire its clients' scheduled sends itself.</summary>
 /// <param name="Clock">The time the schedule runs by (the harness moves it by hand).</param>
-/// <param name="Files">Where the schedule keeps its messages' photos and files (protocol 37): the two servers give
+/// <param name="Files">Where the schedule keeps its messages' photos and files: the two servers give
 /// their own, beside their protected data. Null keeps none, and a create that names files is refused.</param>
 internal sealed record ServerScheduled(TimeProvider? Clock = null, MessageLink.Storage.ScheduledFileStore? Files = null);
 
 /// <summary>
-/// What a server needs to keep photos and files on its schedule (protocol 37): where they are kept, sealed, until their
+/// What a server needs to keep photos and files on its schedule: where they are kept, sealed, until their
 /// message leaves the schedule; the uploads a create claims; and the service ports they are checked and sent through at
 /// the time, as a send now goes.
 /// </summary>
@@ -404,27 +404,8 @@ internal sealed class ServerScheduledSends : IScheduledCommands, IDisposable
     public Task<ScheduledAnswer> EditAsync(ScheduledCommandParams request, CancellationToken cancellationToken = default) =>
         request.IfRev == 0 ? DiscardAsync(request, TakeBack, cancellationToken) : CommandAsync(request, TakeBack, cancellationToken);
 
-    public Task<ScheduledAnswer> EditAsync(ScheduledCommandParams request, ScheduledClientLimits limits, CancellationToken cancellationToken = default)
-    {
-        var act = Unless(limits, TakeBack, edit: true);
-        return request.IfRev == 0 ? DiscardAsync(request, act, cancellationToken) : CommandAsync(request, act, cancellationToken);
-    }
-
     public Task<ScheduledAnswer> CancelAsync(ScheduledCommandParams request, CancellationToken cancellationToken = default) =>
         request.IfRev == 0 ? DiscardAsync(request, CancelIt, cancellationToken) : CommandAsync(request, CancelIt, cancellationToken);
-
-    // The dispatcher's limits for an older client (ScheduledClientLimits), looked at once the message is found under
-    // its own gate: a look before the gate could miss a message a cancel had taken out while its save was pending, and
-    // that a failed save then put back. An edit of a message with files by a client that cannot hold them would lose
-    // them, so it is refused; its Send now sends them all the same.
-    private Func<ScheduledSend, Task<ScheduledAnswer>> Unless(ScheduledClientLimits limits, Func<ScheduledSend, Task<ScheduledAnswer>> act, bool edit) => item =>
-    {
-        var refusal = limits.RefusesChat(item.ChatId) ? limits.ChatRefusal
-            : edit && limits.RefusesFiles && item.FilesLeft.Any() ? ScheduledClientLimits.FilesRefusal : null;
-        if (refusal is null) return act(item);
-        log("scheduled command outcome=refused reason=client");
-        return Task.FromResult(new ScheduledAnswer(ScheduledStatuses.Refused, Message: refusal));
-    };
 
     private async Task<ScheduledAnswer> TakeBack(ScheduledSend item)
     {
@@ -482,9 +463,6 @@ internal sealed class ServerScheduledSends : IScheduledCommands, IDisposable
         }), cancellationToken);
 
     public Task<ScheduledAnswer> SendNowAsync(ScheduledCommandParams request, CancellationToken cancellationToken = default) => CommandAsync(request, SendItNow, cancellationToken);
-
-    public Task<ScheduledAnswer> SendNowAsync(ScheduledCommandParams request, ScheduledClientLimits limits, CancellationToken cancellationToken = default) =>
-        CommandAsync(request, Unless(limits, SendItNow, edit: false), cancellationToken);
 
     private async Task<ScheduledAnswer> SendItNow(ScheduledSend item)
     {
@@ -587,7 +565,7 @@ internal sealed class ServerScheduledSends : IScheduledCommands, IDisposable
     /// hear one change however many messages it touched. Only the rows that belong to the server's profile are its: a
     /// row of another profile in the space is neither read nor deleted.
     /// </summary>
-    /// <remarks>A message's files (protocol 37) follow its row: confirmed in the files' store once the commit that
+    /// <remarks>A message's files follow its row: confirmed in the files' store once the commit that
     /// makes the row is kept, and removed once the commit that removes it is. A store that fails either leaves them for
     /// the next start to settle (SettleFilesAsync); the row is what counts.</remarks>
     private sealed class Rows(SharedStateStore store, MessageLink.Storage.ScheduledFileStore? files, Action<string> log) : IScheduledSendStore

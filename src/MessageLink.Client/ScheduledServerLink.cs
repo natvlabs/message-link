@@ -142,8 +142,7 @@ internal sealed class ScheduledServerLink : IScheduledServer, IDisposable
     {
         // The files go up first, and the create names them; nothing is kept or sent until it does. Uploads no create
         // claimed are dropped (best effort: the server expires them too), except when its outcome is unknown, as the
-        // server may hold them then. A server below 37 would refuse them only after every byte went up.
-        if (files is { Count: > 0 } && client.Speaks(ProtocolMethods.ScheduledCreateFiles) is false) throw new InvalidOperationException(ScheduledSends.FilesNeedServerSentence);
+        // server may hold them then.
         var uploads = files is { Count: > 0 } ? await UploadAsync(files, cancellationToken).ConfigureAwait(false) : null;
         var request = new ScheduledCreateParams(operationId ?? ProtocolClient.NewOperationId(), chatId, text, due, replyToId, replyPreview, uploads);
         var kept = false;
@@ -211,8 +210,8 @@ internal sealed class ScheduledServerLink : IScheduledServer, IDisposable
                 ? new ScheduledSend(id, words.ChatId, words.Text, words.Due, DateTimeOffset.UtcNow, words.ReplyToId, words.ReplyPreview,
                 Files: words.Files is { Count: > 0 } left ? [.. left.Select(file => file.File)] : null) : null);
             // Done with no words: the server says it made the message and its journal kept none (a repeat after a
-            // restart), or its journal settled the lost answer, where an older server says nothing either way. Only an
-            // answer that came straight back means the id was never made (Android's replace reads it the same way).
+            // restart), or its journal settled the lost answer, which may say nothing either way. Only an answer that
+            // came straight back means the id was never made (Android's replace reads it the same way).
             return result.Status == ScheduledCommandStatus.Done && answer.Text is null && (answer.TextLost || journaled) ? result with { WordsLost = true } : result;
         }
         return Result(await AskAsync(operationId, () => commands.CancelAsync(request, cancellationToken), cancellationToken).ConfigureAwait(false), _ => null);

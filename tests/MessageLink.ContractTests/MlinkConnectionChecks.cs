@@ -299,8 +299,8 @@ internal static class MlinkConnectionChecks
                 && terminal.Text.Contains($"This version of Message Link can't talk to 127.0.0.1:{refusing.Port}. Update Message Link or the server, then make a new link on the server's page", StringComparison.Ordinal)
                 && !terminal.Store.Exists && terminal.Log().Any(line => line.StartsWith("mlink join flow=code outcome=version", StringComparison.Ordinal)), terminal.Text);
         }
-        // A server that greets with 24, older than mlink accepts, is refused by mlink itself with the same words, and
-        // nothing is saved.
+        // A server that greets with a version older than mlink accepts is refused by mlink itself with the same words,
+        // and nothing is saved.
         await using (var older = new Upgrading(refuseVersion: false, answers: ProtocolVersion.OldestServer - 1))
         {
             var terminal = new Terminal(scratch.Sub("older"));
@@ -325,7 +325,7 @@ internal static class MlinkConnectionChecks
                 && terminal.Text.Contains($"Message Link reached 127.0.0.1:{closing.Port}, but joining didn't finish. Make a new link on the server's page, then try again.", StringComparison.Ordinal)
                 && !terminal.Store.Exists && terminal.Log().Any(line => line.StartsWith("mlink join flow=code outcome=interrupted", StringComparison.Ordinal)), terminal.Text);
         }
-        Console.WriteLine("PASS mlink join tries the link's next address only when the first never reached the server's upgrade; a failure after it is said at once (a version refused, or a server older than protocol 25: update Message Link or the server; otherwise a new link)");
+        Console.WriteLine("PASS mlink join tries the link's next address only when the first never reached the server's upgrade; a failure after it is said at once (a version refused, or a server older than mlink accepts: update Message Link or the server; otherwise a new link)");
     }
 
     // Takes connections on 127.0.0.1 and closes each at once, counting them.
@@ -361,7 +361,7 @@ internal static class MlinkConnectionChecks
     // A server on 127.0.0.1 that finishes TLS with its own certificate and answers the WebSocket upgrade, then, once
     // the client's hello arrives, either refuses its version (the hello a server too new for this build answers with)
     // or drops the connection.
-    private sealed class Upgrading : IAsyncDisposable
+    internal sealed class Upgrading : IAsyncDisposable
     {
         private readonly TcpListener listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource stop = new();

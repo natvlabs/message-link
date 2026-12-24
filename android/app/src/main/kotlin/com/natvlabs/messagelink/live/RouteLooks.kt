@@ -5,7 +5,7 @@ import com.natvlabs.messagelink.model.RouteWait
 /**
  * Whether a merged conversation's route waits on its look-back (the PC's ConversationViewModel.FindEarlierIncomingRouteAsync): a route that is only a
  * guess (MergedRoute.guessed) is not one to send by until the older pages the server holds have been looked through. Each visit of a merge looks once; until
- * it ends the route waits ([RouteWait.Looking]), and when it ends unsettled (the server's copy ran out, a read failed, no connection, a server too old)
+ * it ends the route waits ([RouteWait.Looking]), and when it ends unsettled (the server's copy ran out, a read failed, no connection)
  * the person picks in Send using ([RouteWait.Unchecked]). One cut short by the person leaving looks again when they come back ([resume]). Confined to
  * LiveInbox's thread.
  */

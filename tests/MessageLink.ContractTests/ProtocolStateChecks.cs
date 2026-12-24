@@ -394,15 +394,15 @@ internal static class ProtocolStateChecks
         // Connection health's card for an added account reads its own row: connected or not apart from its service's first.
         Check(owned.IsConfigured(addedInstagram) && owned.IsScopeConnected(addedInstagram) && !owned.IsScopeConnected(ProviderScopes.Instagram)
             && !owned.IsScopeConnected(addedMessenger) && owned.IsScopeConnected(ProviderScopes.Messenger), "an added account's connection read by another scope's row");
-        // A server from before health says it by its flags, which read as the same health.
+        // A row with no health word is read by its flags, as the same health.
         Check(owned.Health(addedGoogle) == AccountHealth.WaitsOnSignIn(AccountHealthReasons.SignInExpired) && owned.Health(ProviderScopes.Google) == AccountHealth.NotSetUp
             && owned.Health(ProviderScopes.Hermes) == AccountHealth.Connected && owned.Health(addedMessenger) == AccountHealth.WaitsOnSignIn(AccountHealthReasons.SignedOut),
             "an added Google account's sign-in read from Google's row");
-        // Such a server set NeedsSignInOnly alone while a refresh might still renew Google's sign-in, and a stop without it was the
-        // phone removing the pairing.
-        var older = new ServerStateCache();
-        older.Apply(Sample() with { Scopes = [new ScopeState(ProviderScopes.Google, false, true, WaitsOnSignIn: true), new ScopeState(addedGoogle, false, true, NeedsSignInOnly: true)] });
-        Check(older.Health(ProviderScopes.Google).Google == GoogleLink.NotPaired && older.Health(addedGoogle).Google == GoogleLink.Renewing, "an older server's Google flags misread");
+        // NeedsSignInOnly alone is Google's sign-in while a refresh might still renew it, and a stop without it is the phone
+        // removing the pairing.
+        var flagged = new ServerStateCache();
+        flagged.Apply(Sample() with { Scopes = [new ScopeState(ProviderScopes.Google, false, true, WaitsOnSignIn: true), new ScopeState(addedGoogle, false, true, NeedsSignInOnly: true)] });
+        Check(flagged.Health(ProviderScopes.Google).Google == GoogleLink.NotPaired && flagged.Health(addedGoogle).Google == GoogleLink.Renewing, "Google's flags misread");
         // A row with health words says them, reason and all; a word from a later server reads as the flags.
         owned.Apply(Sample() with { Scopes = [ScopeState.For(ProviderScopes.Messenger, AccountHealth.GaveUp), ScopeState.For(ProviderScopes.Instagram, AccountHealth.WaitsOnSignIn(AccountHealthReasons.AccountCheck)),
             new ScopeState(ProviderScopes.Google, false, true, Health: "a_later_word")] });

@@ -45,7 +45,7 @@ public sealed partial class ComposerViewModel
         return true;
     }
 
-    /// <summary>The photos and files a scheduled row still carries (protocol 37), which its Edit brings back too: read by the window before it asks, as the server keeps nothing of a
+    /// <summary>The photos and files a scheduled row still carries, which its Edit brings back too: read by the window before it asks, as the server keeps nothing of a
     /// message taken back. Held: the same files as this run staged them, for a stand-in whose create may never have reached the server (none to read there).</summary>
     public (string ChatId, IReadOnlyList<MessageLink.Core.Messaging.MessageAttachment> Files, IReadOnlyList<ScheduledAttachment>? Held)? ScheduledFilesOf(string id) =>
         scheduledSends?.Find(id) is { } item && item.Attachments is { Count: > 0 } files

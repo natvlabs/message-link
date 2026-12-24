@@ -12,8 +12,8 @@ namespace MessageLink.Protocol;
 // `admitted` alone does not make the server tell a service about a conversation it reads privately: the client's view
 // of the choice can be behind another device's. The server admits only a read that also says `explicit` (the person
 // asked for it by name; the gate's explicit writer sets it), and decides every other read, and every typing start, by
-// its own view (ServerClientState). A request without `explicit` (from an older client) is therefore automatic. The
-// server still trusts its authenticated client that an explicit read is one.
+// its own view (ServerClientState). A request without `explicit` is therefore automatic. The server still trusts its
+// authenticated client that an explicit read is one.
 //
 // Not journaled. A read marker is a watermark: sending it again leaves the conversation as read as it was, and the
 // caller already sends one for each time the conversation is seen. Typing is a state that expires on its own. An
@@ -47,13 +47,13 @@ public static partial class ProtocolMethods
 
     private static Entry[] ReadingEntries() =>
     [
-        new(ChatsMarkRead, "IReadStateWriter.MarkReadAsync", typeof(MarkReadParams), typeof(Done), ProtocolVersion.Original),
-        new(TypingSet, "ITypingService.SetTypingAsync", typeof(TypingSetParams), typeof(Done), ProtocolVersion.Original),
-        new(TypingNoteActivity, "IComposerActivitySink.NoteComposerActivity", typeof(ChatIdParams), typeof(Done), ProtocolVersion.Original),
-        new(MessagesLoadLinkPreviews, "ILinkPreviewLoader.LoadLinkPreviewsAsync", typeof(LinkPreviewsParams), typeof(Done), ProtocolVersion.Original),
-        new(HistoryWindow, "IHistoryWindowReader.ReadWindowAsync", typeof(HistoryWindowParams), typeof(HistoryWindowReply), ProtocolVersion.Original),
-        new(HistoryWindowRefresh, "HistoryWindow.Refreshed", typeof(WindowRefreshParams), typeof(WindowRefreshed), ProtocolVersion.Original),
-        new(ServerRestartHelper, "IHelperRestarter.RestartAsync", typeof(HelperRestartParams), typeof(HelperRestartResult), ProtocolVersion.Original),
+        new(ChatsMarkRead, "IReadStateWriter.MarkReadAsync", typeof(MarkReadParams), typeof(Done), ProtocolVersion.Minimum),
+        new(TypingSet, "ITypingService.SetTypingAsync", typeof(TypingSetParams), typeof(Done), ProtocolVersion.Minimum),
+        new(TypingNoteActivity, "IComposerActivitySink.NoteComposerActivity", typeof(ChatIdParams), typeof(Done), ProtocolVersion.Minimum),
+        new(MessagesLoadLinkPreviews, "ILinkPreviewLoader.LoadLinkPreviewsAsync", typeof(LinkPreviewsParams), typeof(Done), ProtocolVersion.Minimum),
+        new(HistoryWindow, "IHistoryWindowReader.ReadWindowAsync", typeof(HistoryWindowParams), typeof(HistoryWindowReply), ProtocolVersion.Minimum),
+        new(HistoryWindowRefresh, "HistoryWindow.Refreshed", typeof(WindowRefreshParams), typeof(WindowRefreshed), ProtocolVersion.Minimum),
+        new(ServerRestartHelper, "IHelperRestarter.RestartAsync", typeof(HelperRestartParams), typeof(HelperRestartResult), ProtocolVersion.Minimum),
     ];
 }
 
@@ -70,9 +70,8 @@ public sealed record HelperRestartParams(string Scope, bool SigningIn, bool Forc
 
 /// <summary>
 /// <paramref name="Admitted"/>: the client's gate let this read through. Absent means no. <paramref name="Explicit"/>:
-/// the person asked for this read by name (the gate's explicit writer). Absent means no, which is how an older client's
-/// read arrives: the server treats it as automatic and admits only an explicit one, so what an older client loses is at
-/// worst a receipt asked for by name for a conversation the server reads privately.
+/// the person asked for this read by name (the gate's explicit writer). Absent means no: the server treats the read as
+/// automatic, and tells no service of it for a conversation it reads privately.
 /// </summary>
 public sealed record MarkReadParams(string ChatId, string MessageId, bool Admitted = false, bool Explicit = false);
 

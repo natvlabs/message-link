@@ -35,9 +35,9 @@ internal sealed class HistoryTimings
     /// answer.</summary>
     public TimeSpan OpenRefreshAfter { get; set; } = TimeSpan.FromMinutes(10);
     /// <summary>
-    /// The most stale conversations a minute that syncs have read again. A sync is how a client of 24 opens a
-    /// conversation, but also how a phone catches up on every copy it keeps: after a restart (every conversation
-    /// suspect) one catch-up's 1,700 syncs queued 500 reads of the services.
+    /// The most stale conversations a minute that syncs have read again. A sync is how a client opens a conversation,
+    /// but also how a phone catches up on every copy it keeps: after a restart (every conversation suspect) one
+    /// catch-up's 1,700 syncs queued 500 reads of the services.
     /// </summary>
     public int SyncRefreshesPerMinute { get; set; } = 6;
     /// <summary>When a change made through this server is read back, in case its service sends no event for

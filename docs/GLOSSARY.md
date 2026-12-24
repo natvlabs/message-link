@@ -107,8 +107,8 @@ order.
   again. `MediaTile` in Presentation decides which state applies, and the tile only displays it.
 - **Outbox** is a client's sends that are still on their way. Each stays there until the server sends back its own
   copy of the message. On Android, `Outbox` (`android/.../live/Outbox.kt`) only matches each copy to its send, and
-  `LiveInbox` keeps the sends. Since protocol 35 the server files its record of a refused send under `refused:`. Only
-  the wire format for older clients and the method `outbox.dismiss` still say outbox.
+  `LiveInbox` keeps the sends. The server files its record of a refused send under `refused:`. Only files saved before
+  protocol 35 and the method `outbox.dismiss` still say outbox.
 - **Password again** (`PasswordAgain` in Server.Network) is the server page's rule for when a signed-in browser must
   type the server password again before a step, and for how long that entry counts. Each step declares a
   `PasswordRule` where its route is registered: every time, every time except in first setup, unless typed in the last
@@ -127,8 +127,7 @@ order.
   renews. A Hermes conversation restart is a different thing: a conversation Hermes can't continue moves to a new Hermes
   session by itself and shows "Conversation restarted" (`HermesBackend.Restart.cs`). It is always called a
   conversation restart.
-- **Revision** is the server's number for a conversation's history (protocol 24). A copy at a revision holds every
-  change up to it.
+- **Revision** is the server's number for a conversation's history. A copy at a revision holds every change up to it.
 - **Server composition** is what every server is built from: its stores and their locations, the backends, the
   protocol server and its backup, each account's restore step, and the run both servers share (the paced restore, the
   backup schedule, Google's sign-in keepers and the stop). A platform adds only what differs: protection, imaging, the

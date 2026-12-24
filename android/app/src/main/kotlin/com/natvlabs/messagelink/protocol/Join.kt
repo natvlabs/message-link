@@ -26,7 +26,7 @@ sealed class JoinFailure(message: String) : Exception(message) {
     class Untrusted : JoinFailure("The server's answer could not be trusted.")
     /**
      * The server takes no requests: [notHome] it takes them only from its home network (or its tailnet), [noApprover] nobody could approve one yet
-     * (a first device pairs with the printed code), otherwise it is older than protocol 22.
+     * (a first device pairs with the printed code), otherwise it is older than this phone accepts, or did not answer as a server that takes them.
      */
     class NotOffered(val notHome: Boolean = false, val noApprover: Boolean = false) : JoinFailure("The server does not take requests to join.")
     /** The server let the phone in but could not add it (its device list full, or its file not saved). */
@@ -129,7 +129,7 @@ object CodePairing {
     }
 }
 
-/** Asking a server to join with nothing but its address (protocol 21, the finish code from 22): NetworkEndpoint.JoinAsync, on the phone. */
+/** Asking a server to join with nothing but its address: NetworkEndpoint.JoinAsync, on the phone. */
 object NetworkJoin {
     /** A slip of the finger, not a way to guess. */
     const val FINISH_TRIES = 3
@@ -145,7 +145,7 @@ object NetworkJoin {
         finishCode: suspend (again: Boolean) -> String?, keep: suspend (JoinedDevice) -> Unit,
     ): JoinedDevice {
         val connection = try {
-            Connection.open(address, null, Admission.Join, app, minProtocol = MIN_PROTOCOL)
+            Connection.open(address, null, Admission.Join, app)
         } catch (e: OpenFailure.Refused) {
             throw when (e.status) {
                 403 -> JoinFailure.NotOffered(notHome = true)

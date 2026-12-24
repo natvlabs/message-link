@@ -392,13 +392,12 @@ Enforced by `PassCounter.Budget` and `HarnessRun`.
 
 Each side's first frame is `hello`. The client names its highest and lowest versions, and
 `ProtocolVersion.Negotiate` picks the highest both speak or refuses with `protocol_unsupported`. A server answers no
-client below `ProtocolVersion.Minimum` (25), and a client accepts no server below `ProtocolVersion.OldestServer` (25),
-so code for an older peer never runs. A version below 25 is read only by the catalogue (`ProtocolVersion`,
-`SharedCategories`, `ProtocolMethods`, `Frames`), which `ProtocolChecks` holds. A feature newer than 25 checks its own minimum, such as
-`ProtocolVersion.ServerBackup`, so an older peer isn't given it. `ProtocolSupportWindowChecks` serves every client
-from `ProtocolVersion.Supported` (27) to `ProtocolVersion.Current` as it was, with one approved exception: a client
-below 38 reads no scheduled row, because the server, the PC and the phone update together. The app's version number is
-separate.
+client below `ProtocolVersion.Minimum` (38, the first public release's), and a client accepts no server below
+`ProtocolVersion.OldestServer` (38), so code for an older peer never runs. Only `SharedCategories` still reads a lower
+number, which `ProtocolChecks` holds: a replica compares a category's version with that of the last server it heard,
+which an earlier run saved. A feature newer than 38 checks its own version, such as `ProtocolVersion.MediaPrefetch`, so
+an older peer isn't given it. `ProtocolSupportWindowChecks` serves every client from `ProtocolVersion.Minimum` to
+`ProtocolVersion.Current` as it was. The app's version number is separate.
 
 ### Adding a protocol method
 

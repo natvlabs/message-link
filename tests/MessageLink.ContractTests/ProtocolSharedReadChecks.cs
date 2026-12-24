@@ -91,18 +91,18 @@ internal static class ProtocolSharedReadChecks
             Check(SharedCategories.PrivateReadingKey(Profile, PrivateReading.Word(service)) == ChoiceKey(service), "the key is not the one PrivateState files");
         }
         Check(SharedCategories.PrivateReadingWords.Order().SequenceEqual(PrivateReading.All.Select(PrivateReading.Word).Order()), "the words differ from PrivateReading's");
-        // Filed exactly as ReadHereMarks files it, and shared with a peer of version 7 or later only.
+        // Filed exactly as ReadHereMarks files it.
         Check(SharedCategories.ReadHere.KeyOf(Profile) == ReadHereKey);
-        Check(SharedCategories.Match(ReadHereKey, Profile, protocol: 6) is null && SharedCategories.Match(ReadHereKey, Profile, protocol: 7) is { Policy: SharedConflictPolicy.CompareAndSet });
+        Check(SharedCategories.Match(ReadHereKey, Profile) is { Policy: SharedConflictPolicy.CompareAndSet });
         foreach (var service in PrivateReading.All)
-            Check(SharedCategories.Match(ChoiceKey(service), Profile, protocol: 6) is null && SharedCategories.SinceOf(ChoiceKey(service), Profile) == 7);
+            Check(SharedCategories.SinceOf(ChoiceKey(service), Profile) == 7);
         // The older rows of the same category keep their own policy: the pinned order and the quick replies are still
         // last writer wins, and a key beside the rows is no row.
         Check(SharedCategories.Match(PrivateState.KeyOf(Profile, "preferences", "pinned-order"), Profile) is { Policy: SharedConflictPolicy.LastWriterWins });
         Check(SharedCategories.Match(PrivateState.KeyOf(Profile, "preferences", "private-reading.other"), Profile) is null
             && SharedCategories.Match(PrivateState.KeyOf(Profile, "preferences", "read-here-2"), Profile) is null
             && SharedCategories.Match(ReadHereKey, NotificationIdentity.ProfileOf("local:unpaired")) is null);
-        Console.WriteLine("PASS Version 7 shares the read-here marks (one compare-and-set row) and the private reading choice (one last-writer-wins row a service), filed as ReadHereMarks and PrivateState file them, and none of them below version 7");
+        Console.WriteLine("PASS Version 7 shares the read-here marks (one compare-and-set row) and the private reading choice (one last-writer-wins row a service), filed as ReadHereMarks and PrivateState file them");
     }
 
     // ---- A client that can be cut off, with the window's side of private reading ----

@@ -7,7 +7,7 @@ using Windows.Storage.Streams;
 
 namespace MessageLink.App.Services;
 
-// Send later with the staged photos and files, and Edit on a scheduled message with photos or files (protocol 37): its files come
+// Send later with the staged photos and files, and Edit on a scheduled message with photos or files: its files come
 // back to this composer with its words. The server keeps nothing of a message taken back, so every file is read and made ready here first, and added only once the edit has taken the message back: a file that cannot be read, or a
 // composer that could not take them, leaves the message scheduled rather than losing them.
 public sealed partial class AttachmentTransfers

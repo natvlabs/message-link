@@ -238,8 +238,8 @@ data class RealtimeEvent(
 data class EventsSubscribed(val epoch: String = "", val head: Long = 0, val resync: Boolean = false)
 
 /**
- * One connection scope in the host's state (ServerState.cs). [health] and [reason]: the account's health in the server's words (AccountHealths); a server
- * from before them says only the flags, [waitsOnSignIn] among them: the service stopped for sign-in and waits on the user until it connects.
+ * One connection scope in the host's state (ServerState.cs). [health] and [reason]: the account's health in the server's words (AccountHealths); a word
+ * this build does not know reads as the flags, [waitsOnSignIn] among them: the service stopped for sign-in and waits on the user until it connects.
  */
 @Serializable
 data class ScopeState(
@@ -726,7 +726,7 @@ data class GroupOptions(
 @Serializable data class PushApp(val `package`: String = "", val appId: String = "")
 @Serializable data class PushOffer(val available: Boolean = false, val projectId: String? = null, val senderId: String? = null, val apiKey: String? = null, val apps: List<PushApp> = emptyList())
 @Serializable data class PushRegisterParams(val token: String, val `package`: String, val publicKey: String, val auth: String, val backgroundSync: Boolean = false,
-    /** The hourly heartbeat (protocol 36): a server below 36 skips it and sends none, so the phone keeps its deadline only on a server of 36 (ServerWatch). */
+    /** Asks for the hourly heartbeat push, which the phone keeps its deadline on (ServerWatch). */
     val heartbeat: Boolean = false)
 
 /**

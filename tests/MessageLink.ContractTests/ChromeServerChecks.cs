@@ -1469,14 +1469,14 @@ internal static class ChromeServerChecks
         const string Sentence = "Message Link Server's Chrome is out of date. Reinstall the server to update it.";
         Check(RemoteSignIn.ChromeOutOfDateSentence == Sentence);
         using var wire = new RemoteSignInProtocolChecks.Wire(null);
-        foreach (var (highest, flag, expected) in new[] { (ProtocolVersion.Current, true, Sentence), (ProtocolVersion.Current, false, null) })
+        foreach (var (flag, expected) in new[] { (true, Sentence), (false, null) })
         {
-            using var peer = wire.Connect(highest);
+            using var peer = wire.Connect();
             await peer.ReadyAsync();
             peer.Cache.Apply(new ServerState([], new MessengerAccountState(false, false, false, MessengerEncryption.Off), new InstagramAccountState(false, false, null, null),
                 new GoogleMessagesAccountState(false, false, false, false, null, null, false), [], [], new ServerLimits(true, 1000, 100, 20, 10, ChromeOutOfDate: flag),
                 new TypingState(false, false), new AccountRevisions()));
-            Check(peer.Proxy.ChromeOutOfDateSentence == expected, $"host {highest} flag {flag}");
+            Check(peer.Proxy.ChromeOutOfDateSentence == expected, $"flag {flag}");
         }
         // Settings draws it under the Google Messages card's other line, from the proxy and from nothing else.
         var settings = Read("src", "MessageLink.App", "MainWindow.Settings.cs");

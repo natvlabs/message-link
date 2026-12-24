@@ -30,7 +30,7 @@ public sealed record ScheduledSend(string Id, string ChatId, string Text, DateTi
     // sends under the fixed id sched:<id>:<n>; a Send now of a not-sent row is attempt n + 1, a different id. 0 where nothing counts (a PC without a server), and
     // then not written at all, so a row there carries no such field.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Attempt = 0,
-    // The photos and files it carries (protocol 37), kept sealed on the server that keeps the schedule (ScheduledFileStore), read by ScheduledFiles.IdOf. Only a server's
+    // The photos and files it carries, kept sealed on the server that keeps the schedule (ScheduledFileStore), read by ScheduledFiles.IdOf. Only a server's
     // schedule carries any; a row without carries no such field, nor the two below while nothing has gone.
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ScheduledFile>? Files = null,
     // How far a message with files has gone (Send now sends only what did not go): the first SentFiles of Files, in order, and whether the words went.
@@ -90,8 +90,8 @@ internal interface IScheduledSchedule
 public sealed class ScheduledSends : IDisposable
 {
     internal const string NotConnectedSentence = "Message Link isn't connected to its server yet. Try again in a moment.";
-    // The words ScheduledProxy answers for a server below protocol 37, which this library cannot name.
-    public const string FilesNeedServerSentence = "Update the server to schedule photos and files.";
+    // For a schedule kept without a server, which holds no files.
+    public const string FilesNeedServerSentence = "Scheduling photos and files needs a Message Link Server.";
     // This PC's own schedule without a server: the whole-list row the catalogue leaves out of the shared category (SharedCategory.LegacyRow).
     private static readonly string Category = MessageLink.Protocol.SharedCategories.Scheduled.Category, Key = MessageLink.Protocol.SharedCategories.Scheduled.LegacyRow!;
     // Without a server: this PC's schedule. Null for a client of a server.
@@ -278,7 +278,7 @@ public sealed class ScheduledSends : IDisposable
         var at = await FollowAsync();
         if (at.Profile is null) throw new InvalidOperationException(SignInSentence);
         if (server is not null) return await server.ScheduleAsync(at, chatId, text, due, replyToId, replyPreview, files);
-        // Photos and files are kept only by a server (protocol 37): this PC's own schedule has nowhere to keep their bytes.
+        // Photos and files are kept only by a server: this PC's own schedule has nowhere to keep their bytes.
         if (files is { Count: > 0 }) throw new InvalidOperationException(FilesNeedServerSentence);
         return await engine!.ScheduleAsync(chatId, text, due, replyToId, replyPreview);
     }

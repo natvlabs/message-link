@@ -156,7 +156,7 @@ internal static partial class SampleConversations
                 _ => [],
             };
         }
-        // A made-up Hermes profile's thread (protocol 31): a repeat's prompt drawn as its small "Scheduled:" line, a New conversation line, a reply.
+        // A made-up Hermes profile's thread: a repeat's prompt drawn as its small "Scheduled:" line, a New conversation line, a reply.
         // The Store screenshots have their own: the default profile's thread, planning Kyle's lake trail hike.
         private static readonly string HermesChat = StoreShots ? "hermes:default" : "hermes:research";
         private static readonly string HermesTitle = StoreShots ? "Hermes" : "Research";
@@ -179,7 +179,7 @@ internal static partial class SampleConversations
                     Line("5a3c000000000005", -6, "My photos folder is a mess. Sort last year's by month and tell me what you did.", null, true),
                     Held("5a3c000000000006", -5, "Move-Item ~/Pictures/2025/*.jpg -Destination ~/Pictures/2025/<month>", "moves 1,307 files", AgentApprovalStates.Approved),
                     Line("5a3c000000000007", -2, "## 2025 photos, sorted\n\nMoved **1,284 photos** into 12 folders, one for each month. Nothing was deleted.\n\n| Month | Photos |\n|:--|--:|\n| June | 312 |\n| July | 268 |\n| December | 194 |\n| Other 9 months | 510 |\n\nHere's what I ran:\n\n```powershell\nGet-ChildItem ~/Pictures/2025 -File | ForEach-Object {\n    $month = $_.LastWriteTime.ToString('MM MMMM')\n    New-Item -ItemType Directory -Force \"~/Pictures/2025/$month\" | Out-Null\n    Move-Item $_.FullName \"~/Pictures/2025/$month\"\n}\n```\n\n> 23 photos had no date, so I left them in **Unsorted**.", null, false)];
-            // A command held for approval (protocol 32): one answered earlier, and one still waiting, whose Approve and Deny answer nothing real.
+            // A command held for approval: one answered earlier, and one still waiting, whose Approve and Deny answer nothing real.
             ChatMessage Held(string id, int minutes, string command, string? reason, string state) =>
                 Line(id, minutes, "Hermes needs your approval to run a command.", "approval", false) with
                 { Approval = new(command, reason, state, state == AgentApprovalStates.Pending ? CallsNow.AddMinutes(30) : CallsNow.AddMinutes(minutes + 5)) };

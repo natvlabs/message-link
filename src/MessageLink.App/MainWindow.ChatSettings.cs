@@ -45,7 +45,7 @@ public sealed partial class MainWindow
     }
 
     // The photo just chosen (or removed) here, offered to the person's contact too, so Google Messages and the phone show it: asked every
-    // time, since it replaces what the contact has. Only for one person with a number, while a phone saves contacts (protocol 29); the phone sets it.
+    // time, since it replaces what the contact has. Only for one person with a number, while a phone saves contacts; the phone sets it.
     // A merged conversation is one person too: its photo is the conversation's, and the number comes from its members (the first one with a number), so
     // the contact the phone finds by that number gets it.
     private bool offeringContactPhoto;

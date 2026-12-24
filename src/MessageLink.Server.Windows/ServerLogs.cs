@@ -3,7 +3,7 @@ using MessageLink.Protocol;
 
 namespace MessageLink.Server.Windows;
 
-/// <summary>The Windows server's logs by name (protocol 18), for its page: its own and its providers', in the data root
+/// <summary>The Windows server's logs by name, for its page: its own and its providers', in the data root
 /// where it writes them (Diagnostics.ProviderLogFile).</summary>
 internal static class ServerLogs
 {

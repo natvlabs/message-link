@@ -73,7 +73,7 @@ public partial class App : Application
         LogProtocolChoice();
         var collection = new ServiceCollection();
         collection.AddSingleton<IStateProtector, MessageLink.WindowsPlatform.WindowsStateProtector>();
-        // Add to contacts through the phone (protocol 29): the server this PC uses hands requests to a phone with Save contacts from your PC on. Nothing without a server.
+        // Add to contacts through the phone: the server this PC uses hands requests to a phone with Save contacts from your PC on. Nothing without a server.
         collection.AddSingleton(sp => new MessageLink.App.Services.PhoneContacts(() => services?.GetService<MessageLink.App.Services.ProtocolSeams>() is { } seams ? (seams.Client, seams.State) : null, AppLog.Write));
         // No provider, router or helper is ever registered here: a client of the server registers their ports as proxies (App.Protocol.cs), and any
         // other run is the sample, whose ports are invented (SampleConversations.Configure, below). Either registers the client composition over its

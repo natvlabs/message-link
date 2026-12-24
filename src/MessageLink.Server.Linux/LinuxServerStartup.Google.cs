@@ -34,10 +34,10 @@ internal static partial class LinuxServerStartup
 
     // A sign-in by hand in the server's own Chrome, which stays running (MESSAGES_GOOGLE_CHROME=1): it pairs through the
     // backend's own account, never through the port that refuses a client's cookies. Null without that Chrome. The same
-    // window signs a Google Voice account in too (protocol 15): one object serves both, so only one sign-in runs at a
-    // time, and the Voice one adds the account to the real accounts (voicePort). Messenger and Instagram too
-    // (protocol 27), in the same Chrome and window on a throwaway profile each time: the same object again, so a Meta
-    // sign-in and a Google one never run at once. Only where the server's own Chrome offers its sign-in at all;
+    // window signs a Google Voice account in too: one object serves both, so only one sign-in runs at a
+    // time, and the Voice one adds the account to the real accounts (voicePort). Messenger and Instagram too, in the
+    // same Chrome and window on a throwaway profile each time: the same object again, so a Meta sign-in and a Google one
+    // never run at once. Only where the server's own Chrome offers its sign-in at all;
     // elsewhere a PC signs them in in its own window.
     private static RemoteSignIns RemoteSignIn(LinuxGoogle? withGoogle, IGoogleMessagesAccount? account,
         IGoogleVoiceAccounts voicePort, Action<string> log)

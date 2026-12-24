@@ -121,7 +121,7 @@ public sealed partial class ConsoleSessionViewModel
             case ConsoleActionOutcome.Done:
                 Fail(AgentApprovals.Outcome(result.State ?? AgentApprovalStates.Closed)); return;
             case ConsoleActionOutcome.Unavailable:
-                Fail(result.Message ?? "Answering Hermes needs Message Link Server 0.1.468 or later."); return;
+                Fail(result.Message ?? "This server doesn't offer that."); return;
             case ConsoleActionOutcome.Refused:
                 Fail(result.Message is { Length: > 0 } why ? why : "Not answered."); return;
             default:

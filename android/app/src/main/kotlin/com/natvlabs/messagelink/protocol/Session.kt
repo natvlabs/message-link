@@ -58,9 +58,6 @@ class ProbeUnanswered(val kept: Boolean, cause: Throwable? = null) : ConnectionL
 /** No connection came by the time a change allowed: nothing left the phone, so it certainly was not made. */
 class NoConnectionInTime : java.io.IOException("No connection came in time; nothing was sent.")
 
-/** What a change needs of the connection it goes on: the protocol [version] that reads it whole, else it is refused before anything leaves, with [sentence]. */
-class Needs(val version: Int, val sentence: String)
-
 /**
  * The phone's one link to its server while the app is open: [connect] opens a connection, and the session keeps one open, reconnecting with a back-off
  * and resuming the event feed from the last event it handed on (`events.subscribe` since/epoch), which the server replays if it still holds it and
@@ -322,14 +319,12 @@ class ProtocolSession(
      * [connectBy], [NoConnectionInTime] instead of asking past that time; [leaving] runs each time just before it is asked, for what must be recorded first.
      */
     suspend fun <T> change(
-        operationId: String, method: String, params: JsonObject, result: DeserializationStrategy<T>, connectBy: java.time.Instant? = null, needs: Needs? = null,
+        operationId: String, method: String, params: JsonObject, result: DeserializationStrategy<T>, connectBy: java.time.Instant? = null,
         leaving: (suspend () -> Unit)? = null,
     ): T {
         var failed: Connection? = null
         while (true) {
             val connection = connectionBy(connectBy, failed)
-            // Judged on the connection it would go on, each time one is chosen: a reconnect can land on an older server, which would read the request as less.
-            if (needs != null && connection.version < needs.version) throw ServerRefused(ProtocolError(ErrorCodes.NotSupported, needs.sentence))
             leaving?.invoke()
             // Writing that down can take a while, and the app can be frozen across it.
             if (leaving != null && connectBy != null && java.time.Instant.now().isAfter(connectBy)) throw NoConnectionInTime()

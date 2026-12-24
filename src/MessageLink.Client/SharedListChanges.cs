@@ -10,9 +10,9 @@ namespace MessageLink.Client;
 /// What another device changed reaching what this one shows, in a client of a server (<c>local</c> and <c>remote</c>)
 /// only: a pin, mute, marked unread, archive here, snooze or name (the rows of <see cref="ReplicaChatPreferences"/>,
 /// <see cref="ReplicaContactNames"/> and <see cref="ReplicaChatSnoozes"/>, once they hold the change), the pinned
-/// order, the merges and the labels (rows of the replica itself; protocol 5 for the last two, which also tells the
-/// list's notice when one of this device's changes was left out). The list and the open
-/// conversations' headers follow with no reload; Windows' snooze reminders already follow through ObservedChatSnoozes.
+/// order, the merges and the labels (rows of the replica itself; the last two also tell the list's notice when one of
+/// this device's changes was left out). The list and the open conversations' headers follow with no reload; Windows'
+/// snooze reminders already follow through ObservedChatSnoozes.
 /// </summary>
 /// <remarks>
 /// <para>A burst is applied once. A snapshot changes hundreds of rows in pages, and each category's rows tell of them

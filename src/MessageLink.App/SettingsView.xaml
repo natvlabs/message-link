@@ -196,7 +196,7 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Hermes Agent (protocol 31), only where the host runs it: each profile is a conversation (MainWindow.Hermes.cs). -->
+                            <!-- Hermes Agent, only where the host runs it: each profile is a conversation (MainWindow.Hermes.cs). -->
                             <Border x:Name="HermesCard" Style="{StaticResource SettingsCard}" Visibility="Collapsed">
                                 <StackPanel Spacing="12">
                                     <Grid x:Name="HermesAccountsHeader" ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -207,7 +207,7 @@
                                 </StackPanel>
                             </Border>
 
-                            <!-- Add to contacts through the phone (protocol 29): only on a PC that uses a server (MainWindow.PhoneContacts.cs). -->
+                            <!-- Add to contacts through the phone: only on a PC that uses a server (MainWindow.PhoneContacts.cs). -->
                             <TextBlock x:Name="PhoneContactsHeading" Text="Contacts" Style="{StaticResource SettingsHeading}" AutomationProperties.HeadingLevel="Level2" Visibility="Collapsed"/>
                             <Border x:Name="PhoneContactsRow" Style="{StaticResource SettingsCard}" Visibility="Collapsed"><Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><FontIcon Glyph="&#xE77B;" Style="{StaticResource SettingsOptionIcon}"/><StackPanel Grid.Column="1" Spacing="3"><TextBlock Text="Add to contacts" Style="{StaticResource SettingsLabel}"/><TextBlock x:Name="PhoneContactsStatus" Style="{StaticResource SettingsDescription}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/></StackPanel></Grid></Border>
                         </StackPanel>

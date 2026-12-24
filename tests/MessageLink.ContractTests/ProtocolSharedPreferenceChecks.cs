@@ -119,17 +119,16 @@ internal static class ProtocolSharedPreferenceChecks
         Check(SharedCategories.ChatPreferenceKey(Profile, "messenger:pin", nameof(ChatSetting.Pinned)) == "chatpref:" + digest + ".Pinned", "a preference's key is not its file's digest");
         Check(SharedCategories.Snooze.KeyOf(Profile, "messenger:pin") == "snooze:" + digest && SharedCategories.ContactName.KeyOf(Profile, "messenger:pin") == "name:" + digest);
         var pinnedOrder = PrivateState.KeyOf(Profile, "preferences", "pinned-order");
-        // Shared from version 3 only: a version 2 peer is never given these rows, and a client of one keeps them.
         foreach (var key in new[] { SharedCategories.ChatPreferenceKey(Profile, "c", "Muted"), SharedCategories.Snooze.KeyOf(Profile, "c"), SharedCategories.ContactName.KeyOf(Profile, "contact:x"), pinnedOrder })
         {
-            Check(SharedCategories.Match(key, Profile, protocol: 2) is null && SharedCategories.Match(key, Profile, protocol: 3) is not null, key[..10] + " is shared below version 3");
+            Check(SharedCategories.Match(key, Profile) is not null, key[..10] + " is not shared");
             Check(SharedCategories.SinceOf(key, Profile) == 3);
         }
         // The pinned order is the one row of its category under the profile; the others are every key in theirs (the
         // profile is inside the digest).
         Check(SharedCategories.Match(pinnedOrder, NotificationIdentity.ProfileOf("google-direct:another")) is null && SharedCategories.Match(SharedCategories.Snooze.KeyOf("p", "c"), null) is not null);
         Check(SharedCategories.SinceOf("cache:x", Profile) is null && SharedCategories.SinceOf(PrivateState.KeyOf(Profile, "preferences", "emoji-tone"), Profile) is null);
-        Console.WriteLine("PASS Version 3 shares the chat preferences, names, snoozes and pinned order, keyed by the digests their files are named by, and none of them below version 3");
+        Console.WriteLine("PASS Version 3 shares the chat preferences, names, snoozes and pinned order, keyed by the digests their files are named by");
     }
 
     // ---- Files and rows draw the same list, and the rows ask the server nothing ----
@@ -624,52 +623,55 @@ internal static class ProtocolSharedPreferenceChecks
         Console.WriteLine("PASS A server with snooze files keeps its space open through the import and a restart, pins at the first write and serves the pin after; ending a never-set snooze commits nothing; a remade shared.db does not take the files in again; with no key state.* is unavailable while snoozes.* still answer; a pinned order adopts its key");
     }
 
-    // ---- Writes held for a server of an older version ----
+    // ---- A row of a category newer than the server ----
 
     private static async Task HeldAsync()
     {
         using var root = new Folder();
-        using var host = new TestServer { Highest = 2 };
-        var folder = root.Sub("device");
-        using var device = new TestClient(host, folder);
-        await device.SyncedAsync();
-        // Every pin and reorder writes the pinned order: while it waits for a server that takes it, the queue holds one
-        // write of it.
-        for (var i = 0; i < 3; i++) await device.State.WriteAsync(Profile, "preferences", "pinned-order", new[] { "messenger:" + i });
-        Check(await device.Replica.PendingCountAsync() == 1, "held writes piled up");
-        // Away, then back: the next sync goes on from the replica's position (no snapshot, which would forget what was
-        // noted).
-        host.Down = true;
-        host.Sever();
-        await Until(() => !device.Client.IsConnected, "the device noticing");
-        // A version 3 row a connection to a version 3 server left to be read back (noted, nothing pending): a version 2
-        // server would answer it missing.
-        var key = SharedCategories.ChatPreferenceKey(Profile, "messenger:pin", nameof(ChatSetting.Pinned));
-        await using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        // What a connection to a newer server can leave of such a row: noted to be read back with nothing pending, or a
+        // write of it still queued.
+        foreach (var (left, plant) in new[]
         {
-            DataSource = Path.Combine(folder, ReplicatedStateStore.FolderName, ReplicatedStateStore.LocalServer, ReplicatedStateStore.FileName), Pooling = false,
-        }.ToString()))
+            ("noted", "INSERT INTO overtaken(key, rev) VALUES($key, 0);"),
+            ("queued", "INSERT INTO pending(client_op_id, key, payload, sent) VALUES('op-held', $key, $payload, 0);"),
+        })
         {
-            connection.Open();
-            using var plant = connection.CreateCommand();
-            plant.CommandText = "INSERT INTO rows(key, payload, rev, updated) VALUES($key, $payload, 5, 0); INSERT INTO overtaken(key, rev) VALUES($key, 0);";
-            plant.Parameters.AddWithValue("$key", key);
-            plant.Parameters.AddWithValue("$payload", "{\"Version\":1,\"Value\":true}"u8.ToArray());
-            plant.ExecuteNonQuery();
+            using var host = new TestServer { Highest = ProtocolVersion.VoiceLinks - 1 };
+            var folder = root.Sub(left);
+            using var device = new TestClient(host, folder, feedAfterSync: true);
+            await device.SyncedAsync(2);
+            // Away, then back: the next sync goes on from the replica's position (no snapshot, which would forget what
+            // was noted).
+            host.Down = true;
+            host.Sever();
+            await Until(() => !device.Client.IsConnected, "the device noticing");
+            var key = SharedCategories.VoiceLinks.KeyOf(Profile);
+            await using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(folder, ReplicatedStateStore.FolderName, ReplicatedStateStore.LocalServer, ReplicatedStateStore.FileName), Pooling = false,
+            }.ToString()))
+            {
+                connection.Open();
+                using var insert = connection.CreateCommand();
+                insert.CommandText = "INSERT INTO rows(key, payload, rev, updated) VALUES($key, $payload, 5, 0); " + plant;
+                insert.Parameters.AddWithValue("$key", key);
+                insert.Parameters.AddWithValue("$payload", "{}"u8.ToArray());
+                insert.ExecuteNonQuery();
+            }
+            host.Down = false;
+            await device.SyncedAsync(3);
+            Check(device.Lines.Count("^shared sync reset=true") == 1, "the reconnect's sync was a snapshot");
+            // A write this server keeps goes past it. This server would answer the row missing, and refuse a write of it.
+            await device.State.WriteAsync(Profile, "preferences", "pinned-order", new[] { "messenger:1" });
+            Check((await host.RowsWhenAsync(rows => rows.Count > 0, "the pinned order")).Single().Value!.Value.GetRawText() == "[\"messenger:1\"]");
+            await Until(() => host.Served.Count(ProtocolMethods.StatePut) == 1, "one write sent");
+            Check(await device.Replica.ReadAsync(key) is not null && host.Served.Count(ProtocolMethods.StateGet) == 0, "a host below its version was asked for the " + left + " row");
+            // The server upgraded: it knows the row and holds none, so the row goes.
+            host.Highest = ProtocolVersion.Current;
+            host.Sever();
+            await Until(async () => await device.Replica.PendingCountAsync() == 0 && await device.Replica.ReadAsync(key) is null, "the " + left + " row settled by a host that knows it");
         }
-        host.Down = false;
-        await device.SyncedAsync(2);
-        Check(device.Lines.Count("^shared sync reset=false") == 1, "the reconnect's sync was a snapshot");
-        Check(await device.Replica.ReadAsync(key) is not null && host.Served.Count(ProtocolMethods.StateGet) == 0, "a version 3 row was read back from a version 2 host and dropped");
-        Check(host.Served.Count(ProtocolMethods.StatePut) == 0 && await device.Replica.PendingCountAsync() == 1);
-        // The server upgraded: the held write goes, once, and the noted row is read back from a server that knows it
-        // (which holds none, so it goes).
-        host.Highest = ProtocolVersion.Current;
-        host.Sever();
-        await Until(async () => await device.Replica.PendingCountAsync() == 0 && await device.Replica.ReadAsync(key) is null, "the held write going and the noted row read back");
-        Check(host.Served.Count(ProtocolMethods.StateGet) >= 1 && host.Served.Count(ProtocolMethods.StatePut) == 1
-            && (await host.RowsAsync()).Single().Value!.Value.GetRawText() == "[\"messenger:2\"]");
-        Console.WriteLine("PASS Writes held for a version 2 host fold into one per key as they are queued, and a version 3 row noted to be read back is left alone until a host that knows it answers");
+        Console.WriteLine("PASS A row of a category newer than the host, noted to be read back or with a write queued, is neither read nor sent until a host that knows it answers, and other writes go past it");
     }
 
     // ---- Another device's snooze reaches the reminders ----

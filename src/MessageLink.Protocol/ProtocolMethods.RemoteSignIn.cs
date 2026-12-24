@@ -23,7 +23,7 @@ public static class RemoteSignInServices
 }
 
 /// <summary>
-/// How a sign-in in the server's browser ended (protocol 27). <paramref name="Conversations"/>: the conversations that
+/// How a sign-in in the server's browser ended. <paramref name="Conversations"/>: the conversations that
 /// joined (Messenger and Instagram; 0 for Google and Voice). <paramref name="Encrypted"/>: Messenger's encrypted
 /// conversations after the sign-in: <see cref="RemoteSignInEncryption.On"/>,
 /// <see cref="RemoteSignInEncryption.AlreadyOn"/>, or a fixed failure word (the registration's own code, or the type of
@@ -79,12 +79,12 @@ public sealed record RemoteSignInRequest(object Owner, string ClientOpId, bool A
 public static class RemoteSignIn
 {
     public const string Mouse = "mouse", Key = "key", Text = "text", Resize = "resize";
-    /// <summary>The person says a Messenger or Instagram sign-in is finished (protocol 27). A host ignores it in a
-    /// sign-in that ends by itself (Google's), and a host below 27 never gets one.</summary>
+    /// <summary>The person says a Messenger or Instagram sign-in is finished. A host ignores it in a
+    /// sign-in that ends by itself (Google's).</summary>
     public const string DoneKind = "done";
     public const string FrameKind = "frame", SignedInKind = "signedIn";
     /// <summary>
-    /// What a Messenger or Instagram sign-in reports as progress (protocol 27), in place of Google's emoji: the browser
+    /// What a Messenger or Instagram sign-in reports as progress, in place of Google's emoji: the browser
     /// is closed and the account is being connected, then (Messenger) its encrypted conversations are being turned on.
     /// </summary>
     public const string ConnectingProgress = "connecting", EncryptingProgress = "encrypting";
@@ -95,8 +95,7 @@ public static class RemoteSignIn
     public const int MaxFrameCharacters = 700_000;
     /// <summary>The picture size the server starts with, and the limits it clamps a request to.</summary>
     public const int DefaultWidth = 1280, DefaultHeight = 800, MinWidth = 320, MinHeight = 240, MaxWidth = 1920, MaxHeight = 1200;
-    /// <summary>What Settings' Google Messages card says while the server's Chrome is out of date (protocol
-    /// 14).</summary>
+    /// <summary>What Settings' Google Messages card says while the server's Chrome is out of date.</summary>
     public const string ChromeOutOfDateSentence = "Message Link Server's Chrome is out of date. Reinstall the server to update it.";
 }
 
@@ -118,7 +117,7 @@ public interface IRemoteSignInHost
     Task InputAsync(object owner, IReadOnlyList<RemoteSignInInput> events, CancellationToken cancellationToken);
 
     /// <summary>Whether the browser this host signs in through has gone unrenewed past the age its image was meant to
-    /// keep it (protocol 14, <see cref="ServerLimits.ChromeOutOfDate"/>). Read whenever the state is built.</summary>
+    /// keep it (<see cref="ServerLimits.ChromeOutOfDate"/>). Read whenever the state is built.</summary>
     bool BrowserOutOfDate => false;
 }
 
@@ -131,7 +130,7 @@ public interface IRemoteSignInOutput
 }
 
 /// <summary>
-/// A sign-in in the host's own browser whose result is the service's cookies (protocol 27: Messenger and Instagram),
+/// A sign-in in the host's own browser whose result is the service's cookies (Messenger and Instagram),
 /// made on a throwaway profile and read when the person says they are done. A host without one (every host but the
 /// Linux server with its own Chrome) leaves it null, and those services answer <c>not_supported</c> on
 /// <see cref="ProtocolMethods.ServerSignInMethod"/>.

@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Notices the server gone quiet. The phone's notifications come from the server, so a server that is down (a power cut at
- * its house) leaves the phone saying nothing. A server of protocol 36 sends a heartbeat push every hour; each heartbeat, any
+ * its house) leaves the phone saying nothing. The server sends a heartbeat push every hour; each heartbeat, any
  * other push and any connection the phone opens moves a deadline three hours on. Past it the phone tries to reach the server
  * once, and only when that fails too (for any reason, its tailnet not coming up included) says so, in its own "Server
  * status" category. The next sign of the server replaces that with one saying it is back. Both open a page with a shortcut
@@ -37,7 +37,7 @@ object ServerWatch {
     const val DEADLINE_MS = 3 * 3_600_000L
 
     /**
-     * [armed]: the server sends heartbeats to this phone (it registered for them with a server of 36 that sends pushes). [heardAt]: the newest sign of the
+     * [armed]: the server sends heartbeats to this phone (it registered for them with a server that sends pushes). [heardAt]: the newest sign of the
      * server, by the phone's clock (a push by when Firebase took it). [quiet]: the phone said the server can't be reached at [quietAt], and has not heard of it
      * since.
      */

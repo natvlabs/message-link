@@ -48,7 +48,7 @@ internal sealed record ServerPlatform(IStateProtector Protector, IPhotoReencoder
     /// <summary>Messenger's kept history in the helper's own store; null lets the server search its default
     /// one.</summary>
     public Func<ServerBackends, IKeptHistorySearch>? KeptHistory { get; init; }
-    /// <summary>How old the server's own Chrome is (protocol 14).</summary>
+    /// <summary>How old the server's own Chrome is.</summary>
     public Func<bool>? BrowserOutOfDate { get; init; }
 }
 

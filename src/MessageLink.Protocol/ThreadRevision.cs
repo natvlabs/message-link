@@ -15,7 +15,7 @@ public enum ChangeTake
 }
 
 /// <summary>
-/// The one rule for a thread copy following the server's whole history (protocol 24). A revision is
+/// The one rule for a thread copy following the server's whole history. A revision is
 /// <c>&lt;epoch&gt;.&lt;number&gt;</c>; the epoch is new whenever the server's store starts over. Every change of a
 /// conversation since a copy's revision is still numbered after it, or is in the change the copy takes (a message keeps
 /// only its newest number), so a copy that takes every change after its revision is whole by construction. The phone

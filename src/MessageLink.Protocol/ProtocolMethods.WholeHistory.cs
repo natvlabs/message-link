@@ -2,7 +2,7 @@ using MessageLink.Core.Messaging;
 
 namespace MessageLink.Protocol;
 
-// The server's whole copy of every conversation (protocol 24). The server keeps each conversation whole from its newest
+// The server's whole copy of every conversation. The server keeps each conversation whole from its newest
 // message down to as far back as anyone has read, numbers every change it makes to it, and hands a client only what
 // changed after the number the client holds, so a client's copy is whole by construction and is drawn at once. A
 // revision is "<epoch>.<number>": the epoch is new whenever the server's store starts over, and a revision of another
@@ -16,36 +16,30 @@ public static partial class ProtocolMethods
     /// <summary>Messages older than one the client holds (<see cref="HistoryOlderParams"/>), read from the service and
     /// kept if the server does not hold them yet.</summary>
     public const string HistoryOlder = "history.older";
-    /// <summary>A sync answered from the server's copy alone (<see cref="HistorySyncParams.HeldOnly"/>): a server below
-    /// 34 reads past it and fills the conversation from its service.</summary>
-    public static readonly Feature HistorySyncHeldOnly = new(HistorySync, "heldOnly", ProtocolVersion.HeldSync);
-    /// <summary>An older read answered from the server's copy alone (<see cref="HistoryOlderParams.HeldOnly"/>): a
-    /// server below 33 reads past it and reads the service.</summary>
-    public static readonly Feature HistoryOlderHeldOnly = new(HistoryOlder, "heldOnly", ProtocolVersion.HeldHistory);
     /// <summary>Which conversations changed after a revision (<see cref="HistoryChangesParams"/>): what a phone woken
     /// by a push reads first.</summary>
     public const string HistoryChanges = "history.changes";
 
     /// <summary>
     /// What changed after a revision in the whole store, the list rows and the messages together in one order
-    /// (<see cref="HistoryFeedParams"/>, protocol 25): how a client catches up, with no read per conversation.
+    /// (<see cref="HistoryFeedParams"/>): how a client catches up, with no read per conversation.
     /// </summary>
     public const string HistoryFeed = "history.feed";
-    /// <summary>A client's copies compared with the server's by their fingerprints (<see cref="HistoryVerifyParams"/>,
-    /// protocol 25). Reads nothing from a service.</summary>
+    /// <summary>A client's copies compared with the server's by their fingerprints
+    /// (<see cref="HistoryVerifyParams"/>). Reads nothing from a service.</summary>
     public const string HistoryVerify = "history.verify";
     /// <summary>The server's check of its copy against the services: its latest results, and with <c>Start</c> a check
-    /// started now (protocol 25).</summary>
+    /// started now.</summary>
     public const string HistoryMirror = "history.mirror";
 
     private static Entry[] WholeHistoryEntries() =>
     [
-        new(HistorySync, "IWholeHistory.SyncAsync", typeof(HistorySyncParams), typeof(HistorySyncResult), ProtocolVersion.WholeHistory),
-        new(HistoryOlder, "IWholeHistory.OlderAsync", typeof(HistoryOlderParams), typeof(HistoryOlderResult), ProtocolVersion.WholeHistory),
-        new(HistoryChanges, "IWholeHistory.ChangesAsync", typeof(HistoryChangesParams), typeof(HistoryChangesResult), ProtocolVersion.WholeHistory),
-        new(HistoryFeed, "IWholeHistory.FeedAsync", typeof(HistoryFeedParams), typeof(HistoryFeedResult), ProtocolVersion.Feed),
-        new(HistoryVerify, "IWholeHistory.VerifyAsync", typeof(HistoryVerifyParams), typeof(HistoryVerifyResult), ProtocolVersion.Feed),
-        new(HistoryMirror, "IWholeHistory.MirrorAsync", typeof(HistoryMirrorParams), typeof(HistoryMirrorResult), ProtocolVersion.Feed),
+        new(HistorySync, "IWholeHistory.SyncAsync", typeof(HistorySyncParams), typeof(HistorySyncResult), ProtocolVersion.Minimum),
+        new(HistoryOlder, "IWholeHistory.OlderAsync", typeof(HistoryOlderParams), typeof(HistoryOlderResult), ProtocolVersion.Minimum),
+        new(HistoryChanges, "IWholeHistory.ChangesAsync", typeof(HistoryChangesParams), typeof(HistoryChangesResult), ProtocolVersion.Minimum),
+        new(HistoryFeed, "IWholeHistory.FeedAsync", typeof(HistoryFeedParams), typeof(HistoryFeedResult), ProtocolVersion.Minimum),
+        new(HistoryVerify, "IWholeHistory.VerifyAsync", typeof(HistoryVerifyParams), typeof(HistoryVerifyResult), ProtocolVersion.Minimum),
+        new(HistoryMirror, "IWholeHistory.MirrorAsync", typeof(HistoryMirrorParams), typeof(HistoryMirrorResult), ProtocolVersion.Minimum),
     ];
 }
 
@@ -112,7 +106,7 @@ public sealed record HistoryMirrorReport(string Service, DateTimeOffset At, int 
 /// <summary>
 /// <paramref name="Since"/> is the revision of the client's copy of this conversation; none asks for its newest
 /// <paramref name="Limit"/> messages (50 when left out, at most <see cref="WholeHistoryLimits.MaxPage"/>).
-/// <paramref name="HeldOnly"/> (protocol 34): answered only when the server already holds the conversation, refused as
+/// <paramref name="HeldOnly"/>: answered only when the server already holds the conversation, refused as
 /// not ready otherwise, and never read from the service, now or behind the answer: a phone keeping its conversations
 /// ahead of opening them asks this way, so that walking its list asks no service anything.
 /// </summary>
@@ -132,10 +126,9 @@ public sealed record HistorySyncResult(string Revision, bool Reset, IReadOnlyLis
 /// <summary>
 /// The messages before the client's oldest, named by its time, sort key and id (the order every copy sorts by), at most
 /// <paramref name="Limit"/> (50 when left out, at most <see cref="WholeHistoryLimits.MaxPage"/>).
-/// <paramref name="HeldOnly"/> (protocol 33): only what the server holds, never read further from the service;
+/// <paramref name="HeldOnly"/>: only what the server holds, never read further from the service;
 /// <c>More</c> then says the server holds more, and <c>Complete</c> whether the service has nothing past what it holds.
-/// A conversation the server does not hold is refused as not ready, as a held sync is (an earlier build at protocol 33
-/// may fill it from the service first).
+/// A conversation the server does not hold is refused as not ready, as a held sync is.
 /// </summary>
 public sealed record HistoryOlderParams(string ChatId, DateTimeOffset BeforeTimestamp, string BeforeSortKey, string BeforeId, int? Limit = null, bool? HeldOnly = null);
 

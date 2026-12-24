@@ -86,9 +86,9 @@ internal static partial class ServerAdminChecks
         await Within(first.ConnectAsync());
         Check(PageAccountMethods.Distinct().Count() == 9 && AccountChanges(first).Length == PageAccountMethods.Length);
 
-        // The device paired first, and later ones at the floor of the support window as the installed release is and at
-        // the current version: every account change is refused in the server's sentence, nothing reaches a port, and
-        // each refusal is one fixed line naming the method.
+        // The device paired first, and later ones at the oldest version served and at the current one: every account
+        // change is refused in the server's sentence, nothing reaches a port, and each refusal is one fixed line naming
+        // the method.
         async Task AllRefusedAsync(ProtocolClient client, string who)
         {
             var changes = AccountChanges(client);
@@ -97,7 +97,7 @@ internal static partial class ServerAdminChecks
             Check(ports.Reached.Length == 0, "a refused change reached a port: " + ports.Reached);
         }
         await AllRefusedAsync(first, "the first device");
-        foreach (var version in new[] { ProtocolVersion.Supported, ProtocolVersion.Current })
+        foreach (var version in new[] { ProtocolVersion.Minimum, ProtocolVersion.Current })
         {
             using var pc = new Pc();
             using var other = ClientAt(pc, server, lines, version);

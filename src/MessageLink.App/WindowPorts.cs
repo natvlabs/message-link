@@ -104,7 +104,7 @@ internal sealed class WindowPorts(Func<ServiceProvider?> container, Func<MainWin
     public ILocalChatPreferences LocalChatPreferences => Services.GetRequiredService<ILocalChatPreferences>();
     public IChatSnoozes ChatSnoozes => Services.GetRequiredService<IChatSnoozes>();
     public ILocalContactNames ContactNames => Services.GetRequiredService<ILocalContactNames>();
-    // Add to contacts through the phone (protocol 29).
+    // Add to contacts through the phone.
     public PhoneContacts PhoneContacts => Services.GetRequiredService<PhoneContacts>();
 
     // Search is about to be used: Messenger's kept history starts its first read, and Google's archive stops pacing its
@@ -160,7 +160,7 @@ internal sealed class WindowPorts(Func<ServiceProvider?> container, Func<MainWin
     public IGoogleVoiceAccounts VoiceAccounts => Services.GetRequiredService<IGoogleVoiceAccounts>();
     public IMessengerAccount MessengerAccount => Services.GetRequiredService<IMessengerAccount>();
     public IInstagramAccount InstagramLifecycle => Services.GetRequiredService<IInstagramAccount>();
-    // Hermes (protocol 31): its account, and whether the server runs it at all: a server says so by sending its state, and the sample always shows it.
+    // Hermes: its account, and whether the server runs it at all: a server says so by sending its state, and the sample always shows it.
     public IHermesAccount Hermes => Services.GetRequiredService<IHermesAccount>();
     public bool HermesRuns => Container?.GetService<ProtocolSeams>() is not { } seams || seams.State.Current?.Hermes is not null;
     public IProviderConnectionState ProviderConnections => Services.GetRequiredService<ClientPorts>().Connections;

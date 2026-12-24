@@ -24,7 +24,7 @@ public enum PushCollapse
     None,
     /// <summary>A catch-up hint: the newest replays every missed conversation, so only it is needed.</summary>
     Sync,
-    /// <summary>The server's heartbeat (protocol 36): only the newest says anything, and none outlives the phone's
+    /// <summary>The server's heartbeat: only the newest says anything, and none outlives the phone's
     /// deadline.</summary>
     Heartbeat,
 }

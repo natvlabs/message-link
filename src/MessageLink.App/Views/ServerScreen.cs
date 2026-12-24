@@ -494,7 +494,7 @@ internal sealed class ServerScreen
         var waitingBody = Body("");
         var caution = Body("");
         match.Children.Add(waitingBody); match.Children.Add(matchCode); match.Children.Add(openJoinPage); match.Children.Add(caution); match.Children.Add(Description(ServerWords.WaitingNote));
-        // Once approved: the finish code the server's owner sees, typed here (protocol 22), with a word when the last one did not match.
+        // Once approved: the finish code the server's owner sees, typed here, with a word when the last one did not match.
         var finishBox = new TextBox
         {
             Header = ServerWords.FinishHeader, MaxLength = 12, CharacterCasing = CharacterCasing.Upper, FontFamily = new FontFamily("Consolas"), FontSize = 20,

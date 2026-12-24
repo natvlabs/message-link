@@ -53,7 +53,7 @@ internal static class HermesChecks
         await KeysNeverLoggedAsync();
         await UncertainAsync();
         await StaleCheckAsync();
-        await OlderClientAsync();
+        await WireAsync();
         await UnreadableAsync();
         await StoreFailuresAsync();
         await BusySaveAsync();
@@ -1158,81 +1158,18 @@ internal static class HermesChecks
         Console.WriteLine("PASS Hermes: a client asking to set Hermes up is answered as an unknown method, and its state says nothing of setting it up");
     }
 
-    // A client below 31 knows nothing of Hermes and offers its thread as a forward target, so the server refuses what
-    // it sends there.
-    private static async Task OlderClientAsync()
+    // A client's words to Hermes go over the wire as any other conversation's.
+    private static async Task WireAsync()
     {
         await using var rig = await Rig.StartAsync();
-        async Task<Exception?> SendAt(int protocol, string op)
+        var services = new MessageLink.Protocol.ProtocolServices(Sender: rig.Backend);
+        using var client = new MessageLink.Protocol.ProtocolClient(token =>
         {
-            var services = new MessageLink.Protocol.ProtocolServices(Sender: rig.Backend);
-            using var client = new MessageLink.Protocol.ProtocolClient(token =>
-            {
-                var (near, far) = MessageLink.Protocol.LoopbackChannel.CreatePair();
-                _ = new MessageLink.Protocol.ProtocolDispatcher(far, services, "0.0.0-test", null, null, null).Start();
-                return Task.FromResult<MessageLink.Protocol.IFrameChannel>(near);
-            }, "0.0.0-test", protocol: protocol);
-            try { await client.MutateAsync<MessageLink.Protocol.SendTextParams, SendReceipt>(MessageLink.Protocol.ProtocolMethods.MessagesSend, new(op, "hermes:mltest", "forwarded")); return null; }
-            catch (Exception failure) { return failure; }
-        }
-        Check(await SendAt(30, "op-old") is SendException { Message: "Update Message Link to write to Hermes." }, "refused to a client below 31");
-        Check(rig.Hermes.Turns == 0, "nothing reached Hermes");
-        Check(await SendAt(MessageLink.Protocol.ProtocolVersion.Hermes, "op-new") is null, "a client of 31 sends");
+            var (near, far) = MessageLink.Protocol.LoopbackChannel.CreatePair();
+            _ = new MessageLink.Protocol.ProtocolDispatcher(far, services, "0.0.0-test", null, null, null).Start();
+            return Task.FromResult<MessageLink.Protocol.IFrameChannel>(near);
+        }, "0.0.0-test");
+        await client.MutateAsync<MessageLink.Protocol.SendTextParams, SendReceipt>(MessageLink.Protocol.ProtocolMethods.MessagesSend, new("op-wire", "hermes:mltest", "forwarded"));
         await Until(() => rig.Hermes.Turns == 1, "the turn");
-
-        // Nor through the schedule: a client below 31 neither schedules, rewrites nor sends early a message to Hermes,
-        // and is told it was not kept; a cancel still goes, and other conversations and a client of 31 are untouched.
-        var schedule = new Schedule();
-        async Task<MessageLink.Protocol.ScheduledAnswer> Scheduled<TParams>(int protocol, string method, TParams parameters) where TParams : MessageLink.Protocol.MutationParams
-        {
-            var services = new MessageLink.Protocol.ProtocolServices(Scheduled: schedule);
-            using var client = new MessageLink.Protocol.ProtocolClient(token =>
-            {
-                var (near, far) = MessageLink.Protocol.LoopbackChannel.CreatePair();
-                _ = new MessageLink.Protocol.ProtocolDispatcher(far, services, "0.0.0-test", null, null, null).Start();
-                return Task.FromResult<MessageLink.Protocol.IFrameChannel>(near);
-            }, "0.0.0-test", protocol: protocol);
-            return await client.MutateAsync<TParams, MessageLink.Protocol.ScheduledAnswer>(method, parameters);
-        }
-        var due = DateTimeOffset.UtcNow.AddHours(1);
-        bool NotKept(MessageLink.Protocol.ScheduledAnswer answer) => answer is { Status: MessageLink.Protocol.ScheduledStatuses.Refused, Message.Text: "Update Message Link to write to Hermes." };
-        Check(NotKept(await Scheduled(30, MessageLink.Protocol.ProtocolMethods.ScheduledCreate, new MessageLink.Protocol.ScheduledCreateParams("sc-old", "hermes:mltest", "later", due))),
-            "a schedule to Hermes from a client below 31 kept");
-        Check(NotKept(await Scheduled(30, MessageLink.Protocol.ProtocolMethods.ScheduledEdit, new MessageLink.Protocol.ScheduledCommandParams("se-old", Schedule.HermesItem, 1))),
-            "a Hermes message rewritten from a client below 31");
-        Check(NotKept(await Scheduled(30, MessageLink.Protocol.ProtocolMethods.ScheduledSendNow, new MessageLink.Protocol.ScheduledCommandParams("sn-old", Schedule.HermesItem, 1))),
-            "a Hermes message sent early from a client below 31");
-        Check(schedule.Calls.IsEmpty, "the schedule was reached for Hermes from a client below 31: " + string.Join(",", schedule.Calls));
-        Check((await Scheduled(30, MessageLink.Protocol.ProtocolMethods.ScheduledCancel, new MessageLink.Protocol.ScheduledCommandParams("sx-old", Schedule.HermesItem, 1))).Status == "done"
-            && (await Scheduled(30, MessageLink.Protocol.ProtocolMethods.ScheduledCreate, new MessageLink.Protocol.ScheduledCreateParams("sc-other", "messenger:one", "later", due))).Status == "done"
-            && (await Scheduled(30, MessageLink.Protocol.ProtocolMethods.ScheduledSendNow, new MessageLink.Protocol.ScheduledCommandParams("sn-other", "scheduled:other", 1))).Status == "done",
-            "a cancel, or another conversation's message, refused to a client below 31");
-        Check((await Scheduled(MessageLink.Protocol.ProtocolVersion.Hermes, MessageLink.Protocol.ProtocolMethods.ScheduledCreate, new MessageLink.Protocol.ScheduledCreateParams("sc-new", "hermes:mltest", "later", due))).Status == "done"
-            && (await Scheduled(MessageLink.Protocol.ProtocolVersion.Hermes, MessageLink.Protocol.ProtocolMethods.ScheduledSendNow, new MessageLink.Protocol.ScheduledCommandParams("sn-new", Schedule.HermesItem, 1))).Status == "done",
-            "a client of 31 refused its Hermes schedule");
-        Check(schedule.Calls.Count == 5, "the schedule's calls: " + string.Join(",", schedule.Calls));
-    }
-
-    // A schedule holding one Hermes message and one other, that answers done to everything and counts what reached it.
-    private sealed class Schedule : MessageLink.Protocol.IScheduledCommands
-    {
-        public const string HermesItem = "scheduled:hermes";
-        public ConcurrentQueue<string> Calls { get; } = new();
-        private Task<MessageLink.Protocol.ScheduledAnswer> Done(string call)
-        {
-            Calls.Enqueue(call);
-            return Task.FromResult(new MessageLink.Protocol.ScheduledAnswer(MessageLink.Protocol.ScheduledStatuses.Done));
-        }
-        public Task<MessageLink.Protocol.ScheduledAnswer> CreateAsync(MessageLink.Protocol.ScheduledCreateParams request, CancellationToken cancellationToken = default) => Done("create");
-        public Task<MessageLink.Protocol.ScheduledAnswer> EditAsync(MessageLink.Protocol.ScheduledCommandParams request, CancellationToken cancellationToken = default) => Done("edit");
-        public Task<MessageLink.Protocol.ScheduledAnswer> CancelAsync(MessageLink.Protocol.ScheduledCommandParams request, CancellationToken cancellationToken = default) => Done("cancel");
-        public Task<MessageLink.Protocol.ScheduledAnswer> SendNowAsync(MessageLink.Protocol.ScheduledCommandParams request, CancellationToken cancellationToken = default) => Done("sendNow");
-        public Task<MessageLink.Protocol.Done> DismissAsync(MessageLink.Protocol.RefusedDismissParams request, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new MessageLink.Protocol.Done());
-        private static string ChatOf(string id) => id == HermesItem ? "hermes:mltest" : "messenger:one";
-        public Task<MessageLink.Protocol.ScheduledAnswer> EditAsync(MessageLink.Protocol.ScheduledCommandParams request, MessageLink.Protocol.ScheduledClientLimits limits, CancellationToken cancellationToken = default) =>
-            limits.RefusesChat(ChatOf(request.Id)) ? Task.FromResult(new MessageLink.Protocol.ScheduledAnswer(MessageLink.Protocol.ScheduledStatuses.Refused, Message: limits.ChatRefusal)) : Done("edit");
-        public Task<MessageLink.Protocol.ScheduledAnswer> SendNowAsync(MessageLink.Protocol.ScheduledCommandParams request, MessageLink.Protocol.ScheduledClientLimits limits, CancellationToken cancellationToken = default) =>
-            limits.RefusesChat(ChatOf(request.Id)) ? Task.FromResult(new MessageLink.Protocol.ScheduledAnswer(MessageLink.Protocol.ScheduledStatuses.Refused, Message: limits.ChatRefusal)) : Done("sendNow");
     }
 }

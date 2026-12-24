@@ -83,7 +83,7 @@ internal static class ServerComposition
         // A space nobody has chosen private reading in reads it off, as the guide says, and not private for every
         // service (no row is private to a client).
         shared.GiveReadingDefaults();
-        // Its status, its accounts and their removal, for its page and the server's owner (protocol 20).
+        // Its status, its accounts and their removal, for its page and the server's owner.
         var admin = ServerAdmin.Over(backends, platform.Admin, platform.Feeds, log);
         var kept = platform.KeptHistory?.Invoke(backends);
         // The server's own backup: its data and identity, never a sign-in, into the folder chosen for it.
@@ -125,17 +125,16 @@ internal static class ServerComposition
             // A client's restore of a provider the server's own launch restore covers answers the server's.
             Restores: platform.Restores,
             GoogleSignedIn: backends.Keeper.SignedIn,
-            // The server's own logs, by name, for the server's owner's copies (protocol 18): never a path from a client,
+            // The server's own logs, by name, for the server's owner's copies: never a path from a client,
             // and nothing but the fixed-format logs.
             Logs: platform.Logs, Admin: accountAdmin,
-            // Its status to every device, Back up now and its password to the server's owner (protocol 26).
+            // Its status to every device, Back up now and its password to the server's owner.
             Backup: backup,
-            RemoteSignIn: remoteSignIn.Messages, VoiceRemoteSignIn: remoteSignIn.Voice, MetaRemoteSignIn: remoteSignIn.Meta)
-        { RequiredProtocol = () => accounts.RequiresAccountProtocol ? ProtocolVersion.MultipleAccounts : ProtocolVersion.Minimum };
+            RemoteSignIn: remoteSignIn.Messages, VoiceRemoteSignIn: remoteSignIn.Voice, MetaRemoteSignIn: remoteSignIn.Meta);
         var core = new ServerCoreOptions(
             new ServerConversations(messaging, messaging, messaging, messaging, messaging, messaging, messaging, messaging, media, media, directory, typing),
             ports, feed, identity, shared,
-            // Every conversation kept whole (protocol 24), sealed under the state key like the other stores.
+            // Every conversation kept whole, sealed under the state key like the other stores.
             new MessageLink.Storage.HistoryDatabase(layout.History, protector),
             new ProtectedFileJournalStore(layout.Journal, protector),
             // The incoming unarchive is the server's, once for all its clients. Its watermarks are the server's own
@@ -145,7 +144,7 @@ internal static class ServerComposition
             // The scheduled sends are the server's too: kept as rows of the shared state, fired by this server with every
             // client closed.
             new ServerScheduled(Files: new MessageLink.Storage.ScheduledFileStore(layout.ScheduledFiles, protector)),
-            // The conversation list's revisions (protocol 23) in its own protected state.db, so a phone's sync after a
+            // The conversation list's revisions in its own protected state.db, so a phone's sync after a
             // restart is a delta, not the whole list again.
             services.GetRequiredService<IPrivateStateStore>(),
             layout.Uploads,
@@ -177,8 +176,7 @@ internal static class ServerComposition
             var began = host.Scheduled.Now;
             return () => host.ForgetAsync("voice", key, began);
         };
-        // Each change in how the backup stands is a signal in the server's sequence, so a client of 26 reads the status
-        // again.
+        // Each change in how the backup stands is a signal in the server's sequence, so a client reads the status again.
         backup.Changed += status => host.Services.Events?.AppendSignal(new AccountSignal(AccountSignals.Backup, !status.Stale));
         // A PC backup's choices wait for the key the shared state is filed under, then go in once
         // (SharedStateStore.ImportBundleAsync).

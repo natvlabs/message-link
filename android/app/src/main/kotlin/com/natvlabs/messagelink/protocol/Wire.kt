@@ -29,24 +29,7 @@ import java.time.ZoneOffset
 // its "t" naming the kind; camelCase names, enums as camelCase strings, null members left out, unknown members ignored.
 
 /**
- * 25 adds the one ordered feed (history.feed) and the copy check (history.verify). It is also the floor: the phone has no way of
- * its own to judge a server's list or pages, so a server below 25 is not supported.
- * 27: the phone answers the server page's test push (push.testShown) and signs up when the `push` account signal says pushes changed. It
- * reads no account signal else, so 26's backup signal is passed over. 28 changed nothing a phone calls.
- * 29: Save contacts from your PC, phonebook.offer, take and done, and the `phoneContacts` signal (contacts/PhoneContacts.kt).
- * 30 changed nothing a phone calls. 31: Hermes threads, their state, New conversation, the typing status and the server's repeats.
- * 32: Hermes's approvals, a command Hermes holds drawn as a card (ChatMessage.approval) and answered with accounts.hermes.answerApproval.
- * 33 changed nothing a phone calls. 34: a sync answered from what the server holds alone (HistorySyncParams.heldOnly), with which the
- * phone keeps the list's newest conversations ahead of opening them (LiveInbox.keepAhead).
- * 35: the server files its record of a refused send under refused: rather than outbox:, so "outbox" means only sends on their way; the
- * inbox cache from an earlier run is renamed as it is read back (Replica.seed), and a server below 35, which still names them outbox:, is read under the
- * new name (Replica.apply).
- * 36: the server's hourly heartbeat push, asked for in push.register (heartbeat), by which the phone tells a server gone
- * quiet from one with nothing to say (push/ServerWatch.kt).
- * 37: Send later carries photos and files, uploaded as a send's are and named by scheduled.create (ScheduledCreateParams.files);
- * a row names them (ScheduledRow.files), each read by media.read under ScheduledFiles.idOf, and an edit says which it took back (ScheduledText.files).
- * 38: a scheduled row names its state and reason ("notSent", "late") where they were numbers (ScheduledRow.status); the server writes its saved rows again
- * with names once, and server, PC and phone update together.
+ * The protocol this phone speaks.
  * 39: a create-only state.put write may carry if: neverHeld, which holds only where the server never kept the row; the phone sends none
  * (a PC moving its old preference files does), so nothing here changes.
  * 40: media.read can preload a generated Messenger picture without refreshing the link card.
@@ -55,22 +38,8 @@ import java.time.ZoneOffset
 const val PROTOCOL = 41
 /** Older servers can remove a generated Messenger link card when its picture fails to load. */
 const val MEDIA_PREFETCH = 40
-/** The first protocol whose Send later carries photos and files: below it the composer keeps files for a send now. */
-const val SCHEDULED_FILES = 37
-/** The first protocol whose server sends the heartbeat a phone asks for: below it none comes, and a deadline would only raise false notices. */
-const val HEARTBEAT = 36
-/** The first protocol that answers a sync from what the server holds alone: a server below it would read the service for one it has not filled. */
-const val HELD_SYNC = 34
-/** The first protocol that answers an older page from what the server holds alone (history.older heldOnly): a server below it reads on from the service. */
-const val HELD_HISTORY = 33
-/** The first protocol that answers Hermes's approvals. */
-const val HERMES_APPROVALS = 32
-/** The first protocol with contacts saved through the phone (phonebook.*). */
-const val PHONE_CONTACTS = 29
-/** The first protocol whose server keeps every conversation whole (history.sync, history.older, history.changes and the history event). */
-const val WHOLE_HISTORY = 24
-const val FEED = 25
-const val MIN_PROTOCOL = 25
+/** The oldest server the phone accepts, the first public release's (0.1.514). An older one is refused at its hello, so nothing here keeps a path for it. */
+const val MIN_PROTOCOL = 38
 
 /** What the client calls itself in its hello, so the server's logs can tell a phone from a PC. */
 const val CLIENT = "android"
@@ -158,7 +127,10 @@ class NotSent : ConnectionLost("The request could not be handed to the connectio
 
 /** One frame from the server. */
 sealed interface Incoming {
-    data class Hello(val protocol: Int, val app: String, val server: String?, val error: ProtocolError?) : Incoming
+    data class Hello(val protocol: Int, val app: String, val server: String?, val error: ProtocolError?) : Incoming {
+        /** Whether this phone and that server share no protocol, whichever of them says so. */
+        val refused get() = error != null || protocol !in MIN_PROTOCOL..PROTOCOL
+    }
     data class Response(val id: String, val result: JsonElement?, val error: ProtocolError?) : Incoming
     /** [kind] is one of [EventKinds]; [seq] 0 is outside the host's sequence (typing, progress). */
     data class Event(val seq: Long, val epoch: String, val kind: String, val payload: JsonElement?) : Incoming
@@ -190,10 +162,10 @@ object ClientDevice {
 }
 
 object Frames {
-    fun hello(app: String, protocol: Int = PROTOCOL, minProtocol: Int = MIN_PROTOCOL): String = buildJsonObject {
+    fun hello(app: String): String = buildJsonObject {
         put("t", "hello")
-        put("protocol", protocol)
-        put("minProtocol", minProtocol)
+        put("protocol", PROTOCOL)
+        put("minProtocol", MIN_PROTOCOL)
         put("app", app)
         put("client", CLIENT)
         ClientDevice.os?.let { put("os", it) }

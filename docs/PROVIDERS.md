@@ -889,10 +889,10 @@ Hermes's Docker image (v0.23.1) has `python3` 3.14.9 on the PATH, which `ml-repo
 
 #### Setup
 
-Hermes is set up on the server's page, on Windows and Linux servers alike; protocol 28 and later manage accounts there.
-The page offers "Add an assistant" (see Adding an assistant below), or setting Hermes up by hand under "Change
-assistants". "Connect Hermes" (`/hermes/connect`) walks through both. The Store listing and the website leave Hermes to
-the in-app guide. The apps show Hermes only once a profile exists.
+Hermes is set up on the server's page, on Windows and Linux servers alike. The page offers "Add an assistant" (see
+Adding an assistant below), or setting Hermes up by hand under "Change assistants". "Connect Hermes"
+(`/hermes/connect`) walks through both. The Store listing and the website leave Hermes to the in-app guide. The apps
+show Hermes only once a profile exists.
 
 #### Reports
 
@@ -1076,8 +1076,6 @@ Reports let Hermes post to its thread outside a turn.
   were saved included, and the next run finishes the same profiles. The code then stays valid until reports are on, even past its 10 minutes.
 
 #### Approval cards
-
-Approval cards need protocol 32.
 
 - A command waiting for approval is a message of type `approval` in the thread, unread and notified. It shows the
   command, Hermes's reason, its deadline and its state.

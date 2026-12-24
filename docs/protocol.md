@@ -53,8 +53,7 @@ Every frame is one JSON object in one WebSocket text message, UTF-8.
 
 - Property names are camelCase. A shared row's value is the exception: its property names are PascalCase, as in
   `Fixtures/android-shared-rows.json`.
-- Enums are camelCase strings. A number in place of an enum is refused. Scheduled rows name their state and reason
-  from protocol 38; before that they were numbers.
+- Enums are camelCase strings. A number in place of an enum is refused.
 - Dates are ISO-8601 strings with an offset, such as `2026-12-04T15:20:00+00:00`.
 - A property whose value is null is left out. A reader MUST treat a missing optional property as its default (null,
   false, 0 or an empty list).
@@ -157,9 +156,9 @@ client MUST keep the token where only it can read it, and MUST NOT log it.
 
 ### Asking to join
 
-A device that knows only the server's address may ask the server's owner to let it in (protocol 21, with a finish code
-from 22). It opens the socket with `X-Messages-Join: 1` and nothing pinned, records the certificate it sees, says hello,
-and makes these calls in this order. Nothing else is served on such a connection.
+A device that knows only the server's address may ask the server's owner to let it in. It opens the socket with
+`X-Messages-Join: 1` and nothing pinned, records the certificate it sees, says hello, and makes these calls in this
+order. Nothing else is served on such a connection.
 
 | Method | Params | Result | What happens |
 | --- | --- | --- | --- |
@@ -301,12 +300,11 @@ A client moves through these states in order. The server's side of each is the s
    [Admission and joining](#admission-and-joining)). The door answers with an error status, or upgrades.
 3. **Negotiate.** The client MUST send `hello` first, with the highest version it speaks in `protocol` and the lowest it
    accepts in `minProtocol`. The server chooses the highest version both speak and answers with its own `hello` naming
-   it. The server serves 25 through 41. If there is no common version, or the server holds an account that needs a newer
-   client (an added account beside a service's first needs 30), it answers a `hello` with `error`
-   `protocol_unsupported` and no common version, and serves nothing more. A client MUST then stop and ask the person to
-   update; it MUST NOT reconnect in a loop. A client MUST likewise refuse a server whose chosen version is below the
-   oldest it accepts (Windows, Android and `mlink` refuse servers below 25). A `req` sent before `hello` is answered
-   `invalid_request`. A client SHOULD give up a connection whose hello is not answered within 10 seconds.
+   it. The server serves 38 through 41. If there is no common version, it answers a `hello` with `error`
+   `protocol_unsupported` and serves nothing more. A client MUST then stop and ask the person to update; it MUST NOT
+   reconnect in a loop. A client MUST likewise refuse a server whose chosen version is below the oldest it accepts
+   (Windows, Android and `mlink` refuse servers below 38). A `req` sent before `hello` is answered `invalid_request`. A
+   client SHOULD give up a connection whose hello is not answered within 10 seconds.
 4. **Subscribe.** Call `events.subscribe`, with the last `epoch` and `seq` the client handled when it has them. The
    answer says whether the stream resumes or starts with a `resync`. Subscribing before reading means no change can fall
    between the read and the stream.
@@ -426,7 +424,7 @@ client are marked `>`, from the server `<`. Ids, revisions and the row are short
 2. The phone says hello; the server chooses 38.
 
    ```json
-   > {"t":"hello","protocol":38,"minProtocol":25,"app":"0.1.3809","client":"android","os":"Android 17"}
+   > {"t":"hello","protocol":38,"minProtocol":38,"app":"0.1.3809","client":"android","os":"Android 17"}
    < {"t":"hello","protocol":38,"app":"0.1.514","server":"messages-server"}
    ```
 
@@ -481,9 +479,10 @@ client are marked `>`, from the server `<`. Ids, revisions and the row are short
 ## Methods
 
 Each area below lists its methods, then the fields of their params and results. In the method tables, **Since** is the
-protocol version that brought the method, **read** and **mutation** say whether it is journaled
-([Requests and mutations](#requests-and-mutations)), and **page** marks a method a device is refused on a server with
-paired devices. A params or result record used by more than one area is in [Shared records](#shared-records).
+protocol version that brought the method ([Versioning](#versioning)), **read** and **mutation** say whether it is
+journaled ([Requests and mutations](#requests-and-mutations)), and **page** marks a method a device is refused on a
+server with paired devices. A params or result record used by more than one area is in
+[Shared records](#shared-records).
 
 These small params records are used throughout.
 
@@ -567,7 +566,7 @@ request that leaves out one of the four required fields is refused, and the conn
 | `chats.delete` | 1 | mutation | ChatIdParams | `{}` |
 
 `chats.list` pages the conversation list from newest; `chats.sync` reads what changed after a list revision.
-`history.feed` (protocol 25) replaces both for a client that keeps the server's list and messages together.
+`history.feed` replaces both for a client that keeps the server's list and messages together.
 
 | ChatsListParams | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -672,10 +671,9 @@ for every other read it decides by its own view of the choice.
 
 ### History
 
-The server keeps a whole copy of every conversation from its newest message back to as far as anyone has read
-(protocol 24). A [revision](GLOSSARY.md#terms) is `<epoch>.<number>`; the server numbers every change it makes to a
-copy. A revision of another epoch, or older than the conversation's last reset, is answered with a reset: replace the
-copy, don't patch it.
+The server keeps a whole copy of every conversation from its newest message back to as far as anyone has read. A
+[revision](GLOSSARY.md#terms) is `<epoch>.<number>`; the server numbers every change it makes to a copy. A revision of
+another epoch, or older than the conversation's last reset, is answered with a reset: replace the copy, don't patch it.
 
 Every answer and event with messages also stays within about 1.5 MB, so it can carry fewer messages than its limit.
 That is said the way the limit itself is: `more`, `moreOlder` or `hasMore` on a page, a reset on a sync, `truncated`
@@ -721,7 +719,7 @@ conversation.
 | `chatId` | string | yes | The conversation. |
 | `since` | string | no | The revision of the client's copy. Absent asks for the newest messages. |
 | `limit` | integer | no | How many newest messages for a copy with no revision. 50 when absent, at most 200. |
-| `heldOnly` | boolean | no | Protocol 34: answer only from what the server holds, `not_ready` when it holds nothing. Never reads the service. |
+| `heldOnly` | boolean | no | Answer only from what the server holds, `not_ready` when it holds nothing. Never reads the service. |
 
 | HistorySyncResult | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -739,7 +737,7 @@ conversation.
 | `beforeSortKey` | string | yes | Its sort key. |
 | `beforeId` | string | yes | Its id. |
 | `limit` | integer | no | How many. 50 when absent, at most 200. |
-| `heldOnly` | boolean | no | Protocol 33: only what the server holds, never read further from the service. |
+| `heldOnly` | boolean | no | Only what the server holds, never read further from the service. |
 
 | HistoryOlderResult | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -939,7 +937,7 @@ the client then uses `contacts.startWithMessage`. A new conversation or group is
 
 `search.query` with `source` `kept` searches the history a helper keeps on the server's disk; its answer is every match,
 newest first, with no cursor. `search.warmKept` starts reading that history in the background. Snoozes are also shared
-rows from protocol 3, which a client of 3 or later reads from its replica.
+rows, which a client reads from its replica.
 
 | SearchQueryParams | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1114,9 +1112,9 @@ video makes one and keeps it; `bytes` is then the video's size.
 
 ### Shared state
 
-The shared state is one key and value store per server, for the choices that must look the same on every device
-(protocol 2). The server keeps the one authoritative copy; each client keeps a [replica](GLOSSARY.md#terms) and sends
-its writes behind it.
+The shared state is one key and value store per server, for the choices that must look the same on every device. The
+server keeps the one authoritative copy; each client keeps a [replica](GLOSSARY.md#terms) and sends its writes behind
+it.
 
 | Method | Since | Kind | Params | Result |
 | --- | --- | --- | --- | --- |
@@ -1200,7 +1198,7 @@ and changes only through its own methods.
 | `avatar-v2` | 8 | clients | A custom picture for a conversation or a person. |
 | `scheduled` | 9 | server | One [scheduled send](#scheduled-sends-and-repeats). An older version's app kept its own `all` row, which is not shared. |
 | `repeat` | 31 | server | One repeating send in a Hermes thread. |
-| `refused` | 9 | server | A send that failed or whose outcome is unknown, until a client dismisses it. Named `outbox` on a connection below 35. An older version's app kept an `unsettled` row, which is not shared. |
+| `refused` | 9 | server | A send that failed or whose outcome is unknown, until a client dismisses it. Files saved before protocol 35 name it `outbox`, which no connection uses. An older version's app kept an `unsettled` row, which is not shared. |
 
 #### Row shapes
 
@@ -1281,12 +1279,12 @@ them. The row an older version kept as a whole list under the same prefix, `sche
 | `CreatedAt` | string | When it was made. |
 | `ReplyToId` | string or null | The message it replies to. |
 | `ReplyPreview` | string or null | That message's words as the composer showed them. |
-| `State` | string | `waiting`, `sending` or `notSent`. A server before protocol 38 wrote an integer in that order; a server of 38 writes its saved rows again as names. |
-| `Reason` | string | Why it was not sent: `none`, `closed`, `offline`, `refused`, `late`, `account`, `scheduling`, `moved` or `unconfirmed`. A server before protocol 38 wrote an integer in that order. |
+| `State` | string | `waiting`, `sending` or `notSent`. |
+| `Reason` | string | Why it was not sent: `none`, `closed`, `offline`, `refused`, `late`, `account`, `scheduling`, `moved` or `unconfirmed`. |
 | `SendingAt` | string or null | When the server began sending it. |
 | `Scope` | string or null | The account it was scheduled from. |
 | `Attempt` | integer | Which hand-over this is, in the operation id `sched:<id>:<n>`. Left out when 0. |
-| `Files` | array or null | The photos and files it carries (protocol 37): `Name`, `MimeType`, `Length`, `IsVoiceNote`, `DurationSeconds`, `Width`, `Height`. Left out when none. |
+| `Files` | array or null | The photos and files it carries: `Name`, `MimeType`, `Length`, `IsVoiceNote`, `DurationSeconds`, `Width`, `Height`. Left out when none. |
 | `SentFiles` | integer | How many of `Files` went. Left out when 0. |
 | `TextSent` | boolean | Whether the words went. Left out when false. |
 | `Asking` | object or null | The piece asked of its service now: `Number`, `Files`, `Words`, `At`. Left out when none. |
@@ -1314,8 +1312,8 @@ them. The row an older version kept as a whole list under the same prefix, `sche
 | `LastOutcome` | string or null | `sent`, `skipped` or `failed`. |
 | `Rule` | object | `Days` and `Minute` again, with `Valid`. No reader reads it. |
 
-`state.import` moves a PC's choices onto a server (protocol 11). The PC uploads a move bundle like a file, then names it.
-The import adds rows where the store holds nothing for a key, and never replaces one.
+`state.import` moves a PC's choices onto a server. The PC uploads a move bundle like a file, then names it. The import
+adds rows where the store holds nothing for a key, and never replaces one.
 
 | StateImportParams | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1336,9 +1334,9 @@ The import adds rows where the store holds nothing for a key, and never replaces
 
 ### Scheduled sends and repeats
 
-The server holds the schedule and sends each message at its time, with every client closed (protocol 9). Clients draw
-the rows from their replica (`scheduled:` and `refused:`) and change them only through these methods, which a client
-never queues while it is not connected.
+The server holds the schedule and sends each message at its time, with every client closed. Clients draw the rows from
+their replica (`scheduled:` and `refused:`) and change them only through these methods, which a client never queues
+while it is not connected.
 
 | Method | Since | Kind | Params | Result |
 | --- | --- | --- | --- | --- |
@@ -1361,7 +1359,7 @@ which row to look for. `scheduled.edit` takes a row back for the composer, and i
 | `due` | date | yes | When to send it. |
 | `replyToId` | string | no | The message it answers. |
 | `replyPreview` | string | no | The quoted message's preview. |
-| `files` | ScheduledUpload[] | no | Protocol 37: finished uploads the message carries. Each is an `upload` (UploadRef, required) with the photo's `width` and `height` (integers, optional). |
+| `files` | ScheduledUpload[] | no | Finished uploads the message carries. Each is an `upload` (UploadRef, required) with the photo's `width` and `height` (integers, optional). |
 
 | ScheduledCommandParams | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1388,7 +1386,7 @@ which row to look for. `scheduled.edit` takes a row back for the composer, and i
 | `due` | date | yes | When it was due. |
 | `replyToId` | string | no | The message it answers. |
 | `replyPreview` | string | no | The quoted preview. |
-| `files` | ScheduledPlacedFile[] | no | Protocol 37: the files still to go, each a `place` (integer, its place in the row's files) and a `file` (ScheduledFile). |
+| `files` | ScheduledPlacedFile[] | no | The files still to go, each a `place` (integer, its place in the row's files) and a `file` (ScheduledFile). |
 
 | ScheduledFile | Type | Required | Meaning |
 | --- | --- | --- | --- |
@@ -1521,7 +1519,7 @@ A revoked device's token stops working at once and its connections close, the as
 | `created` | date | yes | When it joined. |
 | `lastSeen` | date | no | When it last connected. |
 | `current` | boolean | no | It is the device asking. |
-| `owner` | boolean | no | Always false from protocol 28; kept for older clients. |
+| `owner` | boolean | no | Always false; kept for older clients. |
 
 | Device records | Field | Type | Required | Meaning |
 | --- | --- | --- | --- | --- |
@@ -1541,8 +1539,8 @@ A revoked device's token stops working at once and its connections close, the as
 | | `code` | string | yes | Always `on its screen`, which older clients print after "showing the code"; the code itself is never sent. An older server sends the code. A client SHOULD NOT show this field. |
 | JoinIdParams | `id` | string | yes | The request. |
 | JoinApproved | `approved` | boolean | yes | False when the request was gone. |
-| | `deviceId` | string | no | The new device, for a device below protocol 22. |
-| | `finishCode` | string | no | The code the person types on the device, from protocol 22. |
+| | `deviceId` | string | no | Never set: the device is added only once its person types the finish code. |
+| | `finishCode` | string | no | The code the person types on the device. |
 | JoinDenied | `denied` | boolean | yes | False when the request was gone. |
 | JoinLinkParams | `address` | string | no | The home address the asking device knows the server by. |
 | JoinLinkIssued | `link` | string | yes | The [join link](#the-join-link). |
@@ -1572,7 +1570,7 @@ A revoked device's token stops working at once and its connections close, the as
 | --- | --- | --- | --- |
 | `app` | string | yes | The server's application version. |
 | `protocol` | integer | yes | The newest protocol it speaks. |
-| `supported` | integer | yes | The oldest it keeps serving in full. |
+| `supported` | integer | yes | The oldest protocol it serves. |
 | `started` | date | yes | When it started. |
 | `chromeSandbox` | string | no | Its Chrome's sandbox: `active`, `inactive`, `unknown` or `off`. Absent when it runs no Chrome. |
 | `channel` | string | no | Where its image came from. |
@@ -1680,7 +1678,7 @@ sends neither, so reaction alerts start when both the server and the receiving d
 | `publicKey` | string | yes | The P-256 public key pushes are sealed to, base64. |
 | `auth` | string | yes | The 16-byte secret, base64. |
 | `backgroundSync` | boolean | no | The phone handles a push with no notification that only asks it to sync. |
-| `heartbeat` | boolean | no | Protocol 36: send an hourly heartbeat push, so the phone can tell a quiet server from one that is gone. |
+| `heartbeat` | boolean | no | Send an hourly heartbeat push, so the phone can tell a quiet server from one that is gone. |
 
 | Push records | Field | Type | Required | Meaning |
 | --- | --- | --- | --- | --- |
@@ -1698,8 +1696,8 @@ sends neither, so reaction alerts start when both the server and the receiving d
 ### Phone contacts
 
 A PC never talks to Google about contacts. It hands a request to the server, which keeps it until a phone with "Save
-contacts from your PC" on takes it, and keeps the phone's answer for the PC (protocol 29). No call reaches a service and
-none is journaled; `phonebook.submit` is idempotent by the request's id instead.
+contacts from your PC" on takes it, and keeps the phone's answer for the PC. No call reaches a service and none is
+journaled; `phonebook.submit` is idempotent by the request's id instead.
 
 | Method | Since | Kind | Params | Result |
 | --- | --- | --- | --- | --- |
@@ -1963,7 +1961,7 @@ log it.
 | `typing` | object | yes | `canReceive` and `canSend` (booleans, optional). |
 | `revisions` | object | yes | `messenger`, `instagram`, `google` and `voice` (integers, optional): how often each account changed in this run, so a change the state doesn't show still arrives. |
 | `identity` | object | no | `googlePaired` (boolean), `localKey` (string, may be null) and `savedScopes` (each an `accountId` and `scope`). |
-| `hermes` | object | no | Protocol 31: `address` (may be null) and `agents`, each with `name`, `title`, `status` and `hasKey`. Never a key. An older server also sends `canConfigure`, always false, which a client ignores. |
+| `hermes` | object | no | `address` (may be null) and `agents`, each with `name`, `title`, `status` and `hasKey`. Never a key. An older server also sends `canConfigure`, always false, which a client ignores. |
 
 The scope prefixes are `google-direct:`, `messenger:`, `instagram:`, `hermes:`, and `gvoice:` followed by the Voice
 account's key and a colon.
@@ -2082,7 +2080,7 @@ These fields are plain strings with a fixed set of words.
 | Scheduled status | ScheduledAnswer `status` | `done`, `conflict`, `already_sending`, `refused`, `retired` |
 | Scheduled id prefix | ScheduledAnswer `id` | `host:scheduled:` |
 | Repeat status | RepeatAnswer `status` | `done`, `refused` |
-| Shared category | SharedRow `key` | `preferences`, `chatpref`, `name`, `snooze`, `merges`, `labels`, `draft`, `draft-owner`, `saved`, `avatar-v2`, `scheduled`, `repeat`, `refused`, `outbox` (below 35) |
+| Shared category | SharedRow `key` | `preferences`, `chatpref`, `name`, `snooze`, `merges`, `labels`, `draft`, `draft-owner`, `saved`, `avatar-v2`, `scheduled`, `repeat`, `refused` |
 | Shared row id | fixed row ids | `groups` (merges), `book` (labels), `voice-links`, `read-here`, `private-reading.` followed by a service (preferences), `all` (an older app's scheduled), `unsettled` (an older app's refused) |
 | Push phone state | PushPhone `state` | `on`, `failing`, `missingApp`, `notSignedUp` |
 | Push failure | PushPhone `reason` | `refused`, `unreachable`, `gone` |
@@ -2128,53 +2126,23 @@ version they speak in `hello`, and the server picks the highest both speak.
   REQUIRES a new version. The server gates the change on the negotiated version, and keeps the old behavior for older
   connections while it still serves them.
 - A new method is recorded with the version that brought it, and a connection below that version gets `not_supported`.
-  A field a method gained later, which an older server would read past (a scheduled send's `files`, a sync's
-  `heldOnly`), is recorded beside its method with its own version. A client SHOULD NOT send either to a server whose
-  negotiated version is below it.
-- Raising the oldest version served (25 now) drops older clients, which are then refused with `protocol_unsupported`.
+  A field a method gained later, which an older server would misread (`prefetch` on `media.read`), has its own version.
+  A client SHOULD NOT send either to a server whose negotiated version is below it.
+- Raising the oldest version served (38 now) drops older clients, which are then refused with `protocol_unsupported`.
+
+Versions 1 to 37 came before the first public release and are no longer served; the **Since** columns in this document
+still say which of them brought a method, an event kind, an account signal or a shared category, although the code keeps
+only the categories' numbers.
 
 | Version | Brought |
 | --- | --- |
-| 1 | The base methods, event kinds, mutations and journal. |
-| 2 | Shared state (`state.*`, `shared` events). |
-| 3 | Shared preferences, names and snoozes. |
-| 5 | Shared merges and labels. |
-| 6 | Shared drafts. |
-| 7 | Shared read-here marks and private reading. |
-| 8 | Saved messages and custom pictures. |
-| 9 | Scheduled sends kept by the server. |
-| 10 | Discarding a scheduled send. |
-| 11 | `state.import`. |
-| 12 | Signing in on the server. |
-| 13 | QR pairing. |
-| 14 | The age of the server's Chrome. |
-| 15 | Google Voice sign-in on the server. |
-| 16 | Moving accounts between servers. Retired: a server answers `accounts.move.*` as an unknown method. |
-| 17 | The account guard. |
-| 18 | `host.logs`. |
-| 19 | The device schema. |
-| 20 | Server administration (`host.status`, `host.accounts`, `devices.rename`). |
-| 21 | Join requests. |
-| 22 | Push, and finishing a join with a code. |
-| 23 | `chats.sync`. |
-| 24 | Whole history (`history.sync`, `history.older`, `history.changes`, `history` events). |
-| 25 | The feed (`history.feed`, `history.verify`, `history.mirror`, `row` events). The oldest version served. |
-| 26 | Server backups. |
-| 27 | Join links, signing in through the server page, test pushes. |
-| 28 | The move password. |
-| 29 | Phone contacts. |
-| 30 | More than one account of a service. A server holding one refuses older clients. |
-| 31 | Hermes and repeats. Hermes is set up on the server's page alone: `accounts.hermes.configure` is retired and answered as an unknown method, and the state's `canConfigure`, which every server sent as false, is gone. |
-| 32 | Hermes approvals. |
-| 33 | `heldOnly` on `history.older`. |
-| 34 | `heldOnly` on `history.sync`. |
-| 35 | Refused sends as `refused` rows. |
-| 36 | The heartbeat push. |
-| 37 | Files in scheduled sends. |
-| 38 | Names in scheduled sends. |
+| 38 | Names for a scheduled send's state and reason. The oldest version served, and the first public release's (0.1.514). |
 | 39 | `if: neverHeld` on a create-only `state.put` write. |
 | 40 | `media.read` accepts `prefetch` for generated Messenger link pictures. |
 | 41 | Automatic Google Voice call links and per-account settings. Older peers continue to show separate rows. |
+
+`accounts.hermes.configure` is retired. A client of 38 can still name it, and a server answers it as an unknown method:
+Hermes is set up on the server's page alone.
 
 Both servers and all three clients move to a new version together: the Windows app and the server share one version
 number, and Android's `PROTOCOL` and `mlink` follow in the same change.

@@ -8,7 +8,7 @@ namespace MessageLink.App.Services;
 /// </summary>
 internal sealed record ActionOutcome(string Text, bool Done);
 
-/// <summary>What Add to contacts and the contact photo tell the person of the phone's answer (PhoneContacts, protocol 29).</summary>
+/// <summary>What Add to contacts and the contact photo tell the person of the phone's answer (PhoneContacts).</summary>
 internal static class ContactWords
 {
     /// <summary>

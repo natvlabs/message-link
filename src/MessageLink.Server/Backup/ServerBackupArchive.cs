@@ -47,7 +47,7 @@ internal sealed record PlainRow(string Key, byte[] Value, int Since = 0);
 internal sealed record BackupDevice(string Id, string Name, DateTimeOffset Created, DateTimeOffset? LastSeen, string Hash);
 /// <summary>A saved photo, its bytes unsealed.</summary>
 internal sealed record BackupPhoto(string Key, byte[] Bytes, long Kept);
-/// <summary>A piece of a scheduled message's file (protocol 37), unsealed, by the message's id, the file's place in it
+/// <summary>A piece of a scheduled message's file, unsealed, by the message's id, the file's place in it
 /// and where in the file the piece starts: a file is cut into pieces of at most
 /// <see cref="ScheduledFilesBackup.Piece"/>, so no page passes what a reader takes
 /// (<see cref="ServerBackupArchive.MaxPage"/>) however large the file.</summary>

@@ -176,7 +176,6 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
             await begin.WaitAsync(cancellationToken).ConfigureAwait(false);
             while (await typing.ReadAsync(cancellationToken).ConfigureAwait(false) is { } update)
             {
-                if (!Compatible()) return;
                 await SendOfFeedAsync(new EventFrame(0, epoch, EventKinds.Typing, ProtocolJson.ToElement(update)), cancellationToken).ConfigureAwait(false);
             }
         }
@@ -226,7 +225,6 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
                         // Only the rows of the categories this version knows (SharedCategory.Since).
                         : item.Shared is { } shared ? ProtocolJson.ToElement(SharedFor(shared))
                         : ProtocolJson.ToElement(item.Event!));
-                if (!Compatible()) return;
                 // Replayed to every client that resumes before it, an event no client can read would end each connection
                 // again. A resync in its place, and the state that follows every one, have them read what it said.
                 if (!await SendOfFeedAsync(frame, cancellationToken).ConfigureAwait(false))
@@ -433,8 +431,7 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
 
     /// <summary>
     /// The highest protocol version this connection offers: <see cref="ProtocolVersion.Current"/>, unless a server is
-    /// made to speak less (the harness's stand-in for a server from before a version, which a client must still work
-    /// with).
+    /// made to speak less (the harness's stand-in for a server from before a version).
     /// </summary>
     public int HighestProtocol { get; init; } = ProtocolVersion.Current;
 
@@ -443,11 +440,11 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
 
     private async Task GreetAsync(HelloFrame hello)
     {
-        if (ProtocolVersion.Negotiate(hello.Protocol, hello.MinProtocol, HighestProtocol) is not { } version || services.RequiredProtocol?.Invoke() is { } required && version < required)
+        if (ProtocolVersion.Negotiate(hello.Protocol, hello.MinProtocol, HighestProtocol) is not { } version)
         {
             log?.Invoke("protocol hello refused reason=version");
             await SendAsync(new HelloFrame(Math.Min(HighestProtocol, ProtocolVersion.Current), appVersion, Server: HelloFrame.ServerName, MinProtocol: ProtocolVersion.Minimum,
-                Error: new ProtocolError(ProtocolErrorCodes.ProtocolUnsupported, $"Update Message Link on this device to connect. This server may have additional accounts that need a newer version."))).ConfigureAwait(false);
+                Error: new ProtocolError(ProtocolErrorCodes.ProtocolUnsupported, $"Update Message Link on this device to connect."))).ConfigureAwait(false);
             return;
         }
         greeted = true;
@@ -461,7 +458,6 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
 
     private async Task ServeAsync(RequestFrame request, CancellationTokenSource source)
     {
-        if (!Compatible()) return;
         var started = Stopwatch.GetTimestamp();
         string response;
         Route? route = null;
@@ -472,7 +468,7 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
                 throw new ProtocolException(new ProtocolError(ProtocolErrorCodes.UnknownMethod, $"The server does not offer that method."));
             // A method newer than this connection's version is not supported to it, before anything of the request is
             // read ("Client compatibility").
-            if (ProtocolMethods.Allows(request.Method, negotiated) is false) throw new NotSupportedException();
+            if (!ProtocolMethods.Allows(request.Method, negotiated)) throw new NotSupportedException();
             // The result is serialized once, straight into the frame, rather than into a JSON tree and out of it again.
             if (route.Own is { } own) response = Frames.SerializeResult(request.Id, await own(this, request, after, source.Token).ConfigureAwait(false));
             else if (route.Prepare is { } prepare)
@@ -504,17 +500,11 @@ public sealed partial class ProtocolDispatcher(IFrameChannel channel, ProtocolSe
         after.Then?.Invoke();
     }
 
-    private bool Compatible()
-    {
-        if (services.RequiredProtocol?.Invoke() is not { } required || negotiated >= required) return true;
-        channel.Close();
-        return false;
-    }
     private Task SendAsync(Frame frame) => SendTextAsync(Frames.Serialize(frame));
 
     private async Task SendTextAsync(string text)
     {
-        try { if (greeted && !Compatible()) return; await channel.SendAsync(text).ConfigureAwait(false); }
+        try { await channel.SendAsync(text).ConfigureAwait(false); }
         catch (Exception ex) when (ex is ChannelClosedException or OperationCanceledException or ObjectDisposedException) { }
     }
 

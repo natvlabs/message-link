@@ -120,7 +120,7 @@ internal static class ServerPageSignInChecks
     private sealed class Admin : IServerAdmin
     {
         public Task<ServerStatus> StatusAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ServerStatus("9.9.9", ProtocolVersion.Current, ProtocolVersion.Supported, DateTimeOffset.UnixEpoch, ChromeSandboxWords.Active, "ghcr:google", "0123456789ab"));
+            Task.FromResult(new ServerStatus("9.9.9", ProtocolVersion.Current, ProtocolVersion.Minimum, DateTimeOffset.UnixEpoch, ChromeSandboxWords.Active, "ghcr:google", "0123456789ab"));
         public Task<IReadOnlyList<ServerAccount>> AccountsAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ServerAccount>>([]);
         public Task<AccountRemoved> RemoveAccountAsync(string provider, string? key, CancellationToken cancellationToken = default) => throw new InvalidOperationException("not_in_test");
     }

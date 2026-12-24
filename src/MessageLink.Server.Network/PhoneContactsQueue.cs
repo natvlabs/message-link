@@ -8,7 +8,7 @@ using MessageLink.Protocol;
 namespace MessageLink.Server.Network;
 
 /// <summary>
-/// Contacts saved through the phone (protocol 29): the phones that save them, the requests PCs hand over, and the
+/// Contacts saved through the phone: the phones that save them, the requests PCs hand over, and the
 /// phones' answers. Requests are kept in <c>phone-contacts.json</c> beside <c>devices.json</c>, sealed the same way,
 /// until a phone answers and for <see cref="PhoneContactLimits.KeptDays"/> days after, so a request made while the
 /// phone is away is saved once it connects. A search is never kept: it waits a few seconds for the phone and is let go.

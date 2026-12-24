@@ -4,7 +4,7 @@ using MessageLink.App.Services;
 
 namespace MessageLink.App;
 
-// Settings › Connections › Contacts: whether this PC can add people to contacts, and through which phone (protocol 29). Only on a PC that uses a server; it follows
+// Settings › Connections › Contacts: whether this PC can add people to contacts, and through which phone. Only on a PC that uses a server; it follows
 // the server's signal while Settings exists, as the Backup row follows the server's backup.
 public sealed partial class MainWindow
 {
@@ -33,7 +33,6 @@ public sealed partial class MainWindow
         {
             var status = PreviewServerState is not null ? null : await contacts.StatusAsync();
             text = status?.Phones.FirstOrDefault() is { } phone ? $"{phone.Name} saves new contacts to {phone.Account}."
-                : contacts.TooOld && PreviewServerState is null ? "Your Message Link Server needs an update first."
                 : "Turn on Save contacts from your PC in Message Link on your phone.";
         }
         catch (Exception) { return; }

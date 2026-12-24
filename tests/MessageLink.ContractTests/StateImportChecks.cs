@@ -169,10 +169,8 @@ internal static class StateImportChecks
         Check(entry.Mutation && entry.Params == typeof(StateImportParams) && entry.Result == typeof(StateImportResult) && entry.Member == "IStateImport.ImportAsync");
         Check(typeof(StateImportParams).IsAssignableTo(typeof(MutationParams)), "state.import is not journaled");
         Check(ProtocolDispatcher.Mismatches().Count == 0, string.Join("; ", ProtocolDispatcher.Mismatches()));
-        Check(ProtocolMethods.StateImport == "state.import" && ProtocolVersion.StateImport == 11 && ProtocolVersion.Current >= 11);
-        // Version 11 brought a method and no category: nothing a version 10 peer shared changed.
-        Check(SharedCategories.All.Max(category => category.Since) == ProtocolVersion.VoiceLinks);
-        Console.WriteLine("PASS state.import is in the catalogue and the dispatcher's routes as a journaled mutation, protocol version 11 brought it and no category");
+        Check(ProtocolMethods.StateImport == "state.import");
+        Console.WriteLine("PASS state.import is in the catalogue and the dispatcher's routes as a journaled mutation");
     }
 
     // ---- A space with no key yet adopts the PC's ----

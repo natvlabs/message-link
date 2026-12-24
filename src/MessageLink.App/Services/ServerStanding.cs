@@ -136,7 +136,7 @@ internal sealed class ServerStanding(IServerPlace place, Action<string> log) : I
     public Task<ConnectResult> ConnectAsync(string address, string fingerprint, string code, CancellationToken cancellationToken) =>
         place.ConnectAsync(address, fingerprint, code, PastedRoute(address), cancellationToken);
 
-    /// <summary>Ask to join (protocol 22): the server's owner approves this PC after matching the code the screen shows, and this PC's person types the finish code the server's owner is given.</summary>
+    /// <summary>Ask to join: the server's owner approves this PC after matching the code the screen shows, and this PC's person types the finish code the server's owner is given.</summary>
     public Task<JoinResult> JoinAsync(string address, Action<string> showCode, Func<bool, CancellationToken, Task<string?>> finishCode, CancellationToken cancellationToken) =>
         place.JoinAsync(address, showCode, finishCode, PastedRoute(address), cancellationToken);
 

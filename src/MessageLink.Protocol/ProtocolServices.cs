@@ -30,17 +30,17 @@ namespace MessageLink.Protocol;
 /// keeps something of its own for the account (the saved photos' originals). A Google Voice number's sign-out forgets
 /// what the host kept of it itself, before the same number can be signed in again (GoogleVoiceAccounts.Forget).
 /// <paramref name="Scheduled"/> serves <c>scheduled.*</c> and <c>outbox.dismiss</c>; only a server fires its clients'
-/// scheduled sends. <paramref name="Imports"/> serves <c>state.import</c> (protocol 11): a PC's choices taken into the
+/// scheduled sends. <paramref name="Imports"/> serves <c>state.import</c>: a PC's choices taken into the
 /// shared state once; only a server with a shared state has one. <paramref name="RemoteSignIn"/> serves
-/// <c>accounts.google.remoteSignIn*</c> (protocol 12): a Google sign-in made in the host's own browser; only the Linux
+/// <c>accounts.google.remoteSignIn*</c>: a Google sign-in made in the host's own browser; only the Linux
 /// server run with Google Chrome has one. <paramref name="VoiceRemoteSignIn"/> serves
-/// <c>accounts.voice.remoteSignIn</c> (protocol 15): a Google Voice sign-in made in the host's own browser, shown and
+/// <c>accounts.voice.remoteSignIn</c>: a Google Voice sign-in made in the host's own browser, shown and
 /// driven as the Google Messages one is; only the Linux server run with Google Chrome has one. <paramref name="Logs"/>
-/// serves <c>host.logs</c> (protocol 18): the server's own logs, by name, to any paired device; only a server has one.
+/// serves <c>host.logs</c>: the server's own logs, by name, to any paired device; only a server has one.
 /// <paramref name="Admin"/> serves <c>host.status</c>, <c>host.accounts</c> and <c>host.removeAccount</c>: the reads to
 /// any paired device, the removal to the page; only a server has one. <paramref name="Backup"/> serves
-/// <c>server.backup.*</c> (protocol 26): the server's own backup; only the Linux server has one. <paramref
-/// name="MetaRemoteSignIn"/> serves Messenger and Instagram on <c>accounts.remoteSignIn</c> (protocol 27): their
+/// <c>server.backup.*</c>: the server's own backup; only the Linux server has one. <paramref
+/// name="MetaRemoteSignIn"/> serves Messenger and Instagram on <c>accounts.remoteSignIn</c>: their
 /// sign-in in the host's own browser; only the Linux server run with its own Chrome has one.
 /// </summary>
 public sealed record ProtocolServices(
@@ -88,7 +88,6 @@ public sealed record ProtocolServices(
     /// The host's sign-ins in its own browser, one at a time across every face that drives them. Made with the
     /// services, so every connection's copy of them (<c>with</c>) and the server's page share the one.
     /// </summary>
-    public Func<int>? RequiredProtocol { get; init; }
     public RemoteSignInSessions SignIns { get; init; } = new();
     // Server-page administration only; paired clients cannot select or create account slots.
     public Func<string, string, CancellationToken, Task<ProtocolServices>>? AccountSignIn { get; init; }

@@ -7,8 +7,8 @@ import com.natvlabs.messagelink.protocol.ScopeState
 enum class HealthState { NotSetUp, Connected, Reconnecting, WaitsOnSignIn, GaveUp }
 
 /**
- * One account's health as the server's state says it ([ScopeState.health] and [ScopeState.reason]); a server from before health says it by its flags,
- * read the same way the PC reads them. A word the phone does not know reads as the flags.
+ * One account's health as the server's state says it ([ScopeState.health] and [ScopeState.reason]). A word the phone does not know reads as
+ * the flags, the same way the PC reads them.
  */
 data class AccountHealth(val state: HealthState, val reason: String? = null) {
     val waitsOnUser get() = state == HealthState.WaitsOnSignIn
@@ -30,8 +30,8 @@ data class AccountHealth(val state: HealthState, val reason: String? = null) {
             return when {
                 row.connected -> AccountHealth(HealthState.Connected)
                 !row.configured -> NotSetUp
-                // An older server set needsSignInOnly for Google's refused sign-in while a refresh might still renew it, and the stop only once it
-                // could not; Google's stop without it was the phone removing the pairing.
+                // needsSignInOnly is Google's refused sign-in, which a refresh might still renew until the stop; Google's stop without it is the phone
+                // removing the pairing.
                 row.waitsOnSignIn -> AccountHealth(HealthState.WaitsOnSignIn,
                     if (row.needsSignInOnly) "sign_in_expired" else if (row.scope.startsWith("google-direct:")) "pairing_lost" else "signed_out")
                 row.needsSignInOnly -> AccountHealth(HealthState.Reconnecting, "renewing")

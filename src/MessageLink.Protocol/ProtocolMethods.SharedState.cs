@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace MessageLink.Protocol;
 
-// The shared state (protocol version 2): one replicated key–value space per server, holding
+// The shared state: one replicated key-value space per server, holding
 // the user's choices that must look the same on every device. The server keeps the one authoritative copy (SharedStateStore, <root>\Server\shared.db);
 // each client keeps a replica it draws from and writes into, and sends its writes on behind it (ReplicatedStateStore).
 //
@@ -19,8 +19,8 @@ namespace MessageLink.Protocol;
 // Keys keep the formats the client's state.db already uses (`<category>:<digest>`), and only the keys SharedCategories names may be stored: any other
 // write is answered `refused` and never stored, so a per-device row (cache:, draft-unfiled:, emoji recents) can never leave the client.
 // The set of categories grows only with the protocol version (SharedCategory.Since): a server gives a connection only the rows of the categories its
-// negotiated version knows (and no `shared` event at all below version 2), and a client keeps only the rows it would share itself, so a row an older
-// client does not know (scheduled:, refused:, draft:, later) can never reach or replace one of its own.
+// negotiated version knows, and a client keeps only the rows it would share itself, so a row an older client does not know can never reach or replace one
+// of its own.
 // Values are the rows' own JSON. They are never logged; at rest the server seals them with its IStateProtector.
 public static partial class ProtocolMethods
 {
@@ -30,9 +30,9 @@ public static partial class ProtocolMethods
 
     private static Entry[] SharedStateEntries() =>
     [
-        new(StateSync, "ISharedState.SyncAsync", typeof(StateSyncParams), typeof(StateSyncResult), ProtocolVersion.SharedState),
-        new(StateGet, "ISharedState.GetAsync", typeof(StateGetParams), typeof(StateGetResult), ProtocolVersion.SharedState),
-        new(StatePut, "ISharedState.PutAsync", typeof(StatePutParams), typeof(StatePutResult), ProtocolVersion.SharedState),
+        new(StateSync, "ISharedState.SyncAsync", typeof(StateSyncParams), typeof(StateSyncResult), ProtocolVersion.Minimum),
+        new(StateGet, "ISharedState.GetAsync", typeof(StateGetParams), typeof(StateGetResult), ProtocolVersion.Minimum),
+        new(StatePut, "ISharedState.PutAsync", typeof(StatePutParams), typeof(StatePutResult), ProtocolVersion.Minimum),
     ];
 }
 
@@ -106,7 +106,7 @@ public enum SharedWriteCondition { NeverHeld }
 /// and when it is not the space's own every write with an <c>IfRev</c> above 0 answers <c>conflict</c> and keeps nothing.
 /// A create-only write (<c>IfRev</c> 0, with or without <see cref="SharedWrite.If"/>) names no rev and is judged in the
 /// space it reaches, so one queued before the space was made anew is still written where that space has no row. Left
-/// out (an older client), the revs are taken as the space's own; an older server ignores it.
+/// out, the revs are taken as the space's own.
 /// </summary>
 public sealed record StatePutParams(string ClientOpId, IReadOnlyList<SharedWrite> Writes, string? Epoch = null);
 
@@ -164,20 +164,4 @@ public static class SharedLimits
     public const int PutWrites = 64;
     public const int GetKeys = 256;
     public const int KeyLength = 256;
-}
-
-/// <summary>Rows as a peer of another version names them: below 35 a refused send's key says
-/// <see cref="SharedCategories.RefusedBefore"/> (<see cref="SharedCategories.ToWire(string, int)"/>).</summary>
-public static class SharedWire
-{
-    /// <summary>Rows as a peer of <paramref name="protocol"/> names them; the same list when none changes.</summary>
-    public static IReadOnlyList<SharedRow> ToWire(IReadOnlyList<SharedRow> rows, int protocol) => Renamed(rows, key => SharedCategories.ToWire(key, protocol));
-
-    /// <summary>Rows a peer of <paramref name="protocol"/> named, as this build files them; the same list when none
-    /// changes.</summary>
-    public static IReadOnlyList<SharedRow> FromWire(IReadOnlyList<SharedRow> rows, int protocol) => Renamed(rows, key => SharedCategories.FromWire(key, protocol));
-
-    private static IReadOnlyList<SharedRow> Renamed(IReadOnlyList<SharedRow> rows, Func<string, string> rename) =>
-        rows.Any(row => row?.Key is { } key && !ReferenceEquals(rename(key), key))
-            ? [.. rows.Select(row => row?.Key is { } key && rename(key) is var now && !ReferenceEquals(now, key) ? row with { Key = now } : row!)] : rows;
 }

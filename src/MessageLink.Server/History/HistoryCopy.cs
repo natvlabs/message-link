@@ -101,8 +101,7 @@ internal sealed class HistoryCopy
     /// <summary>The store's newest number and its size on disk, for the walk's log line.</summary>
     public (long Seq, long Bytes) Size => (db.Seq, db.Bytes);
 
-    // ---- Reads at a revision (protocols 24 and 25). The numbers, the resets and the epoch they are read against stay
-    // here. ----
+    // ---- Reads at a revision. The numbers, the resets and the epoch they are read against stay here. ----
 
     /// <summary>Called after a patch's changes are read and before it is checked for a reset that crossed them (for the
     /// checks, which make one there).</summary>
@@ -429,8 +428,8 @@ internal sealed class HistoryCopy
     // ---- Filling and catching up ----
 
     /// <summary>
-    /// The conversation when it is already filled, for a held read (protocol 33's older, 34's sync): one not filled is
-    /// refused as still loading, and nothing is read from the service for it, nor added.
+    /// The conversation when it is already filled, for a held read (an older page or a sync): one not filled is refused
+    /// as still loading, and nothing is read from the service for it, nor added.
     /// </summary>
     public async Task<HeldChat> HeldFilledAsync(string chatId, CancellationToken cancellationToken)
     {
@@ -859,9 +858,9 @@ internal sealed class HistoryCopy
     /// <remarks>
     /// <paramref name="found"/>: the write is a read of the service's pages (a join or a fresh start), not an event's
     /// own messages. What it put and removed is then said as realtime events too, history-marked so no one notifies for
-    /// it: a client that keeps its own copy and ignores history changes (the PC, every client below 24) learns of a
-    /// message no event announced, as a provider's event would have told it. Otherwise a Google Voice text the PC read
-    /// a moment before its event reached the copy stays missing there for good.
+    /// it: a client that keeps its own copy and ignores history changes (the PC) learns of a message no event
+    /// announced, as a provider's event would have told it. Otherwise a Google Voice text the PC read a moment before
+    /// its event reached the copy stays missing there for good.
     /// </remarks>
     private async Task<HistoryWritten> WriteAsync(HeldChat chat, IReadOnlyList<ChatMessage> puts, IReadOnlyList<string> removes, HeldState next, bool reset = false, bool announce = true,
         bool found = false)

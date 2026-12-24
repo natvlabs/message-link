@@ -1,6 +1,6 @@
 namespace MessageLink.Protocol;
 
-// The server's own logs, read by the server's owner (protocol 18). A read: it changes nothing and is not journaled. The
+// The server's own logs, read by the server's owner. A read: it changes nothing and is not journaled. The
 // client names a log from a fixed list and a byte offset; it never names a path, and the server maps the name to its
 // file itself (IServerLogs). The logs are the fixed-format ones every server writes (steps, counts, states, one-way
 // tags), and any paired device may read them: it reads every conversation anyway.
@@ -12,7 +12,7 @@ public static partial class ProtocolMethods
 
     private static Entry[] HostLogsEntries() =>
     [
-        new(ServerLogsRead, "IServerLogs.ReadAsync", typeof(ServerLogReadParams), typeof(ServerLogChunk), ProtocolVersion.ServerLogs),
+        new(ServerLogsRead, "IServerLogs.ReadAsync", typeof(ServerLogReadParams), typeof(ServerLogChunk), ProtocolVersion.Minimum),
     ];
 }
 

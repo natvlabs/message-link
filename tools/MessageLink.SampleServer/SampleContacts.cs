@@ -3,7 +3,7 @@ using MessageLink.Protocol;
 namespace MessageLink.SampleServer;
 
 /// <summary>
-/// The sample server's stand-in for a PC's Add to contacts (protocol 29): typed in its window, handed to the same queue a PC's request goes to, so the phone's
+/// The sample server's stand-in for a PC's Add to contacts: typed in its window, handed to the same queue a PC's request goes to, so the phone's
 /// Save contacts from your PC can be tried on the emulator with no PC. Made-up people only; the emulator's contacts are its own.
 /// </summary>
 internal static class SampleContacts

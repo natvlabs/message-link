@@ -155,7 +155,7 @@ class DemoInboxTest {
     @Test
     fun keepsAPhotoForLater() = runBlocking<Unit> {
         started()
-        withTimeout(10_000) { inbox.canScheduleFiles.first { it } }
+        withTimeout(10_000) { inbox.canSchedule.first { it } }
         val tommy = SampleWorld.messenger("tommy")
         val chat = inbox.chats.value.of(tommy)
         val photo = com.natvlabs.messagelink.model.OutgoingFile("cake.png", "image/png", ByteArray(2048) { (it % 7).toByte() }, 300, 200)
@@ -179,7 +179,7 @@ class DemoInboxTest {
     @Test
     fun aRecordingForLaterSendsItsWordsApart() = runBlocking<Unit> {
         started()
-        withTimeout(10_000) { inbox.canScheduleFiles.first { it } }
+        withTimeout(10_000) { inbox.canSchedule.first { it } }
         val tommy = SampleWorld.messenger("tommy")
         val chat = inbox.chats.value.of(tommy)
         inbox.open(tommy)
@@ -190,22 +190,6 @@ class DemoInboxTest {
         }.of(tommy).messages
         val words = sent.indexOfLast { it.outgoing && (it.body as? Body.Text)?.text == "Listen to this" }
         assertTrue("the recording first", sent.indexOfLast { it.outgoing && it.body is Body.VoiceNote } in 0 until words)
-    }
-
-    /** A server below protocol 37 keeps Send later's words alone, so the phone offers it with no files. */
-    @Test
-    fun anOlderServerKeepsWordsAloneForLater() = runBlocking<Unit> {
-        val older = SampleServer(scope, SampleServer.Pace(100, 100, 200), protocol = 36)
-        val olderInbox = LiveInbox(scope, older, "0.1-test")
-        try {
-            olderInbox.start()
-            withTimeout(10_000) { olderInbox.canSchedule.first { it } }
-            withTimeout(10_000) { olderInbox.link.first { it is com.natvlabs.messagelink.protocol.Link.Connected && it.version == 36 } }
-            assertFalse(olderInbox.canScheduleFiles.value)
-        } finally {
-            olderInbox.close()
-            older.close()
-        }
     }
 
     @Test

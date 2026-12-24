@@ -134,7 +134,7 @@ The server's own Chrome signs Messenger and Instagram in, shown in the Windows a
 that is deleted afterwards. **Facebook test account only.** Instagram is never signed in here, because there is no
 Instagram test account, so its part stops at the login page.
 
-Needs: a package and a Windows build from the same commit (protocol 27), Google on in the container (the sandbox line
+Needs: a package and a Windows build from the same commit, Google on in the container (the sandbox line
 in part 2 says `server google enabled browser=chrome`), and the Facebook test account signed out of the server (on the
 page, or skip part 3's Facebook step).
 

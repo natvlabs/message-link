@@ -260,28 +260,23 @@ internal static class SharedRig
 
         private static IPrivateStateStore Adapted(ReplicatedStateStore replica) => new ReplicaAdapter(replica);
 
-        /// <summary>A client of a server of the check's own, reached through <paramref name="connect"/>, speaking at
-        /// most <paramref name="protocol"/>, with its scheduled commands as <paramref name="commands"/> makes them over
-        /// the protocol's own.</summary>
-        public TestClient(Func<CancellationToken, Task<IFrameChannel>> connect, string folder, int protocol = ProtocolVersion.Current,
+        /// <summary>A client of a server of the check's own, reached through <paramref name="connect"/>, with its
+        /// scheduled commands as <paramref name="commands"/> makes them over the protocol's own.</summary>
+        public TestClient(Func<CancellationToken, Task<IFrameChannel>> connect, string folder,
             Func<IScheduledCommands, IScheduledCommands>? commands = null, IMessageSender? sender = null, TimeProvider? clock = null, bool drawsReadHere = false,
             TimeSpan? readHereDelay = null)
-            : this(new Door(connect), folder, LocalKey, null, sender, null, null, clock, null, null, drawsReadHere, readHereDelay, null, protocol, commands) { }
+            : this(new Door(connect), folder, LocalKey, null, sender, null, null, clock, null, null, drawsReadHere, readHereDelay, null, commands) { }
 
         private TestClient(Door door, string folder, string localKey, ClientLayout? layout, IMessageSender? sender, IServerIdentity? identity, IChatReader? chats,
             TimeProvider? clock, SavedPhotos? photos, PrivateReading? reading, bool drawsReadHere, TimeSpan? readHereDelay, Func<ReplicatedStateStore, IPrivateStateStore>? wrap,
-            int protocol = ProtocolVersion.Current, Func<IScheduledCommands, IScheduledCommands>? commands = null, IStateProtector? protector = null,
-            bool feedAfterSync = false)
+            Func<IScheduledCommands, IScheduledCommands>? commands = null, IStateProtector? protector = null, bool feedAfterSync = false)
         {
             this.door = door;
             FilesFolder = folder;
             Tokens = new FakeTokens(localKey);
             if (chats is not null) Conversations.Inner = chats;
             Calls = new ProtocolCallStats("protocol calls", Lines.Add);
-            // The rig's server may stand in for one older than any a client accepts (TestServer.Highest): a client's writes
-            // wait for a server that keeps their category, and every category there is came before that floor
-            // (ProtocolVersion.OldestServer, which is ProtocolTransportChecks').
-            Client = new ProtocolClient(door.ConnectAsync, "0.0.0-test", stats: Calls, log: Lines.Add, protocol: protocol, minProtocol: ProtocolVersion.Original)
+            Client = new ProtocolClient(door.ConnectAsync, "0.0.0-test", stats: Calls, log: Lines.Add)
             {
                 ReconnectDelay = TimeSpan.FromMilliseconds(5), MaxReconnectDelay = TimeSpan.FromMilliseconds(40), CallRetryInterval = TimeSpan.FromMilliseconds(5),
             };

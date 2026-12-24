@@ -294,8 +294,8 @@ public sealed partial class MainWindow
             ConversationMenuItem.Labels => labels is not null,
             ConversationMenuItem.Archive => offers.Archive != ArchivePlace.None,
             ConversationMenuItem.Merge => merged || MergedConversations.CanMerge(chat),
-            // From the server's copy, on any conversation. A server below 33 leaves only what this window has loaded, so then only
-            // while it shows this conversation and has something to write.
+            // From the server's copy, on any conversation. Before the first connection there is only what this window has loaded, so
+            // then only while it shows this conversation and has something to write.
             ConversationMenuItem.Export => CanExport(chat, window),
             ConversationMenuItem.Block => offers.Block,
             ConversationMenuItem.NotSpam => offers.NotSpam,

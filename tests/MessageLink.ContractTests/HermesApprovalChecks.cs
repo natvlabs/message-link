@@ -2,6 +2,7 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using MessageLink.App.Services.Hermes;
+using MessageLink.Core.Backend;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
@@ -37,7 +38,7 @@ internal static class HermesApprovalChecks
             (UnsaidWaitAsync, "with no wait said by Hermes there is no deadline, and it closes with its turn"),
             (AnswerOutAtDeadlineAsync, "a deadline that passes while an answer is out waits for that answer, then closes the request"),
             (UnknownThenDeadlineAsync, "an answer of unknown outcome is closed at the deadline, never said expired"),
-            (WireAsync, "on the wire a client of protocol 32 answers, and only a request carries the approval"),
+            (WireAsync, "on the wire a client answers, and only a request carries the approval"),
         })
         {
             await scenario();
@@ -494,7 +495,7 @@ internal static class HermesApprovalChecks
         rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
         rig.Hermes.Script = _ => Turn(Request());
         var card = await HeldAsync(rig);
-        async Task<object> AnswerAt(int protocol, string op, string messageId)
+        async Task<object> AnswerAsync(string op, string messageId)
         {
             var services = new MessageLink.Protocol.ProtocolServices(HermesAccount: rig.Backend);
             using var client = new MessageLink.Protocol.ProtocolClient(token =>
@@ -502,7 +503,7 @@ internal static class HermesApprovalChecks
                 var (near, far) = MessageLink.Protocol.LoopbackChannel.CreatePair();
                 _ = new MessageLink.Protocol.ProtocolDispatcher(far, services, "0.0.0-test", null, null, null).Start();
                 return Task.FromResult<MessageLink.Protocol.IFrameChannel>(near);
-            }, "0.0.0-test", protocol: protocol);
+            }, "0.0.0-test");
             try
             {
                 return await client.MutateAsync<MessageLink.Protocol.HermesApprovalParams, MessageLink.Protocol.HermesApprovalAnswer>(
@@ -510,10 +511,9 @@ internal static class HermesApprovalChecks
             }
             catch (Exception failure) { return failure; }
         }
-        Check(await AnswerAt(31, "op-old", card.Id) is Exception && rig.Hermes.Approvals.Length == 0, "not offered below 32");
-        Check(await AnswerAt(32, "op-other", "hermes:other:0123456789abcdef") is Exception && rig.Hermes.Approvals.Length == 0, "another profile's message is refused");
-        Check(await AnswerAt(32, "op-new", card.Id) is MessageLink.Protocol.HermesApprovalAnswer { State: AgentApprovalStates.Approved } && rig.Hermes.Approvals.Length == 1,
-            "a client of 32 approves");
+        Check(await AnswerAsync("op-other", "hermes:other:0123456789abcdef") is BackendException { Failure: BackendFailure.InvalidResponse } && rig.Hermes.Approvals.Length == 0, "another profile's message is refused");
+        Check(await AnswerAsync("op-new", card.Id) is MessageLink.Protocol.HermesApprovalAnswer { State: AgentApprovalStates.Approved } && rig.Hermes.Approvals.Length == 1,
+            "a client approves");
         var json = System.Text.Json.JsonSerializer.Serialize(await rig.Backend.ResolveMessageAsync("hermes:mltest", card.Id), MessageLink.Protocol.ProtocolJson.Options);
         var node = JsonNode.Parse(json)!;
         Check(node["type"]!.GetValue<string>() == "approval" && node["approval"]!["state"]!.GetValue<string>() == "approved"

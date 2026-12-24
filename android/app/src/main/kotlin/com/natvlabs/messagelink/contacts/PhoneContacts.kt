@@ -1,6 +1,5 @@
 package com.natvlabs.messagelink.contacts
 
-import com.natvlabs.messagelink.protocol.ServerRefused
 import com.natvlabs.messagelink.protocol.WireJson
 import com.natvlabs.messagelink.protocol.paramsOf
 import kotlinx.coroutines.sync.Mutex
@@ -67,12 +66,7 @@ object PhoneContacts {
 
     private suspend fun once(now: () -> Now, book: () -> PhoneBook, ledger: Ledger, call: suspend (String, JsonObject?) -> JsonElement): String {
         val first = now()
-        try {
-            call(OFFER, paramsOf(OfferParams(first.on, first.setting?.account?.takeIf { first.on })))
-        } catch (e: ServerRefused) {
-            // A server before 29 answers not supported: nothing to do there.
-            return "unsupported"
-        }
+        call(OFFER, paramsOf(OfferParams(first.on, first.setting?.account?.takeIf { first.on })))
         if (!first.on) return "off"
         val account = first.setting!!.account
         val work = Work(book(), ledger, account)

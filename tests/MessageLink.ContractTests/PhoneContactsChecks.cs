@@ -83,38 +83,32 @@ internal static class PhoneContactsChecks
         await server.StartAsync();
         var lines = new StateImportChecks.Lines();
         var roots = new List<string>();
-        ProtocolClient ClientAt(string name, int protocol, ServerStateCache? cache = null)
+        ProtocolClient ClientOf(string name, ServerStateCache? cache = null)
         {
             var root = Path.Combine(Path.GetTempPath(), "messages-contacts-client-" + Guid.NewGuid().ToString("N"));
             roots.Add(root);
             var settings = new MessageLink.App.Services.RemoteSettings(server.Socket, server.Pin, server.Code());
             var token = new ClientToken(Path.Combine(root, "Server"), new XorProtector(), MessageLink.App.Services.RemoteServer.TokenFile);
             var binding = new MessageLink.App.Services.ServerBinding(Path.Combine(root, "Server", MessageLink.App.Services.RemoteServer.ServerFile), new XorProtector());
-            return new ProtocolClient(MessageLink.App.Services.RemoteServer.Connector(settings, token, binding, "0.0.0-test", name, lines.Add), "0.0.0-test", log: lines.Add,
-                protocol: protocol, minProtocol: protocol, cache: cache);
+            return new ProtocolClient(MessageLink.App.Services.RemoteServer.Connector(settings, token, binding, "0.0.0-test", name, lines.Add), "0.0.0-test", log: lines.Add, cache: cache);
         }
         try
         {
-            using var phone = ClientAt("Pixel", ProtocolVersion.PhoneContacts);
+            using var phone = ClientOf("Pixel");
             await Within(phone.ConnectAsync());
             var cache = new ServerStateCache();
-            using var pc = ClientAt("Office PC", ProtocolVersion.PhoneContacts, cache);
+            using var pc = ClientOf("Office PC", cache);
             await Within(pc.ConnectAsync());
-            using var older = ClientAt("Older PC", ProtocolVersion.PhoneContacts - 1);
-            await Within(older.ConnectAsync());
             var pcFeed = await Within(pc.SubscribeEventsAsync(null, null));
-            var olderFeed = await Within(older.SubscribeEventsAsync(null, null));
             var queue = server.Host.PhoneContacts!;
             queue.SearchWait = TimeSpan.FromMilliseconds(400);
 
-            // An older client is answered not supported, and never told the signal.
-            Check(await Throws<NotSupportedException>(() => Within(older.CallAsync<PhoneContactsStatus>(ProtocolMethods.PhoneContactsStatus))), "a client of 28 was served phoneContacts.status");
             Check((await Within(pc.CallAsync<PhoneContactsStatus>(ProtocolMethods.PhoneContactsStatus))).Phones.Count == 0, "a phone before any turned it on");
             Check((await Within(pc.CallAsync<PhoneContactRequest, PhoneContactState>(ProtocolMethods.PhoneContactsSubmit, new("r0", PhoneContactKinds.New, "Ann", "Lee", Number, "mobile")))).State
                 == PhoneContactStates.Refused, "a request with no phone to save it was kept");
             Check((await Within(pc.CallAsync<PhoneContactSearchParams, PhoneContactSearch>(ProtocolMethods.PhoneContactsSearch, new("Ann")))).State == PhoneContactSearchStates.NoPhone);
 
-            // Pushes on, the phone signed up, then the setting turned on: every device of 29 is told.
+            // Pushes on, the phone signed up, then the setting turned on: every device is told.
             using var rsa = RSA.Create(2048);
             Check(await server.Host.Pushes!.InstallAsync(ServerPageChecks.FirebaseSettings("com.natvlabs.messagelink"), ServerPageChecks.FirebaseKey(rsa)) == PushInstall.On);
             using var key = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
@@ -133,8 +127,7 @@ internal static class PhoneContactsChecks
                     if (item.Signal is { } signal) { if (signal.Name == AccountSignals.Sims) break; seen.Add(signal.Name); }
                 return seen;
             }
-            Check((await SignalsUntilMarker(pcFeed)).Contains(AccountSignals.PhoneContacts), "a PC of 29 was not told a phone turned it on");
-            Check(!(await SignalsUntilMarker(olderFeed)).Contains(AccountSignals.PhoneContacts), "a client of 28 was told a word it does not know");
+            Check((await SignalsUntilMarker(pcFeed)).Contains(AccountSignals.PhoneContacts), "the PC was not told a phone turned it on");
             var status = await Within(pc.CallAsync<PhoneContactsStatus>(ProtocolMethods.PhoneContactsStatus));
             Check(status.Phones is [{ Name: "Pixel", Account: Account, Connected: true }], "the status: " + JsonSerializer.Serialize(status, ProtocolJson.Options));
 
@@ -236,7 +229,7 @@ internal static class PhoneContactsChecks
             Check(all.All(line => !line.Contains("Ann", StringComparison.Ordinal) && !line.Contains("5550199", StringComparison.Ordinal) && !line.Contains("555 0199", StringComparison.Ordinal)
                 && !line.Contains("owner.synthetic", StringComparison.Ordinal)
                 && !line.Contains("Acme", StringComparison.Ordinal) && !line.Contains("raw-7", StringComparison.Ordinal)), "a name, number, account or contact reached a log");
-            Console.WriteLine("PASS Protocol 29 over TLS: a phone turns Save contacts from your PC on with its account and every device of 29 is told (one of 28 is not, and is answered not supported); a PC's request is kept by its id, never twice, the phone woken urgently by a push naming nothing, taken only by that phone and offered again until answered; a search wakes it urgently and runs out when unanswered; the PC's service tells an answer at once or later; turned off, nothing is offered; no name, number or account in a log");
+            Console.WriteLine("PASS Phone contacts over TLS: a phone turns Save contacts from your PC on with its account and every device is told; a PC's request is kept by its id, never twice, the phone woken urgently by a push naming nothing, taken only by that phone and offered again until answered; a search wakes it urgently and runs out when unanswered; the PC's service tells an answer at once or later; turned off, nothing is offered; no name, number or account in a log");
         }
         finally
         {

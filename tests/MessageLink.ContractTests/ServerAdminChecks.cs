@@ -72,9 +72,9 @@ internal static partial class ServerAdminChecks
             var entry = ProtocolMethods.Catalog.Single(entry => entry.Name == name);
             Check(entry.Mutation == mutation && entry.Params == parameters && entry.Result == result, name);
         }
-        Check(ProtocolDispatcher.Mismatches().Count == 0 && ProtocolVersion.ServerAdmin == 20 && ProtocolVersion.Current >= ProtocolVersion.ServerAdmin);
+        Check(ProtocolDispatcher.Mismatches().Count == 0);
         Check(AccountRemoveWords.All.All(ProtocolDispatcher.IsCodeWord), "a refusal word cannot cross as account_failed");
-        Console.WriteLine("PASS host.status, host.accounts, host.removeAccount (a journaled mutation) and devices.rename are in the catalogue and the routes (protocol 20), and every refusal word can cross");
+        Console.WriteLine("PASS host.status, host.accounts, host.removeAccount (a journaled mutation) and devices.rename are in the catalogue and the routes, and every refusal word can cross");
     }
 
     // ---- Who is served ----
@@ -85,7 +85,7 @@ internal static partial class ServerAdminChecks
         public Task<ServerStatus> StatusAsync(CancellationToken cancellationToken = default)
         {
             lock (Calls) Calls.Add("status");
-            return Task.FromResult(new ServerStatus("9.9.9", ProtocolVersion.Current, ProtocolVersion.Supported, DateTimeOffset.UnixEpoch));
+            return Task.FromResult(new ServerStatus("9.9.9", ProtocolVersion.Current, ProtocolVersion.Minimum, DateTimeOffset.UnixEpoch));
         }
         public Task<IReadOnlyList<ServerAccount>> AccountsAsync(CancellationToken cancellationToken = default)
         {
@@ -364,7 +364,7 @@ internal static partial class ServerAdminChecks
     {
         using var rig = new Rig();
         var status = rig.Admin.StatusAsync().GetAwaiter().GetResult();
-        Check(status == new ServerStatus("0.1.405", ProtocolVersion.Current, ProtocolVersion.Supported, new DateTimeOffset(2026, 10, 13, 3, 0, 0, TimeSpan.Zero), ChromeSandboxWords.Active,
+        Check(status == new ServerStatus("0.1.405", ProtocolVersion.Current, ProtocolVersion.Minimum, new DateTimeOffset(2026, 10, 13, 3, 0, 0, TimeSpan.Zero), ChromeSandboxWords.Active,
             "ghcr:google", "0123456789ab", null), status.ToString());
         // What the image says is shown only in the shape it should have; anything else is not shown.
         string? Variable(Dictionary<string, string> values, string name) => values.GetValueOrDefault(name);
@@ -396,7 +396,7 @@ internal static partial class ServerAdminChecks
             ServerAccount.Of(ServerAccountProviders.Instagram, AccountHealth.Reconnecting, true, name: "someone"),
             ServerAccount.Of(ServerAccountProviders.GoogleVoice, AccountHealth.Connected, true, VoiceKey, "+1 555 0100"),
             ServerAccount.Of(ServerAccountProviders.GoogleVoice, AccountHealth.Reconnecting, true, "0000000000000001")]), string.Join(" | ", accounts));
-        // As a client from before health reads them: connected, or saved.
+        // The word beside the health, for a client that does not know the health's: connected, or saved.
         Check(accounts.Select(account => account.State).SequenceEqual([ServerAccountStates.Connected, ServerAccountStates.Connected, ServerAccountStates.Saved,
             ServerAccountStates.Connected, ServerAccountStates.Saved]), "a row's older words");
         // Saved numbers that didn't come back at the start: given up and removable, after the listed ones, named when

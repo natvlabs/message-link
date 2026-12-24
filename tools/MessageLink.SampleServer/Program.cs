@@ -13,7 +13,7 @@ using MessageLink.SampleServer;
 // read whole is, while chats.list answers: how the phone falls back), --sync-transfers <n> (paged syncs held at once, 8; 0 holds none, so each page
 // after a sync's first says restart), --list-previews (each Messenger row's preview is a message of its own, under another id and a moment after the
 // newest, as the real Messenger backend makes it from the thread's snippet).
-// --no-hermes (no made-up Hermes, protocol 31: its two profiles, answered in this process with nothing reaching a network, and the repeat seeded in them).
+// --no-hermes (no made-up Hermes: its two profiles, answered in this process with nothing reaching a network, and the repeat seeded in them).
 // --page (the server's page drawn as one in use is, with four accounts, two devices, a tailnet and backups, none of them real; implies --ask).
 // While it runs, a line "<who> <words>" makes the first conversation whose title starts with <who> send <words>, as a new message arriving;
 // "<who> /missed" and "<who> /voicemail [transcript]" a missed call or a voicemail.
@@ -56,7 +56,7 @@ _ = Task.Run(() =>
 {
     while (!stop.IsCancellationRequested && Console.ReadLine() is { } line)
     {
-        // Add to contacts as a PC would ask it (protocol 29), for the phone's Save contacts from your PC: /contact <first> <last> <number>, /addnumber <contact> <number>,
+        // Add to contacts as a PC would ask it, for the phone's Save contacts from your PC: /contact <first> <last> <number>, /addnumber <contact> <number>,
         // /photo <number> (a small made-up picture), /nophoto <number>, /contactsearch <words>. Each prints where it stands, and /contactresults what became of them.
         if (line.StartsWith("/contact", StringComparison.Ordinal) || line.StartsWith("/addnumber", StringComparison.Ordinal) || line.StartsWith("/photo", StringComparison.Ordinal)
             || line.StartsWith("/nophoto", StringComparison.Ordinal))

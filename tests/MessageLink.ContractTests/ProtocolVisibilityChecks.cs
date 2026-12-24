@@ -10,16 +10,19 @@ using MessageLink.Protocol;
 // an account signal newer than it. Every method of the catalogue, every frame kind and every signal, at every version
 // from the floor to Current, against the version the data gives it (ProtocolMethods.Entry.Since, EventKinds.Since,
 // AccountSignals.Since); and every kept wire fixture against that data, so a version that shipped never loses what it
-// had.
+// had, and nothing says it came with the floor that the floor's release did not have.
 internal static class ProtocolVisibilityChecks
 {
     public static async Task RunAsync()
     {
         Data();
         Fixtures();
-        await MethodsAsync();
-        await GateAsync();
-        await FramesAsync();
+        Floor();
+        await WithLaterEntriesAsync(async () =>
+        {
+            await MethodsAsync();
+            await FramesAsync();
+        });
     }
 
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
@@ -35,22 +38,29 @@ internal static class ProtocolVisibilityChecks
     private static void Data()
     {
         Check(ProtocolDispatcher.Mismatches() is [], "the routes and the catalogue disagree: " + string.Join("; ", ProtocolDispatcher.Mismatches()));
-        Check(ProtocolMethods.Catalog.All(entry => entry.Since is >= ProtocolVersion.Original and <= ProtocolVersion.Current && ProtocolMethods.SinceOf(entry.Name) == entry.Since));
-        // The refusal of a version left out is a problem Mismatches names.
-        Check(ProtocolVersion.Original <= ProtocolVersion.Minimum && ProtocolVersion.Minimum <= ProtocolVersion.Supported, "the lowest a host speaks is outside the protocols");
+        Check(ProtocolMethods.Catalog.All(entry => entry.Since is >= ProtocolVersion.Minimum and <= ProtocolVersion.Current && ProtocolMethods.SinceOf(entry.Name) == entry.Since));
+        Check(ProtocolMethods.Catalog.All(entry => ProtocolMethods.Allows(entry.Name, entry.Since - 1) is false && ProtocolMethods.Allows(entry.Name, entry.Since) is true),
+            "a method is allowed below the version that brought it, or refused from it");
+        Check(Throws<ArgumentException>(() => ProtocolMethods.Allows("no.method", ProtocolVersion.Current)), "a method the catalogue does not have is allowed");
         var kinds = Constants(typeof(EventKinds)).ToHashSet(StringComparer.Ordinal);
         Check(kinds.SetEquals(EventKinds.Since.Keys), "an event kind has no version it came with, or a version names no kind");
-        Check(EventKinds.Since.Values.All(since => since is >= ProtocolVersion.Original and <= ProtocolVersion.Current));
+        Check(EventKinds.Since.Values.All(since => since is >= ProtocolVersion.Minimum and <= ProtocolVersion.Current));
         // Typing and progress are not in the server's sequence: they go only to a connection that asked for them, which
         // every version can.
-        Check(EventKinds.Since[EventKinds.Typing] == ProtocolVersion.Original && EventKinds.Since[EventKinds.Progress] == ProtocolVersion.Original, "typing or progress is gated by nothing that sends it");
+        Check(EventKinds.Since[EventKinds.Typing] == ProtocolVersion.Minimum && EventKinds.Since[EventKinds.Progress] == ProtocolVersion.Minimum, "typing or progress is gated by nothing that sends it");
         var signals = Constants(typeof(AccountSignals)).ToHashSet(StringComparer.Ordinal);
         Check(signals.SetEquals(AccountSignals.Since.Keys), "an account signal has no version it came with, or a version names no signal");
-        Check(AccountSignals.Since.Values.All(since => since is >= ProtocolVersion.Original and <= ProtocolVersion.Current));
-        Console.WriteLine($"PASS Every one of the {ProtocolMethods.Catalog.Count} methods, {kinds.Count} event kinds and {signals.Count} account signals has the protocol version it came with, inside what the host speaks");
+        Check(AccountSignals.Since.Values.All(since => since is >= ProtocolVersion.Minimum and <= ProtocolVersion.Current));
+        Console.WriteLine($"PASS Every one of the {ProtocolMethods.Catalog.Count} methods, {kinds.Count} event kinds and {signals.Count} account signals has the protocol version it came with, inside what the host speaks, and a method is allowed from that version alone");
     }
 
-    // Each held fixture (the floor's, the phone's, the installed release's) is a release's own wire: what it had must
+    private static bool Throws<T>(Action action) where T : Exception
+    {
+        try { action(); return false; }
+        catch (T) { return true; }
+    }
+
+    // Each held fixture (the floor's, the installed release's) is a release's own wire: what it had must
     // have come at its version or before, or a client of it would be refused it now.
     private static void Fixtures()
     {
@@ -75,6 +85,38 @@ internal static class ProtocolVisibilityChecks
         }
         Check(problems.Count == 0, "a version that shipped would be refused what it had: " + string.Join("; ", problems.Take(40)));
         Console.WriteLine($"PASS Each held wire fixture ({string.Join(", ", ProtocolSupportWindowChecks.Held)}) has every method, event kind and signal it named at its own version or before, so no client of it is refused what it had");
+    }
+
+    // Whatever says it came with the floor or before is in the floor's own wire. A new method, event kind, signal or
+    // category that kept such a number would be asked of a server, or handed to a client, that never heard of it.
+    private static void Floor()
+    {
+        var wire = JsonNode.Parse(File.ReadAllText(ProtocolSupportWindowChecks.FixturePath(ProtocolVersion.Minimum)))!.AsObject();
+        var signals = wire["words"]!["AccountSignals"]!.AsObject().Select(word => word.Value!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+        var missing = ProtocolMethods.Catalog.Where(entry => entry.Since <= ProtocolVersion.Minimum && !wire["methods"]!.AsObject().ContainsKey(entry.Name)).Select(entry => entry.Name)
+            .Concat(EventKinds.Since.Where(kind => kind.Value <= ProtocolVersion.Minimum && !wire["events"]!.AsObject().ContainsKey(kind.Key)).Select(kind => "event " + kind.Key))
+            .Concat(AccountSignals.Since.Where(signal => signal.Value <= ProtocolVersion.Minimum && !signals.Contains(signal.Key)).Select(signal => "signal " + signal.Key))
+            .Concat(SharedCategories.All.Select(category => (Key: category.Category + "|" + (category.Row ?? "*"), category.Since))
+                .Where(category => category.Since <= ProtocolVersion.Minimum && !wire["categories"]!.AsObject().ContainsKey(category.Key)).Select(category => "category " + category.Key)).ToArray();
+        Check(missing.Length == 0, $"not in the wire of protocol {ProtocolVersion.Minimum}, so newer than it: " + string.Join("; ", missing));
+        Console.WriteLine($"PASS Every method, event kind, signal and shared category that says it came with protocol {ProtocolVersion.Minimum} or before is in that release's own wire");
+    }
+
+    // ---- Something to hold back ----
+
+    // A server holds back only what is newer than the floor, which no method or event kind has to be: one of each is said
+    // to have come with Current while the connections below ask for it. The suites of one process run one at a time
+    // (HarnessRun).
+    private const string LaterMethod = ProtocolMethods.ChatsGet, LaterKind = EventKinds.CaughtUp;
+
+    private static async Task WithLaterEntriesAsync(Func<Task> checks)
+    {
+        var methods = (Dictionary<string, int>)typeof(ProtocolMethods).GetField("BySince", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        var kinds = (Dictionary<string, int>)EventKinds.Since;
+        var (method, kind) = (methods[LaterMethod], kinds[LaterKind]);
+        methods[LaterMethod] = kinds[LaterKind] = ProtocolVersion.Current;
+        try { await checks(); }
+        finally { methods[LaterMethod] = method; kinds[LaterKind] = kind; }
     }
 
     // ---- The methods ----
@@ -213,57 +255,16 @@ internal static class ProtocolVisibilityChecks
                     if (!asked.TryGetValue(response.Id, out var entry)) continue;
                     answered++;
                     var refused = response.Error is { Code: ProtocolErrorCodes.NotSupported };
-                    if (refused != version < entry.Since)
-                        problems.Add($"{entry.Name} (since {entry.Since}) was {(refused ? "refused to" : "served to")} a client of {version}");
+                    var since = ProtocolMethods.SinceOf(entry.Name);
+                    if (refused != version < since)
+                        problems.Add($"{entry.Name} (since {since}) was {(refused ? "refused to" : "served to")} a client of {version}");
                 }
                 calls += answered;
             }
             await Within(serving).ContinueWith(_ => { });
         }
         Check(problems.Count == 0, "the host's answers do not follow the versions: " + string.Join("; ", problems.Take(40)));
-        Console.WriteLine($"PASS Every one of the {ProtocolMethods.Catalog.Count} methods, asked by a client of each protocol from {ProtocolVersion.Supported} to {ProtocolVersion.Current} of a host with every port ({calls} calls), is refused as not supported before the version that brought it and served from it");
-    }
-
-    // The client's half: a connection says what it may use from the catalogue alone, so no caller compares versions by
-    // hand. Every method and every feature riding on one, on a real client greeted at each version: unknown before the
-    // greeting, refused below its Since, allowed from it.
-    private static async Task GateAsync()
-    {
-        var features = ProtocolMethods.Features;
-        Check(features.Count > 0 && features.Distinct().Count() == features.Count, "the features are not each named once");
-        foreach (var feature in features)
-            Check(ProtocolMethods.SinceOf(feature.Method) is { } since && feature.Since > since && feature.Since <= ProtocolVersion.Current && ProtocolVersion.Names(feature.Since),
-                $"{feature.Method} {feature.Field} rides on no method older than it, or on a version that brought nothing");
-        Check(Throws<ArgumentException>(() => ProtocolMethods.Allows("no.method", ProtocolVersion.Current)), "a method the catalogue does not have is allowed");
-        using var events = new EventLog(new Quiet());
-        using var uploads = new UploadStore();
-        var services = EveryPort(events, uploads);
-        var problems = new List<string>();
-        for (var version = ProtocolVersion.Minimum; version <= ProtocolVersion.Current; version++)
-        {
-            var (channel, server) = LoopbackChannel.CreatePair();
-            var serving = new ProtocolDispatcher(server, services, "9.9.9").Start();
-            using (var client = new ProtocolClient(channel, "0.1.404", protocol: version))
-            {
-                if (ProtocolMethods.Catalog.Any(entry => client.Speaks(entry.Name) is not null) || features.Any(feature => client.Speaks(feature) is not null))
-                    problems.Add($"a client of {version} answered before its greeting");
-                await Within(client.ConnectAsync());
-                Check(client.Version == version, $"a client of {version} was not served at its own version");
-                foreach (var entry in ProtocolMethods.Catalog)
-                    if (client.Speaks(entry.Name) != version >= entry.Since) problems.Add($"{entry.Name} (since {entry.Since}) at {version}");
-                foreach (var feature in features)
-                    if (client.Speaks(feature) != version >= feature.Since) problems.Add($"{feature.Method} {feature.Field} (since {feature.Since}) at {version}");
-            }
-            await Within(serving).ContinueWith(_ => { });
-        }
-        Check(problems.Count == 0, "the gate does not follow the catalogue: " + string.Join("; ", problems.Take(40)));
-        Console.WriteLine($"PASS A client asks the catalogue whether its server can take each of the {ProtocolMethods.Catalog.Count} methods and {features.Count} features, greeted at each protocol from {ProtocolVersion.Minimum} to {ProtocolVersion.Current}: unknown before its greeting, refused below the version that brought it, allowed from it");
-    }
-
-    private static bool Throws<T>(Action action) where T : Exception
-    {
-        try { action(); return false; }
-        catch (T) { return true; }
+        Console.WriteLine($"PASS Every one of the {ProtocolMethods.Catalog.Count} methods, asked by a client of each protocol from {ProtocolVersion.Minimum} to {ProtocolVersion.Current} of a host with every port ({calls} calls), is refused as not supported before the version that brought it and served from it");
     }
 
     // ---- The frames and signals ----
@@ -292,6 +293,8 @@ internal static class ProtocolVisibilityChecks
                 events.AppendHistory((HistoryChange)Sample(typeof(HistoryChange))!);
                 events.AppendRow((HistoryRowChange)Sample(typeof(HistoryRowChange))!);
                 foreach (var signal in AccountSignals.Since.Keys) events.AppendSignal(new AccountSignal(signal));
+                // A signal nobody gave a version goes to the newest connections only.
+                events.AppendSignal(new AccountSignal("unlisted"));
                 // The end of this round: a state of its own, which every version is sent.
                 var end = ProtocolTransportChecks.FakeState() with { Revisions = new AccountRevisions(Messenger: 5000 + version) };
                 events.AppendState(end);
@@ -310,10 +313,11 @@ internal static class ProtocolVisibilityChecks
                 foreach (var (signal, since) in AccountSignals.Since)
                     if (signals.Contains(signal) != version >= since)
                         problems.Add($"signal {signal} (since {since}) was {(signals.Contains(signal) ? "sent to" : "kept from")} a client of {version}");
+                if (signals.Contains("unlisted") != (version == ProtocolVersion.Current)) problems.Add($"a signal with no version was {(signals.Contains("unlisted") ? "sent to" : "kept from")} a client of {version}");
             }
             await Within(serving).ContinueWith(_ => { });
         }
         Check(problems.Count == 0, "the feed does not follow the versions: " + string.Join("; ", problems.Take(40)));
-        Console.WriteLine($"PASS A client of each protocol from {ProtocolVersion.Minimum} to {ProtocolVersion.Current} is sent every event kind and account signal from the version that brought it, and none before");
+        Console.WriteLine($"PASS A client of each protocol from {ProtocolVersion.Minimum} to {ProtocolVersion.Current} is sent every event kind and account signal from the version that brought it, and none before; a signal with no version goes to the newest alone");
     }
 }

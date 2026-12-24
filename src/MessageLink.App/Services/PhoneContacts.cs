@@ -3,9 +3,9 @@ using MessageLink.Protocol;
 namespace MessageLink.App.Services;
 
 /// <summary>
-/// Contacts saved through the phone, from this PC (protocol 29): Add to contacts, Existing contact and a contact's photo are handed to the
+/// Contacts saved through the phone, from this PC: Add to contacts, Existing contact and a contact's photo are handed to the
 /// Message Link Server, and a phone with "Save contacts from your PC" on writes them into its Google account, which Google syncs. This PC never talks to Google
-/// about contacts. Offered only while such a phone is joined; a PC with no server, or a server below 29, offers nothing.
+/// about contacts. Offered only while such a phone is joined; a PC with no server, or a server that does not offer it, offers nothing.
 /// </summary>
 /// <remarks>
 /// A request is submitted once, by an id made for the person's one action. When the phone answers within <see cref="Settle"/> its answer is what the person is
@@ -37,19 +37,16 @@ internal sealed class PhoneContacts
     /// <summary>The status changed (the signal, or a connection): Settings reads it again.</summary>
     public event EventHandler? Changed;
 
-    /// <summary>Whether the server this PC uses is known to be older than protocol 29, so it cannot save contacts at all.</summary>
-    public bool TooOld => Follow()?.Speaks(ProtocolMethods.PhoneContactsStatus) is false;
-
     /// <summary>Whether this PC uses a server at all (the Contacts card shows only then).</summary>
     public bool HasServer => seams() is not null;
 
     /// <summary>The phone requests go to (the last turned on), or null when none is joined with the setting on, or the server cannot say.</summary>
     public async Task<ContactsPhone?> PhoneAsync(CancellationToken cancellationToken = default) => (await StatusAsync(cancellationToken).ConfigureAwait(false))?.Phones.FirstOrDefault();
 
-    /// <summary>The server's status, read again when older than <see cref="StatusAge"/>; null with no server, below 29, or unreadable.</summary>
+    /// <summary>The server's status, read again when older than <see cref="StatusAge"/>; null with no server, one that does not offer it, or unreadable.</summary>
     public async Task<PhoneContactsStatus?> StatusAsync(CancellationToken cancellationToken = default)
     {
-        if (Follow() is not { } client || client.Speaks(ProtocolMethods.PhoneContactsStatus) is false) return null;
+        if (Follow() is not { } client) return null;
         lock (gate) if (status is not null && DateTimeOffset.UtcNow - statusAt < StatusAge) return status;
         try
         {
@@ -59,7 +56,7 @@ internal sealed class PhoneContacts
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
-            // Below 29 the server answers not supported: nothing is offered.
+            // A server that does not offer it answers not supported: nothing is offered.
             log($"phone contacts status outcome=failed type={failure.GetType().Name}");
             return null;
         }
@@ -77,7 +74,7 @@ internal sealed class PhoneContacts
         try { state = await new PhoneContactsProxy(client).SubmitAsync(request, cancellationToken).ConfigureAwait(false); }
         catch (NotSupportedException)
         {
-            // A server below 29, or one that stopped offering it: nothing was kept.
+            // The server does not offer it: nothing was kept.
             log($"phone contacts submit kind={request.Kind} outcome=not_supported");
             return new PhoneContactState(request.Id, PhoneContactStates.Refused);
         }

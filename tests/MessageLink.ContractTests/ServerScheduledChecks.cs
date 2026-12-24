@@ -55,7 +55,7 @@ internal static partial class ServerScheduledChecks
         await CrashBetweenSendingAndAnswerAsync();
         await FireWithEveryClientClosedAsync();
         await CancelRacesFireAsync();
-        await OldClientHermesLineHoldsThroughACancelAsync();
+        await SendNowMeetsACancelThatFailsAsync();
         await RefusedCreateSurvivesARestartAsync();
         await DiscardSurvivesARestartAsync();
         await EditAsync();
@@ -112,7 +112,7 @@ internal static partial class ServerScheduledChecks
         await ReviewOrdinarySendCrashIsSharedAsync();
         await OfflineRefusedAsync();
         await FilesScheduledFromADeviceAsync();
-        await FilesReadAndEditByVersionAsync();
+        await FilesReadAndTakenBackAsync();
     }
 
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
@@ -244,7 +244,6 @@ internal static partial class ServerScheduledChecks
         public ServerScheduledSends Scheduled => server.Server.Scheduled;
         /// <summary>Nothing is listening: a connection is refused.</summary>
         public bool Down { get => server.Down; set => server.Down = value; }
-        public int Highest { get => server.Highest; set => server.Highest = value; }
         /// <summary>The key the server has now (null: nothing signed in), and how many reads of it fail
         /// first.</summary>
         public Func<string?> LiveKey { get; set; } = () => LocalKey;
@@ -422,9 +421,9 @@ internal static partial class ServerScheduledChecks
         public Outbox Outbox => client.Outbox;
         public List<string> Changes { get; } = [];
 
-        public Device(Host host, int protocol = ProtocolVersion.Current, Func<ScheduledProxy, IScheduledCommands>? commands = null)
+        public Device(Host host, Func<ScheduledProxy, IScheduledCommands>? commands = null)
         {
-            client = new TestClient(host.Connect, folder.Path, protocol, commands is null ? null : scheduled => commands((ScheduledProxy)scheduled), Sender,
+            client = new TestClient(host.Connect, folder.Path, commands is null ? null : scheduled => commands((ScheduledProxy)scheduled), Sender,
                 clock: host.Clock, drawsReadHere: true, readHereDelay: TimeSpan.Zero);
             Sends.Changed += (_, chatId) => { lock (Changes) Changes.Add(chatId); };
         }
@@ -771,7 +770,7 @@ internal static partial class ServerScheduledChecks
             && SharedCategories.VoiceLinks is { Row: "voice-links", HostOwned: true, Since: ProtocolVersion.VoiceLinks }
             && SharedCategories.All.Single(found => found == SharedCategories.Repeat) is { Row: null, HostOwned: true, Since: ProtocolVersion.Hermes } && SharedCategories.All.Single(found => found == SharedCategories.Refused) is { Row: null, HostOwned: true, Since: ProtocolVersion.ServerScheduled });
         var key = SharedCategories.Scheduled.KeyOf(Profile, "host:scheduled:op");
-        Check(SharedCategories.Match(key, Profile) is { HostOwned: true } && SharedCategories.Match(key, Profile, protocol: 8) is null && SharedCategories.MayBeShared(key));
+        Check(SharedCategories.Match(key, Profile) is { HostOwned: true } && SharedCategories.MayBeShared(key));
         // The in-process schedule's whole-list row shares the prefix and is no part of it: a replica never sends it,
         // drops it for a snapshot or takes a server's row over it.
         var legacy = PrivateState.KeyOf(Profile, "scheduled", "all");
@@ -988,33 +987,32 @@ internal static partial class ServerScheduledChecks
         Console.WriteLine("PASS Scheduled sends: a Cancel that meets the fire either wins and nothing is sent, or finds the message sending, and a command on a row that moved is a conflict, not a failure");
     }
 
-    // An older client's send-now of a Hermes message met a cancel whose save was pending: the dispatcher asked for the
-    // message's conversation outside the message's gate, found nothing while the cancel had it out of the list, and the
-    // failed save put it back for the send-now to send.
-    private static async Task OldClientHermesLineHoldsThroughACancelAsync()
+    // A Send now that comes while a cancel's save is pending waits for the message's own gate: the cancel has it out of
+    // the list, the save fails and puts it back, and only then is it found, and sent once.
+    private static async Task SendNowMeetsACancelThatFailsAsync()
     {
         using var host = new Host();
         await host.Scheduled!.StartAsync();
         var created = await host.Scheduled.CreateAsync(new ScheduledCreateParams("op-hermes", "hermes:mltest", Words, Start.AddHours(1)));
         Check(created.Status == ScheduledStatuses.Done, "the Hermes message was not kept");
         // The cancel reads the key for the row's rev, then for its save: the save's read is held, then fails, so the
-        // message is out of the list while the send-now comes and back once the cancel ends.
+        // message is out of the list while the Send now comes and back once the cancel ends.
         TaskCompletionSource? save = null;
         host.KeyRead = () => save ??= host.HoldKey();
         var cancel = host.CancelNowAsync(created.Id!);
         await Until(() => save is not null && host.KeyHoldReached, "the cancel's save");
         host.KeyRead = null;
-        using var old = new ProtocolClient(host.Connect, "0.0.0-test", protocol: ProtocolVersion.Hermes - 1);
-        var sendNow = old.MutateAsync<ScheduledCommandParams, ScheduledAnswer>(ProtocolMethods.ScheduledSendNow, new ScheduledCommandParams("sn-old-hermes", created.Id!, created.Rev));
-        // Fixed: the older client's request is parked behind the held save with no signal that it got there.
+        using var client = new ProtocolClient(host.Connect, "0.0.0-test");
+        var sendNow = client.MutateAsync<ScheduledCommandParams, ScheduledAnswer>(ProtocolMethods.ScheduledSendNow, new ScheduledCommandParams("sn-hermes", created.Id!, created.Rev));
+        // Fixed: the request is parked behind the held save with no signal that it got there.
         await Task.Delay(200);
+        Check(!sendNow.IsCompleted && host.Provider.Sends == 0, "the Send now did not wait for the cancel");
         save!.SetException(new IOException("The key could not be read."));
         Check((await cancel).Status == ScheduledStatuses.Refused, "the cancel's save did not fail");
         var answer = await sendNow;
-        await host.Scheduled.Idle;
-        Check(answer is { Status: ScheduledStatuses.Refused, Message.Text: "Update Message Link to write to Hermes." }, "an older client's send-now of a Hermes message answered " + answer.Status);
-        Check(host.Provider.Sends == 0 && (await host.RowsAsync()).Length == 1, "an older client sent a Hermes message early past a cancel's failed save");
-        Console.WriteLine("PASS Scheduled sends: an older client's send-now of a Hermes message is refused under the message's own gate, a cancel's failed save in between");
+        await Until(async () => (await host.RowsAsync()).Length == 0, "the message to leave the schedule");
+        Check(answer.Status == ScheduledStatuses.Done && host.Provider.Sends == 1, "a Send now behind a cancel that failed answered " + answer.Status);
+        Console.WriteLine("PASS Scheduled sends: a Send now that meets a cancel whose save fails waits for it, then sends the message once");
     }
 
     // A refused create whose answer was lost, asked after the server restarted: the journal kept "done" and dropped the
@@ -1246,15 +1244,15 @@ internal static partial class ServerScheduledChecks
 
     private static async Task HostWithoutSchedulerAsync()
     {
-        // A host of version 9 with no schedule of its own (the loopback's host, a server without the option): the
-        // methods are not supported, said in the client's words.
+        // A host with no schedule of its own (the loopback's host, a server without the option): the methods are not
+        // supported, said in the client's words.
         using var host = new Host(schedules: false);
         using var device = new Device(host);
         await device.ReadyAsync();
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => device.Sends.ScheduleAsync(Chat, Words, Start.AddHours(1)));
         Check(refused.Message == ScheduledServerLink.UnsupportedSentence, refused.Message);
         Check(device.Sends.All.Count == 0 && device.Sender.Sends == 0 && host.Provider.Sends == 0);
-        Console.WriteLine("PASS Scheduled sends: a host of version 9 with no schedule refuses scheduling in a sentence of its own and nothing is kept");
+        Console.WriteLine("PASS Scheduled sends: a host with no schedule refuses scheduling in a sentence of its own and nothing is kept");
     }
 
     // ---- Create is journaled by its operation id ----
@@ -1449,6 +1447,14 @@ internal static partial class ServerScheduledChecks
         string Key(string id) => SharedCategories.Scheduled.KeyOf(Profile, id);
         var numbered = JsonSerializer.SerializeToUtf8Bytes(late);
         Check(ScheduledRowJson.Read(numbered) is null && ScheduledRowJson.ReadSaved(numbered) == late, "a numbered row read as a client reads one");
+        // The numbers themselves, which only rows and backups saved by those servers hold: one that moved would open a send that may have gone out as one
+        // still to send.
+        var zero = System.Text.Encoding.UTF8.GetString(JsonSerializer.SerializeToUtf8Bytes(waiting));
+        string Renamed(string field, int number) => System.Text.Encoding.UTF8.GetString(
+            ScheduledRowJson.Write(ScheduledRowJson.ReadSaved(System.Text.Encoding.UTF8.GetBytes(zero.Replace($"\"{field}\":0", $"\"{field}\":{number}", StringComparison.Ordinal)))!));
+        foreach (var (field, words) in new[] { ("State", "waiting sending notSent"), ("Reason", "none closed offline refused late account scheduling moved unconfirmed") })
+            foreach (var (number, word) in words.Split(' ').Index())
+                Check(Renamed(field, number).Contains($"\"{field}\":\"{word}\"", StringComparison.Ordinal), $"a saved {field} of {number} no longer reads as {word}");
         await host.Store.WriteOwnBatchAsync([(Key(late.Id), numbered), (Key(waiting.Id), JsonSerializer.SerializeToUtf8Bytes(waiting))], pin: true, makes: [late.Id, waiting.Id]);
         await host.CrashAsync();
         async Task<Dictionary<string, (string Json, long Rev)>> Stored() =>

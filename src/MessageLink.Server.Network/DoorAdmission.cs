@@ -121,7 +121,7 @@ internal static class DoorAdmission
         }
         if (request.Join is ["1"])
         {
-            // Asking to join (protocol 21), from the home network only, as the page is: nobody elsewhere may put a
+            // Asking to join, from the home network only, as the page is: nobody elsewhere may put a
             // request in front of the server's owner. Only the page answers one, so a server without a page ready says
             // so at once, and a device pairs with the printed code.
             if (!request.Trusted()) return DoorDecision.Refuse(Forbidden, "join_not_home");

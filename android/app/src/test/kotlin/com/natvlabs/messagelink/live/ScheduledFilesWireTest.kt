@@ -40,7 +40,7 @@ class ScheduledFilesWireTest {
         assertEquals(2.5, row.filesLeft.single().second.durationSeconds!!, 0.0)
         assertEquals("", row.textLeft)
         assertEquals(com.natvlabs.messagelink.model.Scheduled.NotSentRefused, row.status)
-        // A row of words alone, as an older server writes it, has nothing more to go.
+        // A row of words alone has nothing more to go.
         val words = RowJson.decodeFromString(ScheduledRow.serializer(), """{"Id":"x","ChatId":"chat","Text":"Hi","Due":"2026-11-30T20:00:00+00:00","State":"waiting","Reason":"none"}""")
         assertEquals(emptyList<Pair<Int, Any>>(), words.filesLeft)
         assertEquals("Hi", words.textLeft)

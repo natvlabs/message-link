@@ -14,7 +14,7 @@ namespace MessageLink.SampleServer;
 /// <param name="Say">What a person running it reads: the address, the fingerprint, each request to join with its codes.</param>
 /// <param name="Scale">More made-up conversations and one long history, to measure a client against; null for the sample alone.</param>
 /// <param name="Page">The server's page drawn as one in use is (<see cref="SamplePage"/>).</param>
-/// <param name="NoHermes">Leave out the made-up Hermes (<see cref="SampleHermes"/>) and its repeats, as a server from before protocol 31.</param>
+/// <param name="NoHermes">Leave out the made-up Hermes (<see cref="SampleHermes"/>) and its repeats, as a server with no Hermes profile.</param>
 internal sealed record SampleHostOptions(string DataFolder, string BindAddress = "127.0.0.1", int Port = SampleHostOptions.DefaultPort, bool AutoApprove = true,
     SampleProvider.Pace? Pace = null, Action<string>? Log = null, Action<string>? Say = null, SampleScale? Scale = null, bool SyncFails = false,
     int SyncTransfers = ConversationSync.MaxTransfers, bool ListPreviews = false, bool Page = false, bool MultipleAccounts = false, bool NoHermes = false)
@@ -75,7 +75,7 @@ internal sealed class SampleHost : IAsyncDisposable
         var protector = new OpenProtector();
         var world = new SampleWorld(scale: options.Scale, listPreviews: options.ListPreviews, multipleAccounts: options.MultipleAccounts);
         var provider = new SampleProvider(world, options.Pace);
-        // Hermes's two made-up profiles, answered in this process (protocol 31).
+        // Hermes's two made-up profiles, answered in this process.
         var hermesTyping = new CancellationTokenSource();
         var hermes = options.NoHermes ? null : await SampleHermes.StartAsync(options.DataFolder, protector, options.Pace ?? SampleProvider.Pace.Human, log).ConfigureAwait(false);
         if (hermes is not null) provider.Attach(hermes, hermesTyping.Token);
@@ -88,8 +88,7 @@ internal sealed class SampleHost : IAsyncDisposable
         var server = ProtocolServer.Compose(new ServerCoreOptions(
             new ServerConversations(provider, provider, Peek: null, Windows: null, provider, provider, provider, provider, provider, provider, provider, provider),
             new ProtocolServices(Backend: provider, Contacts: provider, FrequentContacts: provider, Groups: provider, ReadState: provider, Settings: provider,
-                Deletion: provider, Media: provider, Typing: provider, GoogleAccount: new SampleGoogleAccount(world, GoogleState))
-            { RequiredProtocol = () => options.MultipleAccounts ? ProtocolVersion.MultipleAccounts : ProtocolVersion.Minimum },
+                Deletion: provider, Media: provider, Typing: provider, GoogleAccount: new SampleGoogleAccount(world, GoogleState)),
             provider, new FixedIdentity(LocalKey, world), shared, new MessageLink.Storage.HistoryDatabase(Data("history.db"), protector), new RunJournal(),
             new ServerUnarchive(new PrivateState(new MessageLink.Storage.SqlitePrivateStateStore(Data("Server", "state.db"), protector), () => shared.ProfileAsync())),
             new ServerScheduled(Files: new MessageLink.Storage.ScheduledFileStore(Data("scheduled-files.db"), protector)), syncStore, Data("Server", "uploads"),

@@ -1,8 +1,5 @@
 package com.natvlabs.messagelink.contacts
 
-import com.natvlabs.messagelink.protocol.ErrorCodes
-import com.natvlabs.messagelink.protocol.ProtocolError
-import com.natvlabs.messagelink.protocol.ServerRefused
 import com.natvlabs.messagelink.protocol.WireJson
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
@@ -141,7 +138,7 @@ class PhoneContactsTest {
         assertEquals(PhoneContacts.REFUSED, PhoneContacts.Work(book, Memory(), account).answer(new()).outcome)
     }
 
-    // The run over the wire: off says so and takes nothing; on takes and answers each; a server before 29 is let be.
+    // The run over the wire: off says so and takes nothing; on takes and answers each.
     @Test fun servesOverTheWire() = runTest {
         val calls = mutableListOf<String>()
         val answers = mutableListOf<JsonObject>()
@@ -165,8 +162,6 @@ class PhoneContactsTest {
         assertEquals("served count=1", PhoneContacts.serve({ PhoneContacts.Now(PhoneContacts.Setting(account), true) }, { book }, Memory(), ::call))
         assertEquals(listOf(PhoneContacts.OFFER, PhoneContacts.TAKE, PhoneContacts.DONE, PhoneContacts.TAKE), calls)
         assertEquals("saved", answers.single()["outcome"]!!.jsonPrimitive.content)
-        val older: suspend (String, JsonObject?) -> JsonElement = { _, _ -> throw ServerRefused(ProtocolError(ErrorCodes.NotSupported)) }
-        assertEquals("unsupported", PhoneContacts.serve({ PhoneContacts.Now(PhoneContacts.Setting(account), true) }, { book }, Memory(), older))
     }
 
     // Two batches drained in one run; the switch turned off during it stops the writes there.

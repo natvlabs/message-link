@@ -68,8 +68,8 @@ public sealed class SharedRowRules<T> where T : class
 /// <para>A value is never changed in place: a change returns a new one (or the same one, for no change), so <see cref="Value"/> can be read from any thread.</para>
 /// <para>A write carries the value as it stands when it is taken, with the newest change's tag, so several changes may ride one write. A write that fails
 /// fails every change it carried, and the next write is taken only once the value no longer holds them.</para>
-/// <para>A change made while the server does not keep the row (an older server, or before the first connection settles) is kept for the run, made over the
-/// server's row when it comes, and retired when a write holding it is confirmed; it is not counted as unconfirmed.</para>
+/// <para>A change made while the server does not keep the row (before the first connection settles, or a server that does not offer it) is kept for the run,
+/// made over the server's row when it comes, and retired when a write holding it is confirmed; it is not counted as unconfirmed.</para>
 /// <para>A load and a catch-up never overlap (one gate): a server row the replica takes while a load is still on its way is handed over only once that load
 /// has put its older row in place, so the load never puts the older one back over it.</para>
 /// </remarks>

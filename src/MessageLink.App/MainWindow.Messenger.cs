@@ -66,7 +66,7 @@ public sealed partial class MainWindow
             accounts.Add(new MessageLink.Core.Backend.ChatAccount(instagramState.AccountId ?? "instagram:pending",
                 MessageLink.App.Services.Instagram.InstagramIdentity.Network,
                 "Instagram", instagramState.Connected ? "Connected" : "Signed in", "", "instagram"));
-        // Each Hermes profile is a filter of its own once there are two (protocol 31). Never in MessagingAccounts: New chat starts nothing on Hermes.
+        // Each Hermes profile is a filter of its own once there are two. Never in MessagingAccounts: New chat starts nothing on Hermes.
         accounts.AddRange(HermesFilterAccounts());
         Chats.SetAccounts(accounts);
         Merges.SetAccounts(accounts);

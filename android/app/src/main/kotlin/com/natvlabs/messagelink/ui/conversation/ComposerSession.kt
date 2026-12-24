@@ -31,8 +31,6 @@ interface ComposerPort {
     fun send(chatId: String, text: String, via: Member, replyTo: String?): String
     fun sendFiles(chatId: String, files: List<OutgoingFile>, caption: String, via: Member): List<String>
     fun schedule(chatId: String, text: String, due: LocalDateTime, via: Member, replyTo: String?, files: List<OutgoingFile>)
-    /** Send later takes photos and files too (a server of protocol 37); otherwise words only. */
-    val schedulesFiles: Boolean
     fun saveEdit(chatId: String, edit: MessageEdit, words: String)
     suspend fun fileRefusal(chatId: String, via: Member, file: OutgoingFile): String?
     /** As [fileRefusal], for a file described without its bytes. */
@@ -288,15 +286,6 @@ class ComposerSession(
     fun prepareFiles() { via?.let { port.prepareFiles(chatId, it, attached.value) } }
 
     /**
-     * Against a server below protocol 37 Send later carries words only, so a time and a file can't stand together. Dropped and said at once: left set, it
-     * would hide while the file was here, the send would go now, and it would come back to hold the next message.
-     */
-    fun filesChanged(): String? {
-        if (attached.value.isNotEmpty() && schedule.value != null && !port.schedulesFiles) { schedule.value = null; return SEND_LATER_WORDS_ONLY }
-        return null
-    }
-
-    /**
      * Files with no other copy, with the files already here: those a Send later's Edit took back (one refused, or taken back for a screen that had left, is a Not sent row instead), or
      * what the app's own camera took, whose cache copy is gone once read.
      */
@@ -367,8 +356,6 @@ class ComposerSession(
         // Files that came while a reply was chosen (a share, a voice message): nothing goes until one of the two is let go.
         if (attached.value.isNotEmpty() && reply.value != null) return Send.Refused(NO_REPLY_SEND)
         val later = schedule.value ?: return Send.Now
-        // A time chosen with files on a server that keeps words only: never sent now instead, which is not what was asked.
-        if (attached.value.isNotEmpty() && !port.schedulesFiles) return Send.Refused(FILES_LATER_UNSUPPORTED)
         if (!later.isAfter(now())) return Send.Refused(PAST_TIME)
         return Send.Later(later)
     }
@@ -443,7 +430,5 @@ class ComposerSession(
         const val NO_REPLY_SEND = "A file can't be sent as a reply. Cancel the reply first."
         const val EMPTY_EDIT = "An edit can't leave the message empty. Cancel to keep it as it is."
         const val PAST_TIME = "Choose a time that hasn't passed yet."
-        const val FILES_LATER_UNSUPPORTED = "Message Link Server needs an update to send photos and files later. Clear the time to send them now."
-        const val SEND_LATER_WORDS_ONLY = "Send later takes words only, so this will send right away."
     }
 }

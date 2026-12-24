@@ -73,40 +73,32 @@ class ReplicaTest {
         assertEquals(4L, replica.rev("draft:$digest"))
     }
 
-    // A row that came by size is read under both names, so a reconnect to a server on the other side of 35 still finds it; the newest rev of the two answers.
+    // A key the server does not answer for has no row there now, and each key is asked for once.
     @Test
-    fun aRefusedRowIsFetchedUnderBothNames() = runBlocking {
-        val digest = "D".repeat(64)
+    fun aFetchedKeyWithNoAnswerHasNoRow() = runBlocking {
+        val refused = "refused:${"D".repeat(64)}"
+        val draft = "draft:${"D".repeat(64)}"
         val asked = ArrayList<String>()
         val fetching = Replica { _, params ->
             val keys = params!!["keys"]!!.jsonArray.map { it.jsonPrimitive.content }
             asked += keys
-            val rows = keys.mapNotNull { key ->
-                when (key) {
-                    "outbox:$digest" -> SharedRow(key, 7, JsonPrimitive(1))
-                    "refused:$digest" -> SharedRow(key, 5, JsonPrimitive(0))
-                    else -> null
-                }
-            }
+            val rows = keys.filter { it == refused }.map { SharedRow(it, 7, JsonPrimitive(1)) }
             com.natvlabs.messagelink.protocol.WireJson.encodeToJsonElement(com.natvlabs.messagelink.protocol.StateGetResult.serializer(), com.natvlabs.messagelink.protocol.StateGetResult(rows))
         }
-        val got = fetching.fetch(listOf("outbox:$digest", "draft:$digest"))
-        assertEquals(setOf("refused:$digest", "outbox:$digest", "draft:$digest"), asked.toSet())
-        assertEquals(SharedRow("refused:$digest", 7, JsonPrimitive(1)), got.single { it.key == "refused:$digest" })
-        assertTrue("a key no server answered for has no row", got.single { it.key == "draft:$digest" }.deleted)
+        val got = fetching.fetch(listOf(refused, draft, refused))
+        assertEquals(listOf(refused, draft), asked)
+        assertEquals(SharedRow(refused, 7, JsonPrimitive(1)), got.single { it.key == refused })
+        assertTrue("a key the server did not answer for has no row", got.single { it.key == draft }.deleted)
         assertEquals(2, got.size)
     }
 
-    // A server below 35 names the refused sends outbox:: a row it writes and the tombstone of one it dismisses both land on this build's name.
+    // A dismissal made on another device takes the row held here, and its rev is the one a later write names.
     @Test
-    fun anOlderServersRefusedRowsAreReadUnderTheNewName() = runBlocking {
-        val digest = "B".repeat(64)
-        replica.seed(mapOf("refused:$digest" to JsonPrimitive(1)), SharedPosition("e1", 4), mapOf("refused:$digest" to 3L))
-        assertTrue(replica.apply(SharedChange("e1", 5, listOf(SharedRow("outbox:$digest", 5, deleted = true)))))
-        assertEquals("the dismissal reached the cached row", null, replica["refused:$digest"])
-        assertEquals(5L, replica.rev("refused:$digest"))
-        assertTrue(replica.apply(SharedChange("e1", 6, listOf(SharedRow("outbox:${"C".repeat(64)}", 6, JsonPrimitive(2))))))
-        assertEquals(JsonPrimitive(2), replica["refused:${"C".repeat(64)}"])
-        assertEquals(null, replica["outbox:${"C".repeat(64)}"])
+    fun aDeletedRowGoesAndItsRevStays() = runBlocking {
+        val refused = "refused:${"B".repeat(64)}"
+        replica.seed(mapOf(refused to JsonPrimitive(1)), SharedPosition("e1", 4), mapOf(refused to 3L))
+        assertTrue(replica.apply(SharedChange("e1", 5, listOf(SharedRow(refused, 5, deleted = true)))))
+        assertEquals(null, replica[refused])
+        assertEquals(5L, replica.rev(refused))
     }
 }

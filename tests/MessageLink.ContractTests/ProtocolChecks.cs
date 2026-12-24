@@ -141,37 +141,34 @@ internal static class ProtocolChecks
 
     private static void Versions()
     {
-        Check(ProtocolVersion.Current == 41 && ProtocolVersion.VoiceLinks == 41 && ProtocolVersion.MediaPrefetch == 40 && ProtocolVersion.NeverHeld == 39 && ProtocolVersion.ScheduledNames == 38 && ProtocolVersion.ScheduledFiles == 37 && ProtocolVersion.RefusedRows == 35 && ProtocolVersion.HeldHistory == 33 && ProtocolVersion.HermesApprovals == 32 && ProtocolVersion.Hermes == 31 && ProtocolVersion.MultipleAccounts == 30 && ProtocolVersion.PhoneContacts == 29 && ProtocolVersion.JoinLinks == 27 && ProtocolVersion.PushTest == 27 && ProtocolVersion.ServerBackup == 26 && ProtocolVersion.Feed == 25 && ProtocolVersion.WholeHistory == 24 && ProtocolVersion.ConversationSync == 23 && ProtocolVersion.JoinFinish == 22 && ProtocolVersion.JoinRequests == 21 && ProtocolVersion.ServerAdmin == 20 && ProtocolVersion.ServerLogs == 18 && ProtocolVersion.StateImport == 11 && ProtocolVersion.Minimum == 25 && ProtocolVersion.Supported == 27);
-        // A server answers every client from 25 (Minimum) to its own version, and refuses one older, whatever its lowest.
+        Check(ProtocolVersion.Current == 41 && ProtocolVersion.VoiceLinks == 41 && ProtocolVersion.MediaPrefetch == 40 && ProtocolVersion.NeverHeld == 39 && ProtocolVersion.Minimum == 38 && ProtocolVersion.OldestServer == 38);
+        // A server answers every client from 38 (Minimum) to its own version, and refuses one older, whatever its lowest.
         Check(Enumerable.Range(ProtocolVersion.Minimum, ProtocolVersion.Current - ProtocolVersion.Minimum + 1).All(version => ProtocolVersion.Negotiate(version) == version && ProtocolVersion.Negotiate(version, 1) == version)
             && Enumerable.Range(1, ProtocolVersion.Minimum - 1).All(version => ProtocolVersion.Negotiate(version) is null && ProtocolVersion.Negotiate(version, 1) is null)
-            && ProtocolVersion.Negotiate(42, 1) == 41 && ProtocolVersion.Negotiate(41, 25, highest: 40) == 40 && ProtocolVersion.Negotiate(40, 25, highest: 39) == 39 && ProtocolVersion.Negotiate(-1) is null && ProtocolVersion.Negotiate(int.MaxValue) is null);
+            && ProtocolVersion.Negotiate(42, 1) == 41 && ProtocolVersion.Negotiate(41, 38, highest: 40) == 40 && ProtocolVersion.Negotiate(40, 38, highest: 39) == 39
+            && ProtocolVersion.Negotiate(41, 1, highest: 37) is null && ProtocolVersion.Negotiate(-1) is null && ProtocolVersion.Negotiate(int.MaxValue) is null);
         Console.WriteLine("PASS Version negotiation accepts the supported range and nothing else");
     }
 
-    // A version older than every peer a server or client takes (ProtocolVersion.Minimum) only says what an entry of the
-    // catalogue came with, so no code keeps a path for a peer that old. The catalogue is ProtocolVersion itself and the
-    // shared categories (Core's Protocol folder), ProtocolMethods (the methods) and Frames (the event kinds and the
-    // signals). A comment is not a read. The one rule a check reads from the source for, since a constant leaves
-    // nothing in what is built.
+    // A version older than every peer a server or client takes (ProtocolVersion.Minimum) only says what a shared category
+    // came with, so no code keeps a path for a peer that old: it is read in Core's Protocol folder alone, by
+    // ProtocolVersion itself and the shared categories. A comment is not a read. The one rule a check reads from the
+    // source for, since a constant leaves nothing in what is built.
     private static void OldVersionsOnlyInCatalogue()
     {
         var old = typeof(ProtocolVersion).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
             .Where(field => field.IsLiteral && (int)field.GetRawConstantValue()! < ProtocolVersion.Minimum).Select(field => field.Name).ToArray();
-        Check(old.Contains(nameof(ProtocolVersion.Original)) && old.Contains(nameof(ProtocolVersion.WholeHistory)), "the old versions were not found");
+        Check(old.Contains(nameof(ProtocolVersion.SharedState)) && old.Contains(nameof(ProtocolVersion.Hermes)), "the old versions were not found");
         var read = new Regex(@"\bProtocolVersion\.(" + string.Join("|", old) + @")\b");
         var source = Path.Combine(RepositoryRoot(), "src");
-        var protocol = Path.Combine(source, "MessageLink.Protocol");
         var core = Path.Combine(source, "MessageLink.Core", "Protocol");
         static bool Built(string path) => path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") || path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}");
-        bool Catalogue(string path) => Path.GetDirectoryName(path) == core
-            || Path.GetDirectoryName(path) == protocol && (Path.GetFileName(path) is "Frames.cs" || Path.GetFileName(path).StartsWith("ProtocolMethods.", StringComparison.Ordinal));
-        var reads = Directory.EnumerateFiles(source, "*.cs", SearchOption.AllDirectories).Where(path => !Built(path) && !Catalogue(path))
+        var reads = Directory.EnumerateFiles(source, "*.cs", SearchOption.AllDirectories).Where(path => !Built(path) && Path.GetDirectoryName(path) != core)
             .SelectMany(path => File.ReadLines(path).Select((text, index) => (Path: path, Code: text.Split("//")[0], Line: index + 1)))
             .Where(line => read.IsMatch(line.Code) || line.Code.Contains("using static MessageLink.Protocol.ProtocolVersion", StringComparison.Ordinal))
             .Select(line => $"{Path.GetRelativePath(source, line.Path)}:{line.Line}").ToList();
-        Check(reads.Count == 0, "a version older than the oldest peer is read outside the catalogue: " + string.Join(", ", reads));
-        Console.WriteLine($"PASS The {old.Length} versions older than the oldest peer are read only by the catalogue");
+        Check(reads.Count == 0, "a version older than the oldest peer is read outside the shared categories: " + string.Join(", ", reads));
+        Console.WriteLine($"PASS The {old.Length} versions older than the oldest peer are read only by the shared categories");
     }
 
     private static void Errors()

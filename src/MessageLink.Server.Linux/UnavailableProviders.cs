@@ -114,7 +114,7 @@ internal sealed class ServerSignInGoogleAccount(IGoogleMessagesAccount inner) : 
 }
 
 /// <summary>
-/// Google Voice's accounts on a server that signs it in in its own Chrome (protocol 15): the real accounts, except that
+/// Google Voice's accounts on a server that signs it in in its own Chrome: the real accounts, except that
 /// the cookie hand-over from a client's window is refused with a fixed word (<c>sign_in_use_server</c>). A sign-in
 /// copied from a PC is refused by Google at two hours, and the server holds no browser profile it could renew it from;
 /// the account is added by the server's own sign-in (<see cref="ChromeRemoteSignIn"/>), which calls the real accounts'

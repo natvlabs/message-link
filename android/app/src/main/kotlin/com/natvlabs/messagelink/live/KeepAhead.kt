@@ -3,7 +3,6 @@ package com.natvlabs.messagelink.live
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.InboxView
 import com.natvlabs.messagelink.protocol.ChatSummary
-import com.natvlabs.messagelink.protocol.HELD_SYNC
 import com.natvlabs.messagelink.protocol.HistorySyncParams
 import com.natvlabs.messagelink.protocol.HistorySyncResult
 import com.natvlabs.messagelink.protocol.ServerRefused
@@ -31,11 +30,10 @@ internal object KeepAhead {
 
     /** One request per missing copy. A refusal leaves it for another visit. A lost connection ends the walk. */
     suspend fun run(
-        version: Int, wanted: List<String>, copies: ThreadCopy, ask: suspend (HistorySyncParams) -> HistorySyncResult?,
+        wanted: List<String>, copies: ThreadCopy, ask: suspend (HistorySyncParams) -> HistorySyncResult?,
         prepareLinks: (List<String>) -> Unit, log: (String) -> Unit,
         photos: List<String> = emptyList(), preparePhotos: () -> Unit = {},
     ) {
-        if (version < HELD_SYNC) return preparePhotos()
         val missing = copies.notKept(wanted)
         val recent = wanted.filter(LinkPictures::supports).take(LinkPictures.CHATS)
         val lastPhoto = missing.indexOfLast { it in photos }

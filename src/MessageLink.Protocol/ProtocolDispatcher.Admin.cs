@@ -3,12 +3,12 @@ using MessageLink.Core.Services;
 
 namespace MessageLink.Protocol;
 
-// host.status, host.accounts, host.removeAccount (ProtocolMethods.Admin.cs) and devices.rename: served only to a
-// connection that negotiated version 20, by a server that has the port. The two reads to any paired device, who reads
-// every conversation anyway; a removal is the page's, and is refused to every device on a server. Who may rename a
-// device is the devices port's rule, as for a revoke. A removal is journaled by its operation id and its answer follows
-// the state it changed. A fixed code word from the server (AccountRemoveWords) reaches the caller as an account_failed
-// error; nothing else of an exception does. Nothing is logged here but a refusal.
+// host.status, host.accounts, host.removeAccount (ProtocolMethods.Admin.cs) and devices.rename: served only by a server
+// that has the port. The two reads to any paired device, who reads every conversation anyway; a removal is the page's,
+// and is refused to every device on a server. Who may rename a device is the devices port's rule, as for a revoke. A
+// removal is journaled by its operation id and its answer follows the state it changed. A fixed code word from the
+// server (AccountRemoveWords) reaches the caller as an account_failed error; nothing else of an exception does. Nothing
+// is logged here but a refusal.
 public sealed partial class ProtocolDispatcher
 {
     private const string AdminRefusal = "Accounts are connected and removed on the server's page.";

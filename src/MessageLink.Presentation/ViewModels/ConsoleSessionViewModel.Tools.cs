@@ -110,7 +110,7 @@ public sealed partial class ConsoleSessionViewModel : IConsoleAppHost
         ConsoleMirror? mirror;
         try { mirror = await host.MirrorAsync(start.Length > 0); }
         catch (Exception) { Fail("The server couldn't say just now."); return; }
-        if (mirror is null) { Out("The server did not answer. It may be an older Message Link Server.", ConsoleTone.Dim); return; }
+        if (mirror is null) { Out("This server doesn't check its copies.", ConsoleTone.Dim); return; }
         if (start.Length > 0) Out("Checking now: each service takes about a second per conversation. /mirror again shows what it found.", ConsoleTone.Dim);
         if (mirror.Services.Count == 0) { Out(mirror.Running ? "The first check is under way." : "Not checked yet: the server checks every half hour.", ConsoleTone.Dim); return; }
         foreach (var service in mirror.Services)

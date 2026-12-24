@@ -113,37 +113,36 @@ public static class EventKinds
     /// </summary>
     public const string CaughtUp = "caughtUp";
     /// <summary>
-    /// One commit to the server's shared state (<see cref="SharedChange"/>, protocol version 2). It sits in the
-    /// server's sequence like any event, so a client that resumes is given the commits it missed, and one that was
-    /// handed a resync reads them with <c>state.sync</c> instead. A client applies it to its replica as the frame is
-    /// read; it never reaches the application as an event.
+    /// One commit to the server's shared state (<see cref="SharedChange"/>). It sits in the server's sequence like any
+    /// event, so a client that resumes is given the commits it missed, and one that was handed a resync reads them with
+    /// <c>state.sync</c> instead. A client applies it to its replica as the frame is read; it never reaches the
+    /// application as an event.
     /// </summary>
     public const string Shared = "shared";
     /// <summary>
-    /// One change to the server's whole copy of a conversation (<see cref="HistoryChange"/>, protocol version 24),
-    /// carrying the changed messages themselves. It sits in the server's sequence like any event, just after the
-    /// realtime event that caused it, so a client that resumes is given the ones it missed and one that was handed a
-    /// resync reads them with <c>history.changes</c>. A connection below 24 is never sent one.
+    /// One change to the server's whole copy of a conversation (<see cref="HistoryChange"/>), carrying the changed
+    /// messages themselves. It sits in the server's sequence like any event, just after the realtime event that caused
+    /// it, so a client that resumes is given the ones it missed and one that was handed a resync reads them with
+    /// <c>history.changes</c>.
     /// </summary>
     public const string History = "history";
     /// <summary>
-    /// One conversation's list row as the server keeps it now (<c>HistoryRowChange</c>, protocol 25): built again on
+    /// One conversation's list row as the server keeps it now (<c>HistoryRowChange</c>): built again on
     /// its own when its copy changed (its last message) or an event named it, so a connected client's list follows
-    /// without asking. A whole read of the list makes none: a client reads those changes with <c>history.feed</c>. A
-    /// connection below 25 is never sent one.
+    /// without asking. A whole read of the list makes none: a client reads those changes with <c>history.feed</c>.
     /// </summary>
     public const string Row = "row";
 
     /// <summary>
-    /// The version that brought each kind. A server sends a connection only the kinds its version has, and the place of
-    /// one it holds back counts as sent. <see cref="Typing"/> and <see cref="Progress"/> are not in the sequence and go
+    /// The version that brought each kind, <see cref="ProtocolVersion.Minimum"/> when that is no later than the floor. A
+    /// server sends a connection only the kinds its version has, and the place of one it holds back counts as sent. <see cref="Typing"/> and <see cref="Progress"/> are not in the sequence and go
     /// only to a connection that asked for them.
     /// </summary>
     public static IReadOnlyDictionary<string, int> Since { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
-        [Realtime] = ProtocolVersion.Original, [Resync] = ProtocolVersion.Original, [State] = ProtocolVersion.Original, [Account] = ProtocolVersion.Original,
-        [Progress] = ProtocolVersion.Original, [Typing] = ProtocolVersion.Original, [CaughtUp] = ProtocolVersion.Original,
-        [Shared] = ProtocolVersion.SharedState, [History] = ProtocolVersion.WholeHistory, [Row] = ProtocolVersion.Feed,
+        [Realtime] = ProtocolVersion.Minimum, [Resync] = ProtocolVersion.Minimum, [State] = ProtocolVersion.Minimum, [Account] = ProtocolVersion.Minimum,
+        [Progress] = ProtocolVersion.Minimum, [Typing] = ProtocolVersion.Minimum, [CaughtUp] = ProtocolVersion.Minimum,
+        [Shared] = ProtocolVersion.Minimum, [History] = ProtocolVersion.Minimum, [Row] = ProtocolVersion.Minimum,
     };
 }
 
@@ -159,26 +158,24 @@ public static class AccountSignals
     public const string DefaultSmsApp = "defaultSmsApp";
     public const string Renumbered = "renumbered";
     public const string ReconnectAbandoned = "reconnectAbandoned";
-    /// <summary>The server's backup changed how it stands (protocol 26): a client reads <c>server.backup.status</c>
-    /// again. <c>Value</c> says whether a good backup was made in the last two days, or backups are not on. Never sent
-    /// to a connection below 26.</summary>
+    /// <summary>The server's backup changed how it stands: a client reads <c>server.backup.status</c>
+    /// again. <c>Value</c> says whether a good backup was made in the last two days, or backups are not on.</summary>
     public const string Backup = "backup";
-    /// <summary>The server's pushes were turned on, or their files replaced (protocol 27): an open phone asks for
-    /// <c>push.offer</c> again and signs up, rather than waiting for its next connection. Never sent to a connection
-    /// below 27.</summary>
+    /// <summary>The server's pushes were turned on, or their files replaced: an open phone asks for
+    /// <c>push.offer</c> again and signs up, rather than waiting for its next connection.</summary>
     public const string Push = "push";
-    /// <summary>Contacts saved through the phone changed (protocol 29): a phone turned the setting on or off, a request
-    /// was submitted (an open phone with the setting on takes it) or answered (a PC reads its results). Never sent to a
-    /// connection below 29.</summary>
+    /// <summary>Contacts saved through the phone changed: a phone turned the setting on or off, a request
+    /// was submitted (an open phone with the setting on takes it) or answered (a PC reads its results).</summary>
     public const string PhoneContacts = "phoneContacts";
 
-    /// <summary>The version that brought each signal. A server never sends a signal to a connection that negotiated
-    /// less; its place in the sequence counts as sent.</summary>
+    /// <summary>The version that brought each signal, <see cref="ProtocolVersion.Minimum"/> when that is no later than
+    /// the floor. A server never sends a signal to a connection that negotiated less; its place in the sequence counts
+    /// as sent.</summary>
     public static IReadOnlyDictionary<string, int> Since { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
-        [Sims] = ProtocolVersion.Original, [DefaultSmsApp] = ProtocolVersion.Original, [Renumbered] = ProtocolVersion.Original,
-        [ReconnectAbandoned] = ProtocolVersion.Original, [Backup] = ProtocolVersion.ServerBackup, [Push] = ProtocolVersion.PushTest,
-        [PhoneContacts] = ProtocolVersion.PhoneContacts,
+        [Sims] = ProtocolVersion.Minimum, [DefaultSmsApp] = ProtocolVersion.Minimum, [Renumbered] = ProtocolVersion.Minimum,
+        [ReconnectAbandoned] = ProtocolVersion.Minimum, [Backup] = ProtocolVersion.Minimum, [Push] = ProtocolVersion.Minimum,
+        [PhoneContacts] = ProtocolVersion.Minimum,
     };
 }
 

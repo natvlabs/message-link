@@ -38,7 +38,7 @@ public sealed class MessagingProxy(ProtocolClient client, ServerStateCache state
     : IChatReader, ILinkPreviewLoader, IMessageSender, IAdmittedReadStateWriter, IMessageActions, IMessageMutations, IChatSettingsBackend, IChatDeletion,
       IProviderConnectionState, IMessagePeek, IHistoryWindowReader
 {
-    // The server's whole history (protocol 24) is followed in a thread copy of each conversation read here, which answers
+    // The server's whole history is followed in a thread copy of each conversation read here, which answers
     // the reads below without a call while it is known current (ThreadCopies); otherwise each goes to the server.
     private readonly ThreadCopies copies = new(client, log);
 
@@ -525,12 +525,8 @@ public sealed class StateImportProxy(ProtocolClient client) : IStateImport
 /// </summary>
 public sealed class ScheduledProxy(ProtocolClient client) : IScheduledCommands
 {
-    // A server below 37 reads no files and would keep the words alone, answering done: files go only to one that keeps
-    // them.
     public Task<ScheduledAnswer> CreateAsync(ScheduledCreateParams request, CancellationToken cancellationToken = default) =>
-        request.Files is { Count: > 0 } && client.Speaks(ProtocolMethods.ScheduledCreateFiles) is false
-            ? Task.FromResult(new ScheduledAnswer(ScheduledStatuses.Refused, Message: $"Update the server to schedule photos and files."))
-            : client.MutateSettledByCallerAsync<ScheduledCreateParams, ScheduledAnswer>(ProtocolMethods.ScheduledCreate, request, cancellationToken);
+        client.MutateSettledByCallerAsync<ScheduledCreateParams, ScheduledAnswer>(ProtocolMethods.ScheduledCreate, request, cancellationToken);
     public Task<ScheduledAnswer> EditAsync(ScheduledCommandParams request, CancellationToken cancellationToken = default) =>
         client.MutateSettledByCallerAsync<ScheduledCommandParams, ScheduledAnswer>(ProtocolMethods.ScheduledEdit, request, cancellationToken);
     public Task<ScheduledAnswer> CancelAsync(ScheduledCommandParams request, CancellationToken cancellationToken = default) =>

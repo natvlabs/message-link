@@ -127,11 +127,11 @@ public sealed class ServerStateCache
         catch (Exception) { /* a listener that fails must not fail the feed */ }
     }
 
-    /// <summary>The server's own backup changed how it stands (protocol 26): a listener reads
+    /// <summary>The server's own backup changed how it stands: a listener reads
     /// <c>server.backup.status</c> again. Raised on the thread that delivered it.</summary>
     public event EventHandler? BackupChanged;
 
-    /// <summary>Contacts saved through the phone changed (protocol 29): a phone turned the setting on or off, or a
+    /// <summary>Contacts saved through the phone changed: a phone turned the setting on or off, or a
     /// request was submitted or answered. Raised on the thread that delivered it.</summary>
     public event EventHandler? PhoneContactsChanged;
 
@@ -246,8 +246,7 @@ public sealed class ServerStateCache
 
     public MessengerAccountState Messenger => current is { } snapshot ? MessengerNow(snapshot) : NoMessenger;
     public InstagramAccountState Instagram => current is { } snapshot ? InstagramNow(snapshot) : NoInstagram;
-    /// <summary>Hermes as the newest state says it (protocol 31); none from an older server or one that does not run
-    /// it.</summary>
+    /// <summary>Hermes as the newest state says it; none from a server that does not run it.</summary>
     public HermesAccountState Hermes => current?.State.Hermes ?? HermesAccountState.None;
     private static string HermesJson(Snapshot snapshot) => System.Text.Json.JsonSerializer.Serialize(snapshot.State.Hermes, ProtocolJson.Options);
     public GoogleMessagesAccountState Google => current is { } snapshot ? GoogleNow(snapshot) : NoGoogle;
@@ -302,7 +301,7 @@ public sealed class ServerStateCache
     public WindowReads WindowReadsFor(string chatId) => ScopeOf(chatId)?.WindowReads ?? WindowReads.Never;
 
     /// <summary>Whether the attachment's own scope saves it now. A draft this client made itself is the caller's to
-    /// know. A scheduled message's file is the server's own (protocol 37), saved from it whatever its service's scope
+    /// know. A scheduled message's file is the server's own, saved from it whatever its service's scope
     /// says.</summary>
     public bool CanSave(MessageAttachment attachment) =>
         ScheduledFiles.TryParse(attachment.Id, out _, out _) ? !lost && current is not null

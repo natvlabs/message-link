@@ -1,6 +1,6 @@
 namespace MessageLink.Protocol;
 
-// Contacts saved through the phone (protocol 29). A PC never talks to Google about contacts: it hands a request to the server, which keeps it
+// Contacts saved through the phone. A PC never talks to Google about contacts: it hands a request to the server, which keeps it
 // until a phone with "Save contacts from your PC" on takes it, wakes that phone with its encrypted push, and keeps the phone's answer for the PC. The phone
 // writes the contact into the Google account it was told to use, and Google syncs it to every device.
 //
@@ -27,13 +27,13 @@ public static partial class ProtocolMethods
 
     private static Entry[] PhoneContactsEntries() =>
     [
-        new(PhoneContactsOffer, "IPhoneContacts.OfferAsync", typeof(PhoneContactsOfferParams), typeof(Done), ProtocolVersion.PhoneContacts),
-        new(PhoneContactsStatus, "IPhoneContacts.StatusAsync", null, typeof(PhoneContactsStatus), ProtocolVersion.PhoneContacts),
-        new(PhoneContactsSubmit, "IPhoneContacts.SubmitAsync", typeof(PhoneContactRequest), typeof(PhoneContactState), ProtocolVersion.PhoneContacts),
-        new(PhoneContactsResults, "IPhoneContacts.ResultsAsync", typeof(PhoneContactResultsParams), typeof(PhoneContactResults), ProtocolVersion.PhoneContacts),
-        new(PhoneContactsSearch, "IPhoneContacts.SearchAsync", typeof(PhoneContactSearchParams), typeof(PhoneContactSearch), ProtocolVersion.PhoneContacts),
-        new(PhoneContactsTake, "IPhoneContacts.TakeAsync", null, typeof(PhoneContactTake), ProtocolVersion.PhoneContacts),
-        new(PhoneContactsDone, "IPhoneContacts.DoneAsync", typeof(PhoneContactDoneParams), typeof(Done), ProtocolVersion.PhoneContacts),
+        new(PhoneContactsOffer, "IPhoneContacts.OfferAsync", typeof(PhoneContactsOfferParams), typeof(Done), ProtocolVersion.Minimum),
+        new(PhoneContactsStatus, "IPhoneContacts.StatusAsync", null, typeof(PhoneContactsStatus), ProtocolVersion.Minimum),
+        new(PhoneContactsSubmit, "IPhoneContacts.SubmitAsync", typeof(PhoneContactRequest), typeof(PhoneContactState), ProtocolVersion.Minimum),
+        new(PhoneContactsResults, "IPhoneContacts.ResultsAsync", typeof(PhoneContactResultsParams), typeof(PhoneContactResults), ProtocolVersion.Minimum),
+        new(PhoneContactsSearch, "IPhoneContacts.SearchAsync", typeof(PhoneContactSearchParams), typeof(PhoneContactSearch), ProtocolVersion.Minimum),
+        new(PhoneContactsTake, "IPhoneContacts.TakeAsync", null, typeof(PhoneContactTake), ProtocolVersion.Minimum),
+        new(PhoneContactsDone, "IPhoneContacts.DoneAsync", typeof(PhoneContactDoneParams), typeof(Done), ProtocolVersion.Minimum),
     ];
 }
 
@@ -169,7 +169,7 @@ public static class PhoneContactLimits
     public const int KeptDays = 14;
 }
 
-/// <summary>Contacts saved through the phone (protocol 29), for the connection that asks: a network connection's
+/// <summary>Contacts saved through the phone, for the connection that asks: a network connection's
 /// carries its device.</summary>
 public interface IPhoneContacts
 {
@@ -182,7 +182,7 @@ public interface IPhoneContacts
     Task DoneAsync(PhoneContactDoneParams done, CancellationToken cancellationToken = default);
 }
 
-/// <summary>What a PC asks of a server's phone contacts (protocol 29). Nothing is kept here.</summary>
+/// <summary>What a PC asks of a server's phone contacts. Nothing is kept here.</summary>
 public sealed class PhoneContactsProxy(ProtocolClient client)
 {
     public Task<PhoneContactsStatus> StatusAsync(CancellationToken cancellationToken = default) =>

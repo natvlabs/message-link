@@ -61,8 +61,8 @@ public sealed class LastKnownIdentity(string path, IStateProtector protector)
 /// </summary>
 /// <remarks>
 /// An unprimed cache with no memory is the conservative answer ("unknown capability means unavailable"): not paired, no
-/// key, no account. A server that sends no identity (an older one) changes nothing: the last known stands. Nothing is
-/// logged: no value here is a thing to print.
+/// key, no account. A server that sends no identity changes nothing: the last known stands. Nothing is logged: no value
+/// here is a thing to print.
 /// </remarks>
 public sealed class StateIdentity : IServerIdentity, IDisposable
 {

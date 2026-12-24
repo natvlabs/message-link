@@ -43,7 +43,7 @@ public static class ScheduledSendRows
         _ => null,
     };
 
-    // Drawn with what is still to go (protocol 37): its photos and files, read from the server by id as any attachment, and the words unless they went. A row of words alone is
+    // Drawn with what is still to go: its photos and files, read from the server by id as any attachment, and the words unless they went. A row of words alone is
     // drawn as a plain outgoing row.
     public static ChatMessage Row(ScheduledSend item, string? bubbleFamily = null)
     {

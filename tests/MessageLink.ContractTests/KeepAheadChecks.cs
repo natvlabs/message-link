@@ -6,7 +6,7 @@ using MessageLink.Presentation.Services;
 // The conversations at the top of the list kept ready before they are opened (KeepAhead), through its own interface over
 // thread copies a check holds by hand: the top ten rows as the list shows them, pins included and a merge as its members;
 // a copy already current skipped; a refused one left until the next reconnect; a newcomer to the top asked; one at a time
-// with a pause after each; nothing more once a server is too old; and stopping on cancel. Nothing here reaches a server.
+// with a pause after each; nothing more once a server keeps no whole history; and stopping on cancel. Nothing here reaches a server.
 internal static class KeepAheadChecks
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);
@@ -16,7 +16,7 @@ internal static class KeepAheadChecks
         await TopOfTheListAsync();
         await RefusedAndNewcomerAsync();
         await PacedAsync();
-        await TooOldAsync();
+        await NotSupportedAsync();
         await WakesAsync();
     }
 
@@ -112,8 +112,9 @@ internal static class KeepAheadChecks
         Console.WriteLine("PASS Keep ahead: one request at a time with a pause after each, and cancel stops it");
     }
 
-    // A server below 34 answers nothing ahead: the pass stops at the first, asks nothing more and says nothing.
-    private static async Task TooOldAsync()
+    // A server that keeps no whole history, or none that has answered yet: the pass stops at the first, asks nothing more
+    // and says nothing.
+    private static async Task NotSupportedAsync()
     {
         var rows = Enumerable.Range(0, 10).Select(index => Chat("c" + index, Now.AddMinutes(-index))).ToList();
         var copies = new HeldCopies { AheadAnswer = _ => ReadAhead.NotSupported };
@@ -121,7 +122,7 @@ internal static class KeepAheadChecks
         var ahead = new KeepAhead(_ => Task.FromResult<IReadOnlyList<ChatSummary>>(rows), copies, log: lines.Add, limits: new(PaceSeconds: 0));
         var pass = await ahead.RunPassAsync(CancellationToken.None);
         Check(copies.AskedAhead.Count == 1 && pass.Wanted == 0 && lines.Count == 0, "nothing past the first, and nothing logged");
-        Console.WriteLine("PASS Keep ahead: a server too old to read ahead is asked nothing more");
+        Console.WriteLine("PASS Keep ahead: a server that keeps no whole history is asked nothing more");
     }
 
     // The run: a first pass after the settle, then one after a wake, a burst of wakes making one.

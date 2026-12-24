@@ -22,7 +22,7 @@ public sealed partial class MainWindow
         }
         // The server keeps them, so the row goes out to its page.
         if (settingsView?.FindName("BackupLink") is Button link) link.Content = new FontIcon { Glyph = Views.SettingsCards.ToBrowser, FontSize = 14 };
-        // The server's backup signal (protocol 26) reads the row again while Settings shows it.
+        // The server's backup signal reads the row again while Settings shows it.
         if (!followingBackup && App.Ports.Seams is { } seams)
         {
             followingBackup = true;
@@ -60,8 +60,6 @@ public sealed partial class MainWindow
     {
         if (App.Ports.Seams is not { Client: { IsConnected: true } client })
             return Services.Move.ServerBackupView.Of(Services.Move.ServerBackupPage.NotReached);
-        if (client.Speaks(MessageLink.Protocol.ProtocolMethods.ServerBackupStatusRead) is not true)
-            return Services.Move.ServerBackupView.Of(Services.Move.ServerBackupPage.TooOld);
         try { return new(Services.Move.ServerBackupPage.Ready, await new MessageLink.Protocol.ServerBackupProxy(client).StatusAsync()); }
         catch (Exception failure)
         {

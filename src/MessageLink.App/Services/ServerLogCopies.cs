@@ -1,14 +1,13 @@
-using MessageLink.Core.Backend;
 using MessageLink.Protocol;
 
 namespace MessageLink.App.Services;
 
 /// <summary>
-/// This PC's copies of a Message Link Server's logs (<c>host.logs</c>, protocol 18), kept under the data root's <see cref="FolderName"/> and refreshed about once a
+/// This PC's copies of a Message Link Server's logs (<c>host.logs</c>), kept under the data root's <see cref="FolderName"/> and refreshed about once a
 /// minute while this PC is the server's client, so they can be read here (the log viewer lists them) without a shell on the server. Each pass asks every
 /// log from where the last one stopped and appends what came; a log the server started again (shorter than the copy, or a different first line) starts its
-/// copy over, and a copy past <see cref="Cap"/> keeps one older part beside it. A server that refuses this device (not its owner), does not give logs, or
-/// is older than 18 ends the loop for this run, in one line. Plain C# so the harness runs it against a server.
+/// copy over, and a copy past <see cref="Cap"/> keeps one older part beside it. A server that does not give logs ends the loop for this run,
+/// in one line. Plain C# so the harness runs it against a server.
 /// </summary>
 internal sealed class ServerLogCopies(IServerLogs server, Func<int?> version, string folder, Action<string> log)
 {
@@ -35,7 +34,7 @@ internal sealed class ServerLogCopies(IServerLogs server, Func<int?> version, st
     public static string PathOf(string folder, string name) => Path.Combine(folder, name + ".log");
     public static string OlderPathOf(string folder, string name) => PathOf(folder, name) + ".old";
 
-    /// <summary>One pass over every log: null to go on, or the word the loop ends on (<c>not_supported</c>, <c>not_owner</c>).</summary>
+    /// <summary>One pass over every log: null to go on, or the word the loop ends on (<c>not_supported</c>).</summary>
     public async Task<string?> PassAsync(CancellationToken cancellationToken)
     {
         // Not connected yet: nothing to ask, and nothing decided.
@@ -51,7 +50,6 @@ internal sealed class ServerLogCopies(IServerLogs server, Func<int?> version, st
                 bytes += added;
             }
             catch (NotSupportedException) { return "not_supported"; }
-            catch (BackendException refused) when (refused.Failure == BackendFailure.Forbidden) { return "not_owner"; }
             // A copy this PC could not write (the viewer has it, a full disk) is left as it is and asked from the start next pass.
             catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { copies.Remove(name); }
         }

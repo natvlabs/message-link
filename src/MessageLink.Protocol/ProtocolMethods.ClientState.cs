@@ -24,7 +24,7 @@ public static partial class ProtocolMethods
 
     private static Entry[] ClientStateEntries() =>
     [
-        new(ClientStateSet, "IClientStateSink.Apply", typeof(ClientStateParams), typeof(Done), ProtocolVersion.Original),
+        new(ClientStateSet, "IClientStateSink.Apply", typeof(ClientStateParams), typeof(Done), ProtocolVersion.Minimum),
     ];
 }
 

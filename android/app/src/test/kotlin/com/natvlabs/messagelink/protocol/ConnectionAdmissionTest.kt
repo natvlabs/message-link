@@ -28,8 +28,8 @@ import java.util.Collections
 import java.util.concurrent.CountDownLatch
 
 /**
- * The probe's give-up and a change handed to the same connection (Connection.closeIfIdle against a mutating call), the stall the dot reads, and a read mark
- * that waits for a connection asking again whether it is still wanted.
+ * Which servers a connection opens to, the probe's give-up and a change handed to the same connection (Connection.closeIfIdle against a mutating call), the
+ * stall the dot reads, and a read mark that waits for a connection asking again whether it is still wanted.
  */
 class ConnectionAdmissionTest {
     // Takes every frame and answers only what [answer] says to; nothing reaches a server.
@@ -63,6 +63,22 @@ class ConnectionAdmissionTest {
     }
 
     private val sendParams = buildJsonObject { put("clientOpId", "op"); put("chatId", "c"); put("text", "t") }
+
+    @Test fun aServerBelowTheFirstPublicReleaseIsRefusedAtItsHello() = runBlocking {
+        suspend fun open(protocol: Int, error: ProtocolError? = null) = Connection.inProcess("test") { deliver, _ ->
+            object : InProcessPeer {
+                override fun receive(text: String) = deliver(buildJsonObject {
+                    put("t", "hello"); put("protocol", protocol); put("app", "test")
+                    if (error != null) put("error", WireJson.encodeToJsonElement(ProtocolError.serializer(), error))
+                }.toString())
+                override fun close() {}
+            }
+        }
+        assertEquals(38, open(38).version)
+        for ((protocol, error) in listOf(37 to null, 41 to ProtocolError(ErrorCodes.ProtocolUnsupported))) {
+            assertTrue("$protocol opened", runCatching { open(protocol, error) }.exceptionOrNull() is OpenFailure.TooOld)
+        }
+    }
 
     @Test fun anIdleConnectionClosesAndTurnsAwayALaterChangeUnsent() = runBlocking {
         val socket = FakeSocket()

@@ -9,11 +9,10 @@ using MessageLink.Protocol;
 using MessageLink.Server;
 using static SharedRig;
 
-// Send later with photos and files (protocol 37): the server claims a create's uploads and keeps them sealed until the
-// message leaves its schedule, sends them at the time as Send would (a captioned file, an album, the words after), each
-// piece once, keeps a partly sent message as not sent with only what is left, serves the files to its clients by id,
-// and refuses an older client's edit of such a message. Over the same server and fake provider as the rest of these
-// checks.
+// Send later with photos and files: the server claims a create's uploads and keeps them sealed until the message leaves
+// its schedule, sends them at the time as Send would (a captioned file, an album, the words after), each piece once,
+// keeps a partly sent message as not sent with only what is left, and serves the files to its clients by id. Over the
+// same server and fake provider as the rest of these checks.
 internal static partial class ServerScheduledChecks
 {
     private static async Task FilesAsync()
@@ -24,7 +23,7 @@ internal static partial class ServerScheduledChecks
         await FilesPartlySentAsync();
         await FilesUnknownPieceIsNeverSentAgainAsync();
         await FilesFollowTheRowAsync();
-        await FilesReadAndEditByVersionAsync();
+        await FilesReadAndTakenBackAsync();
         await FilesRestartMidMessageAsync();
         await FilesAccountChangesMidMessageAsync();
         await FilesCapacityHeldAcrossCreatesAsync();
@@ -34,7 +33,7 @@ internal static partial class ServerScheduledChecks
 
     // Send later with photos and files from a PC. The device uploads what was staged and the create names it: the
     // server keeps each file as it was staged, in order and with the photo's size, and nothing is left uploaded. A file
-    // that cannot be read leaves nothing scheduled or uploaded; a device of 36 is told to update before a byte goes up.
+    // that cannot be read leaves nothing scheduled or uploaded.
     private static async Task FilesScheduledFromADeviceAsync()
     {
         using var host = new Host();
@@ -52,12 +51,7 @@ internal static partial class ServerScheduledChecks
         var unreadable = new ScheduledAttachment(new AttachmentFile("gone.jpg", "image/jpeg", 10, _ => throw new IOException("synthetic unreadable file")));
         var failed = await Assert.ThrowsAsync<InvalidOperationException>(() => device.Sends.ScheduleAsync(Chat, Words, Start.AddHours(1), files: [Staged(2), unreadable]));
         Check(failed.Message == ScheduledServerLink.UploadFailedSentence && (await host.RowsAsync()).Length == 1 && host.Uploads.Count == 0, failed.Message);
-        using var older = new Device(host, ProtocolVersion.ScheduledFiles - 1);
-        await older.ReadyAsync();
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => older.Sends.ScheduleAsync(Chat, Words, Start.AddHours(1), files: [new ScheduledAttachment(
-            new AttachmentFile("never.jpg", "image/jpeg", 3, _ => throw new InvalidOperationException("a device of 36 read its file")))]));
-        Check(refused.Message == ScheduledSends.FilesNeedServerSentence && (await host.RowsAsync()).Length == 1 && host.Uploads.Count == 0, refused.Message);
-        Console.WriteLine("PASS Scheduled files: a device's Send later uploads its staged files and the server keeps them as staged; an unreadable file schedules and leaves nothing; a device of 36 is told to update first");
+        Console.WriteLine("PASS Scheduled files: a device's Send later uploads its staged files and the server keeps them as staged; an unreadable file schedules and leaves nothing");
     }
 
     // An account removed from the server takes its scheduled messages and their files with it, as its conversations'
@@ -451,33 +445,27 @@ internal static partial class ServerScheduledChecks
         Console.WriteLine("PASS Scheduled files: a message's files go with its row (cancelled, interrupted), and files kept for a message the server never made are removed at its next start");
     }
 
-    private static async Task FilesReadAndEditByVersionAsync()
+    private static async Task FilesReadAndTakenBackAsync()
     {
         using var host = new Host();
         await host.Scheduled!.StartAsync();
         var created = await host.Scheduled.CreateAsync(new ScheduledCreateParams("op-edit", Chat, Words, Start.AddHours(1), "quoted", "Quoted preview", Files: await PhotosAsync(host, 2)));
-        // A client of 37 reads a file through media.read by its id, as it draws any attachment.
-        using var current = new Device(host);
-        await current.ReadyAsync();
-        await Until(() => current.Sends.Find(created.Id!) is { Files.Count: 2 }, "the row with its files");
-        var drawn = current.Sends.Find(created.Id!)!.Attachments[1];
+        // A client reads a file through media.read by its id, as it draws any attachment.
+        using var device = new Device(host);
+        await device.ReadyAsync();
+        await Until(() => device.Sends.Find(created.Id!) is { Files.Count: 2 }, "the row with its files");
+        var drawn = device.Sends.Find(created.Id!)!.Attachments[1];
         Check(drawn is { Type: "image", Name: "photo-1.jpg", Width: 40, Height: 30 } && drawn.Id == ScheduledFiles.IdOf(created.Id!, 1));
-        var read = await MediaTransfer.ReadAsync(current.Client, drawn, inline: false, CancellationToken.None);
+        var read = await MediaTransfer.ReadAsync(device.Client, drawn, inline: false, CancellationToken.None);
         Check(read.AsSpan().SequenceEqual(Bytes(1)), "a scheduled file read through media.read is not what was sent up");
-        // A client of 36 cannot hold files: its edit is refused, and the message stays whole; its Send now would send
-        // it all.
-        using var older = new Device(host, ProtocolVersion.ScheduledFiles - 1);
-        await older.ReadyAsync();
+        // It takes the message back: the words, the reply and the files still to go, by place; the server keeps nothing
+        // of it.
+        Check(await HeldFilesAsync(host) == 1);
         var rev = (await host.RowAsync(created.Id!)).Rev;
-        var refused = await older.Client.MutateAsync<ScheduledCommandParams, ScheduledAnswer>(ProtocolMethods.ScheduledEdit, new(ProtocolClient.NewOperationId(), created.Id!, rev));
-        Check(refused is { Status: ScheduledStatuses.Refused, Text: null } && refused.Message == ScheduledClientLimits.FilesRefusal, refused.Message);
-        Check((await host.RowsAsync()).Length == 1 && await HeldFilesAsync(host) == 1);
-        // A client of 37 takes it back: the words, the reply and the files still to go, by place; the server keeps
-        // nothing of it.
-        var taken = await current.Client.MutateAsync<ScheduledCommandParams, ScheduledAnswer>(ProtocolMethods.ScheduledEdit, new(ProtocolClient.NewOperationId(), created.Id!, rev));
+        var taken = await device.Client.MutateAsync<ScheduledCommandParams, ScheduledAnswer>(ProtocolMethods.ScheduledEdit, new(ProtocolClient.NewOperationId(), created.Id!, rev));
         Check(taken is { Status: ScheduledStatuses.Done, Text: { Text: Words, ReplyToId: "quoted", Files: [{ Place: 0 }, { Place: 1, File.Name: "photo-1.jpg" }] } }, taken.Message);
         await Until(async () => await HeldFilesAsync(host) == 0, "the files of a message taken back to go");
         Check(await host.Scheduled.ReadFileAsync(created.Id!, 0) is null);
-        Console.WriteLine("PASS Scheduled files: a client reads a scheduled file by its id through media.read; a client of 36's edit of a message with files is refused, and one of 37's hands back the words, reply and files by place");
+        Console.WriteLine("PASS Scheduled files: a client reads a scheduled file by its id through media.read, and its edit of a message with files hands back the words, reply and files by place");
     }
 }

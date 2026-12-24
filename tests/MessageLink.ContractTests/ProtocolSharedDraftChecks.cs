@@ -61,9 +61,6 @@ internal static class ProtocolSharedDraftChecks
             && SharedCategories.DraftOwner.KeyOf(Profile, DraftOwners.KnownScopesId) == SharedCategories.DraftOwner.KeyOf(Profile, DraftOwners.KnownScopesId));
         Check(SharedCategories.Match(DraftKey("google-direct:a"), Profile) is { Since: 6 }
             && SharedCategories.Match(SharedCategories.DraftOwner.KeyOf(Profile, "marker"), Profile) is { Since: 6 });
-        // Never to a peer of version 5, which keeps its drafts on its own device.
-        Check(SharedCategories.Match(DraftKey("google-direct:a"), Profile, protocol: 5) is null
-            && SharedCategories.Match(SharedCategories.DraftOwner.KeyOf(Profile, "marker"), Profile, protocol: 5) is null);
         // The words kept for no account yet name one composer of one device and are no category: whatever their key, it
         // is never shared.
         var unfiled = PrivateState.KeyOf(Profile, "draft-unfiled", "messenger:x\nwriter");

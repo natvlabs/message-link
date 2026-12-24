@@ -1,12 +1,12 @@
 namespace MessageLink.Protocol;
 
-// The server's own backup (protocol 26): one encrypted file a day into a folder the server's host maps, with the
+// The server's own backup: one encrypted file a day into a folder the server's host maps, with the
 // server's data and identity and never a service's sign-in. Any device may read how it stands (`server.backup.status`),
 // so a PC can show it in Settings and a phone can tell nobody has backed up lately; starting one and setting its
 // password are the server page's, and are refused to every device on a server. Neither of those is journaled: a second
 // Back up now while one runs is answered busy, and setting the password twice sets it twice. A password is never logged
 // on either end and is never in a journal (a mutation's journal keeps a digest of its params). The `backup` account
-// signal (AccountSignals.Backup) tells a connection of 26 or later that the status changed.
+// signal (AccountSignals.Backup) tells every connection that the status changed.
 public static partial class ProtocolMethods
 {
     /// <summary>How the server's backup stands (<see cref="ServerBackupStatus"/>), to any device.</summary>
@@ -20,9 +20,9 @@ public static partial class ProtocolMethods
 
     private static Entry[] BackupEntries() =>
     [
-        new(ServerBackupStatusRead, "IServerBackup.StatusAsync", null, typeof(ServerBackupStatus), ProtocolVersion.ServerBackup),
-        new(ServerBackupRun, "IServerBackup.RunAsync", null, typeof(ServerBackupStarted), ProtocolVersion.ServerBackup),
-        new(ServerBackupPassword, "IServerBackup.SetPasswordAsync", typeof(ServerBackupPasswordParams), typeof(Done), ProtocolVersion.ServerBackup),
+        new(ServerBackupStatusRead, "IServerBackup.StatusAsync", null, typeof(ServerBackupStatus), ProtocolVersion.Minimum),
+        new(ServerBackupRun, "IServerBackup.RunAsync", null, typeof(ServerBackupStarted), ProtocolVersion.Minimum),
+        new(ServerBackupPassword, "IServerBackup.SetPasswordAsync", typeof(ServerBackupPasswordParams), typeof(Done), ProtocolVersion.Minimum),
     ];
 }
 
@@ -146,7 +146,7 @@ public interface IServerBackup
     Task SetPasswordAsync(string password, CancellationToken cancellationToken = default);
 }
 
-/// <summary>A server's backup as a device asks for it (protocol 26). Nothing is kept.</summary>
+/// <summary>A server's backup as a device asks for it. Nothing is kept.</summary>
 public sealed class ServerBackupProxy(ProtocolClient client) : IServerBackup
 {
     public Task<ServerBackupStatus> StatusAsync(CancellationToken cancellationToken = default) => client.CallAsync<ServerBackupStatus>(ProtocolMethods.ServerBackupStatusRead, cancellationToken);

@@ -15,6 +15,6 @@ public static partial class ProtocolMethods
 
     private static Entry[] KeptHistoryEntries() =>
     [
-        new(SearchWarmKept, "IKeptHistorySearch.Warm", null, typeof(Done), ProtocolVersion.Original),
+        new(SearchWarmKept, "IKeptHistorySearch.Warm", null, typeof(Done), ProtocolVersion.Minimum),
     ];
 }

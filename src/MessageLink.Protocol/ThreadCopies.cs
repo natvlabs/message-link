@@ -5,7 +5,7 @@ namespace MessageLink.Protocol;
 
 /// <summary>
 /// The thread copies of a server's client, the window's and mlink's (docs/GLOSSARY.md: thread copy, cached copy, fresh,
-/// stale), following the server's whole history (protocol 24). Each copy holds one conversation from its newest message
+/// stale), following the server's whole history. Each copy holds one conversation from its newest message
 /// down, with the server's revision of it, and takes every change the server makes from the event feed as
 /// <see cref="ThreadRevision.Take"/> says. A read of the newest messages asks <c>history.sync</c> only for what changed
 /// since the copy's revision; older pages, a message, a peek and the held rows are answered from a copy known current with
@@ -254,8 +254,7 @@ public sealed class ThreadCopies : IThreadCopies
 
     public async Task<ReadAhead> ReadAheadAsync(string chatId, CancellationToken cancellationToken = default)
     {
-        // A server below 34 ignores heldOnly and fills the conversation from its service: it is asked nothing.
-        if (!Enabled || client.Speaks(ProtocolMethods.HistorySyncHeldOnly) is not true) return ReadAhead.NotSupported;
+        if (!Enabled) return ReadAhead.NotSupported;
         await RecalledAsync(chatId, cancellationToken).ConfigureAwait(false);
         return await SyncedAsync(chatId, heldOnly: true, cancellationToken).ConfigureAwait(false) is null ? ReadAhead.Refused : ReadAhead.Kept;
     }

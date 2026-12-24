@@ -80,7 +80,7 @@ internal static class SamplePage
         private static readonly DateTimeOffset Started = DateTimeOffset.UtcNow.AddDays(-3);
 
         public Task<ServerStatus> StatusAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ServerStatus(Version, ProtocolVersion.Current, ProtocolVersion.Supported, Started, ChromeSandboxWords.Active, "ghcr:google", "0123456789ab"));
+            Task.FromResult(new ServerStatus(Version, ProtocolVersion.Current, ProtocolVersion.Minimum, Started, ChromeSandboxWords.Active, "ghcr:google", "0123456789ab"));
 
         public Task<IReadOnlyList<ServerAccount>> AccountsAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ServerAccount>>(
         [

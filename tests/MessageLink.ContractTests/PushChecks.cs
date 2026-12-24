@@ -1204,9 +1204,8 @@ internal static class PushChecks
         finally { Directory.Delete(folder, true); }
     }
 
-    // Protocol 27 over TLS against the real host: an open phone hears pushes turned on and signs up at once, a test
-    // round trip, push.status for a client with the same line; a connection of 26 is answered not supported and never
-    // told.
+    // Over TLS against the real host: open phones hear pushes turned on and sign up at once, a test round trip, and
+    // push.status for a client with the same line.
     private static async Task ProtocolAsync()
     {
         var google = new ServerPageChecks.GoogleStandIn();
@@ -1217,28 +1216,26 @@ internal static class PushChecks
         await server.StartAsync();
         var lines = new StateImportChecks.Lines();
         var roots = new List<string>();
-        ProtocolClient ClientAt(string name, int protocol)
+        ProtocolClient ClientOf(string name)
         {
             var root = Path.Combine(Path.GetTempPath(), "messages-push-client-" + Guid.NewGuid().ToString("N"));
             roots.Add(root);
             var settings = new MessageLink.App.Services.RemoteSettings(server.Socket, server.Pin, server.Code());
             var token = new ClientToken(Path.Combine(root, "Server"), new XorProtector(), MessageLink.App.Services.RemoteServer.TokenFile);
             var binding = new MessageLink.App.Services.ServerBinding(Path.Combine(root, "Server", MessageLink.App.Services.RemoteServer.ServerFile), new XorProtector());
-            return new ProtocolClient(MessageLink.App.Services.RemoteServer.Connector(settings, token, binding, "0.0.0-test", name, lines.Add), "0.0.0-test", log: lines.Add,
-                protocol: protocol, minProtocol: protocol);
+            return new ProtocolClient(MessageLink.App.Services.RemoteServer.Connector(settings, token, binding, "0.0.0-test", name, lines.Add), "0.0.0-test", log: lines.Add);
         }
         try
         {
-            using var phone = ClientAt("Pixel", ProtocolVersion.PushTest);
+            using var phone = ClientOf("Pixel");
             await Within(phone.ConnectAsync());
-            using var older = ClientAt("Old phone", ProtocolVersion.PushTest - 1);
-            await Within(older.ConnectAsync());
+            using var other = ClientOf("Other phone");
+            await Within(other.ConnectAsync());
             var phoneFeed = await Within(phone.SubscribeEventsAsync(null, null));
-            var olderFeed = await Within(older.SubscribeEventsAsync(null, null));
+            var otherFeed = await Within(other.SubscribeEventsAsync(null, null));
             Check(!(await Within(phone.CallAsync<PushOffer>(ProtocolMethods.PushOffer))).Available, "offered while off");
 
-            // Turned on from the page: the phone of 27 is told, and asks again; the one of 26 is not (a marker after it
-            // says it was passed over).
+            // Turned on from the page: both phones are told, and one asks again.
             using var rsa = RSA.Create(2048);
             Check(await server.Host.Pushes!.InstallAsync(ServerPageChecks.FirebaseSettings("com.natvlabs.messagelink"), ServerPageChecks.FirebaseKey(rsa)) == PushInstall.On);
             events.AppendSignal(new AccountSignal(AccountSignals.Sims));
@@ -1249,18 +1246,17 @@ internal static class PushChecks
                     if (item.Signal is { } signal) { if (signal.Name == AccountSignals.Sims) break; seen.Add(signal.Name); }
                 return seen;
             }
-            Check((await SignalsUntilMarker(phoneFeed)).SequenceEqual([AccountSignals.Push]), "a phone of 27 was not told pushes turned on");
-            Check((await SignalsUntilMarker(olderFeed)).Count == 0, "a phone of 26 was told a word it does not know");
+            foreach (var feed in new[] { phoneFeed, otherFeed })
+                Check((await SignalsUntilMarker(feed)).SequenceEqual([AccountSignals.Push]), "a phone was not told pushes turned on");
             Check((await Within(phone.CallAsync<PushOffer>(ProtocolMethods.PushOffer))) is { Available: true, ProjectId: "test-project" }, "not offered once on");
             using var key = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
             var auth = RandomNumberGenerator.GetBytes(16);
             var point = WebPushEncryption.Point(key);
             await Within(phone.CallAsync<PushRegisterParams, Done>(ProtocolMethods.PushRegister,
                 new PushRegisterParams("token-pixel", "com.natvlabs.messagelink", Convert.ToBase64String(point), Convert.ToBase64String(auth), true)));
-            // The old phone is a development copy the project lacks: its report is taken at 26 too (phones already send
-            // it).
-            await Within(older.CallAsync<PushOffer>(ProtocolMethods.PushOffer));
-            await Within(older.CallAsync<PushRegisterParams, Done>(ProtocolMethods.PushRegister,
+            // The other phone is a development copy the project lacks: its report is taken.
+            await Within(other.CallAsync<PushOffer>(ProtocolMethods.PushOffer));
+            await Within(other.CallAsync<PushRegisterParams, Done>(ProtocolMethods.PushRegister,
                 new PushRegisterParams("", "com.natvlabs.messagelink.dev", Convert.ToBase64String(point), Convert.ToBase64String(auth), true)));
 
             // The test, answered by the phone over the wire.
@@ -1271,10 +1267,6 @@ internal static class PushChecks
             var message = JsonNode.Parse(google.Sends[^1])!["message"]!;
             var opened = JsonSerializer.Deserialize<PushMessage>(PushCryptoChecks.Open(Convert.FromBase64String((string)message["data"]!["p"]!), key, point, auth), ProtocolJson.Options)!;
             Check(opened.Kind == "test" && (string?)message["token"] == "token-pixel", "the test push");
-            var unsupported = 0;
-            foreach (var call in new Func<Task>[] { () => older.CallAsync<PushTestShownParams, Done>(ProtocolMethods.PushTestShown, new(opened.MessageId!)), () => older.CallAsync<PushStatus>(ProtocolMethods.PushStatusRead) })
-                try { await Within(call()); } catch (NotSupportedException) { unsupported++; }
-            Check(unsupported == 2 && server.Host.PushHealth.Test!.State == PushTestState.Waiting, "a client of 26 was served protocol 27's push methods");
             Check(await Throws<Exception>(() => Within(phone.CallAsync<PushTestShownParams, Done>(ProtocolMethods.PushTestShown, new(new string('x', PushLimits.TestId + 1))))),
                 "an id past the limit");
             await Within(phone.CallAsync<PushTestShownParams, Done>(ProtocolMethods.PushTestShown, new(opened.MessageId!)));
@@ -1282,10 +1274,10 @@ internal static class PushChecks
 
             // push.status: the same words the page shows.
             var status = await Within(phone.CallAsync<PushStatus>(ProtocolMethods.PushStatusRead));
-            Check(status is { Available: true, LastSent: not null, Phones: [{ Name: "Old phone", State: PushPhoneStates.MissingApp, Package: "com.natvlabs.messagelink.dev" }, { Name: "Pixel", State: PushPhoneStates.On }] },
+            Check(status is { Available: true, LastSent: not null, Phones: [{ Name: "Other phone", State: PushPhoneStates.MissingApp, Package: "com.natvlabs.messagelink.dev" }, { Name: "Pixel", State: PushPhoneStates.On }] },
                 "the status: " + JsonSerializer.Serialize(status, ProtocolJson.Options));
             Check(server.Lines.All.Concat(lines.All).All(line => !line.Contains("token-pixel", StringComparison.Ordinal) && !line.Contains("test-project", StringComparison.Ordinal)), "a token or a project reached a log");
-            Console.WriteLine("PASS Protocol 27 over TLS: a phone with its feed open is told pushes turned on and signs up at once, its push.testShown answers the test push, push.status gives a client the page's line; a connection of 26 is never told and is answered not supported, though its missing-app report is taken");
+            Console.WriteLine("PASS Pushes over TLS: a phone with its feed open is told pushes turned on and signs up at once, its push.testShown answers the test push, a missing-app report is taken, and push.status gives a client the page's line");
         }
         finally
         {

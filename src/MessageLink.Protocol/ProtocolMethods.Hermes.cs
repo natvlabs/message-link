@@ -3,12 +3,12 @@ using MessageLink.Core.Services;
 
 namespace MessageLink.Protocol;
 
-// Hermes Agent on the wire (protocol 31). Its state travels in ServerState.Hermes (the address, each profile's name, title and state; never a key).
+// Hermes Agent on the wire. Its state travels in ServerState.Hermes (the address, each profile's name, title and state; never a key).
 // The address and keys are set on the server's page alone, as every account is, so no key crosses the protocol.
 //
 //   accounts.hermes.newConversation a Hermes thread starts over on a fresh Hermes session; the scrollback stays.
 //   repeats.create / repeats.cancel a repeating scheduled send, Hermes threads only (ServerRepeats). The rows are the server's own (repeat:).
-//   accounts.hermes.answerApproval  (protocol 32) approves once or denies a command Hermes holds for approval, named by its message in the thread. Never
+//   accounts.hermes.answerApproval  approves once or denies a command Hermes holds for approval, named by its message in the thread. Never
 //                                   retried: the server reports how the request stands, and a person answers again only while it still waits.
 //
 // The privacy line: nothing here carries another conversation's content to Hermes, and nothing lets Hermes send anywhere.
@@ -21,10 +21,10 @@ public static partial class ProtocolMethods
 
     private static Entry[] HermesEntries() =>
     [
-        new(AccountsHermesNewConversation, "IHermesAccount.NewConversationAsync", typeof(HermesChatParams), typeof(Done), ProtocolVersion.Hermes, true),
-        new(AccountsHermesAnswerApproval, "IHermesAccount.AnswerApprovalAsync", typeof(HermesApprovalParams), typeof(HermesApprovalAnswer), ProtocolVersion.HermesApprovals, true),
-        new(RepeatsCreate, "IRepeatCommands.CreateAsync", typeof(RepeatCreateParams), typeof(RepeatAnswer), ProtocolVersion.Hermes, true),
-        new(RepeatsCancel, "IRepeatCommands.CancelAsync", typeof(RepeatCancelParams), typeof(RepeatAnswer), ProtocolVersion.Hermes, true),
+        new(AccountsHermesNewConversation, "IHermesAccount.NewConversationAsync", typeof(HermesChatParams), typeof(Done), ProtocolVersion.Minimum, true),
+        new(AccountsHermesAnswerApproval, "IHermesAccount.AnswerApprovalAsync", typeof(HermesApprovalParams), typeof(HermesApprovalAnswer), ProtocolVersion.Minimum, true),
+        new(RepeatsCreate, "IRepeatCommands.CreateAsync", typeof(RepeatCreateParams), typeof(RepeatAnswer), ProtocolVersion.Minimum, true),
+        new(RepeatsCancel, "IRepeatCommands.CancelAsync", typeof(RepeatCancelParams), typeof(RepeatAnswer), ProtocolVersion.Minimum, true),
     ];
 }
 

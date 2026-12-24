@@ -141,8 +141,7 @@ public sealed class EventLog : IDisposable
     /// </summary>
     public long AppendHistory(HistoryChange change) => Record(position => new EventItem(position, null, History: change), null);
 
-    /// <summary>Records a conversation's list row as the server now keeps it, for connections of 25 and
-    /// later.</summary>
+    /// <summary>Records a conversation's list row as the server now keeps it.</summary>
     public long AppendRow(HistoryRowChange change) => Record(position => new EventItem(position, null, Row: change), null);
 
     /// <summary>

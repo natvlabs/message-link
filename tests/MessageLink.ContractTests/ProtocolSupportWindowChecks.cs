@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using MessageLink.Protocol;
 
 // The protocol support window: the server updates nightly and its clients only when the person installs a release, so a
-// server keeps serving every client from ProtocolVersion.Supported up to its own Current. Two halves:
+// server keeps serving every client from ProtocolVersion.Minimum up to its own Current. Two halves:
 // - the wire: the floor's protocol and the installed release's, as each release speaks it, are kept as fixtures
 //   (Fixtures/protocol-wire-<version>.json, made with ProtocolWire from that release's commit), and the current
 //   protocol may only add to them: nothing an older client sends may become required or be ignored, nothing it reads
@@ -21,55 +21,28 @@ internal static class ProtocolSupportWindowChecks
     /// fixture when a newer release is installed; Release.ps1 refuses a protocol with no fixture.</summary>
     public const int InstalledRelease = 41;
 
-    /// <summary>The protocol the oldest phone build still in use speaks (`PROTOCOL` in that build's Wire.kt, not this
-    /// commit's). Its wire stays held while a phone runs it.</summary>
-    public const int InstalledPhone = 27;
-
     /// <summary> The versions whose wire is held, each by a fixture made from its release's commit: the floor's, and
     /// the installed release's when it is above the floor (a version inside the window that nothing compares would be
     /// promised and not held). When the floor rises, its old fixture may go. The versions between them need none: each
-    /// release's wire was held to the one before it. Besides these, the first public release's (38) is kept for a floor
-    /// that rises to it, and 18's is what <see cref="Detects"/> breaks on purpose.
+    /// release's wire was held to the one before it. The floor's is also what <see cref="Detects"/> breaks on purpose.
     /// </summary>
-    internal static int[] Held => [.. new[] { ProtocolVersion.Supported, InstalledPhone, InstalledRelease }.Where(version => version >= ProtocolVersion.Supported).Distinct()];
+    internal static int[] Held => [.. new[] { ProtocolVersion.Minimum, InstalledRelease }.Where(version => version >= ProtocolVersion.Minimum).Distinct()];
 
     // Enum words added after the fixture to something a client reads, each with the first protocol version a server
     // sends it to. Adding one here is the promise that the server never sends that word to a connection that negotiated
-    // less (as ServerStateBuilder keeps MessengerEncryption.DeviceMissing from connections below 16).
+    // less.
     private static readonly Dictionary<string, Dictionary<string, int>> GatedWords = new(StringComparer.Ordinal);
 
-    // Taken out on purpose, and so let go from every fixture: the move of accounts and choices between a PC and a
-    // server (accepting that a client that still asks is answered as an unknown method). Its accounts.move.* methods,
-    // its upload limits, its word classes, and the words for an account moving or moved away. Nothing else may go.
-    private static readonly string[] RetiredWordClasses = ["AccountMoveWords", "AccountMoveAuthorizeWords", "MovePieces", "MoveProviders", "MoveStates"];
-    private static readonly HashSet<string> RetiredWords = new(StringComparer.Ordinal)
-    {
-        "word ServerAccountStates.MovedAway: gone", "word ServerAccountStates.Moving: gone", "word ServerAccountStates.All: moved_away is gone from it",
-        "word ServerAccountStates.All: moving is gone from it", "word AccountRemoveWords.Moving: gone", "word AccountRemoveWords.All: remove_moving is gone from it",
-    };
-
-    // Hermes set up from a client, also taken out on purpose: a server sets Hermes up on its own page, so it always sent
-    // canConfigure as false and answered accounts.hermes.configure as the page's alone. An older client reads the field
-    // as false when it is absent (its default, on the PC and the phone), and one that still asks is answered as an
-    // unknown method. The method and that one field, nothing else of Hermes.
+    // Hermes set up from a client, taken out on purpose and so let go from every fixture: a server sets Hermes up on its
+    // own page, so it always sent canConfigure as false and answered accounts.hermes.configure as the page's alone. An
+    // older client reads the field as false when it is absent (its default, on the PC and the phone), and one that still
+    // asks is answered as an unknown method. The method and that one field, nothing else of Hermes or beside it.
     private static readonly HashSet<string> RetiredHermesSetup = new(StringComparer.Ordinal)
     {
         "accounts.hermes.configure: gone", "event state.hermes.canConfigure: gone, and an older client reads it",
     };
 
-    // Protocol 38 writes a scheduled row's state and reason as names, where they were numbers, with no copy for older clients: server, PC and phone update
-    // together, so a client below 38 reads no scheduled row. Only those two fields of that row, and only for a client below 38.
-    private static readonly string[] RetiredRowFields = ["row sample scheduled.State: ", "row sample scheduled.Reason: "];
-
-    internal static bool RetiredFor(int version, string problem) =>
-        Retired(problem) || version < ProtocolVersion.ScheduledNames && RetiredRowFields.Any(field => problem.StartsWith(field, StringComparison.Ordinal));
-
-    internal static bool Retired(string problem) =>
-        problem.StartsWith("accounts.move.", StringComparison.Ordinal) && problem.EndsWith(": gone", StringComparison.Ordinal)
-        || problem.StartsWith("limit AccountMoveUpload.", StringComparison.Ordinal) && problem.EndsWith(": gone", StringComparison.Ordinal)
-        || RetiredWordClasses.Any(holder => problem == $"words {holder}: gone")
-        || RetiredWords.Contains(problem)
-        || RetiredHermesSetup.Contains(problem);
+    internal static bool Retired(string problem) => RetiredHermesSetup.Contains(problem);
 
     public static async Task RunAsync()
     {
@@ -112,7 +85,7 @@ internal static class ProtocolSupportWindowChecks
         });
         await server.StartAsync();
         var lines = new StateImportChecks.Lines();
-        for (var version = ProtocolVersion.Supported; version <= ProtocolVersion.Current; version++)
+        for (var version = ProtocolVersion.Minimum; version <= ProtocolVersion.Current; version++)
         {
             using var pc = new TestKit.Pc();
             var settings = new MessageLink.App.Services.RemoteSettings(server.Socket, server.Pin, server.Code());
@@ -144,8 +117,8 @@ internal static class ProtocolSupportWindowChecks
             var rows = await Within(client.CallAsync<StateSyncParams, StateSyncResult>(ProtocolMethods.StateSync, new StateSyncParams()));
             Check(rows.Epoch.Length > 0, $"a client of {version} could not read the shared state");
         }
-        Check(server.Lines.All.Count(line => line.StartsWith("protocol hello version=", StringComparison.Ordinal)) >= ProtocolVersion.Current - ProtocolVersion.Supported + 1);
-        Console.WriteLine($"PASS A client of each protocol from {ProtocolVersion.Supported} to {ProtocolVersion.Current}, greeting as the installed release does, connects over TLS to the current server at its own version, reads, sends once, gets the host's state and the shared state");
+        Check(server.Lines.All.Count(line => line.StartsWith("protocol hello version=", StringComparison.Ordinal)) >= ProtocolVersion.Current - ProtocolVersion.Minimum + 1);
+        Console.WriteLine($"PASS A client of each protocol from {ProtocolVersion.Minimum} to {ProtocolVersion.Current}, greeting as the installed release does, connects over TLS to the current server at its own version, reads, sends once, gets the host's state and the shared state");
     }
 
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
@@ -160,11 +133,7 @@ internal static class ProtocolSupportWindowChecks
 
     private static void Policy()
     {
-        Check(ProtocolVersion.Minimum <= ProtocolVersion.Supported && ProtocolVersion.Supported <= ProtocolVersion.Current, "the window is not inside what the host speaks");
         Check(InstalledRelease <= ProtocolVersion.Current, "the installed release is newer than the wire this build describes");
-        // Impractical compatibility may be retired. An installed release outside the promised window must then be
-        // refused at greeting, rather than admitted to unreadable wire.
-        Check(InstalledRelease >= ProtocolVersion.Supported || ProtocolVersion.Minimum > InstalledRelease, "a retired installed client is still admitted instead of being told to update");
         // The floor's own wire is held, and the installed release's.
         foreach (var version in Held) Check(File.Exists(FixturePath(version)), $"protocol {version} has no wire fixture of its own");
         // Everything the description names by name is in this build: a misspelt word class, limit or row would quietly
@@ -178,11 +147,13 @@ internal static class ProtocolSupportWindowChecks
         // Every event kind the server has is described, so a new one is described as it is added.
         var kinds = typeof(EventKinds).GetFields().Where(field => field.IsLiteral).Select(field => (string)field.GetRawConstantValue()!).Order(StringComparer.Ordinal);
         Check(kinds.SequenceEqual(ProtocolWire.EventPayloads.Keys.Order(StringComparer.Ordinal)), "an event kind is not in ProtocolWire.EventPayloads");
-        // A server never turns away a client inside the window, whatever the client says its lowest is.
-        for (var version = ProtocolVersion.Supported; version <= ProtocolVersion.Current; version++)
+        // A server never turns away a client inside the window, whatever the client says its lowest is, and takes none
+        // below it.
+        for (var version = ProtocolVersion.Minimum; version <= ProtocolVersion.Current; version++)
             Check(ProtocolVersion.Negotiate(version, version) == version && ProtocolVersion.Negotiate(version) == version && ProtocolVersion.Negotiate(version, ProtocolVersion.Minimum) == version,
                 $"a client of {version} is not served at {version}");
-        Console.WriteLine($"PASS The support window runs from protocol {ProtocolVersion.Supported} (its own wire kept) to {ProtocolVersion.Current}, keeps the installed release's {InstalledRelease} inside it or refuses its greeting, every event kind is described, and every client inside it is served at its own version");
+        Check(ProtocolVersion.Negotiate(ProtocolVersion.Minimum - 1, 1) is null, "a client below the window is admitted to a wire nothing holds for it");
+        Console.WriteLine($"PASS The support window runs from protocol {ProtocolVersion.Minimum} (its own wire kept) to {ProtocolVersion.Current}, every event kind is described, every client inside it is served at its own version and one below it is refused");
     }
 
     // ---- The wire ----
@@ -202,7 +173,7 @@ internal static class ProtocolSupportWindowChecks
         {
             var old = JsonNode.Parse(File.ReadAllText(FixturePath(version)))!.AsObject();
             Check(old["protocol"]!.GetValue<int>() == version, "the fixture is of another version");
-            var problems = Compare(old, current).Where(problem => !RetiredFor(version, problem)).ToList();
+            var problems = Compare(old, current).Where(problem => !Retired(problem)).ToList();
             Check(problems.Count == 0, "the current protocol breaks a client of " + version + ": " + string.Join("; ", problems.Take(40)));
             // The comparison is not empty: the fixture names every method, event, row, category, limit and word list an
             // installed client may use.
@@ -216,8 +187,9 @@ internal static class ProtocolSupportWindowChecks
     // The comparison catches each kind of break, made on a copy of the fixture, and lets through what only adds.
     private static void Detects()
     {
-        // Made on the oldest fixture kept, whatever the window: a sample of every kind of thing the comparison reads.
-        var fixture = JsonNode.Parse(File.ReadAllText(FixturePath(18)))!.AsObject();
+        // Made on the floor's fixture: a sample of every kind of thing the comparison reads.
+        const int Floor = ProtocolVersion.Minimum;
+        var fixture = JsonNode.Parse(File.ReadAllText(FixturePath(Floor)))!.AsObject();
         JsonObject Copy() => JsonNode.Parse(fixture.ToJsonString())!.AsObject();
         List<string> Broken(Action<JsonObject> change)
         {
@@ -231,16 +203,12 @@ internal static class ProtocolSupportWindowChecks
         Check(Compare(fixture, Copy()).Count == 0, "the fixture differs from itself");
         Check(Broken(now => now["methods"]!.AsObject().Remove("devices.list")).Single() == "devices.list: gone");
         // What was taken out on purpose is let go by name, and nothing beside it: not another method, not a changed
-        // word of a retired kind, not a word kept elsewhere.
-        Check(Retired("accounts.move.hold: gone") && Retired("words MoveStates: gone") && Retired("word ServerAccountStates.Moving: gone") && Retired("limit AccountMoveUpload.MaxPieceBytes: gone")
-            && !Retired("devices.list: gone") && !Retired("accounts.move.hold: mutation changed") && !Retired("word ServerAccountStates.Saved: gone") && !Retired("words ServerLogNames: gone")
-            && !Retired("limit AccountMoveUpload.MaxPieceBytes: was 2, now 1, and a client of 18 sends up to 2") && !Retired("accounts.list: gone")
-            && RetiredFor(37, "row sample scheduled.State: was 1, now \"sending\"") && !RetiredFor(38, "row sample scheduled.State: was \"sending\", now 1")
-            && !RetiredFor(37, "row sample scheduled.Text: was \"a\", now \"b\"") && !RetiredFor(37, "row sample refused.State: was 1, now 2")
-            && Retired("accounts.hermes.configure: gone") && Retired("event state.hermes.canConfigure: gone, and an older client reads it")
+        // member of a retired one.
+        Check(Retired("accounts.hermes.configure: gone") && Retired("event state.hermes.canConfigure: gone, and an older client reads it")
             && !Retired("accounts.hermes.newConversation: gone") && !Retired("accounts.hermes.configure: mutation changed")
-            && !Retired("event state.hermes.address: gone, and an older client reads it") && !Retired("event state.hermes.canConfigure: was bool, now string"),
-            "the retirement lets more go than the move, Hermes's setup from a client and the scheduled row's names");
+            && !Retired("event state.hermes.address: gone, and an older client reads it") && !Retired("event state.hermes.canConfigure: was bool, now string")
+            && !Retired("devices.list: gone") && !Retired("accounts.list: gone") && !Retired("words ServerLogNames: gone"),
+            "the retirement lets more go than Hermes's setup from a client");
         Check(Broken(now => now["objects"]!["PairedDevice"]!.AsObject().Remove("name")).Any(problem => problem.EndsWith(".name: gone, and an older client reads it", StringComparison.Ordinal)));
         Check(Broken(now => Member(now, "PairedDevice", "created")["notNull"] = false).Any(problem => problem.Contains(".created: may now be absent", StringComparison.Ordinal)));
         Check(Broken(now => now["objects"]!["DeviceIdParams"]!.AsObject()["reason"] = Required()).Single() == "devices.revoke.params.reason: new and required, and an older client never sends it");
@@ -256,7 +224,7 @@ internal static class ProtocolSupportWindowChecks
         Check(Broken(now => now["methods"]!["devices.revoke"]!["mutation"] = true).Single() == "devices.revoke: mutation changed");
         // The server's own rows, read by every client of it.
         Check(Broken(now => now["rowObjects"]!["ScheduledSend"]!.AsObject().Remove("Due")).Any(problem => problem.Contains("row scheduled.Due: gone, and an older client reads it", StringComparison.Ordinal)));
-        Check(Broken(now => now["rows"]!.AsObject().Remove(SharedCategories.RefusedBefore)).Single() == "row outbox: gone");
+        Check(Broken(now => now["rows"]!.AsObject().Remove(SharedCategories.Refused.Category)).Single() == "row refused: gone");
         // The words: one that changed, or went, breaks a client that knows it; a new one does not.
         Check(Broken(now => now["words"]!["ProtocolErrorCodes"]!["NotSupported"] = "unsupported_now").Single() == "word ProtocolErrorCodes.NotSupported: was not_supported, now unsupported_now");
         Check(Broken(now => now["words"]!["ServerLogNames"]!.AsObject().Remove("Server")).Single() == "word ServerLogNames.Server: gone");
@@ -276,13 +244,13 @@ internal static class ProtocolSupportWindowChecks
         Check(Broken(now => now["words"]!["ScheduledStatuses"]!["AlreadySending"] = "sending").Single() == "word ScheduledStatuses.AlreadySending: was already_sending, now sending");
         Check(Broken(now => now["words"]!["UnsettledStates"]!["Unknown"] = "uncertain").Single() == "word UnsettledStates.Unknown: was unknown, now uncertain");
         Check(Broken(now => now["words"]!["SharedCategories"]!["PrivateReadingWords"]!.AsArray().RemoveAt(1)).Single() == "word SharedCategories.PrivateReadingWords: messenger is gone from it");
-        // The bytes the server writes: a version, a spelling or an enum's number that changed breaks a client that
-        // reads the row; a new member does not.
+        // The bytes the server writes: a version, a spelling or an enum's word that changed breaks a client that reads
+        // the row; a new member does not.
         Check(Broken(now => now["rowSamples"]!["snooze"]!["Version"] = 2).Single() == "row sample snooze.Version: was 1, now 2");
         Check(Broken(now => now["rowSamples"]!["scheduled"] = new JsonObject { ["id"] = "host:scheduled:sample", ["chatId"] = "chat-sample" })
             .Any(problem => problem == "row sample scheduled.Id: gone"), "rows written in another spelling were let through");
-        Check(Broken(now => now["rowSamples"]!["scheduled"]!["State"] = "sending").Single() == "row sample scheduled.State: was 1, now \"sending\"");
-        Check(Broken(now => now["rowSamples"]!["outbox"]!["Later"] = "new").Count == 0, "a new member of a row was called a break");
+        Check(Broken(now => now["rowSamples"]!["scheduled"]!["State"] = 1).Single() == "row sample scheduled.State: was \"sending\", now 1");
+        Check(Broken(now => now["rowSamples"]!["refused"]!["Later"] = "new").Count == 0, "a new member of a row was called a break");
         // A row an older client wrote that the server no longer reads.
         var unread = Copy();
         unread["rowSamples"]!["snooze"]!["Version"] = 2;
@@ -291,11 +259,11 @@ internal static class ProtocolSupportWindowChecks
         Check(Broken(now => now["rowObjects"]!["MergedConversation"]!.AsObject()["Color"] = Required()).Single() == "row merges[].Color: new and required, and an older client never sends it");
         Check(Broken(now => now["rowObjects"]!["ScheduledSend"]!.AsObject()["Later"] = Required()).Count == 0, "a new member of a row a client only reads was called a break");
         // The categories: one handed to an older client only from a later version, or taken from its writes, breaks it.
-        Check(Broken(now => now["categories"]!["snooze|*"]!["since"] = 19).Single() == "category snooze|*: now from protocol 19, so a client of 18 is not handed it");
-        Check(Broken(now => now["categories"]!["draft|*"]!["hostOwned"] = true).Single() == "category draft|*: now written by the host alone, so a client of 18 has its writes refused");
+        Check(Broken(now => now["categories"]!["snooze|*"]!["since"] = Floor + 1).Single() == $"category snooze|*: now from protocol {Floor + 1}, so a client of {Floor} is not handed it");
+        Check(Broken(now => now["categories"]!["draft|*"]!["hostOwned"] = true).Single() == $"category draft|*: now written by the host alone, so a client of {Floor} has its writes refused");
         Check(Broken(now => now["categories"]!.AsObject().Remove("merges|groups")).Single() == "category merges|groups: gone");
         // The limits on what a client sends: smaller breaks it, larger does not.
-        Check(Broken(now => now["limits"]!["SharedLimits.ValueBytes"] = 1000).Single() == "limit SharedLimits.ValueBytes: was 1048576, now 1000, and a client of 18 sends up to 1048576");
+        Check(Broken(now => now["limits"]!["SharedLimits.ValueBytes"] = 1000).Single() == $"limit SharedLimits.ValueBytes: was 1048576, now 1000, and a client of {Floor} sends up to 1048576");
         Check(Broken(now => now["limits"]!["RemoteSignIn.MaxEvents"] = 128).Count == 0, "a larger limit was called a break");
         // The snoozes are written both ways: nothing new in them may be required either.
         Check(Broken(now => now["rowObjects"]!["SnoozeEntry"]!.AsObject()["Color"] = Required()).Single() == "row snooze.Color: new and required, and an older client never sends it");
@@ -310,18 +278,20 @@ internal static class ProtocolSupportWindowChecks
         // what the server sends against the frame an older client takes; a whole number that no longer fits 32 bits.
         Check(Broken(now => now["keySamples"]!["snooze"] = "snooze:elsewhere").Single() == "key snooze: filed under another key now");
         Check(Broken(now => now["pinned"]!["MoveBundle.CurrentVersion"] = 2).Single() == "pinned MoveBundle.CurrentVersion: was 1, now 2");
-        Check(Broken(now => now["limits"]!["UploadStore.MaxChunkBytes"] = 512 * 1024).Single() == "limit UploadStore.MaxChunkBytes: was 1048576, now 524288, and a client of 18 sends up to 1048576");
-        Check(Broken(now => now["outputLimits"]!["SharedLimits.PageBytes"] = 5 * 1024 * 1024).Single() == "output SharedLimits.PageBytes: 5242880, not under the 4194304 bytes a client of 18 takes in a frame");
+        Check(Broken(now => now["limits"]!["UploadStore.MaxChunkBytes"] = 512 * 1024).Single() == $"limit UploadStore.MaxChunkBytes: was 1048576, now 524288, and a client of {Floor} sends up to 1048576");
+        Check(Broken(now => now["outputLimits"]!["SharedLimits.PageBytes"] = 5 * 1024 * 1024).Single() == $"output SharedLimits.PageBytes: 5242880, not under the 4194304 bytes a client of {Floor} takes in a frame");
         Check(Broken(now => Member(now, "PairingCodeIssued", "expiresSeconds")["shape"] = "long").Any(problem => problem.Contains(".expiresSeconds: was int, now long", StringComparison.Ordinal)));
-        // Widening a whole number the server reads breaks nothing; a row's enum member renamed with its number kept is
-        // the same on the wire.
+        // Widening a whole number the server reads breaks nothing. A row's enum member renamed with its number kept is the
+        // same on the wire where the row writes the number, and a new word where it writes the name.
         Check(Broken(now => Member(now, "MediaReadParams", "count")["shape"] = "long").Count == 0, "a wider whole number the server reads was called a break");
-        Check(Broken(now =>
+        void RenameSending(JsonObject now, string name)
         {
-            var states = now["rowEnums"]!["ScheduledSendState"]!.AsArray();
+            var states = now["rowEnums"]![name]!.AsArray();
             var index = states.Select(word => word!.GetValue<string>()).ToList().FindIndex(word => word.StartsWith("Sending=", StringComparison.Ordinal));
             states[index] = "Dispatching=" + states[index]!.GetValue<string>()["Sending=".Length..];
-        }).Count == 0, "a row enum member renamed with its number kept was called a break");
+        }
+        Check(Broken(now => RenameSending(now, "LocalSendState")).Count == 0, "a row enum member renamed with its number kept was called a break");
+        Check(Broken(now => RenameSending(now, "ScheduledSendState")).Single() == "row scheduled.State: the new word Dispatching=1 could reach a client that cannot read it", "a word a row writes by name was renamed unseen");
         // A row's use is the one its release had: a row that release wrote is held as written even if the current code
         // lists it as only read.
         var written = Copy();
@@ -337,7 +307,7 @@ internal static class ProtocolSupportWindowChecks
         // A member marked required is described as one a writer must send.
         var required = ProtocolWire.ObjectOf(typeof(WithRequired));
         Check(required["reason"] is { } reason && reason["hasDefault"]!.GetValue<bool>() == false && required["note"]!["hasDefault"]!.GetValue<bool>(), required.ToJsonString());
-        Console.WriteLine("PASS The wire comparison finds each kind of break (a gone method, event or row other than the move taken out on purpose, a read member removed, made optional or retyped, a new required or dropped param, an unknown enum word, a changed mutation flag, a changed or gone word or list word, a pairing that needs more, a row's bytes that changed or are no longer read, a required member in the merges, a category handed later or taken over, a smaller limit) and lets additions and renamed constants through");
+        Console.WriteLine("PASS The wire comparison finds each kind of break (a gone method, event or row other than what was taken out on purpose, a read member removed, made optional or retyped, a new required or dropped param, an unknown enum word, a changed mutation flag, a changed or gone word or list word, a pairing that needs more, a row's bytes that changed or are no longer read, a required member in the merges, a category handed later or taken over, a smaller limit) and lets additions and renamed constants through");
     }
 
     /// <summary>What a client that speaks <paramref name="old"/> would find broken in <paramref name="current"/>; empty
@@ -346,7 +316,6 @@ internal static class ProtocolSupportWindowChecks
     {
         var problems = new List<string>();
         var version = old["protocol"]!.GetValue<int>();
-        current = AsServedTo(current, version);
         var protocol = new Comparer(old, current, "objects", "enums", problems);
         foreach (var (name, method) in old["methods"]!.AsObject())
         {
@@ -445,27 +414,6 @@ internal static class ProtocolSupportWindowChecks
         return problems;
     }
 
-    // The wire as a client of `version` is served it: below 35 the refused sends' rows, keys and category go by their
-    // older name (the dispatcher's SharedCategories.ToWire), so the comparison sees what such a client is actually
-    // handed.
-    internal static JsonObject AsServedTo(JsonObject current, int version)
-    {
-        if (version >= ProtocolVersion.RefusedRows) return current;
-        var served = JsonNode.Parse(current.ToJsonString())!.AsObject();
-        foreach (var table in new[] { "rows", "rowUses", "rowSamples", "keySamples", "categories" })
-        {
-            if (served[table] is not JsonObject members) continue;
-            foreach (var name in members.Select(pair => pair.Key).Where(name => name == SharedCategories.Refused.Category || name.StartsWith(SharedCategories.Refused.Category + "|", StringComparison.Ordinal)).ToList())
-            {
-                var value = members[name]!.DeepClone();
-                members.Remove(name);
-                if (table == "keySamples") value = SharedCategories.ToWire(value.GetValue<string>(), version);
-                members[SharedCategories.RefusedBefore + name[SharedCategories.Refused.Category.Length..]] = value;
-            }
-        }
-        return served;
-    }
-
     private static long Number(JsonNode node) => long.Parse(node.ToJsonString(), System.Globalization.CultureInfo.InvariantCulture);
 
     // Whether everything in an older sample is in the current one, the same: objects member by member (new members are
@@ -543,23 +491,24 @@ internal static class ProtocolSupportWindowChecks
             }
         }
 
-        // An enum's words as the wire has them: the protocol's are names; the rows' are numbers (described as Name=N),
-        // so a member renamed with its number kept is the same word.
-        private static string OnWire(string word) => word.IndexOf('=') is var equals and >= 0 ? word[(equals + 1)..] : word;
+        // An enum's words as the wire has them: the protocol's are names; the rows' are described as Name=N and written as
+        // the number, so a member renamed with its number kept is the same word, or as the name (NamedRowEnums).
+        private static string OnWire(string name, string word) =>
+            word.IndexOf('=') is var equals and >= 0 ? ProtocolWire.NamedRowEnums.Contains(name) ? word[..equals] : word[(equals + 1)..] : word;
 
         private void Words(string beforeName, string afterName, Role role, string path)
         {
             var before = old[enums]![beforeName]!.AsArray().Select(word => word!.GetValue<string>()).ToList();
             var after = current[enums]![afterName]!.AsArray().Select(word => word!.GetValue<string>()).ToList();
-            var beforeOnWire = before.Select(OnWire).ToHashSet(StringComparer.Ordinal);
-            var afterOnWire = after.Select(OnWire).ToHashSet(StringComparer.Ordinal);
+            var beforeOnWire = before.Select(word => OnWire(beforeName, word)).ToHashSet(StringComparer.Ordinal);
+            var afterOnWire = after.Select(word => OnWire(afterName, word)).ToHashSet(StringComparer.Ordinal);
             // What an older client sends must still be understood.
             if (role == Role.Sent)
-                foreach (var word in before.Where(word => !afterOnWire.Contains(OnWire(word)))) problems.Add($"{path}: the word {word} is gone");
+                foreach (var word in before.Where(word => !afterOnWire.Contains(OnWire(beforeName, word)))) problems.Add($"{path}: the word {word} is gone");
             if (role != Role.Read) return;
             // What it reads must be a word it knows, unless the server keeps the new one from it.
             Dictionary<string, int> excused = gated ? GatedWords.GetValueOrDefault(afterName) ?? [] : [];
-            foreach (var word in after.Where(word => !beforeOnWire.Contains(OnWire(word)) && !excused.ContainsKey(word))) problems.Add($"{path}: the new word {word} could reach a client that cannot read it");
+            foreach (var word in after.Where(word => !beforeOnWire.Contains(OnWire(afterName, word)) && !excused.ContainsKey(word))) problems.Add($"{path}: the new word {word} could reach a client that cannot read it");
         }
 
         private void Object(string before, string after, Role role, string path)

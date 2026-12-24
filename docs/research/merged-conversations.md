@@ -1,8 +1,8 @@
 # Merged conversations
 
 A merge combines manually selected one-to-one conversations. It does not change provider membership, create a group,
-copy messages or need new sign-ins; unmerge removes only the association. Merges are shared rows on the server
-(protocol 5 and later), so every device, phones included, shows the same ones.
+copy messages or need new sign-ins; unmerge removes only the association. Merges are shared rows on the server, so every
+device, phones included, shows the same ones.
 
 ## Product rules
 

@@ -15,7 +15,7 @@ internal enum RepeatOutcome { Done, Refused, Offline, Unsupported, Unknown }
 internal sealed record RepeatResult(RepeatOutcome Outcome, string? Message = null, DateTimeOffset? NextDue = null);
 
 /// <summary>
-/// The server's repeats (protocol 31), for the window's conversation view and mlink alike: whether a conversation is
+/// The server's repeats, for the window's conversation view and mlink alike: whether a conversation is
 /// offered them, its repeats, and their create and cancel. The rows are host-written
 /// <c>repeat:&lt;H(profile, id)&gt;</c> rows of the replica, one <see cref="RepeatingSend"/> each, as
 /// <see cref="ScheduledServerLink"/> reads the scheduled sends; a repeat changes only through <c>repeats.create</c> and

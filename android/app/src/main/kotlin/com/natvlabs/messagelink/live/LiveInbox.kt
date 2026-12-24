@@ -61,7 +61,6 @@ import com.natvlabs.messagelink.protocol.HistoryVerifyParams
 import com.natvlabs.messagelink.protocol.HistoryVerifyResult
 import com.natvlabs.messagelink.protocol.HistorySyncResult
 import com.natvlabs.messagelink.protocol.HostState
-import com.natvlabs.messagelink.protocol.WHOLE_HISTORY
 import com.natvlabs.messagelink.protocol.Link
 import com.natvlabs.messagelink.protocol.MarkReadParams
 import com.natvlabs.messagelink.protocol.MediaChunk
@@ -102,7 +101,6 @@ import com.natvlabs.messagelink.protocol.SendPermission
 import com.natvlabs.messagelink.protocol.SendReceipt
 import com.natvlabs.messagelink.protocol.SendTextParams
 import com.natvlabs.messagelink.protocol.ServerRefused
-import com.natvlabs.messagelink.protocol.Needs
 import com.natvlabs.messagelink.protocol.SessionEvent
 import com.natvlabs.messagelink.protocol.SharedChange
 import com.natvlabs.messagelink.protocol.SharedKeys
@@ -170,7 +168,7 @@ class LiveInbox(
     // Android's on the phone; a check's own, as the PC's JVM answers 0 for Android's and so never spaces anything.
     private val typingClock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     private val preparePicture: (suspend (LiveInbox, Picture) -> Boolean)? = null,
-    /** Whether the server sends this phone its hourly heartbeat (protocol 36), as each connection's registration finds: the phone keeps a deadline on it (ServerWatch). */
+    /** Whether the server sends this phone its hourly heartbeat, as each connection's registration finds: the phone keeps a deadline on it (ServerWatch). */
     private val heartbeats: (Boolean) -> Unit = {},
     /**
      * The shared rows' read-here marks, each time they change and after each message pushed: a conversation read privately on another device takes its
@@ -451,13 +449,6 @@ class LiveInbox(
     /** The server keeps and sends Send later itself (its state's limits); until it says so, nothing is offered. */
     val canSchedule: StateFlow<Boolean> = firesScheduled.asStateFlow()
 
-    private val keepsScheduledFiles = MutableStateFlow(false)
-    /**
-     * Send later takes photos and files too: the server keeps Send later and spoke protocol 37 on the last connection. Below it the composer keeps files for
-     * a send now, since an older server would keep only the words.
-     */
-    val canScheduleFiles: StateFlow<Boolean> = keepsScheduledFiles.asStateFlow()
-
     private val keepsRepeats = MutableStateFlow(false)
     /** The server keeps and sends repeating prompts in Hermes threads (its limits' repeats); until it says so, none are offered. */
     val canRepeat: StateFlow<Boolean> = keepsRepeats.asStateFlow()
@@ -465,10 +456,8 @@ class LiveInbox(
     /** Send later's stand-ins and its commands on the server's rows (SendLater), through the session, the kept stand-ins and this inbox's drafts and pixels. */
     private val sendLater = SendLater(
         object : SendLaterPort {
-            override suspend fun create(params: ScheduledCreateParams) = session.change(params.clientOpId, Methods.ScheduledCreate, paramsOf(params),
-                ScheduledAnswer.serializer(),
-                // Files only on a connection of 37 or later, judged on the one it goes on: an older server would keep the words alone and answer done.
-                needs = if (params.files == null) null else Needs(com.natvlabs.messagelink.protocol.SCHEDULED_FILES, SCHEDULED_FILES_OLD_SERVER))
+            override suspend fun create(params: ScheduledCreateParams) =
+                session.change(params.clientOpId, Methods.ScheduledCreate, paramsOf(params), ScheduledAnswer.serializer())
             override suspend fun command(method: String, params: ScheduledCommandParams) =
                 session.change(params.clientOpId, method, paramsOf(params), ScheduledAnswer.serializer())
             override suspend fun status(operationId: String) = session.status(operationId)
@@ -806,9 +795,6 @@ class LiveInbox(
             EventKinds.State -> {
                 val state = WireJson.decodeFromJsonElement(HostState.serializer(), frame.payload ?: return null)
                 firesScheduled.value = state.limits?.firesScheduled == true
-                // The version this state came over: a server's state is sent as each subscription starts, so it is the connection's own.
-                keepsScheduledFiles.value = firesScheduled.value &&
-                    ((session.status.value as? Link.Connected)?.version ?: 0) >= com.natvlabs.messagelink.protocol.SCHEDULED_FILES
                 keepsRepeats.value = state.limits?.repeats == true
                 makesVideoStills.value = state.limits?.makesVideoStills == true
                 firstMessageLimit = state.limits?.maxFirstMessageLength ?: 0
@@ -946,11 +932,11 @@ class LiveInbox(
         remember()
     }
 
-    // Keep the walk on the connection whose protocol we checked. An ordinary read can retry on a different server version.
+    // The walk stays on this one connection (askOnce): a read nobody asked for must not follow the person onto a newer one, as an ordinary read would.
     private suspend fun keepAhead() {
         if (!foreground) return
         val on = session.openNow() ?: return
-        KeepAhead.run(on.version, KeepAhead.wanted(published.value, summaries), threadCopy, { request ->
+        KeepAhead.run(KeepAhead.wanted(published.value, summaries), threadCopy, { request ->
             session.askOnce(on, Methods.HistorySync, paramsOf(request)) { foreground }
                 ?.let { WireJson.decodeFromJsonElement(HistorySyncResult.serializer(), it) }
         }, ::prepareRecentLinks, log, AheadPictures.recent(published.value).flatten(), ::prepareRecentPhotos)
@@ -1905,25 +1891,17 @@ class LiveInbox(
         pushNoAppState.value = false
         val token = runCatching { address.tokenFor(offer) }.getOrNull()
         if (token == null) { log("live push token=none"); return false }
-        // The version this registration is made at, read before the call: a connection dropping just after it answers must not read as a server below 36.
-        val version = (session.status.value as? Link.Connected)?.version
         val registration = com.natvlabs.messagelink.protocol.PushRegisterParams(token, address.packageName,
             java.util.Base64.getEncoder().encodeToString(key), java.util.Base64.getEncoder().encodeToString(auth), backgroundSync = true, heartbeat = true)
         return runCatching { session.read(Methods.PushRegister, paramsOf(registration)) }
-            .onSuccess {
-                pushState.value = true; log("live push registered")
-                // A server below 36 skipped the ask and sends none.
-                // No version before the call (the connection dropped while the token was read): the one the call went over, if it still holds.
-                (version ?: (session.status.value as? Link.Connected)?.version)?.let { heartbeats(it >= com.natvlabs.messagelink.protocol.HEARTBEAT) }
-            }
+            .onSuccess { pushState.value = true; log("live push registered"); heartbeats(true) }
             .onFailure { log("live push register failed type=${it.javaClass.simpleName}") }
             .isSuccess
     }
 
     /**
      * Tells the server that its Firebase project lacks this phone's package, so its page can name this phone and the fix: `push.register` with an
-     * empty token and the package. A server that reports pushes keeps it beside the device (never a push target, never in place of a working registration) and
-     * answers done; an older one refuses it as an invalid registration, which changes nothing there and costs one call a run.
+     * empty token and the package. The server keeps it beside the device (never a push target, never in place of a working registration) and answers done.
      */
     private suspend fun reportMissingApp(packageName: String, key: ByteArray, auth: ByteArray) {
         missingReported = true
@@ -3058,8 +3036,8 @@ class LiveInbox(
      * Where an opened merge sends, looked for further back while older pages can still change it (the PC's MergedRoute.ChooseAsync): its first pages
      * can be all the person's own, while where they last wrote is on an older page of another member. Only after [pagesCame] (every member's page came on
      * this connection, so the server holds each), on that one connection and while the person is looking ([looking]), from the server's copy alone
-     * (heldOnly, protocol 33), never from a service, and not at all from a server older than that. Until it ends, a route from the previews is not one to
-     * send by, and one it could not settle is the person's to pick (RouteLooks, as the PC waits); [look] is the visit it ends for.
+     * (heldOnly), never from a service. Until it ends, a route from the previews is not one to send by, and one it could not settle is the person's to pick
+     * (RouteLooks, as the PC waits); [look] is the visit it ends for.
      */
     private suspend fun lookBack(id: String, pagesCame: Boolean, looking: () -> Boolean, look: Long) {
         if (!isMerge(id)) return
@@ -3071,11 +3049,11 @@ class LiveInbox(
         }
     }
 
-    // Whether the look-back settled where the merge sends: not when it could not look (a page missing, no connection, a server below 33), and cut short
+    // Whether the look-back settled where the merge sends: not when it could not look (a page missing, no connection), and cut short
     // when the person left before it ended (the app went behind, another conversation opened), to look again when they are back (RouteLooks.resume).
     private suspend fun lookBackOutcome(id: String, pagesCame: Boolean, looking: () -> Boolean): RouteLooks.Outcome {
         val on = session.openNow()
-        if (!pagesCame || on == null || on.version < com.natvlabs.messagelink.protocol.HELD_HISTORY) {
+        if (!pagesCame || on == null) {
             log("live route look-back not asked pages=${if (pagesCame) 1 else 0} connected=${if (on != null) 1 else 0}")
             return RouteLooks.Outcome.Unsettled
         }
@@ -3167,7 +3145,6 @@ class LiveInbox(
         const val SCHEDULED_FILES_LOST = "This message's files are no longer on this phone. Edit or cancel it."
         const val SCHEDULED_EDIT_COPY_FILES = "Message Link Server didn't say whether it took the message back, so your words and files are back as a copy. Check the conversation before scheduling them again."
         const val SCHEDULED_FILES_WAIT = "This message's files are no longer on this phone. Edit it once Message Link Server confirms it, or cancel it."
-        const val SCHEDULED_FILES_OLD_SERVER = "Message Link Server needs an update to send photos and files later."
         /** Joins a scheduled message's id to a file's place in it: each file is drawn as a message of its own. */
         const val SCHEDULED_PART = "\u001Ffile"
         const val COULD_NOT_START_OVER = "Couldn't start a new conversation. Try again when Message Link Server is connected."

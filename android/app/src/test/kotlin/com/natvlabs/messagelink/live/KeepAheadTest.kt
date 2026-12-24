@@ -37,7 +37,7 @@ class KeepAheadTest {
     }
 
     @Test
-    fun instagramOnlyAsksOnceForAHeldCopyOnAServerThatUnderstandsIt() = runBlocking {
+    fun instagramOnlyAsksOnceForAHeldCopy() = runBlocking {
         val asked = mutableListOf<HistorySyncParams>()
         val id = "instagram:sample"
         val memory = object : InboxMemory {
@@ -48,11 +48,10 @@ class KeepAheadTest {
             override fun writeConversation(chatId: String, kept: KeptConversation) = error("No copy was supplied")
         }
         val copies = ThreadCopy(memory, this, {}, { true }, { _, _ -> error("Nothing is opened") })
-        suspend fun run(version: Int, answer: () -> HistorySyncResult) =
-            KeepAhead.run(version, listOf(id), copies, { asked += it; answer() }, { error("No link pictures") }, {})
-        run(33) { error("A server below 34 can ignore heldOnly") }
-        for (code in listOf(ErrorCodes.NotReady, ErrorCodes.NotSupported)) run(34) { throw ServerRefused(ProtocolError(code, "Unavailable")) }
-        run(34) { HistorySyncResult("e.1", reset = true) }
+        suspend fun walk(answer: () -> HistorySyncResult) =
+            KeepAhead.run(listOf(id), copies, { asked += it; answer() }, { error("No link pictures") }, {})
+        for (code in listOf(ErrorCodes.NotReady, ErrorCodes.NotSupported)) walk { throw ServerRefused(ProtocolError(code, "Unavailable")) }
+        walk { HistorySyncResult("e.1", reset = true) }
         assertEquals(List(3) { HistorySyncParams(id, heldOnly = true) }, asked)
     }
 }

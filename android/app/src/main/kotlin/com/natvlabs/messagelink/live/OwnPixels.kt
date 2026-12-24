@@ -135,7 +135,7 @@ internal class OwnPixels(private val media: MediaRead, private val log: (String)
         if (picture.isVideo && picture.attachment.still == null && !(made && inline)) return null
         val bytes = java.io.ByteArrayOutputStream()
         try {
-            // A still the server made fits one chunk. An older server that makes none may begin to send the video instead.
+            // A still the server made fits one chunk. A server that makes none may begin to send the video instead.
             val total = chunks({ MediaReadParams(picture.attachment, it, MEDIA_CHUNK, inline = inline) }, if (made) MEDIA_CHUNK.toLong() else MEDIA_LIMIT) { bytes.write(it) } ?: return null
             if (made && total > bytes.size()) return null
         } catch (e: CancellationException) {
