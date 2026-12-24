@@ -38,6 +38,8 @@ object Notifications {
 
     /** Android tells notifications apart by tag and number. The tag says which, so the number is the same for all. */
     private const val NOTIFICATION_ID = 1
+    // On a line of the phone's own (note): a reply that did not plainly go.
+    private const val UNSETTLED = "unsettled"
 
     /**
      * Whether Android lets the app show notifications: the permission from Android 13 (below it the permission does not exist, and asking for it reads as
@@ -104,12 +106,13 @@ object Notifications {
             .mapNotNull { posted ->
                 val lines = if (NotificationIdentity.isOf(posted.tag, ConversationNotifications.REACTION_TAG)) listOf(Shade.Line(posted.postTime))
                     // The phone's own lines name no person (note).
-                    else NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(posted.notification)?.messages?.map { Shade.Line(it.timestamp, own = it.person == null) }
+                    else NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(posted.notification)?.messages
+                        ?.map { Shade.Line(it.timestamp, own = it.person == null, unsettled = it.extras.getBoolean(UNSETTLED)) }
                 lines?.let { posted.tag to it }
             }.toMap()
 
         override fun cancel(tag: String) = NotificationManagerCompat.from(context).cancel(tag, NOTIFICATION_ID)
-        override fun note(chatId: String, words: String, replacing: String) = Notifications.note(context, chatId, words, replacing)
+        override fun note(chatId: String, words: String, replacing: String, unsettled: Boolean) = Notifications.note(context, chatId, words, replacing, unsettled)
         override fun tell(chatId: String, words: String) =
             plain(context, chatId, titleOf(context, chatId), words, ConversationNotifications.REPLY_TAG, silent = false)
 
@@ -183,15 +186,16 @@ object Notifications {
 
     /**
      * Adds this phone's own reply (or what became of it) to the conversation's message notification, quietly; false when none is showing. With [replacing],
-     * a line of the phone's own that says exactly that ("Sending…") is taken out first, so the outcome stands in its place.
+     * a line of the phone's own that says exactly that ("Sending…") is taken out first, so the outcome stands in its place. [unsettled], a reply that did
+     * not plainly go, is kept on the line itself, so Android still has it after the app's process ends.
      */
-    fun note(context: Context, chatId: String, text: String, replacing: String? = null): Boolean {
+    fun note(context: Context, chatId: String, text: String, replacing: String? = null, unsettled: Boolean = false): Boolean {
         val style = previous(context, chatId, Kind.Message) ?: return false
         if (replacing != null) (style.messages as? MutableList)?.let { lines ->
             val at = lines.indexOfLast { it.person == null && it.text?.toString() == replacing }
             if (at >= 0) lines.removeAt(at)
         }
-        style.addMessage(text, System.currentTimeMillis(), null as Person?)
+        style.addMessage(NotificationCompat.MessagingStyle.Message(text, System.currentTimeMillis(), null as Person?).apply { extras.putBoolean(UNSETTLED, unsettled) })
         post(context, chatId, style, chatId, null, alert = false)
         return true
     }

@@ -51,7 +51,8 @@ internal class ConversationNotifications(private val shade: Shade, private val m
      * away, read elsewhere, the phone restarted): a reply that did not plainly go is then said in a notice of its own, as the person believes it went.
      */
     fun replied(chatId: String, words: String, went: Boolean) {
-        if (!shade.note(chatId, words, replacing = NotificationReplies.SENDING) && !went) shade.tell(chatId, words)
+        val noted = synchronized(inTurn) { shade.note(chatId, words, replacing = NotificationReplies.SENDING, unsettled = !went) }
+        if (!noted && !went) shade.tell(chatId, words)
     }
 
     /**
@@ -89,10 +90,12 @@ internal class ConversationNotifications(private val shade: Shade, private val m
     }
 
     // The notifications of [showing] whose newest message their conversation was read [through], by conversation; a newer message keeps its own. The phone's
-    // own reply is no such message, though always newer than what it answers. Those are looked at again as they go: a message posted meanwhile adds to its
-    // conversation's under the same tag, and would go unread with it.
+    // own reply is no such message, though always newer than what it answers. One that did not plainly go keeps its notification whatever was read: only
+    // this phone knows of it. What is to go is looked at again as it goes: a message or outcome added meanwhile is under the same tag, and would go unseen
+    // with it.
     private fun clear(showing: Map<String, List<Shade.Line>>, through: Map<String, Long>, kinds: List<String?> = Kind.entries.map { it.tag }): Int {
-        fun reaches(mark: Long, lines: List<Shade.Line>?) = lines?.filter { !it.own }?.maxOfOrNull { it.at }?.let { mark >= it } == true
+        fun reaches(mark: Long, lines: List<Shade.Line>?) =
+            lines?.takeIf { all -> all.none { it.unsettled } }?.filter { !it.own }?.maxOfOrNull { it.at }?.let { mark >= it } == true
         val read = through.mapNotNull { (id, mark) ->
             kinds.map { NotificationIdentity.tag(it, id) }.filter { reaches(mark, showing[it]) }.takeIf { it.isNotEmpty() }?.let { mark to it }
         }
@@ -104,8 +107,8 @@ internal class ConversationNotifications(private val shade: Shade, private val m
     }
 
     companion object {
-        // Held while a message is added to the shade, and while what was read is checked and taken away: across the app, as each push, catch-up and inbox
-        // makes a ConversationNotifications of its own.
+        // Held while a message or a reply's outcome is added to the shade, and while what was read is checked and taken away: across the app, as each push,
+        // catch-up and inbox makes a ConversationNotifications of its own.
         private val inTurn = Any()
         const val REMINDER_TAG = "reminder"
         const val SCHEDULED_TAG = "scheduled"
@@ -119,14 +122,14 @@ internal class ConversationNotifications(private val shade: Shade, private val m
  * Android's notification shade, behind a port so the decisions above are tested over a fake. Notifications are told apart by tag ([NotificationIdentity]).
  */
 internal interface Shade {
-    /** One line of a notification and its time; [own] for the phone's own, a reply or what became of it. */
-    data class Line(val at: Long, val own: Boolean = false)
+    /** One line of a notification and its time; [own] for the phone's own, a reply or what became of it, [unsettled] where that did not plainly go. */
+    data class Line(val at: Long, val own: Boolean = false, val unsettled: Boolean = false)
 
     /** The notifications showing, by tag, each with its messages' lines, or for a reaction the one of when it was shown; none for any other. */
     fun showing(): Map<String, List<Line>>
     fun cancel(tag: String)
-    /** Adds the phone's own [words] to [chatId]'s message notification, in place of its line [replacing]; false when none is showing. */
-    fun note(chatId: String, words: String, replacing: String): Boolean
+    /** Adds the phone's own [words] to [chatId]'s message notification, in place of its line [replacing]; false when none is showing. [unsettled]: Line's. */
+    fun note(chatId: String, words: String, replacing: String, unsettled: Boolean): Boolean
     /** Says [words] about [chatId] in a notice of their own. */
     fun tell(chatId: String, words: String)
     /** Whether Android lets the app show [kind]: its notifications allowed, and that category not turned off in Android's settings. */

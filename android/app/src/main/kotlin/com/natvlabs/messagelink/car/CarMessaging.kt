@@ -161,7 +161,7 @@ private class ConversationsScreen(context: CarContext) : Screen(context) {
         val words = text.trim().takeIf { it.isNotEmpty() } ?: return
         actions.launch {
             val outcome = NotificationActions.reply(app, chatId, words, ActionLines.CAR)
-            Notifications.note(app, chatId, outcome)
+            Notifications.note(app, chatId, outcome, unsettled = outcome != words)
             withContext(Dispatchers.Main) {
                 if (outcome == words) {
                     sentHere[chatId] = sentHere[chatId].orEmpty() + ChatMessage(id = "car:" + Instant.now().toEpochMilli(), chatId = chatId, text = words,
