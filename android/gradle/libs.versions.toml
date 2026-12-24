@@ -35,7 +35,7 @@ androidxTestRunner = "1.7.0"
 carApp = "1.7.0"
 # Joining by the server's QR code (ui/join/ScanScreen.kt): ZXing's decoder alone, on CameraX's frames, so no Google Play
 # services are needed.
-zxing = "3.5.4"
+zxing = "3.6.0"
 # Tailscale's sign-in in a Custom Tab over the app rather than the browser's own window, and the setup guides.
 browser = "1.10.0"
 # Hermes's Markdown in its bubbles (ui/conversation/HermesMarkdown.kt): commonmark-java with GitHub's tables, strikethrough and task lists, 0.33.0. No
