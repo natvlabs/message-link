@@ -292,6 +292,7 @@ internal static partial class ServerScheduledChecks
         await Until(async () => (await host.RowsAsync()).Length == 0, "the message to go");
         // An album, then the words as their own message (an album carries no caption), each under its own piece id.
         lock (host.Provider.Frames) Check(host.Provider.Frames is [(Chat, "Synthetic album", null), (Chat, Words, null)], "the pieces went as Send sends them");
+        Check(host.Provider.MarksRead.SequenceEqual([false, false]), "a scheduled piece marked its conversation read");
         Check(host.Journal.Lookup(ServerScheduledSendsPieceId(created.Id!, 1, 0)).State == OpState.Done && host.Journal.Lookup(ServerScheduledSendsPieceId(created.Id!, 1, 1)).State == OpState.Done);
         await Until(async () => await HeldFilesAsync(host) == 0, "the files to go with the message");
         Check(await host.Scheduled.ReadFileAsync(created.Id!, 0) is null);
@@ -337,6 +338,7 @@ internal static partial class ServerScheduledChecks
         lock (host.Provider.Frames)
             Check(host.Provider.Frames is [(Chat, Words, null), (Chat, "Synthetic attachment", null), (Chat, Words, "quoted"), (Chat, "Synthetic attachment", null)],
                 "one file carries the words as its caption, a reply's words follow its file, and a file alone goes alone");
+        Check(host.Provider.MarksRead.SequenceEqual([false, false, false, false]), "a scheduled piece marked its conversation read");
         // The captioned piece's request names its caption.
         await RepeatPieceAsync(host, created.Id!, 1, 0, 0, Words);
         Console.WriteLine("PASS Scheduled files: one file carries the words as its caption where the service takes one, a reply's words follow the file as the reply, and files alone go alone");

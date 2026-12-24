@@ -268,6 +268,10 @@ and needs a registered device.
   - So a read goes 2 s past the newest message, never past now (`readMargin`). An activity time far past the newest
     message also happens (13.7 days once, `ms=1187097672`, cause not seen), and no margin covers it. An encrypted send
     carries no read, so a reply from here left the thread unread on the web until a watermark followed it.
+  - A send tells Facebook the thread was read only when the server says it may (`marksRead`, decided by
+    `PrivateReadingGate`, and missing means no): a person sent it now, with private reading off. The watermark stops
+    short of a message from someone else that arrived after the send was asked for. Whether Facebook marks a thread
+    read by itself when a message is sent has not been checked.
   - `ReadDrift` holds accepted reads in memory, so it forgets them at a restart. At a later restart, Facebook's mark
     sat at each thread's activity time in four threads of four, and none came back unread. So the margin is the fix,
     and no persisted safety net is built.

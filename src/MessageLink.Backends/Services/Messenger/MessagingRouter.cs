@@ -140,7 +140,10 @@ internal sealed partial class MessagingRouter(ConversationOwners owners, Message
         => Owner(chatId).GetSendPermissionAsync(chatId, cancellationToken);
 
     public Task<SendReceipt> SendTextAsync(string chatId, string text, CancellationToken cancellationToken = default)
-        => Owner(chatId).SendTextAsync(chatId, text, cancellationToken);
+        => Owner(chatId).SendTextAsync(chatId, text, SendMarksRead(chatId), cancellationToken);
+
+    // Whether a send may also mark its conversation read is private reading's to say, and goes with the send.
+    private bool SendMarksRead(string chatId) => MessageLink.Presentation.Services.PrivateReadingGate.SendMarksRead(reading, chatId);
 
     public Task<ChatMessage> ResolveMessageAsync(string chatId, string messageId, CancellationToken cancellationToken = default)
         => Owner(chatId).ResolveMessageAsync(chatId, messageId, cancellationToken);
@@ -177,8 +180,9 @@ internal sealed partial class MessagingRouter(ConversationOwners owners, Message
     public Task<bool> CanMarkReadAsync(string chatId, CancellationToken cancellationToken = default)
         => Owner(chatId).CanMarkReadAsync(chatId, cancellationToken);
 
-    // Every read marker reaches a service through here, and every one the app means to send comes through
-    // PrivateReadingGate first. One for a private-reading service that did not is refused and logged, not sent.
+    // Every read marker reaches a service through here, except the one a send makes (SendMarksRead), and every one the
+    // app means to send comes through PrivateReadingGate first. One for a private-reading service that did not is refused
+    // and logged, not sent.
     public Task MarkReadAsync(string chatId, string messageId, CancellationToken cancellationToken = default) => TellReadAsync(chatId, messageId, cancellationToken);
 
     // Whether the service was told (false: private reading kept it). A read it took is remembered for the drift check.
@@ -210,7 +214,7 @@ internal sealed partial class MessagingRouter(ConversationOwners owners, Message
         => Owner(chatId).GetOptionsAsync(chatId, messageId, cancellationToken);
 
     public Task<SendReceipt> ReplyAsync(string chatId, string messageId, string text, CancellationToken cancellationToken = default)
-        => Owner(chatId).ReplyAsync(chatId, messageId, text, cancellationToken);
+        => Owner(chatId).ReplyAsync(chatId, messageId, text, SendMarksRead(chatId), cancellationToken);
 
     public Task ReactAsync(string chatId, string messageId, string reaction, bool remove, CancellationToken cancellationToken = default)
         => Owner(chatId).ReactAsync(chatId, messageId, reaction, remove, cancellationToken);

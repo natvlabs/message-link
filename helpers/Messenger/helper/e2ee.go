@@ -479,7 +479,7 @@ func (a *adapter) encryptedAddress(key int64) (waTypes.JID, bool) {
 
 // Sends one text message into an encrypted conversation, quoting another one when replyTo names it. Facebook will not
 // take it on the ordinary connection at all: a reply sent there into one of these goes nowhere.
-func (a *adapter) sendEncrypted(ctx context.Context, key int64, text, replyTo string) (any, string) {
+func (a *adapter) sendEncrypted(ctx context.Context, key int64, text, replyTo string, read sendRead) (any, string) {
 	a.mu.Lock()
 	crypto := a.crypto
 	a.mu.Unlock()
@@ -533,7 +533,7 @@ func (a *adapter) sendEncrypted(ctx context.Context, key int64, text, replyTo st
 	at := encryptedSendTimestamp(receipt.Timestamp, started)
 	touched := a.addEncrypted(crypto.messages, author{key, a.chats.viewer()}, arrival{id: id, text: text, replyTo: replyTo, at: at})
 	a.out.write(response{Event: "changed", Result: touched})
-	a.readAfterSend(key, at)
+	a.readAfterSend(key, read, at)
 	logf("send chat=%s encrypted accepted message=%s", tag(key), tagOf(id))
 	return map[string]any{"id": id, "otid": id}, ""
 }

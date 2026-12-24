@@ -979,6 +979,8 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 			ChatID  string `json:"chatId"`
 			Text    string `json:"text"`
 			ReplyTo string `json:"replyTo"`
+			// Whether the send may also mark the conversation read (sendRead); so for a file and a photo set.
+			MarksRead bool `json:"marksRead"`
 		}
 		if json.Unmarshal(r.Params, &s) != nil || s.Text == "" {
 			return nil, "invalid_input"
@@ -987,7 +989,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 		if err != nil {
 			return nil, "invalid_input"
 		}
-		return a.sendText(ctx, key, s.Text, s.ReplyTo)
+		return a.sendText(ctx, key, s.Text, s.ReplyTo, s.MarksRead)
 	case "ui.deleteChat":
 		return a.deleteChat(ctx, r)
 	case "ui.updateChat":

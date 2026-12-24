@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using MessageLink.App.Services;
 using MessageLink.App.Services.GoogleMessages;
 using MessageLink.App.Services.GoogleVoice;
@@ -52,9 +51,7 @@ internal static class ServerComposition
         collection.AddSingleton(sp => new ServerClientState(layout.ClientState, sp.GetRequiredService<IStateProtector>(), AppLog.Write));
         collection.AddSingleton<IClientBusy>(sp => sp.GetRequiredService<ServerClientState>());
         collection.AddSingleton<IAppPresence>(sp => sp.GetRequiredService<ServerClientState>());
-        collection.Replace(ServiceDescriptor.Singleton(sp => new MessagingRouter(sp.GetRequiredService<ConversationOwners>(), sp.GetRequiredService<ServerClientState>().Reading)));
-        collection.Replace(ServiceDescriptor.Singleton(sp => new TypingRouter(sp.GetRequiredService<ConversationOwners>(), sp.GetRequiredService<ComposerActivity>(),
-            sp.GetRequiredService<ServerClientState>().Reading)));
+        collection.AddSingleton(sp => sp.GetRequiredService<ServerClientState>().Reading);
         // The avatar reader AddBackends registers reads chats through the port the window decorates; here nothing
         // decorates it.
         collection.AddSingleton<IChatReader>(sp => sp.GetRequiredService<MessagingRouter>());

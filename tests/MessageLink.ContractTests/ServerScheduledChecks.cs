@@ -144,6 +144,9 @@ internal static partial class ServerScheduledChecks
     private sealed class Provider : IMessageSender, IMessageActions, IChatReader, IProviderConnectionState, IReadStateWriter, IAttachmentBackend, IAttachmentBatchBackend
     {
         public readonly List<(string Chat, string Text, string? Reply)> Frames = [];
+        /// <summary>Per frame, whether a router asking here, with private reading off, would let it mark the conversation
+        /// read.</summary>
+        public readonly List<bool> MarksRead = [];
         public volatile bool Connected = true;
         public volatile TaskCompletionSource? SendGate, PermissionGate;
         /// <summary>While set, a read of a conversation (the account checks') waits on it; ChatReads counts those
@@ -186,7 +189,7 @@ internal static partial class ServerScheduledChecks
         private async Task<SendReceipt> FrameAsync(string chatId, string text, string? reply)
         {
             int number;
-            lock (Frames) { Frames.Add((chatId, text, reply)); number = Frames.Count; }
+            lock (Frames) { Frames.Add((chatId, text, reply)); MarksRead.Add(PrivateReadingGate.SendMarksRead(new PrivateReading(), chatId)); number = Frames.Count; }
             while (Hold > 0 && number >= Hold) await Task.Delay(10);
             if (SendGate is { } gate) await gate.Task;
             if (Fail?.Invoke(number) is { } failure) throw failure;
@@ -525,6 +528,7 @@ internal static partial class ServerScheduledChecks
         await second.Link.DismissUnsettledAsync("ordinary-refused-reply");
         host.Provider.Fail = null;
         await first.Client.MutateAsync<SendTextParams, SendReceipt>(ProtocolMethods.MessagesSend, new("ordinary-success", Chat, Words));
+        Check(host.Provider.MarksRead[^1], "a message a person sent was taken for a scheduled one");
         Check((await Unsettled(host)).Length == 0 && host.Provider.Sends == 3 && host.Provider.ReadMarks == 0);
         host.Provider.Fail = _ => new SendException(true, $"Synthetic unknown attachment outcome");
         async Task<UploadRef> Upload()
@@ -807,7 +811,7 @@ internal static partial class ServerScheduledChecks
         await host.Scheduled.Idle;
         // Exactly one frame at the provider, with the words, under the attempt's own id; the other press changed
         // nothing and was no failure.
-        Check(host.Provider.Sends == 1 && host.Provider.Frames[0] is { Text: Words, Reply: null });
+        Check(host.Provider.Sends == 1 && host.Provider.Frames[0] is { Text: Words, Reply: null } && !host.Provider.MarksRead[0]);
         Check(host.Journal.Lookup(ServerScheduledSends.OperationId(item.Id, 1)).State == OpState.Running, "the attempt is running in the journal under its fixed id");
         Check(host.Lines.Count("^scheduled command outcome=conflict$") == 1);
         var sending = (await host.RowAsync(item.Id)).Item;
@@ -907,6 +911,7 @@ internal static partial class ServerScheduledChecks
         await Until(async () => (await host.RowsAsync()).Length == 0, "the row to go with its receipt");
         // A reply goes as a reply, once, at its time.
         Check(host.Provider.Frames.Single() is { Text: Words, Reply: "quoted-message" });
+        Check(host.Provider.MarksRead.SequenceEqual([false]), "a message that went by itself marked its conversation read");
         await host.MoveAsync(TimeSpan.FromHours(2));
         Check(host.Provider.Sends == 1);
         // A client that opens later finds nothing scheduled, nothing pending, and sends nothing of its own.

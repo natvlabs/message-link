@@ -11,7 +11,7 @@ namespace MessageLink.App.Services.Messenger;
 internal sealed class MediaRouter(ConversationOwners owners,
     [Microsoft.Extensions.DependencyInjection.FromKeyedServices(BackendServices.ServerTokensKey)] IAccessTokenStore tokens,
     MessageLink.Storage.MediaDiskCache disk, MessageLink.Presentation.Services.SavedPhotos? kept = null,
-    IVideoFrameExtractor? frames = null)
+    IVideoFrameExtractor? frames = null, PrivateReading? reading = null)
     : IMediaReader, IAttachmentBackend, IAttachmentBatchBackend, IMediaPreparer
 {
     internal ProviderAccounts? Accounts { get => owners.Accounts; set => owners.Accounts = value; }
@@ -213,13 +213,13 @@ internal sealed class MediaRouter(ConversationOwners owners,
         => owners.MediaOf(chatId).GetCaptionSupportAsync(chatId, file, cancellationToken);
 
     public Task<SendReceipt> SendAsync(string chatId, AttachmentFile file, CancellationToken cancellationToken = default, string? caption = null)
-        => owners.MediaOf(chatId).SendAsync(chatId, file, cancellationToken, caption);
+        => owners.MediaOf(chatId).SendAsync(chatId, file, caption, PrivateReadingGate.SendMarksRead(reading, chatId), cancellationToken);
 
     public bool CanSendBatch(string chatId, IReadOnlyList<AttachmentFile> files)
         => owners.MediaOf(chatId).CanSendBatch(chatId, files);
 
     public Task<SendReceipt> SendBatchAsync(string chatId, IReadOnlyList<AttachmentFile> files, CancellationToken cancellationToken = default)
-        => owners.MediaOf(chatId).SendBatchAsync(chatId, files, cancellationToken);
+        => owners.MediaOf(chatId).SendBatchAsync(chatId, files, PrivateReadingGate.SendMarksRead(reading, chatId), cancellationToken);
 
     // Whether every photo can be drawn when Send is pressed: Google Messages' alone (its copies carry their receipts).
     public bool DrawsPhotosAtOnce(string chatId, IReadOnlyList<AttachmentFile> files)

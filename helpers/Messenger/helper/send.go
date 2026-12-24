@@ -16,15 +16,16 @@ const sendWait = 20 * time.Second
 
 // Sends one text message, quoting another one when replyTo names it. The reply carries the id Facebook gave it, so the
 // app can match the row it shows to the real message when that arrives over the socket. Nothing is ever sent twice: a
-// send whose outcome is unknown stays unknown.
-func (a *adapter) sendText(ctx context.Context, key int64, text, replyTo string) (any, string) {
+// send whose outcome is unknown stays unknown. marksRead lets the send also mark the conversation read (sendRead).
+func (a *adapter) sendText(ctx context.Context, key int64, text, replyTo string, marksRead bool) (any, string) {
 	if key == 0 || text == "" {
 		return nil, "invalid_input"
 	}
+	read := a.chats.readForSend(key, marksRead)
 	// A conversation Facebook has moved to end-to-end encryption is not reachable on this connection at all; its
 	// messages, in both directions, belong to the other one.
 	if encrypted, _ := a.chats.encryptedThread(key); encrypted {
-		return a.sendEncrypted(ctx, key, text, replyTo)
+		return a.sendEncrypted(ctx, key, text, replyTo, read)
 	}
 	var quoted *socket.ReplyMetaData
 	if replyTo != "" {
@@ -36,26 +37,23 @@ func (a *adapter) sendText(ctx context.Context, key int64, text, replyTo string)
 		sender, _ := strconv.ParseInt(target.Sender, 10, 64)
 		quoted = &socket.ReplyMetaData{ReplyMessageId: target.ID, ReplySourceType: 1, ReplyType: 0, ReplySender: sender}
 	}
-	if !a.readyToSend(ctx) {
+	if a.executeTasks == nil && !a.readyToSend(ctx) {
 		return nil, "not_connected"
 	}
 	otid := methods.GenerateEpochID()
 	pending := strconv.FormatInt(otid, 10)
+	through := a.chats.readBySend(key, read, time.Now().UnixMilli())
 	tbl, err := a.request(ctx, func() []socket.Task {
-		return []socket.Task{
-			&socket.SendMessageTask{
-				ThreadId:         key,
-				Otid:             otid,
-				Source:           table.MESSENGER_INBOX_IN_THREAD,
-				InitiatingSource: table.FACEBOOK_INBOX,
-				SendType:         table.TEXT,
-				SyncGroup:        1,
-				Text:             text,
-				ReplyMetaData:    quoted,
-			},
-			// Sending in a conversation means it has been read, which is what Messenger itself does.
-			&socket.ThreadMarkReadTask{ThreadId: key, SyncGroup: 1, LastReadWatermarkTs: time.Now().UnixMilli()},
-		}
+		return sendTasks(&socket.SendMessageTask{
+			ThreadId:         key,
+			Otid:             otid,
+			Source:           table.MESSENGER_INBOX_IN_THREAD,
+			InitiatingSource: table.FACEBOOK_INBOX,
+			SendType:         table.TEXT,
+			SyncGroup:        1,
+			Text:             text,
+			ReplyMetaData:    quoted,
+		}, through)
 	})
 	if err != nil {
 		// The request failed on the way out or on the way back, so whether Facebook took it is not known.
@@ -74,7 +72,7 @@ func (a *adapter) sendText(ctx context.Context, key int64, text, replyTo string)
 		// The message is in the conversation now, and no socket event follows for a message this account sent, so the
 		// list and the open conversation are told here as they would be for anything arriving.
 		chat := strconv.FormatInt(key, 10)
-		a.chats.markSent(key, text, time.Now().UnixMilli())
+		a.chats.markSent(key, text, time.Now().UnixMilli(), through)
 		a.out.write(response{Event: "changed", Result: &changes{Chats: []string{chat}, Messages: map[string][]string{chat: {id}}}})
 		logf("send chat=%s accepted message=%s", tag(key), tagOf(id))
 		return map[string]any{"id": id, "otid": pending}, ""

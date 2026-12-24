@@ -56,7 +56,8 @@ func (a *adapter) sendMedia(ctx context.Context, r request) (any, string) {
 		Text   string `json:"text"`
 		Voice  bool   `json:"voice"`
 		// The recording's length, sent with a voice message (an addition: older callers leave it out, which reads as zero).
-		Seconds float64 `json:"seconds"`
+		Seconds   float64 `json:"seconds"`
+		MarksRead bool    `json:"marksRead"`
 	}
 	if json.Unmarshal(r.Params, &p) != nil {
 		return nil, "invalid_input"
@@ -65,6 +66,7 @@ func (a *adapter) sendMedia(ctx context.Context, r request) (any, string) {
 	if err != nil || len(a.upload) == 0 {
 		return nil, "invalid_input"
 	}
+	read := a.chats.readForSend(key, p.MarksRead)
 	staged := a.upload
 	// Whether it goes or not, these bytes are spent: a failure must not leave them to be sent by the next attempt.
 	a.upload = nil
@@ -79,9 +81,9 @@ func (a *adapter) sendMedia(ctx context.Context, r request) (any, string) {
 	if encrypted, _ := a.chats.encryptedThread(key); encrypted {
 		// The encrypted connection carries its files a different way entirely: it encrypts them here and uploads
 		// them itself, rather than handing them to Facebook and naming the number Facebook gives back.
-		return a.sendEncryptedMedia(ctx, key, staged, name, mime, p.Text, voiceClip(p.Voice, mime), wholeSeconds(p.Seconds))
+		return a.sendEncryptedMedia(ctx, key, staged, name, mime, p.Text, voiceClip(p.Voice, mime), wholeSeconds(p.Seconds), read)
 	}
-	if !a.readyToSend(ctx) {
+	if a.executeTasks == nil && !a.readyToSend(ctx) {
 		return nil, "not_connected"
 	}
 	voice := voiceClip(p.Voice, mime)
@@ -98,20 +100,18 @@ func (a *adapter) sendMedia(ctx context.Context, r request) (any, string) {
 	}
 	otid := methods.GenerateEpochID()
 	pending := strconv.FormatInt(otid, 10)
+	through := a.chats.readBySend(key, read, time.Now().UnixMilli())
 	tbl, err := a.request(ctx, func() []socket.Task {
-		return []socket.Task{
-			&socket.SendMessageTask{
-				ThreadId:         key,
-				Otid:             otid,
-				Source:           table.MESSENGER_INBOX_IN_THREAD,
-				InitiatingSource: table.FACEBOOK_INBOX,
-				SendType:         table.MEDIA,
-				SyncGroup:        1,
-				AttachmentFBIds:  []int64{attachment},
-				Text:             p.Text,
-			},
-			&socket.ThreadMarkReadTask{ThreadId: key, SyncGroup: 1, LastReadWatermarkTs: time.Now().UnixMilli()},
-		}
+		return sendTasks(&socket.SendMessageTask{
+			ThreadId:         key,
+			Otid:             otid,
+			Source:           table.MESSENGER_INBOX_IN_THREAD,
+			InitiatingSource: table.FACEBOOK_INBOX,
+			SendType:         table.MEDIA,
+			SyncGroup:        1,
+			AttachmentFBIds:  []int64{attachment},
+			Text:             p.Text,
+		}, through)
 	})
 	if err != nil {
 		// The file is uploaded and the message may or may not have gone. Nothing is sent again on its own.
@@ -138,7 +138,7 @@ func (a *adapter) sendMedia(ctx context.Context, r request) (any, string) {
 		return map[string]any{"outcome": "unknown", "otid": pending}, ""
 	}
 	chat := strconv.FormatInt(key, 10)
-	a.chats.markSent(key, p.Text, time.Now().UnixMilli())
+	a.chats.markSent(key, p.Text, time.Now().UnixMilli(), through)
 	a.out.write(response{Event: "changed", Result: &changes{Chats: []string{chat}, Messages: map[string][]string{chat: {id}}}})
 	logf("sendMedia chat=%s accepted message=%s", tag(key), tagOf(id))
 	return map[string]any{"outcome": "accepted", "id": id, "otid": pending}, ""

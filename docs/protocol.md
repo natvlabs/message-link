@@ -539,7 +539,7 @@ request that leaves out one of the four required fields is refused, and the conn
 | --- | --- | --- | --- |
 | `presence` | boolean | yes | A Message Link window is shown, not minimized, and the session is not locked. |
 | `busy` | boolean | yes | A dialog is open in the main window. The server puts off a Google sign-in renewal while true. |
-| `privateReading` | string[] | yes | The services read here without telling the service, by the words `google-messages`, `messenger`, `instagram` and `google-voice`. |
+| `privateReading` | string[] | yes | The services read here without telling the service, by the words `google-messages`, `messenger`, `instagram` and `google-voice`. A message sent on Messenger marks its conversation read only while `messenger` is absent, and a scheduled one never does. |
 | `linkPreviews` | boolean | yes | The person's "load link previews" setting. |
 | `active` | boolean | no | A PC only: someone is at it and would see a new message as a banner, so a phone's push arrives silently. |
 

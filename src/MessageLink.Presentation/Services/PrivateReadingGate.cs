@@ -3,9 +3,10 @@ using MessageLink.Core.Services;
 namespace MessageLink.Presentation.Services;
 
 /// <summary>
-/// The one place private reading is decided. The app registers this as its <see cref="IReadStateWriter"/> and its
-/// <see cref="ITypingService"/>, so every reader of those — an open conversation, a merged one member by member, a
-/// reopened window once it is engaged, anything added later — goes through it without knowing it exists:
+/// The one place private reading is decided, for reading, typing and what a send says was read. The app registers this as
+/// its <see cref="IReadStateWriter"/> and its <see cref="ITypingService"/>, so every reader of those (an open
+/// conversation, a merged one member by member, a reopened window once it is engaged, anything added later) goes through
+/// it without knowing it exists:
 /// <list type="bullet">
 /// <item>A read marker for a conversation whose service has private reading on is not sent. The call completes as if it
 /// had been, so the caller shows the conversation read (the list, badges, tray and notifications all follow its local
@@ -14,6 +15,8 @@ namespace MessageLink.Presentation.Services;
 /// just before the switch was turned on must not leave the other person watching dots.</item>
 /// <item><see cref="Explicit"/> is the writer for what the user asked for by name (a notification's Mark read, the
 /// conversation menu's Send read receipt, the console's /read). It always tells the service.</item>
+/// <item>A send can itself mark its conversation read (Messenger's do). The server's routers ask
+/// <see cref="SendMarksRead"/> for each one and hand its answer on with the send.</item>
 /// </list>
 /// Whatever passes is marked as admitted for the length of the call, and the routers that talk to the providers refuse
 /// a private-reading conversation's read or typing that arrives unadmitted (<see cref="Refuses"/>): a path that reached a
@@ -22,6 +25,7 @@ namespace MessageLink.Presentation.Services;
 public sealed class PrivateReadingGate : IReadStateWriter, ITypingService
 {
     private static readonly AsyncLocal<bool> admitted = new();
+    private static readonly AsyncLocal<bool> scheduled = new();
     private readonly IReadStateWriter reads;
     private readonly ITypingService typing;
     private readonly PrivateReading reading;
@@ -72,6 +76,21 @@ public sealed class PrivateReadingGate : IReadStateWriter, ITypingService
         if (reading is null || admitted.Value || PrivateReading.Of(chatId) is not { } service || !reading.IsOn(service)) return false;
         reading.Refused(kind, service);
         return true;
+    }
+
+    /// <summary>
+    /// Whether a send to this conversation may also mark it read on its service, as answering in the service's own app does:
+    /// only one a person makes now, with private reading off for the service. Not knowing the choice, it may not.
+    /// </summary>
+    public static bool SendMarksRead(PrivateReading? reading, string chatId) =>
+        !scheduled.Value && reading is not null && PrivateReading.Of(chatId) is { } service && !reading.IsOn(service);
+
+    /// <summary>Runs the send of a scheduled message. Nobody need be looking when its time comes, so it marks nothing
+    /// read.</summary>
+    public static async Task<T> RunScheduledAsync<T>(Func<Task<T>> send)
+    {
+        scheduled.Value = true;
+        return await send().ConfigureAwait(false);
     }
 
     /// <summary>Whether the current call came through the gate (for the offline checks' stand-in routers).</summary>

@@ -52,7 +52,8 @@ func TestReadingTheNewestMessageClearsUnreadDespiteLaterActivity(t *testing.T) {
 	current.lastActivity = 1004
 	current.readAt = 500
 	// What Facebook is told must reach the activity time too, or its own apps keep the conversation unread.
-	if got := s.readThrough(7, 1000); got != 1004 {
+	replying := sendRead{tell: true, seen: 1004}
+	if got := s.readBySend(7, replying, 1000); got != 1004 {
 		t.Fatalf("thread watermark for Facebook = %d, want the activity time 1004", got)
 	}
 	if !s.markReadUpTo(7, 1000) || current.readAt < current.lastActivity {
@@ -61,7 +62,7 @@ func TestReadingTheNewestMessageClearsUnreadDespiteLaterActivity(t *testing.T) {
 	// Reading an older message while a newer one exists must not claim the newer one was read.
 	s.messages[7]["b"] = &message{id: "b", encrypted: true, sender: 2, timestamp: 2000}
 	current.lastActivity = 2003
-	if got := s.readThrough(7, 1500); got != 1500 {
+	if got := s.readBySend(7, replying, 1500); got != 1500 {
 		t.Fatalf("thread watermark for Facebook passed an unread newer message: %d", got)
 	}
 	s.markReadUpTo(7, 1500)
@@ -122,7 +123,7 @@ func TestOutgoingPreviewCannotRemainUnread(t *testing.T) {
 	if chat, _ := s.chatByKey(7); !chat.Unread || chat.PreviewOutgoing {
 		t.Fatal("incoming preview was not unread")
 	}
-	s.markSent(7, "reply", 1500)
+	s.markSent(7, "reply", 1500, 1500)
 	// Facebook's thread activity can be a few milliseconds later than the message.
 	s.get(7).lastActivity = 1504
 	if chat, _ := s.chatByKey(7); chat.Unread || !chat.PreviewOutgoing {
@@ -150,7 +151,7 @@ func TestGroupPreviewNamesItsWriter(t *testing.T) {
 	if chat, _ := s.chatByKey(8); chat.PreviewSender != "" {
 		t.Fatal("a later activity was named as the newest message's writer")
 	}
-	s.markSent(8, "reply", 10000)
+	s.markSent(8, "reply", 10000, 10000)
 	if chat, _ := s.chatByKey(8); chat.PreviewSender != "" || !chat.PreviewOutgoing {
 		t.Fatal("this account's own line named a writer")
 	}
@@ -311,7 +312,7 @@ func TestReplyAndThreadSyncDoNotSuppressEncryptedReceipt(t *testing.T) {
 	s := newStore()
 	s.setSelf(1)
 	s.addEncrypted(7, "incoming", 2, "message", "", 1000)
-	s.markSent(7, "reply", 1500)
+	s.markSent(7, "reply", 1500, 1500)
 	s.apply(&table.LSTable{LSUpdateOrInsertThread: []*table.LSUpdateOrInsertThread{{ThreadKey: 7, LastReadWatermarkTimestampMs: 2000}}})
 	if got := s.unreadUpTo(7, 1000); len(got) != 1 || got[0].id != "incoming" {
 		t.Fatal("local reply/thread read state suppressed receipt")

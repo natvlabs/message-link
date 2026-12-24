@@ -989,7 +989,7 @@ internal sealed class ServerScheduledSends : IScheduledCommands, IDisposable
                 call = token => files!.Batches!.SendBatchAsync(item.ChatId, [.. piece.Files.Select(index => held.Files[index])], token);
             }
             var answer = await journal.ExecuteAsync(id, OperationJournal.Fingerprint(method, request),
-                async token => JsonSerializer.SerializeToUtf8Bytes(await call(token).ConfigureAwait(false), ProtocolJson.Options), lifetime.Token, durableStart: true).ConfigureAwait(true);
+                async token => JsonSerializer.SerializeToUtf8Bytes(await PrivateReadingGate.RunScheduledAsync(() => call(token)).ConfigureAwait(false), ProtocolJson.Options), lifetime.Token, durableStart: true).ConfigureAwait(true);
             var receipt = JsonSerializer.Deserialize<SendReceipt>(answer, ProtocolJson.Options);
             if (receipt is null || receipt.ChatId != item.ChatId || string.IsNullOrWhiteSpace(receipt.PendingMessageId))
                 throw new ProtocolException(new ProtocolError(ProtocolErrorCodes.OutcomeUnknown, Sentence.Of(OperationJournal.UnknownSentence), OutcomeUnknown: true));
@@ -1017,7 +1017,7 @@ internal sealed class ServerScheduledSends : IScheduledCommands, IDisposable
                 call = token => sender.SendTextAsync(item.ChatId, item.Text, token);
             }
             var answer = await journal.ExecuteAsync(id, OperationJournal.Fingerprint(method, request),
-                async token => JsonSerializer.SerializeToUtf8Bytes(await call(token).ConfigureAwait(false), ProtocolJson.Options), lifetime.Token, durableStart: true).ConfigureAwait(true);
+                async token => JsonSerializer.SerializeToUtf8Bytes(await PrivateReadingGate.RunScheduledAsync(() => call(token)).ConfigureAwait(false), ProtocolJson.Options), lifetime.Token, durableStart: true).ConfigureAwait(true);
             var receipt = JsonSerializer.Deserialize<SendReceipt>(answer, ProtocolJson.Options);
             if (receipt is null || receipt.ChatId != item.ChatId || string.IsNullOrWhiteSpace(receipt.PendingMessageId))
                 throw new ProtocolException(new ProtocolError(ProtocolErrorCodes.OutcomeUnknown, Sentence.Of(OperationJournal.UnknownSentence), OutcomeUnknown: true));

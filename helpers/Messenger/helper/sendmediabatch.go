@@ -70,8 +70,9 @@ func (a *adapter) sendMediaBatch(ctx context.Context, r request) (any, string) {
 		return nil, "login_required"
 	}
 	var p struct {
-		ChatID string           `json:"chatId"`
-		Files  []mediaBatchFile `json:"files"`
+		ChatID    string           `json:"chatId"`
+		Files     []mediaBatchFile `json:"files"`
+		MarksRead bool             `json:"marksRead"`
 	}
 	if json.Unmarshal(r.Params, &p) != nil || len(p.Files) < 2 || len(p.Files) > mediaBatchLimit || len(p.Files) != len(a.batchUploads) {
 		return nil, "invalid_input"
@@ -80,6 +81,7 @@ func (a *adapter) sendMediaBatch(ctx context.Context, r request) (any, string) {
 	if err != nil {
 		return nil, "invalid_input"
 	}
+	read := a.chats.readForSend(key, p.MarksRead)
 	staged := a.batchUploads
 	a.batchUploads = nil
 	for index := range staged {
@@ -88,9 +90,9 @@ func (a *adapter) sendMediaBatch(ctx context.Context, r request) (any, string) {
 		}
 	}
 	if encrypted, _ := a.chats.encryptedThread(key); encrypted {
-		return a.sendEncryptedMediaBatch(ctx, key, staged, p.Files)
+		return a.sendEncryptedMediaBatch(ctx, key, staged, p.Files, read)
 	}
-	if !a.readyToSend(ctx) {
+	if a.executeTasks == nil && !a.readyToSend(ctx) {
 		return nil, "not_connected"
 	}
 	attachments := make([]int64, 0, len(staged))
@@ -112,8 +114,9 @@ func (a *adapter) sendMediaBatch(ctx context.Context, r request) (any, string) {
 	}
 	otid := methods.GenerateEpochID()
 	pending := strconv.FormatInt(otid, 10)
+	through := a.chats.readBySend(key, read, time.Now().UnixMilli())
 	tbl, err := a.request(ctx, func() []socket.Task {
-		return mediaBatchTasks(key, otid, attachments, time.Now().UnixMilli())
+		return mediaBatchTasks(key, otid, attachments, through)
 	})
 	if err != nil {
 		logf("sendMediaBatch chat=%s request failed", tag(key))
@@ -136,16 +139,13 @@ func (a *adapter) sendMediaBatch(ctx context.Context, r request) (any, string) {
 		return map[string]any{"outcome": "unknown", "otid": pending}, ""
 	}
 	chat := strconv.FormatInt(key, 10)
-	a.chats.markSent(key, "", time.Now().UnixMilli())
+	a.chats.markSent(key, "", time.Now().UnixMilli(), through)
 	a.out.write(response{Event: "changed", Result: &changes{Chats: []string{chat}, Messages: map[string][]string{chat: {id}}}})
 	logf("sendMediaBatch chat=%s accepted message=%s count=%d", tag(key), tagOf(id), len(attachments))
 	return map[string]any{"outcome": "accepted", "id": id, "otid": pending}, ""
 }
 
-func mediaBatchTasks(key, otid int64, attachments []int64, readAt int64) []socket.Task {
-	return []socket.Task{
-		&socket.SendMessageTask{ThreadId: key, Otid: otid, Source: table.MESSENGER_INBOX_IN_THREAD,
-			InitiatingSource: table.FACEBOOK_INBOX, SendType: table.MEDIA, SyncGroup: 1, AttachmentFBIds: attachments},
-		&socket.ThreadMarkReadTask{ThreadId: key, SyncGroup: 1, LastReadWatermarkTs: readAt},
-	}
+func mediaBatchTasks(key, otid int64, attachments []int64, through int64) []socket.Task {
+	return sendTasks(&socket.SendMessageTask{ThreadId: key, Otid: otid, Source: table.MESSENGER_INBOX_IN_THREAD,
+		InitiatingSource: table.FACEBOOK_INBOX, SendType: table.MEDIA, SyncGroup: 1, AttachmentFBIds: attachments}, through)
 }
