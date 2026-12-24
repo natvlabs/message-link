@@ -1110,10 +1110,11 @@ internal static class ChromeServerChecks
         public ChromeKeptBrowser Browser { get; }
         public GoogleSignInProfile Profile { get; }
 
-        public Keeper()
+        // pollBudget: how long a renewal waits for the store to change. It ends as soon as it does, so a check that scripts a change gives it room.
+        public Keeper(TimeSpan? pollBudget = null)
         {
             Chrome = new PersistentChrome(Launcher, new FakeXConnector(X), Write) { CloseBudget = TimeSpan.FromSeconds(1), StartBudget = TimeSpan.FromSeconds(1), StartMargin = TimeSpan.FromMilliseconds(100) };
-            Browser = new ChromeKeptBrowser(Chrome, Cookies, Write) { FirstLook = TimeSpan.FromMilliseconds(20), PollGap = TimeSpan.FromMilliseconds(10), PollBudget = TimeSpan.FromMilliseconds(120), QueueBudget = TimeSpan.FromMilliseconds(200) };
+            Browser = new ChromeKeptBrowser(Chrome, Cookies, Write) { FirstLook = TimeSpan.FromMilliseconds(20), PollGap = TimeSpan.FromMilliseconds(10), PollBudget = pollBudget ?? TimeSpan.FromMilliseconds(120), QueueBudget = TimeSpan.FromMilliseconds(200) };
             Profile = GoogleSignInProfile.CreateAttempt(GoogleSignInProfile.MessagesService);
         }
 
@@ -1187,7 +1188,7 @@ internal static class ChromeServerChecks
     {
         // Chrome renewed: F5 on its display, the store waited on until the timestamp cookie is not the one it was, the
         // cookies handed on, rotated=yes.
-        await using (var keeper = new Keeper())
+        await using (var keeper = new Keeper(TimeSpan.FromSeconds(4)))
         {
             keeper.Cookies.Set(ScriptedCookies.Jar("sidts-old"));
             keeper.Cookies.Then(ScriptedCookies.Jar("sidts-old"), ScriptedCookies.Jar("sidts-old"), ScriptedCookies.Jar("sidts-new"));
@@ -1200,7 +1201,7 @@ internal static class ChromeServerChecks
         }
         // Chrome did not rotate (Google asked for nothing): rotated=no after the whole wait, and the cookies are still
         // handed on.
-        await using (var keeper = new Keeper())
+        await using (var keeper = new Keeper(TimeSpan.FromMilliseconds(400)))
         {
             keeper.Cookies.Set(ScriptedCookies.Jar("sidts-same"));
             var result = await keeper.Browser.RefreshAsync(GoogleSignInProfile.MessagesService, keeper.Profile.Id, CancellationToken.None);
