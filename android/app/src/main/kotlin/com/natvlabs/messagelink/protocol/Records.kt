@@ -742,6 +742,8 @@ data class PushMessage(
     val quiet: Boolean? = null,
     /** "missed" or "voicemail" for a call record, which has its own notification category; null for a message (and from a server that doesn't send it). */
     val callKind: String? = null,
+    /** How long before this push the conversation was read, on a "read" push the server had to send again; null on any other. */
+    val heldMs: Long? = null,
 )
 
 // ---- The server's whole history (protocol 24) ----

@@ -20,8 +20,10 @@ namespace MessageLink.Server.Network;
 /// without a sound (left out otherwise).</para>
 /// <para><c>CallKind</c>: "missed" or "voicemail" for a call record, so the phone files it under its own notification
 /// category; left out for a message.</para>
+/// <para><c>HeldMs</c>: on a read tried again, how long ago the conversation was read, since the phone knows only when
+/// Google took the push that got through (left out otherwise).</para>
 public sealed record PushMessage(int V, string Kind, string ChatId, string? MessageId = null, string? Title = null, bool Group = false, string? Sender = null,
-    string? Text = null, DateTimeOffset? At = null, bool Whole = false, bool? Quiet = null, string? CallKind = null);
+    string? Text = null, DateTimeOffset? At = null, bool Whole = false, bool? Quiet = null, string? CallKind = null, long? HeldMs = null);
 
 /// <summary>
 /// Which of a device's connections said it is in front (client.state's presence): a phone in the background keeps its
@@ -664,8 +666,10 @@ internal sealed class PushNotifier : IAsyncDisposable
             log($"push skipped kind={next.Push.Kind} reason=out_of_date tried={next.Tried}");
             return;
         }
+        var push = next is { Tried: > 0, Push.Kind: "read" }
+            ? next.Push with { HeldMs = Math.Max(0, (long)(DateTimeOffset.UtcNow - next.Since).TotalMilliseconds) } : next.Push;
         // One push counts once against its phone, however often it is tried.
-        if (await DeliverAsync(next.Push, device, transport, registry, next.Tried == 0 ? health : null, next.Urgent, CollapseOf(next.Push.Kind), token).ConfigureAwait(false) is not { } result)
+        if (await DeliverAsync(push, device, transport, registry, next.Tried == 0 ? health : null, next.Urgent, CollapseOf(next.Push.Kind), token).ConfigureAwait(false) is not { } result)
         {
             log($"push skipped kind={next.Push.Kind} reason=too_long");
             return;

@@ -50,10 +50,7 @@ object Pushes {
                 if (push.kind == "message") keep(context, push)
             }
             "read" -> {
-                // One with no time is of a conversation gone or filed as spam, or from an older server: everything of it goes.
-                val through = push.at
-                if (through == null) Notifications.read(context, push.chatId)
-                else Notifications.readElsewhere(context, push.chatId, through, told = java.time.Instant.ofEpochMilli(sentAt))
+                Notifications.readElsewhere(context, push, java.time.Instant.ofEpochMilli(sentAt))
                 keep(context, push)
             }
             "scheduled" -> Notifications.scheduledHeld(context, push.chatId, push.quiet == true)

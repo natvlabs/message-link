@@ -52,6 +52,22 @@ object CarConversations {
     fun lines(chat: ChatSummary, copy: List<ChatMessage>?): List<ChatMessage> =
         ThreadCopy.keptLines(copy?.let(::KeptConversation), chat.preview) { !it.isHidden && it.type != "system" }
 
+    /** Who wrote a line: the name the car shows and speaks, and what it tells them apart by. */
+    data class Writer(val name: String, val key: String)
+
+    /**
+     * Who wrote [line] of [chat], known by who they are, so a new name for them doesn't make them someone else to the car; by their name where nothing says
+     * who, so two such people stay two.
+     */
+    fun writerOf(line: ChatMessage, chat: ChatSummary): Writer {
+        val sender = messageOf(line, chat)?.sender
+        val name = sender?.name ?: chat.title
+        return Writer(name, chat.id + "\n" + (sender?.id?.takeIf { known(it, line) } ?: name))
+    }
+
+    // messageOf gives a line that doesn't say who wrote it its conversation's id.
+    private fun known(writer: String, line: ChatMessage) = writer != line.chatId
+
     // The kept conversation's newest messages when it has some, with the list's newest after them if the conversation was kept before it came.
     private fun messagesOf(chat: ChatSummary, kept: KeptConversation?, inbox: OfflineInbox): List<ChatMessage> =
         lines(chat, kept?.messages).takeLast(MESSAGES).map { named(it, chat, inbox) }
@@ -61,7 +77,7 @@ object CarConversations {
     private fun named(line: ChatMessage, chat: ChatSummary, inbox: OfflineInbox): ChatMessage {
         val writer = messageOf(line, inbox.served(chat.id))?.sender?.id ?: return line
         val given = (if (chat.isGroup) inbox.givenName(chat, writer) else inbox.givenName(chat)) ?: return line
-        return line.copy(senderId = writer, senderName = given)
+        return line.copy(senderId = if (known(writer, line)) writer else line.senderId, senderName = given)
     }
 
     // Read up to its newest message from someone else that the car would show.

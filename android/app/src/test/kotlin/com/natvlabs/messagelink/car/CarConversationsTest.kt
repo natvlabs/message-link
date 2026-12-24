@@ -83,6 +83,18 @@ class CarConversationsTest {
         assertEquals(listOf("p1" to "Samantha", "p2" to "Lee", "p1" to "Samantha"), writers(shown[1]))
     }
 
+    // Android Auto takes two lines with one key as one person's.
+    @Test fun writersAreToldApartEvenWhenOnlyTheirNamesAreKnown() {
+        fun from(id: String, minute: Long, person: String, name: String) = message("google-direct:group", id, minute).copy(senderId = person, senderName = name)
+        val group = chat("google-direct:group", 4).copy(title = "Trip", type = "group", participants = listOf(ChatParticipant("p1", "Sam")),
+            preview = from("g5", 4, "p1", "Sam"))
+        val lines = listOf(from("g1", 0, "", "Kit"), from("g2", 1, "", "Lou"), from("g3", 2, "", "Sam"), from("g4", 3, "p9", "Ash"))
+        val shown = CarConversations.pick(OfflineInbox(Remembered(listOf(group), profile = profile))) { KeptConversation(lines) }.single()
+        val writers = shown.messages.map { CarConversations.writerOf(it, shown.chat) }
+        assertEquals(listOf("Kit", "Lou", "Sam", "Ash", "Sam"), writers.map { it.name })
+        assertEquals(listOf("Kit", "Lou", "p1", "p9", "p1").map { group.id + "\n" + it }, writers.map { it.key })
+    }
+
     @Test fun markedUnreadCountsAsThePhonesListDoesUntilReadInTheCar() {
         // Two conversations marked unread on a device (MarkedUnread rows); a flag the service reports is no mark (ConversationPreferences).
         val first = chat("gmessages:a", 2)

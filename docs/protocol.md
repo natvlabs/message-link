@@ -1658,9 +1658,10 @@ sends neither, so reaction alerts start when both the server and the receiving d
 
 A `read` push takes away the notifications of a conversation read on another device, on a phone in front too. Its `at`
 is the time of the newest message the phone was sent. Android can hold this push past a newer message, so the phone
-clears only messages no newer than `at` and reactions shown before the push was sent. Reminders and scheduled message
-notices stay. With no `at`, everything of that conversation goes: it was deleted or filed as spam, or the server is
-older. Older phones ignore `at`.
+clears only messages no newer than `at` and reactions shown before the read. Reminders and scheduled message notices
+stay. The phone takes the time Google accepted the push as the time of the read. When the server had to send the push
+again, `heldMs` is how many milliseconds earlier the read was. With no `at`, everything of that conversation goes: it
+was deleted or filed as spam, or the server is older. Older phones ignore `at` and `heldMs`.
 
 A `backup` push names no conversation. It says no backup has worked for two days, and the phone shows that in its
 "Server status" category. Older phones ignore it.

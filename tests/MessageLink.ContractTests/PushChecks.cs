@@ -502,12 +502,12 @@ internal static class PushChecks
                 RetryWait = (pause, token) => { pauses.Enqueue(pause); return over.WaitAsync(token); },
             };
             await Until(() => events.SubscriberCount == 1, "the retries' feed");
-            string[] Said()
+            PushMessage[] Opened()
             {
                 lock (google.Sent)
-                    return google.Sent.Select(sent => JsonSerializer.Deserialize<PushMessage>(PushCryptoChecks.Open(sent.Push, phone, key, auth), ProtocolJson.Options)!)
-                        .Select(push => push.Kind + (push.Text is { } text ? " " + text : "")).ToArray();
+                    return google.Sent.Select(sent => JsonSerializer.Deserialize<PushMessage>(PushCryptoChecks.Open(sent.Push, phone, key, auth), ProtocolJson.Options)!).ToArray();
             }
+            string[] Said() => Opened().Select(push => push.Kind + (push.Text is { } text ? " " + text : "")).ToArray();
             Task Waiting(int count, string what) => Until(() => pauses.Count == count, what);
             Task Tried(int count, string what) => Until(() => { lock (google.Sent) return google.Sent.Count == count; }, what);
             // Every push gone, dropped or given up on, and what went, in order.
@@ -602,12 +602,17 @@ internal static class PushChecks
             over.Release();
             await Expect("two not taken", "message Eight", "message Nine", "message Eight", "message Nine");
 
-            // A read that did not go is sent again, unless the phone was told of something newer since.
+            // A read that did not go is sent again, saying how long ago it was, unless the phone was told of something
+            // newer since.
             google.Result = notTaken;
             await ReadAsync(greg);
             await Waiting(1, "a read not taken waiting");
             google.Result = taken;
+            await Task.Delay(40);
             over.Release();
+            await Tried(2, "the read's second try");
+            Check(Opened() is [{ HeldMs: null }, { HeldMs: >= 20 }], "a read sent again did not say how long ago it was");
+            lock (google.Sent) Check(Encoding.UTF8.GetString(PushCryptoChecks.Open(google.Sent[1].Push, phone, key, auth)).Contains("\"heldMs\":"), "the name the phone reads it by");
             await Expect("a read not taken", "read", "read");
             await ArrivesAsync(Arrive(world, greg, "Ten"));
             await Expect("that arrival", "message Ten");

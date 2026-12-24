@@ -80,8 +80,8 @@ object Notifications {
     /** [chatId], a conversation or a merge, was read: on the phone, opened, from the shade or the car; or it is gone. */
     internal fun read(context: Context, chatId: String, merges: Merges? = null) = conversations(context, merges).read(chatId)
 
-    /** [chatId] was read on another device, as a push says (ConversationNotifications.readElsewhere). */
-    internal fun readElsewhere(context: Context, chatId: String, through: java.time.Instant, told: java.time.Instant) = conversations(context).readElsewhere(chatId, through, told)
+    /** Read on another device or gone, as [push] says (ConversationNotifications.readElsewhere). */
+    internal fun readElsewhere(context: Context, push: PushMessage, sentAt: java.time.Instant) = conversations(context).readElsewhere(push, sentAt)
 
     /** What became of the phone's own reply to [chatId] (ConversationNotifications.replied). */
     internal fun replied(context: Context, chatId: String, words: String, went: Boolean) = conversations(context, Merges.none).replied(chatId, words, went)
@@ -99,12 +99,13 @@ object Notifications {
     private fun keptMerges(context: Context): Merges = com.natvlabs.messagelink.live.OfflineInbox.read(context)?.merges ?: Merges.none
 
     private class AndroidShade(private val context: Context) : Shade {
-        override fun showing(): Map<String, Long> = runCatching { context.getSystemService(NotificationManager::class.java).activeNotifications }.getOrNull().orEmpty()
+        override fun showing(): Map<String, List<Shade.Line>> = runCatching { context.getSystemService(NotificationManager::class.java).activeNotifications }.getOrNull().orEmpty()
             .filter { it.id == NOTIFICATION_ID && it.tag != null }
             .mapNotNull { posted ->
-                val at = if (NotificationIdentity.isOf(posted.tag, ConversationNotifications.REACTION_TAG)) posted.postTime
-                    else NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(posted.notification)?.messages?.maxOfOrNull { it.timestamp }
-                at?.let { posted.tag to it }
+                val lines = if (NotificationIdentity.isOf(posted.tag, ConversationNotifications.REACTION_TAG)) listOf(Shade.Line(posted.postTime))
+                    // The phone's own lines name no person (note).
+                    else NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(posted.notification)?.messages?.map { Shade.Line(it.timestamp, own = it.person == null) }
+                lines?.let { posted.tag to it }
             }.toMap()
 
         override fun cancel(tag: String) = NotificationManagerCompat.from(context).cancel(tag, NOTIFICATION_ID)
