@@ -18,8 +18,8 @@ import (
 // the answer to "snapshot", which is answered from memory and asks Instagram nothing.
 type requestLedger struct {
 	index, mailbox, mailboxPages, threads, messagePages, mutations, directory, media, failures atomic.Uint64
-	// Requests answered request_cancelled: a read the app stopped waiting for, aborted or never started. Not a request
-	// of Instagram, but the measure of how much reading ahead of the screen the dispatcher now spares it.
+	// Requests answered request_cancelled: a read the app stopped waiting for, aborted or never started, and any call
+	// whose time ran out before its turn (dispatch.go). Not a request of Instagram, but the measure of how much reading ahead of the screen the dispatcher now spares it.
 	cancelled atomic.Uint64
 	typing    typingLedger
 	deltas    deltaLedger

@@ -1,7 +1,9 @@
 using System.Text.Json;
 using MessageLink.App.Services;
 using MessageLink.App.Services.Instagram;
+using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
+using MessageLink.Storage;
 
 // Instagram's lighter poll and the received media it draws. The poll's pace is decided by InstagramPollSchedule
 // alone, so it is driven here with a clock that moves only when a check moves it: the first page every twenty seconds,
@@ -17,6 +19,7 @@ internal static class InstagramLighterPollChecks
         await Cadence();
         await Away();
         await QuarterHour();
+        await HelperClosesUnderTheRead();
         Presence();
         Ledger();
         Media();
@@ -157,6 +160,70 @@ internal static class InstagramLighterPollChecks
         // The sweeps keep their ten minutes away as well: at 20 and 30 minutes from the one at 10.
         Check(awayPolls == 15 && awaySweeps == 2 && schedule.LedgerDue() && !schedule.LedgerDue());
         Console.WriteLine("PASS Instagram's poll makes one whole read and 44 first-page reads in fifteen minutes, 15 reads away");
+    }
+
+    // A helper that has just closed, before its backend hears so, cancels the read the poll was about to make though
+    // nobody stopped the poll. That is one failed read: the poll backs off as after any other and asks the next helper.
+    private static async Task HelperClosesUnderTheRead()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "messages-instagram-poll-" + Guid.NewGuid().ToString("N"));
+        var clock = new ManualClock(Start);
+        var protector = new XorProtector();
+        var helpers = new FakeHelper((method, _, _) => Task.FromResult<object?>(method switch
+        {
+            "hello" => new { protocol = 2 },
+            "session" => new { accountKey = Account, seqID = 1 },
+            "ui.chats" => new[] { new InstagramChat("t1", "Synthetic", [new("1234", "Me", Self: true), new("456", "Ann")], null, 2000, false, false, false, false, "inbox") },
+            _ => new { },
+        }));
+        try
+        {
+            await using var backend = new InstagramBackend(protector, new SomebodyHere(), new InstagramSessionStore(root, protector), pollClock: clock) { Helper = { Launcher = helpers } };
+            int Lists() => helpers.Started.Sum(helper => helper.Asked.Count(method => method == "ui.chats"));
+            var cookies = new Dictionary<string, string> { ["ds_user_id"] = "101", ["sessionid"] = "synthetic" };
+            await backend.ConnectAsync(cookies);
+            using var stop = new CancellationTokenSource();
+            var feed = backend.RunAsync((_, _) => Task.CompletedTask, stop.Token);
+            // The poll waits again only once its read has ended, so a wait begun is a poll finished.
+            var waits = 0;
+            async Task PollsAsync(TimeSpan after)
+            {
+                clock.Advance(after);
+                waits++;
+                await Until(() => clock.Created == waits, "the poll's next wait");
+            }
+            await PollsAsync(TimeSpan.Zero);
+            var read = Lists();
+            await PollsAsync(InstagramPollSchedule.PresentInterval);
+            Check(Lists() == read + 1);
+
+            Check(backend.Helper.Current!.SealIfIdle() && backend.IsConnected);
+            await PollsAsync(InstagramPollSchedule.PresentInterval);
+            Check(Lists() == read + 1);
+            // Another helper takes its place, reading the list as any connect does. Backed off, the poll asks it after
+            // forty seconds and not at twenty, then every twenty again.
+            await backend.ConnectAsync(cookies);
+            read = Lists();
+            clock.Advance(InstagramPollSchedule.PresentInterval);
+            Check(clock.Pending == 1 && Lists() == read);
+            await PollsAsync(InstagramPollSchedule.PresentInterval);
+            Check(Lists() == read + 1);
+            await PollsAsync(InstagramPollSchedule.PresentInterval);
+            Check(Lists() == read + 2);
+
+            // Stopped, it ends, with nothing more asked.
+            stop.Cancel();
+            try { await Within(feed); } catch (OperationCanceledException) { }
+            Check(clock.Pending == 0 && Lists() == read + 2);
+        }
+        finally { try { Directory.Delete(root, true); } catch (IOException) { } }
+        Console.WriteLine("PASS Instagram's poll outlives a helper that closes under its read, and asks the next one no sooner than its back-off");
+    }
+
+    private sealed class SomebodyHere : IAppPresence
+    {
+        bool IAppPresence.Present => true;
+        public event Action<bool>? Changed { add { } remove { } }
     }
 
     private static void Presence()

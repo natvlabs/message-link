@@ -23,7 +23,8 @@ func lifecycleMethod(method string) bool {
 // Calls that change the account, or stage a file for one that will. Once started, one runs to the end under its own
 // budget whatever happens to the pipe: cutting it short would leave a message that may or may not have gone, which
 // is exactly the uncertainty nothing here may create. One still waiting when input ends is never started — the end of
-// input is teardown, not permission to finish somebody's queued message.
+// input is teardown, not permission to finish somebody's queued message. Nor is one whose turn comes too late for it to
+// finish (mutationReserve).
 func mutationMethod(method string) bool {
 	switch method {
 	case "ui.sendText", "ui.sendMedia", "ui.mediaStage", "ui.markRead", "ui.react", "ui.editMessage", "ui.deleteMessage",
@@ -33,8 +34,13 @@ func mutationMethod(method string) bool {
 	return false
 }
 
-// How long one call in the queue may take.
+// How long one call may take, counted from when it arrived: the time it waits its turn, in one queue or both, is part of
+// it. The app counts the same way, and ends a helper that has not answered within 135 seconds (HelperRequests).
 const callBudget = 2 * time.Minute
+
+// The least time a mutation is started with. One cut off part way may or may not have gone, so with less than this left
+// it is answered as never started instead. As much as one that had waited out two minutes had before the app gave up.
+const mutationReserve = 15 * time.Second
 
 // A call answered beside the serial queue rather than in it. Only typing is one: it is worth nothing late, so it must
 // never wait behind a send or a history read, and a send must never wait behind it.
@@ -69,6 +75,15 @@ type job struct {
 	refusal  string // answered without calling anything: a malformed frame or a method this helper does not have
 }
 
+// Whether the job's turn came in time to start it.
+func (j *job) startable() bool {
+	if j.ctx.Err() != nil {
+		return false
+	}
+	deadline, _ := j.ctx.Deadline()
+	return !j.mutation || time.Until(deadline) >= mutationReserve
+}
+
 // Calls execute one at a time and in the order they arrived, so a.op and every ordering the app relies on hold, but
 // the pipe is read while one runs, and one download may run beside them (download). A read the app has stopped waiting
 // for (it sends {"cancel":id} for exactly those) is aborted if it is running and never started if it is queued, instead
@@ -93,12 +108,10 @@ func dispatch(in io.Reader, out *output, call func(context.Context, request) (an
 			reply := response{ID: j.r.ID, Error: j.refusal}
 			if reply.Error == "" {
 				// closing as well as the context: a read ended at teardown brings the next one here before its own is ended.
-				if j.ctx.Err() != nil || closing.Load() {
+				if !j.startable() || closing.Load() {
 					reply.Error = "request_cancelled"
 				} else {
-					ctx, cancel := context.WithTimeout(j.ctx, callBudget)
-					reply.Result, reply.Error = j.run(ctx)
-					cancel()
+					reply.Result, reply.Error = j.run(j.ctx)
 				}
 			}
 			if rest, ok := reply.Result.(download); ok {
@@ -153,7 +166,7 @@ func dispatch(in io.Reader, out *output, call func(context.Context, request) (an
 		if j.mutation {
 			parent = context.Background() // Never cut off once started; see mutationMethod.
 		}
-		j.ctx, j.cancel = context.WithCancel(parent)
+		j.ctx, j.cancel = context.WithTimeout(parent, callBudget)
 		if r.ID > 0 {
 			pending.Store(r.ID, j)
 		}

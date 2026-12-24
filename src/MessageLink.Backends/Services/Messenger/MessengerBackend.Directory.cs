@@ -47,9 +47,7 @@ internal sealed partial class MessengerBackend : IContactBackend, IDirectChatLoo
     public ChatSummary? FindDirectChat(ContactPerson contact)
     {
         if (contact.AccountId != Models.Account) return null;
-        // Somebody picked from a conversation carries the "fb:" form; search answers with Facebook's own id.
-        var id = MessengerGroupChanges.NativePerson(contact.Id);
-        var found = id.Length == 0 ? null : chats.FirstOrDefault(chat => chat.DirectWith == id);
+        var found = contact.Id.Length == 0 ? null : chats.FirstOrDefault(chat => chat.DirectWith == contact.Id);
         return found is null ? null : Models.Map(found);
     }
 
@@ -71,7 +69,7 @@ internal sealed partial class MessengerBackend : IContactBackend, IDirectChatLoo
         if (helper is not { } started) throw new SendException(false, $"Connect Messenger in Settings first.");
         try
         {
-            var result = await started.CallAsync("ui.startDirect", new { personId = MessengerGroupChanges.NativePerson(contact.Id) }, cancellationToken);
+            var result = await started.CallAsync("ui.startDirect", new { personId = contact.Id }, cancellationToken);
             var created = result.Deserialize<MessengerChat>(Json) ?? throw new SendException(true, Sentence.Of(StartMayHaveHappened));
             list.Update(held => [.. held.Where(chat => chat.Id != created.Id), created]);
             _ = list.SaveAsync();

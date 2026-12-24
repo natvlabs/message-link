@@ -54,9 +54,10 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
     private static string DefaultRoot => AppPaths.Combine("Instagram");
     private readonly IAppPresence presence;
 
-    public InstagramBackend(IStateProtector protector, IAppPresence appPresence, InstagramSessionStore? sessions = null, ProviderAccountSlot? accountSlot = null, MediaDiskCache? mediaCache = null)
+    public InstagramBackend(IStateProtector protector, IAppPresence appPresence, InstagramSessionStore? sessions = null, ProviderAccountSlot? accountSlot = null, MediaDiskCache? mediaCache = null, TimeProvider? pollClock = null)
     {
         this.mediaCache = mediaCache;
+        schedule = new(pollClock);
         Slot = accountSlot ?? ProviderAccountSlot.Legacy;
         newestReads = new(knowledge);
         ReadMarks = new(knowledge);
@@ -577,7 +578,7 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
     // When the poll asks and what (the first page every twenty seconds, every page every ten minutes, a minute apart
     // while nobody could be looking), and when the request ledger is written: every fifteen minutes, which is what
     // every change to how often this asks Instagram is judged against.
-    private readonly InstagramPollSchedule schedule = new();
+    private readonly InstagramPollSchedule schedule;
     private HelperConnection? ledgerHelper;
     private InstagramRequestCounts? ledgerCounts;
     private InstagramTypingCounts? ledgerTyping;
@@ -679,7 +680,10 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
                 if (partial.Length > 0) await ReadArrivalsAsync(started, known, partial, fresh, arrived, cancellationToken);
                 foreach (var change in arrived) realtime.Writer.TryWrite(change);
             }
-            catch (OperationCanceledException) { return; }
+            // Only the feed ending ends the poll. A helper that closes before the read is written cancels it as well
+            // (HelperRequests), and that is a failed read like any other: the next helper is polled after the usual
+            // back-off.
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
             catch (Exception failure)
             {
                 var code = HelperFailure.Reason(failure);
@@ -1025,8 +1029,7 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
             if (message.IsDeleted) return new(false, [], []);
             // Only the reactions this account actually placed can be taken away. Offering the whole list to remove
             // would show six removals on a message with no reactions at all.
-            var chat = chats.FirstOrDefault(item => item.Id == known.NativeChat(chatId));
-            var self = known.Person(chat?.Participants.FirstOrDefault(person => person.Self)?.Id ?? "");
+            var self = SelfIn(known, chatId);
             var mine = message.Reactions.Where(item => item.ParticipantId == self).Select(item => item.Key).Distinct().ToArray();
             var own = message.IsOutgoing;
             // Only your own words can be corrected, and only words: there is no way to change a picture already sent.
@@ -1038,6 +1041,11 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
         // A message this build cannot find is one it should not offer to change.
         catch (Exception) { return new(false, [], []); }
     }
+
+    // This account as its own reactions in the conversation name it; null where Instagram did not list it there.
+    private string? SelfIn(InstagramIdentity known, string chatId) =>
+        chats.FirstOrDefault(item => item.Id == known.NativeChat(chatId))?.Participants.FirstOrDefault(person => person.Self) is { Id.Length: > 0 } self
+            ? known.Person(self.Id) : null;
 
     // Instagram's own short list; its full picker takes any other emoji. A reaction it does not accept is refused by
     // Instagram rather than guessed at here.
@@ -1065,14 +1073,20 @@ internal sealed partial class InstagramBackend : IChatBackend, IChatReader, IRea
         return new(chatId, known.Message(id));
     }
 
-    public Task ReactAsync(string chatId, string messageId, string reaction, bool remove, CancellationToken cancellationToken = default)
+    // Instagram says nothing of a change made here, and the server reads it back from what this session remembers
+    // (HistoryCopy.Confirm). So the memory is told of each one Instagram took, as DeleteAsync tells it of an unsend.
+    public async Task ReactAsync(string chatId, string messageId, string reaction, bool remove, CancellationToken cancellationToken = default)
     {
         ReactionKey.EnsureAddable(reaction, remove);
-        return MutateAsync(chatId, "ui.react", InstagramRefusal.MessageChange.Reaction, chat => new { chatId = chat, messageId = Native(chatId, messageId), emoji = reaction, remove }, cancellationToken);
+        await MutateAsync(chatId, "ui.react", InstagramRefusal.MessageChange.Reaction, chat => new { chatId = chat, messageId = Native(chatId, messageId), emoji = reaction, remove }, cancellationToken);
+        if (identity is { } known && SelfIn(known, chatId) is { } self) knowledge.Reacted(messageId, self, reaction, remove);
     }
 
-    public Task EditAsync(string chatId, string messageId, string? originalText, string text, CancellationToken cancellationToken = default) =>
-        MutateAsync(chatId, "ui.editMessage", InstagramRefusal.MessageChange.Edit, chat => new { chatId = chat, messageId = Native(chatId, messageId), text }, cancellationToken);
+    public async Task EditAsync(string chatId, string messageId, string? originalText, string text, CancellationToken cancellationToken = default)
+    {
+        await MutateAsync(chatId, "ui.editMessage", InstagramRefusal.MessageChange.Edit, chat => new { chatId = chat, messageId = Native(chatId, messageId), text }, cancellationToken);
+        knowledge.Edited(messageId, text, DateTimeOffset.UtcNow);
+    }
 
     /// <summary>Takes back a message, which removes it for everyone. Instagram has no "delete for me".</summary>
     public async Task DeleteAsync(string chatId, string messageId, bool forEveryone, CancellationToken cancellationToken = default)

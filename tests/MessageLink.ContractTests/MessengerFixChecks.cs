@@ -228,10 +228,8 @@ internal static class MessengerFixChecks
             Check(await Within(messenger.ConnectAsync(new() { ["c_user"] = "1" })) == 2);
             var account = (await Within(messenger.GetChatsAsync())).Items[0].AccountId;
             ContactPerson Person(string id) => new(account, id, "Alex", null, null, null, false, false);
-            // Found by the id search answers with and by the one a conversation's member carries.
-            foreach (var id in new[] { "200", "fb:200" })
-                Check(messenger.FindDirectChat(Person(id)) is { Id: "messenger:200", IsArchived: true }
-                    && (await Within(messenger.StartDirectAsync(Person(id), false))).Id == "messenger:200");
+            Check(messenger.FindDirectChat(Person("200")) is { Id: "messenger:200", IsArchived: true }
+                && (await Within(messenger.StartDirectAsync(Person("200"), false))).Id == "messenger:200");
             Check(starts == 0 && messenger.FindDirectChat(Person("")) is null && messenger.FindDirectChat(Person("201")) is null);
 
             rows = Direct("700", "2026-01-02", false, null) + "," + Direct("200", "2026-01-01", true, null);

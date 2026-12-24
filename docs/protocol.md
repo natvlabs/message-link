@@ -1906,7 +1906,7 @@ read).
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `accountId` | string | yes | The account that found them. |
-| `id` | string | yes | Their id on the service. |
+| `id` | string | yes | Their id on the service, as `contacts.find` gives it. A server also takes the id a Messenger or Instagram conversation's `participants` give them. |
 | `name` | string | yes | Their name. |
 | `username` | string | yes | Their handle; may be null. |
 | `phone` | string | yes | Their number; may be null. |

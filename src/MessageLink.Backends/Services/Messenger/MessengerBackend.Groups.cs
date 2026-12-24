@@ -104,7 +104,7 @@ internal sealed partial class MessengerBackend : IGroupManagement
 
     public Task<ChatSummary> RemoveGroupMemberAsync(string chatId, string personId, CancellationToken cancellationToken = default)
     {
-        var native = MessengerGroupChanges.NativePerson(personId);
+        var native = PersonIds.Messenger(personId);
         if (string.IsNullOrWhiteSpace(native)) throw new SendException(false, $"Choose somebody in this group.");
         return ChangeGroupAsync("ui.removeGroupMember", chatId, chat => chat.CanRemoveMembers, id => new { chatId = id, personId = native }, cancellationToken);
     }

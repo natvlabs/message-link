@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -478,4 +479,55 @@ func TestADownloadThatPanicsIsAnswered(t *testing.T) {
 		t.Fatalf("a panicking download answered %+v, then %+v", first, second)
 	}
 	d.end()
+}
+
+// How long the app waits for an answer before it takes the helper for dead and ends it (HelperRequests.TimeoutFor).
+const appPatience = 135 * time.Second
+
+// A conversation of pictures while Instagram's media server fails or answers nothing. Every picture is answered while
+// the app still waits, the time each spent behind the others counted as its own, so the app never ends a helper that
+// works. None costs more attempts or sooner ones, and one whose turn never came asks for nothing.
+func TestPicturesBehindSlowOnesAreAnsweredInTime(t *testing.T) {
+	for _, slow := range []struct {
+		name     string
+		pictures []string
+		answers  []string
+		asked    []string
+		when     []time.Duration
+	}{
+		{"failing", []string{"one", "broken", "broken", "broken", "two"},
+			[]string{"", "media_unavailable", "media_unavailable", "media_unavailable", "request_cancelled"},
+			append([]string{"/held/one"}, slices.Repeat([]string{"/broken"}, 16)...),
+			[]time.Duration{0, 1, 4, 10, 19, 31, 46, 46, 49, 55, 64, 76, 91, 91, 94, 100, 109}},
+		{"silent", []string{"two", "three", "broken"},
+			[]string{"media_unavailable", "request_cancelled", "request_cancelled"},
+			[]string{"/held/two"}, []time.Duration{0}},
+	} {
+		t.Run(slow.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := startBusyHelper(t, true)
+				for at, picture := range slow.pictures {
+					h.send(`{"id":` + strconv.Itoa(at+1) + `,"method":"ui.mediaRead","params":{"id":"` + picture + `","offset":0}}`)
+				}
+				time.AfterFunc(time.Second, func() { close(h.wire.gate("/held/one")) })
+				for at, want := range slow.answers {
+					reply := h.answer()
+					if took := time.Since(h.wire.begun); took >= appPatience {
+						t.Fatalf("picture %d was answered after %v, when the app had ended the helper", at+1, took)
+					}
+					if reply.ID != at+1 || reply.Error != want {
+						t.Fatalf("picture %d was answered %+v, not %q", at+1, reply, want)
+					}
+				}
+				h.wantAsked(slow.asked...)
+				for at, want := range slow.when {
+					if h.wire.when[at] != want*time.Second {
+						t.Fatalf("attempts were made at %v, not at %v s", h.wire.when, slow.when)
+					}
+				}
+				h.quiet()
+				h.end()
+			})
+		})
+	}
 }

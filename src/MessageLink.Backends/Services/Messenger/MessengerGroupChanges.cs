@@ -46,10 +46,7 @@ internal static class MessengerGroupChanges
             ? GroupChangeWording.AlreadyMember(already) : null;
     }
 
-    // Search answers with Facebook's own id; a conversation's people carry it as MessengerModels.Person does.
+    // A conversation's people carry the id MessengerModels.Person makes of Facebook's own.
     public static bool IsMember(ChatSummary chat, ContactPerson person) =>
-        chat.Participants.Any(member => member.Id == MessengerModels.Person(person.Id));
-
-    // A conversation's people carry the "fb:" form; the helper takes Facebook's own id.
-    public static string NativePerson(string personId) => personId.StartsWith("fb:", StringComparison.Ordinal) ? personId[3..] : personId;
+        chat.Participants.Any(member => member.Id == MessengerModels.Person(PersonIds.Messenger(person.Id)));
 }

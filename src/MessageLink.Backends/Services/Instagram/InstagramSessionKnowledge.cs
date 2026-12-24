@@ -13,8 +13,9 @@ namespace MessageLink.App.Services.Instagram;
 /// <remarks>
 /// Reads finish in either order, and one the old helper answers after a reconnect can come last: a copy from a read
 /// that began earlier never replaces one from a read that began later, so an edited message is not given its old words
-/// back. An unsend is kept as a mark in the same order, so a page read before it can't draw the message back. Every
-/// part is bounded, oldest out first: a long conversation must not become a second copy of itself in memory.
+/// back. An unsend is kept as a mark in the same order, so a page read before it can't draw the message back. An
+/// edit or a reaction made here changes the copies held and takes its own place in that order. Every part is bounded,
+/// oldest out first: a long conversation must not become a second copy of itself in memory.
 /// </remarks>
 internal sealed class InstagramSessionKnowledge
 {
@@ -43,8 +44,8 @@ internal sealed class InstagramSessionKnowledge
     /// A page a read begun at <paramref name="stamp"/> brought, its messages mapped with the read positions of that
     /// moment. Each is remembered unless a copy or an unsend known later stands; <paramref name="hold"/> keeps the page
     /// as the conversation's newest on <paramref name="connection"/>, for an opening (<see cref="HeldHistory"/>).
-    /// Returns the page as it may be answered: without a message taken back after the read began, which the read may
-    /// have fetched before the unsend reached Instagram.
+    /// Returns the page as it may be answered: without a message taken back after the read began, and with the later copy
+    /// of one known later, since the read may have fetched either before the change reached Instagram.
     /// </summary>
     public ChatMessage[] Answered(object connection, string chatId, long stamp, IReadOnlyList<ChatMessage> messages, bool hasMore, bool hold,
         List<ReactionAddition>? additions = null, ChatMessage? saved = null)
@@ -88,6 +89,31 @@ internal sealed class InstagramSessionKnowledge
             Seen.Forget(messageId, ++begun);
             Held.Forget(messageId);
             Glimpses.Forget(messageId);
+        }
+    }
+
+    /// <summary>
+    /// Instagram took an edit of the message made here: every copy held has the new words, and a page from a read begun
+    /// before this does not bring the old ones back. The copies are changed rather than forgotten, because a lookup of a
+    /// forgotten message is a read of Instagram.
+    /// </summary>
+    public void Edited(string messageId, string text, DateTimeOffset at) =>
+        Changed(messageId, message => message with { Text = text, EditedAt = at });
+
+    /// <summary>Instagram took a reaction made here, or its removal: the copies held say so, as an edit's do
+    /// (<see cref="Edited"/>). One reaction a person, so another emoji replaces it.</summary>
+    public void Reacted(string messageId, string self, string key, bool remove) =>
+        Changed(messageId, message => message with
+        {
+            Reactions = [.. message.Reactions.Where(reaction => reaction.ParticipantId != self), .. remove ? Array.Empty<MessageReaction>() : [new(key, self)]],
+        });
+
+    private void Changed(string messageId, Func<ChatMessage, ChatMessage> change)
+    {
+        lock (gate)
+        {
+            Seen.Change(messageId, ++begun, change);
+            Held.Change(messageId, change);
         }
     }
 
@@ -234,11 +260,10 @@ internal sealed class InstagramSessionKnowledge
                 if (unsent.TryGet(message.Id, out var at) && at > read) continue;
                 // A read begun after the unsend brings it back: that is Instagram's word.
                 unsent.Remove(message.Id);
-                if (!entries.TryGet(message.Id, out var kept) || kept.Read <= read)
-                {
-                    if (additions is not null && ReactionAddition.Between(kept.Message ?? saved, message) is { } added) additions.AddRange(added);
-                    entries.Put(message.Id, new(message, read));
-                }
+                // Known later than this read: the page is answered with that copy.
+                if (entries.TryGet(message.Id, out var kept) && kept.Read > read) { shown.Add(kept.Message); continue; }
+                if (additions is not null && ReactionAddition.Between(kept.Message ?? saved, message) is { } added) additions.AddRange(added);
+                entries.Put(message.Id, new(message, read));
                 shown.Add(message);
             }
             return [.. shown];
@@ -254,6 +279,11 @@ internal sealed class InstagramSessionKnowledge
         {
             entries.Remove(messageId);
             unsent.Put(messageId, at);
+        }
+
+        public void Change(string messageId, long at, Func<ChatMessage, ChatMessage> change)
+        {
+            if (entries.TryGet(messageId, out var entry)) entries.Put(messageId, new(change(entry.Message), at));
         }
 
         public List<string> Redraw(string chat, IReadOnlyDictionary<string, long>? positions, InstagramIdentity identity)
@@ -364,11 +394,15 @@ internal sealed class InstagramSessionKnowledge
             return listedAt <= page.Newest || listedNewestId == page.NewestId ? page : null;
         }
 
-        public void Forget(string messageId)
+        public void Forget(string messageId) => Replace(messageId, messages => messages.Where(message => message.Id != messageId));
+
+        public void Change(string messageId, Func<ChatMessage, ChatMessage> change) =>
+            Replace(messageId, messages => messages.Select(message => message.Id == messageId ? change(message) : message));
+
+        private void Replace(string messageId, Func<ChatMessage[], IEnumerable<ChatMessage>> with)
         {
             foreach (var (chatId, page) in pages.ToArray())
-                if (page.Messages.Any(message => message.Id == messageId))
-                    pages[chatId] = page with { Messages = [.. page.Messages.Where(message => message.Id != messageId)] };
+                if (page.Messages.Any(message => message.Id == messageId)) pages[chatId] = page with { Messages = [.. with(page.Messages)] };
         }
 
         public void Clear() => pages.Clear();

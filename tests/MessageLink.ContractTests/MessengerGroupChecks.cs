@@ -239,7 +239,6 @@ internal static class MessengerGroupChecks
         Check(MessengerGroupChanges.AddRefusal(known, [.. Enumerable.Range(300, 51).Select(id => Person(id.ToString(), "P"))], 50) is not null);
         var chat = Chat("messenger:40", null) with { Participants = [new("fb:200", "Ann")] };
         Check(MessengerGroupChanges.IsMember(chat, Person("200", "Ann")) && !MessengerGroupChanges.IsMember(chat, Person("300", "Bo")));
-        Check(MessengerGroupChanges.NativePerson("fb:200") == "200" && MessengerGroupChanges.NativePerson("200") == "200");
         // The backend refuses through these before it reaches the helper, and calls the helper once per change.
         var backend = Source(@"src\MessageLink.Backends\Services\Messenger\MessengerBackend.Groups.cs");
         Check(backend.Contains("if (MessengerGroupChanges.Offered(chatId, chats, offered) is not { } known) throw new SendException(false, Sentence.Of(MessengerGroupChanges.NotHere));", StringComparison.Ordinal));

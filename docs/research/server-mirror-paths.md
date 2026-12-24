@@ -96,7 +96,7 @@ See [the protocol evidence](INSTAGRAM_PROTOCOL_BOUNDARY.md) for the limits of th
 | Text or reply sent here | Read back after 1.5 s | no |
 | File, first message or scheduled send from here | Read back like a text | no |
 | Sent elsewhere | Message event for a new, unknown outgoing message at the top of a shown thread | no, only the newest is named and the server reads the conversation again within the budget |
-| Edited or reacted to here | Read back at 1.5 s and 6 s | no |
+| Edited or reacted to here | Read back at 1.5 s and 6 s from what the session remembers, which takes each change Instagram accepts. Instagram is not asked. | no |
 | Edited or reacted to elsewhere | Nothing | yes: the mirror check, within budget |
 | Unsent here | Message deleted | no |
 | Unsent elsewhere | Nothing; a page read that spans it shows it went | yes: the mirror check |

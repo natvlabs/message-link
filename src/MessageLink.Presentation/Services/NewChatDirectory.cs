@@ -199,10 +199,11 @@ public static class NewChatDirectory
             if (!seen.Add((chat.AccountId, person.Id))) continue;
             // Somebody already in a conversation is still somebody who can be picked — to be written to, or to be
             // put in a group with. Without this they could only ever be opened, which would leave every person the
-            // account already talks to unable to join a group.
-            var contact = new ContactPerson(chat.AccountId, person.Id, name, null, person.Phone, null,
-                CannotMessage: false, IsSelf: false, AvatarUrl: person.AvatarUrl ?? chat.AvatarUrl);
-            yield return (new ChatDestination(chat.AccountId, chat.Network, person.Id, name,
+            // account already talks to unable to join a group. Under the id search would find them by, so that the two
+            // are one person.
+            var contact = PersonIds.Native(new(chat.AccountId, person.Id, name, null, person.Phone, null,
+                CannotMessage: false, IsSelf: false, AvatarUrl: person.AvatarUrl ?? chat.AvatarUrl));
+            yield return (new ChatDestination(chat.AccountId, chat.Network, contact.Id, name,
                 person.AvatarUrl ?? chat.AvatarUrl, person.Phone, chat, contact), chat);
         }
     }
