@@ -1,3 +1,4 @@
+using MessageLink.WindowsPlatform;
 using Windows.Foundation;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
@@ -15,7 +16,9 @@ public static class ClipboardPhotoEncoder
         using var bitmap = await DecodeAsync(source);
         var png = await EncodeAsync(bitmap, jpeg: false);
         if (png.Length <= PngLimit) return (png, "image/png");
-        using var opaque = SoftwareBitmap.Convert(bitmap, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore);
+        // A copy: the encoder that wrote the PNG may still hold the picture it read, which then can't be changed.
+        using var opaque = SoftwareBitmap.Copy(bitmap);
+        WhiteBackground.Apply(opaque);
         var jpeg = await EncodeAsync(opaque, jpeg: true);
         if (jpeg.Length < png.Length && jpeg.Length <= EncodedLimit) return (jpeg, "image/jpeg");
         if (png.Length > EncodedLimit) throw new InvalidOperationException("Clipboard photo exceeds 12 MB.");

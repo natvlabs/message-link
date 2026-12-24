@@ -153,7 +153,7 @@ public sealed partial class MessageBubble
         foreach (var attachment in message.Attachments.Where(App.Ports.Attachments.CanSave))
         {
             var save = new MenuFlyoutItem { Text = "Save attachment", Icon = new SymbolIcon(Symbol.Save) };
-            save.Click += async (_, _) => await App.Ports.AttachmentsFor(XamlRoot).SaveAsync(attachment);
+            save.Click += async (_, _) => await App.Ports.AttachmentsFor(XamlRoot).SaveAsync(attachment, message);
             menu.Items.Add(save);
         }
         if (options.CanEdit)

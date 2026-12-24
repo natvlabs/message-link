@@ -108,14 +108,13 @@ internal static class GoogleVoiceModels
         _ => Sentence.Of("Google Voice didn't confirm the delete. Check Google Voice before trying again."),
     };
 
-    // A saved voicemail is named for who left it and when, in local time, so a folder of them sorts and reads well:
-    // "<caller> voicemail yyyy-MM-dd HH.mm.mp3". Characters a file name cannot hold are replaced when it is saved.
-    internal static string VoicemailFileName(string? caller, long timestamp, string mime)
+    // A voicemail's recording is named for who left it. When is left to the device that saves it (ReceivedFiles.SaveName),
+    // which knows the person's time zone.
+    internal static string VoicemailFileName(string? caller, string mime)
     {
-        var at = DateTimeOffset.FromUnixTimeMilliseconds(timestamp).ToLocalTime();
         var extension = mime switch { "audio/mp4" => ".m4a", "audio/ogg" => ".ogg", "audio/wav" => ".wav", "audio/amr" => ".amr", _ => ".mp3" };
         var who = string.IsNullOrWhiteSpace(caller) ? "Unknown caller" : caller.Trim();
-        return $"{who} voicemail {at:yyyy-MM-dd HH.mm}{extension}";
+        return $"{who} voicemail{extension}";
     }
 
     internal static string? UnsupportedNote(int count) => count switch
@@ -128,11 +127,12 @@ internal static class GoogleVoiceModels
     public static ChatMessage Map(string key, VoiceMessage message, IReadOnlyDictionary<string, string>? names = null)
     {
         var sender = message.Outgoing ? Qualify(key, "self") : Qualify(key, "person:" + (message.Sender ?? ""));
-        var senderName = message.Outgoing ? "You" : names is not null && names.TryGetValue(sender, out var name) ? name : message.Sender;
+        var senderName = message.Outgoing ? "You" : names is not null && names.TryGetValue(sender, out var name) ? name
+            : message.Sender is { } number ? Shown(number) : null;
         var attachments = (message.Attachments ?? []).Where(item => !item.Unsupported).Select(item => item.Voicemail
             // Voicemail audio plays in place; the helper fetches it from Google when a client asks, as its card comes
             // on screen. Voice serves MP3.
-            ? new MessageAttachment(VoicemailFileName(senderName, message.Timestamp, item.Mime ?? "audio/mpeg"), "audio", item.Mime ?? "audio/mpeg", null, true, false, false, QualifyMedia(key, item.Id),
+            ? new MessageAttachment(VoicemailFileName(senderName, item.Mime ?? "audio/mpeg"), "audio", item.Mime ?? "audio/mpeg", null, true, false, false, QualifyMedia(key, item.Id),
                 DurationSeconds: item.Duration > 0 ? item.Duration : null)
             : new MessageAttachment(
                 null, item.Mime?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) == true ? "img"

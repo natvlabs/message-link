@@ -5,8 +5,8 @@ namespace MessageLink.Core.Services;
 public interface IPhotoReencoder
 {
     /// <summary>
-    /// The photo upright (its EXIF orientation applied) and in sRGB, or null when it has no pixels or more than
-    /// <paramref name="maxPixels"/>. Throws when the platform cannot read it.
+    /// The photo upright (its EXIF orientation applied), in sRGB and with any transparency put on white, or null when it
+    /// has no pixels or more than <paramref name="maxPixels"/>. Throws when the platform cannot read it.
     /// </summary>
     Task<IDecodedPhoto?> DecodeAsync(byte[] image, ulong maxPixels, CancellationToken cancellationToken);
 }

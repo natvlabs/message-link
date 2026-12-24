@@ -32,6 +32,38 @@ internal static class GoogleVoiceSignIn
     public static bool StaleAtLaunch(DateTimeOffset? made, DateTimeOffset now) => made is { } at && now - at >= GoogleSignInClock.Stale;
 }
 
+/// <summary>
+/// Google refusing a number's saved sign-in, kept from the restore or recovery that heard it until the number connects.
+/// It is not sent again meanwhile, and the kept profile is asked for a new one at most once in fifteen minutes, as often
+/// as a helper still running hears the refusal and asks (backgroundRefresh in the helper): each renewal opens the browser
+/// at Google Voice, and on Linux takes it from Google Messages.
+/// </summary>
+internal sealed class GoogleVoiceRefusal
+{
+    private static readonly TimeSpan Spacing = TimeSpan.FromMinutes(15);
+    private readonly object sync = new();
+    // When the profile may next be asked, while the refusal stands.
+    private DateTimeOffset? renewFrom;
+
+    public bool Stands { get { lock (sync) return renewFrom is not null; } }
+    public void Hear() { lock (sync) renewFrom ??= DateTimeOffset.MinValue; }
+    public void Clear() { lock (sync) renewFrom = null; }
+
+    /// <summary>Whether the profile may be asked now; the next time counts from here.</summary>
+    public bool TakeRenewal(DateTimeOffset now)
+    {
+        lock (sync)
+        {
+            if (now < renewFrom) return false;
+            renewFrom = now + Spacing;
+            return true;
+        }
+    }
+
+    /// <summary>The renewal taken never had the browser, so the next one doesn't wait for it.</summary>
+    public void GiveBackRenewal() { lock (sync) renewFrom = DateTimeOffset.MinValue; }
+}
+
 // When one Voice account's sign-in is renewed early: once per sign-in, between 110 and 117 minutes after Google made it
 // (GoogleSignInSchedule's window), the kept profile is loaded and a new sign-in handed to the running helper in place.
 // A try that fails for a passing reason costs that sign-in's try only, and Google's refusal at two hours is recovered

@@ -34,9 +34,9 @@ internal sealed partial class GoogleVoiceBackend : IRealtimeFeed
         account.IsConnected && GoogleVoiceModels.Qualify(account.Key, "") == scope);
     public bool IsConnected(string chatId) => GoogleVoiceModels.Parse(chatId) is { } id && accounts.Accounts.Any(account => account.Key == id.Key && account.IsConnected);
 
-    // The account the scope or id names: its own health while listed. A saved number that didn't come back at the start
-    // is listed by no helper: one Google refused, which its browser could not renew, waits on a sign-in; any other gave up,
-    // since nothing reconnects it by itself.
+    // The account the scope or id names: its own health while listed, as a saved number still reconnecting since the start
+    // is. One that isn't listed either waits on a sign-in, since Google refused it and its browser could not renew it, or
+    // gave up on something another try can't change.
     public AccountHealth Health(string scopeOrChatId)
     {
         bool Names(string key) => scopeOrChatId.StartsWith(GoogleVoiceModels.Qualify(key, ""), StringComparison.Ordinal);
@@ -147,9 +147,9 @@ internal sealed partial class GoogleVoiceBackend : IRealtimeFeed
             var removed = connectionStates.Keys.Where(key => !keys.Contains(key)).ToHashSet(StringComparer.Ordinal);
             if (removed.Count > 0)
             {
-                messages.RemoveWhere(message => GoogleVoiceModels.Parse(message.ChatId) is { } id && removed.Contains(id.Key));
-                foreach (var chat in chats.Keys)
-                    if (GoogleVoiceModels.Parse(chat) is { } id && removed.Contains(id.Key)) chats.TryRemove(chat, out _);
+                bool Left(string chat) => GoogleVoiceModels.Parse(chat) is { } id && removed.Contains(id.Key);
+                messages.RemoveWhere(message => Left(message.ChatId));
+                reads.Forget(Left);
             }
             foreach (var change in ConnectionChanges(connectionStates, now))
                 realtime.Writer.TryWrite(change);
@@ -207,7 +207,7 @@ internal sealed partial class GoogleVoiceBackend : IRealtimeFeed
         var account = AccountFor(key);
         var result = await account.CallAsync("ui.messages", new { chatId = native, count = PageSize, before = olderThan ?? "" }, cancellationToken);
         var page = result.Deserialize<VoicePage>(Json) ?? new VoicePage([], null);
-        var names = chats.TryGetValue(chatId, out var chat) ? chat.Participants.ToDictionary(person => person.Id, person => person.DisplayName) : null;
+        var names = reads.Names(chatId);
         var mapped = (page.Messages ?? []).Select(message => GoogleVoiceModels.Map(key, message, names)).ToArray();
         if (accounts.Accounts.Contains(account)) foreach (var message in mapped) messages.Put(message);
         var more = !string.IsNullOrEmpty(page.Next);
@@ -387,9 +387,7 @@ internal sealed partial class GoogleVoiceBackend : IRealtimeFeed
                 Sentence.Of("The archive result is unknown. Refresh chats before trying again."));
         }
         GoogleVoiceLog.Write($"archive account={GoogleVoiceLog.Tag(key)} archived={archived}");
-        var chat = await GetChatAsync(chatId, cancellationToken);
-        chats[chatId] = chat = chat with { IsArchived = archived };
-        return chat;
+        return await FolderChangedAsync(chatId, chat => chat with { IsArchived = archived }, cancellationToken);
     }
 
     // Removing spam changes only this account. The app deliberately does not expose the inverse operation.
@@ -407,9 +405,16 @@ internal sealed partial class GoogleVoiceBackend : IRealtimeFeed
                 Sentence.Of("The Not spam result is unknown. Refresh chats before trying again."));
         }
         GoogleVoiceLog.Write($"not spam account={GoogleVoiceLog.Tag(key)} accepted");
-        var chat = await GetChatAsync(chatId, cancellationToken);
-        chats[chatId] = chat = chat with { IsSpam = false };
-        return chat;
+        return await FolderChangedAsync(chatId, chat => chat with { IsSpam = false }, cancellationToken);
+    }
+
+    // A folder change Voice took, in the summary and then announced, so every other device moves the conversation too:
+    // as with a read marked here (MarkReadAsync), nothing else will say it. Announced as well when the summary can't be
+    // read back, since the change was made all the same.
+    private async Task<ChatSummary> FolderChangedAsync(string chatId, Func<ChatSummary, ChatSummary> change, CancellationToken cancellationToken)
+    {
+        try { return chats[chatId] = change(await GetChatAsync(chatId, cancellationToken)); }
+        finally { realtime.Writer.TryWrite(new(RealtimeKind.ChatChanged, null, [chatId], null, DateTimeOffset.UtcNow)); }
     }
 
     // Deletes a conversation from this account only, asked from the conversation menu after its confirmation.

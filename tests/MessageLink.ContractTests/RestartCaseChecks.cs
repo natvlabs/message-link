@@ -251,6 +251,7 @@ internal static class RestartCaseChecks
             await using var rig = (VoiceRig)await ServiceRig.CreateAsync("voice");
             await rig.SaveAsync();
             rig.Refuse();
+            rig.Voice.Browser.Refresh = () => new(null, "sign_in_needed");
             // The number's line is kept from the rig above, so it must count this restore's start.
             var starts = HelperConnection.Snapshot().FirstOrDefault(status => status.Scope == rig.Scope)?.Starts ?? 0;
             Check((await Within(rig.Voice.Accounts.RestoreAsync())).Contains("auth_required"));

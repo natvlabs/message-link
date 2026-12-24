@@ -23,6 +23,8 @@ internal sealed class GoogleVoiceChatReads(ConcurrentDictionary<string, ChatSumm
     private readonly Dictionary<string, Read> running = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> accountChanged = new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> invalidatedAt = new(StringComparer.Ordinal);
+    // What each dropped summary called its people, for a message read before the conversation is listed again.
+    private readonly Dictionary<string, IReadOnlyDictionary<string, string>> droppedNames = new(StringComparer.Ordinal);
     private long changes;
 
     // The moment a read that is not shared begins, for Remember.
@@ -76,8 +78,28 @@ internal sealed class GoogleVoiceChatReads(ConcurrentDictionary<string, ChatSumm
             foreach (var id in ids)
             {
                 invalidatedAt[id] = changes;
-                chats.TryRemove(id, out _);
+                if (chats.TryRemove(id, out var dropped)) droppedNames[id] = NamesIn(dropped);
             }
         }
     }
+
+    // What a conversation calls its people, by their ids: as its summary says, or as the last one did while a change
+    // has it dropped. Null for one never listed.
+    public IReadOnlyDictionary<string, string>? Names(string id)
+    {
+        lock (gate) return chats.TryGetValue(id, out var chat) ? NamesIn(chat) : droppedNames.GetValueOrDefault(id);
+    }
+
+    // Lets go of everything kept about the conversations of an account that left.
+    public void Forget(Func<string, bool> left)
+    {
+        lock (gate)
+        {
+            foreach (var id in chats.Keys.Where(left)) chats.TryRemove(id, out _);
+            foreach (var id in droppedNames.Keys.Where(left).ToArray()) droppedNames.Remove(id);
+        }
+    }
+
+    private static Dictionary<string, string> NamesIn(ChatSummary chat) =>
+        chat.Participants.ToDictionary(person => person.Id, person => person.DisplayName, StringComparer.Ordinal);
 }

@@ -5,12 +5,12 @@ namespace MessageLink.Server;
 
 /// <summary>
 /// Google Voice's rows in a server's account list, the same on Windows and Linux: each listed number as it stands, then
-/// each saved number that didn't come back at the start, as not connected with Remove beside it, named by the number
-/// its saved session holds when that can still be read.
+/// each saved number that isn't listed (refused at the start, or past another try), as not connected with Remove beside
+/// it, named by the number its saved session holds when that can still be read.
 /// </summary>
 internal static class VoiceAccountRows
 {
-    /// <param name="health">Each number's health by its scope; a saved number that didn't come back has given up.</param>
+    /// <param name="health">Each number's health by its scope, listed or only saved.</param>
     /// <param name="savedNumber">The number a saved session holds, by key, or null when it can't be read; null when the
     /// host can't read saved sessions.</param>
     public static async Task<IReadOnlyList<ServerAccount>> OfAsync(IGoogleVoiceAccounts voice, Func<string, AccountHealth> health, Func<string, Task<string?>>? savedNumber)

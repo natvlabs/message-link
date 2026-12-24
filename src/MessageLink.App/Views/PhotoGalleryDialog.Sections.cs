@@ -110,7 +110,7 @@ internal sealed partial class PhotoGalleryDialog
             // Every card as wide as the next, on the left, and narrower where the dialog is.
             var card = new Grid();
             card.ColumnDefinitions.Add(new ColumnDefinition { MaxWidth = 360 });
-            card.Children.Add(SharedContent.IsAudio(attachment) ? new AudioAttachment(attachment) : new AttachmentCard(attachment));
+            card.Children.Add(SharedContent.IsAudio(attachment) ? new AudioAttachment(attachment, item.Message) : new AttachmentCard(attachment));
             stack.Children.Add(card);
             stack.Children.Add(new TextBlock { Text = detail, FontSize = 12, Foreground = ThemeResources.Brush("TextFillColorSecondaryBrush") });
             fileRows[item] = row = stack;

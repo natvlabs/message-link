@@ -18,9 +18,8 @@ internal static class SignInStopChecks
         await MessengerRefusedAsync();
     }
 
-    // A saved Voice number whose restore Google refuses, and whose kept browser profile can't renew it because the
-    // browser fails outright, is never listed: it is told as stopped for a sign-in all the same, once, and no longer
-    // once it is not saved.
+    // A saved Voice number whose restore Google refuses, and whose kept browser profile needs signing in too, is never
+    // listed: it is told as stopped for a sign-in all the same, once, and no longer once it is not saved.
     private static async Task VoiceRestoreRefusedAsync()
     {
         const string number = "+15550199";
@@ -45,7 +44,7 @@ internal static class SignInStopChecks
                 "login" => throw new InvalidOperationException("auth_required"),
                 _ => Task.FromResult<object?>(new { }),
             });
-            var browser = new VoiceAccountsRig.VoiceBrowser();
+            var browser = new VoiceAccountsRig.VoiceBrowser { Refresh = () => new(null, "sign_in_needed") };
             await using var accounts = new GoogleVoiceAccounts(browser, protector) { Launcher = helpers };
             var backend = new GoogleVoiceBackend(accounts, null!);
             var heard = new ConcurrentQueue<RealtimeEvent>();
@@ -70,7 +69,7 @@ internal static class SignInStopChecks
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
             if (Directory.Exists(profile)) Directory.Delete(profile, true);
         }
-        Console.WriteLine("PASS A saved Voice number whose restore Google refuses and whose browser fails is told as stopped for a sign-in, once, and no longer once it is not saved");
+        Console.WriteLine("PASS A saved Voice number whose restore Google refuses and whose browser can't renew it is told as stopped for a sign-in, once, and no longer once it is not saved");
     }
 
     // Messenger's saved session refused by Facebook (session_expired, or the helper's own missing_cookies) says

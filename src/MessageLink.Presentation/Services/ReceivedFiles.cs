@@ -1,4 +1,5 @@
 using System.Globalization;
+using MessageLink.Core.Messaging;
 
 namespace MessageLink.Presentation.Services;
 
@@ -44,6 +45,22 @@ public static class ReceivedFiles
         // The cut can leave a name that had no ending with one ("….exe and more words"): its dot is written "_", or Windows would open it by that.
         if (ending.Length == 0 && Ending(stem) is not null) stem = stem[..stem.LastIndexOf('.')] + "_" + stem[(stem.LastIndexOf('.') + 1)..];
         return stem + ending;
+    }
+
+    /// <summary>The name a save suggests for an attachment, with the message it came in where that is known. A voicemail is named
+    /// for who left it and when, in the time zone of the device saving it ("Sam voicemail 2026-07-01 21.05.mp3"), so a folder of
+    /// them sorts and reads well. The name it came with is passed over: the server that gave it may keep another time.</summary>
+    public static string SaveName(MessageAttachment attachment, ChatMessage? message, TimeZoneInfo zone)
+    {
+        var name = attachment.Name;
+        if (attachment.IsVoiceNote && message is { CallKind: "voicemail" })
+        {
+            // A slash in a name ("Mom/Dad") is no folder, which the cleaning below would take it for and drop.
+            var caller = string.IsNullOrWhiteSpace(message.SenderName) ? "Unknown caller" : message.SenderName.Trim().Replace('/', '_').Replace('\\', '_');
+            var at = TimeZoneInfo.ConvertTime(message.Timestamp, zone).ToString("yyyy-MM-dd HH.mm", CultureInfo.InvariantCulture);
+            name = $"{caller} voicemail {at}{FileTypes.SavedEnding(attachment.MimeType) ?? ".mp3"}";
+        }
+        return SaveName(name, attachment.MimeType, Unnamed);
     }
 
     /// <summary>Whether the sender gave no name a person wrote: none, only an ending, or one of the service's identifiers.</summary>

@@ -46,8 +46,9 @@ public sealed class AudioAttachment : UserControl
     private readonly double[] rates = [1, 1.5, 2];
     private int rateIndex;
 
-    // stretch: fill the width it is given instead of the bubble-sized default, for the call and voicemail card.
-    public AudioAttachment(MessageAttachment attachment, bool stretch = false)
+    // message: the one it came in, none for a recording not sent yet. stretch: fill the width it is given instead of the
+    // bubble-sized default, for the call and voicemail card.
+    public AudioAttachment(MessageAttachment attachment, ChatMessage? message = null, bool stretch = false)
     {
         this.attachment = attachment;
         barCount = stretch ? 96 : DefaultBarCount;
@@ -114,7 +115,7 @@ public sealed class AudioAttachment : UserControl
         save.Click += async (_, _) =>
         {
             save.IsEnabled = false;
-            try { await App.Ports.AttachmentsFor(XamlRoot).SaveAsync(attachment); }
+            try { await App.Ports.AttachmentsFor(XamlRoot).SaveAsync(attachment, message); }
             finally { save.IsEnabled = true; }
         };
         Grid.SetColumn(save, 3);

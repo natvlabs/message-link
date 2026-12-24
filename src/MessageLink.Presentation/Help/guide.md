@@ -763,7 +763,7 @@ Under **Accounts** on the server page, select **Connect**. The server signs in f
 - **Messenger and Instagram** may ask for a code or browser approval. Finish those steps before selecting **Done**. If you select it too early, restart sign-in from the server page. Messenger also enables encrypted chats.
 - **Cancel** or close the window to stop without saving. Messenger and Instagram use a fresh browser that the server deletes afterward. Sign-in blocks Instagram's inbox to avoid marking chats read.
 - Open **⋯** for **Sign in again** (same account), **Add account** (different account) or **Remove**. Each Google Messages account needs a different phone. Google's paired-device limit applies.
-- Google Voice offers **Add a number** and **Remove**. A failed startup connection shows **Not connected**, with the number if available.
+- Google Voice offers **Add a number** and **Remove**. A number that can't connect when the server starts shows **Reconnecting…** while the server keeps trying.
 - Check account names in New chat and service filters before sending.
 
 ### This PC's own Message Link Server {#own-server}
