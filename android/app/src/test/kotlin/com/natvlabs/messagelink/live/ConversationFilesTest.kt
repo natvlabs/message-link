@@ -8,6 +8,21 @@ import java.nio.file.Files
 
 class ConversationFilesTest {
     @Test
+    fun aDeletedConversationsFileGoesAndNoOther() {
+        val dir = Files.createTempDirectory("conversation-files").toFile()
+        try {
+            val cache = ConversationFiles(dir) { it }
+            for (id in listOf("a", "b")) cache.write(id) { it.writeText("sample") }
+            cache.delete("a")
+            cache.delete("never kept")
+            assertEquals(listOf("b"), dir.list()!!.toList())
+            assertEquals(listOf("a"), cache.missing(listOf("a", "b")))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun openingRefreshesEveryMemberAndFillingTheInboxDoesNotEvictItsOwnCopies() {
         val dir = Files.createTempDirectory("conversation-files").toFile()
         try {

@@ -2,8 +2,10 @@ package com.natvlabs.messagelink.ui.conversation
 
 import com.natvlabs.messagelink.ui.theme.Symbols
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.PersistableBundle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.expandIn
@@ -342,7 +344,10 @@ private fun CodeMessage(body: Body.Code, ink: Color) {
                 .border(BorderStroke(1.dp, ink.copy(alpha = 0.4f)), CircleShape)
                 .clickable {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Code", body.code))
+                    // Kept out of Android's preview of what was copied, and of a keyboard's history that minds the mark (the PC's CodeClipboard).
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Code", body.code).apply {
+                        description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+                    })
                 }
                 .padding(start = 12.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
         ) {

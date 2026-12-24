@@ -129,6 +129,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.natvlabs.messagelink.InboxStore
+import com.natvlabs.messagelink.live.OlderEnd
+import com.natvlabs.messagelink.live.OlderFor
 import com.natvlabs.messagelink.model.Body
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.Message
@@ -258,7 +260,7 @@ fun MediaViewer(
         val scope = rememberCoroutineScope()
         val springBack = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
         // Past the first photo read, earlier pages of the conversation, as the PC's viewer reads them, and only on a swipe there (nothing is read ahead by
-        // itself): page after page until one brings a photo, at most [EarlierPages] a swipe, and the viewer then goes on to it.
+        // itself): page after page until one brings a photo, as many as a swipe may ([OlderFor.Photo]), and the viewer then goes on to it.
         val latest by rememberUpdatedState(chat)
         var earlier by remember { mutableStateOf(false) }
         fun pastFirst() {
@@ -268,25 +270,21 @@ fun MediaViewer(
             val from = openId
             scope.launch {
                 try {
-                    repeat(EarlierPages) {
-                        val before = latest.messages.size
-                        store.loadOlder(latest.id)
-                        // A page that did not come (the read failed) ends it, rather than asking again and again.
-                        val came = withTimeoutOrNull(EarlierWaitMs) { snapshotFlow { latest.messages.size != before || !latest.olderAvailable }.first { it } }
-                        if (came == null) { snackbars.showSnackbar("Earlier photos couldn't be loaded. Try again."); return@launch }
-                        val now = viewerPhotos(latest)
-                        val at = now.all.indexOfFirst { it.id == from }
-                        if (at < 0) return@launch
-                        val to = now.earlierThan(from)
-                        if (to >= 0) {
-                            // Once the pager has the new photos and is back on this one (the effect above); moved on meanwhile, it stays where it was taken.
-                            snapshotFlow { pager.pageCount > at }.first { it }
-                            if (withTimeoutOrNull(EarlierWaitMs) { snapshotFlow { pager.currentPage == at || openId != from }.first { it } } == null || openId != from) return@launch
-                            pager.animateScrollToPage(to)
-                            return@launch
-                        }
-                        if (!latest.olderAvailable) { snackbars.showSnackbar(NoEarlier); return@launch }
+                    // One deleted meanwhile ends it too: the viewer closes.
+                    when (store.lookBack(latest.id, OlderFor.Photo) { viewerPhotos(latest).let { it.earlierThan(from) >= 0 || it.all.none { photo -> photo.id == from } } }) {
+                        OlderEnd.Found -> {}
+                        OlderEnd.Start -> { snackbars.showSnackbar(NoEarlier); return@launch }
+                        OlderEnd.Limit -> { snackbars.showSnackbar("No earlier photos found yet. Swipe again to keep looking."); return@launch }
+                        OlderEnd.Failed -> { snackbars.showSnackbar("$EarlierFailed Try again."); return@launch }
                     }
+                    val now = viewerPhotos(latest)
+                    val at = now.all.indexOfFirst { it.id == from }
+                    val to = now.earlierThan(from)
+                    if (at < 0 || to < 0) return@launch
+                    // Once the pager has the new photos and is back on this one (the effect above); moved on meanwhile, it stays where it was taken.
+                    snapshotFlow { pager.pageCount > at }.first { it }
+                    if (withTimeoutOrNull(EarlierWaitMs) { snapshotFlow { pager.currentPage == at || openId != from }.first { it } } == null || openId != from) return@launch
+                    pager.animateScrollToPage(to)
                 } finally {
                     earlier = false
                 }
@@ -634,10 +632,10 @@ private fun Modifier.awayDrag(
 private const val EdgeShare = 0.18f
 private const val EdgeGive = 0.35f
 
-/** Earlier pages read for one swipe past the first photo, each waited for at most [EarlierWaitMs]. */
-private const val EarlierPages = 10
+/** How long the pager may take to have an earlier page's photos. */
 private const val EarlierWaitMs = 15_000L
 private const val NoEarlier = "No earlier photos are available."
+internal const val EarlierFailed = "Earlier photos couldn't be loaded."
 
 /** How far a finger goes past the first photo, towards earlier ones, before they are read. */
 private val PastFirstDistance = 48.dp

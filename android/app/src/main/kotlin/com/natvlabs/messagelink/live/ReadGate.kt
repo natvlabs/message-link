@@ -4,7 +4,7 @@ package com.natvlabs.messagelink.live
  * When an automatic read may fire, one the person did not ask for by name: the conversation is open on screen with the app in front, on the visit that
  * decided it, not held by another app's link, its thread draws its newest messages, and its copy has reached the server's newest. It owns what is open on
  * screen, whether the app is in front, each opening's visit (what its thread draws, and the read it still owes) and the hold; LiveInbox asks it before each
- * read it makes by itself and keeps no copy of the rule. Its public markRead is a read asked for by name (Mark all read) and asks only [heldBack] and
+ * read it makes by itself and keeps no copy of the rule. Its public markAllRead is a read asked for by name (Mark all read) and asks only [heldBack] and
  * [waiting]. A mistake here marks a real conversation read, so each answer is pinned by ReadGateTest, LiveInboxTest and ConversationOpeningTest.
  *
  * Changed on LiveInbox's own thread. A connection's thread asks [stillLooking]'s check and [heldBack] right before a mark leaves.

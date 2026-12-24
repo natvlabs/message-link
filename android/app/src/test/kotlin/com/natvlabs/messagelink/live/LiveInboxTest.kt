@@ -288,6 +288,7 @@ class LiveInboxTest {
         val conversations = java.util.concurrent.ConcurrentHashMap<String, KeptConversation>()
         override fun readConversation(chatId: String) = conversations[chatId]
         override fun writeConversation(chatId: String, kept: KeptConversation) { conversations[chatId] = kept }
+        override fun deleteConversation(chatId: String) { conversations -= chatId }
         override fun missingConversations(ids: List<String>) = ids.filterNot(conversations::containsKey)
         @Volatile var sends: List<KeptSend> = emptyList()
         /** Holds a write of the sends until it is released, as a slow disk would. */
@@ -823,7 +824,8 @@ class LiveInboxTest {
         withTimeout(2000) {
             assertNull(inbox.actionOptions(id, thread.messages.last().id))
             inbox.loadOlder(id).join()
-            inbox.markRead(id).join()
+            // Back in front, what is open is read by itself.
+            inbox.setForeground(true).join()
         }
         assertTrue(logs.toList().any { it.startsWith("live read held back reason=stale") })
         inbox.close()
@@ -952,7 +954,7 @@ class LiveInboxTest {
             val inbox = LiveInbox(scope, saved, "0.1-test", memory)
             inbox.start()
             inbox.until("the call linked, with $what") { list -> list.singleOrNull()?.let { it.id == text.id && call.id in it.sourceChatIds && it.unread == 1 } == true }
-            inbox.markRead(text.id, explicit = true)
+            inbox.markAllRead(listOf(text.id))
             inbox.until("$what gone") { list -> list.single().let { it.unread == 0 && !it.markedUnread } }
             inbox.close()
         }
@@ -966,6 +968,33 @@ class LiveInboxTest {
             withTimeout(10_000) { while (memory.conversations[id]?.revision == null) delay(20) }
             inbox.close(id).join()
         }
+    }
+
+    /** A conversation deleted here, or on another device while the app runs or is away, takes the messages kept on the phone with it. */
+    @Test
+    fun aDeletedConversationsMessagesLeaveThePhone() = runBlocking {
+        val saved = joined()
+        val memory = Kept()
+        val inbox = LiveInbox(scope, saved, "0.1-test", memory)
+        inbox.start()
+        val (here, elsewhere, away, stays) = listOf("google-direct:landlord", "google-direct:dad", "google-direct:pharmacy", "messenger:tommy")
+        inbox.until("the inbox") { list -> listOf(here, elsewhere, away, stays).all { id -> list.any { it.id == id } } }
+        keepCopies(inbox, memory, here, elsewhere, away, stays)
+        suspend fun gone(id: String) = withTimeout(10_000) { while (memory.conversations.containsKey(id)) delay(20) }
+        assertTrue(inbox.deleteChat(here))
+        gone(here)
+        val pc = pcOf(saved)
+        suspend fun deletedThere(id: String) = pc.call(com.natvlabs.messagelink.protocol.Methods.ChatsDelete, com.natvlabs.messagelink.protocol.paramsOf(
+            com.natvlabs.messagelink.protocol.ChatMutationParams(java.util.UUID.randomUUID().toString(), id)), mutating = true)
+        deletedThere(elsewhere)
+        gone(elsewhere)
+        inbox.stop()
+        deletedThere(away)
+        inbox.session.start()
+        gone(away)
+        assertTrue("the others stay", memory.conversations.containsKey(stays))
+        pc.close()
+        inbox.close()
     }
 
     /**
@@ -2444,7 +2473,7 @@ class LiveInboxTest {
         delay(500)
         say("Tommy Are you there?")
         inbox.until("Tommy unread") { list -> list.single { it.id == "messenger:tommy" }.unread > 0 }
-        inbox.markRead("messenger:tommy", explicit = true)
+        inbox.markAllRead(listOf("messenger:tommy"))
         inbox.until("Tommy read") { list -> list.single { it.id == "messenger:tommy" }.unread == 0 }
         inbox.close()
     }

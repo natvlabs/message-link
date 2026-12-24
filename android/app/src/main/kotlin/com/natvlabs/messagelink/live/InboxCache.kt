@@ -236,6 +236,8 @@ interface InboxMemory {
     /** A conversation's messages as last drawn, so opening it again draws them at once while the server's newest page is read (the PC's ConversationCache). */
     fun readConversation(chatId: String): KeptConversation? = null
     fun writeConversation(chatId: String, kept: KeptConversation) {}
+    /** The messages kept of a conversation that was deleted, or left the list, go. */
+    fun deleteConversation(chatId: String) {}
     /** Which histories to fill for the current inbox, without opening any of them. */
     fun missingConversations(ids: List<String>): List<String> = ids
     fun openedConversations(ids: List<String>) {}
@@ -405,15 +407,15 @@ class InboxCache(context: Context, private val server: SavedServer) : InboxMemor
         else write(Pushed.replacing(read() ?: Remembered(emptyList()), row))
     }
 
-    // Rows that left the list, out of the whole copy with their conversations' copies.
+    // Rows that left the list, out of the whole copy with their conversations' copies, which go even when the list no longer has the row.
     private fun removeRows(ids: Set<String>) {
         if (ids.isEmpty()) return
         synchronized(LOCK) {
+            ids.forEach(histories::delete)
             val all = read() ?: return
             if (all.chats.none { it.id in ids }) return
             // Written as a new copy: the old one's mark and pushed rows go.
             write(all.copy(chats = all.chats.filter { it.id !in ids }, copy = null, pushed = emptyList()))
-            ids.forEach { histories.file(it).delete() }
         }
     }
 
@@ -462,6 +464,8 @@ class InboxCache(context: Context, private val server: SavedServer) : InboxMemor
         }
         KeptChanges.changed()
     }
+
+    override fun deleteConversation(chatId: String) = synchronized(LOCK) { histories.delete(chatId) }
 
     // A one-way name: the folder says nothing of who is in it.
     private fun oneWay(text: String) = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }

@@ -10,6 +10,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.natvlabs.messagelink.live.InboxCache
 import com.natvlabs.messagelink.live.LiveInbox
+import com.natvlabs.messagelink.live.OlderEnd
+import com.natvlabs.messagelink.live.OlderFor
+import com.natvlabs.messagelink.live.OlderPages
 import com.natvlabs.messagelink.live.PictureReads
 import com.natvlabs.messagelink.live.tileName
 import com.natvlabs.messagelink.live.MessageMatch
@@ -1121,17 +1124,23 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         live?.touched(id)
     }
 
+    /** The next older page for the reader's own scroll. A screen looking for something in them asks [lookBack]. */
     fun loadOlder(id: String) {
         live?.loadOlder(id)
     }
 
-    /** The next older page, returning once it has been read or not. */
-    suspend fun loadOlderAndWait(id: String) {
-        live?.loadOlder(id)?.join()
-    }
+    private val olderPages = OlderPages({ thread(it)?.chat }, { id ->
+        var came = false
+        live?.loadOlder(id, came = { came = it })?.join()
+        came
+    })
 
-    fun markRead(id: String, explicit: Boolean = false) {
-        live?.markRead(id, explicit)
+    /** Reads [id]'s older pages until [found], as many as [reason] may (OlderPages). */
+    suspend fun lookBack(id: String, reason: OlderFor, found: () -> Boolean): OlderEnd = olderPages.look(id, reason, found)
+
+    /** Mark all read: Instagram's are left out unless it is read privately, which a notice says (LiveInbox.markAllRead). */
+    fun markAllRead(ids: List<String>) {
+        live?.markAllRead(ids)
     }
 
     fun setArchived(id: String, archived: Boolean) {
