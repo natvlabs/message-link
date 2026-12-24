@@ -25,6 +25,13 @@ internal static class SettingsFile
         }
     }
 
+    /// <summary>Whether a copy <see cref="KeepUnreadableCopy"/> made is still there; true as well when that can't be told.</summary>
+    internal static bool HasUnreadableCopy(string path)
+    {
+        try { return Directory.EnumerateFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + ".unreadable*").Any(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+    }
+
     /// <summary>The damaged file kept beside the original, with ".unreadable" after its name, before anything replaces it; false when it couldn't be.</summary>
     /// <param name="what">What the file holds, for the log.</param>
     internal static bool KeepUnreadableCopy(string path, string what)

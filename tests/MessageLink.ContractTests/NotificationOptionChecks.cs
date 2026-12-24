@@ -285,6 +285,58 @@ internal static class NotificationOptionChecks
             return Task.CompletedTask;
         });
 
+        // What stood in for the options names no sound, and neither does what is saved from it: only the file, or the copy kept of it, still says which are used.
+        await Test("No sound is deleted while the options that name them could not be read, nor while only a copy of those options is kept", () =>
+        {
+            foreach (var how in new[] { "recovered", "copied", "gone" })
+            {
+                using var folder = new ScratchFolder();
+                string path = folder.PathOf("notification-options.json"), copy = path + ".unreadable";
+                var files = new NotificationSoundFiles(folder.PathOf("kept"));
+                var chosen = NotificationOptions.Default.WithCustomSound("Messenger", files.Keep(folder.Wave("a", "mine.wav", 1))!);
+                files.Keep(folder.Wave("a", "spare.wav", 2));
+                void Left(string when, params string[] names)
+                {
+                    var here = Directory.GetFiles(folder.PathOf("kept")).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();
+                    if (!here.SequenceEqual(names)) throw new Exception($"{how}, {when}: kept {string.Join(", ", here)}");
+                }
+                var torn = true;
+                string Read(string file) => torn ? "{ not json" : File.ReadAllText(file);
+                File.WriteAllText(path, chosen.ToJson());
+
+                var store = new NotificationOptionsStore(path, Read);
+                var options = store.Load();
+                store.SweepSounds(files, options);
+                Left("not read", "mine.wav", "spare.wav");
+
+                if (how == "recovered") torn = false;
+                if (how == "gone") { File.Delete(path); torn = false; }
+                // The second change is made to what the first one saved.
+                foreach (var service in new[] { "Instagram", "Hermes" })
+                {
+                    options = store.Save(options.WithService(service, false))!;
+                    store.SweepSounds(files, options);
+                    if (how == "recovered") Left("saved onto the file", "mine.wav"); else Left("saved from what stood in", "mine.wav", "spare.wav");
+                }
+                Check(File.Exists(copy) == (how == "copied"));
+                if (how != "copied") continue;
+
+                // The next start reads what was saved, which still names no sound.
+                torn = false;
+                store = new NotificationOptionsStore(path, Read);
+                options = store.Load();
+                Check(!store.Unreadable && options.CustomSoundFor("Messenger") is null);
+                store.SweepSounds(files, options);
+                Left("started again", "mine.wav", "spare.wav");
+                // The copy put back in its place, with the sound it names still here.
+                File.Move(copy, path, true);
+                store = new NotificationOptionsStore(path, Read);
+                store.SweepSounds(files, store.Load());
+                Left("the copy put back", "mine.wav");
+            }
+            return Task.CompletedTask;
+        });
+
         await Test("Two sounds with one file name are both kept, and the same sound chosen again is the one already here", () =>
         {
             using var folder = new ScratchFolder();

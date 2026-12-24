@@ -55,7 +55,7 @@ internal sealed class NotificationSoundFiles(string folder)
         return null;
     }
 
-    // As the screen closes, so nothing stays on this PC that no service uses.
+    // Everything these options don't name. NotificationOptionsStore.SweepSounds asks for it, which knows whether they name all that is used.
     internal void Sweep(NotificationOptions options)
     {
         var used = options.CustomSoundFiles.ToHashSet(StringComparer.OrdinalIgnoreCase);

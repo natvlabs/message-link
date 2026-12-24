@@ -67,7 +67,7 @@ public sealed class NotificationSettings : ObservableObject
     // Notification options: services turned off, sounds, and what a notification shows. Every change applies at once
     // and is saved as it is made.
     private readonly NotificationOptionsStore optionsStore = new(NotificationOptionsStore.DefaultPath);
-    private const string OptionsUnreadable = "Your notification settings couldn't be read, so notifications show no details until you change it.";
+    private const string OptionsUnreadable = "Your notification settings couldn't be read, so notifications show no details until you change a setting.";
     private const string OptionsNotSaved = "That notification setting couldn't be saved, so it may not last after Message Link closes.";
     public NotificationOptions Options => preferences.Options;
     // What is in effect afterwards is Options, not always what was asked: the first change after a file that couldn't be read brings back the choices it holds.
@@ -83,6 +83,9 @@ public sealed class NotificationSettings : ObservableObject
         else Status = OptionsNotSaved;
         OnPropertyChanged(nameof(Options));
     }
+
+    // As Sounds and privacy closes, so nothing stays on this PC that no service uses.
+    internal void SweepSounds() => optionsStore.SweepSounds(NotificationSoundPlayer.Files, Options);
 
     public void PauseFor(TimeSpan duration, string from)
     {

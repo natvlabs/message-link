@@ -14,6 +14,9 @@ public sealed class NotificationOptionsStore(string path, Func<string, string>? 
     // record of what they chose, so only a change of theirs replaces it (Save).
     private NotificationOptions? standIn;
 
+    // From a stand-in until a change is saved onto the file's own choices: the options in effect don't name the sounds the person had chosen.
+    private bool soundsUnknown;
+
     /// <summary>The file is there and could not be read, and nothing has been saved since.</summary>
     public bool Unreadable => standIn is not null;
 
@@ -22,10 +25,12 @@ public sealed class NotificationOptionsStore(string path, Func<string, string>? 
     public NotificationOptions Load()
     {
         standIn = null;
+        soundsUnknown = false;
         try { return Read() ?? NotificationOptions.Default; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
         {
             AppLog.Write($"notification options unreadable error={e.GetType().Name} detail=none sender-photo=off");
+            soundsUnknown = true;
             return standIn = NotificationOptions.Default with { Detail = NotificationDetail.None, SenderPhoto = false };
         }
     }
@@ -39,9 +44,10 @@ public sealed class NotificationOptionsStore(string path, Func<string, string>? 
     /// </remarks>
     public NotificationOptions? Save(NotificationOptions options)
     {
+        var recovered = false;
         if (standIn is { } was)
         {
-            if (Recovered() is { } held) options = options.ChangedSince(was, held);
+            if (Recovered() is { } held) { options = options.ChangedSince(was, held); recovered = true; }
             else if (!SettingsFile.KeepUnreadableCopy(path, "notification options")) return null;
         }
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -51,6 +57,7 @@ public sealed class NotificationOptionsStore(string path, Func<string, string>? 
             File.WriteAllText(temp, options.ToJson());
             File.Move(temp, path, true);
             standIn = null;
+            if (recovered) soundsUnknown = false;
             return options;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -59,6 +66,14 @@ public sealed class NotificationOptionsStore(string path, Func<string, string>? 
             return null;
         }
         finally { try { File.Delete(temp); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
+    }
+
+    /// <summary>Deletes the person's own sounds that no service uses, unless a file that couldn't be read may still name them.</summary>
+    /// <remarks>A copy kept of that file counts for as long as it is there, on later starts too: put back, it finds its sounds.</remarks>
+    internal void SweepSounds(NotificationSoundFiles files, NotificationOptions options)
+    {
+        if (soundsUnknown || SettingsFile.HasUnreadableCopy(path)) AppLog.Write("notification sound sweep skipped reason=options_unreadable");
+        else files.Sweep(options);
     }
 
     private NotificationOptions? Recovered()
