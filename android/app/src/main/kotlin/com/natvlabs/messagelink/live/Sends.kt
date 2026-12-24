@@ -443,6 +443,8 @@ internal class Sends(
             host.publish(listOf(send.chatId), "send")
             // Said once the record is gone too, so an app ended between the two never says it again at the next start.
             keepSends()
+            // Dealt with, as Edit deals with it: a refusal the server recorded goes for every device.
+            refusalSettled(send)
             notice?.let(host::notice)
             return true
         }

@@ -178,7 +178,7 @@ data class Message(
     val notSent: NotSent? = null,
     /** On a message kept to send later: the photos and files still to go with it, each drawn as its own message, its words ([body]) after them. */
     val scheduledFiles: List<Message> = emptyList(),
-    /** On the second and later photos and videos of one message, each drawn on its own: that message's id here, its first photo's. */
+    /** On the second and later photos and videos of what the service holds as one message, each drawn on its own: that message's id here, its first photo's. */
     val partOf: String? = null,
     /**
      * The phone's zone when it was made, which [time] reads [at] in. Part of the message, so one mapped again after the zone changed is not equal to the

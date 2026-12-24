@@ -75,6 +75,15 @@ fun pickedAllow(chat: Chat, picked: Set<String>, options: Map<String, MessageAct
     )
 }
 
+/**
+ * [picked] ([Message.wholeId]) after a tap on [message] while picking: picked, or unpicked where it was; null once none is, which leaves selection mode.
+ * Every photo of one message is picked and unpicked with it: a delete takes them all.
+ */
+internal fun pickedAfter(picked: Set<String>, message: Message): Set<String>? {
+    val id = message.wholeId
+    return (if (id in picked) picked - id else picked + id).takeIf { it.isNotEmpty() }
+}
+
 /** What deleting [ids] ([Message.wholeId]) asks, its title and its text. A message of several photos goes whole, whichever of them was picked, so it says so. */
 internal fun deleteQuestion(messages: List<Message>, ids: List<String>, everyone: Boolean): Pair<String, String> {
     val n = ids.size

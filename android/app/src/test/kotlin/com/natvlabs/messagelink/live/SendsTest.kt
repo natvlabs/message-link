@@ -699,6 +699,10 @@ class SendsTest {
             until("its record gone") { next.store.sends.isEmpty() }
             assertEquals(listOf(LiveInbox.FILES_NOT_SENT), next.inbox.notices)
             assertTrue(next.sends.pending.isEmpty())
+            // Dealt with: the server's record of the refusal goes for every device. One the phone refused has none.
+            if (byServer) until("the refusal's record dismissed") { next.server.dismissed == listOf(row.operationId) }
+            repeat(20) { yield() }
+            assertEquals(if (byServer) listOf(row.operationId) else emptyList(), next.server.dismissed)
             // A draft that can't be filed: the words are Not sent on a row of their own, for the photo's reason.
             val unfiled = World(this, w.store.sends)
             unfiled.drafts.files = false
@@ -706,6 +710,7 @@ class SendsTest {
             until("Not sent on its row") { unfiled.sends.pending.singleOrNull()?.refused == true }
             assertEquals(if (byServer) "Blocked." else "Too big here.", unfiled.sends.pending.single().reason)
             assertEquals(byServer, unfiled.sends.pending.single().refusedOnServer)
+            assertEquals("its record stays with its row", emptyList<String>(), unfiled.server.dismissed)
             assertEquals("nothing sent", emptyList<String>(), next.server.asked + next.files.asked + unfiled.server.asked + unfiled.files.asked)
             unfiled.sends.pending.clear()
             // Removed, the caption goes with the row.

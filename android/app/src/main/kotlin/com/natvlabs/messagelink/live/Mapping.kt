@@ -236,16 +236,17 @@ const val ALBUM_PART = "\u001Fphoto"
  * A message carrying several photos and videos (a Messenger album, Instagram's photos and videos sent together) as one message per item, in order. The
  * thread draws photos side by side as one collage and a video on its own (photoRuns), as the PC's bubble does: drawn whole, it would show its first item
  * alone. The words, anything it answers and its reactions stay with the first item, under the message's own id, and who has read it goes with the last,
- * where the message ends. Anything else comes back as it is.
+ * where the message ends. Anything else comes back as it is. [sending]: drawn from the phone while it goes, when the service may keep each photo as a message
+ * of its own (Messenger), so its tiles are not said to be parts of one ([Message.partOf]).
  */
-fun albumOf(message: ChatMessage, shown: Message): List<Message> {
+fun albumOf(message: ChatMessage, shown: Message, sending: Boolean = false): List<Message> {
     val first = shown.body as? Body.Photo ?: return listOf(shown)
     val items = message.attachments
     if (items.size < 2 || message.isDeleted || items.any { it.type != "img" && it.type != "video" || it.id == null || it.link != null }) return listOf(shown)
     return items.mapIndexed { i, item ->
         if (i == 0) shown.copy(readBy = emptyList())
         else shown.copy(
-            id = shown.id + ALBUM_PART + i, partOf = shown.id,
+            id = shown.id + ALBUM_PART + i, partOf = shown.id.takeUnless { sending },
             body = Body.Photo(0, null, aspect = aspectOf(item), picture = Picture(item.id!!, item), video = item.type == "video"), ownText = null,
             reactions = emptyList(), replyTo = null, readBy = if (i == items.lastIndex) shown.readBy else emptyList(),
         )

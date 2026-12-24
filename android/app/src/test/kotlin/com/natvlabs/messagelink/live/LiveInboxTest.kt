@@ -1736,6 +1736,7 @@ class LiveInboxTest {
         val sending = inbox.sendFiles(danielle.id, photos, "Both of them", danielle.members.first())
         val album = sending.ids.first()
         assertEquals(listOf(album, album + ALBUM_PART + 1), sending.ahead.take(2).map { it.id })
+        assertEquals("not one message until the service holds it as one", sending.ahead.map { it.id }, sending.ahead.map { it.wholeId })
         assertEquals("Both of them", (sending.ahead[2].body as Body.Text).text)
         val done = inbox.until("the album delivered") { list ->
             list.single { it.id == danielle.id }.messages.let { rows -> rows.any { it.id == album && it.status == Status.Delivered } && rows.any { it.id == album + ALBUM_PART + 1 } }
@@ -1771,6 +1772,10 @@ class LiveInboxTest {
         assertEquals(rows.size, rows.map { it.id }.distinct().size)
         assertNotNull(inbox.actionOptions(danielle.id, first))
         assertEquals(null, inbox.actionOptions(danielle.id, missing))
+        // Each photo is a message of its own at the service: deleting the one that arrived takes nothing else, and picking the missing one never picks it.
+        assertEquals("It goes from this conversation on your devices. The others still have it.",
+            com.natvlabs.messagelink.ui.conversation.deleteQuestion(rows, listOf(first), everyone = false).second)
+        assertEquals(setOf(missing), com.natvlabs.messagelink.ui.conversation.pickedAfter(emptySet(), rows.single { it.id == missing }))
         inbox.close()
     }
 

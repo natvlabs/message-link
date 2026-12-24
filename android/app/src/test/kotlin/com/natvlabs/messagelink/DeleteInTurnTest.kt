@@ -5,6 +5,7 @@ import com.natvlabs.messagelink.live.messageOf
 import com.natvlabs.messagelink.protocol.ChatMessage
 import com.natvlabs.messagelink.protocol.MessageAttachment
 import com.natvlabs.messagelink.ui.conversation.deleteQuestion
+import com.natvlabs.messagelink.ui.conversation.pickedAfter
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -25,12 +26,16 @@ class DeleteInTurnTest {
         return albumOf(message, messageOf(message, null)!!)
     }
 
-    // One message of five photos is drawn as five tiles: two of them picked are that one message, asked for once, and the question says the rest go too.
+    // One message of five photos is drawn as five tiles: whichever is tapped, that one message is picked, asked for once, and the question says the rest go too.
     @Test fun photosPickedFromOneMessageAreThatMessageOnce() = runBlocking {
         val album = rows("album", "img", "img", "img", "img", "img")
         val alone = rows("alone", "img")
         assertEquals(5, album.map { it.id }.distinct().size)
-        val picked = listOf(album[1], album[3], alone[0]).map { it.wholeId }.distinct()
+        assertEquals("the first tile", setOf("album"), pickedAfter(emptySet(), album[0]))
+        assertEquals("the third tile, the same one message", setOf("album"), pickedAfter(emptySet(), album[2]))
+        assertEquals("every tile is checked by then, so a tap on another takes the message off again", null, pickedAfter(setOf("album"), album[2]))
+        assertEquals("and leaves the other messages picked", setOf("alone"), pickedAfter(setOf("album", "alone"), album[4]))
+        val picked = pickedAfter(pickedAfter(emptySet(), album[2])!!, alone[0])!!.toList()
         val asked = mutableListOf<String>()
         assertEquals(DeleteTally(failed = 0, notTried = 0), deleteInTurn(picked, still = { true }) { id -> asked.add(id) })
         assertEquals(listOf("album", "alone"), asked)

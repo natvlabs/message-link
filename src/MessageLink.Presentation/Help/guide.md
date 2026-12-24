@@ -300,7 +300,7 @@ Cancel any reply first. Attach up to **10 photos** or one video or file. The lim
 Drag thumbnails or use <kbd>Alt+Left</kbd>/<kbd>Alt+Right</kbd> to reorder photos. <kbd>Delete</kbd> or <kbd>Backspace</kbd> removes the selection. <kbd>Enter</kbd> sends in the order shown.
 
 - Text you add goes as a caption where the service supports it, otherwise as its own message after the photos. On Google Messages each photo is its own message.
-- If a photo isn't sent, the photos after it and your text aren't sent either. On Windows they return to the box. On Android your text returns to the box and each photo shows **Not sent** with **Retry**.
+- If a photo isn't sent, the photos after it aren't sent either, nor is text going as its own message. On Windows they return to the box. On Android the text returns to the box and each photo shows **Not sent** with **Retry**. A caption stays with its photo's **Not sent** row and goes with it on **Retry**.
 - While an attachment is sending, <kbd>Enter</kbd> queues what you've written to go after it. If the attachment doesn't send, your words come back to the box unsent.
 
 ### How photos show {#photo-display}

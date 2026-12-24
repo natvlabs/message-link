@@ -1741,7 +1741,7 @@ class LiveInbox(
         val message = ChatMessage(local, chatId, "", null, at, "", text.ifEmpty { null }, "text", isOutgoing = true, replyToId = replyTo,
             attachments = files.map { (key, f) -> outgoingOf(f, key) })
         val one = messageOf(message, null, status = Status.Sending)?.let { if (via.route != null) it.copy(route = via.route) else it } ?: return emptyList()
-        return albumOf(message, one)
+        return albumOf(message, one, sending = true)
     }
 
     /** Sends [text] to the conversation behind [via] (or what the list shows as [id]); its row is shown under the one id it returns. */

@@ -883,21 +883,17 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     fun startPicking(message: Message, options: MessageActionOptions?) {
         pickedOptions.clear()
         pickedOptions[message.wholeId] = options
-        picked = setOf(message.wholeId)
+        picked = pickedAfter(emptySet(), message)
     }
     // A tap while picking: picks or unpicks; unpicking the last one leaves selection mode, as Google Messages does. What a newly picked message offers is
     // asked of the server as the long press asks it, and until it answers the deletes are not offered.
     fun togglePicked(message: Message) {
         val now = picked ?: return
         if (message.note) return
-        // Every photo of one message is picked with it: a delete takes them all.
         val id = message.wholeId
-        if (id in now) {
-            picked = (now - id).takeIf { it.isNotEmpty() }
-            return
-        }
-        picked = now + id
-        if (pickedOptions[id] == null) {
+        val after = pickedAfter(now, message)
+        picked = after
+        if (after != null && id in after && pickedOptions[id] == null) {
             pickedOptions.remove(id)
             scope.launch { pickedOptions[id] = optionsOf(message).await() }
         }
