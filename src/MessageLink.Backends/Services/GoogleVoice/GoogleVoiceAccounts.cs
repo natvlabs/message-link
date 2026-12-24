@@ -96,8 +96,12 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
         var ids = new HashSet<string>(StringComparer.Ordinal);
         try
         {
-            if (!Directory.Exists(Root)) return ids;
-            foreach (var folder in Directory.EnumerateDirectories(Root))
+            // Only a folder that isn't there means no account was saved. Directory.Exists would also say so of one that
+            // can't be looked at.
+            string[] folders;
+            try { folders = Directory.GetDirectories(Root); }
+            catch (DirectoryNotFoundException) { return ids; }
+            foreach (var folder in folders)
             {
                 if (!Directory.EnumerateFiles(folder, "session.protected").Any()) continue;
                 var plain = await protector.UnprotectAsync(await File.ReadAllBytesAsync(Path.Combine(folder, "session.protected")));

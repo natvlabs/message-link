@@ -518,21 +518,57 @@ internal static class VoiceServerChecks
         var orphan = GoogleSignInProfile.CreateAttempt(service);
         var stray = Path.Combine(AppPaths.Combine(service, "WebViewProfiles"), "not-a-profile.txt");
         bool Alive(GoogleSignInProfile profile) => GoogleSignInProfile.TryOpen(profile.Id, out _, service);
+        var keyFile = Path.Combine(Path.GetTempPath(), "voice-sweep-key-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllBytes(keyFile, new byte[32].Select((_, i) => (byte)(i + 1)).ToArray());
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        var protector = new FileKeyStateProtector(keyFile);
+        var folders = new List<string>();
+        async Task<string> SaveAsync(string profileId)
+        {
+            var folder = AppPaths.Combine("GoogleVoice", "sweep" + Guid.NewGuid().ToString("N")[..11]);
+            Directory.CreateDirectory(folder);
+            folders.Add(folder);
+            var plain = JsonSerializer.SerializeToUtf8Bytes(new GoogleVoiceAccounts.SavedSession("n", new Dictionary<string, string> { ["SID"] = "synthetic-sid" }, profileId));
+            await File.WriteAllBytesAsync(Path.Combine(folder, "session.protected"), await protector.ProtectAsync(plain));
+            return folder;
+        }
         try
         {
             // Voice's profiles are in the Voice folder of the profiles root, beside Messages' and not in them.
             Check(GoogleSignInProfile.Names(service).Count == 3 && IsVoiceProfile(saved[0].Path) && !IsVoiceProfile(Path.Combine(Path.GetTempPath(), "x")));
+            foreach (var profile in saved) await SaveAsync(profile.Id);
+            await SaveAsync("");
+            // A session sealed by another key, or not a session at all: the profile it needs is unknown, so nothing is
+            // deleted on a guess.
+            var broken = Path.Combine(await SaveAsync(Guid.NewGuid().ToString("N")), "session.protected");
             var lines = new List<string>();
-            // A list that cannot be read deletes nothing.
-            GoogleProfileSweep.SweepVoice(null, lines.Add);
-            Check(saved.All(Alive) && Alive(orphan) && lines.SequenceEqual([$"browser sweep skipped reason=sessions_unreadable service={service}"]), string.Join(" | ", lines));
+            foreach (var bytes in new[] { [1, 2, 3, 4], await protector.ProtectAsync("not json"u8.ToArray()) })
+            {
+                await File.WriteAllBytesAsync(broken, bytes);
+                lines.Clear();
+                await GoogleProfileSweep.SweepVoiceAsync(protector, lines.Add);
+                Check(saved.All(Alive) && Alive(orphan) && lines.SequenceEqual([$"browser sweep skipped reason=sessions_unreadable service={service}"]), string.Join(" | ", lines));
+            }
+            File.Delete(broken);
+            // The folder of saved sessions there, but not to be listed: unknown too, never taken for no accounts.
+            var sessions = AppPaths.Combine("GoogleVoice");
+            Directory.Move(sessions, sessions + "-aside");
+            try
+            {
+                File.WriteAllText(sessions, "synthetic");
+                lines.Clear();
+                await GoogleProfileSweep.SweepVoiceAsync(protector, lines.Add);
+            }
+            finally { File.Delete(sessions); Directory.Move(sessions + "-aside", sessions); }
+            Check(saved.All(Alive) && Alive(orphan) && lines.SequenceEqual([$"browser sweep skipped reason=sessions_unreadable service={service}"]), "a folder that could not be listed read as no accounts: " + string.Join(" | ", lines));
             // Read: the profiles the saved sessions name stay, only the others go.
             lines.Clear();
             File.WriteAllText(stray, "synthetic");
-            GoogleProfileSweep.SweepVoice(new HashSet<string>(saved.Select(profile => profile.Id), StringComparer.Ordinal), lines.Add);
+            await GoogleProfileSweep.SweepVoiceAsync(protector, lines.Add);
             Check(saved.All(Alive) && !Alive(orphan) && File.Exists(stray) && lines.SequenceEqual([$"server google profiles service={service} kept=2 removed=1 left=0 other=1"]), string.Join(" | ", lines));
-            // Through the start's own call: the server that runs Voice names its sessions' profiles; a server that does
-            // not (Voice is unavailable there) keeps none.
+            // Through the start's own call, which is the same whether or not Voice can run at this start: a server
+            // whose Chrome can't start (after an image or host change) still needs its saved accounts' profiles at the
+            // next one that can.
             orphan = GoogleSignInProfile.CreateAttempt(service);
             lines.Clear();
             // Every profile kept before typed text was taken out of one loses it here, before any Chrome runs.
@@ -541,75 +577,42 @@ internal static class VoiceServerChecks
             var stoodIn = !File.Exists(pairing);
             if (stoodIn) { Directory.CreateDirectory(Path.GetDirectoryName(pairing)!); File.WriteAllText(pairing, "synthetic"); }
             foreach (var profile in saved.Append(messages)) SignedInOn(profile.Path);
-            LinuxGoogle.SweepProfiles(lines.Add, () => new HashSet<string>(saved.Select(profile => profile.Id), StringComparer.Ordinal));
+            LinuxGoogle.SweepProfiles(protector, lines.Add);
             Check(saved.All(Alive) && !Alive(orphan), string.Join(" | ", lines));
             Check(saved.All(profile => KeptClean(profile.Path)), "a Voice profile kept from before holds typed text, or not the whole sign-in");
             if (stoodIn) File.Delete(pairing);
             Check(KeptClean(messages.Path), "the Messages profile kept from before holds typed text, or not the whole sign-in");
-            LinuxGoogle.SweepProfiles(lines.Add, () => null);
-            Check(saved.All(Alive), "a list that could not be read deleted a profile");
-            LinuxGoogle.SweepProfiles(lines.Add);
-            Check(saved.All(profile => !Alive(profile)), "a host that does not run Voice kept its profiles");
+            // An account removed leaves its profile to nothing.
+            foreach (var folder in folders) Directory.Delete(folder, true);
+            folders.Clear();
+            LinuxGoogle.SweepProfiles(protector, lines.Add);
+            Check(saved.All(profile => !Alive(profile)), "a profile no saved session names was kept");
             // A data folder that met these keys only after a profile was last used never named it: a new folder beside
             // an older keys volume must not take the older folder's sign-ins, at this start or a later one.
             var marker = Path.Combine(AppPaths.DataRoot, LinuxServerKeys.MarkerFile);
             var earlier = new[] { GoogleSignInProfile.CreateAttempt(service), GoogleSignInProfile.CreateAttempt(GoogleSignInProfile.MessagesService) };
-            bool Kept() => earlier.All(profile => Directory.Exists(profile.Path));
             File.WriteAllText(marker, "synthetic");
             try
             {
                 foreach (var profile in earlier) Directory.SetLastWriteTimeUtc(profile.Path, File.GetLastWriteTimeUtc(marker).AddMinutes(-1));
                 lines.Clear();
-                LinuxGoogle.SweepProfiles(lines.Add);
-                LinuxGoogle.SweepProfiles(lines.Add, () => new HashSet<string>());
-                Check(Kept(), "a new data folder deleted an older one's sign-ins: " + string.Join(" | ", lines));
+                LinuxGoogle.SweepProfiles(protector, lines.Add);
+                Check(earlier.All(profile => Directory.Exists(profile.Path)), "a new data folder deleted an older one's sign-ins: " + string.Join(" | ", lines));
                 // One used since the two met is this data folder's own, and goes when nothing names it.
                 File.SetLastWriteTimeUtc(marker, DateTime.UtcNow.AddHours(-1));
-                LinuxGoogle.SweepProfiles(lines.Add);
+                LinuxGoogle.SweepProfiles(protector, lines.Add);
                 Check(earlier.All(profile => !Directory.Exists(profile.Path)), "a profile nothing names was kept: " + string.Join(" | ", lines));
             }
             finally { File.Delete(marker); }
-        }
-        finally { File.Delete(stray); await CleanUpAsync(); }
-
-        // The saved sessions' profile ids, read with the server's key: the session files are sealed, an id is all that
-        // is read, and one that cannot be read makes the whole list unknown.
-        var keyFile = Path.Combine(Path.GetTempPath(), "voice-sweep-key-" + Guid.NewGuid().ToString("N"));
-        File.WriteAllBytes(keyFile, new byte[32].Select((_, i) => (byte)(i + 1)).ToArray());
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        var folders = new List<string>();
-        try
-        {
-            var protector = new FileKeyStateProtector(keyFile);
-            async Task<string> SaveAsync(string profileId, string? number = "n")
-            {
-                var folder = AppPaths.Combine("GoogleVoice", "sweep" + Guid.NewGuid().ToString("N")[..11]);
-                Directory.CreateDirectory(folder);
-                folders.Add(folder);
-                var plain = JsonSerializer.SerializeToUtf8Bytes(new GoogleVoiceAccounts.SavedSession(number!, new Dictionary<string, string> { ["SID"] = "synthetic-sid" }, profileId));
-                await File.WriteAllBytesAsync(Path.Combine(folder, "session.protected"), await protector.ProtectAsync(plain));
-                return folder;
-            }
-            var first = Guid.NewGuid().ToString("N");
-            var second = Guid.NewGuid().ToString("N");
-            await SaveAsync(first);
-            await SaveAsync(second);
-            await SaveAsync("");
-            var ids = await GoogleVoiceAccounts.SavedProfileIdsAsync(protector);
-            Check(ids is not null && ids.Contains(first) && ids.Contains(second) && !ids.Contains(""), "the saved sessions' profiles were not read");
-            // Sealed by another key, or not a session at all: unknown, so nothing is deleted on a guess.
-            var broken = await SaveAsync(Guid.NewGuid().ToString("N"));
-            await File.WriteAllBytesAsync(Path.Combine(broken, "session.protected"), [1, 2, 3, 4]);
-            Check(await GoogleVoiceAccounts.SavedProfileIdsAsync(protector) is null, "an unreadable session still gave a list");
-            File.WriteAllBytes(Path.Combine(broken, "session.protected"), await new FileKeyStateProtector(keyFile).ProtectAsync("not json"u8.ToArray()));
-            Check(await GoogleVoiceAccounts.SavedProfileIdsAsync(protector) is null, "a session that is not one still gave a list");
         }
         finally
         {
             foreach (var folder in folders) if (Directory.Exists(folder)) Directory.Delete(folder, true);
             File.Delete(keyFile);
+            File.Delete(stray);
+            await CleanUpAsync();
         }
-        Console.WriteLine("PASS The start's sweep keeps the profiles the saved Voice sessions name (their ids read with the host's key from the sealed sessions) and deletes only the others, deletes nothing when a session cannot be read, and a host that does not run Voice keeps none");
+        Console.WriteLine("PASS The start's sweep keeps the profiles the saved Voice sessions name (their ids read with the server's key from the sealed sessions), whether or not Voice can run at that start, deletes only the others, and deletes nothing when a session cannot be read");
     }
 
     // ---- The server's wiring ----
@@ -656,7 +659,7 @@ internal static class VoiceServerChecks
             var chrome = new ChromeGoogle(persistent, new ChromeKeptBrowser(persistent, store, _ => { }), store, new FakeEncoder(), new ChromeBuild("154.0.8037.99", DateTimeOffset.UtcNow.AddDays(-3), "image"), true);
             var withChrome = new LinuxGoogle(Path.Combine(keysRoot, LinuxGoogle.ProfilesFolder), chrome);
             var qrOnly = new LinuxGoogle(Path.Combine(keysRoot, LinuxGoogle.ProfilesFolder));
-            Check(withChrome.VoiceRuns && !qrOnly.VoiceRuns && withChrome.VoiceKept(hostKeys!) is not null && qrOnly.VoiceKept(hostKeys!) is null && LinuxGoogle.VoiceHelper == "gvoice-helper");
+            Check(withChrome.VoiceRuns && !qrOnly.VoiceRuns && LinuxGoogle.VoiceHelper == "gvoice-helper");
 
             var hostLines = new List<string>();
             var host = LinuxServerStartup.Compose(root, hostKeys!, line => { lock (hostLines) hostLines.Add(line); }, restore: true, withChrome);
@@ -722,7 +725,7 @@ internal static class VoiceServerChecks
         // In the start itself: the Voice helper is allowed only beside the Chrome, the sweep names the saved sessions'
         // profiles, and the image builds, ships and is allowed to send what Voice's build needs.
         var program = Read("src", "MessageLink.Server.Linux", "Program.cs");
-        Check(program.Contains("LinuxGoogle.SweepProfiles(AppLog.Write, google.VoiceKept(keys));", StringComparison.Ordinal)
+        Check(program.Contains("LinuxGoogle.SweepProfiles(new FileKeyStateProtector(keys.StateKey), AppLog.Write);", StringComparison.Ordinal)
             && program.Contains("if (google.VoiceRuns) { var allowed = HelperConnection.Allowed; HelperConnection.Allowed = name => allowed(name) || name == LinuxGoogle.VoiceHelper; }", StringComparison.Ordinal)
             && !program.Contains("UnavailableProviders.Runs(name) || name == LinuxGoogle.VoiceHelper", StringComparison.Ordinal), "the Voice helper is allowed without the Chrome");
         Check(UnavailableProviders.Runs(LinuxGoogle.Helper) == false && UnavailableProviders.Runs(LinuxGoogle.VoiceHelper) == false && UnavailableProviders.Runs(UnavailableProviders.MessengerHelper), "the plain image may start a Google helper");

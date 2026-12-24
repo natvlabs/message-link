@@ -17,15 +17,10 @@ internal static class GoogleProfileSweep
     /// profile (<see cref="GoogleVoiceAccounts.SavedProfileIdsAsync"/>), and a number removed while its session
     /// couldn't be read leaves its profile for the next start that can.
     /// </summary>
-    internal static async Task SweepVoiceAsync(IStateProtector protector, Action<string> log) =>
-        SweepVoice(await GoogleVoiceAccounts.SavedProfileIdsAsync(protector).ConfigureAwait(false), log);
-
-    /// <summary>Google Voice's sweep, given the profile ids its saved sessions name (null: they could not be read, so
-    /// nothing is deleted).</summary>
-    internal static void SweepVoice(IReadOnlySet<string>? named, Action<string> log, DateTime since = default)
+    internal static async Task SweepVoiceAsync(IStateProtector protector, Action<string> log, DateTime since = default)
     {
-        if (named is null) { log($"browser sweep skipped reason=sessions_unreadable service={GoogleSignInProfile.VoiceService}"); return; }
-        Sweep(GoogleSignInProfile.VoiceService, named, log, since);
+        if (await GoogleVoiceAccounts.SavedProfileIdsAsync(protector).ConfigureAwait(false) is { } named) Sweep(GoogleSignInProfile.VoiceService, named, log, since);
+        else log($"browser sweep skipped reason=sessions_unreadable service={GoogleSignInProfile.VoiceService}");
     }
 
     internal static void Sweep(string service, string? keep, Action<string> log, DateTime since = default) =>
