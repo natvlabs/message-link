@@ -253,8 +253,6 @@ fun Composer(
     /** When the next send goes, chosen with a long press on Send; null to send now. [onSchedule] null: Send later is not offered (the server does not keep it). */
     schedule: LocalDateTime? = null,
     onSchedule: ((LocalDateTime?) -> Unit)? = null,
-    /** Send later takes the files attached too (a server of protocol 37); false keeps it for words alone, and files go now. */
-    laterTakesFiles: Boolean = false,
     /** A voice message recorded here, handed back to wait with the next send; null: the mic is not offered. */
     onVoice: ((OutgoingFile) -> Unit)? = null,
     /** "Always send with" for a merged conversation: the member chat id to pin, or null to take the pin off; null offers none. */
@@ -365,8 +363,7 @@ fun Composer(
             BackHandler(enabled = routeAsk != null) { onRouteCancel() }
             val shownAttached = lastShown(attached.takeIf { it.isNotEmpty() })
             AnimatedVisibility(attached.isNotEmpty()) { shownAttached?.let { Attached(it, onRemoveAttached, onMoveAttached) } }
-            // A send kept for later says when it goes, above the field, until it is sent or set aside; with files too, so a time chosen on a server that keeps
-            // words only can be cleared (Send then says why it waits).
+            // A send kept for later says when it goes, above the field, until it is sent or set aside.
             val later = schedule
             val shownLater = lastShown(later)
             AnimatedVisibility(later != null) { if (shownLater != null && onSchedule != null) SendsAt(shownLater, onEdit = { choosing = true }, onClear = { onSchedule(null) }) }
@@ -485,8 +482,8 @@ fun Composer(
                 // bubbles (the wallpaper's third accent, Google Messages' choice since June 2026, clashes beside them), so
                 // only its glyph changes as words arrive.
                 val fill by animateColorAsState(bubble, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "send")
-                // A long press on Send keeps the message for later, as Google Messages does: with its files where the server keeps them, else words only.
-                val canLater = onSchedule != null && if (attached.isEmpty()) text.isNotBlank() else laterTakesFiles
+                // A long press on Send keeps the message for later, as Google Messages does.
+                val canLater = onSchedule != null && hasText
                 SendButton(
                     if (recording) bubble else fill, Modifier.testTag("compose.send"),
                     enabled = !savingEdit && (hasText || recording || onVoice != null),

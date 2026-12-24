@@ -9,7 +9,7 @@ using MessageLink.Presentation.Services;
 
 namespace MessageLink.App;
 
-// Repeats (protocol 31): a prompt a Hermes thread is sent on chosen days at one time, which the server keeps and fires in its own time zone. Offered
+// Repeats: a prompt a Hermes thread is sent on chosen days at one time, which the server keeps and fires in its own time zone. Offered
 // only in a Hermes thread on a host that keeps them (ServerLimits.Repeats): Send later's menu has Repeat…, and the thread's repeats sit over the
 // composer with Cancel. The rows are the server's; a create or a cancel is asked once, never again, and an answer lost on the way is said as such.
 public sealed partial class ConversationView

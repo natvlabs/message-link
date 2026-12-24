@@ -13,7 +13,7 @@ using static RemoteSignInFakes;
 // Every sign-in on the server (protocol 27): Messenger and Instagram signed in by hand in the server's own Chrome on a
 // throwaway profile, read when the person chooses Done and Chrome has closed, by the same cookie rules as the PC's own
 // windows, then connected as their own connect does. One method for any service, refused on a server's door (the page
-// does it) and below 27; the PC's buttons choose the server's window only when the server offers it. Everything runs
+// does it); the PC's buttons choose the server's window only when the server offers it. Everything runs
 // against fakes (an X display that records, a Chrome that is not started, a cookie store that answers what it is told,
 // SQLite fixtures with known plaintext, accounts that record what they are handed); every cookie is synthetic and
 // nothing reaches Facebook or Instagram.

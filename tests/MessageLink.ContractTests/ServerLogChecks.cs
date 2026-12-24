@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using MessageLink.App.Services;
-using MessageLink.Core.Backend;
 using MessageLink.Protocol;
 using MessageLink.Server.Linux;
 using static TestKit;
@@ -83,17 +82,10 @@ internal static class ServerLogChecks
         var entry = ProtocolMethods.Catalog.Single(entry => Owns(entry.Name));
         Check(entry is { Name: "host.logs", Mutation: false } && entry.Params == typeof(ServerLogReadParams) && entry.Result == typeof(ServerLogChunk) && ProtocolDispatcher.Mismatches().Count == 0,
             "host.logs is a read in the catalogue and the routes");
-        Check(ProtocolVersion.ServerLogs == 18 && ProtocolVersion.Current >= ProtocolVersion.ServerLogs);
-        Console.WriteLine("PASS host.logs is in the catalogue and the dispatcher's routes as a read (protocol 18)");
+        Console.WriteLine("PASS host.logs is in the catalogue and the dispatcher's routes as a read");
     }
 
     // ---- Every paired device ----
-
-    private sealed class Refusing : IServerLogs
-    {
-        public Task<ServerLogChunk> ReadAsync(string name, long offset, CancellationToken cancellationToken = default) =>
-            throw new BackendException(BackendFailure.Forbidden, $"Only the device paired first with this server can read its logs.");
-    }
 
     private static async Task EveryDeviceAsync()
     {
@@ -121,15 +113,7 @@ internal static class ServerLogChecks
         var folder = Path.Combine(secondPc.Root, ServerLogCopies.FolderName);
         var copies = new ServerLogCopies(new ServerLogsProxy(second), () => second.Version, folder, said.Add);
         Check(await Within(copies.PassAsync(CancellationToken.None)) is null && Text(ServerLogCopies.PathOf(folder, ServerLogNames.Server)) == Lines(0, 20), string.Join(" | ", said.All));
-
-        // A server from before protocol 28 refuses a device that was not paired first: the loop ends on that, in one
-        // line, and writes nothing.
-        var refusedSaid = new StateImportChecks.Lines();
-        var refusedFolder = Path.Combine(firstPc.Root, "older-" + ServerLogCopies.FolderName);
-        var refused = new ServerLogCopies(new Refusing(), () => ProtocolVersion.ServerLogs, refusedFolder, refusedSaid.Add);
-        await Within(refused.RunAsync(Task.CompletedTask, TimeSpan.FromMilliseconds(10), CancellationToken.None));
-        Check(refusedSaid.All.SequenceEqual(["server logs stopped reason=not_owner"]) && !Directory.Exists(refusedFolder), string.Join(" | ", refusedSaid.All));
-        Console.WriteLine("PASS Every paired device reads the server's logs, whichever paired first, and keeps its copies; an older server's refusal ends the copy loop in one line");
+        Console.WriteLine("PASS Every paired device reads the server's logs, whichever paired first, and keeps its copies");
     }
 
     // ---- Only the named logs ----
@@ -293,7 +277,7 @@ internal static class ServerLogChecks
         await Within(protocol.Client.ConnectAsync());
         const int cap = 16 * 1024;
         var copies = new ServerLogCopies(new ServerLogsProxy(protocol.Client), () => protocol.Client.Version, logs.Copies, _ => { }) { Cap = cap };
-        Check(new ServerLogCopies(new ServerLogsProxy(protocol.Client), () => 18, logs.Copies, _ => { }).Cap == 2 * 1024 * 1024, "the copies' cap is not 2 MB");
+        Check(new ServerLogCopies(new ServerLogsProxy(protocol.Client), () => ProtocolVersion.Current, logs.Copies, _ => { }).Cap == 2 * 1024 * 1024, "the copies' cap is not 2 MB");
         await File.WriteAllTextAsync(logs.ServerLog, "");
         for (var round = 0; round < 16; round++)
         {

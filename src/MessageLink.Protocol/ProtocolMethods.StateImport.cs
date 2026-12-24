@@ -1,6 +1,6 @@
 namespace MessageLink.Protocol;
 
-// Moving a PC's choices onto a server (protocol version 11). The PC reads its own stores (a MoveBundle), hands the bundle
+// Moving a PC's choices onto a server. The PC reads its own stores (a MoveBundle), hands the bundle
 // up like a file (media.upload*, so it is encrypted at rest on the host and never a frame of its own), and asks for it to be taken in once:
 //
 //   state.import   Journaled by its operation id (the move's id), so a repeat of that id answers the first answer. Takes the bundle's rows into the shared
@@ -16,7 +16,7 @@ public static partial class ProtocolMethods
 
     private static Entry[] StateImportEntries() =>
     [
-        new(StateImport, "IStateImport.ImportAsync", typeof(StateImportParams), typeof(StateImportResult), ProtocolVersion.StateImport, true),
+        new(StateImport, "IStateImport.ImportAsync", typeof(StateImportParams), typeof(StateImportResult), ProtocolVersion.Minimum, true),
     ];
 }
 

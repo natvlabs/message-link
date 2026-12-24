@@ -211,9 +211,7 @@ internal static class ProtocolSharedSavedChecks
         Check(SharedCategories.Match(key, Profile) is { Since: 8, Category: "saved" } && SharedCategories.Match(key, null) is { Since: 8 } && SharedCategories.SinceOf(key, Profile) == 8);
         var avatar = PrivateState.KeyOf(Profile, "avatar-v2", "contact:messenger:x");
         Check(SharedCategories.Avatar.KeyOf(Profile, "contact:messenger:x") == avatar && SharedCategories.Match(avatar, Profile) is { Since: 8, Category: "avatar-v2" });
-        // Never to a peer of version 7, which keeps both on its own device; the older avatar slot (a bare conversation
-        // id) was never shared.
-        Check(SharedCategories.Match(key, Profile, protocol: 7) is null && SharedCategories.Match(avatar, Profile, protocol: 7) is null);
+        // The older avatar slot (a bare conversation id) was never shared.
         Check(SharedCategories.Match(PrivateState.KeyOf(Profile, "avatar", "messenger:x"), Profile) is null && !SharedCategories.MayBeShared("avatar:" + new string('A', 64)));
         Console.WriteLine("PASS The saved messages and the custom avatars are shared at version 8, last writer wins, filed as their stores file them; the older avatar slot is not");
     }

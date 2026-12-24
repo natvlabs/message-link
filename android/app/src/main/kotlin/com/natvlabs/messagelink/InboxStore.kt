@@ -147,10 +147,6 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     /** Send later is offered: against a server that keeps and sends it itself (its state says so; the demo's does). */
     var canSchedule by mutableStateOf(true)
         private set
-    /** Send later takes photos and files too: against a server of protocol 37 that keeps Send later (LiveInbox.canScheduleFiles). */
-    var canScheduleFiles by mutableStateOf(false)
-        private set
-    override val schedulesFiles get() = canScheduleFiles
     /** Repeating prompts are offered in Hermes threads: only against a server that keeps and sends them (its limits' repeats); never in the demo. */
     var canRepeat by mutableStateOf(false)
         private set
@@ -777,7 +773,6 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
             launch { inbox.loading.collect { loading = it } }
             launch { inbox.ready.collect { ready = it } }
             launch { inbox.canSchedule.collect { canSchedule = it } }
-            launch { inbox.canScheduleFiles.collect { canScheduleFiles = it } }
             launch { inbox.canRepeat.collect { canRepeat = it } }
             launch { inbox.pushOn.collect { pushOn = it } }
             launch { inbox.pushUnsupported.collect { pushUnsupported = it } }
@@ -801,7 +796,6 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         live?.let { com.natvlabs.messagelink.live.Pushed.detach(it) }
         live?.close()
         canSchedule = true
-        canScheduleFiles = false
         canRepeat = false
         ready = true
         link = null

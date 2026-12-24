@@ -158,7 +158,7 @@ public interface IConsoleHost
         Task.FromResult(new ConsoleLogRead([], 0, false));
     /// <summary>
     /// The server's check of its copies against the services (/mirror), and with <paramref name="start"/> one started now: the server then reads its most
-    /// recently active conversations from each service. Null when the server cannot say (an older server).
+    /// recently active conversations from each service. Null when the server does not check its copies.
     /// </summary>
     Task<ConsoleMirror?> MirrorAsync(bool start, CancellationToken cancellationToken = default) => Task.FromResult<ConsoleMirror?>(null);
     /// <summary>A conversation's history as the server already holds it; never a provider read.</summary>
@@ -209,7 +209,7 @@ public interface IConsoleHost
     /// <summary>The menu's Remind me: Saved Messages with a time.</summary>
     Task<ConsoleActionResult> RemindAsync(ChatSummary chat, ChatMessage message, DateTimeOffset at) => ConsoleActionResult.NotHere;
 
-    // ---- Hermes (protocol 31): its own threads only ----
+    // ---- Hermes: its own threads only ----
     // Hermes only ever gets what is typed or sent in its own thread, so none of these takes another conversation.
 
     /// <summary>New conversation: the Hermes thread starts over on a fresh Hermes session, and its scrollback stays.</summary>
@@ -223,7 +223,7 @@ public interface IConsoleHost
     Task<ConsoleRepeatResult> CreateRepeatAsync(string chatId, string text, int days, int minute) => Task.FromResult(ConsoleRepeatResult.Unavailable);
     /// <summary>Stops a repeat. Asked once, never retried.</summary>
     Task<ConsoleRepeatResult> CancelRepeatAsync(string id) => Task.FromResult(ConsoleRepeatResult.Unavailable);
-    /// <summary>Answers a command Hermes holds for approval (protocol 32): approve runs it once, otherwise it is denied. Asked once, never retried; the
+    /// <summary>Answers a command Hermes holds for approval: approve runs it once, otherwise it is denied. Asked once, never retried; the
     /// result carries how the request stands afterwards.</summary>
     Task<ConsoleApprovalResult> AnswerHermesApprovalAsync(string chatId, string messageId, bool approve) => Task.FromResult(ConsoleApprovalResult.Unavailable);
 

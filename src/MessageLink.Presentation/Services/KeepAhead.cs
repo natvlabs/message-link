@@ -16,8 +16,8 @@ namespace MessageLink.Presentation.Services;
 /// conversations its history reads. A copy already current is not asked again, and one the server refused (it does not
 /// hold the conversation yet) is not asked again until the next reconnect, or until it leaves the top and comes back.</para>
 /// <para>How: one at a time, with a pause after each. Nothing opens a conversation or marks one read, and a held read reaches
-/// only the server, never Google Messages, Messenger, Google Voice or Instagram. A server too old to read ahead is asked
-/// nothing. Logs counts only, never ids.</para>
+/// only the server, never Google Messages, Messenger, Google Voice or Instagram. A server that keeps no whole history is
+/// asked nothing. Logs counts only, never ids.</para>
 /// </remarks>
 public sealed class KeepAhead(
     Func<CancellationToken, Task<IReadOnlyList<ChatSummary>>> listed, IThreadCopies copies,
@@ -94,7 +94,7 @@ public sealed class KeepAhead(
             try { outcome = await copies.ReadAheadAsync(chatId, token); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
             catch (Exception) { outcome = ReadAhead.Refused; }
-            // A server too old to read ahead: nothing was sent, and nothing is said.
+            // A server that keeps no whole history: nothing was sent, and nothing is said.
             if (outcome == ReadAhead.NotSupported) return default;
             if (outcome == ReadAhead.Kept) kept++;
             else

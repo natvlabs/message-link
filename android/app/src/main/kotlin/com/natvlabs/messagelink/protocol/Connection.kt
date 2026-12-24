@@ -276,7 +276,7 @@ class Connection internal constructor(
                 return withTimeout(OPEN_SECONDS * 1000) {
                     socket.send(Frames.hello(app))
                     val hello = inbox.hello.await()
-                    if (hello.error != null || hello.protocol < MIN_PROTOCOL || hello.protocol > PROTOCOL) throw OpenFailure.TooOld(hello.error)
+                    if (hello.refused) throw OpenFailure.TooOld(hello.error)
                     Connection(socket, inbox, hello.protocol, hello.app, ByteArray(0), opening = "in_process")
                 }
             } catch (e: Throwable) {
@@ -290,7 +290,7 @@ class Connection internal constructor(
          * Opens a connection to [address], trusting only [pin] (or, with no pin, recording what answers: asking to join), admitted by [admission], and says
          * hello. Throws [OpenFailure].
          */
-        suspend fun open(address: ServerAddress, pin: ByteArray?, admission: Admission, app: String, minProtocol: Int = MIN_PROTOCOL): Connection {
+        suspend fun open(address: ServerAddress, pin: ByteArray?, admission: Admission, app: String): Connection {
             val began = System.nanoTime()
             fun lap() = (System.nanoTime() - began) / 1_000_000
             val trust = PinnedTrust(pin)
@@ -364,9 +364,9 @@ class Connection internal constructor(
                     opened.await()
                     // The socket: TCP (through the door on a tailnet), TLS and the WebSocket upgrade, which the server answers once it has read the token.
                     val open = lap()
-                    socket.send(Frames.hello(app, minProtocol = minProtocol))
+                    socket.send(Frames.hello(app))
                     val hello = inbox.hello.await()
-                    if (hello.error != null || hello.protocol < minProtocol || hello.protocol > PROTOCOL) {
+                    if (hello.refused) {
                         socket.close(1000, null)
                         throw OpenFailure.TooOld(hello.error)
                     }

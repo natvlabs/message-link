@@ -25,7 +25,7 @@ internal sealed class GoogleVoiceAccountsPort(GoogleVoiceAccounts voice) : IGoog
     private static GoogleVoiceAccountState Snapshot(GoogleVoiceAccount account) =>
         new(account.Key, account.Number, OlderWords(account.Health), account.ConversationCount, account.IsConnected);
 
-    // The words a client from before account health shows for the account; a newer one reads the health in the state.
+    // The words the wire carries for the account; a client reads the health in the state.
     private static string OlderWords(AccountHealth health) => health.State switch
     {
         AccountHealthState.Connected => "Connected",

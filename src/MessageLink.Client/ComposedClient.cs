@@ -84,11 +84,10 @@ internal sealed class ComposedClient : IDisposable
             // draws them, the read-here marks, reaching the list with no reload. The reader wires them (below); the
             // host attaches its list.
             followers = new(this, () => new SharedListChanges(Replica!, replicaPreferences.Value, replicaNames.Value, replicaSnoozes.Value, tokens, host.Log));
-            // Scheduled sends as a client of a server that fires them (protocol 9): the rows are the replica's and the
-            // changes are commands to the server; a server below 9 leaves this PC's own schedule as it was. Also the
-            // server's record of its sends that may not have gone.
+            // Scheduled sends as a client of a server that fires them: the rows are the replica's and the
+            // changes are commands to the server. Also the server's record of its sends that may not have gone.
             scheduled = new(this, () => new ScheduledServerLink(Replica!, from.Client, from.Scheduled, tokens, host.Log));
-            // The server's repeats (protocol 31), rows of the replica like the scheduled sends; changed only through
+            // The server's repeats, rows of the replica like the scheduled sends; changed only through
             // the port set's repeats.create and repeats.cancel.
             repeats = new(this, () => new RepeatServerLink(Replica!, tokens, ports.Repeats));
             // The server's list followed from its feed and row events, under the list's reader: the window's list and mlink's take their rows from it

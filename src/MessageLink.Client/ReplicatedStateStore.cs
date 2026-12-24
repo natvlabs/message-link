@@ -20,7 +20,7 @@ namespace MessageLink.Client;
 /// <remarks>
 /// <para><b>Writes.</b> A key <see cref="SharedCategories"/> names (under the profile the keys are filed under) goes
 /// into the replica and, in the same transaction, into a persisted <c>pending</c> table with an operation id made now.
-/// A worker sends the pending writes once a server that keeps the shared state (protocol version 2) is connected, and
+/// A worker sends the pending writes once a server that keeps the shared state is connected, and
 /// again after a reconnect with the same id, which the server answers with its first answer (a <c>state.put</c> is
 /// never a provider mutation, so sending it again is safe). Writes to one key not sent yet are folded into the newest
 /// before it goes, so a burst of edits is one put. Every other key stays in the replica only. Nothing that leads to a
@@ -40,11 +40,10 @@ namespace MessageLink.Client;
 /// not copied: a copy would make two places that fire them. The chat preference and name files a client kept on this
 /// PC before its rows held them are moved in once, before anything else the worker does
 /// (<see cref="PreferenceFiles"/>).</para>
-/// <para><b>Versions.</b> The categories grow with the protocol version (version 3 added the chat preferences, names,
-/// snoozes and pinned order). A write of a category newer than the connection's version waits in the queue, unsent, for
-/// a server that keeps it (one sent now would be refused and give way to the server's row, or to none), and a snapshot
-/// drops only the rows of the categories its connection knows. The version the server last spoke is kept here
-/// (<see cref="ServerView"/>).</para>
+/// <para><b>Versions.</b> The categories grow with the protocol version. A write of a category newer than the
+/// connection's version waits in the queue, unsent, for a server that keeps it (one sent now would be refused and give
+/// way to the server's row, or to none), and a snapshot drops only the rows of the categories its connection knows. The
+/// version the server last spoke is kept here (<see cref="ServerView"/>).</para>
 /// <para><b>Compare-and-set rows</b> (<see cref="SharedConflictPolicy.CompareAndSet"/>: the merges and the labels, each
 /// one row). A write is queued with the rev the replica holds for the row (<c>if_rev</c>, 0 for none: create only), and
 /// with the tag of the newest change of its follower's it holds (<see cref="ISharedRows"/>). What holds the row in
@@ -66,12 +65,12 @@ namespace MessageLink.Client;
 /// device's is there first, that one wins, and a copy of this device's is kept under
 /// <see cref="ISharedRows.ReplacedPrefix"/> and said to be (the read-here marks fold theirs into the server's row
 /// instead, with nothing said).</para>
-/// <para><b>Drafts</b> (protocol 6: <c>draft:</c> and <c>draft-owner:</c>, last writer wins) are plain rows of the
-/// replica; the composers keep them in memory and are told of the server's changes by <see cref="ServerChanged"/> (the
-/// keys <see cref="RemoteChanged"/> names), which they judge themselves: a row with a write pending here is never
-/// raised, so the words typed on this device stand, as the other rows with a pending write do. Rows made by an earlier
-/// build in a replica, with no rev from a server and nothing queued, are dropped by the first snapshot of a server that
-/// keeps them (as the other last-writer-wins rows are; only the compare-and-set rows are offered).</para>
+/// <para><b>Drafts</b> (<c>draft:</c> and <c>draft-owner:</c>, last writer wins) are plain rows of the replica; the
+/// composers keep them in memory and are told of the server's changes by <see cref="ServerChanged"/> (the keys
+/// <see cref="RemoteChanged"/> names), which they judge themselves: a row with a write pending here is never raised, so
+/// the words typed on this device stand, as the other rows with a pending write do. Rows made by an earlier build in a
+/// replica, with no rev from a server and nothing queued, are dropped by the first snapshot of a server that keeps them
+/// (as the other last-writer-wins rows are; only the compare-and-set rows are offered).</para>
 /// <para>Values are sealed by the client's own protector here, as in <c>state.db</c>. Logs carry counts and fixed words
 /// only: <c>shared pending n=</c>, <c>shared sync reset= rows= ms=</c>, <c>shared put n= conflicts= ms=</c>,
 /// <c>shared applied rows= ms=</c>, <c>shared reapply n=</c>, <c>shared reapply gave_up wait_ms=</c>,
@@ -753,12 +752,12 @@ internal sealed class ReplicatedStateStore : IPrivateStateStore, ICompactableSto
 
     // In the write's own transaction: the batch and its operation id are on disk with the value, or neither is. The
     // writes of the key not sent yet are folded into this one here, so the queue holds at most one unsent write a key
-    // however long it waits (a pinned order held for a server of an older version is written at every pin); one already
-    // sent stays, to be sent again as it was. A compare-and-set row's write is made from what the replica holds, whose
-    // rev is the server's row this device last took (its own writes keep it): that is its condition, and 0 (create
-    // only) where the server has given none. A last-writer-wins row can be written with a condition of the caller's
-    // (<paramref name="ifRevOverride"/>): the private reading choice's less private answer is made against the rev it
-    // was chosen against, so a stale one never lands over a newer write of another device's (SharedPrivateReading).
+    // however long it waits (a pinned order is written at every pin); one already sent stays, to be sent again as it
+    // was. A compare-and-set row's write is made from what the replica holds, whose rev is the server's row this device
+    // last took (its own writes keep it): that is its condition, and 0 (create only) where the server has given none. A
+    // last-writer-wins row can be written with a condition of the caller's (<paramref name="ifRevOverride"/>): the
+    // private reading choice's less private answer is made against the rev it was chosen against, so a stale one never
+    // lands over a newer write of another device's (SharedPrivateReading).
     private static void Queue(SqliteConnection connection, SqliteTransaction transaction, string key, byte[]? sealedValue, SharedCategory category, long? tag,
         long? ifRevOverride = null, string? ifEpochOverride = null, bool neverHeld = false)
     {
@@ -1954,11 +1953,11 @@ internal sealed class ReplicatedStateStore : IPrivateStateStore, ICompactableSto
     // The refused sends were filed as outbox: until protocol 35 (SharedCategories.RefusedBefore): the record of this
     // PC's own sends of unknown outcome (InterruptedSends, carried in) and the copies of the host's. Renamed once a run
     // in one transaction, the same rev, value and digest (the digest is of the profile and the id), so the position
-    // this replica holds still describes what it holds: a host of 35 files the same rows under the new name, and a host
-    // below 35 is read through SharedCategories.FromWire. None of them is ever a pending write (the host's alone) and
-    // none is overtaken, but a key is renamed wherever it is kept. Running again finds nothing. Where both names are
-    // there (a build from before 35 ran after a rename and took the host's later change under the old one), the row
-    // with the later rev stays, a tombstone among them, and an equal rev keeps the renamed one, as state.db does.
+    // this replica holds still describes what it holds: a host files the same rows under the new name. None of them is
+    // ever a pending write (the host's alone) and none is overtaken, but a key is renamed wherever it is kept. Running
+    // again finds nothing. Where both names are there (a build from before 35 ran after a rename and took the host's
+    // later change under the old one), the row with the later rev stays, a tombstone among them, and an equal rev keeps
+    // the renamed one, as state.db does.
     private static void RenameRefused(SqliteConnection connection)
     {
         using var transaction = connection.BeginTransaction(deferred: false);

@@ -33,7 +33,7 @@ public sealed class MessageReminders : IDisposable
     private bool dirty = true, started, reschedule = true, rebuild;
     private DateTimeOffset readAt;
     private static readonly TimeSpan Reread = TimeSpan.FromMinutes(10);
-    // Protocol 8, shared rows only. Owed: entries of `due` whose time another device raised (the row says so) and this device has not yet; Raised: the times this
+    // Shared rows only. Owed: entries of `due` whose time another device raised (the row says so) and this device has not yet; Raised: the times this
     // device has raised and marked itself, so the row's mark of them is not mistaken for another device's.
     private readonly List<SavedMessage> owed = [];
     private readonly HashSet<string> raisedHere = new(StringComparer.Ordinal);

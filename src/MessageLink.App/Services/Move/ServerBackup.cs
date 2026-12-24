@@ -4,7 +4,7 @@ using MessageLink.Protocol;
 namespace MessageLink.App.Services.Move;
 
 /// <summary>What Settings → Backup shows for a PC that uses a Message Link Server: the server's backup, or why it cannot be read.</summary>
-internal enum ServerBackupPage { Ready, TooOld, NotReached, NotPaired, Restored, WrongCertificate, Failed }
+internal enum ServerBackupPage { Ready, NotReached, NotPaired, Restored, WrongCertificate, Failed }
 
 internal sealed record ServerBackupView(ServerBackupPage Page, ServerBackupStatus? Status = null)
 {
@@ -12,7 +12,7 @@ internal sealed record ServerBackupView(ServerBackupPage Page, ServerBackupStatu
 }
 
 /// <summary>
-/// The server's own backup as a PC that uses the server sees it (protocol 26): its status for any device, and Back up now and its password for
+/// The server's own backup as a PC that uses the server sees it: its status for any device, and Back up now and its password for
 /// the server's page, which does the rest. Each reading opens a connection of its own with this PC's kept key and the pinned certificate, and the
 /// actions after it use that one. Each action is asked once. Nothing is logged but fixed words: never the password.
 /// </summary>
@@ -21,17 +21,14 @@ internal sealed class ServerBackupSession : IDisposable
     private readonly Func<CancellationToken, Task<IFrameChannel>> connector;
     private readonly string appVersion;
     private readonly Action<string> log;
-    private readonly int protocol;
-    private readonly int? minProtocol;
     private readonly TimeSpan bound;
     private int refused, restored, certificate;
     private ProtocolClient? client;
     private bool disposed;
 
-    internal ServerBackupSession(Func<CancellationToken, Task<IFrameChannel>> connector, string appVersion, Action<string> log, int protocol = ProtocolVersion.Current,
-        int? minProtocol = null, TimeSpan? limit = null)
+    internal ServerBackupSession(Func<CancellationToken, Task<IFrameChannel>> connector, string appVersion, Action<string> log, TimeSpan? limit = null)
     {
-        this.connector = connector; this.appVersion = appVersion; this.log = log; this.protocol = protocol; this.minProtocol = minProtocol;
+        this.connector = connector; this.appVersion = appVersion; this.log = log;
         bound = limit ?? TimeSpan.FromSeconds(20);
     }
 
@@ -54,13 +51,12 @@ internal sealed class ServerBackupSession : IDisposable
         if (disposed) return ServerBackupView.Of(ServerBackupPage.NotReached);
         client?.Dispose();
         Volatile.Write(ref refused, 0); Volatile.Write(ref restored, 0); Volatile.Write(ref certificate, 0);
-        var opened = client = new ProtocolClient(WatchedAsync, appVersion, "windows", log: log, protocol: protocol, minProtocol: minProtocol);
+        var opened = client = new ProtocolClient(WatchedAsync, appVersion, "windows", log: log);
         using var cap = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cap.CancelAfter(bound);
         try
         {
             await opened.ConnectAsync(cap.Token).ConfigureAwait(false);
-            if (opened.Speaks(ProtocolMethods.ServerBackupStatusRead) is not true) return Done(ServerBackupPage.TooOld);
             var status = await new ServerBackupProxy(opened).StatusAsync(cap.Token).ConfigureAwait(false);
             log($"server backup read state={status.State}");
             return new(ServerBackupPage.Ready, status);
@@ -110,7 +106,6 @@ internal static class ServerBackupWords
     public static string Row(ServerBackupView view, DateTimeOffset now) => view.Page switch
     {
         ServerBackupPage.Ready when view.Status is { } status => Line(status, now),
-        ServerBackupPage.TooOld => "Your Message Link Server is too old to back itself up. Update it.",
         ServerBackupPage.Restored => Restored,
         ServerBackupPage.NotPaired => "The server doesn't know this PC any more.",
         ServerBackupPage.WrongCertificate => "The server at the saved address isn't the one this PC paired with.",

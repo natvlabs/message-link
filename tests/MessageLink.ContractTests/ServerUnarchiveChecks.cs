@@ -11,8 +11,7 @@ using MessageLink.Protocol;
 // In the client modes a server returns an archived group conversation to the inbox when a message arrives, once for all
 // its clients, and each client returns the rest (its merges, and one-to-one conversations through chats.set). The
 // server is the harness's (HarnessServer) over a fake provider, with ProtocolClients for its clients, each composed as
-// App.Protocol.cs composes a client of a server (or, for an older client, as the app before protocol 4). Nothing touches
-// a provider, an account or the person's data.
+// App.Protocol.cs composes a client of a server. Nothing touches a provider, an account or the person's data.
 internal static class ServerUnarchiveChecks
 {
     private const string LocalKey = "google-direct:synthetic-device";

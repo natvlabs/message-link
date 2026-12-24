@@ -1,7 +1,7 @@
 namespace MessageLink.Protocol;
 
 /// <summary>
-/// What follows the browser in a Messenger or Instagram sign-in made in the server's own browser (protocol 27): the
+/// What follows the browser in a Messenger or Instagram sign-in made in the server's own browser: the
 /// account is connected with the cookies through the host's own port, exactly as <c>accounts.messenger.connect</c> and
 /// <c>accounts.instagram.connect</c> connect a sign-in handed up from a PC's window, and Messenger then turns its
 /// encrypted conversations on, once, as the PC does after a new sign-in (MessengerEncryptedAuto). Public so that every

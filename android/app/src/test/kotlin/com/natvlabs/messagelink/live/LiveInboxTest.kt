@@ -1845,7 +1845,7 @@ class LiveInboxTest {
         val saved = joined()
         val inbox = LiveInbox(scope, saved, "0.1-test")
         inbox.start()
-        withTimeout(10_000) { inbox.canScheduleFiles.first { it } }
+        withTimeout(10_000) { inbox.canSchedule.first { it } }
         val dad = inbox.until("the inbox") { list -> list.any { it.id == "google-direct:dad" } }.single { it.id == "google-direct:dad" }
         // Over one chunk, so its upload takes two.
         val photo = OutgoingFile("garden.png", "image/png", ByteArray(1024 * 1024 + 4096) { (it % 251).toByte() }, 640, 480)

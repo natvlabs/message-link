@@ -3,11 +3,11 @@ using MessageLink.Core.Services;
 namespace MessageLink.Protocol;
 
 // The server's own administration, for its page and for any paired device's reads: what the server is, the accounts it
-// holds, and removing one of them from it, which is the page's alone on a server. Only on a connection that negotiated
-// ProtocolVersion.ServerAdmin, and only by a server that has an IServerAdmin. The status and the list are reads; a
-// removal is a journaled mutation, at most once per operation id and never retried by the server. The answers carry
-// fixed words, counts and times, and the list carries the account names a client already shows in Settings (never
-// logged on either end). Pairing devices, renaming and revoking them are devices.* (ProtocolMethods.Devices.cs).
+// holds, and removing one of them from it, which is the page's alone on a server. Only by a server that has an
+// IServerAdmin. The status and the list are reads; a removal is a journaled mutation, at most once per operation id and
+// never retried by the server. The answers carry fixed words, counts and times, and the list carries the account names
+// a client already shows in Settings (never logged on either end). Pairing devices, renaming and revoking them are
+// devices.* (ProtocolMethods.Devices.cs).
 public static partial class ProtocolMethods
 {
     /// <summary>What the server is: its version, the protocol window it serves, when it started, its Chrome's sandbox
@@ -21,16 +21,16 @@ public static partial class ProtocolMethods
 
     private static Entry[] AdminEntries() =>
     [
-        new(ServerStatusRead, "IServerAdmin.StatusAsync", null, typeof(ServerStatus), ProtocolVersion.ServerAdmin),
-        new(ServerAccountsList, "IServerAdmin.AccountsAsync", null, typeof(IReadOnlyList<ServerAccount>), ProtocolVersion.ServerAdmin),
-        new(ServerAccountRemove, "IServerAdmin.RemoveAccountAsync", typeof(AccountRemoveParams), typeof(AccountRemoved), ProtocolVersion.ServerAdmin, true),
+        new(ServerStatusRead, "IServerAdmin.StatusAsync", null, typeof(ServerStatus), ProtocolVersion.Minimum),
+        new(ServerAccountsList, "IServerAdmin.AccountsAsync", null, typeof(IReadOnlyList<ServerAccount>), ProtocolVersion.Minimum),
+        new(ServerAccountRemove, "IServerAdmin.RemoveAccountAsync", typeof(AccountRemoveParams), typeof(AccountRemoved), ProtocolVersion.Minimum, true),
     ];
 }
 
 /// <summary>
 /// What a server says about itself to the server's owner. <paramref name="App"/> is the application version it was
 /// built from, <paramref name="Protocol"/> the newest protocol it speaks and <paramref name="Supported"/> the oldest it
-/// keeps serving in full (<see cref="ProtocolVersion.Supported"/>). <paramref name="ChromeSandbox"/> is one of
+/// keeps serving in full (<see cref="ProtocolVersion.Minimum"/>). <paramref name="ChromeSandbox"/> is one of
 /// <see cref="ChromeSandboxWords"/>, or null for a server that runs no Chrome. <paramref name="Channel"/> says where
 /// its image came from (<c>ghcr:&lt;variant&gt;</c>, <c>plain</c> or <c>google</c>, for the image GitHub built,
 /// whichever tag the server follows; <c>local</c> for one built on the server), and <paramref name="Revision"/> the

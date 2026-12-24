@@ -406,8 +406,6 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')shut(null)})
     private void AccountsSection(StringBuilder body, IReadOnlyList<ServerAccount>? accounts, SignInOffers signIns, string open, HttpContext context, string token, string[]? enabled)
     {
         body.Append("<section class=\"sec\" id=\"accounts\"><div class=\"sh\"><h2>Accounts</h2></div><div class=\"box\">");
-        if (DesktopAccountSignIn is not null || signInServices?.AccountSignIn is not null)
-            body.Append(Para("Before adding another account, update Message Link on every device. Older apps cannot connect after an additional account is added."));
         if (accounts is null) body.Append(Row("The server couldn't list its accounts just now.", null, null, null));
         else
         {
@@ -474,7 +472,7 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')shut(null)})
         if (list.Count == 0) body.Append(Row("No devices yet", "Add a phone or a PC below to start using the server.", null, Act("")));
         foreach (var device in list)
         {
-            // What it runs under its name, and for a phone that saves contacts from PCs (protocol 29), that too.
+            // What it runs under its name, and for a phone that saves contacts from PCs, that too.
             var parts = new[] { SystemName(devices.SystemOf(device.Id)), SavesContacts(device.Id) ? "Saves contacts from your PC" : null }.OfType<string>().ToArray();
             var id = Uri.EscapeDataString(device.Id);
             body.Append(Row(device.Name, parts.Length == 0 ? null : string.Join(" · ", parts), device.LastSeen is { } seen ? "Last seen " + Ago(seen) : "Never connected",

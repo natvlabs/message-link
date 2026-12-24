@@ -22,7 +22,7 @@ public static class NetworkPairing
     /// <summary>The upgrade header that carries the pairing code, in place of <c>Authorization</c>.</summary>
     public const string Header = "X-Messages-Pair";
     /// <summary>
-    /// The header a refusal of a token names its reason in, when it has one a device should say (protocol 26):
+    /// The header a refusal of a token names its reason in, when it has one a device should say:
     /// <see cref="RefusalRestored"/>, the server was restored from a backup made before this device joined (or the
     /// restore forgot it), so it asks to join again. Any server version may send it; a device that does not know it
     /// reads it as a plain refused token.
@@ -33,11 +33,11 @@ public static class NetworkPairing
     public const int MaxDeviceName = 64;
 
     /// <summary>
-    /// The upgrade header of a join connection (protocol <see cref="ProtocolVersion.JoinRequests"/>), whose value is
-    /// <c>1</c>: a device with nothing but the server's address asks to join on it, and waits there for the server's
-    /// owner's answer. Such a connection may say hello and make <see cref="JoinStartMethod"/>,
-    /// <see cref="JoinNonceMethod"/>, <see cref="JoinWaitMethod"/> and <see cref="JoinAckMethod"/>, in that order, and
-    /// nothing else; like a pairing connection, no dispatcher serves it.
+    /// The upgrade header of a join connection, whose value is <c>1</c>: a device with nothing but the server's address
+    /// asks to join on it, and waits there for the server's owner's answer. Such a connection may say hello and make
+    /// <see cref="JoinStartMethod"/>, <see cref="JoinNonceMethod"/>, <see cref="JoinWaitMethod"/>,
+    /// <see cref="JoinFinishMethod"/> and <see cref="JoinAckMethod"/>, in that order, and nothing else; like a pairing
+    /// connection, no dispatcher serves it.
     /// </summary>
     public const string JoinHeader = "X-Messages-Join";
     /// <summary>Asks to join as a device name: answers the request's id and the server's commitment to its nonce
@@ -47,17 +47,16 @@ public static class NetworkPairing
     /// then work out the request's code (<see cref="JoinMatch"/>).</summary>
     public const string JoinNonceMethod = "pair.joinNonce";
     /// <summary>
-    /// Waits for the server's owner: once approved, answers the device's token (<see cref="PairClaimed"/>) to a
-    /// connection that negotiated less than <see cref="ProtocolVersion.JoinFinish"/>, and to one of it or later the
-    /// proof of the finish code (<see cref="PairJoinApproved"/>), which the device checks against the code its person
-    /// types before it asks for its token with <see cref="JoinFinishMethod"/>. Answers an <c>account_failed</c> error
-    /// with <see cref="JoinWords"/> otherwise.
+    /// Waits for the server's owner: once approved, answers the proof of the finish code
+    /// (<see cref="PairJoinApproved"/>), which the device checks against the code its person types before it asks for
+    /// its token with <see cref="JoinFinishMethod"/>. Answers an <c>account_failed</c> error with
+    /// <see cref="JoinWords"/> otherwise.
     /// </summary>
     public const string JoinWaitMethod = "pair.joinWait";
     /// <summary>
-    /// Protocol <see cref="ProtocolVersion.JoinFinish"/>: the device checked the finish code its person typed against
-    /// the server's proof, and asks for its token (<see cref="PairClaimed"/>). Only then is the device added on the
-    /// server. A device that never asks (its person could not type the code, or it gave up) is never added.
+    /// The device checked the finish code its person typed against the server's proof, and asks for its token
+    /// (<see cref="PairClaimed"/>). Only then is the device added on the server. A device that never asks (its person
+    /// could not type the code, or it gave up) is never added.
     /// </summary>
     public const string JoinFinishMethod = "pair.joinFinish";
     /// <summary>
@@ -97,13 +96,13 @@ public static class JoinWords
 }
 
 /// <summary>
-/// The short code an asking device shows and the server's owner types on the server's page to approve it (protocol
-/// <see cref="ProtocolVersion.JoinRequests"/>), in place of comparing the server's long fingerprint by hand. Both ends
-/// work it out from the certificate the device saw (the server from its own), both nonces and the request's id: a party
-/// in between shows the device its own certificate, which gives a different code, and the server's commitment to its
-/// nonce, fixed before the device's nonce is known, keeps a party in between from choosing nonces until two codes
-/// agree. Six characters from <see cref="Alphabet"/> (about 30 bits), shown as <c>XXX-XXX</c>. The server checks it and
-/// never shows it, so an approval is always for the device whose screen was read.
+/// The short code an asking device shows and the server's owner types on the server's page to approve it, in place of
+/// comparing the server's long fingerprint by hand. Both ends work it out from the certificate the device saw (the
+/// server from its own), both nonces and the request's id: a party in between shows the device its own certificate,
+/// which gives a different code, and the server's commitment to its nonce, fixed before the device's nonce is known,
+/// keeps a party in between from choosing nonces until two codes agree. Six characters from <see cref="Alphabet"/>
+/// (about 30 bits), shown as <c>XXX-XXX</c>. The server checks it and never shows it, so an approval is always for the
+/// device whose screen was read.
 /// </summary>
 public static class JoinMatch
 {
@@ -141,13 +140,13 @@ public static class JoinMatch
         hex is { Length: NonceLength * 2 } && hex.All(char.IsAsciiHexDigit) ? Convert.FromHexString(hex) : null;
 
     /// <summary>
-    /// The finish code (protocol <see cref="ProtocolVersion.JoinFinish"/>): made by the server when the server's owner
-    /// approves, shown only on the server's owner's screen, and typed on the joining device. The matching code above
-    /// ties the request to the device; this tells the device that somebody approved. Without it, something on the home
-    /// network answering for the server's name could say "approved" with nobody approving, be pinned, and then be
-    /// trusted with the device's accounts. It does not by itself say who answered: it is short, so whoever the server
-    /// sends its proof to can find it, and what keeps that to the device itself is that the server makes one only for
-    /// a request whose matching code was typed. Random, from the same alphabet and shape.
+    /// The finish code: made by the server when the server's owner approves, shown only on the server's owner's screen,
+    /// and typed on the joining device. The matching code above ties the request to the device; this tells the device
+    /// that somebody approved. Without it, something on the home network answering for the server's name could say
+    /// "approved" with nobody approving, be pinned, and then be trusted with the device's accounts. It does not by
+    /// itself say who answered: it is short, so whoever the server sends its proof to can find it, and what keeps that
+    /// to the device itself is that the server makes one only for a request whose matching code was typed. Random, from
+    /// the same alphabet and shape.
     /// </summary>
     public static string FinishCode()
     {
@@ -198,8 +197,7 @@ public sealed class JoinExpiredException() : TimeoutException("Nobody answered t
 /// server chose it. Nothing was kept.</summary>
 public sealed class JoinUntrustedException() : IOException("The server's answer to the request to join could not be trusted.");
 
-/// <summary>The server takes no requests to join: it is older than protocol <see cref="ProtocolVersion.JoinRequests"/>,
-/// or has nobody who could approve one yet.</summary>
+/// <summary>The server takes no requests to join, or has nobody who could approve one yet.</summary>
 public sealed class JoinNotOfferedException(bool noApprover = false, bool notHome = false) : NotSupportedException("The server does not take requests to join.")
 {
     /// <summary>The server takes requests but has no device and no page to approve one (a first device pairs with the
@@ -364,18 +362,18 @@ public static class NetworkEndpoint
     }
 
     /// <summary>
-    /// Asks to join the server at <paramref name="socket"/> with nothing pinned (protocol
-    /// <see cref="ProtocolVersion.JoinFinish"/>): the certificate it sees is recorded, <paramref name="showCode"/> is
-    /// given the code to show (<see cref="JoinMatch"/>) once both nonces are known, and the call then waits for the
-    /// server's owner. Once approved, <paramref name="finishCode"/> is asked for the finish code the server's owner's
-    /// screen shows (its argument says whether the last one typed did not match; null gives up) until one gives the
-    /// server's proof, at most <see cref="FinishTries"/> times (<see cref="JoinFinishMismatchException"/> after that).
+    /// Asks to join the server at <paramref name="socket"/> with nothing pinned: the certificate it sees is recorded,
+    /// <paramref name="showCode"/> is given the code to show (<see cref="JoinMatch"/>) once both nonces are known, and
+    /// the call then waits for the server's owner. Once approved, <paramref name="finishCode"/> is asked for the finish
+    /// code the server's owner's screen shows (its argument says whether the last one typed did not match; null gives
+    /// up) until one gives the server's proof, at most <see cref="FinishTries"/> times
+    /// (<see cref="JoinFinishMismatchException"/> after that).
     /// Returns the device's id and token and the certificate to pin once approved, after <paramref name="keep"/> has
     /// kept them and the server was told so (a device that does not say so is removed again; <paramref name="keep"/>
     /// throwing ends the request that way). Throws <see cref="JoinDeclinedException"/>,
-    /// <see cref="JoinExpiredException"/>, <see cref="JoinNotOfferedException"/> (a server older than
-    /// <see cref="ProtocolVersion.JoinRequests"/>, or one with nobody to approve), <see cref="Core.Backend.BackendException"/>
-    /// with <see cref="ProtocolClient.VersionSentence"/> (a server older than <see cref="ProtocolVersion.OldestServer"/>),
+    /// <see cref="JoinExpiredException"/>, <see cref="JoinNotOfferedException"/> (a server that takes no requests, or
+    /// one with nobody to approve), <see cref="Core.Backend.BackendException"/> with
+    /// <see cref="ProtocolClient.VersionSentence"/> (a server older than <see cref="ProtocolVersion.OldestServer"/>),
     /// <see cref="PairingPacedException"/> (the server holds as many requests as it takes, or this address asked too
     /// recently), <see cref="JoinUntrustedException"/>, <see cref="InvalidOperationException"/> with
     /// <see cref="JoinWords.Failed"/>, and anything else for a connection that failed. Cancelling withdraws the
@@ -400,7 +398,7 @@ public static class NetworkEndpoint
                 return true;
             }, NetworkPairing.JoinHeader, "1", connectTimeout ?? ConnectTimeout, cancellationToken, dialer).ConfigureAwait(false);
         }
-        // An older server reads a connection with no token and no code as one without a token.
+        // Something that takes no join requests answers one as a connection without a token.
         catch (UnauthorizedAccessException) { throw new JoinNotOfferedException(); }
         if (dialer is not null) seen = opened.Certificate;
         var channel = new WebSocketFrameChannel(opened.Socket) { Route = opened.Route };
@@ -416,9 +414,8 @@ public static class NetworkEndpoint
             PairJoinNonce theirs;
             try
             {
-                // A server older than ProtocolVersion.OldestServer is refused here, so one that cannot prove the server's
-                // owner's approval (below JoinFinish) never gets as far as the proof: something that is not the server
-                // could say it is older to skip it.
+                // A server older than ProtocolVersion.OldestServer is refused here, so something that is not the server
+                // cannot say it is older to skip the proof of the server's owner's approval.
                 await client.ConnectAsync(steps.Token).ConfigureAwait(false);
                 started = await client.CallAsync<PairJoinParams, PairJoinStarted>(NetworkPairing.JoinStartMethod, new(deviceName), steps.Token).ConfigureAwait(false);
                 mine = RandomNumberGenerator.GetBytes(JoinMatch.NonceLength);

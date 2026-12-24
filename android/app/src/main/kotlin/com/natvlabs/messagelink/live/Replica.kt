@@ -81,8 +81,6 @@ class Replica(private val call: suspend (String, kotlinx.serialization.json.Json
         position = at
     }
 
-    private fun named(row: SharedRow): SharedRow = namedKey(row.key).let { if (it == row.key) row else row.copy(key = it) }
-
     private fun <T> renamed(kept: Map<String, T>): Map<String, T> {
         val before = SharedKeys.RefusedBefore + ":"
         if (kept.keys.none { it.startsWith(before) }) return kept
@@ -151,18 +149,15 @@ class Replica(private val call: suspend (String, kotlinx.serialization.json.Json
 
     /**
      * The rows named, whole, as the server has them now (state.get). An answer has a byte budget, so a row past it comes by size only again: those are
-     * asked for again, fewer at a time, until each has come whole (the PC's CompleteAsync). Throws if one never does. A refused send's key is asked under
-     * both its names, since a call can go to a server of either side of protocol 35 (a reconnect between the sync and this read): the answers are taken
-     * under this build's name, the newest rev of the two, and a key neither answers for has no row.
+     * asked for again, fewer at a time, until each has come whole (the PC's CompleteAsync). Throws if one never does.
      */
     suspend fun fetch(keys: List<String>): List<SharedRow> {
         val whole = ArrayList<SharedRow>()
-        var waiting = keys.map { namedKey(it) }.distinct()
+        var waiting = keys.distinct()
         var batch = GET_KEYS
         while (waiting.isNotEmpty()) {
-            val asked = waiting.flatMap { spellings(it) }
-            val answered = asked.chunked(batch).flatMap { chunk -> read(Methods.StateGet, paramsOf(StateGetParams(chunk)), StateGetResult.serializer()).rows }
-                .map { named(it) }.groupBy { it.key }.mapValues { (_, rows) -> rows.maxWith(compareBy<SharedRow>({ it.rev }, { !it.sizeOnly })) }
+            val answered = waiting.chunked(batch).flatMap { chunk -> read(Methods.StateGet, paramsOf(StateGetParams(chunk)), StateGetResult.serializer()).rows }
+                .associateBy { it.key }
             val still = answered.values.filter { it.sizeOnly }.map { it.key }.toSet()
             whole += answered.values.filter { !it.sizeOnly }
             // A key the server did not answer for at all has no row there now.
@@ -175,25 +170,13 @@ class Replica(private val call: suspend (String, kotlinx.serialization.json.Json
         return whole
     }
 
-    private fun namedKey(key: String): String {
-        val before = SharedKeys.RefusedBefore + ":"
-        return if (key.startsWith(before)) SharedKeys.Refused.prefix + key.substring(before.length) else key
-    }
-
-    private fun spellings(key: String): List<String> {
-        val now = SharedKeys.Refused.prefix
-        return if (key.startsWith(now)) listOf(key, SharedKeys.RefusedBefore + ":" + key.substring(now.length)) else listOf(key)
-    }
-
     // A row that came as its size only is read whole with state.get; a deleted one goes. A rev is only ever kept with the value it belongs to: a rev
     // beside an older value (or none) would let a change made over that value be written over the server's newer row, wiping another device's merges.
-    // A server below protocol 35 names its refused sends outbox: (one of 35 never does): taken under this build's name, tombstones too, so a dismissal made
-    // there removes the row held here. A row that came by size is read under both names ([fetch]).
     private suspend fun apply(changed: List<SharedRow>) {
         val missing = changed.filter { it.sizeOnly }.map { it.key }
         val fetched = if (missing.isEmpty()) emptyList() else fetch(missing)
         synchronized(rows) {
-            for (row in (changed.filter { !it.sizeOnly } + fetched).map { named(it) }) {
+            for (row in changed.filter { !it.sizeOnly } + fetched) {
                 when {
                     row.deleted -> { rows.remove(row.key); if (row.rev > 0) revs[row.key] = row.rev else revs.remove(row.key) }
                     row.value != null -> { rows[row.key] = row.value; revs[row.key] = row.rev }

@@ -140,10 +140,10 @@ It moves `latest` and publishes the Linux release with the run's own token, and 
 publishing build or its cleanup. GitHub cancels a waiting run when another joins the group, so a
 rollback cancelled that way has to be run again.
 
-A rollback to a build older than protocol 35 meets refused-send warnings that protocol 35 renamed from `outbox:` to
-`refused:`. The older server hands devices none of the warnings made before the rollback. A device that still shows
-one is told a dismissal worked while the warning stays. The warnings come back once the server is on protocol 35
-again, which also renames the warnings the older server made.
+Current apps refuse a server older than protocol 38, the first public release's (0.1.514), so don't roll back past that
+release. A server older than protocol 35 also hands devices none of the refused-send warnings in its saved data, which
+protocol 35 renamed from `outbox:` to `refused:`. They come back once the server is updated again, which also renames
+the warnings the older server made.
 
 ### Linux package
 

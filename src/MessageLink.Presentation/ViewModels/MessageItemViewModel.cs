@@ -102,7 +102,7 @@ public sealed class MessageItemViewModel : CommunityToolkit.Mvvm.ComponentModel.
     public bool AnswerInBubble => AnswerUri is not null && !(string.IsNullOrWhiteSpace(Body) && Message.Attachments.Count > 0);
     public bool AnswerUnderCard => AnswerUri is not null && !AnswerInBubble;
     public bool HasSystemAction => SystemActionUri is not null;
-    // A command Hermes holds for approval (protocol 32), drawn as a card in place of the bubble: the command, why it was held, how the request stands, and
+    // A command Hermes holds for approval, drawn as a card in place of the bubble: the command, why it was held, how the request stands, and
     // Approve and Deny while Hermes waits (AgentApprovals). A change of state arrives as the message changing, which redraws the card.
     public bool IsApprovalRequest => AgentApprovals.IsRequest(Message);
     public string ApprovalTitle => IsApprovalRequest ? AgentApprovals.Title(Message) : "";

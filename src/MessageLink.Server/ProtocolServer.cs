@@ -26,7 +26,7 @@ internal sealed record ServerConversations(IChatReader Chats, IMessageSender Sen
 /// <param name="Identity">The accounts' identities; the shared state is filed under the space key pinned beside
 /// them.</param>
 /// <param name="State">The server's state, built from the parts the assembly made (<see cref="ServerParts"/>).</param>
-/// <param name="Hermes">Null for a server without Hermes (the sample run as one before protocol 31): no account and no
+/// <param name="Hermes">Null for a server without Hermes (the sample run without it): no account and no
 /// repeats.</param>
 internal sealed record ServerCoreOptions(ServerConversations Conversations, ProtocolServices Ports, IRealtimeFeed ProviderFeed, IServerIdentity Identity,
     SharedStateStore SharedState, MessageLink.Storage.HistoryDatabase WholeHistory, IOperationJournalStore JournalStore, ServerUnarchive IncomingUnarchive,
@@ -187,7 +187,7 @@ internal sealed class ProtocolServer : IDisposable
         var scheduled = new ServerScheduledSends(shared, history, history, conversations.Chats, identity, journal, unsettled, core.Scheduled, log,
             core.Scheduled.Files is { } scheduledFiles ? new ScheduledFilePorts(scheduledFiles, uploads, readBack, readBack) : null);
         log("scheduled sends via=host");
-        // Hermes (protocol 31): its account as clients see it, which has no way to set the address and keys. The server
+        // Hermes: its account as clients see it, which has no way to set the address and keys. The server
         // takes those on its own page, as it does every account. Its repeats are rows of the shared state.
         IHermesAccount? hermesAccount = core.Hermes;
         var repeats = core.Hermes is { } prompts ? new ServerRepeats(shared, prompts, log: log) : null;

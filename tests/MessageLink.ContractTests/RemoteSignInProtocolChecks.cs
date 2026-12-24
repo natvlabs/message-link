@@ -59,12 +59,12 @@ internal static class RemoteSignInProtocolChecks
         public GoogleVoiceAccountsProxy VoiceProxy { get; }
         public ProtocolCallStats ClientStats { get; }
 
-        public Peer(Wire wire, int highest)
+        public Peer(Wire wire)
         {
             // A bare dispatcher over the sign-in fakes: the sign-in methods are checked alone.
             var (clientEnd, serverEnd) = ProtocolRig.CreatePair();
             Server = new SendTap(serverEnd);
-            Dispatcher = new ProtocolDispatcher(Server, wire.Services, "0.0.0-test", wire.Served, wire.Write, wire.Journal) { HighestProtocol = highest };
+            Dispatcher = new ProtocolDispatcher(Server, wire.Services, "0.0.0-test", wire.Served, wire.Write, wire.Journal);
             Dispatcher.Start();
             ClientStats = new ProtocolCallStats("protocol calls", wire.Write);
             Client = new ProtocolClient(clientEnd, "0.0.0-test", stats: ClientStats, log: wire.Write, cache: Cache);
@@ -109,7 +109,7 @@ internal static class RemoteSignInProtocolChecks
 
         public void Write(string line) { lock (Lines) Lines.Add(line); }
         public string[] AllLines { get { lock (Lines) return [.. Lines]; } }
-        public Peer Connect(int highest = ProtocolVersion.Current) { var peer = new Peer(this, highest); lock (peers) peers.Add(peer); return peer; }
+        public Peer Connect() { var peer = new Peer(this); lock (peers) peers.Add(peer); return peer; }
         public void Dispose() { lock (peers) foreach (var peer in peers) peer.Dispose(); Log.Dispose(); }
     }
 

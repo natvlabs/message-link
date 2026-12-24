@@ -14,8 +14,7 @@ using Part = MessageLink.Presentation.Services.ConversationExportText.Part;
 
 // The server's whole history: a conversation filled from the service's newest page, read back from the copy, extended
 // further back from the service, kept up from events written before they go on, synced by revision, caught up after a
-// reconnect (joined, or started over past a gap), told of a message gone on the service, kept across a restart, and
-// served only to clients of protocol 24.
+// reconnect (joined, or started over past a gap), told of a message gone on the service, and kept across a restart.
 internal static partial class WholeHistoryChecks
 {
     private const string A = "svc:a", B = "svc:b";
@@ -247,7 +246,7 @@ internal static partial class WholeHistoryChecks
             Check((await history.ChangesAsync(new("another.1"))).Reset, "another epoch is a reset");
             Console.WriteLine("PASS Whole history waits for the budget before a background fill, reads an opened conversation at once, and names what changed");
 
-            // Over the protocol: a client is served and fed history changes; one of 23 is refused at its greeting.
+            // Over the protocol: a client is served and fed history changes.
             var services = new ProtocolServices(Chats: history, Sender: history, WholeHistory: history, Events: events);
             using (var wire = ProtocolRig.Start(services, "0.0-test"))
             {
@@ -259,19 +258,12 @@ internal static partial class WholeHistoryChecks
                 Check(remote.Reset && remote.Messages.Count == 3, "history.sync over the wire");
                 service.Add(B, "b4");
                 service.Emit(new RealtimeEvent(RealtimeKind.MessageChanged, B, ["b4"], true));
-                await Until(() => (heard.Any(h => h.ChatId == B && h.Messages.Any(m => m.Id == "b4"))), "a client of 24 hears the change");
+                await Until(() => (heard.Any(h => h.ChatId == B && h.Messages.Any(m => m.Id == "b4"))), "a client hears the change");
                 var olderRemote = await wire.Client.CallAsync<HistoryOlderParams, HistoryOlderResult>(ProtocolMethods.HistoryOlder,
                     new(A, restarted.Messages[0].Timestamp, restarted.Messages[0].SortKey, restarted.Messages[0].Id, 5));
                 Check(olderRemote.Messages.Count == 5 && olderRemote.More, "history.older over the wire");
             }
-            // A bare dispatcher: a server from before a protocol, which no composed server is.
-            var (oldEnd, oldServer) = ProtocolRig.CreatePair();
-            var oldDispatcher = new ProtocolDispatcher(oldServer, services, "0.0-test");
-            var serving = oldDispatcher.Start();
-            using (var old = new ProtocolClient(oldEnd, "0.0-test", protocol: ProtocolVersion.ConversationSync))
-                Check(await ProtocolTransportChecks.Catch(() => old.ConnectAsync()) is MessageLink.Core.Backend.BackendException { Message: ProtocolClient.VersionSentence }, "a client of 23 was served");
-            try { await serving.WaitAsync(TimeSpan.FromSeconds(5)); } catch (Exception) { }
-            Console.WriteLine("PASS Whole history is served and fed over the protocol, and a client of 23 is refused at its greeting");
+            Console.WriteLine("PASS Whole history is served and fed over the protocol");
 
             // Kept across a restart: the same revisions mean the same thing.
             var kept = await history.SyncAsync(new(A));
@@ -703,8 +695,8 @@ internal static partial class WholeHistoryChecks
 
     /// <summary> The list row's last message from the copy (the service's line kept only for a reaction), one ordered
     /// feed of rows and messages with a start-over that pages, rows that leave the list, a client's copy checked by
-    /// fingerprint, the mirror check finding a change no event announced, a first message's conversation filled at
-    /// once, and the protocol-25 methods refused to a client of 24.
+    /// fingerprint, the mirror check finding a change no event announced, and a first message's conversation filled at
+    /// once.
     /// </summary>
     // A walk reads the list's newest pages, paced, and the rest once a day, across restarts: every page of it each half
     // hour would be about 9,600 calls a day to a real Google Voice account. A read that stopped short is not the whole
@@ -1624,21 +1616,14 @@ internal static partial class WholeHistoryChecks
             history.Started("svc:new");
             await Until(() => (service.ReadsOf("svc:new") > 0), "the new conversation read");
 
-            // Over the wire: 25 is served the feed, 24 is refused at its greeting.
             var services = new ProtocolServices(Chats: history, Sender: history, WholeHistory: history, Events: events);
             using (var wire = ProtocolRig.Start(services, "0.0-test"))
             {
                 await wire.Client.ConnectAsync();
                 Check((await wire.Client.CallAsync<HistoryFeedParams, HistoryFeedResult>(ProtocolMethods.HistoryFeed, new())).Reset, "history.feed over the wire");
             }
-            // A bare dispatcher: a server from before a protocol, which no composed server is.
-            var (oldEnd, oldServer) = ProtocolRig.CreatePair();
-            var serving = new ProtocolDispatcher(oldServer, services, "0.0-test").Start();
-            using (var old = new ProtocolClient(oldEnd, "0.0-test", protocol: ProtocolVersion.WholeHistory))
-                Check(await ProtocolTransportChecks.Catch(() => old.ConnectAsync()) is MessageLink.Core.Backend.BackendException { Message: ProtocolClient.VersionSentence }, "a client of 24 was served");
-            try { await serving.WaitAsync(TimeSpan.FromSeconds(5)); } catch (Exception) { }
             Check(lines.All(line => !line.Contains("a10", StringComparison.Ordinal) && !line.Contains("words", StringComparison.Ordinal)), "lines with no ids or words");
-            Console.WriteLine("PASS A first message's conversation is filled at once, and the feed is served to protocol 25 only");
+            Console.WriteLine("PASS A first message's conversation is filled at once, and the feed is served over the protocol");
             history.Dispose();
         }
         finally
@@ -1652,8 +1637,8 @@ internal static partial class WholeHistoryChecks
     private static long Seq(string revision) => long.Parse(revision[(revision.LastIndexOf('.') + 1)..], System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary> Export conversation (protocol 33): what the server holds is read with no service read past the fill an
-    /// open makes; further back is read only when asked, a bounded number of messages, and never Instagram's; a client
-    /// of 32 is told the server cannot answer so; and the dialog's words follow what is held.
+    /// open makes; further back is read only when asked, a bounded number of messages, and never Instagram's; nothing is
+    /// there to read before a server has answered; and the dialog's words follow what is held.
     /// </summary>
     public static async Task ExportAsync()
     {
@@ -1674,7 +1659,7 @@ internal static partial class WholeHistoryChecks
             using var wire = ProtocolRig.Start(new ProtocolServices(Chats: history, Sender: history, WholeHistory: history, Events: events), "0.0-test");
             await wire.Client.ConnectAsync();
             var reader = new ConversationExportReader(wire.Client) { OlderPause = TimeSpan.Zero };
-            Check(reader.Available, "a client of 33 can read what the server holds");
+            Check(reader.Available, "a client can read what the server holds");
 
             var held = await reader.ReadHeldAsync(E);
             Check(held.Messages.Select(m => m.Id).SequenceEqual(["e8", "e9", "e10", "e11", "e12"]) && !held.Complete && service.ReadsOf(E) == 1,
@@ -1706,15 +1691,8 @@ internal static partial class WholeHistoryChecks
             var (instagramOlder, _) = await reader.ReadOlderAsync(I, instagram.Messages[0], null, CancellationToken.None);
             Check(instagramOlder.Count == 0 && service.ReadsOf(I) == instagramReads && !ConversationExportReader.MayReadOlder(I), "Instagram is never read further back");
 
-            // A bare dispatcher: a server from before a protocol, which no composed server is.
-            var (oldEnd, oldServer) = ProtocolRig.CreatePair();
-            var serving = new ProtocolDispatcher(oldServer, new ProtocolServices(Chats: history, WholeHistory: history, Events: events), "0.0-test").Start();
-            using (var old = new ProtocolClient(oldEnd, "0.0-test", protocol: ProtocolVersion.HermesApprovals))
-            {
-                await old.ConnectAsync();
-                Check(!new ConversationExportReader(old).Available, "a server of 32 would read on from the service, so it is not asked");
-            }
-            try { await serving.WaitAsync(TimeSpan.FromSeconds(5)); } catch (Exception) { }
+            using (var unanswered = new ProtocolClient(_ => Task.FromException<IFrameChannel>(new IOException("Nothing is listening.")), "0.0-test"))
+                Check(!new ConversationExportReader(unanswered).Available, "a client no server has answered can read what the server holds");
 
             Part[] mixed = [new("Google Voice", false, true), new("Google Messages", false, true), new("Instagram", false, false), new("Messenger", true, true)];
             Check(ConversationExportText.ReadOlderDetail(mixed)

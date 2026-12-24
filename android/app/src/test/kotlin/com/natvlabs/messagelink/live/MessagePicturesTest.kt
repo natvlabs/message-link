@@ -386,7 +386,7 @@ class MessagePicturesTest {
     @Test fun aServerThatMakesNoStillsLeavesTheVideoToThePhone() = runBlocking {
         val server = Server()
         assertArrayEquals(FRAME, started(server).picture(video("google-media:v"), inline = true))
-        assertEquals("no inline request to an older server", listOf(true), server.reads.map { it.save })
+        assertEquals("no inline request to a server that makes none", listOf(true), server.reads.map { it.save })
         // Voice would answer with the video itself.
         val voice = Server(ByteArray(3 * OwnPixels.MEDIA_CHUNK) { 1 })
         assertNull(started(voice).picture(video("gvoice-media:v", size = null), inline = true))

@@ -32,7 +32,6 @@ internal static class ProtocolSharedMergeChecks
         await RedrawAsync();
         await RenamedOpenAsync();
         await GiveUpAsync();
-        await OlderHostAsync();
         await StartupAsync();
         await AbandonAsync();
         await RemadeAsync();
@@ -114,7 +113,7 @@ internal static class ProtocolSharedMergeChecks
         Check(group == text.Id, "Google Messages owns preferences and drafts");
         await Until(async () => (await window.ShownAsync()).SequenceEqual([text.Id]), "automatic links redraw without a refresh");
         Check(peer.Labels.Has(group, label.Id));
-        foreach (var version in new[] { 39, 40 })
+        foreach (var version in new[] { 38, 39, 40 })
         {
             host.Highest = version;
             using var older = new Peer(host, root.Sub($"old-{version}"));
@@ -131,7 +130,7 @@ internal static class ProtocolSharedMergeChecks
         var old = await host.Store.SyncAsync(new StateSyncParams(), protocol: 40);
         Check(old.Rows.All(row => row.Key != SharedCategories.VoiceLinks.KeyOf(Profile)) &&
             old.Rows.All(row => row.Key != MergesKey));
-        Check(ProtocolVersion.Negotiate(41, 27, highest: 40) == 40 && SharedCategories.Match(SharedCategories.VoiceLinks.KeyOf(Profile), Profile, 40) is null);
+        Check(ProtocolVersion.Negotiate(41, 38, highest: 40) == 40 && SharedCategories.Match(SharedCategories.VoiceLinks.KeyOf(Profile), Profile, 40) is null);
         var legacy = new MergedConversation("merged:other", "Other", [Person("messenger:a"), Person("messenger:b")]);
         await host.Store.PutAsync(new StatePutParams(ProtocolClient.NewOperationId(),
             [new SharedWrite(MergesKey, JsonSerializer.SerializeToElement(new[] { legacy }))]), protocol: 40);
@@ -302,11 +301,10 @@ internal static class ProtocolSharedMergeChecks
         var added = SharedCategories.All.Where(category => category.Since == ProtocolVersion.SharedMerges).ToList();
         Check(added.Count == 2 && added.All(category => category.Policy == SharedConflictPolicy.CompareAndSet)
             && added.Any(category => category is { Category: "merges", Row: "groups" }) && added.Any(category => category is { Category: "labels", Row: "book" }));
-        // Filed exactly as MergedConversations and LabelStore file them; never shared with a peer of version 4.
+        // Filed exactly as MergedConversations and LabelStore file them.
         Check(SharedCategories.Merges.KeyOf(Profile) == MergesKey
             && SharedCategories.Labels.KeyOf(Profile) == LabelsKey);
-        Check(SharedCategories.Match(MergesKey, Profile) is not null && SharedCategories.Match(LabelsKey, Profile) is not null
-            && SharedCategories.Match(MergesKey, Profile, protocol: 4) is null && SharedCategories.Match(LabelsKey, Profile, protocol: 4) is null);
+        Check(SharedCategories.Match(MergesKey, Profile) is not null && SharedCategories.Match(LabelsKey, Profile) is not null);
         // Only the one row: another key under the prefix, or the row of another profile, stays on the device.
         Check(SharedCategories.Match(PrivateState.KeyOf(Profile, "merges", "other"), Profile) is null && SharedCategories.Match(MergesKey, NotificationIdentity.ProfileOf("local:unpaired")) is null);
         Check(ReplicatedStateStore.ReapplyLimit == 3);
@@ -691,44 +689,6 @@ internal static class ProtocolSharedMergeChecks
         Console.WriteLine($"PASS A write that loses {ReplicatedStateStore.ReapplyLimit + 1} times in a row gives up (`shared reapply gave_up wait_ms=`), says so, keeps the local merge and its write, and goes again when the host's row changes or the wait (doubling) ends, made again over the other device's latest");
     }
 
-    // ---- A server of version 4 ----
-
-    private static async Task OlderHostAsync()
-    {
-        using var root = new Folder();
-        using var host = new TestServer { Highest = 4 };
-        using var a = new Peer(host, root.Sub("a"));
-        using var b = new Peer(host, root.Sub("b"));
-        await a.ReadyAsync();
-        await b.ReadyAsync();
-        var merged = await a.Merges.MergeAsync("Kept", [Person("messenger:k1"), Person("messenger:k2")]);
-        var label = a.Labels.Create("Here", "purple", applyTo: merged);
-        await a.Labels.LastSave;
-        // Kept on A, held for a server that keeps them, and never sent.
-        await Until(async () => await a.Replica.PendingCountAsync() == 2, "A's two writes held");
-        // Fixed: nothing signals that the code under test decided to do nothing.
-        await Task.Delay(200);
-        Check((await host.RowsAsync()).All(row => row.Key != MergesKey && row.Key != LabelsKey), "a version 4 host was sent merges or labels");
-        Check(b.Merges.GroupIds.Count == 0 && b.Labels.Count == 0);
-        // A server that does not keep them confirms nothing: A's changes are not unconfirmed, so its own work is
-        // settled (they are kept for the run, to be made over the server's row should it come).
-        await Within(Task.WhenAll(a.Merges.Settled, a.Labels.Settled));
-        Check(!a.Replica.Shares(MergesKey, Profile) && !a.Replica.Shares(LabelsKey, Profile));
-        // A reconnection to the same server keeps them (its sync does not know them, so it drops none).
-        var connection = a.Client.ConnectionNumber;
-        host.Sever();
-        await a.ConnectedAsync(connection);
-        Check(a.Merges.Find(merged) is not null && a.Labels.Has(merged, label.Id) && await a.Replica.PendingCountAsync() == 2);
-
-        // The server is upgraded: A's held writes go (create only), and B takes them.
-        host.Highest = ProtocolVersion.Current;
-        host.Sever();
-        await Until(() => b.Merges.Find(merged) is not null && b.Labels.Has(merged, label.Id), "A's merge and label on B");
-        await a.SettledAsync("A settled");
-        Check(a.Replica.Shares(MergesKey, Profile) && a.Replica.Shares(LabelsKey, Profile) && a.Dropped == 0 && a.DroppedLabels == 0 && a.Count(SharedRowTold.Replaced) == 0);
-        Console.WriteLine("PASS A host of version 4 leaves merges and labels on each device (held, never sent, kept through a reconnection), and once upgraded they go up and reach the other device");
-    }
-
     // ---- Loading while the first sync lands ----
 
     private static async Task StartupAsync()
@@ -841,7 +801,7 @@ internal static class ProtocolSharedMergeChecks
     private static async Task LocalOnlyAsync()
     {
         using var root = new Folder();
-        using var host = new TestServer { Highest = 4 };
+        using var host = new TestServer();
         // A device whose merges were made before the server kept them, as a client from before protocol 5 leaves its
         // replica: the row, and nothing queued for it.
         async Task<string> OldDeviceAsync(string folder, string title, string first, string second)
@@ -850,6 +810,7 @@ internal static class ProtocolSharedMergeChecks
             using (var old = new Peer(host, folder))
             {
                 await old.ReadyAsync();
+                old.Cut();
                 merged = await old.Merges.MergeAsync(title, [Person(first), Person(second)]);
                 await Until(async () => await old.Replica.PendingCountAsync() == 1, "the write held");
             }
@@ -867,9 +828,7 @@ internal static class ProtocolSharedMergeChecks
         var mine = await OldDeviceAsync(root.Sub("b"), "B's", "messenger:o1", "messenger:o2");
         var theirs = await OldDeviceAsync(root.Sub("c"), "C's", "messenger:o3", "messenger:o4");
 
-        // The server is upgraded. B's sync is no snapshot, and still offers B's row (create only): the server had none,
-        // so it keeps B's.
-        host.Highest = ProtocolVersion.Current;
+        // B's sync is no snapshot, and still offers B's row (create only): the server had none, so it keeps B's.
         using var b = new Peer(host, root.Sub("b"));
         await b.ReadyAsync();
         await Until(async () => (await HostMergesAsync(host)).Any(group => group.Id == mine), "B's merges offered");

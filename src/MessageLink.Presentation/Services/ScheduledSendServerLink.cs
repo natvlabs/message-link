@@ -58,7 +58,7 @@ public sealed class ScheduledEditUnresolvedException(ScheduledSend copy, string 
 }
 
 /// <summary>
-/// A photo or file a message is scheduled with (protocol 37): the composer's staged bytes, uploaded when the message is scheduled, and the photo's size as the sender measured
+/// A photo or file a message is scheduled with: the composer's staged bytes, uploaded when the message is scheduled, and the photo's size as the sender measured
 /// it, so every device draws its tile in shape before reading it.
 /// </summary>
 public sealed record ScheduledAttachment(AttachmentFile File, int? Width = null, int? Height = null)
@@ -124,7 +124,7 @@ public interface IScheduledSendServerLink
     /// Names the create when the caller must be able to ask again for the same one (an unconfirmed create): the server makes the message once for one operation id, and answers
     /// the first answer to a repeat. Left out, a new one is made. A repeat must carry the same words and time.
     /// </param>
-    /// <param name="files">Uploaded first, then named by the create; a server below protocol 37 refuses them in words. Left as uploads when the outcome is unknown (the server may hold them).</param>
+    /// <param name="files">Uploaded first, then named by the create. Left as uploads when the outcome is unknown (the server may hold them).</param>
     /// <exception cref="ScheduledOutcomeUnknownException">The request was handed over and its answer lost, and the server's journal could not say what became of it.</exception>
     Task<ScheduledCommandResult> CreateAsync(string chatId, string text, DateTimeOffset due, string? replyToId, string? replyPreview, string? operationId = null,
         IReadOnlyList<ScheduledAttachment>? files = null, CancellationToken cancellationToken = default);
@@ -135,7 +135,7 @@ public interface IScheduledSendServerLink
     /// <summary>
     /// Cancel (or take back, <paramref name="edit"/>) a message this device never saw the row of: its stand-in for a create of unknown outcome. The server takes the message away if it made it,
     /// and otherwise closes the id for good; it never makes one. <paramref name="operationId"/> is the caller's, fixed per stand-in and verb, so asking again is the same command and the
-    /// server answers it with the first answer. Throws <see cref="InvalidOperationException"/> in words when the server is too old to know this command (nothing was done).
+    /// server answers it with the first answer. Throws <see cref="InvalidOperationException"/> in words when the server does not offer this command (nothing was done).
     /// </summary>
     Task<ScheduledCommandResult> DiscardUnseenAsync(string id, bool edit, string operationId, CancellationToken cancellationToken = default);
 

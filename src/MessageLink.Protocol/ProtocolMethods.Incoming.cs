@@ -26,8 +26,8 @@ public static partial class ProtocolMethods
 
     private static Entry[] IncomingEntries() =>
     [
-        new(MediaPrepare, "IMediaPreparer.PrepareImageAsync and PrepareClipAsync", typeof(MediaPrepareParams), typeof(MediaPrepared), ProtocolVersion.Original),
-        new(MediaRequestCard, "IIncomingCards.RequestAsync", typeof(RequestCardParams), typeof(Done), ProtocolVersion.Original),
+        new(MediaPrepare, "IMediaPreparer.PrepareImageAsync and PrepareClipAsync", typeof(MediaPrepareParams), typeof(MediaPrepared), ProtocolVersion.Minimum),
+        new(MediaRequestCard, "IIncomingCards.RequestAsync", typeof(RequestCardParams), typeof(Done), ProtocolVersion.Minimum),
     ];
 }
 

@@ -52,7 +52,6 @@ internal static class ProtocolSharedStateChecks
         await LargeValueAsync();
         await CarryAsync();
         await RefusedRenameAsync();
-        await RefusedEventAsync();
         RealData();
         await StorageAsync();
         Composition();
@@ -107,9 +106,9 @@ internal static class ProtocolSharedStateChecks
     // ---- A server that outlives its connections, and its clients ----
 
     // The shared-state suites' one test server, its store on a clock fixed at a moment, which a check moves.
-    private static TestServer NewHost(int highest = ProtocolVersion.Current)
+    private static TestServer NewHost()
     {
-        var host = new TestServer { Highest = highest };
+        var host = new TestServer();
         host.Clock.Now = new DateTimeOffset(2026, 10, 9, 12, 0, 0, TimeSpan.Zero);
         return host;
     }
@@ -166,11 +165,6 @@ internal static class ProtocolSharedStateChecks
         // the store deduplicates it.
         Check(entries.All(entry => !entry.Mutation && entry.Params is not null && !entry.Params.IsAssignableTo(typeof(MutationParams))), "a state method is journaled");
         Check(entries.Select(entry => entry.Member).SequenceEqual(["ISharedState.SyncAsync", "ISharedState.GetAsync", "ISharedState.PutAsync"]));
-        // Version 2, additive: a version 1 peer still speaks to a version 2 one, and a server made to speak 1 chooses
-        // 1. The categories each version brought are the catalogue's (ProtocolSharedCatalogChecks).
-        // A server refuses a client below 25; one made to speak less stands in for an older server and answers down to 1.
-        Check(ProtocolVersion.Negotiate(2, 1) is null && ProtocolVersion.Negotiate(1) is null && ProtocolVersion.Negotiate(24) is null && ProtocolVersion.Negotiate(25) == 25 && ProtocolVersion.Negotiate(2, 1, highest: 1) == 1
-            && ProtocolVersion.Negotiate(2, 2, highest: 1) is null && ProtocolVersion.Negotiate(3, 1, highest: 2) == 2 && ProtocolVersion.Negotiate(42) is null && ProtocolVersion.Negotiate(41) == 41 && ProtocolVersion.Negotiate(40) == 40 && ProtocolVersion.Negotiate(39) == 39 && ProtocolVersion.Negotiate(38) == 38 && ProtocolVersion.Negotiate(37) == 37 && ProtocolVersion.Negotiate(36) == 36 && ProtocolVersion.Negotiate(35) == 35 && ProtocolVersion.Negotiate(34) == 34 && ProtocolVersion.Negotiate(33) == 33 && ProtocolVersion.Negotiate(32) == 32 && ProtocolVersion.Negotiate(31) == 31 && ProtocolVersion.Negotiate(30) == 30 && ProtocolVersion.Negotiate(29) == 29 && ProtocolVersion.Negotiate(28) == 28 && ProtocolVersion.Negotiate(27) == 27 && ProtocolVersion.Negotiate(26) == 26 && ProtocolVersion.Negotiate(25) == 25);
         Check(EventKinds.Shared == "shared");
         // The shapes on the wire: camelCase, enums as words, a delete without a value, and a deleted row that says so.
         Check(Json(new SharedRow("k", 3, Value("{\"a\":1}"), false, 7)) == "{\"key\":\"k\",\"rev\":3,\"value\":{\"a\":1},\"size\":7}");
@@ -179,7 +173,7 @@ internal static class ProtocolSharedStateChecks
         Check(Json(new SharedWrite("k", IfRev: 0, If: SharedWriteCondition.NeverHeld)) == "{\"key\":\"k\",\"ifRev\":0,\"if\":\"neverHeld\"}");
         Check(Json(new SharedWriteResult("k", SharedWriteStatus.Written, 5)) == "{\"key\":\"k\",\"status\":\"written\",\"rev\":5}");
         Check(JsonSerializer.Deserialize<SharedWrite>("{\"key\":\"k\",\"value\":null}", ProtocolJson.Options) is { Value: null }, "an explicit null is not a delete");
-        Console.WriteLine("PASS state.sync, state.get and state.put are in the catalogue and the dispatcher's routes as reads (none journaled), protocol version 2 is additive, and the shapes are the protocol's");
+        Console.WriteLine("PASS state.sync, state.get and state.put are in the catalogue and the dispatcher's routes as reads (none journaled), and the shapes are the protocol's");
     }
 
     // ---- What is shared ----
@@ -193,17 +187,15 @@ internal static class ProtocolSharedStateChecks
         // The set grows only with the version: no category is newer than this build's version, the newest is the last
         // version that brought categories (7 the read-here marks, 8 the saved messages, 9 the scheduled and unsettled
         // sends, the newest; versions 10 and 11 brought none; a category added later must come with a new version and
-        // this check with it), and a peer of an older version shares none of them.
+        // this check with it).
         Check(SharedCategories.All.All(category => category.Since is >= ProtocolVersion.SharedState and <= ProtocolVersion.Current)
             && SharedCategories.All.Max(category => category.Since) == ProtocolVersion.VoiceLinks, "a category was added without a protocol version");
-        Check(SharedCategories.Match(QuickKey, Profile, protocol: 1) is null && SharedCategories.Match(QuickKey, Profile, protocol: 2) is not null);
         Check(SharedCategories.QuickReplies.KeyOf(Profile) == QuickKey, "the allowlist computes another key than PrivateState");
         Check(SharedCategories.Match(QuickKey, Profile) is not null);
         // The rows that share its category and stay on the device: emoji recents and tone (the pinned order is protocol
         // 3's, the read-here marks and the private reading choice are protocol 7's: ProtocolSharedReadChecks).
         foreach (var row in new[] { "emoji-recents", "emoji-tone" })
             Check(SharedCategories.Match(PrivateState.KeyOf(Profile, "preferences", row), Profile) is null, row + " is shared");
-        Check(SharedCategories.Match(PrivateState.KeyOf(Profile, "preferences", "read-here"), Profile, protocol: 6) is null);
         // Every other category, and the same row under another profile or none.
         foreach (var key in new[] { "cache:" + new string('A', 64), "draft-unfiled:x", "merges:x", "preferences:", "quick-replies" })
             Check(SharedCategories.Match(key, Profile) is null, key + " is shared");
@@ -280,8 +272,8 @@ internal static class ProtocolSharedStateChecks
         var mixed = await proxy.PutAsync(new StatePutParams("op-mixed", [new SharedWrite(QuickKey, value), new SharedWrite(refusedKeys[0], value)]));
         Check(mixed is { Rev: 1 } && mixed.Results.Select(result => result.Status).SequenceEqual([SharedWriteStatus.Written, SharedWriteStatus.Refused]));
         Check(changes.Count == 1 && changes[0].Rows.Single().Key == QuickKey && (await store.GetAsync(new StateGetParams([refusedKeys[0]]))).Rows.Count == 0);
-        // A version 1 caller shares no category at all.
-        Check((await store.PutAsync(new StatePutParams("op-old-version", [new SharedWrite(QuickKey, value)]), protocol: 1)).Results.Single().Status == SharedWriteStatus.Refused);
+        // A caller below the version that brought the key's category is refused too.
+        Check((await store.PutAsync(new StatePutParams("op-old-version", [new SharedWrite(QuickKey, value)]), protocol: SharedCategories.QuickReplies.Since - 1)).Results.Single().Status == SharedWriteStatus.Refused);
 
         // The shapes: no writes, too many, the same key twice, a negative ifRev, no operation id. Refused at the door
         // (invalid_request), never recorded.
@@ -309,7 +301,7 @@ internal static class ProtocolSharedStateChecks
         Check(lines.Has("^shared put refused reason=key n=1$") && lines.Has("^shared put refused reason=shape$") && lines.Has("^shared put refused reason=reused$"));
         Check(lines.All.All(line => Regex.IsMatch(line, "^shared (store created|put repeat|put refused reason=key n=\\d+|(put|get) refused reason=(shape|reused))$")), all);
         Check(!all.Contains("marker", StringComparison.Ordinal) && !all.Contains(QuickKey[12..30], StringComparison.Ordinal) && !all.Contains("op-", StringComparison.Ordinal));
-        Console.WriteLine("PASS The host answers refused, alone and telling nothing of its row, for a per-device key, the rows beside the shared one, the shared row under another profile and any key from a version 1 caller; refuses batches of the wrong shape at the door without taking their id; refuses a reused id and an oversized value; and logs none of them");
+        Console.WriteLine("PASS The host answers refused, alone and telling nothing of its row, for a per-device key, the rows beside the shared one, the shared row under another profile and a key from a caller below its category's version; refuses batches of the wrong shape at the door without taking their id; refuses a reused id and an oversized value; and logs none of them");
     }
 
     // ---- The store ----
@@ -949,63 +941,6 @@ internal static class ProtocolSharedStateChecks
         Check(Payload(replicaDb, New(dismissed)) is (true, null) && Payload(replicaDb, Old(dismissed)) is (false, _), "the dismissal under the older name lost to the renamed row");
         Check(Payload(replicaDb, New(other)) is (true, { } same) && same.SequenceEqual("{}"u8.ToArray()) && Payload(replicaDb, Old(other)) is (false, _), "an equal rev did not keep the renamed row");
         Console.WriteLine("PASS The refused sends' older name (outbox:) is renamed once, in place, in state.db and in a replica, with values and revs kept; the carry reads a state.db not opened since without changing it; a second open moves nothing; and where both names are there, state.db and the carry keep the renamed row and a replica the later rev");
-    }
-
-    // The live shared event to a client below 35 names a refused send outbox:, as its sync does, and a client's own
-    // reader takes it as refused:.
-    private static async Task RefusedEventAsync()
-    {
-        using var host = NewHost(ProtocolVersion.RefusedRows - 1);
-        var raw = new List<string>();
-        var channel = new Recording(await host.Connect(CancellationToken.None), raw);
-        using var client = new ProtocolClient(channel, "0.0.0-test");
-        var heard = new List<string>();
-        client.SharedChanged += (_, change) => { lock (heard) heard.AddRange(change.Rows.Select(row => row.Key)); };
-        using var stop = new CancellationTokenSource();
-        var feed = new RealtimeFeedProxy(client) { RetryDelay = TimeSpan.FromMilliseconds(20) }.RunAsync((_, _) => Task.CompletedTask, stop.Token);
-        await client.CallAsync<StateSyncParams, StateSyncResult>(ProtocolMethods.StateSync, new StateSyncParams());
-        // The sync can be answered before the feed subscribes, and a feed that subscribes after a commit starts past it.
-        await host.SubscribedAsync(0);
-        Check(client.Version == ProtocolVersion.RefusedRows - 1);
-        var key = SharedCategories.Refused.KeyOf(Profile, "op-event");
-        var older = SharedCategories.ToWire(key, ProtocolVersion.RefusedRows - 1);
-        await host.Store.WriteOwnBatchAsync([(key, "{\"OperationId\":\"op-event\"}"u8.ToArray())]);
-        await Until(() => { lock (heard) return heard.Contains(key); }, "the refused send's event");
-        await host.Store.WriteOwnBatchAsync([(key, null)]);
-        await Until(() => { lock (raw) return raw.Count(frame => frame.Contains(older, StringComparison.Ordinal)) >= 2; }, "the dismissal's event");
-        lock (raw) Check(raw.Any(frame => frame.Contains(older, StringComparison.Ordinal)) && !raw.Any(frame => frame.Contains(key, StringComparison.Ordinal)),
-            "a client below 35 was sent the refused send under its new name");
-        stop.Cancel();
-        try { await feed.WaitAsync(TimeSpan.FromSeconds(2)); } catch (Exception) { }
-        Console.WriteLine("PASS A client below 35 is sent a refused send and its dismissal as outbox: in the live shared event, and its reader takes them as refused:");
-    }
-
-    // A connection that keeps a copy of every frame it reads.
-    private sealed class Recording : IFrameChannel
-    {
-        private readonly IFrameChannel inner;
-        private readonly System.Threading.Channels.Channel<string> copied = System.Threading.Channels.Channel.CreateUnbounded<string>();
-
-        public Recording(IFrameChannel inner, List<string> frames)
-        {
-            this.inner = inner;
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await foreach (var frame in inner.Incoming.ReadAllAsync())
-                    {
-                        lock (frames) frames.Add(frame);
-                        await copied.Writer.WriteAsync(frame);
-                    }
-                }
-                finally { copied.Writer.TryComplete(); }
-            });
-        }
-
-        public System.Threading.Channels.ChannelReader<string> Incoming => copied.Reader;
-        public ValueTask SendAsync(string frame, CancellationToken cancellationToken = default) => inner.SendAsync(frame, cancellationToken);
-        public void Close() => inner.Close();
     }
 
     private static (bool Found, byte[]? Payload) Payload(string file, string key)

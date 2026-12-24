@@ -7,10 +7,10 @@ namespace MessageLink.Protocol;
 // encryption, RFC 8291), so Firebase carries only ciphertext of one padded size. A server without the project offers
 // nothing, and a phone then asks for nothing. Neither call sends anything to a service; `push.register` is per device,
 // so it is answered only on a network connection. A phone whose package the project lacks reports it with
-// `push.register` and an empty token: kept beside the device for the server's page, never a push target. Protocol 27
-// adds `push.testShown` (the phone showed the server's test push) and `push.status` (how the server's pushes stand, for
-// Manage server), and the `push` account signal (pushes turned on, or the files replaced: an open phone asks for the
-// offer again).
+// `push.register` and an empty token: kept beside the device for the server's page, never a push target.
+// `push.testShown` says the phone showed the server's test push, and `push.status` how the server's pushes stand, for
+// Manage server. The `push` account signal says pushes were turned on, or the files replaced: an open phone asks for
+// the offer again.
 public static partial class ProtocolMethods
 {
     public const string PushOffer = "push.offer";
@@ -20,10 +20,10 @@ public static partial class ProtocolMethods
 
     private static Entry[] PushEntries() =>
     [
-        new(PushOffer, "IPushService.OfferAsync", null, typeof(PushOffer), ProtocolVersion.Push),
-        new(PushRegister, "IPushService.RegisterAsync", typeof(PushRegisterParams), typeof(Done), ProtocolVersion.Push),
-        new(PushTestShown, "IPushService.TestShownAsync", typeof(PushTestShownParams), typeof(Done), ProtocolVersion.PushTest),
-        new(PushStatusRead, "IPushService.StatusAsync", null, typeof(PushStatus), ProtocolVersion.PushTest),
+        new(PushOffer, "IPushService.OfferAsync", null, typeof(PushOffer), ProtocolVersion.Minimum),
+        new(PushRegister, "IPushService.RegisterAsync", typeof(PushRegisterParams), typeof(Done), ProtocolVersion.Minimum),
+        new(PushTestShown, "IPushService.TestShownAsync", typeof(PushTestShownParams), typeof(Done), ProtocolVersion.Minimum),
+        new(PushStatusRead, "IPushService.StatusAsync", null, typeof(PushStatus), ProtocolVersion.Minimum),
     ];
 }
 
@@ -44,12 +44,10 @@ public sealed record PushApp(string Package, string AppId);
 /// with a package the offer lacks is the phone saying the project has no app for it: kept as such, never sent to.
 /// </summary>
 // Opt-in: only a phone that understands a notification-free "sync" push may receive one, and only one that keeps a
-// deadline on the server's silence its hourly "heartbeat" (protocol 36). Older clients and saved registrations default
-// to false. A server below 36 skips <c>Heartbeat</c>, as it skips any member it does not know, and sends none: a phone
-// keeps no deadline on such a server.
+// deadline on the server's silence its hourly "heartbeat". A registration saved before either flag reads it as false.
 public sealed record PushRegisterParams(string Token, string Package, string PublicKey, string Auth, bool BackgroundSync = false, bool Heartbeat = false);
 
-/// <summary>The phone showed the server's test push whose <c>MessageId</c> was <paramref name="Id"/> (protocol 27). At
+/// <summary>The phone showed the server's test push whose <c>MessageId</c> was <paramref name="Id"/>. At
 /// most <see cref="PushLimits.TestId"/> characters.</summary>
 public sealed record PushTestShownParams(string Id);
 
@@ -59,7 +57,7 @@ public static class PushLimits
 }
 
 /// <summary>
-/// How the server's pushes stand (protocol 27), for Manage server: whether they are on, when one last went, and each
+/// How the server's pushes stand, for Manage server: whether they are on, when one last went, and each
 /// phone that matters to them. Names are the devices' own; no token, key or project is in it.
 /// </summary>
 public sealed record PushStatus(bool Available, DateTimeOffset? LastSent = null, IReadOnlyList<PushPhone>? Phones = null)
@@ -145,14 +143,14 @@ public interface IPushService
 {
     Task<PushOffer> OfferAsync(CancellationToken cancellationToken = default);
     Task RegisterAsync(PushRegisterParams registration, CancellationToken cancellationToken = default);
-    /// <summary>The calling phone showed a test push (protocol 27). A test that is not this device's, or not waited on
+    /// <summary>The calling phone showed a test push. A test that is not this device's, or not waited on
     /// any more, is let go without an error.</summary>
     Task TestShownAsync(PushTestShownParams shown, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    /// <summary>How the server's pushes stand (protocol 27).</summary>
+    /// <summary>How the server's pushes stand.</summary>
     Task<PushStatus> StatusAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
 }
 
-/// <summary>A server's pushes as Manage server asks after them (protocol 27). Nothing is kept.</summary>
+/// <summary>A server's pushes as Manage server asks after them. Nothing is kept.</summary>
 public sealed class PushStatusProxy(ProtocolClient client)
 {
     public Task<PushStatus> StatusAsync(CancellationToken cancellationToken = default) => client.CallAsync<PushStatus>(ProtocolMethods.PushStatusRead, cancellationToken);

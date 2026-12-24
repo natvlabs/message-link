@@ -33,9 +33,9 @@ public interface IThreadCopies
 
     /// <summary>
     /// A conversation read ahead of its opening: its saved copy held, then brought up to date from what the server already
-    /// holds (<c>history.sync</c> held only, protocol 34), which reads no service and queues no read behind it. A copy it
+    /// holds (<c>history.sync</c> held only), which reads no service and queues no read behind it. A copy it
     /// answers is current, as after an opening. One the server does not hold yet is refused and left as it was. A server
-    /// below 34 is asked nothing.
+    /// that keeps no whole history is asked nothing.
     /// </summary>
     Task<ReadAhead> ReadAheadAsync(string chatId, CancellationToken cancellationToken = default);
 
@@ -60,7 +60,7 @@ public interface IThreadCopies
 public sealed record ThreadCopyView(IReadOnlyList<ChatMessage> Messages, bool MoreOlder, bool Full, bool Fresh, string Revision);
 
 /// <summary>What a read ahead came to (<see cref="IThreadCopies.ReadAheadAsync"/>): the copy is current; the server did not
-/// hold the conversation, or did not answer; or the server is too old to be asked, and nothing was sent.</summary>
+/// hold the conversation, or did not answer; or the server keeps no whole history, and nothing was sent.</summary>
 public enum ReadAhead { Kept, Refused, NotSupported }
 
 /// <summary>Where a client saves its thread copies between runs, one per conversation.</summary>

@@ -156,10 +156,10 @@ class HermesTest {
         assertEquals(listOf("default", "work"), state.hermes!!.agents.map { it.name })
         assertEquals("key_rejected", state.hermes!!.agents[1].status)
         assertNull(state.hermes!!.agents[1].title)
-        // A host from before 31 says neither.
-        val older = WireJson.decodeFromString(HostState.serializer(), """{"scopes":[],"limits":{"firesScheduled":true}}""")
-        assertFalse(older.limits!!.repeats)
-        assertNull(older.hermes)
+        // A server without Hermes says neither.
+        val without = WireJson.decodeFromString(HostState.serializer(), """{"scopes":[],"limits":{"firesScheduled":true}}""")
+        assertFalse(without.limits!!.repeats)
+        assertNull(without.hermes)
     }
 
     // The wire's names for repeats.create and its answer, as ProtocolMethods.Hermes.cs has them.

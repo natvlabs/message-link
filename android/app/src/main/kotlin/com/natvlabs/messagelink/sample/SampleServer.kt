@@ -136,8 +136,6 @@ import java.util.UUID
 @OptIn(ExperimentalCoroutinesApi::class)
 class SampleServer(
     parent: CoroutineScope, private val pace: Pace = Pace.HUMAN, private val clock: () -> Instant = Instant::now, private val log: (String) -> Unit = {},
-    /** The protocol it answers a connection with: an older one stands in for an older server in the checks. */
-    private val protocol: Int = PROTOCOL,
 ) : InboxServer {
     /** How long the other side takes to receive a message, read it, and answer. */
     data class Pace(val deliveredMs: Long, val readMs: Long, val replyMs: Long) {
@@ -192,7 +190,7 @@ class SampleServer(
         when ((frame["t"] as? JsonPrimitive)?.contentOrNull) {
             "hello" -> {
                 clients += client
-                client.deliver(buildJsonObject { put("t", "hello"); put("protocol", minOf(protocol, PROTOCOL)); put("app", "sample"); put("server", "Message Link sample") }.toString())
+                client.deliver(buildJsonObject { put("t", "hello"); put("protocol", PROTOCOL); put("app", "sample"); put("server", "Message Link sample") }.toString())
             }
             "req" -> {
                 val id = (frame["id"] as? JsonPrimitive)?.contentOrNull ?: return

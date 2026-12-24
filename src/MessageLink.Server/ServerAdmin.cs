@@ -36,7 +36,7 @@ internal sealed record ServerAdminHost(DateTimeOffset Started, string? Channel, 
 internal sealed record MessengerSetAside(Func<Task<string?>> Key, string KeysRoot, TimeProvider Time, string? EncryptedFlag = null);
 
 /// <summary>
-/// A server's administration (protocol 20), the same on the PC and the Linux image: what the server is, the accounts it
+/// A server's administration, the same on the PC and the Linux image: what the server is, the accounts it
 /// holds, and removing one of them. A host gives only its own words and where Messenger's device goes
 /// (<see cref="ServerAdminHost"/>).
 /// <para>
@@ -78,7 +78,7 @@ internal sealed class ServerAdmin(ServerAdmin.Parts parts) : IServerAdmin
     public Action<string, string?>? Ended { get; set; }
 
     public Task<ServerStatus> StatusAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(new ServerStatus(parts.App, ProtocolVersion.Current, ProtocolVersion.Supported, parts.Host.Started, parts.Host.ChromeSandbox?.Invoke(),
+        Task.FromResult(new ServerStatus(parts.App, ProtocolVersion.Current, ProtocolVersion.Minimum, parts.Host.Started, parts.Host.ChromeSandbox?.Invoke(),
             parts.Host.Channel, parts.Host.Revision, parts.Host.Built));
 
     // Every account by its health (ServerAccountList); Google and Voice only where the server runs them.

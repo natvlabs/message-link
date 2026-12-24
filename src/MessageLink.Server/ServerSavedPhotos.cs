@@ -5,7 +5,7 @@ using MessageLink.Protocol;
 namespace MessageLink.Server;
 
 /// <summary>
-/// The originals of the saved messages' photos, kept by the server for every device (protocol 8). A device that saves a
+/// The originals of the saved messages' photos, kept by the server for every device. A device that saves a
 /// message writes its row into the shared state; the server, which is always there, keeps the full-size copy of each
 /// photo in the row through its own <see cref="SavedPhotos"/> (read once through the media reader as opening it would
 /// read it, kept once however many saved messages show it, within the same 1 GB), and lets it go when the row is

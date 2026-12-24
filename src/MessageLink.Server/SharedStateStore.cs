@@ -1183,8 +1183,7 @@ public sealed class SharedStateStore : ISharedState
     /// <summary>
     /// Before protocol 35 the refused sends were filed as <c>outbox:</c>, a name that means a client's sends on their
     /// way. Their rows, tombstones included, take the new name in one transaction, the same rev, value and digest, so
-    /// every client's position still holds: a client below 35 is handed them under the old name
-    /// (SharedCategories.ToWire) and one of 35 meets them as it renamed its own copy. Nothing else here holds the name:
+    /// every client's position still holds: each renames its own copy the same way. Nothing else here holds the name:
     /// the retired table keeps digests of ids that are not keys (ServerUnsettledSends.RetirementId). Running again
     /// finds nothing to rename; an interrupted run commits nothing. A row a rolled-back build wrote under the old name
     /// after a rename replaces the renamed one, being the later write.

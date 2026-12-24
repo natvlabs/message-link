@@ -162,7 +162,7 @@ internal sealed partial class NetworkServer : IAsyncDisposable
     /// without them.</summary>
     internal PushRegistry? PushRegistrations { get; private set; }
 
-    /// <summary>Contacts saved through the phone (protocol 29), for the harness; null on a server started without
+    /// <summary>Contacts saved through the phone, for the harness; null on a server started without
     /// them.</summary>
     internal PhoneContactsQueue? PhoneContacts { get; private set; }
 
@@ -305,7 +305,7 @@ internal sealed partial class NetworkServer : IAsyncDisposable
         // How they are doing, for the page's card and push.status.
         var health = new PushHealth(options.Time, options.Log);
         var presence = new DevicePresence();
-        // Contacts saved through the phone (protocol 29): the phone that saves them is woken with its own push, kind
+        // Contacts saved through the phone: the phone that saves them is woken with its own push, kind
         // contacts, and every open device hears the signal.
         var contacts = await PhoneContactsQueue.LoadAsync(options.DataFolder, options.Protector, devices.Has,
             id => devices.List(null).FirstOrDefault(device => device.Id == id)?.Name, presence.Connected, presence.InFront,
@@ -351,8 +351,7 @@ internal sealed partial class NetworkServer : IAsyncDisposable
             foreach (var registration in pushes.All().Where(registration => registration.At < changedAt)) _ = pushes.RemoveAsync(registration.DeviceId, "project_changed", registration.Token);
         };
         // Pushes turned on, or the files replaced: the reports of a missing app were about the old files, and every
-        // open phone of 27 or later is told to ask for the offer again, so it signs up now rather than at its next
-        // connection.
+        // open phone is told to ask for the offer again, so it signs up now rather than at its next connection.
         pushSwitch.Installed += () =>
         {
             _ = pushes.ClearMissingAsync();
@@ -383,7 +382,7 @@ internal sealed partial class NetworkServer : IAsyncDisposable
         return host;
     }
 
-    // A phone that saves contacts woken to take what waits (protocol 29): kind contacts, which names nothing, sealed to
+    // A phone that saves contacts woken to take what waits: kind contacts, which names nothing, sealed to
     // its key like every push. A phone built before it opens it and does nothing. Whether one went; a phone Google says
     // is gone is forgotten, as the notifier does.
     private static async Task<bool> WakeForContactsAsync(PushSwitch transport, PushRegistry registry, PushHealth health, string deviceId, bool urgent, Action<string> log)

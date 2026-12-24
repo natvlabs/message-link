@@ -1,7 +1,7 @@
 namespace MessageLink.Protocol;
 
 /// <summary>A server's administration as the server's owner asks for it (<c>host.status</c>, <c>host.accounts</c>,
-/// <c>host.removeAccount</c>, protocol 20). Nothing is kept.</summary>
+/// <c>host.removeAccount</c>). Nothing is kept.</summary>
 public sealed class ServerAdminProxy(ProtocolClient client) : IServerAdmin
 {
     public Task<ServerStatus> StatusAsync(CancellationToken cancellationToken = default) => client.CallAsync<ServerStatus>(ProtocolMethods.ServerStatusRead, cancellationToken);
@@ -15,8 +15,7 @@ public sealed class ServerAdminProxy(ProtocolClient client) : IServerAdmin
         client.MutateAsync<AccountRemoveParams, AccountRemoved>(ProtocolMethods.ServerAccountRemove, new AccountRemoveParams(Guid.NewGuid().ToString("N"), provider, key), cancellationToken);
 }
 
-/// <summary>A server's paired devices as a device asks for them (<c>devices.*</c>; <c>devices.rename</c> from protocol
-/// 20). Nothing is kept.</summary>
+/// <summary>A server's paired devices as a device asks for them (<c>devices.*</c>). Nothing is kept.</summary>
 public sealed class PairedDevicesProxy(ProtocolClient client) : IPairedDevices
 {
     public Task<IReadOnlyList<PairedDevice>> ListAsync(CancellationToken cancellationToken = default) =>

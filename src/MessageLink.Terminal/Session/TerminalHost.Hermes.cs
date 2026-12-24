@@ -7,16 +7,14 @@ using MessageLink.Protocol;
 
 namespace MessageLink.Terminal.Session;
 
-// Hermes over the server (protocol 31): New conversation and the server's repeats, each a journaled mutation asked once and never retried. The
+// Hermes over the server: New conversation and the server's repeats, each a journaled mutation asked once and never retried. The
 // repeats are the repeats module (RepeatServerLink), shared with the window, which reads the replica's repeat: rows (asking the server nothing) and sorts each command's outcome.
 // Setting Hermes up is the server page's, not mlink's.
 internal sealed partial class TerminalHost
 {
-    private bool SpeaksRepeats => Link.Client.Speaks(ProtocolMethods.RepeatsCreate) is true;
-
     public async Task<ConsoleActionResult> NewHermesConversationAsync(string chatId)
     {
-        if (Link.Client.Speaks(ProtocolMethods.AccountsHermesNewConversation) is not true || !HermesIds.Owns(chatId)) return ConsoleActionResult.Unavailable;
+        if (!HermesIds.Owns(chatId)) return ConsoleActionResult.Unavailable;
         try
         {
             await new HermesAccountProxy(Link.Client, State).NewConversationAsync(chatId);
@@ -31,10 +29,10 @@ internal sealed partial class TerminalHost
         }
     }
 
-    // Protocol 32: a command Hermes holds, answered once and never retried. The server says how the request stands afterwards.
+    // A command Hermes holds, answered once and never retried. The server says how the request stands afterwards.
     public async Task<ConsoleApprovalResult> AnswerHermesApprovalAsync(string chatId, string messageId, bool approve)
     {
-        if (Link.Client.Speaks(ProtocolMethods.AccountsHermesAnswerApproval) is not true || !HermesIds.Owns(chatId)) return ConsoleApprovalResult.Unavailable;
+        if (!HermesIds.Owns(chatId)) return ConsoleApprovalResult.Unavailable;
         try
         {
             var state = await new HermesAccountProxy(Link.Client, State).AnswerApprovalAsync(chatId, messageId, approve);
@@ -49,15 +47,15 @@ internal sealed partial class TerminalHost
         }
     }
 
-    public bool KeepsRepeats => SpeaksRepeats && State.Limits.Repeats;
+    public bool KeepsRepeats => State.Limits.Repeats;
 
     // The repeats of a conversation, made the first time one is asked for; the console orders them.
     public async Task<IReadOnlyList<RepeatingSend>> RepeatsAsync(string chatId) =>
-        SpeaksRepeats && RepeatServerLink.Offers(chatId, State.Limits) ? await parts.Repeats().ReadAsync(chatId) : [];
+        RepeatServerLink.Offers(chatId, State.Limits) ? await parts.Repeats().ReadAsync(chatId) : [];
 
     public async Task<ConsoleRepeatResult> CreateRepeatAsync(string chatId, string text, int days, int minute)
     {
-        if (!SpeaksRepeats || !RepeatServerLink.Offers(chatId, State.Limits)) return ConsoleRepeatResult.Unavailable;
+        if (!RepeatServerLink.Offers(chatId, State.Limits)) return ConsoleRepeatResult.Unavailable;
         return Said("create", await parts.Repeats().CreateAsync(chatId, text, days, minute));
     }
 

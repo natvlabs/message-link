@@ -9,7 +9,7 @@ using MessageLink.Protocol;
 namespace MessageLink.App.Views;
 
 /// <summary>
-/// Add to contacts…: a contact saved by a joined phone into its Google account (PhoneContacts, protocol 29), which names the person in Google Messages and
+/// Add to contacts…: a contact saved by a joined phone into its Google account (PhoneContacts), which names the person in Google Messages and
 /// Google Voice on every device once Google syncs it. Offered in the conversation header's menu and the conversation list's, for one person with a number,
 /// while a phone with "Save contacts from your PC" on is joined to the server this PC uses.
 /// </summary>

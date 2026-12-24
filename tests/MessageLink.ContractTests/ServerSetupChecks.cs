@@ -123,9 +123,10 @@ internal static class ServerSetupChecks
     private static ClientToken TokenOf(Pc pc, IStateProtector protector) => new(Folder(pc.Root), protector, RemoteServer.TokenFile);
     private static ServerBinding BindingOf(Pc pc, IStateProtector protector) => new(Path.Combine(Folder(pc.Root), RemoteServer.ServerFile), protector);
 
-    private static Task<ConnectResult> ConnectAsync(Pc pc, SpyProtector spy, Lines log, string address, string fingerprint, string? code) =>
+    private static Task<ConnectResult> ConnectAsync(Pc pc, SpyProtector spy, Lines log, string address, string fingerprint, string? code,
+        Func<string, CancellationToken, Task<byte[]>>? claim = null) =>
         ServerSetup.ConnectAsync(address, fingerprint, code, new SavedServerStore(Folder(pc.Root), spy), TokenOf(pc, spy), BindingOf(pc, spy), "0.0.0-test", "Test PC", log.Add,
-            limit: Patience);
+            claim: claim, limit: Patience);
 
     private static async Task ConnectingAsync()
     {
@@ -174,18 +175,20 @@ internal static class ServerSetupChecks
             Check((await ConnectAsync(pc, spy, log, goneAddress, goneFingerprint, goneCode)).Outcome == ConnectOutcome.NotReached && await store.ReadAsync() is null, "a stopped server connected");
         }
 
-        // A server whose greeting refuses this PC's version: paired (the code is spent, so the token is kept) but not
-        // saved, and the next try needs no code. A server older than this PC accepts is refused the same way
-        // (ProtocolTransportChecks).
+        // A server older than this PC accepts is refused at the pairing's own greeting, before the code is asked of it:
+        // nothing is saved and no token is kept.
         using (var olderPc = new Pc())
-        await using (var older = new Server(extend: services => services with { RequiredProtocol = () => ProtocolVersion.Current + 1 }))
+        await using (var older = new MlinkConnectionChecks.Upgrading(refuseVersion: false, answers: ProtocolVersion.OldestServer - 1))
         {
-            await older.StartAsync();
             var olderStore = new SavedServerStore(Folder(olderPc.Root), spy);
-            var (olderAddress, olderFingerprint) = ($"wss://127.0.0.1:{older.Socket.Port}", Convert.ToHexStringLower(older.Pin));
-            var tooOld = await ConnectAsync(olderPc, spy, log, olderAddress, olderFingerprint, older.Code());
-            Check(tooOld.Outcome == ConnectOutcome.TooOld && await olderStore.ReadAsync() is null && await TokenOf(olderPc, spy).ReadAsync() is not null, tooOld.Outcome.ToString());
+            var (olderAddress, olderFingerprint) = ($"wss://127.0.0.1:{older.Port}", older.Fingerprint);
+            var tooOld = await ConnectAsync(olderPc, spy, log, olderAddress, olderFingerprint, "ABCDE-FGHJK");
+            Check(tooOld.Outcome == ConnectOutcome.TooOld && await olderStore.ReadAsync() is null && !File.Exists(TokenOf(olderPc, spy).Path), tooOld.Outcome.ToString());
             Check(tooOld.Sentence.Contains("Update the server", StringComparison.Ordinal) && tooOld.Sentence != new ConnectResult(ConnectOutcome.NotReached).Sentence, "too old has no sentence of its own");
+            // Refused only at the check after pairing: the code is spent, so the token is kept, and the next try needs no
+            // code.
+            var kept = await ConnectAsync(olderPc, spy, log, olderAddress, olderFingerprint, "ABCDE-FGHJK", claim: (_, _) => Task.FromResult(new byte[ClientToken.Length]));
+            Check(kept.Outcome == ConnectOutcome.TooOld && await olderStore.ReadAsync() is null && await TokenOf(olderPc, spy).ReadAsync() is not null, kept.Outcome.ToString());
             Check((await ConnectAsync(olderPc, spy, log, olderAddress, olderFingerprint, null)).Outcome == ConnectOutcome.TooOld && await olderStore.ReadAsync() is null,
                 "the kept token was not tried again");
         }
@@ -201,7 +204,7 @@ internal static class ServerSetupChecks
         // Nothing logged names the server or its secrets: words and outcomes only.
         Check(log.All.All(line => !line.Contains("127.0.0.1", StringComparison.Ordinal) && !line.Contains(fingerprint, StringComparison.OrdinalIgnoreCase) && !line.Contains("WRONG-CODE", StringComparison.Ordinal)
             && !line.Contains(server.Socket.Port.ToString(), StringComparison.Ordinal)), "a log line names the server");
-        Check(log.Count("^server setup connect outcome=connected$") == 2 && log.Count("^server setup connect outcome=tooold$") == 2 && log.Count("^server setup connect outcome=coderefused$") == 1, string.Join(" | ", log.All));
+        Check(log.Count("^server setup connect outcome=connected$") == 2 && log.Count("^server setup connect outcome=tooold$") == 3 && log.Count("^server setup connect outcome=coderefused$") == 1, string.Join(" | ", log.All));
         Console.WriteLine("PASS Connect pairs once and checks the server before saving anything: bad input, a wrong code, another fingerprint, a stopped server and a server too old each leave nothing saved and have a sentence of their own; the code is never kept or logged");
     }
 
@@ -259,14 +262,14 @@ internal static class ServerSetupChecks
         foreach (var (thrown, outcome) in new (Exception, JoinOutcome)[] { (new JoinDeclinedException(), JoinOutcome.Declined), (new JoinExpiredException(), JoinOutcome.Expired),
             (new JoinNotOfferedException(), JoinOutcome.NotOffered), (new JoinNotOfferedException(noApprover: true), JoinOutcome.NoApprover), (new JoinNotOfferedException(notHome: true), JoinOutcome.NotHome),
             (new JoinUntrustedException(), JoinOutcome.Untrusted), (new JoinFinishMismatchException(), JoinOutcome.FinishMismatch), (new PairingPacedException(), JoinOutcome.Busy),
-            (new InvalidOperationException(JoinWords.Failed), JoinOutcome.Failed),
+            (new InvalidOperationException(JoinWords.Failed), JoinOutcome.Failed), (new MessageLink.Core.Backend.BackendException(MessageLink.Core.Backend.BackendFailure.InvalidResponse, Sentence.Of(ProtocolClient.VersionSentence)), JoinOutcome.TooOld),
             (new IOException("gone"), JoinOutcome.NotReached), (new InvalidDataException("odd"), JoinOutcome.NotReached) })
         {
             var result = await Fails(thrown);
             Check(result.Outcome == outcome && result.Server is null && await otherStore.ReadAsync() is null && !File.Exists(TokenOf(other, spy).Path), $"{thrown.GetType().Name} became {result.Outcome}");
             sentences.Add(result.Sentence);
         }
-        Check(sentences.Count == 10, "two outcomes share a sentence");
+        Check(sentences.Count == 11, "two outcomes share a sentence");
         // A key this PC cannot keep is never said to be kept: the join stops there (the server then removes the
         // device), and nothing is saved.
         var unkept = await ServerSetup.JoinAsync("127.0.0.1:1", otherStore, TokenOf(other, new Refusing()), BindingOf(other, new Refusing()), "0.0.0-test", "Test PC", log.Add, _ => { },

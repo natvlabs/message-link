@@ -31,23 +31,23 @@ public enum WindowReads
 /// <param name="DrawsPhotosAtOnce">Several still photos can all be drawn the moment Send is pressed (Google
 /// Messages).</param>
 /// <param name="WaitsOnSignIn">The service stopped for authorization and waits on the user to sign in again, until it
-/// connects. Appended: a client that does not know it skips it, and a server from before it says false.</param>
+/// connects.</param>
 /// <param name="Health">The account's health, an <see cref="AccountHealthWords"/> word; with
 /// <paramref name="Reason"/>, an <see cref="AccountHealthReasons"/> word or none. <paramref name="Connected"/>,
 /// <paramref name="Configured"/>, <paramref name="NeedsSignInOnly"/> and <paramref name="WaitsOnSignIn"/> are said from
-/// it for older clients. A server from before it sends neither, and a client then reads the flags.</param>
+/// it too, for a client that does not know a newer server's word.</param>
 public sealed record ScopeState(string Scope, bool Connected, bool Configured, bool NeedsSignInOnly = false, bool HoldsPartialCopies = false,
     WindowReads WindowReads = WindowReads.Never, bool CanSave = false, bool DrawsPhotosAtOnce = false, bool WaitsOnSignIn = false,
     string? Health = null, string? Reason = null)
 {
-    /// <summary>The scope's state for one account's health: the words on the wire and the flags older clients read.</summary>
+    /// <summary>The scope's state for one account's health: its words on the wire, and the flags that say the same.</summary>
     public static ScopeState For(string scope, AccountHealth health) => new(scope, health.IsConnected, health.State != AccountHealthState.NotSetUp,
         NeedsSignInOnly: health is { State: AccountHealthState.WaitsOnSignIn, Reason: AccountHealthReasons.SignInExpired }, WaitsOnSignIn: health.WaitsOnUser,
         Health: AccountHealthWords.Of(health.State), Reason: health.Reason);
 
-    /// <summary>The account's health as this row says it: its own words, or for a server from before them, its flags. That
-    /// server set NeedsSignInOnly for Google's refused sign-in while a refresh might still renew it, and a stop only once
-    /// it could not; Google's stop without it was the phone removing the pairing.</summary>
+    /// <summary>The account's health as this row says it: its own words, or its flags where it has no word this build
+    /// knows. NeedsSignInOnly alone is Google's refused sign-in while a refresh might still renew it, and with a stop one
+    /// that no refresh can; Google's stop without it is the phone removing the pairing.</summary>
     public AccountHealth AccountHealth => AccountHealthWords.Parse(Health) is { } state ? new(state, Reason)
         : Connected ? Core.Services.AccountHealth.Connected
         : !Configured ? Core.Services.AccountHealth.NotSetUp
@@ -93,23 +93,20 @@ public static class AccountHealthWords
 /// <param name="VoiceAbsent">The same for Google Voice.</param>
 /// <param name="InstagramAbsent">The same for Instagram.</param>
 /// <param name="UnarchivesChats">This server returns every archived conversation and merge to the inbox when a message
-/// arrives in it. No client reads it now; an app installed from before the server took every one reads it to leave
-/// the one-to-one conversations to it.</param>
-/// <param name="FiresScheduled">This server keeps and fires its clients' scheduled sends itself (protocol 9): it serves
-/// <c>scheduled.*</c> and writes the <c>scheduled:</c> rows. False (a host from before the flag) means the client keeps
-/// and fires its own. A client of a host of 9 or later never fires one itself whatever this says; the flag only tells
-/// it whether the server can take a new one.</param>
-/// <param name="ChromeOutOfDate">The Chrome this host signs Google Messages in through (protocol 14) is older than the
+/// arrives in it. No client reads it.</param>
+/// <param name="FiresScheduled">This server keeps and fires its clients' scheduled sends itself: it serves
+/// <c>scheduled.*</c> and writes the <c>scheduled:</c> rows. A client never fires one itself whatever this says; the
+/// flag only tells it whether the server can take a new one.</param>
+/// <param name="ChromeOutOfDate">The Chrome this host signs Google Messages in through is older than the
 /// server's image was meant to keep it (21 days since the image was built), so the client says in Settings that the
-/// server should be reinstalled. False (a host from before the flag, or one with no such Chrome) says nothing.</param>
+/// server should be reinstalled. False, also for a host with no such Chrome, says nothing.</param>
 /// <param name="MakesVideoStills">This server makes the still for a video whose service sent none, so reading the
 /// video's picture returns a frame of it. False (a host from before the flag, or one that can't) means a client that can
 /// makes its own.</param>
 public sealed record ServerLimits(bool HasLocalActionOptions = false, int MaxFirstMessageLength = 0, int GroupNameMaximum = 0, int AddMaximum = 0, int BatchItemLimit = 0,
     bool GoogleAbsent = false, bool VoiceAbsent = false, bool InstagramAbsent = false, bool UnarchivesChats = false, bool FiresScheduled = false,
     bool ChromeOutOfDate = false,
-    // Protocol 31: this server keeps and fires repeating sends (repeats.*), Hermes threads only. False: none are
-    // offered.
+    // This server keeps and fires repeating sends (repeats.*), Hermes threads only. False: none are offered.
     bool Repeats = false, bool MakesVideoStills = false);
 
 /// <summary>Typing, in aggregate: the flags <c>ITypingService.CanReceive</c> and <c>CanSend</c> answer, which
@@ -137,8 +134,7 @@ public sealed record AccountRevisions(int Messenger = 0, int Instagram = 0, int 
 public sealed record ServerState(IReadOnlyList<ScopeState> Scopes, MessengerAccountState Messenger, InstagramAccountState Instagram,
     GoogleMessagesAccountState Google, IReadOnlyList<GoogleVoiceAccountState> Voice, IReadOnlyList<string> VoiceKnownKeys, ServerLimits Limits,
     TypingState Typing, AccountRevisions Revisions, ServerIdentity? Identity = null,
-    // Protocol 31: Hermes, when the host runs it: the address and each profile's name, title and state. Never a key.
-    // Appended.
+    // Hermes, when the host runs it: the address and each profile's name, title and state. Never a key. Appended.
     HermesAccountState? Hermes = null);
 
 /// <summary>

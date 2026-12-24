@@ -3,7 +3,7 @@ using MessageLink.Core.Services;
 
 namespace MessageLink.Protocol;
 
-// Scheduled sends on the server (protocol version 9). A server holds the
+// Scheduled sends on the server. A server holds the
 // schedule and fires it itself, so a message goes at its time with every client closed, and goes once however many clients are looking at it. Its clients draw
 // the rows (`scheduled:<H(profile, id)>`, a SharedCategories category only the server writes) from their replica and change them only through these four
 // journaled methods; none of them ever queues offline, so a client that is not connected is refused as a send is.
@@ -30,22 +30,18 @@ public static partial class ProtocolMethods
     public const string ScheduledSendNow = "scheduled.sendNow";
     /// <summary>
     /// Removes a send of unknown outcome or failed from the shared state (<c>refused:</c>), for every client. Nothing
-    /// is sent: it only says the person has seen it. The method's name is the one protocol 9 gave it, when the refused
-    /// sends were filed as <c>outbox:</c>; every client of the window calls it by that name.
+    /// is sent: it only says the person has seen it. The method keeps the name it had when the refused sends were filed
+    /// as <c>outbox:</c>.
     /// </summary>
     public const string RefusedDismiss = "outbox.dismiss";
 
-    /// <summary>Photos and files in a create (<see cref="ScheduledCreateParams.Files"/>): a server below 37 reads past
-    /// them and keeps the words alone, answering done.</summary>
-    public static readonly Feature ScheduledCreateFiles = new(ScheduledCreate, "files", ProtocolVersion.ScheduledFiles);
-
     private static Entry[] ScheduledEntries() =>
     [
-        new(ScheduledCreate, "IScheduledCommands.CreateAsync", typeof(ScheduledCreateParams), typeof(ScheduledAnswer), ProtocolVersion.ServerScheduled, true),
-        new(ScheduledEdit, "IScheduledCommands.EditAsync", typeof(ScheduledCommandParams), typeof(ScheduledAnswer), ProtocolVersion.ServerScheduled, true),
-        new(ScheduledCancel, "IScheduledCommands.CancelAsync", typeof(ScheduledCommandParams), typeof(ScheduledAnswer), ProtocolVersion.ServerScheduled, true),
-        new(ScheduledSendNow, "IScheduledCommands.SendNowAsync", typeof(ScheduledCommandParams), typeof(ScheduledAnswer), ProtocolVersion.ServerScheduled, true),
-        new(RefusedDismiss, "IScheduledCommands.DismissAsync", typeof(RefusedDismissParams), typeof(Done), ProtocolVersion.ServerScheduled, true),
+        new(ScheduledCreate, "IScheduledCommands.CreateAsync", typeof(ScheduledCreateParams), typeof(ScheduledAnswer), ProtocolVersion.Minimum, true),
+        new(ScheduledEdit, "IScheduledCommands.EditAsync", typeof(ScheduledCommandParams), typeof(ScheduledAnswer), ProtocolVersion.Minimum, true),
+        new(ScheduledCancel, "IScheduledCommands.CancelAsync", typeof(ScheduledCommandParams), typeof(ScheduledAnswer), ProtocolVersion.Minimum, true),
+        new(ScheduledSendNow, "IScheduledCommands.SendNowAsync", typeof(ScheduledCommandParams), typeof(ScheduledAnswer), ProtocolVersion.Minimum, true),
+        new(RefusedDismiss, "IScheduledCommands.DismissAsync", typeof(RefusedDismissParams), typeof(Done), ProtocolVersion.Minimum, true),
     ];
 }
 
@@ -86,7 +82,7 @@ public sealed record ScheduledCreateParams(string ClientOpId, string ChatId, str
     : MutationParams(ClientOpId);
 
 /// <summary>
-/// A file a scheduled message carries (protocol 37): a finished upload (<c>media.upload*</c>), which the create claims
+/// A file a scheduled message carries: a finished upload (<c>media.upload*</c>), which the create claims
 /// and the server keeps until the message leaves its schedule, and the photo's size as the sender measured it, so other
 /// devices draw its tile in shape before reading it.
 /// </summary>
@@ -105,8 +101,8 @@ public sealed record ScheduledCommandParams(string ClientOpId, string Id, long I
 public sealed record RefusedDismissParams(string ClientOpId, string OperationId) : MutationParams(ClientOpId);
 
 /// <summary>
-/// What <c>scheduled.edit</c> hands back for the composer: the words still to go, and (protocol 37) the files still to
-/// go by their place in the row's <c>Files</c>. The server keeps nothing of a message taken back, so a client reads the
+/// What <c>scheduled.edit</c> hands back for the composer: the words still to go, and the files still to go by their
+/// place in the row's <c>Files</c>. The server keeps nothing of a message taken back, so a client reads the
 /// files (<c>media.read</c> by <c>ScheduledFiles.IdOf</c>) before it asks for the edit.
 /// </summary>
 public sealed record ScheduledText(string ChatId, string Text, DateTimeOffset Due, string? ReplyToId = null, string? ReplyPreview = null, IReadOnlyList<ScheduledPlacedFile>? Files = null);
@@ -140,32 +136,9 @@ public interface IScheduledCommands
     /// sends.</summary>
     Task<Done> DismissAsync(RefusedDismissParams request, CancellationToken cancellationToken = default);
     /// <summary>
-    /// A scheduled message's file (protocol 37), for <c>media.read</c> of <see cref="ScheduledFiles.IdOf"/>: its bytes
+    /// A scheduled message's file, for <c>media.read</c> of <see cref="ScheduledFiles.IdOf"/>: its bytes
     /// while the message is in the schedule, null once it is not (or the schedule keeps no files). Reads nothing from a
     /// service and changes nothing.
     /// </summary>
     Task<byte[]?> ReadFileAsync(string messageId, int place, CancellationToken cancellationToken = default) => Task.FromResult<byte[]?>(null);
-    /// <summary>
-    /// <see cref="EditAsync(ScheduledCommandParams, CancellationToken)"/> for a client of an older version
-    /// (<see cref="ScheduledClientLimits"/>): a message in a conversation it may not write to (below 31: Hermes's), or
-    /// one with files (below 37, which would lose them), is answered refused with the limit's sentence. Looked at under
-    /// the message's own gate, so no other command on it (a cancel whose failed save puts it back) runs between the
-    /// look and the act. A schedule that cannot look there refuses every one.
-    /// </summary>
-    Task<ScheduledAnswer> EditAsync(ScheduledCommandParams request, ScheduledClientLimits limits, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new ScheduledAnswer(ScheduledStatuses.Refused, Message: limits.ChatRefusal));
-    /// <summary><see cref="SendNowAsync(ScheduledCommandParams, CancellationToken)"/> under the conversations line
-    /// alone: the server sends a message with files, files and all, whichever client asks.</summary>
-    Task<ScheduledAnswer> SendNowAsync(ScheduledCommandParams request, ScheduledClientLimits limits, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new ScheduledAnswer(ScheduledStatuses.Refused, Message: limits.ChatRefusal));
-}
-
-/// <summary>
-/// What a client of an older version may not do to the schedule: write to a conversation <see cref="RefusesChat"/>
-/// names (below 31, Hermes's), answered <see cref="ChatRefusal"/>; and, with <see cref="RefusesFiles"/> (below 37),
-/// take back a message with files, which it has no way to hold, answered <see cref="FilesRefusal"/>.
-/// </summary>
-public sealed record ScheduledClientLimits(Func<string, bool> RefusesChat, Sentence ChatRefusal, bool RefusesFiles)
-{
-    public static readonly Sentence FilesRefusal = Sentence.Of("Update Message Link to edit this message.");
 }

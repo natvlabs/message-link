@@ -51,7 +51,6 @@ internal static class MultipleAccountChecks
         await using var set = await AccountSet.OpenAsync();
         var (root, protector, tokens, state, disk, google, messenger, presence, instagram, keeper, idle, pool) =
             (set.Root, set.Protector, set.Tokens, set.State, set.Disk, set.Google, set.Messenger, set.Presence, set.Instagram, set.Keeper, set.Idle, set.Pool);
-        Check(!pool.RequiresAccountProtocol);
         // The first account of each service is an entry like an added one, in the original slot, with no session and
         // nothing saved for it.
         Check(pool.Live.Count == 3 && pool.Live.All(account => account.Slot.Key is null) && pool.Added.Count == 0
@@ -93,22 +92,22 @@ internal static class MultipleAccountChecks
             Check(ReferenceEquals(pool.Of(pending.Scope), pending) && !pool.Live.Contains(pending), "a restart does not find an account still signing in");
             var guard = pending.GoogleOf()?.ValidateAccount ?? pending.MessengerOf()?.ValidateAccount ?? pending.InstagramOf()!.ValidateAccount!;
             await guard(ProviderAccounts.Identity(service, "cancelled"), default);
-            Check(!pool.RequiresAccountProtocol && pool.Added.Count == 0);
+            Check(pool.Added.Count == 0);
             using (var payload = new MemoryStream())
             {
                 var pendingBackup = ServerBackupExport.Write(payload, new(root, root), protector, new(false, null, null), null, "not_signed_in", "test", DateTimeOffset.UtcNow, default);
                 Check(!pendingBackup.IncompleteMessenger && pendingBackup.Accounts?.Count == 0);
             }
             await signIn.EndAsync();
-            Check(!pool.RequiresAccountProtocol && pool.Available.Count == 0 && !File.Exists(Path.Combine(root, "ProviderAccounts", "registry.protected")));
+            Check(pool.Available.Count == 0 && !File.Exists(Path.Combine(root, "ProviderAccounts", "registry.protected")));
         }
         Directory.CreateDirectory(Path.GetDirectoryName(tokens.SessionFile)!);
         await File.WriteAllBytesAsync(tokens.SessionFile, await protector.ProtectAsync(System.Text.Encoding.UTF8.GetBytes("{\"mobile\":{\"userID\":7},\"browser\":{\"userID\":8}}")));
         await Refused(() => pool.OpenSignInAsync("google", "new", opened => opened, default));
-        Check(pool.Available.Count == 0 && !pool.RequiresAccountProtocol);
+        Check(pool.Available.Count == 0);
         File.Delete(tokens.SessionFile);
         Console.WriteLine("PASS Unknown original Google pairing identity refuses Add before an auth handoff or new slot");
-        Console.WriteLine("PASS Cancelled new sign-ins discard uncommitted bindings for all three services and leave protocol 27/29 available");
+        Console.WriteLine("PASS Cancelled new sign-ins discard uncommitted bindings for all three services");
         foreach (var service in new[] { "google", "messenger", "instagram" })
         {
             var a = await pool.AddAsync(service);
@@ -182,7 +181,6 @@ internal static class MultipleAccountChecks
             Check(pool.Of(a.Scope) is null && !pool.Live.Any(account => account.Registration.Key == a.Registration.Key));
             Check(caughtUp.Heard == pool.Live.Count, "a removed account's backend is still heard, or a live one is not");
             await Refused(() => pool.OpenSignInAsync(service, a.Registration.Key, opened => opened, default));
-            Check(pool.RequiresAccountProtocol);
         }
         Console.WriteLine("PASS Added account slots bind once, reject duplicates and cross-account IDs, and remain retired after removal");
         await SignInHoldsAsync(pool);
@@ -412,7 +410,7 @@ internal static class MultipleAccountChecks
         await File.WriteAllBytesAsync(session, saved);
         await using var recovered = new ProviderAccounts(protector, presence, new Browser(), state, disk, google, new(google, tokens, disk), keeper, messenger, instagram, new GoogleVoiceAccounts(new Browser(), protector), recoveryRoot);
         await recovered.LoadAsync();
-        Check(recovered.RequiresAccountProtocol && recovered.Added.Count == 1 && recovered.Added[0].Registration == recoverable with { Pending = false });
+        Check(recovered.Added.Count == 1 && recovered.Added[0].Registration == recoverable with { Pending = false });
         Check((await File.ReadAllBytesAsync(session)).SequenceEqual(saved));
         var failures = new List<string>();
         var recoveredBackend = new MultipleAccountBackend(discovery, recovered, failures.Add);

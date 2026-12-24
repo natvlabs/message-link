@@ -41,7 +41,6 @@ class ComposerSessionTest {
         val kept = ArrayList<String>()
         val scheduled = ArrayList<Pair<String, LocalDateTime>>()
         val scheduledFiles = ArrayList<List<OutgoingFile>>()
-        override var schedulesFiles = false
         val sent = ArrayList<Pair<String, Member>>()
         val asked = ArrayList<Member>()
         val saved = ArrayList<String>()
@@ -151,14 +150,11 @@ class ComposerSessionTest {
         assertEquals(listOf(photo, clip), w.session.attached.value)
     }
 
-    /** Send later takes words only: a file drops the time at once, a reply refuses files, and a time passed is refused. */
+    /** A reply refuses files, and a time passed is refused. */
     @Test
-    fun sendLaterAndFilesCannotStandTogether() {
+    fun aReplyRefusesFilesAndSendLaterAPassedTime() {
         val w = world()
-        w.session.schedule.value = clock.plusHours(1)
         w.session.attached.value = listOf(photo)
-        assertEquals(ComposerSession.SEND_LATER_WORDS_ONLY, w.session.filesChanged())
-        assertNull(w.session.schedule.value)
         w.session.answer(merged.messages.single())
         assertEquals(ComposerSession.NO_REPLY_FILES, w.session.noFiles())
         assertEquals(ComposerSession.NO_REPLY_SEND, (w.session.decide() as ComposerSession.Send.Refused).words)
@@ -175,19 +171,13 @@ class ComposerSessionTest {
         assertNull(w.session.schedule.value)
     }
 
-    /**
-     * A server of protocol 37 keeps files for later: a file keeps the time, Send later takes the files with the words and empties the composer, and files
-     * that come back (refused, or an Edit) join those attached.
-     */
+    /** Send later takes the files with the words and empties the composer, and files that come back (refused, or an Edit) join those attached. */
     @Test
-    fun sendLaterTakesFilesWhereTheServerKeepsThem() {
+    fun sendLaterTakesFiles() {
         val w = world()
-        w.port.schedulesFiles = true
         val due = clock.plusHours(1)
         w.session.schedule.value = due
         w.session.attached.value = listOf(photo)
-        assertNull(w.session.filesChanged())
-        assertEquals(due, w.session.schedule.value)
         val later = w.session.decide() as ComposerSession.Send.Later
         w.session.sendLater(later.due)
         assertEquals(listOf("draft words" to due), w.port.scheduled)
@@ -198,20 +188,6 @@ class ComposerSessionTest {
         w.session.attachKept(listOf(photo))
         assertNull(w.session.takeBack("later words", null, null, due, listOf(other, photo)))
         assertEquals("the files back join those attached, each once", listOf(photo, other), w.session.attached.value)
-        assertEquals(due, w.session.schedule.value)
-    }
-
-    /** A time chosen with files on a server that came back older (36): Send says why and keeps everything, never sending now. */
-    @Test
-    fun aTimeWithFilesOnAnOlderServerIsNeverSentNow() {
-        val w = world()
-        w.port.schedulesFiles = true
-        val due = clock.plusHours(1)
-        w.session.schedule.value = due
-        w.session.attached.value = listOf(photo)
-        w.port.schedulesFiles = false
-        assertEquals(ComposerSession.FILES_LATER_UNSUPPORTED, (w.session.decide() as ComposerSession.Send.Refused).words)
-        assertEquals(listOf(photo), w.session.attached.value)
         assertEquals(due, w.session.schedule.value)
     }
 

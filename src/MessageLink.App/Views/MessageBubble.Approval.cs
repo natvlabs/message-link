@@ -5,7 +5,7 @@ using MessageLink.Presentation.ViewModels;
 
 namespace MessageLink.App.Views;
 
-// A command Hermes holds for approval (protocol 32): the card in place of the bubble, and its two answers. Approve runs the command once; Deny refuses it.
+// A command Hermes holds for approval: the card in place of the bubble, and its two answers. Approve runs the command once; Deny refuses it.
 // Approve waits until the command has been in view in the conversation (AgentApprovals.Read); this view only reports what its box shows.
 // The answer goes to the server, which answers Hermes and redraws the card on every device from the request's new state; a refusal is said on the card.
 public sealed partial class MessageBubble

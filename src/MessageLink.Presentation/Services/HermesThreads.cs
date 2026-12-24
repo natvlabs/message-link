@@ -6,7 +6,7 @@ using MessageLink.Core.Services;
 namespace MessageLink.Presentation.Services;
 
 /// <summary>
-/// What a client shows of a Hermes Agent thread (protocol 31): one thread a profile, text and files in, its reply out. Pure, so every rule
+/// What a client shows of a Hermes Agent thread: one thread a profile, text and files in, its reply out. Pure, so every rule
 /// the window draws by is checked offline.
 /// </summary>
 /// <remarks>

@@ -328,7 +328,6 @@ internal static class SuiteCatalogue
         Of(SmbDestinationChecks.RunAsync, 2.8),
         Of(MultipleAccountChecks.RunAsync, 2.1),
         Of(NativeAuthenticationChecks.RunAsync, 0.9),
-        Of(MultipleAccountProtocolChecks.RunAsync, 0.1),
         Of(MultipleAccountBackupChecks.RunAsync, 0.3),
         Of(StorageUsageChecks.RunAsync, 5.1),
         Of(EndedAccountChecks.Run, 0.1),

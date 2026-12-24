@@ -59,7 +59,7 @@ public sealed partial class MainWindow
             googleStatus.Visibility = ConnectionRows.GoogleStatusLineShown(google, Connection.IsConnected) ? Visibility.Visible : Visibility.Collapsed;
         UpdateSettingsHeader();
         // Said once, here, while the phone says Google Messages is not its default SMS app; nothing when it is or unknown.
-        // And, below it, the one sentence a server says when its Chrome has gone unrenewed too long (protocol 14); nothing from any other host.
+        // And, below it, the one sentence a server says when its Chrome has gone unrenewed too long; nothing from any other host.
         var chromeSentence = (App.Ports.GoogleAccount as MessageLink.Protocol.GoogleMessagesAccountProxy)?.ChromeOutOfDateSentence;
         GoogleDefaultSmsLine.Text = string.Join("\n", new[] { App.Ports.GoogleAccount?.State.DefaultSmsLine, chromeSentence }.Where(line => !string.IsNullOrEmpty(line)));
         UpdateInstagramSettings();

@@ -3,7 +3,7 @@ using System.Globalization;
 namespace MessageLink.Core.Messaging;
 
 /// <summary>
-/// One photo or file a scheduled message carries (protocol 37): what describes it, never its bytes, which its server
+/// One photo or file a scheduled message carries: what describes it, never its bytes, which its server
 /// keeps sealed until the message leaves the schedule. Width and height are the sender's, so a photo's tile has its
 /// shape before it is read.
 /// </summary>

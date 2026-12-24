@@ -12,6 +12,6 @@ public static partial class ProtocolMethods
 
     private static Entry[] ShutdownEntries() =>
     [
-        new(ServerShutdown, "IServerShutdown.RequestAsync", null, typeof(ServerShutdownResult), ProtocolVersion.Original),
+        new(ServerShutdown, "IServerShutdown.RequestAsync", null, typeof(ServerShutdownResult), ProtocolVersion.Minimum),
     ];
 }

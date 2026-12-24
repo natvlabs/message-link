@@ -32,7 +32,7 @@ public sealed partial class MergedConversations
     private readonly SemaphoreSlim gate = new(1, 1);
     /// <summary>The merges as a server reads and writes them in its shared space (SharedMergeMembership), in System.Text.Json's default spelling.</summary>
     public static MessageLink.Protocol.SharedRowCodec<MergedConversation[]> Rows { get; } = new(MessageLink.Protocol.SharedCategories.Merges);
-    // The merges, as one row under the profile (SharedRow): shared with a server's other clients from protocol 5.
+    // The merges, as one row under the profile (SharedRow): shared with a server's other clients.
     private readonly SharedRow<MergedConversation[], Note> row;
     private readonly SharedRow<VoiceLinkIndex, Note> links;
     private sealed record VisibleGroups(MergedConversation[] Held, VoiceLinkIndex Index, long Version, MergedConversation[] Visible);

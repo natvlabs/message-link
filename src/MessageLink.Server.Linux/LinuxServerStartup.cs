@@ -43,7 +43,7 @@ internal static partial class LinuxServerStartup
             // Voice runs here; the browser is the server's own Chrome when it runs one (LinuxGoogle), and otherwise
             // says it cannot.
             new SkiaPhotoReencoder(), withGoogle is null ? new UnavailableGoogleBrowser() : withGoogle.KeeperBrowser, new LinuxKeepers(withGoogle, log), new HelperKeyFileCells(keys.HelperKey),
-            // What the server says of itself on its page (protocol 20), and Messenger's device set aside when that account
+            // What the server says of itself on its page, and Messenger's device set aside when that account
             // is removed: it holds encrypted history that is never destroyed here, and moved out of the live root no
             // later sign-in on the server can run the same device as a PC that may hold it.
             new ServerAdminHost(ProcessStarted(), image.Channel, () => withGoogle?.Sandbox?.Word, image.Revision, image.Built,
@@ -58,7 +58,7 @@ internal static partial class LinuxServerStartup
             // skipped by) the paced one, never logs in beside it or ahead of the ledger; and Google's too when it runs.
             !restore ? RestoreOnce.None : withGoogle is null ? new RestoreOnce([RestoreOnce.Messenger, RestoreOnce.Instagram]) : GoogleRestores(withGoogle.VoiceRuns),
             new SealedChatSnoozeStore(Path.Combine(root, SealedChatSnoozeStore.FolderName), protector),
-            // The server's own logs, by name, for the server's owner's copies (protocol 18): never a path from a
+            // The server's own logs, by name, for the server's owner's copies: never a path from a
             // client, and nothing but the fixed-format logs.
             new ServerLogFiles(LinuxServerLogs.Paths(root, keys.HelperFolder)), version, () => backups, log)
         {
@@ -84,7 +84,7 @@ internal static partial class LinuxServerStartup
                 messenger.ChatsChanged += (_, _) => { if (messenger.SelfId is null) kept.Warm(); };
                 return kept;
             },
-            // How old the server's own Chrome is, asked each time the state is built (protocol 14), whether or not the
+            // How old the server's own Chrome is, asked each time the state is built, whether or not the
             // sign-in in it is offered.
             BrowserOutOfDate = withGoogle?.Chrome is { } chromeAge ? () => chromeAge.Build.OutOfDate(DateTimeOffset.UtcNow) : null,
         };

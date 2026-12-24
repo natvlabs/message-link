@@ -47,7 +47,7 @@ import java.time.Instant
 
 /** The server's side of Send later (the inbox's session; an in-memory server in the checks). */
 internal interface SendLaterPort {
-    /** scheduled.create under [params]' operation; with files, only on a connection that keeps them (protocol 37), as an older server would keep the words alone. */
+    /** scheduled.create under [params]' operation. */
     suspend fun create(params: ScheduledCreateParams): ScheduledAnswer
     /** One of scheduled.edit, cancel and sendNow ([method]) under [params]' operation. */
     suspend fun command(method: String, params: ScheduledCommandParams): ScheduledAnswer
@@ -608,7 +608,7 @@ internal class SendLater(
         class Took(val answer: ScheduledAnswer, val journaled: Boolean = false) : Commanded {
             /**
              * A stand-in's discard done with no words left named, where the server says it made the message (its journal keeps no words across a restart,
-             * and answers a repeat with that) or where the journal settled it (an older server says nothing either way): what of it went can't be told. Only
+             * and answers a repeat with that) or where the journal settled it (it may keep no answer): what of it went can't be told. Only
              * an answer that came straight back without words means the id was never made.
              */
             val wordsLost get() = answer.status == ScheduledStatus.Done && answer.text == null && (answer.textLost || journaled)

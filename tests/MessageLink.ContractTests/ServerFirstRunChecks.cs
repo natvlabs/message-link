@@ -158,7 +158,7 @@ internal static class ServerFirstRunChecks
     private sealed class Admin(int accounts = 0) : IServerAdmin
     {
         public Task<ServerStatus> StatusAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ServerStatus("9.9.9", ProtocolVersion.Current, ProtocolVersion.Supported, DateTimeOffset.UnixEpoch, ChromeSandboxWords.Active, "ghcr:google", "0123456789ab"));
+            Task.FromResult(new ServerStatus("9.9.9", ProtocolVersion.Current, ProtocolVersion.Minimum, DateTimeOffset.UnixEpoch, ChromeSandboxWords.Active, "ghcr:google", "0123456789ab"));
         public Task<IReadOnlyList<ServerAccount>> AccountsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<ServerAccount>>([.. Enumerable.Range(0, accounts).Select(_ => new ServerAccount(ServerAccountProviders.Messenger, ServerAccountStates.Connected, true))]);
         public Task<AccountRemoved> RemoveAccountAsync(string provider, string? key, CancellationToken cancellationToken = default) => throw new InvalidOperationException("not_in_test");

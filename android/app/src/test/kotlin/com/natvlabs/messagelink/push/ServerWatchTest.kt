@@ -11,7 +11,7 @@ class ServerWatchTest {
     private val start = 1_000_000_000L
     private val armed = ServerWatch.armed(ServerWatch.State(), true, start).first
 
-    // A phone keeps no deadline on a server that sends no heartbeat (below 36, or without pushes): it would raise the notice three hours after every connection.
+    // A phone keeps no deadline on a server that sends no heartbeat (one without pushes): it would raise the notice three hours after every connection.
     @Test fun nothingIsWatchedUntilTheServerSendsHeartbeats() {
         assertEquals(ServerWatch.Next.Idle, ServerWatch.next(ServerWatch.State(), start + 10 * hour, enabled = true))
         assertEquals(ServerWatch.Next.Wait(start + ServerWatch.DEADLINE_MS), ServerWatch.next(armed, start, enabled = true))

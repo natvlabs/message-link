@@ -414,7 +414,7 @@ internal static partial class WholeHistoryChecks
 
         public Task Opened => History.Opened;
 
-        public (ProtocolClient Client, MessagingProxy Proxy, SharedRig.Door Door) Client(MemoryRows? rows, int protocol = ProtocolVersion.Current)
+        public (ProtocolClient Client, MessagingProxy Proxy, SharedRig.Door Door) Client(MemoryRows? rows)
         {
             var door = new SharedRig.Door(token =>
             {
@@ -423,7 +423,7 @@ internal static partial class WholeHistoryChecks
                 _ = new ProtocolDispatcher(serverEnd, services, "0.0-test", new ProtocolCallStats("protocol served", null)).Start();
                 return Task.FromResult<IFrameChannel>(clientEnd);
             });
-            var client = new ProtocolClient(door.ConnectAsync, "0.0-test", protocol: protocol)
+            var client = new ProtocolClient(door.ConnectAsync, "0.0-test")
             {
                 ReconnectDelay = TimeSpan.FromMilliseconds(5), MaxReconnectDelay = TimeSpan.FromMilliseconds(40), CallRetryInterval = TimeSpan.FromMilliseconds(5),
             };

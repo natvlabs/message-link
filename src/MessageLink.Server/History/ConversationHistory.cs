@@ -232,13 +232,13 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
         db.Dispose();
     }
 
-    // ---- IWholeHistory (protocol 24) ----
+    // ---- IWholeHistory ----
 
     public async Task<HistorySyncResult> SyncAsync(HistorySyncParams request, CancellationToken cancellationToken = default)
     {
         var limit = Math.Clamp(request.Limit ?? WholeHistoryLimits.DefaultPage, 1, WholeHistoryLimits.MaxPage);
         var heldOnly = request.HeldOnly == true;
-        // A held sync (protocol 34) asks no service anything: one the server has not filled yet is refused as still
+        // A held sync asks no service anything: one the server has not filled yet is refused as still
         // loading, and nothing is read for it.
         var chat = heldOnly
             ? await copy.HeldFilledAsync(request.ChatId, cancellationToken).ConfigureAwait(false)
@@ -247,8 +247,8 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
         // Not under Gate, which a read of the service holds for as long as that takes (a page waits at most SettleWait
         // for the events under way, and so does this).
         var answer = await copy.SinceAsync(chat, request.Since, limit, cancellationToken).ConfigureAwait(false);
-        // A sync is how a client of 24 opens a conversation (and reads its newest after an event), so it is read again
-        // behind the answer when stale, as a newest page is: otherwise a conversation the service changed without an
+        // A sync is how a client opens a conversation (and reads its newest after an event), so it is read again behind
+        // the answer when stale, as a newest page is: otherwise a conversation the service changed without an
         // event stays as it was until the walk. Queued after the answer, so the read cannot take Gate ahead of the
         // events this sync waited for. A sync cannot say it is an open rather than a catch-up, so these are few a
         // minute, and never where reads cost a budget: a read nobody asked for is not one to make there. A held sync is
@@ -294,7 +294,7 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
     public Task<HistoryChangesResult> ChangesAsync(HistoryChangesParams request, CancellationToken cancellationToken = default) =>
         copy.ChangedChatsAsync(request.Since, cancellationToken);
 
-    // ---- Protocol 25: the one ordered feed, and the copy checks ----
+    // ---- The one ordered feed, and the copy checks ----
 
     public async Task<HistoryFeedResult> FeedAsync(HistoryFeedParams request, CancellationToken cancellationToken = default)
     {

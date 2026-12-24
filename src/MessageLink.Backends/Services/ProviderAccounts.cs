@@ -64,7 +64,6 @@ internal sealed partial class ProviderAccounts(IStateProtector protector, IAppPr
     /// Voice.</summary>
     internal IReadOnlyList<AccountKind> Kinds => [.. slotKinds, voiceKind];
     internal IReadOnlyList<SlotAccountKind> SlotKinds => slotKinds;
-    internal bool RequiresAccountProtocol => Volatile.Read(ref accounts).Any(a => !a.Registration.Pending);
     internal IReadOnlyList<Account> Available => Volatile.Read(ref accounts).Where(a => !a.Registration.Removed).ToArray();
     internal IReadOnlyList<Account> Added => Available.Where(a => !a.Registration.Pending).ToArray();
     /// <summary>Every live account: each kind's first, then each added one that finished signing in.</summary>

@@ -7,7 +7,7 @@ using MessageLink.Protocol;
 namespace MessageLink.Client;
 
 /// <summary>
-/// The server's conversation list as a client follows it, for the window's list and mlink's alike: the rows the server keeps (protocol 25), caught up
+/// The server's conversation list as a client follows it, for the window's list and mlink's alike: the rows the server keeps, caught up
 /// from the position saved with them (<c>history.feed</c>) and kept current by its <c>row</c> events, which carry a row each time the server builds it
 /// again. Rows and deletions are taken as the connection reads their frames, so they keep the server's order; the list takes them on its own loop
 /// (<see cref="FollowAsync"/>) and reads only the rows that changed, from what is held here (<see cref="Held"/>), through its own decorators. Below the

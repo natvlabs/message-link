@@ -192,7 +192,7 @@ object PhoneContactsSetting {
     suspend fun serve(context: Context, call: suspend (String, JsonObject?) -> JsonElement): String {
         val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         val setting = read(context)
-        // A phone that never turned it on says nothing: one call less on every connection, and nothing a server before 29 has to refuse.
+        // A phone that never turned it on says nothing: one call less on every connection.
         if (setting == null && !prefs.getBoolean(TOLD_ON, false)) return "never"
         // Read afresh at the start and before each write. The account removed from the phone since it was chosen counts as off, as if the switch were.
         val now = {

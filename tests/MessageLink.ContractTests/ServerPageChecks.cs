@@ -309,7 +309,7 @@ internal static partial class ServerPageChecks
         public List<(string Provider, string? Key)> Removed { get; } = [];
 
         public Task<ServerStatus> StatusAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ServerStatus("9.9.9", ProtocolVersion.Current, ProtocolVersion.Supported, DateTimeOffset.UnixEpoch, ChromeSandboxWords.Active, "ghcr:google", "0123456789ab"));
+            Task.FromResult(new ServerStatus("9.9.9", ProtocolVersion.Current, ProtocolVersion.Minimum, DateTimeOffset.UnixEpoch, ChromeSandboxWords.Active, "ghcr:google", "0123456789ab"));
         public Task<IReadOnlyList<ServerAccount>> AccountsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(Accounts ?? [new(ServerAccountProviders.Instagram, ServerAccountStates.Connected, true, Name: "<b>someone</b>")]);
         public Task<AccountRemoved> RemoveAccountAsync(string provider, string? key, CancellationToken cancellationToken = default)

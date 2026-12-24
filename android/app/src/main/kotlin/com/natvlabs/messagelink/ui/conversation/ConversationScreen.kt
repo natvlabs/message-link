@@ -396,7 +396,6 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     LaunchedEffect(automatic?.chatId, automatic?.service, writing, attached.isEmpty()) { composer.follow(automatic, writing) }
     LaunchedEffect(attached, via?.chatId) { composer.prepareFiles() }
     var schedule by composer.schedule
-    LaunchedEffect(attached.isEmpty()) { composer.filesChanged()?.let { snackbars.showSnackbar(it) } }
     val scope = rememberCoroutineScope()
     val editing by composer.edit
     val savingEdit = editing?.saving == true
@@ -1128,7 +1127,6 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                             onMoveAttached = { from, to -> if (from in attached.indices && to in attached.indices) attached = attached.toMutableList().apply { add(to, removeAt(from)) } },
                             schedule = schedule,
                             onSchedule = if (store.canSchedule) ({ schedule = it }) else null,
-                            laterTakesFiles = store.canScheduleFiles,
                             // A voice message goes on its own, as on the PC: it waits in the tray until Send, with whatever else was picked set aside.
                             // Not to Hermes, whose server refuses a voice message: checkFiles would take a recording off, and it has no other copy.
                             onVoice = if (chat.hermes) null else ({ voice -> attached = listOf(voice); schedule = null }),

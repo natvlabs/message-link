@@ -5,7 +5,7 @@ using MessageLink.Protocol;
 namespace MessageLink.Server.Network;
 
 /// <summary>
-/// The devices asking to join (protocol 21): a device with nothing but the server's address connects without a token on
+/// The devices asking to join: a device with nothing but the server's address connects without a token on
 /// a join connection (<see cref="JoinSession"/>), and the request is held here until the server's owner approves it on
 /// the server's page, turns it away, it runs out after <see cref="Lifetime"/>, or the device leaves. Nobody could
 /// otherwise reach anything without a token, so the door is narrow: at most <see cref="MaxWaiting"/> join connections

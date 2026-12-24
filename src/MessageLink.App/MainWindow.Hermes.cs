@@ -7,7 +7,7 @@ using MessageLink.Presentation.Services;
 
 namespace MessageLink.App;
 
-// Hermes Agent (protocol 31): the Settings card, the chat list's filters for its profiles, and New conversation. Assistants are set up on the
+// Hermes Agent: the Settings card, the chat list's filters for its profiles, and New conversation. Assistants are set up on the
 // server's page, and the card goes to the page's Hermes section like every other card.
 public sealed partial class MainWindow
 {

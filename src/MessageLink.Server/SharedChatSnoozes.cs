@@ -6,9 +6,8 @@ using MessageLink.Protocol;
 namespace MessageLink.Server;
 
 /// <summary>
-/// A server's <c>snoozes.*</c>: the <c>snooze:</c> rows of its shared state, which every client of version 3 reads from
-/// its replica instead of asking, so a client of version 2 (which still asks) and one of version 3 see the same
-/// snoozes. Only a server composes this.
+/// A server's <c>snoozes.*</c>, served from the <c>snooze:</c> rows of its shared state. A client's replica holds the same
+/// rows, so a caller of these methods and a replica see the same snoozes. Only a server composes this.
 /// </summary>
 /// <remarks>
 /// The server's own <c>ChatSnoozes-v1</c> files, which served <c>snoozes.*</c> before protocol 3, are taken into rows

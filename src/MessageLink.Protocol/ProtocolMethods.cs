@@ -8,9 +8,9 @@ namespace MessageLink.Protocol;
 // The read-only members of the Core ports that can cross a wire as they are: async, plain data in and out, no mutation.
 // Results are the Core records themselves. Names are noun.verb, lowercase noun, camelCase verb.
 //
-// Not here, because they cannot cross as they are: bytes that are not media: IPrivateStateStore, ISavedPhotoStore. From
-// protocol 2 the rows that must look the same everywhere cross as the shared state (ProtocolMethods.SharedState.cs),
-// into a replica the client's IPrivateStateStore reads; the rest of IPrivateStateStore stays on each device.
+// Not here, because they cannot cross as they are: bytes that are not media: IPrivateStateStore, ISavedPhotoStore. The
+// rows that must look the same everywhere cross as the shared state (ProtocolMethods.SharedState.cs), into a replica
+// the client's IPrivateStateStore reads; the rest of IPrivateStateStore stays on each device.
 // synchronous live state: has no request. The server pushes it as a `state` event (ServerState) and the proxies answer
 // from the client's cache; ProxyMembers lists every synchronous member and how it is answered. IAppPresence, the
 // keeper's UserBusy, private reading and link previews are the client's own, stated to the host by client.state
@@ -101,9 +101,10 @@ public static partial class ProtocolMethods
     /// One method: its wire name, the Core member behind it, its params record (null for none) and the type of its
     /// result (a null result is allowed where the port can return null). A <paramref name="Mutation"/> changes
     /// something: its params derive from <see cref="MutationParams"/> and the server runs it at most once per client
-    /// operation id. <paramref name="Since"/> is the protocol version that brought it: a server answers it as not
-    /// supported to a connection that negotiated less ("Client compatibility"), and once a release that speaks a
-    /// version has shipped, no method that version had may take a higher one.
+    /// operation id. <paramref name="Since"/> is the protocol version that brought it,
+    /// <see cref="ProtocolVersion.Minimum"/> when that is no later than the floor: a server answers it as not supported
+    /// to a connection that negotiated less ("Client compatibility"), and once a release that speaks a version has
+    /// shipped, no method that version had may take a higher one.
     /// </summary>
     public sealed record Entry(string Name, string Member, Type? Params, Type Result, int Since, bool Mutation = false);
 
@@ -111,83 +112,64 @@ public static partial class ProtocolMethods
     /// have.</summary>
     public static int? SinceOf(string method) => BySince.TryGetValue(method, out var since) ? since : null;
 
-    /// <summary>
-    /// What a method can carry only from a later version than the method itself: a params field
-    /// (<paramref name="Field"/>) that an older server reads past, so the method's own <see cref="Entry.Since"/> does not
-    /// say whether a connection may use it. Each is named beside the method it rides on.
-    /// </summary>
-    public sealed record Feature(string Method, string Field, int Since);
-
-    /// <summary>Every <see cref="Feature"/>.</summary>
-    public static IReadOnlyList<Feature> Features => [ScheduledCreateFiles, HistorySyncHeldOnly, HistoryOlderHeldOnly];
-
-    /// <summary>
-    /// Whether a connection that negotiated <paramref name="negotiated"/> may use <paramref name="method"/>, from the
-    /// catalogue's <see cref="Entry.Since"/>; null while no version is known (before the first hello). The one answer to
-    /// "is this server new enough": the server refuses a request by it, and a client asks it through
-    /// <see cref="ProtocolClient.Speaks(string)"/> before it offers or sends what an older server would refuse or
-    /// misread.
-    /// </summary>
-    public static bool? Allows(string method, int? negotiated) =>
-        negotiated is { } version ? version >= (SinceOf(method) ?? throw new ArgumentException(method + " is not in the catalogue", nameof(method))) : null;
-
-    /// <summary>Whether a connection that negotiated <paramref name="negotiated"/> may use <paramref name="feature"/>;
-    /// null while no version is known.</summary>
-    public static bool? Allows(Feature feature, int? negotiated) => negotiated is { } version ? version >= feature.Since : null;
+    /// <summary>Whether a connection that negotiated <paramref name="negotiated"/> may use <paramref name="method"/>,
+    /// from the catalogue's <see cref="Entry.Since"/>.</summary>
+    public static bool Allows(string method, int negotiated) =>
+        negotiated >= (SinceOf(method) ?? throw new ArgumentException(method + " is not in the catalogue", nameof(method)));
 
     public static IReadOnlyList<Entry> Catalog { get; } =
     [
-        new(BackendDiscover, "IChatBackend.DiscoverAsync", null, typeof(BackendInfo), ProtocolVersion.Original),
-        new(AccountsList, "IChatBackend.GetAccountsAsync", null, typeof(IReadOnlyList<ChatAccount>), ProtocolVersion.Original),
-        new(ChatsList, "IChatReader.GetChatsAsync", typeof(ChatsListParams), typeof(Page<ChatSummary>), ProtocolVersion.Original),
-        new(ChatsSync, "ConversationSync.ReadAsync", typeof(ChatsSyncParams), typeof(ChatsSyncResult), ProtocolVersion.ConversationSync),
-        new(ChatsGet, "IChatReader.GetChatAsync", typeof(ChatIdParams), typeof(ChatSummary), ProtocolVersion.Original),
-        new(ChatsSettings, "IChatSettingsBackend.GetSettingsAsync", typeof(ChatIdParams), typeof(ChatSettings), ProtocolVersion.Original),
-        new(ChatsSendPermission, "IMessageSender.GetSendPermissionAsync", typeof(ChatIdParams), typeof(SendPermission), ProtocolVersion.Original),
-        new(ChatsAttachmentPermission, "IAttachmentBackend.GetPermissionAsync", typeof(ChatIdParams), typeof(SendPermission), ProtocolVersion.Original),
-        new(ChatsCanMarkRead, "IReadStateWriter.CanMarkReadAsync", typeof(ChatIdParams), typeof(bool), ProtocolVersion.Original),
-        new(MessagesPage, "IChatReader.GetMessagesAsync", typeof(MessagesPageParams), typeof(Page<ChatMessage>), ProtocolVersion.Original),
-        new(MessagesResolve, "IMessageSender.ResolveMessageAsync", typeof(MessageIdParams), typeof(ChatMessage), ProtocolVersion.Original),
-        new(MessagesPeek, "IMessagePeek.PeekAsync", typeof(MessageIdParams), typeof(ChatMessage), ProtocolVersion.Original),
-        new(MessagesPeekWhole, "IMessagePeek.PeekWholeAsync", typeof(MessageIdParams), typeof(ChatMessage), ProtocolVersion.Original),
-        new(MessagesActionOptions, "IMessageActions.GetOptionsAsync", typeof(MessageIdParams), typeof(MessageActionOptions), ProtocolVersion.Original),
-        new(HistoryHeld, "IHistoryWindowReader.ReadHeldAsync", typeof(HistoryHeldParams), typeof(HeldHistory), ProtocolVersion.Original),
-        new(ContactsOptions, "IContactBackend.GetContactOptionsAsync", typeof(AccountIdParams), typeof(ContactOptions), ProtocolVersion.Original),
-        new(ContactsFind, "IContactBackend.FindContactsAsync", typeof(ContactsFindParams), typeof(IReadOnlyList<ContactPerson>), ProtocolVersion.Original),
-        new(ContactsFrequent, "IFrequentContacts.GetFrequentContactsAsync", typeof(AccountIdParams), typeof(IReadOnlyList<ContactPerson>), ProtocolVersion.Original),
-        new(GroupsOptions, "IGroupBackend.GetGroupOptionsAsync", typeof(AccountIdParams), typeof(GroupOptions), ProtocolVersion.Original),
-        new(SearchQuery, "ISearchBackend.SearchAsync and IKeptHistorySearch.SearchAsync", typeof(SearchQueryParams), typeof(Page<SearchHit>), ProtocolVersion.Original),
-        new(SnoozesGet, "IChatSnoozes.GetAsync", typeof(SnoozeGetParams), typeof(DateTimeOffset?), ProtocolVersion.Original),
-        new(SnoozesList, "IChatSnoozes.ListAsync", null, typeof(IReadOnlyList<ChatSnooze>), ProtocolVersion.Original),
+        new(BackendDiscover, "IChatBackend.DiscoverAsync", null, typeof(BackendInfo), ProtocolVersion.Minimum),
+        new(AccountsList, "IChatBackend.GetAccountsAsync", null, typeof(IReadOnlyList<ChatAccount>), ProtocolVersion.Minimum),
+        new(ChatsList, "IChatReader.GetChatsAsync", typeof(ChatsListParams), typeof(Page<ChatSummary>), ProtocolVersion.Minimum),
+        new(ChatsSync, "ConversationSync.ReadAsync", typeof(ChatsSyncParams), typeof(ChatsSyncResult), ProtocolVersion.Minimum),
+        new(ChatsGet, "IChatReader.GetChatAsync", typeof(ChatIdParams), typeof(ChatSummary), ProtocolVersion.Minimum),
+        new(ChatsSettings, "IChatSettingsBackend.GetSettingsAsync", typeof(ChatIdParams), typeof(ChatSettings), ProtocolVersion.Minimum),
+        new(ChatsSendPermission, "IMessageSender.GetSendPermissionAsync", typeof(ChatIdParams), typeof(SendPermission), ProtocolVersion.Minimum),
+        new(ChatsAttachmentPermission, "IAttachmentBackend.GetPermissionAsync", typeof(ChatIdParams), typeof(SendPermission), ProtocolVersion.Minimum),
+        new(ChatsCanMarkRead, "IReadStateWriter.CanMarkReadAsync", typeof(ChatIdParams), typeof(bool), ProtocolVersion.Minimum),
+        new(MessagesPage, "IChatReader.GetMessagesAsync", typeof(MessagesPageParams), typeof(Page<ChatMessage>), ProtocolVersion.Minimum),
+        new(MessagesResolve, "IMessageSender.ResolveMessageAsync", typeof(MessageIdParams), typeof(ChatMessage), ProtocolVersion.Minimum),
+        new(MessagesPeek, "IMessagePeek.PeekAsync", typeof(MessageIdParams), typeof(ChatMessage), ProtocolVersion.Minimum),
+        new(MessagesPeekWhole, "IMessagePeek.PeekWholeAsync", typeof(MessageIdParams), typeof(ChatMessage), ProtocolVersion.Minimum),
+        new(MessagesActionOptions, "IMessageActions.GetOptionsAsync", typeof(MessageIdParams), typeof(MessageActionOptions), ProtocolVersion.Minimum),
+        new(HistoryHeld, "IHistoryWindowReader.ReadHeldAsync", typeof(HistoryHeldParams), typeof(HeldHistory), ProtocolVersion.Minimum),
+        new(ContactsOptions, "IContactBackend.GetContactOptionsAsync", typeof(AccountIdParams), typeof(ContactOptions), ProtocolVersion.Minimum),
+        new(ContactsFind, "IContactBackend.FindContactsAsync", typeof(ContactsFindParams), typeof(IReadOnlyList<ContactPerson>), ProtocolVersion.Minimum),
+        new(ContactsFrequent, "IFrequentContacts.GetFrequentContactsAsync", typeof(AccountIdParams), typeof(IReadOnlyList<ContactPerson>), ProtocolVersion.Minimum),
+        new(GroupsOptions, "IGroupBackend.GetGroupOptionsAsync", typeof(AccountIdParams), typeof(GroupOptions), ProtocolVersion.Minimum),
+        new(SearchQuery, "ISearchBackend.SearchAsync and IKeptHistorySearch.SearchAsync", typeof(SearchQueryParams), typeof(Page<SearchHit>), ProtocolVersion.Minimum),
+        new(SnoozesGet, "IChatSnoozes.GetAsync", typeof(SnoozeGetParams), typeof(DateTimeOffset?), ProtocolVersion.Minimum),
+        new(SnoozesList, "IChatSnoozes.ListAsync", null, typeof(IReadOnlyList<ChatSnooze>), ProtocolVersion.Minimum),
 
-        new(MessagesSend, "IMessageSender.SendTextAsync", typeof(SendTextParams), typeof(SendReceipt), ProtocolVersion.Original, true),
-        new(MessagesReply, "IMessageActions.ReplyAsync", typeof(ReplyParams), typeof(SendReceipt), ProtocolVersion.Original, true),
-        new(MessagesReact, "IMessageActions.ReactAsync", typeof(ReactParams), typeof(Done), ProtocolVersion.Original, true),
-        new(MessagesEdit, "IMessageMutations.EditAsync", typeof(EditParams), typeof(Done), ProtocolVersion.Original, true),
-        new(MessagesDelete, "IMessageMutations.DeleteAsync", typeof(DeleteParams), typeof(Done), ProtocolVersion.Original, true),
-        new(ChatsSet, "IChatSettingsBackend.SetAsync", typeof(ChatSetParams), typeof(ChatSummary), ProtocolVersion.Original, true),
-        new(ChatsDelete, "IChatDeletion.DeleteChatAsync", typeof(ChatMutationParams), typeof(Done), ProtocolVersion.Original, true),
-        new(GroupsCreate, "IGroupBackend.CreateGroupAsync", typeof(GroupCreateParams), typeof(ChatSummary), ProtocolVersion.Original, true),
-        new(GroupsRename, "IGroupManagement.RenameGroupAsync", typeof(GroupRenameParams), typeof(ChatSummary), ProtocolVersion.Original, true),
-        new(GroupsAddMembers, "IGroupManagement.AddGroupMembersAsync", typeof(GroupMembersParams), typeof(ChatSummary), ProtocolVersion.Original, true),
-        new(GroupsRemoveMember, "IGroupManagement.RemoveGroupMemberAsync", typeof(GroupMemberParams), typeof(ChatSummary), ProtocolVersion.Original, true),
-        new(ContactsStartDirect, "IContactBackend.StartDirectAsync", typeof(StartDirectParams), typeof(ChatSummary), ProtocolVersion.Original, true),
-        new(ContactsStartWithMessage, "IFirstMessageStarter.StartDirectWithMessageAsync", typeof(StartWithMessageParams), typeof(ChatSummary), ProtocolVersion.Original, true),
-        new(SnoozesSet, "IChatSnoozes.SetAsync", typeof(SnoozeSetParams), typeof(Done), ProtocolVersion.Original, true),
-        new(AttachmentsSend, "IAttachmentBackend.SendAsync", typeof(AttachmentSendParams), typeof(SendReceipt), ProtocolVersion.Original, true),
-        new(AttachmentsSendBatch, "IAttachmentBatchBackend.SendBatchAsync", typeof(AttachmentBatchParams), typeof(SendReceipt), ProtocolVersion.Original, true),
+        new(MessagesSend, "IMessageSender.SendTextAsync", typeof(SendTextParams), typeof(SendReceipt), ProtocolVersion.Minimum, true),
+        new(MessagesReply, "IMessageActions.ReplyAsync", typeof(ReplyParams), typeof(SendReceipt), ProtocolVersion.Minimum, true),
+        new(MessagesReact, "IMessageActions.ReactAsync", typeof(ReactParams), typeof(Done), ProtocolVersion.Minimum, true),
+        new(MessagesEdit, "IMessageMutations.EditAsync", typeof(EditParams), typeof(Done), ProtocolVersion.Minimum, true),
+        new(MessagesDelete, "IMessageMutations.DeleteAsync", typeof(DeleteParams), typeof(Done), ProtocolVersion.Minimum, true),
+        new(ChatsSet, "IChatSettingsBackend.SetAsync", typeof(ChatSetParams), typeof(ChatSummary), ProtocolVersion.Minimum, true),
+        new(ChatsDelete, "IChatDeletion.DeleteChatAsync", typeof(ChatMutationParams), typeof(Done), ProtocolVersion.Minimum, true),
+        new(GroupsCreate, "IGroupBackend.CreateGroupAsync", typeof(GroupCreateParams), typeof(ChatSummary), ProtocolVersion.Minimum, true),
+        new(GroupsRename, "IGroupManagement.RenameGroupAsync", typeof(GroupRenameParams), typeof(ChatSummary), ProtocolVersion.Minimum, true),
+        new(GroupsAddMembers, "IGroupManagement.AddGroupMembersAsync", typeof(GroupMembersParams), typeof(ChatSummary), ProtocolVersion.Minimum, true),
+        new(GroupsRemoveMember, "IGroupManagement.RemoveGroupMemberAsync", typeof(GroupMemberParams), typeof(ChatSummary), ProtocolVersion.Minimum, true),
+        new(ContactsStartDirect, "IContactBackend.StartDirectAsync", typeof(StartDirectParams), typeof(ChatSummary), ProtocolVersion.Minimum, true),
+        new(ContactsStartWithMessage, "IFirstMessageStarter.StartDirectWithMessageAsync", typeof(StartWithMessageParams), typeof(ChatSummary), ProtocolVersion.Minimum, true),
+        new(SnoozesSet, "IChatSnoozes.SetAsync", typeof(SnoozeSetParams), typeof(Done), ProtocolVersion.Minimum, true),
+        new(AttachmentsSend, "IAttachmentBackend.SendAsync", typeof(AttachmentSendParams), typeof(SendReceipt), ProtocolVersion.Minimum, true),
+        new(AttachmentsSendBatch, "IAttachmentBatchBackend.SendBatchAsync", typeof(AttachmentBatchParams), typeof(SendReceipt), ProtocolVersion.Minimum, true),
 
-        new(AttachmentsFilePermission, "IAttachmentBackend.GetFilePermissionAsync", typeof(AttachmentFileParams), typeof(SendPermission), ProtocolVersion.Original),
-        new(AttachmentsCaptionSupport, "IAttachmentBackend.GetCaptionSupportAsync", typeof(AttachmentFileParams), typeof(AttachmentCaptionSupport), ProtocolVersion.Original),
-        new(MediaUploadBegin, "UploadStore.Begin", typeof(UploadBeginParams), typeof(UploadBegun), ProtocolVersion.Original),
-        new(MediaUploadChunk, "UploadStore.Append", typeof(UploadChunkParams), typeof(UploadReceived), ProtocolVersion.Original),
-        new(MediaUploadEnd, "UploadStore.End", typeof(UploadIdParams), typeof(UploadEnded), ProtocolVersion.Original),
-        new(MediaUploadAbort, "UploadStore.Abort", typeof(UploadIdParams), typeof(Done), ProtocolVersion.Original),
-        new(MediaRead, "IMediaReader.ReadImageAsync and IAttachmentBackend.CopyToAsync", typeof(MediaReadParams), typeof(MediaChunk), ProtocolVersion.Original),
+        new(AttachmentsFilePermission, "IAttachmentBackend.GetFilePermissionAsync", typeof(AttachmentFileParams), typeof(SendPermission), ProtocolVersion.Minimum),
+        new(AttachmentsCaptionSupport, "IAttachmentBackend.GetCaptionSupportAsync", typeof(AttachmentFileParams), typeof(AttachmentCaptionSupport), ProtocolVersion.Minimum),
+        new(MediaUploadBegin, "UploadStore.Begin", typeof(UploadBeginParams), typeof(UploadBegun), ProtocolVersion.Minimum),
+        new(MediaUploadChunk, "UploadStore.Append", typeof(UploadChunkParams), typeof(UploadReceived), ProtocolVersion.Minimum),
+        new(MediaUploadEnd, "UploadStore.End", typeof(UploadIdParams), typeof(UploadEnded), ProtocolVersion.Minimum),
+        new(MediaUploadAbort, "UploadStore.Abort", typeof(UploadIdParams), typeof(Done), ProtocolVersion.Minimum),
+        new(MediaRead, "IMediaReader.ReadImageAsync and IAttachmentBackend.CopyToAsync", typeof(MediaReadParams), typeof(MediaChunk), ProtocolVersion.Minimum),
 
-        new(OpsStatus, "OperationJournal.Lookup", typeof(OpStatusParams), typeof(OpStatus), ProtocolVersion.Original),
-        new(EventsSubscribe, "EventLog.Subscribe", typeof(EventsSubscribeParams), typeof(EventsSubscribed), ProtocolVersion.Original),
-        new(EventsUnsubscribe, "EventLog.Unsubscribe", null, typeof(Done), ProtocolVersion.Original),
+        new(OpsStatus, "OperationJournal.Lookup", typeof(OpStatusParams), typeof(OpStatus), ProtocolVersion.Minimum),
+        new(EventsSubscribe, "EventLog.Subscribe", typeof(EventsSubscribeParams), typeof(EventsSubscribed), ProtocolVersion.Minimum),
+        new(EventsUnsubscribe, "EventLog.Unsubscribe", null, typeof(Done), ProtocolVersion.Minimum),
         .. AccountEntries(),
         .. ReadingEntries(),
         .. DiagnosticsEntries(),

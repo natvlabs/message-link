@@ -186,7 +186,7 @@ internal static class ServerAdminReviewChecks
 
     private static void WireRegressions()
     {
-        var fixture = JsonNode.Parse(File.ReadAllText(Path.Combine(RepositoryRoot(), "tests", "MessageLink.ContractTests", "Fixtures", "protocol-wire-18.json")))!.AsObject();
+        var fixture = JsonNode.Parse(File.ReadAllText(ProtocolSupportWindowChecks.FixturePath(ProtocolVersion.Minimum)))!.AsObject();
         var nullable = fixture.DeepClone().AsObject();
         nullable["objects"]!["DeviceIdParams"]!["reason"] = ProtocolWire.ObjectOf(typeof(NullableRequired))["reason"]!.DeepClone();
         Check(ProtocolSupportWindowChecks.Compare(fixture, nullable).Single().Contains("new and required", StringComparison.Ordinal), "a required nullable input was accepted");

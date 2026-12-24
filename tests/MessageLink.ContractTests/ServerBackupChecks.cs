@@ -1167,8 +1167,8 @@ internal static partial class ServerBackupChecks
         Console.WriteLine("PASS A restored server refuses a token it does not know with the word restored, which the client reads as \"This server was restored from an earlier backup. Ask to join again.\"");
     }
 
-    // Protocol 26: the status to any device; Back up now and the password are the page's, refused to every device on a
-    // server and served where the server has one user; nothing to a connection of 25.
+    // The status to any device; Back up now and the password are the page's, refused to every device on a server and
+    // served where the server has one user.
     private static async Task ProtocolAsync()
     {
         var backup = new CountingBackup();
@@ -1176,10 +1176,10 @@ internal static partial class ServerBackupChecks
         await server.StartAsync();
         var lines = new StateImportChecks.Lines();
         using var firstPc = new Scratch();
-        using var first = ClientAt(firstPc, server, lines, ProtocolVersion.Current);
+        using var first = ClientOf(firstPc, server, lines);
         await Within(first.ConnectAsync());
         using var secondPc = new Scratch();
-        using var second = ClientAt(secondPc, server, lines, ProtocolVersion.Current);
+        using var second = ClientOf(secondPc, server, lines);
         await Within(second.ConnectAsync());
         foreach (var client in new[] { first, second })
         {
@@ -1200,51 +1200,37 @@ internal static partial class ServerBackupChecks
             Check(backup.Password == Password && backup.Runs == 1);
             Check(await Throws(() => Within(proxy.SetPasswordAsync("short"))) && backup.Password == Password, "a short password reached the port");
         }
-        using var olderPc = new Scratch();
-        using var older = ClientAt(olderPc, server, lines, ProtocolVersion.ServerBackup - 1);
-        await Within(older.ConnectAsync());
-        var old = new ServerBackupProxy(older);
-        foreach (var call in new Func<Task>[] { () => old.StatusAsync(), () => old.RunAsync(), () => old.SetPasswordAsync(Password) })
-        {
-            var unsupported = false;
-            try { await Within(call()); }
-            catch (NotSupportedException) { unsupported = true; }
-            Check(unsupported, "a client of 25 was served the backup");
-        }
         Check(!lines.All.Concat(server.Lines.All).Any(line => line.Contains(Password, StringComparison.Ordinal)), "a password was logged");
-        Console.WriteLine("PASS Protocol 26: any device reads the backup's status, none starts one or sets its password on a server's door (the page does; never logged), the host with one user does both, and a client of 25 is answered not supported for each");
+        Console.WriteLine("PASS The backup over the protocol: any device reads its status, none starts one or sets its password on a server's door (the page does; never logged), and the host with one user does both");
     }
 
-    // Settings → Backup on a PC that uses a server: its status line for any device, an older server asked to update,
-    // and a restored server's refusal said as such.
+    // Settings → Backup on a PC that uses a server: its status line for any device, and a restored server's refusal said
+    // as such.
     private static async Task PcSettingsAsync()
     {
         var backup = new CountingBackup();
         await using var server = new NetworkRig.Server(extend: services => services with { Backup = backup });
         await server.StartAsync();
         var lines = new StateImportChecks.Lines();
-        MessageLink.App.Services.Move.ServerBackupSession Session(Scratch pc, int protocol)
+        MessageLink.App.Services.Move.ServerBackupSession Session(Scratch pc)
         {
             var settings = new RemoteSettings(server.Socket, server.Pin, server.Code());
             var token = new ClientToken(Path.Combine(pc.Root, "Server"), new XorProtector(), RemoteServer.TokenFile);
             var binding = new ServerBinding(Path.Combine(pc.Root, "Server", RemoteServer.ServerFile), new XorProtector());
-            return new(RemoteServer.Connector(settings, token, binding, "0.0.0-test", "Test PC", lines.Add), "0.0.0-test", lines.Add, protocol, protocol);
+            return new(RemoteServer.Connector(settings, token, binding, "0.0.0-test", "Test PC", lines.Add), "0.0.0-test", lines.Add);
         }
         // Any paired PC reads how the backup stands; a run and the password are the page's, refused to every device on
         // a server.
         using var pc = new Scratch();
-        using (var reader = Session(pc, ProtocolVersion.Current))
+        using (var reader = Session(pc))
         {
             var view = await Within(reader.LoadAsync());
             // Settings says nothing while it works (when it wants a look is ServerAttentionChecks').
             Check(view.Page == MessageLink.App.Services.Move.ServerBackupPage.Ready && view.Status!.State == ServerBackupStates.On && !MessageLink.App.Services.Move.ServerBackupWords.WantsALook(view));
         }
-        using var olderPc = new Scratch();
-        using (var older = Session(olderPc, ProtocolVersion.ServerBackup - 1))
-            Check((await Within(older.LoadAsync())).Page == MessageLink.App.Services.Move.ServerBackupPage.TooOld);
         // The server restored from a backup made before this PC joined: its key is unknown there, and the row says so.
         using var lostPc = new Scratch();
-        var lost = Session(lostPc, ProtocolVersion.Current);
+        var lost = Session(lostPc);
         await Within(lost.LoadAsync());
         var protector = new StateImportChecks.Protector();
         var mark = Path.Combine(server.Root, RestoredMark.FileName);
@@ -1265,7 +1251,7 @@ internal static partial class ServerBackupChecks
         Check(MessageLink.App.Services.Move.ServerBackupWords.Line(new ServerBackupStatus(ServerBackupStates.On, LastGood: midday.AddHours(-1), Bytes: 2048), midday)
             .StartsWith("Last backup today at ", StringComparison.Ordinal)
             && MessageLink.App.Services.Move.ServerBackupWords.Line(new ServerBackupStatus(ServerBackupStates.On, Stale: true), DateTimeOffset.Now).StartsWith("No backup has worked", StringComparison.Ordinal));
-        Console.WriteLine("PASS Settings → Backup on a client of a server: any device reads the server's backup, an older server is asked to update, and a restored server's refusal is said as such");
+        Console.WriteLine("PASS Settings → Backup on a client of a server: any device reads the server's backup, and a restored server's refusal is said as such");
     }
 
     // A saved server's new address, kept only when the old one no longer answers and the new one answers as the same
@@ -1320,12 +1306,12 @@ internal static partial class ServerBackupChecks
         public void Dispose() { try { Directory.Delete(Root, true); } catch (Exception) { } }
     }
 
-    private static ProtocolClient ClientAt(Scratch pc, NetworkRig.Server server, StateImportChecks.Lines log, int protocol)
+    private static ProtocolClient ClientOf(Scratch pc, NetworkRig.Server server, StateImportChecks.Lines log)
     {
         var settings = new RemoteSettings(server.Socket, server.Pin, server.Code());
         var token = new ClientToken(Path.Combine(pc.Root, "Server"), new XorProtector(), RemoteServer.TokenFile);
         var binding = new ServerBinding(Path.Combine(pc.Root, "Server", RemoteServer.ServerFile), new XorProtector());
-        return new ProtocolClient(RemoteServer.Connector(settings, token, binding, "0.0.0-test", "Test PC", log.Add), "0.0.0-test", log: log.Add, protocol: protocol, minProtocol: protocol);
+        return new ProtocolClient(RemoteServer.Connector(settings, token, binding, "0.0.0-test", "Test PC", log.Add), "0.0.0-test", log: log.Add);
     }
 
     private static async Task<bool> Forbidden(Func<Task> call)

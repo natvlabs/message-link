@@ -114,13 +114,10 @@ public sealed class SharedRowCodec<T>(SharedCategory category, Func<T, string?>?
 }
 
 /// <summary>
-/// The allowlist of shared keys (protocol 2 the quick replies, 3 the chat preferences, names, snoozes and pinned order,
-/// 5 the merges and labels, 6 the drafts and who owns them, 7 the read-here marks and the private reading choice, 8 the
-/// saved messages and the custom avatars). The server refuses every other key and a client keeps every other key to
-/// itself, so anything not named here stays on the device that wrote it. Adding a category means raising
+/// The allowlist of shared keys. The server refuses every other key and a client keeps every other key to itself, so
+/// anything not named here stays on the device that wrote it. Adding a category means raising
 /// <see cref="ProtocolVersion.Current"/> and giving the category that version (a harness check holds every category's
-/// version to at most the current one, and the newest to the last version that brought categories,
-/// <see cref="ProtocolVersion.SharedSaved"/>; version 4 brought none).
+/// version to at most the current one).
 /// </summary>
 public static class SharedCategories
 {
@@ -133,9 +130,9 @@ public static class SharedCategories
     /// <summary>The pinned order: <c>preferences:&lt;H(profile, "pinned-order")&gt;</c>, a list of chat ids
     /// (InboxState).</summary>
     public static SharedCategory PinnedOrder { get; } = new(Preferences, "pinned-order", SharedConflictPolicy.LastWriterWins, ProtocolVersion.SharedPreferences);
-    // The three stores a peer below protocol 3 keeps as files on each PC (LocalChatPreferenceStore,
-    // LocalContactNameStore) or on the server (the ChatSnoozes-v1 stores). Every key in them is shared: the profile is
-    // inside the digest, which neither side can take apart, and a row under another profile is never asked for.
+    // The next three were files before protocol 3, on each PC (LocalChatPreferenceStore, LocalContactNameStore) or on
+    // the server (the ChatSnoozes-v1 stores). Every key in them is shared: the profile is inside the digest, which
+    // neither side can take apart, and a row under another profile is never asked for.
     /// <summary>One chat preference: <c>chatpref:&lt;H(profile, chat)&gt;.&lt;setting&gt;</c>
     /// (<see cref="ChatPreferenceKey"/>), holding its <c>ChatPreferences-v1</c> file's own JSON. Each setting of a
     /// chat is its own key, so the last writer wins per setting.</summary>
@@ -155,14 +152,14 @@ public static class SharedCategories
     /// <summary>The labels: <c>labels:&lt;H(profile, "book")&gt;</c>, one <c>LabelBook</c> (LabelStore).</summary>
     public static SharedCategory Labels { get; } = new("labels", "book", SharedConflictPolicy.CompareAndSet, ProtocolVersion.SharedMerges);
     /// <summary>
-    /// The read-here marks (protocol 7): <c>preferences:&lt;H(profile, "read-here")&gt;</c>, one <c>chat id →
+    /// The read-here marks: <c>preferences:&lt;H(profile, "read-here")&gt;</c>, one <c>chat id →
     /// moment</c> object (ReadHereMarks), at most 2,000 entries. Its entries are independent facts ("read here through
     /// this moment"), merged by the later moment per chat; compare-and-set so that a write made from an older row is
     /// made again over the server's, never over it.
     /// </summary>
     public static SharedCategory ReadHere { get; } = new(Preferences, "read-here", SharedConflictPolicy.CompareAndSet, ProtocolVersion.SharedReading);
     /// <summary>
-    /// The private reading choice (protocol 7), one row a service:
+    /// The private reading choice, one row a service:
     /// <c>preferences:&lt;H(profile, "private-reading.&lt;word&gt;")&gt;</c> holding a JSON boolean, <c>true</c> for
     /// private. The words are <c>PrivateReading.Word</c>'s; the harness holds the two together, since this library
     /// cannot reference it. No row means no device has chosen, which every client reads as private
@@ -194,20 +191,19 @@ public static class SharedCategories
     /// one <c>SharedUnsettledSend</c> a row (<c>SharedUnsettledSend.Rows</c>), written by the server alone and removed
     /// by its <c>outbox.dismiss</c>; every client draws it as "may not have sent". The record an older version's app
     /// kept, <c>refused:&lt;H(profile, "unsettled")&gt;</c> (a whole list), shares the prefix and is no part of it.
-    /// Filed as <see cref="RefusedBefore"/> below protocol 35, and still so on the wire to a peer below it
-    /// (<see cref="ToWire(string, int)"/>), which is why it keeps the version that brought it.
+    /// Filed as <see cref="RefusedBefore"/> before protocol 35.
     /// </summary>
     public static SharedCategory Refused { get; } =
         new("refused", null, SharedConflictPolicy.LastWriterWins, ProtocolVersion.ServerScheduled, HostOwned: true) { LegacyRow = "unsettled", InBackup = false };
     /// <summary>
-    /// The refused sends' category below <see cref="ProtocolVersion.RefusedRows"/> (protocol 35), where "outbox" names
-    /// them as well as a client's sends on their way. Only the wire to a peer below 35 says it, and the one-time
-    /// renames of the files that held it (SharedStateStore, SqlitePrivateStateStore, ReplicatedStateStore). It goes
-    /// when the support window passes 35.
+    /// The refused sends' category in files and backups saved before protocol 35, where "outbox" names them as well as
+    /// a client's sends on their way. The stores rename it once (SharedStateStore, SqlitePrivateStateStore,
+    /// ReplicatedStateStore), so it stays for as long as such a file or backup can be opened, whatever version either
+    /// side speaks.
     /// </summary>
     public const string RefusedBefore = "outbox";
     /// <summary>
-    /// A saved message (protocol 8): <c>saved:&lt;sha(account scope)&gt;:&lt;sha(["chat","message"])&gt;</c>, one
+    /// A saved message: <c>saved:&lt;sha(account scope)&gt;:&lt;sha(["chat","message"])&gt;</c>, one
     /// <c>SavedMessage</c> with its reminder time (SavedMessages). Filed by account scope, not by profile, so it needs
     /// no profile to be told from the rows beside it. Saving it is a create-only write (ifRev 0: "already saved"
     /// counts as done, as it does on one device) made by SavedMessages through ISharedRows.WriteIfAsync, and unsaving
@@ -216,11 +212,11 @@ public static class SharedCategories
     /// set meanwhile.
     /// </summary>
     public static SharedCategory Saved { get; } = new("saved", null, SharedConflictPolicy.LastWriterWins, ProtocolVersion.SharedSaved) { Followed = true };
-    /// <summary>A custom avatar (protocol 8): <c>avatar-v2:&lt;H(profile, "chat:" + id | "contact:" + network + ":" +
+    /// <summary>A custom avatar: <c>avatar-v2:&lt;H(profile, "chat:" + id | "contact:" + network + ":" +
     /// person)&gt;</c>, a 256 px picture or the choice to use the provider's (LocalAvatarRows). One over 64 KiB comes
     /// by its size and is read with state.get, which the replica does for any row.</summary>
     public static SharedCategory Avatar { get; } = new("avatar-v2", null, SharedConflictPolicy.LastWriterWins, ProtocolVersion.SharedSaved) { Followed = true };
-    /// <summary>A repeating scheduled send (protocol 31): <c>repeat:&lt;H(profile, id)&gt;</c>, one
+    /// <summary>A repeating scheduled send: <c>repeat:&lt;H(profile, id)&gt;</c>, one
     /// <c>RepeatingSend</c> a row (<c>HermesThreads.RepeatRows</c>), written by the server alone (ServerRepeats) like
     /// the scheduled sends; a client changes them only through repeats.create and repeats.cancel. Hermes threads
     /// only.</summary>
@@ -290,19 +286,6 @@ public static class SharedCategories
     /// sending it to be refused (and then dropped as a key the server does not keep).
     /// </summary>
     public static int? SinceOf(string key, string? profile) => Match(key, profile)?.Since;
-
-    /// <summary>
-    /// A key as a peer of <paramref name="protocol"/> names it: below 35 a refused send's key says
-    /// <see cref="RefusedBefore"/>. The rest of the key is the same digest either way (<see cref="KeyOf"/> hashes the
-    /// profile and the id, not the category), so a row keeps its identity across the rename.
-    /// </summary>
-    public static string ToWire(string key, int protocol) =>
-        protocol < ProtocolVersion.RefusedRows && Refused.Holds(key) ? RefusedBefore + key[Refused.Category.Length..] : key;
-
-    /// <summary>A key a peer of <paramref name="protocol"/> named, as this build files it: below 35
-    /// <see cref="RefusedBefore"/> is a refused send's key.</summary>
-    public static string FromWire(string key, int protocol) =>
-        protocol < ProtocolVersion.RefusedRows && key.StartsWith(RefusedBefore + ":", StringComparison.Ordinal) ? Refused.Category + key[RefusedBefore.Length..] : key;
 
     /// <summary>Whether a key's category holds any shared row at all: a cheap test that needs no profile, for the many
     /// keys that are never shared.</summary>

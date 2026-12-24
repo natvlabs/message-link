@@ -63,6 +63,10 @@ internal static class ProtocolWire
     public static IReadOnlyList<(string Writer, Type Row)> RowWriters { get; } =
         [("MessageLink.Server.ServerScheduledSends", typeof(ScheduledSend)), ("MessageLink.Server.ServerUnsettledSends", typeof(SharedUnsettledSend))];
 
+    /// <summary>The rows' enums written as names (<see cref="ScheduledRowJson"/>): every other one is written as its
+    /// number.</summary>
+    public static IReadOnlySet<string> NamedRowEnums { get; } = new HashSet<string>(StringComparer.Ordinal) { nameof(ScheduledSendState), nameof(ScheduledSendReason) };
+
     /// <summary>A row writer's method in this build, or null.</summary>
     public static MethodInfo? Writer(string writer, Type row) =>
         typeof(MessageLink.Server.SharedStateStore).Assembly.GetType(writer)?.GetMethod("RowValue", BindingFlags.NonPublic | BindingFlags.Static, [row]);
@@ -123,10 +127,6 @@ internal static class ProtocolWire
                     Response(new StateGetResult([])) + Limit("SharedLimits.GetKeys", SharedLimits.GetKeys) * rowMetadata)),
                 "SharedLimits.EventBytes" => checked(bytes + pageRows * rowMetadata + 1024),
                 "ServerLogChunk.MaxChunk" => checked(bytes * 6 + Response(new ServerLogChunk(true, long.MaxValue, long.MaxValue, "", new string('a', 64)))),
-                // The account move's reads and history pages, which the current protocol lacks: older held fixtures
-                // still name them, in the shapes they had.
-                "AccountMoveUpload.MaxReadBytes" => checked(4 * ((bytes + 2) / 3) + Response(new { data = "", total = long.MaxValue, sha256 = new string('a', 64) })),
-                "AccountMoveUpload.MaxPageBytes" => checked(bytes + Response(new { page = new { } })),
                 "RemoteSignIn.MaxFrameCharacters" => checked(bytes + 2048),
                 _ => throw new InvalidOperationException("An output limit has no frame bound: " + name),
             };

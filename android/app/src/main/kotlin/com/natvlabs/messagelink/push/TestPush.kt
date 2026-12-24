@@ -25,7 +25,6 @@ import kotlinx.serialization.Serializable
  */
 object TestPush {
     const val KIND = "test"
-    /** Protocol 27: the server answers it as not supported to an older connection. */
     const val METHOD = "push.testShown"
     const val TITLE = "Test from your Message Link Server"
     private const val TEXT = "Notifications from your Message Link Server work on this phone."

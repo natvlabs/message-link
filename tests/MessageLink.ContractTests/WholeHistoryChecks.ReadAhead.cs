@@ -2,12 +2,11 @@ using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
 using MessageLink.Presentation.ViewModels;
-using MessageLink.Protocol;
 
 // A conversation read ahead of its opening (ThreadCopies.ReadAheadAsync) against a real server's whole history: a saved
 // copy brought up to date by a held sync, which reads no service, opens drawn held and current; one the server does not
-// hold is refused and left as it was; an opening during a read ahead asks its own sync; and a server below 34 is asked
-// nothing.
+// hold is refused and left as it was; an opening during a read ahead asks its own sync; and nothing is asked before a
+// server has answered.
 internal static partial class WholeHistoryChecks
 {
     private static async Task ReadAheadAsync(string folder)
@@ -92,11 +91,10 @@ internal static partial class WholeHistoryChecks
         Check(await after.Copies.CheckAsync() is { Same: 1, Differ: 0 }, "history.verify finds no drift");
         again.Dispose();
 
-        // A server below 34 would fill the conversation from its service: it is asked nothing.
-        var (old, older, _) = rig.Client(rows, protocol: ProtocolVersion.HeldSync - 1);
-        await SubscribedAsync(old);
+        // Before a server has answered.
+        var (_, unanswered, _) = rig.Client(rows);
         var askedB = rig.Whole.Asked(B).Length;
-        Check(await older.Copies.ReadAheadAsync(B) == ReadAhead.NotSupported && rig.Whole.Asked(B).Length == askedB, "a server below 34 is asked nothing");
-        Console.WriteLine("PASS An opening during a read ahead asks its own sync, and a server below 34 is never asked to read ahead");
+        Check(await unanswered.Copies.ReadAheadAsync(B) == ReadAhead.NotSupported && rig.Whole.Asked(B).Length == askedB, "nothing is asked before a server has answered");
+        Console.WriteLine("PASS An opening during a read ahead asks its own sync, and nothing is read ahead before a server has answered");
     }
 }

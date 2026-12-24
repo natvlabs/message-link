@@ -114,7 +114,7 @@ internal sealed class ScheduledRig : IDisposable
     public enum Verb { Create, Edit, Cancel, SendNow, Discard, Read }
     /// <summary> How the server answers a command. <see cref="Lost"/>: carried out and the answer lost, with nothing in
     /// the journal to settle it; <see cref="LostUnreached"/>: lost before it reached the server. <see
-    /// cref="Unsupported"/> is an older server's answer. An answer the journal could settle is no different from <see
+    /// cref="Unsupported"/> is a server with no schedule. An answer the journal could settle is no different from <see
     /// cref="Normal"/> here.
     /// </summary>
     public enum Answer { Normal, Lost, LostUnreached, Refused, Conflict, AlreadySending, Unsupported, Offline }

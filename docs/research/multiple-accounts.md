@@ -33,13 +33,12 @@ The following observations come from source review.
 
 The sources allow several accounts in one process. A second live account and its native Windows sign-in remain untested.
 
-## Protocol 30
+## What clients see
 
-Older clients treat every Google Messages or Messenger ID as belonging to the one account of its service. Hiding added
-accounts from those clients would leave shared drafts, history, events and sends inconsistent, so the server requires
-protocol 30 once an added account has a saved session. Until then, older clients keep working with the existing IDs
-and sessions. Once an added account has been published, the server keeps requiring protocol 30, even after the account
-is removed, because rows kept on clients may still name it. Update every device before adding an account.
+Clients before protocol 30 treated every Google Messages or Messenger ID as belonging to the one account of its
+service. Hiding added accounts from them would have left shared drafts, history, events and sends inconsistent, so a
+server with an added account refused them. Every client a server accepts now (protocol 38 or later) reads added
+accounts.
 
 Clients do not see an added account's first sign-in while it is in progress. Canceling it before a session is saved
 removes it. Once the service accepts the session, the server publishes the account even if the browser disconnects

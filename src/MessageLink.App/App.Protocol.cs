@@ -43,9 +43,9 @@ public partial class App
         // Made now, so the sends an earlier run left unknown are asked about as soon as they are read (the composition's SendLater wires the reconcile).
         provider.GetRequiredService<InterruptedSends>();
         seams.Link!.Begin();
-        // A server on the network keeps its logs where only a shell reaches them: the server's owner keeps copies here instead (protocol 18). A local server's are already on this PC.
+        // A server on the network keeps its logs where only a shell reaches them: the server's owner keeps copies here instead. A local server's are already on this PC.
         if (ProtocolMode.Current.Remote) _ = CopyServerLogsAsync(seams);
-        // A device asking to join the server this PC manages (protocol 21) is said here, once each: the server's owner may be looking at Message Link rather than at the server's page.
+        // A device asking to join the server this PC manages is said here, once each: the server's owner may be looking at Message Link rather than at the server's page.
         // Not for the PC's own server: its devices.* are the network door's, which the pipe does not carry; its page answers requests to join.
         if (ProtocolMode.Current.Remote) _ = WatchJoinRequestsAsync(seams);
     }

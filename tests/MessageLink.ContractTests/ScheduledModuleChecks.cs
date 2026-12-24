@@ -27,6 +27,7 @@ internal static class ScheduledModuleChecks
         await CancelOfStandInReachesServerAsync();
         await StandInSurvivesARestartAsync();
         await StandInWithFilesAsync();
+        await FilesNeedAServerAsync();
         await UnknownEditIsUnresolvedAsync();
         await FailedStandInSaveKeepsTheWordsAsync();
         await RevZeroIsNotCommandedAsync();
@@ -86,10 +87,6 @@ internal static class ScheduledModuleChecks
     // Rows this PC kept, as an earlier run of the app saved them.
     private static async Task SeedAsync(Rig rig, params ScheduledSend[] items) =>
         await rig.State.WriteAsync((await rig.State.ProfileAsync())!, "scheduled", "all", items);
-
-    // ---- The PC's custody: a server below protocol 9 ----
-
-    // ---- No server heard yet ----
 
     // ---- The server's custody ----
 
@@ -359,6 +356,18 @@ internal static class ScheduledModuleChecks
         Console.WriteLine("PASS Scheduled sends: a stand-in with files is never asked again; Send now says to edit it, and Edit brings back its words and the files this run staged");
     }
 
+    // A schedule kept without a server has nowhere to keep a file's bytes: said before the file is read.
+    private static async Task FilesNeedAServerAsync()
+    {
+        using var rig = await Rig.CreateAsync();
+        await rig.Scheduled.StartAsync();
+        var refused = await ThrowsAsync<InvalidOperationException>(() => rig.Scheduled.ScheduleAsync(Chat, Words, rig.Clock.GetUtcNow().AddHours(1), files: [new ScheduledAttachment(
+            new AttachmentFile("never.jpg", "image/jpeg", 3, _ => throw new InvalidOperationException("the file was read")))]));
+        await rig.SettleAsync();
+        Check(refused.Message == ScheduledSends.FilesNeedServerSentence && rig.Scheduled.All.Count == 0, refused.Message);
+        Console.WriteLine("PASS Scheduled sends: without a server, a message with files is refused before a file is read, and nothing is scheduled");
+    }
+
     private static async Task StandInSurvivesARestartAsync()
     {
         // The create's answer was lost and the server has no copy: the words are in the stand-in only, and a restart of
@@ -450,9 +459,9 @@ internal static class ScheduledModuleChecks
     private static ChatSummary Summary(string id) => new(id, "messenger:me", "Synthetic scheduled person", "Messenger",
         "single", Rig.Start, 0, false, false, false, false, null, null, [], null, null, ChatCapabilities.Unknown, [new("synthetic-contact", "Synthetic person")], 1);
 
-    // The list a client of a server kept on the PC for a server older than protocol 9 (moved sends, and one an old run left
-    // sending): nothing of it is drawn or sent, however its time comes; it is removed as the profile is first read, with one
-    // line that counts it; a profile with none writes no line; and a later run finds nothing to drop.
+    // The list an earlier build of a server's client kept on the PC (moved sends, and one an old run left sending):
+    // nothing of it is drawn or sent, however its time comes; it is removed as the profile is first read, with one line
+    // that counts it; a profile with none writes no line; and a later run finds nothing to drop.
     private static async Task OldPcListDroppedAsync()
     {
         using var rig = Rig.Linked();

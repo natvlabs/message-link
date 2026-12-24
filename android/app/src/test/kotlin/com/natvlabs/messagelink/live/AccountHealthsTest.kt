@@ -15,7 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import org.junit.Test
 
-/** Each account's health (AccountHealths), read from the server's state: in its words, or from a server before them by its flags; and the phone's words for it. */
+/** Each account's health (AccountHealths), read from the server's state: in its words, or by its flags for a word unknown here; and the phone's words for it. */
 class AccountHealthsTest {
     private val KEY = "0123456789abcdef0123456789abcdef"
     private fun state(vararg scopes: ScopeState) = scopes.toList()
@@ -78,7 +78,7 @@ class AccountHealthsTest {
         assertEquals("Messenger isn't connected. Check it on your Message Link Server's page.", healths.sentence("messenger:pat"))
         assertNull(healths.sentence("google-direct:pat"))
         assertNull("Hermes says its own", healths.sentence("hermes:helper"))
-        // An older server's Google flags: a stop without needsSignInOnly was the pairing removed, and needsSignInOnly alone a renewal under way.
+        // Google's flags: a stop without needsSignInOnly is the pairing removed, and needsSignInOnly alone a renewal under way.
         assertEquals(AccountHealth(HealthState.WaitsOnSignIn, "pairing_lost"), AccountHealth.of(ScopeState("google-direct:", configured = true, waitsOnSignIn = true)))
         assertEquals(AccountHealth(HealthState.Reconnecting, "renewing"), AccountHealth.of(ScopeState("google-direct:", configured = true, needsSignInOnly = true)))
         assertEquals(AccountHealth(HealthState.WaitsOnSignIn, "sign_in_expired"),

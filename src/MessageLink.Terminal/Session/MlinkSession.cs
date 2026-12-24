@@ -103,8 +103,7 @@ public sealed class MlinkSession : IAsyncDisposable
         // Its own folder per server, the identity beside the replica and nothing carried over; its loop is its interface thread; it never reads anything by
         // itself, so every service is read privately; and its list does not read ahead, and draws the read-here marks other devices make but changes none
         // (ReadHereRole.Follows: a /read tells the service, so no mark of its own has anything to cover), shows no drafts, and reads whole as it starts and
-        // after every reconnect. The files the rows fall back on with a server too old to keep them are this terminal's own: every server mlink can reach
-        // keeps the rows, so they stay empty.
+        // after every reconnect. The preference and name files a replica moves into its rows once are this terminal's own, and it writes none.
         var reading = new PrivateReading(PrivateReading.All);
         composed = ClientComposition.Compose(ports, new ClientRows.Replica(client, state, new ScheduledProxy(client)), layout, new ClientHost
         {

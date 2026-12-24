@@ -6,13 +6,14 @@ using MessageLink.Core.Services;
 namespace MessageLink.Server.Network;
 
 /// <summary>
-/// A join connection (<see cref="NetworkPairing.JoinHeader"/>, protocol 21): it may say hello and then ask to join
+/// A join connection (<see cref="NetworkPairing.JoinHeader"/>): it may say hello and then ask to join
 /// (<see cref="NetworkPairing.JoinStartMethod"/>), send its nonce (<see cref="NetworkPairing.JoinNonceMethod"/>), wait
-/// for the server's owner (<see cref="NetworkPairing.JoinWaitMethod"/>) and say it kept its token
+/// for the server's owner (<see cref="NetworkPairing.JoinWaitMethod"/>), ask for its token once its user typed the
+/// finish code (<see cref="NetworkPairing.JoinFinishMethod"/>) and say it kept it
 /// (<see cref="NetworkPairing.JoinAckMethod"/>), in that order, and nothing else; any other request is answered
 /// <c>forbidden</c> and ends it. Each step but the wait has <see cref="StepDeadline"/> (an honest device takes
-/// moments), so a peer cannot sit in one of the door's few places; the wait lasts until the request ends. An approval
-/// pairs the device here and hands it its token on this connection, and the device counts as joined only once it says
+/// moments), so a peer cannot sit in one of the door's few places; the wait lasts until the request ends. Asking for the
+/// token pairs the device here and hands it over on this connection, and the device counts as joined only once it says
 /// it kept it: otherwise the device just added is removed again, so an approval never leaves a device nobody holds the
 /// token of. Closing it withdraws the request. Logs nothing of what the device sent.
 /// </summary>
@@ -96,8 +97,8 @@ internal static class JoinSession
     }
 
     // Waits for the server's owner, or for the device to leave (its connection closing), whichever comes first; then,
-    // approved, pairs it and waits for it to say it kept its token. A device of protocol 22 is first sent the finish
-    // code's proof, and paired only once it asks for its token after its person typed that code.
+    // approved, pairs it and waits for it to say it kept its token. The device is first sent the finish code's proof,
+    // and paired only once it asks for its token after its person typed that code.
     private static async Task WaitAsync(IFrameChannel channel, RequestFrame wait, JoinRequests.Request request, JoinRequests joins, DeviceRegistry devices, Action<string> log,
         CancellationTokenSource limit, CancellationToken cancellationToken)
     {

@@ -97,9 +97,7 @@ public sealed class ProtocolClient : IDisposable, IOperationOutcomes
     {
         this.connector = connector; onlyChannel = channel; this.appVersion = appVersion; this.client = client; this.stats = stats;
         this.log = log; this.protocol = protocol; this.cache = cache;
-        // A server older than the oldest a client accepts is refused. A check that builds a client of an older version
-        // stands in for an older build, and accepts the version it speaks.
-        this.minProtocol = minProtocol ?? Math.Min(ProtocolVersion.OldestServer, protocol);
+        this.minProtocol = minProtocol ?? ProtocolVersion.OldestServer;
         first = new Lazy<Task<Link>>(OpenFirstAsync, LazyThreadSafetyMode.ExecutionAndPublication);
         View = new ConnectionView(this);
     }
@@ -148,14 +146,6 @@ public sealed class ProtocolClient : IDisposable, IOperationOutcomes
 
     /// <summary>The version the server chose, once the greeting is done.</summary>
     public int? Version { get; private set; }
-
-    /// <summary>Whether this connection may use <paramref name="method"/> (<see cref="ProtocolMethods.Allows(string, int?)"/>):
-    /// null until the first greeting says the version.</summary>
-    public bool? Speaks(string method) => ProtocolMethods.Allows(method, Version);
-
-    /// <summary>Whether this connection may use <paramref name="feature"/>; null until the first greeting says the
-    /// version.</summary>
-    public bool? Speaks(ProtocolMethods.Feature feature) => ProtocolMethods.Allows(feature, Version);
 
     private int linkNumber;
 
@@ -963,13 +953,10 @@ public sealed class ProtocolClient : IDisposable, IOperationOutcomes
             Raise(FeedResynced);
             return;
         }
-        // As this build files the keys: a host below 35 names the refused sends outbox:, and one of 35 never does
-        // (SharedStateProxy reads its pages the same way).
-        if (SharedWire.FromWire(change.Rows, ProtocolVersion.RefusedRows - 1) is var rows && !ReferenceEquals(rows, change.Rows)) change = change with { Rows = rows };
         try { SharedChanged?.Invoke(this, change); } catch (Exception) { /* a listener that fails must not fail the connection */ }
     }
 
-    /// <summary>A change to the server's whole history (protocol 24), raised on the connection's reader. A change this
+    /// <summary>A change to the server's whole history, raised on the connection's reader. A change this
     /// build cannot read is dropped.</summary>
     public event EventHandler<HistoryChange>? HistoryChanged;
 
@@ -985,7 +972,7 @@ public sealed class ProtocolClient : IDisposable, IOperationOutcomes
     public event EventHandler? HistoryUnreadable;
 
     /// <summary>
-    /// One conversation's list row as the server keeps it now (<see cref="EventKinds.Row"/>, protocol 25), raised on the
+    /// One conversation's list row as the server keeps it now (<see cref="EventKinds.Row"/>), raised on the
     /// connection's reader in the server's order with <see cref="RealtimeRead"/>. A row this build cannot read is dropped:
     /// the follower reads it again from the feed at its next catch-up. A listener queues and returns.
     /// </summary>
@@ -1045,7 +1032,7 @@ public sealed class ProtocolClient : IDisposable, IOperationOutcomes
             ReceiveShared(frame);
             return;
         }
-        // A change to the server's whole history (protocol 24) goes to whoever keeps a copy and takes no place in the
+        // A change to the server's whole history goes to whoever keeps a copy and takes no place in the
         // inbox either: the realtime event that caused it follows it there.
         if (frame.Kind == EventKinds.History)
         {

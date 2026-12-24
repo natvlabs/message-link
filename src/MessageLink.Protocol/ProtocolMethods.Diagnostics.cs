@@ -12,6 +12,6 @@ public static partial class ProtocolMethods
 
     private static Entry[] DiagnosticsEntries() =>
     [
-        new(ServerDiagnosticsRead, "IServerDiagnostics.ReadAsync", null, typeof(ServerDiagnostics), ProtocolVersion.Original),
+        new(ServerDiagnosticsRead, "IServerDiagnostics.ReadAsync", null, typeof(ServerDiagnostics), ProtocolVersion.Minimum),
     ];
 }

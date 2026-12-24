@@ -36,7 +36,7 @@ public sealed partial class MainWindow
         await SaveShellPreviewAsync("shell-interactive-preview.png");
         if (!ShellNavigationProbe.StoreShots)
         {
-            // The made-up Hermes thread too (protocol 31): its "Scheduled:" line, the New conversation line and its replies, drawn by the app itself.
+            // The made-up Hermes thread too: its "Scheduled:" line, the New conversation line and its replies, drawn by the app itself.
             await OpenChatByIdAsync("hermes:research", "preview"); await selectedConversationOpen;
             await Task.Delay(800); Root.UpdateLayout();
             await SaveShellPreviewAsync("shell-hermes-preview.png");

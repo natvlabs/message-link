@@ -42,7 +42,7 @@ namespace MessageLink.Server.Linux;
 /// to the connection that started the sign-in and no other.
 /// </para>
 /// <para>
-/// Google Voice (<see cref="ForVoice"/>, protocol 15) uses the same window, display and input, and the same
+/// Google Voice (<see cref="ForVoice"/>) uses the same window, display and input, and the same
 /// one-at-a-time, for a sign-in on a NEW Chrome profile of that Voice account's own: never the Google Messages profile, whose
 /// re-sign-in swaps and deletes it, even when it is the same Google account (the helper takes cookies only, for one
 /// Google account, so one account per profile). When the person is signed in to Voice the account is added with the
@@ -77,8 +77,8 @@ internal sealed class ChromeRemoteSignIn(PersistentChrome chrome, IChromeCookieS
         public readonly SemaphoreSlim InputLock = new(1, 1);
         // Cancelled when the display is about to be let go, so input in flight stops where it is.
         public readonly CancellationTokenSource Aborted = new();
-        // The person said they are finished (protocol 27's Done): what a Messenger or Instagram sign-in waits for. A
-        // Google one ends by itself and never looks.
+        // The person said they are finished: what a Messenger or Instagram sign-in waits for. A Google one ends by itself
+        // and never looks.
         public readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Action Touch = () => { };
         public int MouseSeen, MouseApplied;
@@ -125,7 +125,7 @@ internal sealed class ChromeRemoteSignIn(PersistentChrome chrome, IChromeCookieS
         EnterAsync(request, "google remote_signin busy", session => RunAsync(session, request, output, pairingEmoji, cancellationToken));
 
     /// <summary>
-    /// The same window and display for a Google Voice account (protocol 15, <c>accounts.voice.remoteSignIn</c>): its
+    /// The same window and display for a Google Voice account (<c>accounts.voice.remoteSignIn</c>): its
     /// sign-ins and its input go through this one object, so that a Messages sign-in and a Voice one can never run at
     /// once and a person's input reaches whichever is under way.
     /// </summary>
@@ -140,7 +140,7 @@ internal sealed class ChromeRemoteSignIn(PersistentChrome chrome, IChromeCookieS
     }
 
     /// <summary>
-    /// The same window, display, input and one-at-a-time for Messenger and Instagram (protocol 27), each on a throwaway
+    /// The same window, display, input and one-at-a-time for Messenger and Instagram, each on a throwaway
     /// Chrome profile under <paramref name="profilesRoot"/>, like the PC's InPrivate window. See
     /// <see cref="RunMetaAsync"/>.
     /// </summary>
@@ -358,7 +358,7 @@ internal sealed class ChromeRemoteSignIn(PersistentChrome chrome, IChromeCookieS
     }
 
     /// <summary>
-    /// A Google Voice sign-in (protocol 15): Chrome started on a NEW profile of this account's own at Voice's sign-up
+    /// A Google Voice sign-in: Chrome started on a NEW profile of this account's own at Voice's sign-up
     /// page; the person signs in by hand; when the cookie store holds a new complete Voice jar with Voice's own
     /// <c>OSID</c> (set by Voice's hand-over, so Voice has loaded), the account is added with those cookies and that
     /// profile, which the account then keeps for its renewals. Whatever happens, Chrome ends up closed on the new

@@ -480,10 +480,10 @@ internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, 
         catch (ArgumentException) { return null; }
     }
 
-    // Keeps rows as built, and with [announce] puts each that changed in the event sequence for clients of 25
-    // (EventKinds.Row): what a row did by itself (its copy moved, an event named it) reaches a connected client's list
-    // with no read. A whole read of the list announces nothing (one can change every row, which would push real events
-    // out of the ring); clients take those from the feed when they next read it. Except a row an event is waiting to
+    // Keeps rows as built, and with [announce] puts each that changed in the event sequence (EventKinds.Row): what a
+    // row did by itself (its copy moved, an event named it) reaches a connected client's list with no read. A whole
+    // read of the list announces nothing (one can change every row, which would push real events out of the ring);
+    // clients take those from the feed when they next read it. Except a row an event is waiting to
     // build ([announceIf]): the read wrote what the event changed, so the event's own pass found nothing changed and no
     // row event went out (a Hermes reply during the server's first list read; the apps also read the row again on the
     // realtime event, so their lists still moved).

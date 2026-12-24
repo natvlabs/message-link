@@ -4,9 +4,8 @@ using MessageLink.Presentation.Services;
 using MessageLink.Protocol;
 using MessageLink.Server;
 
-// Protocol 35: the server's record of refused sends is filed under refused:, so that "outbox" means only a client's
-// sends on their way. The server's file is renamed once, in place, and a client below 35 is still served the older
-// name. Scratch folders only.
+// The server's record of refused sends is filed under refused:, so that "outbox" means only a client's sends on their
+// way. A file an earlier build left under the older name is renamed once, in place. Scratch folders only.
 internal static class RefusedRenameChecks
 {
     private const string Identity = "local:unpaired";
@@ -16,25 +15,19 @@ internal static class RefusedRenameChecks
     {
         Names();
         await ServerFileAsync();
-        await WireAsync();
     }
 
-    // The two names and the translation between them: only a refused send's key, only below 35, and the digest
-    // unchanged.
+    // The two names, and the digest unchanged between them.
     private static void Names()
     {
         var key = SharedCategories.Refused.KeyOf(Profile, "op-1");
         var older = SharedCategories.KeyOf(Profile, SharedCategories.RefusedBefore, "op-1");
-        var draft = SharedCategories.Draft.KeyOf(Profile, "chat");
-        Check(older == "outbox:" + key["refused:".Length..] && ProtocolVersion.RefusedRows == 35 && ProtocolVersion.Current >= ProtocolVersion.RefusedRows);
-        Check(SharedCategories.ToWire(key, 34) == older && SharedCategories.ToWire(key, 35) == key && SharedCategories.ToWire(draft, 34) == draft);
-        Check(SharedCategories.FromWire(older, 34) == key && SharedCategories.FromWire(older, 35) == older && SharedCategories.FromWire(key, 34) == key);
-        // The category is the one it was, with the version that brought it, so a client below 35 is handed its rows as
-        // before; the older name is no category.
+        Check(older == "outbox:" + key["refused:".Length..]);
+        // The category is the one it was, with the version that brought it; the older name is no category.
         Check(SharedCategories.Match(key, Profile) is { Category: "refused", HostOwned: true, Since: ProtocolVersion.ServerScheduled } && SharedCategories.Match(older, Profile) is null);
         // The in-process app's own whole-list row shares the prefix and is still no part of it.
         Check(SharedCategories.Match(SharedCategories.Refused.KeyOf(Profile, SharedCategories.Refused.LegacyRow!), Profile) is null);
-        Console.WriteLine("PASS The refused sends are refused: from protocol 35 and outbox: below it, translated by key alone (same digest), and nothing else is renamed");
+        Console.WriteLine("PASS The refused sends are filed under refused: with the digest their older name, outbox:, had, and the older name is no category");
     }
 
     // A shared.db with refused sends under the older name: its rows, tombstones included, take the new name when the
@@ -74,55 +67,15 @@ internal static class RefusedRenameChecks
             SharedStateStore.RenameRefused(connection, lines.Add);
             Check(lines.Count(line => line.StartsWith("shared store renamed", StringComparison.Ordinal)) == 1, "a second run renamed again");
         }
-        Raw(second.Shared, $"INSERT INTO rows(key, payload, rev, deleted, size, since, updated) VALUES('{SharedCategories.ToWire(live, 34)}', X'00', 99, 0, 1, {ProtocolVersion.ServerScheduled}, 1)");
+        Raw(second.Shared, $"INSERT INTO rows(key, payload, rev, deleted, size, since, updated) VALUES('{Older(live)}', X'00', 99, 0, 1, {ProtocolVersion.ServerScheduled}, 1)");
         using (var connection = Open(second.Shared)) SharedStateStore.RenameRefused(connection, lines.Add);
         Check(Revs(second.Shared)[live] == 99 && Revs(second.Shared).Count == 2, "the later write under the older name was lost");
         SqliteConnection.ClearAllPools();
         Console.WriteLine("PASS A shared.db with the refused sends under outbox: is renamed once when the store opens it, tombstones and revs kept; a second run does nothing, a later row under the older name wins, and --reset-space counts both names");
     }
 
-    // What each client is handed: below 35 the older name, in its sync, its get and the keys it asks for; at 35 the new
-    // one. A client's own reader takes either as this build's name.
-    private static async Task WireAsync()
-    {
-        using var root = new Root();
-        var store = New(root, []);
-        var live = SharedCategories.Refused.KeyOf(Profile, "op-wire");
-        var value = "{\"OperationId\":\"op-wire\"}"u8.ToArray();
-        var draft = SharedCategories.Draft.KeyOf(Profile, "chat-wire");
-        await store.WriteOwnBatchAsync([(live, value), (draft, "{\"text\":\"x\"}"u8.ToArray())]);
-        foreach (var version in new[] { ProtocolVersion.Supported, ProtocolVersion.RefusedRows - 1, ProtocolVersion.Current })
-        {
-            var named = SharedCategories.ToWire(live, version);
-            // A bare dispatcher over one store: the wire names of shared rows are checked alone.
-            var (clientEnd, serverEnd) = ProtocolRig.CreatePair();
-            var dispatcher = new ProtocolDispatcher(serverEnd, new ProtocolServices(SharedState: store), "0.0.0-test");
-            var serving = dispatcher.Start();
-            using (var client = new ProtocolClient(clientEnd, "0.0.0-test", protocol: version))
-            {
-                var synced = await client.CallAsync<StateSyncParams, StateSyncResult>(ProtocolMethods.StateSync, new StateSyncParams());
-                Check(client.Version == version && synced.Rows.Single(row => row.Key != draft).Key == named, $"a client of {version} was handed {synced.Rows.Single(row => row.Key != draft).Key}");
-                var got = await client.CallAsync<StateGetParams, StateGetResult>(ProtocolMethods.StateGet, new StateGetParams([named]));
-                Check(got.Rows.Single() is { Key: var key, Deleted: false } && key == named, $"a client of {version} could not read its own name back");
-                if (version < ProtocolVersion.RefusedRows)
-                {
-                    // As before: refused: names nothing to such a client, and a key at the length limit is still taken.
-                    Check((await client.CallAsync<StateGetParams, StateGetResult>(ProtocolMethods.StateGet, new StateGetParams([live]))).Rows.Count == 0, $"a client of {version} was answered for refused:");
-                    var longest = SharedCategories.RefusedBefore + ":" + new string('A', SharedLimits.KeyLength - SharedCategories.RefusedBefore.Length - 1);
-                    Check((await client.CallAsync<StateGetParams, StateGetResult>(ProtocolMethods.StateGet, new StateGetParams([longest]))).Rows.Count == 0);
-                    // A refused: key asked beside others changes nothing about them: the order is the store's for the
-                    // keys it was sent.
-                    var mixed = await client.CallAsync<StateGetParams, StateGetResult>(ProtocolMethods.StateGet, new StateGetParams([live, draft, named]));
-                    Check(mixed.Rows.Select(row => row.Key).SequenceEqual([draft, named]), string.Join(",", mixed.Rows.Select(row => row.Key[..8])));
-                }
-                var proxy = new SharedStateProxy(client);
-                Check((await proxy.SyncAsync(new StateSyncParams())).Rows.Single(row => row.Key != draft).Key == live && (await proxy.GetAsync(new StateGetParams([live]))).Rows.Single().Key == live,
-                    $"the reader of a client of {version} kept the wire's name");
-            }
-            await Task.WhenAny(serving, Task.Delay(2000));
-        }
-        Console.WriteLine("PASS A client below 35 is served the refused sends as outbox: in state.sync and state.get (and refused: names nothing to it, as before), one of 35 as refused:, and a client's reader names them refused: either way");
-    }
+    // A refused send's key as an earlier build filed it.
+    private static string Older(string key) => SharedCategories.RefusedBefore + key[SharedCategories.Refused.Category.Length..];
 
     private static SharedStateStore New(Root root, List<string> lines)
     {
@@ -154,7 +107,12 @@ internal static class RefusedRenameChecks
         command.CommandText = "SELECT key, rev FROM rows";
         using var reader = command.ExecuteReader();
         var revs = new Dictionary<string, long>(StringComparer.Ordinal);
-        while (reader.Read()) revs[SharedCategories.FromWire(reader.GetString(0), 34)] = reader.GetInt64(1);
+        while (reader.Read())
+        {
+            var key = reader.GetString(0);
+            if (key.StartsWith(SharedCategories.RefusedBefore + ":", StringComparison.Ordinal)) key = SharedCategories.Refused.Category + key[SharedCategories.RefusedBefore.Length..];
+            revs[key] = reader.GetInt64(1);
+        }
         return revs;
     }
 

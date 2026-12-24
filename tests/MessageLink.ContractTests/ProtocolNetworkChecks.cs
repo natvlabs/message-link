@@ -604,6 +604,17 @@ internal static class ProtocolNetworkChecks
             Check(await Catch(() => client.CallAsync<PairClaimParams, PairClaimed>(NetworkPairing.ClaimMethod, new("22222-22222", "x"))) is BackendException { Failure: BackendFailure.Forbidden });
         }
         Check(wire.Host.Devices.Count == 0 && wire.Log.Has("^server pairing refused reason=code$"));
+        // A client older than the server answers is told so in a hello and let go: the pairing connection reads the
+        // greeting itself, not through a dispatcher.
+        wire.Pace();
+        wire.Host.IssuePairingCode();
+        var (third, _) = await UpgradeAsync(wire, NetworkPairing.Header + ": " + wire.Code());
+        var old = new WebSocketFrameChannel(third!);
+        await old.SendAsync(Frames.Serialize(new HelloFrame(ProtocolVersion.Minimum - 1, "0.0.0-test", MinProtocol: 1)));
+        Check(Frames.TryParse(await Within(old.Incoming.ReadAsync().AsTask()), out var refusal, out _)
+            && refusal is HelloFrame { Error.Code: ProtocolErrorCodes.ProtocolUnsupported, MinProtocol: ProtocolVersion.Minimum }, "an older client was greeted on a pairing connection");
+        await Until(() => old.Incoming.Completion.IsCompleted, "the older client's pairing connection being closed");
+        Check(!wire.Host.Pairing.Open && wire.Host.Devices.Count == 0, "an older client got further than its hello");
         // A token-holding connection cannot pair (the method is unknown to it).
         wire.Host.IssuePairingCode();
         var token = await wire.PairAsync();
@@ -614,7 +625,7 @@ internal static class ProtocolNetworkChecks
             // unknown_method, which the client reports as an answer it could not use.
             Check(ex is BackendException { Failure: BackendFailure.InvalidResponse } && wire.Host.Pairing.Open && wire.Host.Devices.Count == 1, "a token connection paired: " + ex?.GetType().Name);
         }
-        Console.WriteLine("PASS A connection let in with the pairing code may only say hello and claim, with that same code; anything else is forbidden and closes it, and the code is spent");
+        Console.WriteLine("PASS A connection let in with the pairing code may only say hello and claim, with that same code; anything else is forbidden and closes it, a client older than the server answers is refused at its hello, and the code is spent");
     }
 
     // ---- Pinning ----
@@ -990,7 +1001,7 @@ internal static class ProtocolNetworkChecks
         Console.WriteLine("PASS devices.list marks the asker and nobody as above another; no device, the first paired included, revokes or renames another or opens a new code (devices.pairNew, devices.joinLink), any device revokes itself; a revoke closes the device's connections (its own after the answer) and its token is refused from the next upgrade on");
     }
 
-    // ---- Asking to join (protocol 21) ----
+    // ---- Asking to join ----
 
     private static void JoinMatching()
     {
@@ -1225,9 +1236,9 @@ internal static class ProtocolNetworkChecks
         }
         Task SendAsync(WebSocketFrameChannel channel, Frame frame) => channel.SendAsync(Frames.Serialize(frame)).AsTask();
 
-        // A client older than asking to join is told so in a hello and let go.
+        // A client older than the server answers is told so in a hello and let go.
         var old = await OpenAsync();
-        await SendAsync(old, new HelloFrame(ProtocolVersion.WholeHistory, "0.0.0-test"));
+        await SendAsync(old, new HelloFrame(ProtocolVersion.Minimum - 1, "0.0.0-test", MinProtocol: 1));
         Check(await NextAsync(old) is HelloFrame { Error.Code: ProtocolErrorCodes.ProtocolUnsupported } && await EndedAsync(old), "an older client got further than its hello");
 
         // Anything but the three steps, in their order, is refused and ends the connection: a method of the protocol,
@@ -1285,20 +1296,20 @@ internal static class ProtocolNetworkChecks
         var finisher = await OpenAsync();
         await SendAsync(finisher, new HelloFrame(ProtocolVersion.Minimum, "0.0.0-test"));
         Check(await NextAsync(finisher) is HelloFrame { Protocol: ProtocolVersion.Minimum });
-        await SendAsync(finisher, RequestFrame.Create("1", NetworkPairing.JoinStartMethod, new PairJoinParams("Raw 22")));
+        await SendAsync(finisher, RequestFrame.Create("1", NetworkPairing.JoinStartMethod, new PairJoinParams("Raw finisher")));
         var finisherStarted = (await NextAsync(finisher) as ResponseFrame)!.ResultAs<PairJoinStarted>()!;
         var finisherNonce = RandomNumberGenerator.GetBytes(16);
         await SendAsync(finisher, RequestFrame.Create("2", NetworkPairing.JoinNonceMethod, new PairJoinNonceParams(finisherStarted.RequestId, Convert.ToHexStringLower(finisherNonce))));
         var finisherServerNonce = JoinMatch.ParseNonce((await NextAsync(finisher) as ResponseFrame)!.ResultAs<PairJoinNonce>()!.ServerNonce)!;
         await SendAsync(finisher, RequestFrame.Create("3", NetworkPairing.JoinWaitMethod, new PairJoinWaitParams(finisherStarted.RequestId)));
         await Until(() => wire.Host.Joins.Waiting().Count == 1, "the finish wait reaching the server");
-        var before22 = wire.Host.Devices.Count;
+        var beforeFinish = wire.Host.Devices.Count;
         // The code both ends work out from the transcript, as the device's screen would show it.
         var finishGiven = wire.Host.Joins.Approve(finisherStarted.RequestId, JoinMatch.Code(wire.Pin, finisherNonce, finisherServerNonce, finisherStarted.RequestId), "page");
         Check(finishGiven is { Answer: JoinRequests.Answer.Approved, FinishCode: { } finishCode } && Regex.IsMatch(finishCode, "^[" + JoinMatch.Alphabet + "]{3}-[" + JoinMatch.Alphabet + "]{3}$"),
             "the approver was not given a finish code");
         var proven = (await NextAsync(finisher) as ResponseFrame)!.ResultAs<PairJoinApproved>()!;
-        Check(proven.FinishSeconds == (int)JoinRequests.FinishWait.TotalSeconds && wire.Host.Devices.Count == before22, "the wait handed more than the proof");
+        Check(proven.FinishSeconds == (int)JoinRequests.FinishWait.TotalSeconds && wire.Host.Devices.Count == beforeFinish, "the wait handed more than the proof");
         Check(JoinMatch.FinishMatches(finishGiven.FinishCode, proven.Proof, wire.Pin, finisherNonce, finisherServerNonce, finisherStarted.RequestId)
             && JoinMatch.FinishMatches(finishGiven.FinishCode!.ToLowerInvariant().Replace("-", ""), proven.Proof, wire.Pin, finisherNonce, finisherServerNonce, finisherStarted.RequestId)
             && !JoinMatch.FinishMatches("222-222", proven.Proof, wire.Pin, finisherNonce, finisherServerNonce, finisherStarted.RequestId)
@@ -1307,10 +1318,10 @@ internal static class ProtocolNetworkChecks
             && !JoinMatch.FinishMatches(finishGiven.FinishCode, "not a proof", wire.Pin, finisherNonce, finisherServerNonce, finisherStarted.RequestId),
             "the finish code's proof does not hold to its code and its transcript");
         await SendAsync(finisher, RequestFrame.Create("4", NetworkPairing.JoinFinishMethod, new PairJoinFinishParams(finisherStarted.RequestId)));
-        Check(await NextAsync(finisher) is ResponseFrame { Error: null } claimedFrame && claimedFrame.ResultAs<PairClaimed>() is { } claimed22 && !wire.Host.Devices.Has(claimed22.DeviceId),
+        Check(await NextAsync(finisher) is ResponseFrame { Error: null } claimedFrame && claimedFrame.ResultAs<PairClaimed>() is { } claimed && !wire.Host.Devices.Has(claimed.DeviceId),
             "the finished device was not handed its token");
         await SendAsync(finisher, RequestFrame.Create("5", NetworkPairing.JoinAckMethod, new PairJoinAckParams(finisherStarted.RequestId)));
-        Check(await NextAsync(finisher) is ResponseFrame { Error: null } && wire.Host.Devices.Count == before22 + 1 && wire.Log.Has("^server join outcome=approved id="), "the finished device did not join");
+        Check(await NextAsync(finisher) is ResponseFrame { Error: null } && wire.Host.Devices.Count == beforeFinish + 1 && wire.Log.Has("^server join outcome=approved id="), "the finished device did not join");
         finisher.Close();
         await Until(() => wire.Host.Joins.Waiting().Count == 0, "the finished request leaving with its connection");
         // Handed its token after the finish code, and gone without saying it kept it: the device is removed again.
@@ -1338,9 +1349,8 @@ internal static class ProtocolNetworkChecks
 
         // A joining device asks only a server that proves the approval, before any step: anything answering at the
         // address could otherwise say it is older and skip the proof. Its client refuses any server older than
-        // ProtocolVersion.OldestServer, which is past the finish code (MlinkConnectionChecks has one refused), and it is
-        // made with that floor. No harness server speaks less on its join door, so the order is read from the source.
-        Check(ProtocolVersion.OldestServer >= ProtocolVersion.JoinFinish, "a client takes a server that cannot prove an approval");
+        // ProtocolVersion.OldestServer (MlinkConnectionChecks has one refused), and it is made with that floor. No harness
+        // server speaks less on its join door, so the order is read from the source.
         var endpoint = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "MessageLink.Protocol", "NetworkEndpoint.cs"));
         var join = endpoint.IndexOf("public static async Task<JoinedDevice> JoinAsync(", StringComparison.Ordinal);
         var guard = endpoint.IndexOf("using var client = new ProtocolClient(channel, appVersion);", join, StringComparison.Ordinal);
@@ -1353,7 +1363,7 @@ internal static class ProtocolNetworkChecks
         // From outside the home network, nobody may ask.
         foreach (var (address, home) in new (string, bool)[] { ("192.168.1.20", true), ("8.8.8.8", false), ("2001:db8::1", false), ("fd00::1", true) })
             Check(ServerPage.FromHome(IPAddress.Parse(address)) == home, address);
-        Console.WriteLine("PASS A join connection takes a hello from a client that knows joining, then pair.join, pair.joinNonce, pair.joinWait (and from 22 pair.joinFinish) and pair.joinAck in that order and nothing else (any other request, a step out of turn or a bad or missing nonce is refused and ends it, sampled in the log); the server's nonce matches its commitment; a device of 21 gets its token on the wait, and one that never says it kept it is removed again and the approval says so; a device of 22 gets the finish code's proof, which holds only to that code and that transcript, and is paired only when it asks to finish");
+        Console.WriteLine("PASS A join connection takes a hello from a client the server answers, then pair.join, pair.joinNonce, pair.joinWait, pair.joinFinish and pair.joinAck in that order and nothing else (an older client is refused at its hello; any other request, a step out of turn or a bad or missing nonce is refused and ends it, sampled in the log); the server's nonce matches its commitment; a device gets the finish code's proof, which holds only to that code and that transcript, and is paired only when it asks to finish; one that never says it kept its token is removed again and the approval says so");
     }
 
     // ---- Starting on a taken port, and stopping ----

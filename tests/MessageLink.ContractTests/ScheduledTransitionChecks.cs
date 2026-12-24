@@ -10,8 +10,8 @@ using Rig = ScheduledRig;
 // by seeded random steps (the five commands with held, lost, refused, conflicting or unsupported answers, another
 // device's changes, the server firing, the clock past due times and the send window, a failed save, a change of profile,
 // a restart). After each step the module settles and what it draws is judged against what the fake server holds,
-// counted by message: every message has words of its own. The PC's own list an earlier build kept for an older server is
-// seeded too: it is never drawn or sent, and is gone once the module has read its profile. Seeds default to 3;
+// counted by message: every message has words of its own. The PC's own list an earlier build kept is seeded too: it is
+// never drawn or sent, and is gone once the module has read its profile. Seeds default to 3;
 // MESSAGELINK_SCHEDULED_SEEDS and MESSAGELINK_SCHEDULED_FIRST run many, and MESSAGELINK_SCHEDULED_TRACE=1 prints each
 // step to follow a failing seed. Nothing here reaches a service or an account.
 internal static class ScheduledTransitionChecks
@@ -160,7 +160,7 @@ internal static class ScheduledTransitionChecks
             }
         }
 
-        // What an earlier run left: the PC's own rows for an older server (one perhaps saved as sending as that run
+        // What an earlier run left: the PC's own rows from an earlier build (one perhaps saved as sending as that run
         // ended), another profile's, another device's rows on the server and a stand-in this device kept.
         private async Task SeedAsync()
         {
