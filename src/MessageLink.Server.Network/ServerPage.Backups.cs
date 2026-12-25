@@ -417,7 +417,7 @@ internal sealed partial class ServerPage
             body.Append("</select>")
                 .Append("<label for=\"backup\">The backup's password</label><input id=\"backup\" name=\"backup\" type=\"password\" autocomplete=\"off\" required" + Invalid(field, "backup") + ">")
                 .Append("<p><label><input type=\"checkbox\" name=\"off\" value=\"yes\" required" + Invalid(field, "off") + "> The server this backup came from is turned off.</label></p>")
-                .Append("<p class=\"quiet\">Two servers with one identity would split your devices between them. To move a server on purpose: back it up, stop it, then restore here.</p>")
+                .Append("<p class=\"quiet\">Two servers with one identity would split your devices between them. To move a server on purpose: back it up, stop it and keep it from starting again, then restore here.</p>")
                 .Append("<button type=\"submit\">Read the backup</button><a class=\"cancel\" href=\"/\">Cancel</a></form>");
             return body.Append("</section>").ToString();
         }

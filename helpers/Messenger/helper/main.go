@@ -816,6 +816,17 @@ func (a *adapter) call(r request) (any, string) {
 }
 
 func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
+	// In every mode below: it reaches nothing but the helper's own log.
+	if r.Method == "log.record" {
+		var p struct {
+			On *bool `json:"on"`
+		}
+		if json.Unmarshal(r.Params, &p) != nil || p.On == nil {
+			return nil, "invalid_input"
+		}
+		recordLog(*p.On)
+		return map[string]bool{"recording": *p.On}, ""
+	}
 	if a.offline {
 		// Checked before anything else: nothing in this process may reach Facebook, so a method that could is refused by
 		// name rather than by whatever login state it happens to find.
@@ -1178,7 +1189,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 func serve(in io.Reader, out io.Writer) {
 	o := &output{encoder: hostpipe.NewEncoder(out)}
 	a := newAdapter(o)
-	openLog()
+	startLog()
 	defer func() {
 		// Before the log closes, so the export's end is recorded.
 		a.endBackup("shutdown")

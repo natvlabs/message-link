@@ -300,6 +300,17 @@ internal static class ShellChecks
                 AppPreferences.MinimizeToTray = true;
             Check(!JsonNode.Parse(File.ReadAllText(path))!["MinimizeToTray"]!.GetValue<bool>() && Temporaries(path) == 0);
             Console.WriteLine("PASS A preferences save refused by a reader leaves the file whole and no temporary file");
+
+            // This PC's server reads the file each time it is saved (ServerPreferences.Watch), so a reader gone in a
+            // moment costs no choice.
+            AppPreferences.MinimizeToTray = false;
+            var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var leaving = new Thread(() => { while (Temporaries(path) == 0) Thread.Yield(); Thread.Sleep(5); reader.Dispose(); });
+            leaving.Start();
+            AppPreferences.MinimizeToTray = true;
+            leaving.Join();
+            Check(JsonNode.Parse(File.ReadAllText(path))!["MinimizeToTray"]!.GetValue<bool>() && Temporaries(path) == 0);
+            Console.WriteLine("PASS A preferences save waits out a reader that is gone in a moment");
         }
         finally { Diagnostics.Recording = recording; }
     }

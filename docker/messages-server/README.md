@@ -268,8 +268,8 @@ password again.
 
 On its first start without a password, the server prints a one-time setup code to the container's output, never to
 `server.log`. The line reads `server setup code=XXXXX-XXXXX`, and the code is good for a day. Find it under **Logs** on
-Unraid, or with `docker logs messages-server 2>&1 | grep -i "setup code"`. A restart prints a new code until the
-password is set.
+Unraid, or with `docker logs messages-server 2>&1 | grep -i "setup code"`. The Unraid install script shows it when it
+finishes. A restart prints a new code until the password is set.
 
 The page's first visit asks for the code, then for the page's password, 12 characters or more. The server keeps a
 salted PBKDF2 hash of the password beside its keys (`server-page.password` in the keys volume), never the password
@@ -309,6 +309,9 @@ The page stays off, and the log says why in `server page off reason=`, for a pas
 Unraid collapses double spaces and decodes `&`-codes when it recreates the container, so such a password would stop
 working at the next update.
 
+An empty `MESSAGES_ADMIN_PASSWORD` doesn't turn the page off. The page then takes the password chosen on it, or asks
+for the setup code when none was chosen.
+
 Keeping the password in the template has a cost, because **Mask** only hides the field. Unraid puts every variable on
 the `docker run` command line when you apply or update the container and shows that command in the window it prints,
 and other programs on the Unraid server can see it while it runs. The template sits on the flash drive, so keep the
@@ -322,7 +325,7 @@ updated, and the script refuses the password there.
 ### Sign-ins and password tries
 
 - A sign-in lasts 7 days and survives updates. **Sign out** ends every sign-in, in every browser. So does changing the
-  password or turning the page off, even if an earlier password comes back later.
+  password, on the page or where the server is installed, even if an earlier password comes back later.
 - A browser sends its cookie to any other HTTPS service on the same address too, so a copy of the cookie is never
   enough to take over the server. These steps ask for the password itself every time: adding or approving a device,
   changing the backup location or password, restoring or resetting the server, turning on Tailscale, seeing its
@@ -665,8 +668,11 @@ forgets it too.
 ## Starting the shared choices over
 
 The server keeps every device's pins, names, drafts, labels and saved messages in its shared space. One command starts
-that space over. It removes only the server's shared choices (`Server/shared.db` and `Server/space.protected`);
-sign-ins, keys and paired devices stay.
+that space over. It removes them from the server (`Server/shared.db` and `Server/space.protected`) and from
+every device when it next connects. Sign-ins, keys and paired devices stay.
+
+No app can put the choices back. Only a backup made before the reset holds them, so back the server up first
+([Backups](#backups)).
 
 Stop the container, run it once by hand with a terminal, type `RESET` when asked, then start it again. The reset runs
 from the image the container itself runs, not a guessed name that may be an older build, and with no network:
@@ -688,8 +694,8 @@ The reset refuses:
 
 The server rejects an argument it does not know, so a typo can't start a full server.
 
-Keep every other device closed, such as Message Link on a second PC or a phone, until the server is running again. A
-device that is connected while the space is empty writes its own choices back into it.
+A change made on a device while the server was stopped is still sent when that device connects again. To start with an
+empty space, make no changes on your devices until the server is running.
 
 ## Troubleshooting
 

@@ -2,8 +2,9 @@ namespace MessageLink.App.Services;
 
 // Whether this app records anything about itself: the five sanitized logs and the timer that samples the interface
 // thread. A plain flag rather than a call into preferences, because the logs are shared with the offline harness,
-// which has no preferences, no profile and no files to read them from. The app sets it at startup and whenever the
-// setting changes; everything else only reads it.
+// which has no preferences, no profile and no files to read them from. The app and the PC's server set it at startup and
+// whenever the setting changes (a helper with a log of its own is then told: HelperConnection.FollowRecording);
+// everything else only reads it.
 internal static class Diagnostics
 {
     public static volatile bool Recording = true;

@@ -74,6 +74,8 @@ public static class Program
         AppLog.Write($"server started version={typeof(Program).Assembly.GetName().Version?.ToString(3)} data_root={(AppPaths.IsIsolated ? "given" : "default")} lease=ok " +
             $"previous_exit={previousExit} restore={options.Restore} background={options.Background}");
         if (options.OwnerPid is { } owner) AppLog.Write($"server owner pid={owner}");
+        // The switch turned from here on, before any helper starts.
+        using var preferences = ServerPreferences.Watch(AppPaths.Combine(ServerPreferences.FileName), AppLog.Write);
         // runtime: the process's start to Main (the .NET server and runtime, which nothing here can shorten); prelude:
         // Main to here (arguments, lease, mutex, the log file).
         AppLog.Write($"server compose step=prelude ms={prelude.ElapsedMilliseconds}");

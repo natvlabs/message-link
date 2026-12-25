@@ -236,11 +236,12 @@ if [ "$chrome_sandbox" = 1 ] && [ ! -f "$src/docker/messages-server/chrome-secco
 fi
 if [ "$chrome_sandbox" = 1 ]; then seccomp_args=(--security-opt "seccomp=$src/docker/messages-server/chrome-seccomp.json"); fi
 
-# The server page's password (README, "The server's page"): this environment's whenever it is set at all (set empty, it
-# turns the page off), else the running container's whenever the container has the variable (empty included), else the
-# saved template's (a run that removed the container and then failed to start the new one), so a reinstall keeps one set
-# in Unraid's editor and never brings back one that was cleared. One line. Never printed; docker is given the variable's
-# name only, so the value is in no command line here (Unraid's own editor shows it in its docker command; README).
+# The server page's password (README, "The server's page"): this environment's whenever it is set at all (set empty, the
+# page takes the password chosen on it, or its setup code), else the running container's whenever the container has the
+# variable (empty included), else the saved template's (a run that removed the container and then failed to start the new
+# one), so a reinstall keeps one set in Unraid's editor and never brings back one that was cleared. One line. Never
+# printed; docker is given the variable's name only, so the value is in no command line here (Unraid's own editor shows
+# it in its docker command; README).
 saved_template="/boot/config/plugins/dockerMan/templates-user/my-messages-server.xml"
 if [ -z "${MESSAGES_ADMIN_PASSWORD+set}" ]; then
     container_env=""
@@ -252,12 +253,11 @@ if [ -z "${MESSAGES_ADMIN_PASSWORD+set}" ]; then
     elif [ -f "$saved_template" ]; then
         MESSAGES_ADMIN_PASSWORD="$(sed -n 's/.*Target="MESSAGES_ADMIN_PASSWORD"[^>]*>\([^<]*\)<\/Config>.*/\1/p' "$saved_template" | head -n 1 \
             | sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e "s/&apos;/'/g" -e 's/&amp;/\&/g')"
-        # A character Unraid saved as a numeric reference is not decoded here: rather than keep a wrong password, the
-        # page stays off until it is entered again.
+        # A character Unraid saved as a numeric reference is not decoded here: none is set, rather than a wrong password.
         case "$MESSAGES_ADMIN_PASSWORD" in
             *'&#'*)
                 MESSAGES_ADMIN_PASSWORD=""
-                echo "The server page's password in the saved template could not be read exactly; enter it again in Unraid's editor (the page stays off until then)." >&2
+                echo "The server page's password in the saved template could not be read exactly; enter it again in Unraid's editor. Until then the page takes the password chosen on it, or asks for the setup code in the container's log." >&2
                 ;;
         esac
     fi
@@ -363,7 +363,7 @@ if [ "$ghcr" = 1 ]; then
   <Config Name="Data folder" Target="MESSAGES_DATA" Default="/data" Mode="" Description="Leave as /data, the folder mapped above." Type="Variable" Display="advanced" Required="true" Mask="false">/data</Config>
   <Config Name="Keys folder" Target="MESSAGES_KEYS" Default="/keys" Mode="" Description="Leave as /keys, the volume in Extra Parameters." Type="Variable" Display="advanced" Required="true" Mask="false">/keys</Config>
   <Config Name="Resume sign-ins" Target="MESSAGES_RESTORE" Default="1" Mode="" Description="1 resumes the accounts signed in on this server when it starts. 0 starts with none connected." Type="Variable" Display="always" Required="false" Mask="false">1</Config>
-  <Config Name="Server page password" Target="MESSAGES_ADMIN_PASSWORD" Default="" Mode="" Description="Turns on the server's page at https://(this server):8787/. 12 to 128 characters, used nowhere else; no double spaces, no space at either end, no ampersand. Empty leaves the page off." Type="Variable" Display="always" Required="false" Mask="true">$(xml_escape "${MESSAGES_ADMIN_PASSWORD:-}")</Config>
+  <Config Name="Server page password" Target="MESSAGES_ADMIN_PASSWORD" Default="" Mode="" Description="Optional: sets the password of the server's page, https://(this server):8787/, here instead of on its first visit. 12 to 128 characters, used nowhere else; no double spaces, no space at either end, no ampersand. Empty: the page asks for the setup code in the container's log, or takes the password chosen on it." Type="Variable" Display="always" Required="false" Mask="true">$(xml_escape "${MESSAGES_ADMIN_PASSWORD:-}")</Config>
   <Config Name="Reach from your tailnet" Target="MESSAGES_TAILNET" Default="0" Mode="" Description="1 puts the server on your Tailscale network as a machine of its own; the port stays on the home network. The first start prints a sign-in link in the log. Once the server's page has turned Tailscale on or off, its choice wins over this setting (README, Your tailnet)." Type="Variable" Display="always" Required="false" Mask="false">$MESSAGES_TAILNET</Config>
   <Config Name="Tailnet name" Target="MESSAGES_TAILNET_NAME" Default="" Mode="" Description="The server's name on your tailnet: lowercase letters, digits and dashes." Type="Variable" Display="advanced" Required="false" Mask="false">$MESSAGES_TAILNET_NAME</Config>
   <Config Name="Server names" Target="MESSAGES_HOSTNAMES" Default="" Mode="" Description="Names and addresses devices reach the server by, comma-separated, written into its certificate when it is first made." Type="Variable" Display="advanced" Required="false" Mask="false">$(xml_escape "${MESSAGES_HOSTNAMES:-}")</Config>
@@ -457,6 +457,8 @@ else
     # What a PC needs to join, in plain words; the lines they come from stay in the log.
     fingerprint=$(printf '%s\n' "$logs" | sed -n 's/.*server tls fingerprint sha256=\([0-9a-f]*\).*/\1/p' | tail -n 1)
     code=$(printf '%s\n' "$logs" | sed -n 's/.*server pairing code=\([^ ]*\) .*/\1/p' | tail -n 1)
+    # Printed only while the page waits for a password: a reinstall whose page has one finds none.
+    setup=$(printf '%s\n' "$logs" | sed -n 's/.*server setup code=\([^ ]*\).*/\1/p' | tail -n 1)
     # Named here, not as a ${bind:-...} default: an apostrophe inside one is a bad substitution in bash.
     where="$bind"
     [ -n "$where" ] || where="this server's address"
@@ -464,6 +466,7 @@ else
     echo "  Address:      $where:$port"
     [ -n "$fingerprint" ] && echo "  Fingerprint:  $fingerprint"
     [ -n "$code" ] && echo "  Pairing code: $code (works once, for 10 minutes)"
+    [ -n "$setup" ] && echo "  Setup code:   $setup (enter it on the first visit to https://$where:$port, within a day)"
     echo "  With a page password set, a PC can also ask to join and you approve it on https://$where:$port"
     if [ "$MESSAGES_TAILNET" = 1 ]; then
         # The door's sign-in link, while it still needs one: shown in the container's log only, as the pairing code is.
@@ -484,5 +487,6 @@ echo "      Losing it (for example if docker.img is recreated) loses that histor
 echo "      again; the data folder is sealed and useless without it. Back it up: see the README's Backups."
 echo "Backups: see docker/messages-server/README.md (the keys go in a private 0600 file, never on an exported share)."
 echo "Logs: docker logs -f $name    Stop: docker stop -t 60 $name"
-echo "Fresh start (empties the server's shared choices only; type RESET when asked; keep every other device closed until it is done):"
+echo "Fresh start (removes merges, labels, drafts, names, pins and saved messages from the server, and from every device when it next connects;"
+echo "      only a backup made first can bring them back; type RESET when asked):"
 echo "      docker stop -t 60 $name; docker run --rm -it --network none --user $owner -v $appdata:/data -e MESSAGES_DATA=/data \"\$(docker inspect -f '{{.Config.Image}}' $name)\" --reset-space; docker start $name"

@@ -433,7 +433,11 @@ internal static class AppPreferences
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             File.WriteAllText(temp, JsonSerializer.Serialize(current));
-            File.Move(temp, FilePath, true);
+            // Windows refuses the replace while anything has the file open, and this PC's server opens it for an instant
+            // at each save (ServerPreferences.Watch), as a backup does.
+            for (var tries = 0; ; tries++)
+                try { File.Move(temp, FilePath, true); break; }
+                catch (Exception e) when (tries < 10 && e is IOException or UnauthorizedAccessException) { Thread.Sleep(10); }
             damaged = false;
             return true;
         }

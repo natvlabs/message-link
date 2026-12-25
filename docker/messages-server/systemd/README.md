@@ -104,9 +104,15 @@ two places at once.
 `messages-server-update.timer` runs each night at about 03:00. It takes the newest stable release from the address in
 `/etc/messages-server/update` (`MESSAGES_RELEASE_URL=`) and checks the download against its `.sha256` and its
 signature before anything is stopped. With Google on, it also takes the newest stable Google Chrome, stopping the
-server while Chrome is replaced. When apt can't refresh Google's Chrome repository or has none turned on, the server's
-own release still goes in, but the run ends as failed and the journal says why. `install.sh --google` adds the
+server while Chrome is replaced. The two don't wait for each other. When the release can't be fetched or is refused,
+Chrome is still updated, and when apt can't refresh Google's Chrome repository or has none turned on, the server's own
+release still goes in. Either way the run ends as failed and the journal says why. `install.sh --google` adds the
 repository back when it is missing.
+
+A server you stopped takes the update and stays stopped. Stopping alone lasts until the next restart of the computer or
+container. To keep the server off, for example after moving it elsewhere, turn it off with
+`sudo systemctl disable --now messages-server`. An update leaves that as it is, and running `install.sh` by hand turns
+the server on again.
 
 `install.sh` writes the stable release's address to that file when the file is new, and keeps a file it finds. An
 empty address leaves the server as it is. A release older than the installed one is refused; `MESSAGES_ALLOW_OLDER=1`

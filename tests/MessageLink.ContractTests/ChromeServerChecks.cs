@@ -313,6 +313,24 @@ internal static class ChromeServerChecks
         server.Clear();
         await runner.RunAsync(XInputTranslator.Translate(new RemoteSignInInput(RemoteSignIn.Key, "keyDown", Key: "Tab", Modifiers: 8), 1280, 800), CancellationToken.None);
         Check(server.Ops.SequenceEqual([$"key {FakeXServer.ShiftKeycode} down", $"key {FakeXServer.TabKeycode} down"]));
+        // Shift let go before Tab: the page says so only through the key-up's modifiers. It goes up with the key, so
+        // the password typed next is not in capitals; let go after it, it goes up once.
+        RemoteSignInInput TabUp(int modifiers) => new(RemoteSignIn.Key, "keyUp", Key: "Tab", Modifiers: modifiers);
+        foreach (var modifiers in new[] { 0, 8 })
+        {
+            server.Clear();
+            await runner.RunAsync(XInputTranslator.Translate(new RemoteSignInInput(RemoteSignIn.Key, "keyDown", Key: "Tab", Modifiers: 8), 1280, 800), CancellationToken.None);
+            await runner.RunAsync(XInputTranslator.Translate(TabUp(modifiers), 1280, 800), CancellationToken.None);
+            await runner.RunAsync([new XAction(XActionKind.Text, Text: "a1")], CancellationToken.None);
+            Check(server.Ops.SequenceEqual([$"key {FakeXServer.ShiftKeycode} down", $"key {FakeXServer.TabKeycode} down", $"key {FakeXServer.TabKeycode} up", $"key {FakeXServer.ShiftKeycode} up",
+                $"key {a} down", $"key {a} up", $"key {one} down", $"key {one} up"]), string.Join(",", server.Ops));
+        }
+        // A key-up that never came (the page lost the focus) leaves Shift down no longer than the next text.
+        server.Clear();
+        await runner.RunAsync(XInputTranslator.Translate(new RemoteSignInInput(RemoteSignIn.Key, "keyDown", Key: "Tab", Modifiers: 8), 1280, 800), CancellationToken.None);
+        await runner.RunAsync([new XAction(XActionKind.Text, Text: "a")], CancellationToken.None);
+        Check(server.Ops.SequenceEqual([$"key {FakeXServer.ShiftKeycode} down", $"key {FakeXServer.TabKeycode} down", $"key {FakeXServer.ShiftKeycode} up", $"key {a} down", $"key {a} up"]), string.Join(",", server.Ops));
+        await runner.RunAsync(XInputTranslator.Translate(TabUp(0), 1280, 800), CancellationToken.None);
         // No key is ever sent to reload: the renewal closes Chrome and starts it again (ChromeKeptBrowser), so there is
         // nothing to press and the runner cannot.
         Check(typeof(XInputRunner).GetMethod("TapAsync") is null && typeof(XInputTranslator).GetField("F5") is null);

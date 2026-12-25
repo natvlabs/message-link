@@ -809,7 +809,7 @@ Check [backup alerts](#backup-and-restore), inspect [storage](#storage) or clear
 
 ### Troubleshooting {#settings-troubleshooting}
 
-**Record diagnostics** defaults to on. See [Troubleshooting](#troubleshooting) for logs and Connection health. [Reset Google Messages local data](#google-reset) appears only when Message Link stops you from sending, archiving, blocking or deleting in Google Messages because a chat could show the wrong person.
+**Record diagnostics** defaults to on. It covers this app and a server running on this PC, and a change takes effect right away. See [Troubleshooting](#troubleshooting) for logs and Connection health. [Reset Google Messages local data](#google-reset) appears only when Message Link stops you from sending, archiving, blocking or deleting in Google Messages because a chat could show the wrong person.
 
 ### About {#settings-about}
 

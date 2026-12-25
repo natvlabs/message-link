@@ -20,7 +20,9 @@
 #     are (README.md, "Where things live").
 # An update stops the running server first (it finishes pending sends; up to 60 s), replaces /opt/messages-server and
 # starts it again, with the same data, keys, sign-ins and paired devices; a new release that does not stay running is
-# replaced by the one that was there. uninstall.sh takes it away again.
+# replaced by the one that was there. The nightly update leaves a server its owner stopped stopped, and one kept from
+# starting with this computer so; run by hand, this script starts it and has it start with this computer.
+# uninstall.sh takes it away again.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -35,9 +37,10 @@ chrome_signer=EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796
 fail() { echo "install.sh: $*" >&2; exit 1; }
 
 # Whether the server runs once the install has ended is decided here alone: a server this install stopped, or one the
-# caller stopped and handed over with MESSAGES_INSTALL_RESTART=1 (update.sh), is started again whatever ends the
-# install. The release that was there stays in $app.old until the new one has stayed running, and is put back before
-# that start when the new one did not. A server that was not running is not started on the old release.
+# caller stopped and handed over with MESSAGES_INSTALL_RESTART=1 (update.sh; 0 says it was not running), is started
+# again whatever ends the install. The release that was there stays in $app.old until the new one has stayed running,
+# and is put back before that start when the new one did not. A server that was not running is not started on the old
+# release.
 restart=no
 [ "${MESSAGES_INSTALL_RESTART:-0}" = 1 ] && restart=yes
 swapped=no
@@ -266,6 +269,18 @@ if systemctl is-active --quiet messages-server 2>/dev/null; then
     echo "Stopping the running server (pending sends finish first; up to 60 s)..."
     systemctl stop messages-server
 fi
+# A server the update found not running because its owner stopped it is not started: its accounts may be on another server
+# by now. One that kept failing is, since the new release can be what mends it. A stop that ran out of time ends as
+# failed too, by its timeout.
+stays_stopped=no
+if [ "${MESSAGES_INSTALL_RESTART:-}" = 0 ] && [ "$running" = no ]; then
+    case "$(systemctl show -p ActiveState --value messages-server 2>/dev/null)" in
+        inactive|deactivating) stays_stopped=yes ;;
+        failed)
+            if [ "$(systemctl show -p Result --value messages-server 2>/dev/null)" = timeout ] \
+                || [ "$(systemctl is-enabled messages-server 2>/dev/null)" = disabled ]; then stays_stopped=yes; fi ;;
+    esac
+fi
 
 # The new copy goes in beside the old one and takes its place in one rename, so a failed copy leaves the old one whole.
 # An install that ended between the two renames below left only $app.old.
@@ -381,11 +396,16 @@ if [ -x "$app/mlink" ] && { [ -L /usr/local/bin/mlink ] || [ ! -e /usr/local/bin
     ln -sfn "$app/mlink" /usr/local/bin/mlink
 fi
 systemctl daemon-reload
-systemctl enable --quiet messages-server
+# Whether it starts with this computer is the owner's to change after the first install, so an update leaves it.
+if [ -z "${MESSAGES_INSTALL_RESTART:-}" ]; then systemctl enable --quiet messages-server; fi
 systemctl enable --quiet --now messages-server-update.timer
-systemctl start messages-server
+if [ "$stays_stopped" = no ]; then systemctl start messages-server; fi
 
-if stays_running; then
+if [ "$stays_stopped" = yes ]; then
+    swapped=no
+    rm -rf "$app.old"
+    echo "Message Link Server is installed. It was stopped before this update and stays stopped."
+elif stays_running; then
     # The new release stays: nothing is left for the exit to put back or start.
     restart=no
     swapped=no

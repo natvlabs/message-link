@@ -4,7 +4,8 @@
 [Unit]
 Description=Message Link Server update
 Wants=network-online.target
-After=network-online.target
+# After the server too: a run made up at boot must not take a server that has yet to start for one its owner stopped.
+After=network-online.target messages-server.service
 
 [Service]
 Type=oneshot
