@@ -126,7 +126,7 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
         try
         {
             // A cold activation must not operate on a newly replaced connection.
-            if (!await AccountCurrentAsync(record)) throw new SendException(false, $"Connection changed.");
+            if (!await AccountCurrentAsync(record)) throw new InvalidOperationException("Connection changed.");
             if (record.IsTest)
             {
                 stateAfter = NotificationActionState.Complete;
@@ -142,29 +142,13 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
                 await reads.MarkReadAsync(record.ChatId, record.MessageId);
                 stateAfter = NotificationActionState.Complete; result = "Marked read through this message.";
             }
-            else
-            {
-                var receipt = await sender.SendTextAsync(record.ChatId, text!);
-                pendingId = receipt.PendingMessageId; stateAfter = NotificationActionState.Accepted;
-                result = "Reply accepted. Delivery is pending.";
-            }
+            else (stateAfter, result, pendingId) = await SendReplyAsync(record, text!);
         }
-        // Read as every send's answer is (SendAnswer): one that went with no receipt to read is accepted, never "not sent".
-        catch (SendException ex) when (SendAnswer.Of(ex).Kind == SendAnswerKind.Accepted)
-        {
-            stateAfter = NotificationActionState.Accepted;
-            result = "Reply accepted. Delivery is pending.";
-        }
-        catch (SendException ex)
-        {
-            stateAfter = ex.OutcomeUnknown ? NotificationActionState.Unknown : NotificationActionState.Failed;
-            result = ex.OutcomeUnknown ? "Reply outcome unknown. Open the conversation and check history before sending again."
-                : await KeptAsDraftAsync(record, text) ? "Reply not sent. Your words are in its draft."
-                : "Reply not sent. Open the conversation to try again.";
-        }
+        catch (Exception) when (action == "read")
+        { result = "Could not confirm Mark read. Open the conversation to check its state."; }
+        // Before the send was asked: SendReplyAsync answers for everything from there on.
         catch (Exception)
-        { result = action == "read" ? "Could not confirm Mark read. Open the conversation to check its state."
-            : "Reply outcome unknown. Open the conversation and check history before sending again."; }
+        { stateAfter = NotificationActionState.Failed; result = await NotSentAsync(record, text); }
         // If this write fails, the Working claim remains. A repeated activation still cannot resend it.
         record = await store.UpdateAsync(id, prior =>
         {
@@ -179,6 +163,23 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
         { await presenter.RemoveAsync(record.Id); return; }
         await presenter.ShowResultAsync(record, result);
     }
+    // Read as every send's answer is (SendAnswer): one that went with no receipt to read is accepted, one the server or its service never took is not sent, and one whose
+    // answer was lost may have gone.
+    private async Task<(NotificationActionState State, string Said, string? PendingId)> SendReplyAsync(NotificationRecord record, string words)
+    {
+        SendAnswer answer;
+        try { answer = SendAnswer.Of(record.ChatId, await sender.SendTextAsync(record.ChatId, words), single: true); }
+        catch (Exception failure) { answer = SendAnswer.Of(failure); }
+        return answer.Kind switch
+        {
+            SendAnswerKind.Receipt or SendAnswerKind.Accepted => (NotificationActionState.Accepted, "Reply accepted. Delivery is pending.", answer.Receipt?.PendingMessageId),
+            SendAnswerKind.Refused => (NotificationActionState.Failed, await NotSentAsync(record, words), null),
+            _ => (NotificationActionState.Unknown, "Reply outcome unknown. Open the conversation and check history before sending again.", null),
+        };
+    }
+    private async Task<string> NotSentAsync(NotificationRecord record, string? words) =>
+        await KeptAsDraftAsync(record, words) ? "Reply not sent. Your words are in its draft." : "Reply not sent. Open the conversation to try again.";
+
     // Reading a conversation undoes the person's own Mark unread, as reading it in a window does: the merge's, when one shows it, and that of
     // every conversation shown with it. No conversation is looked up again: from a cold start that can be another request to its service.
     private async Task ClearMarkedUnreadAsync(NotificationRecord record, string shownAs)

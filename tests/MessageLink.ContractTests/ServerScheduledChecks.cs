@@ -53,6 +53,7 @@ internal static partial class ServerScheduledChecks
         Categories();
         await TwoClientsSendNowAsync();
         await CrashBetweenSendingAndAnswerAsync();
+        await StopAfterTheServiceTookItAsync();
         await FireWithEveryClientClosedAsync();
         await CancelRacesFireAsync();
         await SendNowMeetsACancelThatFailsAsync();
@@ -68,6 +69,7 @@ internal static partial class ServerScheduledChecks
         await RefusedAndUnknownAsync();
         await LostAnswerAsync();
         await AccountScopeAsync();
+        await AddedAccountScopeAsync();
         await WindowAndRetryAsync();
         await ReviewUnknownIsSharedAsync();
         await NumberedRowsNamedAsync();
@@ -149,6 +151,10 @@ internal static partial class ServerScheduledChecks
         public readonly List<bool> MarksRead = [];
         public volatile bool Connected = true;
         public volatile TaskCompletionSource? SendGate, PermissionGate;
+        /// <summary>While set, the lookup of a sent message's copy waits on it.</summary>
+        public volatile TaskCompletionSource? ResolveGate;
+        /// <summary>The receipt a send of this number is answered with, in place of its own.</summary>
+        public Func<int, SendReceipt>? Receipt;
         /// <summary>While set, a read of a conversation (the account checks') waits on it; ChatReads counts those
         /// reached.</summary>
         public volatile TaskCompletionSource? ChatGate;
@@ -193,12 +199,15 @@ internal static partial class ServerScheduledChecks
             while (Hold > 0 && number >= Hold) await Task.Delay(10);
             if (SendGate is { } gate) await gate.Task;
             if (Fail?.Invoke(number) is { } failure) throw failure;
-            return new SendReceipt(chatId, "pending-" + number);
+            return Receipt?.Invoke(number) ?? new SendReceipt(chatId, "pending-" + number);
         }
 
-        public Task<ChatMessage> ResolveMessageAsync(string chatId, string messageId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Messages.TryGetValue(messageId, out var message) ? message : new ChatMessage(messageId, chatId, "self", "You", Start, "1", null, "text", true, false, false, null, null, [], [],
-                new(null, null, null, null, new Dictionary<string, bool?>())));
+        public async Task<ChatMessage> ResolveMessageAsync(string chatId, string messageId, CancellationToken cancellationToken = default)
+        {
+            if (ResolveGate is { } gate) await gate.Task.WaitAsync(cancellationToken);
+            return Messages.TryGetValue(messageId, out var message) ? message : new ChatMessage(messageId, chatId, "self", "You", Start, "1", null, "text", true, false, false, null, null, [], [],
+                new(null, null, null, null, new Dictionary<string, bool?>()));
+        }
 
         public Task<bool> CanMarkReadAsync(string chatId, CancellationToken cancellationToken = default) => Task.FromResult(true);
         public Task MarkReadAsync(string chatId, string messageId, CancellationToken cancellationToken = default) { Interlocked.Increment(ref ReadMarks); return Task.CompletedTask; }
@@ -368,6 +377,7 @@ internal static partial class ServerScheduledChecks
             Provider.SendGate?.TrySetResult();
             JournalStore.Dying?.TrySetResult();
             Provider.PermissionGate?.TrySetResult();
+            Provider.ResolveGate?.TrySetResult();
             Provider.ChatGate?.TrySetResult();
             Provider.Hold = 0;
             server.Dispose();
@@ -889,6 +899,57 @@ internal static partial class ServerScheduledChecks
         Console.WriteLine("PASS Scheduled sends: a host that died between Sending and the provider's answer finds the message sending at its next start, carries it as interrupted, answers outcome_unknown for its attempt and sends no second frame");
     }
 
+    // The service took a scheduled message, and the server stopped before its row had gone. The next start says what the
+    // journal can show: sent, and the row goes with nothing recorded, only where the journal says done with a receipt for
+    // this message. An answer that never reached the disk, or a receipt for another conversation, may not have gone and is
+    // said to be so. Whichever it is, the message is never sent again.
+    private static async Task StopAfterTheServiceTookItAsync()
+    {
+        await StopAsync("taken", sent: true, _ => { });
+        await StopAsync("followed", sent: true, host => host.Provider.Fail = _ =>
+        {
+            // The removal of its row can't be kept, so it is still there at the next start.
+            Interlocked.Exchange(ref host.KeyFailures, int.MaxValue);
+            return new SendException(false, $"It went, but the copy could not be found.") { Done = true };
+        });
+        await StopAsync("unwritten", sent: false, host => host.Provider.Fail = _ => { host.JournalStore.FailWrites = true; return null; });
+        await StopAsync("misread", sent: false, host =>
+        {
+            // The record of its unknown outcome can't be kept, so the row is still there at the next start.
+            host.Provider.Fail = _ => { Interlocked.Exchange(ref host.KeyFailures, int.MaxValue); return null; };
+            host.Provider.Receipt = _ => new SendReceipt("google-direct:another", "pending-1");
+        });
+        Console.WriteLine("PASS Scheduled sends: a server that stops once the service took a message finds it sent in its journal and warns of nothing; one its journal can't show as sent may not have gone, and neither is sent again");
+
+        static async Task StopAsync(string name, bool sent, Action<Host> arrange)
+        {
+            using var host = new Host();
+            await host.Scheduled!.StartAsync();
+            var create = new ScheduledCreateParams("op-stop-" + name, Chat, Words, Start.AddMinutes(1));
+            var created = await host.Scheduled.CreateAsync(create);
+            var attempt = ServerScheduledSends.OperationId(created.Id!, 1);
+            // The copy isn't found yet, so the row waits as sending.
+            host.Provider.ResolveGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            arrange(host);
+            await host.MoveAsync(TimeSpan.FromMinutes(1));
+            await Until(() => host.Journal.Lookup(attempt).State is OpState.Done or OpState.Failed, "the service's answer");
+            if (name == "misread") await Until(() => host.Lines.Count("^scheduled fire kept_sending ") == 1, "the record to fail");
+            await host.CrashAsync(whileDown: () =>
+            {
+                host.JournalStore.FailWrites = false;
+                Interlocked.Exchange(ref host.KeyFailures, 0);
+                Check(host.Lines.Count("^scheduled-send sent ") == (name == "followed" ? 1 : 0), name + ": the row had gone before the stop");
+            });
+            Check((await host.RowsAsync()).Length == 0, name + ": the message is still in the schedule");
+            var warned = await Unsettled(host);
+            Check(sent ? warned.Length == 0 : warned is [{ State: UnsettledStates.Unknown } record] && record.ScheduledId == created.Id && record.OperationId == attempt,
+                $"{name}: {warned.Length} warnings that it may not have sent");
+            Check((await host.Scheduled!.CreateAsync(create with { Due = Start.AddHours(1) })).Status == ScheduledStatuses.Retired, name + ": the message could be made again");
+            await host.MoveAsync(TimeSpan.FromHours(2));
+            Check(host.Provider.Sends == 1, name + ": it was sent again");
+        }
+    }
+
     // ---- The server sends with every app closed ----
 
     private static async Task FireWithEveryClientClosedAsync()
@@ -1381,6 +1442,38 @@ internal static partial class ServerScheduledChecks
     }
 
     // ---- Unknown outcomes, restarts and upgrades ----
+
+    // An added Messenger account is named by its own key, never by the person signed in to it, whom its conversations list
+    // all the same: a message written there is kept for that account, goes from it at its time, and waits for it when it is
+    // no longer there. The first account's conversation that names someone else is still a row from before a switch.
+    private static async Task AddedAccountScopeAsync()
+    {
+        using var host = new Host();
+        const string Added = "messenger:account:11111111111111111111111111111111:me", AddedChat = "messenger:account:11111111111111111111111111111111:thread", FirstChat = "messenger:thread";
+        AccountScope first = new(DraftOwners.MessengerAccount, "messenger:" + NotificationIdentity.Hash("me")), added = new(Added, Added);
+        host.Scopes = () => [first, added];
+        static ChatSummary Of(string id, string account, string self) => new(id, account, "Synthetic", "Messenger", "single", Start, 0, false, false, false, false, null, null, [], null, null,
+            ChatCapabilities.Unknown, [new ChatParticipant("person", "Person"), new ChatParticipant(self, "You", IsSelf: true)], 2);
+        host.Provider.Chats[AddedChat] = Of(AddedChat, Added, "added-me");
+        host.Provider.Chats[FirstChat] = Of(FirstChat, DraftOwners.MessengerAccount, "me");
+        await host.Scheduled!.StartAsync();
+        var created = await host.Scheduled.CreateAsync(new ScheduledCreateParams("op-added", AddedChat, Words, Start.AddMinutes(5)));
+        Check(created.Status == ScheduledStatuses.Done && (await host.RowAsync(created.Id!)).Item.Scope == Added, "an added account's message was not kept for it: " + created.Message);
+        Check((await host.Scheduled.CreateAsync(new ScheduledCreateParams("op-first", FirstChat, Words, Start.AddMinutes(5)))).Status == ScheduledStatuses.Done);
+        host.Provider.Chats[FirstChat] = Of(FirstChat, DraftOwners.MessengerAccount, "someone else");
+        Check((await host.Scheduled.CreateAsync(new ScheduledCreateParams("op-stale", FirstChat, Words, Start.AddMinutes(5)))).Status == ScheduledStatuses.Refused, "a row from before an account switch took a message");
+        host.Provider.Chats[FirstChat] = Of(FirstChat, DraftOwners.MessengerAccount, "me");
+        await host.MoveAsync(TimeSpan.FromMinutes(5));
+        await Until(async () => (await host.RowsAsync()).Length == 0, "both messages to go");
+        lock (host.Provider.Frames) Check(host.Provider.Frames.Select(frame => frame.Chat).Order(StringComparer.Ordinal).SequenceEqual(new[] { AddedChat, FirstChat }.Order(StringComparer.Ordinal)), "each goes once, in its own conversation");
+        // Removed by its time: held, never sent from the account that is left.
+        var orphan = await host.Scheduled.CreateAsync(new ScheduledCreateParams("op-orphan", AddedChat, Words, host.Clock.GetUtcNow().AddMinutes(5)));
+        Check(orphan.Status == ScheduledStatuses.Done, orphan.Message);
+        host.Scopes = () => [first];
+        for (var minutes = 0; minutes < 30; minutes += 5) await host.MoveAsync(TimeSpan.FromMinutes(5));
+        Check((await host.RowsAsync()) is [{ State: ScheduledSendState.NotSent }] && host.Provider.Sends == 2, "a message went from another account than the added one it was written in");
+        Console.WriteLine("PASS Scheduled sends: a message written in an added Messenger account is kept for that account and goes from it alone");
+    }
 
     private static async Task ReviewUnknownIsSharedAsync()
     {

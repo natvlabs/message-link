@@ -39,6 +39,7 @@ internal static class HermesApprovalChecks
             (AnswerOutAtDeadlineAsync, "a deadline that passes while an answer is out waits for that answer, then closes the request"),
             (UnknownThenDeadlineAsync, "an answer of unknown outcome is closed at the deadline, never said expired"),
             (WireAsync, "on the wire a client answers, and only a request carries the approval"),
+            (RefusedOnTheWireAsync, "a refused answer reaches a client in the server's words, and one Hermes may have taken is never said not sent"),
         })
         {
             await scenario();
@@ -487,6 +488,71 @@ internal static class HermesApprovalChecks
         await Until(async () => (await StateAsync(rig, card.Id))!.State != AgentApprovalStates.Unknown, "the deadline settling it");
         Check((await StateAsync(rig, card.Id))!.State == AgentApprovalStates.Closed, "past the deadline: closed, not expired");
         rig.Hermes.HoldBeforeEnd.SetResult();
+    }
+
+    // What the window's card and mlink are given through the real client: the words of a refusal, as each names what to do
+    // about it, and for an answer Hermes may have taken, or one lost on its way, that nobody knows whether it arrived.
+    private static async Task RefusedOnTheWireAsync()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Hermes.Script = _ => Turn(Request());
+        var card = await HeldAsync(rig);
+        MessageLink.Protocol.IFrameChannel? server = null;
+        using var client = new MessageLink.Protocol.ProtocolClient(token =>
+        {
+            var (near, far) = MessageLink.Protocol.LoopbackChannel.CreatePair();
+            server = far;
+            _ = new MessageLink.Protocol.ProtocolDispatcher(far, new(HermesAccount: rig.Backend), "0.0.0-test", null, null, null).Start();
+            return Task.FromResult(near);
+        }, "0.0.0-test");
+        var proxy = new MessageLink.Protocol.HermesAccountProxy(client, new MessageLink.Protocol.ServerStateCache());
+        async Task<Exception> FailsAsync()
+        {
+            try { await proxy.AnswerApprovalAsync("hermes:mltest", card.Id, approve: true); }
+            catch (Exception failure) { return failure; }
+            throw new Exception("the answer was taken");
+        }
+        rig.Hermes.ApprovalReply = _ => (HttpStatusCode.Unauthorized, "{\"error\": {\"code\": \"gateway_auth_failed\"}}");
+        var refused = await FailsAsync();
+        Check(refused is SendException { OutcomeUnknown: false, Done: false } && AgentApprovals.Failed(refused) == "Hermes rejected this profile's API key. Change it in Settings.",
+            $"a refused key: {refused.GetType().Name} {AgentApprovals.Failed(refused)}");
+        Check((await StateAsync(rig, card.Id))!.State == AgentApprovalStates.Pending, "a refused answer leaves the request waiting");
+        // Never connected, so Hermes never saw it.
+        rig.Hermes.ApprovalReply = _ => throw new HttpRequestException(HttpRequestError.ConnectionError, "synthetic");
+        var unreached = await FailsAsync();
+        Check(unreached is SendException { OutcomeUnknown: false } && AgentApprovals.Failed(unreached) == "Hermes isn't reachable. Try again."
+            && (await StateAsync(rig, card.Id))!.State == AgentApprovalStates.Pending, $"no connection: {unreached.GetType().Name} {AgentApprovals.Failed(unreached)}");
+        // An error or an answer that can't be read may follow one Hermes took: asked once, and said to be unknown.
+        var wrong = new List<string>();
+        foreach (var (status, json) in new[]
+        {
+            (HttpStatusCode.InternalServerError, "{\"error\": {\"code\": \"storage_unavailable\"}}"), (HttpStatusCode.BadGateway, "<html>"), (HttpStatusCode.ServiceUnavailable, "{}"),
+            (HttpStatusCode.GatewayTimeout, ""), (HttpStatusCode.OK, "<html>"), (HttpStatusCode.OK, "{\"run_id\": \"chatcmpl-1\"}"),
+        })
+        {
+            rig.Hermes.ApprovalReply = _ => (status, json);
+            var before = rig.Hermes.Approvals.Length;
+            string told;
+            try { told = await proxy.AnswerApprovalAsync("hermes:mltest", card.Id, approve: true); }
+            catch (Exception failure) { told = $"{failure.GetType().Name} {AgentApprovals.Failed(failure)}"; }
+            if (told != AgentApprovalStates.Unknown || await StateAsync(rig, card.Id) is not { State: AgentApprovalStates.Unknown, Pending: true } || rig.Hermes.Approvals.Length != before + 1)
+                wrong.Add($"{(int)status} {json}: {told}");
+        }
+        Check(wrong.Count == 0, string.Join("; ", wrong));
+        // The connection drops while Hermes is asked.
+        rig.Hermes.HoldApproval = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asked = rig.Hermes.Approvals.Length;
+        var lost = FailsAsync();
+        await Until(() => rig.Hermes.Approvals.Length > asked, "the answer out");
+        server!.Close();
+        var unknown = await lost;
+        Check(unknown is SendException { OutcomeUnknown: true } && AgentApprovals.Failed(unknown) == AgentApprovals.LostText, $"a lost answer: {unknown.GetType().Name} {AgentApprovals.Failed(unknown)}");
+        rig.Hermes.HoldApproval.SetResult();
+        rig.Hermes.HoldBeforeEnd.SetResult();
+        // Nothing left the device: said in the words of that, and a failure with none of its own in fixed ones.
+        Check(AgentApprovals.Failed(new BackendException(BackendFailure.Unavailable, $"Not connected.")) == "Not connected."
+            && AgentApprovals.Failed(new InvalidOperationException("synthetic internal words")) == AgentApprovals.NotAnsweredText);
     }
 
     private static async Task WireAsync()

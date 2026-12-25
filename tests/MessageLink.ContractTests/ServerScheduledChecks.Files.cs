@@ -25,6 +25,7 @@ internal static partial class ServerScheduledChecks
         await FilesFollowTheRowAsync();
         await FilesReadAndTakenBackAsync();
         await FilesRestartMidMessageAsync();
+        await FilesStopAfterAPieceWentAsync();
         await FilesAccountChangesMidMessageAsync();
         await FilesCapacityHeldAcrossCreatesAsync();
         await FilesGoWithTheirAccountAsync();
@@ -107,6 +108,47 @@ internal static partial class ServerScheduledChecks
         // Two before the stop, then the third photo with the words as its caption: nothing asked twice.
         lock (host.Provider.Frames) Check(host.Provider.Frames.Count == 3 && host.Provider.Frames[^1] == (Chat, Words, null), string.Join(" / ", host.Provider.Frames.Select(frame => frame.Text)));
         Console.WriteLine("PASS Scheduled files: a server that stops mid-message keeps what it never asked as not sent, records the attempt, and Send now sends only that");
+    }
+
+    // A server that stops once the service took a piece finds in its journal that it went: nothing is recorded as may not
+    // have gone. With pieces left they are held as not sent; when it was the last, the message leaves the schedule with its
+    // files.
+    private static async Task FilesStopAfterAPieceWentAsync()
+    {
+        foreach (var last in new[] { false, true })
+        {
+            using var host = new Host();
+            host.Provider.Albums = false;
+            await host.Scheduled!.StartAsync();
+            var created = await host.Scheduled.CreateAsync(new ScheduledCreateParams("op-piece-went", Chat, Words, Start.AddMinutes(1), Files: await PhotosAsync(host, last ? 1 : 3)));
+            var piece = ServerScheduledSendsPieceId(created.Id!, 1, last ? 0 : 1);
+            // What follows the piece is held: the lookup of the last one's copy, or the save before the third photo is asked.
+            host.Provider.ResolveGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource? next = null;
+            if (!last) host.Provider.Fail = number => { if (number == 2) next = host.HoldKey(); return null; };
+            await host.MoveAsync(TimeSpan.FromMinutes(1));
+            await Until(() => host.Journal.Lookup(piece).State == OpState.Done && (last || host.KeyHoldReached), "the service to take the piece");
+            Check((await host.RowsAsync()) is [{ State: ScheduledSendState.Sending, Asking: not null }], "the row had gone before the stop");
+            await host.CrashAsync();
+            Check((await Unsettled(host)).Length == 0, "a piece that went was recorded as one that may not have gone");
+            if (last)
+            {
+                Check((await host.RowsAsync()).Length == 0 && await HeldFilesAsync(host) == 0, "a message that went whole is still in the schedule, or its files are");
+            }
+            else
+            {
+                Check((await host.RowsAsync()) is [{ State: ScheduledSendState.NotSent, Reason: ScheduledSendReason.Closed, SentFiles: 2, TextSent: false, Asking: null }], "what was never asked is not kept as not sent");
+                host.Provider.Fail = null;
+                host.Provider.ResolveGate.SetResult();
+                var kept = await host.RowAsync(created.Id!);
+                Check((await host.Scheduled!.SendNowAsync(new ScheduledCommandParams("n-piece-went", created.Id!, kept.Rev))).Status == ScheduledStatuses.Done);
+                await Until(async () => (await host.RowsAsync()).Length == 0, "the rest to go");
+                next!.TrySetResult();
+            }
+            await host.MoveAsync(TimeSpan.FromHours(1));
+            Check(host.Provider.Sends == (last ? 1 : 3), "a piece went twice, or one was lost");
+        }
+        Console.WriteLine("PASS Scheduled files: a server that stops once the service took a piece warns of nothing, keeps only what it never asked, and lets a message that went whole go");
     }
 
     // The account is asked again before each later piece, so the rest never goes from another account signed in

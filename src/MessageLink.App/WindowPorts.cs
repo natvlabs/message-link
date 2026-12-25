@@ -2,7 +2,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using MessageLink.App.Services;
 using MessageLink.App.Services.GoogleMessages;
-using MessageLink.App.Services.Messenger;
 using MessageLink.Client;
 using MessageLink.Core.Backend;
 using MessageLink.Core.Messaging;
@@ -194,23 +193,15 @@ internal sealed class WindowPorts(Func<ServiceProvider?> container, Func<MainWin
     public async Task<IReadOnlyDictionary<string, string>> SavedMessageAccountsAsync()
     {
         var scopes = new Dictionary<string, string>(StringComparer.Ordinal);
-        // Synthetic layout probes register only the services they exercise.
-        if (Container?.GetService<SavedMessages>() is null || ServerIdentity is not { } identity) return scopes;
-        foreach (var scope in (await identity.ReadAsync()).SavedScopes) scopes[scope.AccountId] = scope.Scope;
+        foreach (var scope in await SavedScopesAsync()) scopes[scope.AccountId] = scope.Scope;
         return scopes;
     }
 
-    public async Task<string?> SavedMessageScopeAsync(ChatSummary source)
-    {
-        var accounts = await SavedMessageAccountsAsync();
-        if (!accounts.TryGetValue(source.AccountId, out var scope)) return null;
-        // A visible row can outlive an account switch. Messenger source rows name their own
-        // signed-in participant; do not assign a stale row to the newly signed-in account.
-        if (source.AccountId == MessengerModels.Account &&
-            source.Participants.FirstOrDefault(p => p.IsSelf == true) is { } self &&
-            scope != "messenger:" + NotificationIdentity.Hash(self.Id)) return null;
-        return scope;
-    }
+    // Synthetic layout probes register only the services they exercise.
+    private async Task<IReadOnlyList<AccountScope>> SavedScopesAsync() =>
+        Container?.GetService<SavedMessages>() is null || ServerIdentity is not { } identity ? [] : (await identity.ReadAsync()).SavedScopes;
+
+    public async Task<string?> SavedMessageScopeAsync(ChatSummary source) => AccountScopes.Of(source, await SavedScopesAsync());
 
     public async Task<bool> IsSavedMessageAccountCurrentAsync(SavedMessage saved) =>
         (await SavedMessageAccountsAsync()).TryGetValue(saved.Chat.AccountId, out var scope) && scope == saved.Scope;

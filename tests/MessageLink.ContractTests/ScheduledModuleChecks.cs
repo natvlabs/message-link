@@ -26,6 +26,7 @@ internal static class ScheduledModuleChecks
         await HeldNoticesOnceAsync();
         await CancelOfStandInReachesServerAsync();
         await StandInSurvivesARestartAsync();
+        await StandInPastItsTimeAsync();
         await StandInWithFilesAsync();
         await FilesNeedAServerAsync();
         await UnknownEditIsUnresolvedAsync();
@@ -325,6 +326,27 @@ internal static class ScheduledModuleChecks
         Console.WriteLine("PASS Scheduled sends: cancelling or editing a stand-in goes to the server under its operation id, and with no connection it is refused and kept");
     }
 
+    // Send now on a stand-in whose time has passed: the server will not make the message for that time, so the row says
+    // its reason and that Edit brings the words back, and nothing is sent. Pressed again it says the same.
+    private static async Task StandInPastItsTimeAsync()
+    {
+        using var rig = Rig.Linked(autoPublish: false);
+        await rig.Scheduled.StartAsync();
+        var link = rig.Link!;
+        link.Plan(Verb.Create, Answer.LostUnreached);
+        var stand = await rig.Scheduled.ScheduleAsync(Chat, Words, rig.Clock.GetUtcNow().AddMinutes(10));
+        await rig.MoveAsync(TimeSpan.FromMinutes(20));
+        for (var press = 0; press < 2; press++)
+        {
+            var refused = await ThrowsAsync<InvalidOperationException>(() => rig.Scheduled.SendNowAsync(stand.Id));
+            Check(ScheduledSends.FailedSentence(ScheduledRowAction.SendNow, refused) == "Choose a time that hasn't passed yet. " + HostedScheduledSends.AskAgainSentence, refused.Message);
+        }
+        Check(link.Rows.Count == 0 && link.Fired.Count == 0 && !link.Calls.Contains("sendNow"), "a message was made or sent past its time");
+        Check(rig.Scheduled.Find(stand.Id) is { State: ScheduledSendState.NotSent, Text: Words } && link.StandIns.Count == 1, "the words went with the refusal");
+        Check(await rig.Scheduled.TakeForEditAsync(stand.Id) is { Text: Words } && rig.Scheduled.Find(stand.Id) is null, "Edit did not bring the words back");
+        Console.WriteLine("PASS Scheduled sends: Send now on a stand-in whose time has passed says why and to use Edit, and sends nothing");
+    }
+
     // A create with photos or files whose answer was lost is never asked again: without its files a server that never
     // saw it would keep the words alone, and with new uploads one that did would refuse the repeat. Send now says to
     // edit it instead; Edit closes its id and brings back the words and the files this run staged, as the server may
@@ -342,7 +364,7 @@ internal static class ScheduledModuleChecks
         Check(edited.Files is [{ Name: "edited.jpg", Width: 40, Height: 30 }] && link.Rows.Count == 0 && link.StandIns.Count == 2, "a stand-in with files was not kept");
         await rig.MoveAsync(TimeSpan.FromMinutes(1));
         var refused = await ThrowsAsync<InvalidOperationException>(() => rig.Scheduled.SendNowAsync(edited.Id));
-        Check(refused.Message == HostedScheduledSends.FilesAskAgainSentence && link.Calls.Count(call => call == "create") == 2, refused.Message);
+        Check(refused.Message == HostedScheduledSends.AskAgainSentence && link.Calls.Count(call => call == "create") == 2, refused.Message);
         Check(rig.Scheduled.HeldFilesOf(edited.Id) is [var held] && ReferenceEquals(held, photo), "the stand-in did not hold its staged files for Edit");
         var taken = await rig.Scheduled.TakeForEditAsync(edited.Id);
         Check(taken is { Files: [{ Name: "edited.jpg" }] } && link.Calls.Contains("discard-edit") && rig.Scheduled.Find(edited.Id) is null, "Edit did not take the stand-in back with its files");

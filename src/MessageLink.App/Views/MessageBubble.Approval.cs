@@ -91,14 +91,7 @@ public sealed partial class MessageBubble
         catch (Exception exception)
         {
             MessageLink.App.Services.AppLog.Write($"hermes approval answer from=window choice={(approve ? "once" : "deny")} outcome=failed error={exception.GetType().Name}");
-            // The server's sentence when it gave one (Hermes unreachable, the profile not set up); otherwise the outcome is unknown, which the card says
-            // once the server reports it.
-            error = exception switch
-            {
-                MessageLink.Protocol.ProtocolException { Error.Message.Text: { Length: > 0 } said } => said,
-                ArgumentException { Message: { Length: > 0 } refused } => refused,
-                _ => "Couldn't send your answer. Try again.",
-            };
+            error = AgentApprovals.Failed(exception);
         }
         finally { row.EndApprovalAnswer(error); }
     }

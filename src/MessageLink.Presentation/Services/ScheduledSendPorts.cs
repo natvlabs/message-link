@@ -92,18 +92,19 @@ public interface IScheduledSendOutlet
     /// </summary>
     ScheduledSend? Left(ScheduledSend item) => null;
     /// <summary>
-    /// For a message an earlier run left sending: what of its attempt was certainly never asked of its service (an outlet with a journal of what it started can tell),
-    /// or null when that can't be told, and it is carried as a send that may not have gone. Asked only at a load, of a message this run never handed over.
+    /// For a message an earlier run left sending: what certainly became of its attempt (an outlet with a journal of what it started can tell), or null when that can't be
+    /// told, and it is carried as a send that may not have gone. Asked only at a load, of a message this run never handed over.
     /// </summary>
-    ScheduledUnasked? Unasked(ScheduledSend item) => null;
+    ScheduledProof? Proof(ScheduledSend item) => null;
 }
 
 /// <summary>
-/// A message an earlier run left sending, with every piece of its attempt that was certainly never asked taken back (<see cref="ScheduledSend.SentFiles"/>,
-/// <see cref="ScheduledSend.TextSent"/>), and whether that is the whole attempt: then nothing of it reached the service. <paramref name="Refused"/>: what was taken back
-/// was asked and plainly refused, so it is held for the person, as the outlet's own answer would have held it, never sent again by itself.
+/// A message an earlier run left sending, as what is certainly still to go (<see cref="ScheduledSend.SentFiles"/>, <see cref="ScheduledSend.TextSent"/>): what its service
+/// took is counted as gone, so a message with nothing left was sent, and what never went is taken back. <paramref name="NothingAsked"/>: that is the whole attempt, so
+/// nothing of it reached the service. <paramref name="Refused"/>: what was taken back was asked and plainly refused, so it is held for the person, as the outlet's own
+/// answer would have held it, never sent again by itself.
 /// </summary>
-public sealed record ScheduledUnasked(ScheduledSend Message, bool NothingAsked, bool Refused = false);
+public sealed record ScheduledProof(ScheduledSend Message, bool NothingAsked, bool Refused = false);
 
 /// <summary>What is asked before a due message goes: its account, its service's connection and the service's send check.</summary>
 public interface IScheduledSendConditions

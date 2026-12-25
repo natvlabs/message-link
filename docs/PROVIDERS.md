@@ -1094,6 +1094,8 @@ Reports let Hermes post to its thread outside a turn.
 - What it takes to answer is saved with the message, so a pending approval stays answerable across a server restart.
 - The approval closes when its run ends, when Hermes sends `approval.settled`, or when Hermes no longer lists it in
   `pending_controls`. At load, it closes when its run has ended.
+- An answer is certainly not taken only when Hermes was never reached or refused the key. Any other error (a gateway's
+  5xx too) or a reply that can't be read leaves its outcome unknown.
 - An answer whose outcome is unknown is never resent automatically. The card stays answerable while Hermes waits.
 
 #### A session Hermes can't continue

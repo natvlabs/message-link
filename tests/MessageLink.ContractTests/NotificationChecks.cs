@@ -1,3 +1,4 @@
+using MessageLink.Core.Backend;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
@@ -188,6 +189,37 @@ internal static class NotificationChecks
                 await router.HandleAsync(fixture.Id, "reply", "saved reply");
                 if (!(unknown ? asked.Count == 0 : asked.SequenceEqual([(fixture.Store.Record!.ChatId, "saved reply")]))) throw new Exception($"asked {asked.Count} unknown {unknown} state {fixture.Store.Record!.ReplyState} result {fixture.Presenter.LastResult}");
                 if (fixture.Presenter.LastResult?.Contains("Your words are in its draft", StringComparison.Ordinal) != (!unknown && kept)) throw new Exception($"said {fixture.Presenter.LastResult} unknown {unknown} kept {kept}");
+            }
+        });
+        await Test("A reply the server or its service never took is not sent and keeps its words; one that ended without an answer may have gone", async () =>
+        {
+            foreach (var (thrown, sent) in new (Exception, bool?)[]
+            {
+                (new BackendException(BackendFailure.Unavailable, $"Fixture"), false), (new BackendException(BackendFailure.NotReady, $"Fixture") { Transient = true }, false),
+                (new OperationCanceledException(), null),
+            })
+            {
+                var fixture = await Fixture.CreateAsync();
+                fixture.Backend.BeforeSend = () => throw thrown;
+                var kept = new List<string>();
+                var router = fixture.Router;
+                router.KeepNotSentWords = (_, words) => { kept.Add(words); return Task.FromResult(true); };
+                await router.HandleAsync(fixture.Id, "reply", "saved reply");
+                await router.HandleAsync(fixture.Id, "reply", "duplicate");
+                var (state, said) = sent is false ? (NotificationActionState.Failed, "Reply not sent. Your words are in its draft.")
+                    : (NotificationActionState.Unknown, "Reply outcome unknown. Open the conversation and check history before sending again.");
+                if (fixture.Store.Record!.ReplyState != state || fixture.Presenter.LastResult != said || !kept.SequenceEqual(sent is false ? ["saved reply"] : []) || fixture.Backend.Sends != 1)
+                    throw new Exception($"{thrown.GetType().Name}: {fixture.Store.Record.ReplyState}, {kept.Count} kept, {fixture.Backend.Sends} sends, said {fixture.Presenter.LastResult}");
+            }
+        });
+        await Test("A Mark read that failed is never told as a reply", async () =>
+        {
+            foreach (var unknown in new[] { true, false })
+            {
+                var fixture = await Fixture.CreateAsync();
+                fixture.Backend.OnRead = () => throw new SendException(unknown, $"Fixture");
+                await fixture.Router.HandleAsync(fixture.Id, "read", null);
+                Check(fixture.Presenter.LastResult == "Could not confirm Mark read. Open the conversation to check its state." && fixture.Store.Record!.ReadState == NotificationActionState.Unknown);
             }
         });
         await Test("Interrupted Working claim prevents a cold-launch duplicate", async () =>

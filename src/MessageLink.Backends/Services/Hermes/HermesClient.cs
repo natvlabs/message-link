@@ -376,8 +376,9 @@ public sealed class HermesClient(HttpClient http)
     /// <summary>
     /// Answers a held command (<see cref="HermesApprovalRequest"/>): <c>once</c> or <c>deny</c>, never <c>session</c>
     /// or <c>always</c>. True when this answer settled it; false when Hermes had stopped waiting (answered elsewhere,
-    /// timed out, or the turn ended). Throws <see cref="HermesException"/> otherwise, with
-    /// <see cref="HermesFailure.Unknown"/> when the answer may have reached Hermes.
+    /// timed out, or the turn ended). Throws <see cref="HermesException"/> otherwise: certainly not taken when Hermes was
+    /// never reached (<see cref="HermesFailure.Unreachable"/>) or refused the key (<see cref="HermesFailure.KeyRejected"/>),
+    /// and <see cref="HermesFailure.Unknown"/> for everything else.
     /// </summary>
     public async Task<bool> AnswerApprovalAsync(Uri baseAddress, string profile, string key, HermesApprovalRequest held, bool approve, CancellationToken cancellationToken)
     {
@@ -387,18 +388,20 @@ public sealed class HermesClient(HttpClient http)
         // 409: not pending any more (approval_not_pending, approval_not_active, stale_generation); 404: the run is
         // gone. Both say Hermes stopped waiting.
         if (response.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.NotFound) return false;
-        await ThrowUnlessOkAsync(response, cancellationToken).ConfigureAwait(false);
+        // Any other error, a gateway's in front of Hermes included, may follow an answer Hermes took.
+        try { await ThrowUnlessOkAsync(response, cancellationToken).ConfigureAwait(false); }
+        catch (HermesException failure) when (failure.Failure != HermesFailure.KeyRejected) { throw new HermesException(HermesFailure.Unknown, failure.Code); }
         try
         {
             var root = JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)) as JsonObject;
             // {"status": "resolved" | "already_resolved"} under session authority, which every Hermes since v0.23.1
             // runs.
             if (root?["status"] is JsonValue status && status.TryGetValue<string>(out var word)) return word == "resolved";
-            throw new HermesException(HermesFailure.ServerError, "approval_shape");
+            throw new HermesException(HermesFailure.Unknown, "approval_shape");
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
         {
-            throw new HermesException(HermesFailure.ServerError, "approval_shape");
+            throw new HermesException(HermesFailure.Unknown, "approval_shape");
         }
     }
 

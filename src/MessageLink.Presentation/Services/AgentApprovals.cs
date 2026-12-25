@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
+using MessageLink.Core.Backend;
 using MessageLink.Core.Messaging;
+using MessageLink.Core.Services;
 
 namespace MessageLink.Presentation.Services;
 
@@ -140,6 +142,14 @@ public static class AgentApprovals
 
     /// <summary>Whether Approve and Deny are offered: the request still waits, and its deadline hasn't passed.</summary>
     public static bool Answerable(AgentApproval approval, DateTimeOffset now) => approval.Pending && (approval.Expires is not { } until || until > now);
+
+    /// <summary>For an answer whose own answer was lost: it may have reached Hermes, so nothing here offers to send it again.</summary>
+    public const string LostText = "Message Link Server didn't say whether your answer reached Hermes. The request shows how it stands.";
+    public const string NotAnsweredText = "Couldn't send your answer. Try again.";
+
+    /// <summary>What to say of an answer that failed: the refusal's own words, or the connection's, where they are written to be shown.</summary>
+    public static string Failed(Exception failure) => SendAnswer.Of(failure).Kind != SendAnswerKind.Refused ? LostText
+        : failure is SendException or BackendException ? failure.Message : NotAnsweredText;
 
     /// <summary>What an answer came to, said after it: the state the server reported.</summary>
     public static string Outcome(string state) => state switch
