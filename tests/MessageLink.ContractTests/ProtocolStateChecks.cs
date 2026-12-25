@@ -432,6 +432,7 @@ internal static class ProtocolStateChecks
         ["IProviderConnectionState.IsConfigured"] = (m, _, _, _) => m.IsConfigured(ProviderScopes.Messenger),
         ["IProviderConnectionState.Health"] = (m, _, _, _) => m.Health("messenger:1"),
         ["IProviderConnectionState.Scopes"] = (m, _, _, _) => string.Join(",", m.Scopes),
+        ["IProviderConnectionState.Lacks"] = (m, _, _, _) => m.Lacks("messenger:1"),
         ["IMessagePeek.HoldsPartialCopies"] = (m, _, _, _) => m.HoldsPartialCopies("instagram:1"),
         ["IMessageActions.HasLocalActionOptions"] = (m, _, _, _) => m.HasLocalActionOptions,
         ["IHistoryWindowReader.CanReadWindow"] = (m, _, _, _) => m.CanReadWindow("google-direct:1"),

@@ -717,6 +717,10 @@ internal static class LinuxServerChecks
             // And it says which services this server does not run at all, so a client's Settings can say so
             // (MainWindow.ServerServices); a state from a server that does not say is read as nothing absent.
             Check(state.Limits is { GoogleAbsent: true, VoiceAbsent: true, InstagramAbsent: false }, "the state does not say which services are absent here");
+            // So a client keeps what it holds of an account of those two, and drops only that of a service that runs here with none.
+            var told = new ServerStateCache();
+            told.Apply(state);
+            Check(!told.Lacks("google-direct:1") && !told.Lacks(ProviderScopes.Voice("0123456789abcdef") + "1") && told.Lacks("instagram:1"), "a service that doesn't run here reads as an account removed");
             // With Google Messages on (MESSAGES_GOOGLE=1) its account takes the same slot, as a working account: Google
             // is not absent then, and Settings never says "Not available on this server yet" with Google running.
             Check(UnavailableProviders.PortsWithGoogle(new HelperRestartProxy(client), new UnavailableGoogleAccount()) is { GoogleAbsent: false, Voice: not null },

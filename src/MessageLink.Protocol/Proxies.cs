@@ -137,6 +137,7 @@ public sealed class MessagingProxy(ProtocolClient client, ServerStateCache state
     public bool IsConfigured(string scope) => state.IsConfigured(scope);
     public AccountHealth Health(string scopeOrChatId) => state.Health(scopeOrChatId);
     public IReadOnlyList<string> Scopes => state.Scopes;
+    public bool Lacks(string scopeOrChatId) => state.Lacks(scopeOrChatId);
 
     // ---- IMessagePeek: display-only and never throws in one process, so a connection that fails is a miss, not an
     // error ----

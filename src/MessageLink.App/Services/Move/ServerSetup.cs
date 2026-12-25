@@ -8,9 +8,9 @@ internal enum ServerPage
 {
     /// <summary>No server is named: the address, the fingerprint and the pairing code are asked for.</summary>
     NotSetUp,
-    /// <summary>A server is named that this root is not yet the client of (a development copy's): its address, or Forget it.</summary>
+    /// <summary>A server is named that this root is not yet the client of (a development copy's).</summary>
     Connected,
-    /// <summary>This PC uses a server elsewhere: it joined it, or its choices were moved there. It keeps that server, so there is no Forget.</summary>
+    /// <summary>This PC uses a server elsewhere: it joined it, or an earlier version moved its choices there.</summary>
     Joined,
     /// <summary>This PC runs its own Message Link Server: its address on this PC and its page.</summary>
     OwnServer,
@@ -18,7 +18,8 @@ internal enum ServerPage
 
 /// <summary>What the screen is built from: its state, the server as a person reads it (<c>host:port</c>, or null when none is named), and whether the environment names it
 /// (a development copy), in which case Settings cannot forget it.</summary>
-internal sealed record ServerView(ServerPage Page, string? Server, bool FromEnvironment);
+/// <param name="CanForget">Settings offers to forget the server (<see cref="LiveServerPlace.Forget"/>).</param>
+internal sealed record ServerView(ServerPage Page, string? Server, bool FromEnvironment, bool CanForget = false);
 
 /// <summary>What a pasted line or join link filled in (<see cref="ServerSetup.Pasted"/>): the address, fingerprint and code, and from a link where the server answers on
 /// Tailscale and whose Tailscale account it is. Never logged.</summary>
@@ -168,10 +169,10 @@ internal static class ServerSetup
         AddressOutcome.BadAddress => BadAddressSentence,
         AddressOutcome.Same => "That's the address already saved.",
         AddressOutcome.OtherServer => "That address answers as a different server. Only the address of the same server can change; for another one, forget this server and join the new one.",
-        AddressOutcome.Restored => "That server was restored from an earlier backup and doesn't know this PC. Forget this server, then ask to join again.",
-        AddressOutcome.KeyRefused => "The server at that address doesn't know this PC any more. Forget this server, then ask to join again.",
+        AddressOutcome.Restored => "That server was restored from an earlier backup and doesn't know this PC. Use Pair this PC again, or forget this server and join it at that address.",
+        AddressOutcome.KeyRefused => "The server at that address doesn't know this PC any more. Use Pair this PC again, or forget this server and join it at that address.",
         AddressOutcome.NotReached => "Message Link couldn't reach the server at that address. Check it, and that the server is running.",
-        AddressOutcome.NotPaired => "This PC has no key for the server, so its address can't change. Forget the server and join it again.",
+        AddressOutcome.NotPaired => "This PC has no key for the server, so its address can't change. Use Pair this PC again, or forget this server and join it at that address.",
         AddressOutcome.NotSaved => "No server is saved here.",
         _ => "The new address couldn't be saved. Try again.",
     };
@@ -276,13 +277,16 @@ internal static class ServerSetup
     public static ServerView ForNewCopy(ServerView view, bool nothingSetUp) => nothingSetUp && view.Page == ServerPage.OwnServer ? new(ServerPage.NotSetUp, null, false) : view;
 
     /// <param name="ownServerPort">The port the PC's own server's page listens on (LocalPageLink.ReadPort), for its address; null when not known.</param>
-    public static ServerView ViewOf(MoveMark mark, RemoteSettings settings, bool fromEnvironment, int? ownServerPort = null)
+    /// <param name="signedInHere">A sign-in is saved on this PC. Its own server would start on it, beside the server that may use that account now, so
+    /// the server isn't offered to be forgotten.</param>
+    public static ServerView ViewOf(MoveMark mark, RemoteSettings settings, bool fromEnvironment, int? ownServerPort = null, bool signedInHere = false)
     {
         var named = settings.Problem is null && settings.Socket is not null;
         var page = PageFor(mark, named);
         if (page == ServerPage.OwnServer)
             return new(page, ownServerPort is { } port ? $"127.0.0.1:{port.ToString(System.Globalization.CultureInfo.InvariantCulture)}" : null, false);
-        return new(page, named ? $"{settings.Socket!.Host}:{settings.Socket.Port}" : null, fromEnvironment);
+        return new(page, named ? $"{settings.Socket!.Host}:{settings.Socket.Port}" : null, fromEnvironment,
+            CanForget: !fromEnvironment && !signedInHere && (page == ServerPage.Connected || OwnServerSwitch.Joined(mark)));
     }
 
     /// <summary>

@@ -51,8 +51,14 @@ internal static class ServerWords
     public const string StateUpdateApp = "Message Link needs an update";
     public const string StateCertificateChanged = "Server certificate changed";
     public const string Forget = "Forget this server";
-    public const string ForgetBody = "This PC stops using this server.";
+    public const string ForgetBody = "This PC stops using this server, and you can then join another one. To sign in on this PC instead, first remove your accounts on the old server or take it offline.";
     public const string ForgetButton = "Forget";
+    // The question before it: what goes and what comes next, then what stays, on the server and on this PC (LiveServerPlace.Forget). The old server goes on
+    // using its accounts, and two servers must never use the same ones, so each place that offers signing in here says what to do first.
+    public const string ForgetTitle = "Forget this server?";
+    public const string ForgetQuestion = "Message Link opens again without this server's conversations, and changes this PC hasn't sent to the server may be lost. You can then join a server or sign in on this PC. Before you sign in, remove your accounts on the old server or take it offline, so that two servers don't use the same accounts.\n\n"
+        + "The server keeps your accounts and messages, still sends anything you scheduled, and lists this PC until you remove it on the server's page. Copies this PC saved stay on it, but Message Link won't show them.";
+    public const string ForgetFailed = "Message Link couldn't forget the server, so nothing was changed. Try again.";
     public const string ManageTitle = "Manage the server";
     public const string ManageBody = "Accounts, devices, backups and notifications, on the server's page in your browser.";
     // A server's other names, or new hardware: its certificate proves it is the same server, so only the address changes and the pairing stays.
@@ -180,7 +186,7 @@ internal static class ServerWords
     {
         string[] fixedText = [Title, RowNotSetUp, RowConnected("host:1"), RowJoined("host:1"), NotSetUp, NotSetUpNote, AskToJoin, UseCode, UseJoin, CodeNote, Connect, Cancel,
             Close, AddressHeader, AddressHint, FingerprintHeader, CodeHeader, Asking, Waiting, WaitingNote, Approved, FinishBody, FinishHeader, FinishWrong, FinishButton,
-            FinishNote, ScreenTitle, StateConnected, StateNotConnected, StateConnecting, StateNeedsUpdate, StateUpdateApp, StateSignInAgain, StateCertificateChanged, StateUnreachable, Forget, ForgetBody, ForgetButton, ManageTitle, ManageBody, PairAgainTitle, PairAgainBody, PairAgainHeader, PairAgainButton, PairedAgain, PairAgainFailed, ChangeAddressBody, ChangeAddressButton, Checking, RestartNow,
+            FinishNote, ScreenTitle, StateConnected, StateNotConnected, StateConnecting, StateNeedsUpdate, StateUpdateApp, StateSignInAgain, StateCertificateChanged, StateUnreachable, Forget, ForgetBody, ForgetButton, ForgetTitle, ForgetQuestion, ForgetFailed, ManageTitle, ManageBody, PairAgainTitle, PairAgainBody, PairAgainHeader, PairAgainButton, PairedAgain, PairAgainFailed, ChangeAddressBody, ChangeAddressButton, Checking, RestartNow,
             Busy, PastedNote, RowOwnServer("127.0.0.1:8787"),
             OpenServerPage, NotSetUpNewCopyNote, OpenJoinPage, ManageBodyHere, OpenServerPageHere, OwnServerTitle, OwnServerBody, OpenPageButton, ElsewhereTitle, ElsewhereBody,
             ConnectedAtHome, ConnectedThroughTailscale, TailscaleTitle, TailscaleIntro, TailscaleSignIn, TailscaleStarting, TailscaleFinishSignIn, TailscaleOpenSignIn, TailscaleApprove,

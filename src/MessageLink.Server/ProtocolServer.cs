@@ -80,6 +80,7 @@ internal sealed class ProtocolServer : IDisposable
     private readonly TypingHub typingHub;
     private readonly ServerSavedPhotos savedPhotos;
     private readonly ConversationHistory history;
+    private readonly Action<string> log;
     private Task startupReads = Task.CompletedTask;
     // Every forget begun and not ended, as one task. A removal's own is held by nobody else.
     private readonly Lock forgetGate = new();
@@ -97,14 +98,15 @@ internal sealed class ProtocolServer : IDisposable
 
     private ProtocolServer(ProtocolServices services, string version, EventLog eventLog, StatePublisher statePublisher, OperationJournal journal, UploadStore uploads,
         TypingHub typingHub, IServerIdentity identity, ServerScheduledSends scheduled, ServerUnsettledSends unsettled, ServerRepeats? repeats, ServerSavedPhotos savedPhotos, ConversationHistory history,
-        MessageLink.App.Services.Hermes.HermesBackend? hermes, BackendCaughtUp? caughtUp, TailnetOutbound? tailnet, SavedContactNames savedContactNames)
+        MessageLink.App.Services.Hermes.HermesBackend? hermes, BackendCaughtUp? caughtUp, TailnetOutbound? tailnet, SavedContactNames savedContactNames, Action<string> log)
     {
         Services = services; Version = version; EventLog = eventLog; StatePublisher = statePublisher; Journal = journal; this.uploads = uploads; this.typingHub = typingHub;
         Identity = identity; Scheduled = scheduled; Unsettled = unsettled; Repeats = repeats; this.savedPhotos = savedPhotos; this.history = history; HermesSetup = hermes;
-        this.caughtUp = caughtUp; Tailnet = tailnet; SavedContactNames = savedContactNames;
+        this.caughtUp = caughtUp; Tailnet = tailnet; SavedContactNames = savedContactNames; this.log = log;
     }
 
     internal VoiceCallLinks VoiceLinks { get; private init; } = null!;
+    private SharedMergeMembership Merges { get; init; } = null!;
     public ProtocolServices Services { get; private set; }
     internal Func<string, string?, CancellationToken, Task<NativeAuthenticationTarget>>? NativeAuthentication { get; set; }
 
@@ -156,7 +158,8 @@ internal sealed class ProtocolServer : IDisposable
         // read the log. The merges are a row of the shared state, read under the profile the store files the rows under
         // once the identity below is attached to it; before that nothing can be told of the merges, and the unarchive
         // then leaves the conversation (it throws).
-        var unarchive = core.IncomingUnarchive with { Merges = new SharedMergeMembership(shared), ArchivesHere = new SharedArchivesHere(shared) };
+        var merges = new SharedMergeMembership(shared);
+        var unarchive = core.IncomingUnarchive with { Merges = merges, ArchivesHere = new SharedArchivesHere(shared) };
         source = ServerIncomingUnarchive.Over(source, conversations.Settings, conversations.Sender, journal, unarchive, log);
         log("incoming unarchive via=host");
         // The Marketplace label: one labeller and one memory for every device, writing the shared book as a client would.
@@ -215,7 +218,7 @@ internal sealed class ProtocolServer : IDisposable
             Imports = new ServerStateImport(shared, uploads, () => Task.Run(() => statePublisher.Refresh()), log),
         };
         server = new ProtocolServer(services, core.Version, eventLog, statePublisher, journal, uploads, typingHub, identity, scheduled, unsettled, repeats, savedPhotos, history, core.Hermes,
-            core.CaughtUp, core.Tailnet, history.SavedNames) { VoiceLinks = new(shared) };
+            core.CaughtUp, core.Tailnet, history.SavedNames, log) { VoiceLinks = new(shared), Merges = merges };
         history.LinkCalls(server.VoiceLinks);
         step.Took("host.rest");
         // Loaded and started off this thread: a message found sending is carried as interrupted, one whose window
@@ -231,12 +234,13 @@ internal sealed class ProtocolServer : IDisposable
         return server;
     }
 
-    /// <summary>What the server kept of an account that ended: of scheduled sends, those made before
-    /// <paramref name="createdBefore"/> when given.</summary>
+    /// <summary>What the server kept of an account that ended goes, and the merges stop sending with one that was removed
+    /// (Google Messages stays after its reset): of scheduled sends, those made before <paramref name="createdBefore"/> when
+    /// given.</summary>
     internal Task ForgetAsync(string account, string? key, DateTimeOffset? createdBefore = null)
     {
         savedPhotos.Ended(account, key);
-        var forget = Task.WhenAll(history.Ended(account, key), Scheduled.Ended(account, key, createdBefore),
+        var forget = Task.WhenAll(history.Ended(account, key), Scheduled.Ended(account, key, createdBefore), EndRoutesAsync(account == ServiceTags.GoogleReset ? [] : ServiceTags.EndedPrefixes(account, key)),
             account == "voice" && key is not null ? VoiceLinks.SetAsync(key, false, CancellationToken.None) : Task.CompletedTask);
         lock (forgetGate) forgetting = EndedAsync(forgetting, forget);
         return forget;
@@ -246,6 +250,16 @@ internal sealed class ProtocolServer : IDisposable
             await earlier.ConfigureAwait(false);
             await forget.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
+    }
+
+    private async Task EndRoutesAsync(IReadOnlyList<string> prefixes)
+    {
+        try
+        {
+            var ended = await Merges.EndRoutesAsync(prefixes, CancellationToken.None).ConfigureAwait(false);
+            if (ended != 0) log($"merged routes of a removed account {(ended > 0 ? $"ended={ended}" : "kept reason=moving")}");
+        }
+        catch (Exception failure) { log($"merged routes of a removed account kept error={failure.GetType().Name}"); }
     }
 
     /// <summary>Every forget begun so far has ended. Never fails: the history and the schedule log their own failures,

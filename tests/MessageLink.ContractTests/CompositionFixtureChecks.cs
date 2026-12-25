@@ -242,7 +242,7 @@ internal static class CompositionFixtureChecks
             sp.GetRequiredService<PrivateReading>(), serverId: "disposal")));
         var replica = await ReleasedAsync(server.Client, server.Provider, server.Services, composed => [composed.Replica, composed.ReplicaChatPreferences, composed.ReplicaContactNames,
             composed.ReplicaChatSnoozes, composed.Followers, composed.Scheduled, composed.Repeats, composed.ListFollower, composed.SavedMessages, composed.Outbox, composed.SendLater,
-            composed.Inbox, composed.Feed]);
+            composed.Inbox, composed.Feed, composed.Accounts]);
         var sample = Container(MessageLink.App.SampleConversations.Configure);
         var stateFile = await ReleasedAsync(sample.Client, sample.Provider, sample.Services, composed => [composed.SavedMessages, composed.Outbox, composed.SendLater,
             composed.Inbox, composed.Feed]);

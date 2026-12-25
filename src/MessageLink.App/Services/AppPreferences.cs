@@ -79,6 +79,14 @@ internal static class AppPreferences
         Write();
     }
 
+    // This PC forgot the server it had joined (LiveServerPlace.Forget): with nothing set up here again, its next start is a first one.
+    public static void MarkWelcomeDue()
+    {
+        if (current.WelcomeDone != true) return;
+        current = current with { WelcomeDone = false };
+        Write();
+    }
+
     public static void MarkTourShown()
     {
         if (current.TourShown == true) return;

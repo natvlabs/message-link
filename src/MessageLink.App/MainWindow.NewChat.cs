@@ -36,7 +36,7 @@ public sealed partial class MainWindow
         if (!group) { await ShowNewChatPaneAsync(initialContact); return; }
         if (dialogOpen) return;
         // As New chat's own refusal: said where the person is looking, never nothing (FirstUse.NoticeGoes).
-        if (MessagingAccounts().Count == 0) { Services.AppLog.Write("new group refused reason=no_account"); ShowActionNotice(NoAccountForNewChat, needsAccount: true); return; }
+        if (AllAccounts.StartsChats().Count == 0) { Services.AppLog.Write("new group refused reason=no_account"); ShowActionNotice(NoAccountForNewChat, needsAccount: true); return; }
         using var lease = Dialogs.TryTake(this);
         if (lease is null) return;
         using var model = new NewChatViewModel(App.Ports.ContactBackend, accessTokens, group ? App.Ports.GroupBackend : null);
@@ -46,7 +46,7 @@ public sealed partial class MainWindow
         try
         {
             var accounts = new ComboBox { Header = "Messaging account", DisplayMemberPath = "Label", HorizontalAlignment = HorizontalAlignment.Stretch,
-                ItemsSource = MessagingAccounts().Select(a => new NewChatAccount(a)).ToArray() };
+                ItemsSource = AllAccounts.StartsChats().Select(a => new NewChatAccount(a)).ToArray() };
             var query = new AutoSuggestBox { PlaceholderText = "Name, phone number, email or username", QueryIcon = new SymbolIcon { Symbol = Symbol.Find }, IsEnabled = false };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(query, "Contact lookup");
             var people = new ListView { ItemsSource = model.Contacts, ItemTemplate = NewChatContactTemplate(), Height = 220,

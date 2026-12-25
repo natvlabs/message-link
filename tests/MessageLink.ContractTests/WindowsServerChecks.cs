@@ -44,7 +44,11 @@ internal static class WindowsServerChecks
         using var pc = new TestKit.Pc();
         MoveMarker.Write(pc.Root, new MoveMark(MoveState.Moved, "own", MoveMarker.LocalServer));
         Check(!OwnServerSwitch.Joined(MoveMarker.Read(pc.Root)));
-        OwnServerSwitch.LeaveFor(pc.Root, server, DateTimeOffset.UtcNow);
+        // With a sign-in of its own saved by then, it is that server's client all the same, and not one that joined with nothing.
+        OwnServerSwitch.LeaveFor(pc.Root, server, DateTimeOffset.UtcNow, signedInHere: true);
+        var kept = MoveMarker.Read(pc.Root);
+        Check(!OwnServerSwitch.Joined(kept) && kept.State == MoveState.Moved && kept.Server == server, "a PC with a sign-in of its own counts as joined with nothing: " + kept);
+        OwnServerSwitch.LeaveFor(pc.Root, server, DateTimeOffset.UtcNow, signedInHere: false);
         var mark = MoveMarker.Read(pc.Root);
         Check(OwnServerSwitch.Joined(mark) && !MoveMarker.RunsOwnServer(mark) && MessageLink.App.Services.Move.ServerSetup.PageFor(mark, true) == MessageLink.App.Services.Move.ServerPage.Joined);
 

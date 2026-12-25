@@ -29,10 +29,9 @@ internal static class FirstUse
     public static bool SetupOffered(bool setupDue, bool probe, bool sample) => setupDue && !probe && !sample;
 
     // Whether the tour holds back for the setup pages: once armed they are coming whatever the connections do (one dropping for a moment
-    // must not let the tour in first), and before that while an account is connected or, on a client of a server elsewhere (which has no
-    // welcome), while the server's accounts are still to arrive.
-    public static bool TourHeldForSetup(bool setupOffered, bool setupDue, bool armed, bool anyConnected, bool remoteClient) =>
-        setupOffered && setupDue && (armed || anyConnected || remoteClient);
+    // must not let the tour in first), and before that while an account is set up, or while it is not known whether one is (AppAccounts).
+    public static bool TourHeldForSetup(bool setupOffered, bool setupDue, bool armed, bool? anySetUp) =>
+        setupOffered && setupDue && (armed || anySetUp != false);
 
     // Why the setup pages cannot go up yet, or null when they can: as for the offer, and never over the welcome. Over Settings they may,
     // since the sign-in they follow is usually made there.
@@ -48,11 +47,10 @@ internal static class FirstUse
     // out) shows the inbox's own "Add an account" instead. An install that has an account saved is past it, as for the offer.
     public static bool WelcomeDoneAtLaunch(bool? welcomeDone, bool anySavedAccount) => welcomeDone == true || anySavedAccount;
 
-    // The welcome is the window's first screen while nothing is set up: no account saved here, not a client of a Message Link Server
-    // elsewhere (whose accounts are the server's), and not the sample, which is the inbox of invented conversations the welcome leads to.
-    // A PC's own server is no such thing: every new copy runs one from its first launch, before this window, with no account in it.
-    public static bool WelcomeShows(bool welcomeDone, bool anySavedAccount, bool serverClient, bool ownServer, bool sample) =>
-        !welcomeDone && !anySavedAccount && (!serverClient || ownServer) && !sample;
+    // The welcome is the window's first screen while nothing is signed in on this PC, decided before its server has said a word. Not on a PC
+    // that uses a server elsewhere, whose accounts are that server's (null), nor in the sample, which is the inbox of invented conversations
+    // the welcome leads to.
+    public static bool WelcomeShows(bool welcomeDone, bool? savedHere, bool sample) => !welcomeDone && savedHere == false && !sample;
 
     // Where something the person asked for and could not have is said: in front of them. Settings and the welcome each hide the
     // conversation list, where the action bar lives, so a refusal put there would not be seen.

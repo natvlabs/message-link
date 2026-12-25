@@ -90,9 +90,8 @@ public sealed partial class MainWindow
             UpdateShellNotices();
     }
 
-    // Nothing set up and nothing connected: a first run, or every service signed out.
-    private bool NoServiceSetUp() => !Services.ServiceSetup.Any && !Connection.IsConnected && !MessengerService.State.Connected &&
-        !InstagramService.State.Connected && !VoiceService.Accounts.Any(account => account.Connected);
+    // Nothing set up: a first run, or every account removed. Not while that isn't known yet (a server out of reach), when the list's own notice says what is wrong.
+    private bool NoServiceSetUp() => AllAccounts.AnySetUp == false;
 
     // What the empty list says and offers (ChatListViewModel.EmptyState), logged when that changes while it is on screen.
     private MessageLink.Presentation.ViewModels.EmptyListReason? emptyListShown;

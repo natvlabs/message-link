@@ -24,8 +24,8 @@ internal sealed class PreviewServerPlace(string? state, ServerPlaceHooks hooks) 
     public TimeSpan ApprovalWait { get; init; } = TimeSpan.FromSeconds(8);
 
     private ServerView View => state is not null
-        ? new(ServerPage.Joined, Server, false)
-        : new(Page, Page == ServerPage.NotSetUp ? null : Server, false);
+        ? new(ServerPage.Joined, Server, false, CanForget: true)
+        : new(Page, Page == ServerPage.NotSetUp ? null : Server, false, CanForget: Page != ServerPage.NotSetUp);
 
     public override Task<ServerReading> ReadAsync() => Task.FromResult(new ServerReading(View, null));
 
@@ -69,7 +69,7 @@ internal sealed class PreviewServerPlace(string? state, ServerPlaceHooks hooks) 
     public override void Forget() => Page = ServerPage.NotSetUp;
 
     public override void OpenServerPage() { }
-    public override void Restart() { }
+    public override Task RestartAsync(Action? first = null) { first?.Invoke(); return Task.CompletedTask; }
     public override void OpenJoinPage(Uri page) { }
     public override void OpenTailnetPage(Uri page) { }
     public override void SignInTailnet() { }

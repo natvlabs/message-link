@@ -212,16 +212,3 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
     private Task ReleaseAsync(string id, CancellationToken token) =>
         store.UpdateAsync(id, prior => prior is { ScheduledFor: not null, TakenBack: false } ? (prior with { TakenBack = true }, true) : (prior, false), token);
 }
-
-// The services signed out here, as both kinds of reminder keep them: by the prefix their conversations' ids share. Only a
-// sign-out adds one, and only that service connecting again takes it out; a connection that dropped, a helper restarting
-// or an account not known yet at a start is none of these, and its reminders stay with Windows throughout.
-internal static class ReminderAccounts
-{
-    /// <summary>Takes out every signed-out prefix the connection scope names. True when one went.</summary>
-    public static bool Forget(HashSet<string> signedOut, string scope)
-    {
-        if (string.IsNullOrEmpty(scope)) return false;
-        lock (signedOut) return signedOut.RemoveWhere(prefix => ConnectionScope.Covers(scope, prefix)) > 0;
-    }
-}

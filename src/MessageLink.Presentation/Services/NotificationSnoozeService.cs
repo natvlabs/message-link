@@ -13,13 +13,16 @@ namespace MessageLink.Presentation.Services;
 /// already received.</para>
 /// <para>What Windows is handed is built from this PC's own copy of each conversation (<paramref name="localChat"/>: the
 /// chat list as last shown), never by asking a service. Scheduling runs again on every snooze, Notification options change,
-/// Pause, notifications on or off and sign-out; asking a service each time would be a read per snooze per change, and on
+/// Pause, notifications on or off and change of accounts; asking a service each time would be a read per snooze per change, and on
 /// Instagram a live request whose limits are undocumented. A conversation this PC has not shown yet keeps what Windows
 /// already holds for it, as an account not known yet does. Only the reminder itself, raised by the running app at its
 /// moment, reads the conversation, once, to know what is unread.</para>
 /// </remarks>
+/// <param name="gone">Whether the server has said it doesn't have a conversation's account
+/// (<see cref="IProviderConnectionState.Lacks"/>): Windows then holds no reminder of its snoozes, which stay for when it is back.
+/// Null where no server says.</param>
 public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader chats, NotificationObserver observer, IAccessTokenStore tokens, MergedConversations? merges = null,
-    ReminderSchedule? windows = null, TimeProvider? clock = null, Func<string, ChatSummary?>? localChat = null)
+    ReminderSchedule? windows = null, TimeProvider? clock = null, Func<string, ChatSummary?>? localChat = null, Func<string, bool>? gone = null)
 {
     // Close enough that a reminder lands within half a minute of its moment, cheap enough to run all day: a pass
     // reads one small directory and stops there when nothing is due.
@@ -60,8 +63,9 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
     }
 
     /// <summary>
-    /// Something that decides what Windows holds has changed: an account signed in or out (<paramref name="rebuildAll"/>
-    /// false), or what a reminder should show (true). The next pass, at once while running, schedules again.
+    /// Something that decides what Windows holds has changed: the accounts the server has, or one of them connecting, which can
+    /// bring snoozes and costs only this PC's own copies (<paramref name="rebuildAll"/> false), or what a reminder should show
+    /// (true). The next pass, at once while running, schedules again.
     /// </summary>
     public void Reschedule(bool rebuildAll)
     {
@@ -181,33 +185,10 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
         if (ended) Cleared?.Invoke(this, snooze.ChatId);
     }
 
-    /// <summary>
-    /// A service was signed out (its conversations' ids begin <paramref name="chatPrefix"/>): Windows stops holding its
-    /// snoozes' reminders now. The snoozes themselves stay, for when it is back.
-    /// </summary>
-    public void SignedOut(string chatPrefix)
-    {
-        lock (signedOut) signedOut.Add(chatPrefix);
-        Reschedule(false);
-    }
-
-    /// <summary>
-    /// A service connected (its connection scope, "messenger:" or "gvoice:&lt;account&gt;:"): one signed out here is handed
-    /// back to Windows, and the schedule is looked at again for the snoozes a service just signed in brings, which costs
-    /// only this PC's own copies. Only a sign-out puts a service in that set; a connection that dropped, a helper restarting
-    /// or a service still connecting at a start never does, and keeps its reminders with Windows throughout.
-    /// </summary>
-    public void Connected(string scope)
-    {
-        ReminderAccounts.Forget(signedOut, scope);
-        Reschedule(false);
-    }
-
-    private readonly HashSet<string> signedOut = new(StringComparer.Ordinal);
-
     // Windows' schedule made to match the snoozes of the connection signed in now, each shaped as Windows would show it.
-    // One whose conversation or account cannot be told yet (a start still connecting) keeps what Windows holds for it, unless
-    // its service was signed out here; one that could not be scheduled is still reminded by the app when its moment comes.
+    // One whose conversation or account cannot be told yet (a start still connecting, an account that is down) keeps what
+    // Windows holds for it, unless the server has said it doesn't have that account; one that could not be scheduled is still
+    // reminded by the app when its moment comes.
     private async Task ReconcileAsync(IReadOnlyList<ChatSnooze> all, string? profile, CancellationToken cancellationToken)
     {
         var full = rebuild;
@@ -215,7 +196,7 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
         var wanted = new List<(NotificationContent, DateTimeOffset)>();
         var unknown = new HashSet<string>(StringComparer.Ordinal);
         if (profile is not null)
-            foreach (var snooze in all.Where(snooze => snooze.Profile == profile))
+            foreach (var snooze in all.Where(snooze => snooze.Profile == profile && gone?.Invoke(snooze.ChatId) != true))
             {
                 try
                 {
@@ -229,12 +210,7 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (Exception) { unknown.Add(NotificationObserver.SnoozeReminderId(profile, snooze.ChatId, snooze.Until)); }
             }
-        bool Owed(NotificationRecord record)
-        {
-            if (!unknown.Contains(record.Id)) return false;
-            lock (signedOut) return !signedOut.Any(prefix => ConnectionScope.Covers(prefix, record.ChatId));
-        }
-        try { await windows!.ReconcileAsync(messageReminders: false, wanted, full, Owed, cancellationToken); }
+        try { await windows!.ReconcileAsync(messageReminders: false, wanted, full, record => unknown.Contains(record.Id), cancellationToken); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception failure) { reschedule = true; windows!.Log($"reminder reconcile failed kind=snooze error={failure.GetType().Name}"); }
         if (unknown.Count > 0 && lookedAgain < LookAgainPasses) { lookedAgain++; reschedule = true; }

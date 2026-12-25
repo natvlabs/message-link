@@ -10,7 +10,7 @@ namespace MessageLink.Presentation.Services;
 /// is dropped for being late.</para>
 /// <para>Nothing here contacts a service or marks anything read: the notification is built from the saved copy. A reminder
 /// whose account is not signed in now is left as it is, to be delivered when that account is back, as a snooze is; Windows
-/// stops holding it when that service is signed out here, and keeps it while the account is only not known yet.</para>
+/// stops holding it when the server no longer has that account, and keeps it while the account is only not known yet.</para>
 /// <para><b>On every device</b> (a client of a server only: <see cref="SavedMessages.IsShared"/>). Each running device raises a reminder for itself, and
 /// the first to raise it marks the shared row reminded, which is the row's end state however many do (the marks are the same words, so a second changes nothing
 /// the first did not). The mark reaches the other devices as the time going from pending to raised, which would take their pending entry away before their own alarm
@@ -26,6 +26,7 @@ public sealed class MessageReminders : IDisposable
     private readonly TimeProvider clock;
     private readonly Action<string>? log;
     private readonly ReminderSchedule? windows;
+    private readonly Func<string, bool>? gone;
     private readonly LocalAlarm alarm;
     // What is due when, read from Saved Messages again whenever it changes. Each entry is read once more from the store
     // just before its notification, which is what decides: this list only says when to look.
@@ -43,12 +44,14 @@ public sealed class MessageReminders : IDisposable
     private const int RaisedLimit = 1000;
     private static string RaisedKey(SavedMessage entry) => entry.Scope + "\n" + entry.Chat.Id + "\n" + entry.Message.Id + "\n" + entry.RemindAt!.Value.UtcTicks;
 
+    /// <param name="gone">Whether the server has said it doesn't have a conversation's account
+    /// (<see cref="MessageLink.Core.Services.IProviderConnectionState.Lacks"/>); null where no server says.</param>
     public MessageReminders(SavedMessages saved, Func<CancellationToken, Task<IReadOnlyDictionary<string, string>>> accounts,
         NotificationObserver observer, TimeProvider? clock = null, IUiDispatcher? dispatcher = null, Action<string>? log = null,
-        ReminderSchedule? windows = null)
+        ReminderSchedule? windows = null, Func<string, bool>? gone = null)
     {
         this.saved = saved; this.accounts = accounts; this.observer = observer;
-        this.clock = clock ?? TimeProvider.System; this.log = log; this.windows = windows;
+        this.clock = clock ?? TimeProvider.System; this.log = log; this.windows = windows; this.gone = gone;
         alarm = new LocalAlarm(this.clock, RunDueAsync, dispatcher);
         runningSince = this.clock.GetUtcNow();
         saved.Changed += SavedChanged;
@@ -66,7 +69,7 @@ public sealed class MessageReminders : IDisposable
     public void Stop() => alarm.Stop();
 
     /// <summary>
-    /// Something that decides what Windows holds has changed: an account signed in or out (<paramref name="rebuildAll"/>
+    /// Something that decides what Windows holds has changed: the accounts the server has (<paramref name="rebuildAll"/>
     /// false), or what a reminder should show — Notification options, Pause, notifications on or off (true).
     /// </summary>
     public void Reschedule(bool rebuildAll)
@@ -75,34 +78,11 @@ public sealed class MessageReminders : IDisposable
         if (started) alarm.WakeAt(clock.GetUtcNow());
     }
 
-    /// <summary>
-    /// A service was signed out (its conversations' ids begin <paramref name="chatPrefix"/>): Windows stops holding its
-    /// reminders now, rather than keeping them as it does for an account that is only not known yet.
-    /// </summary>
-    public void SignedOut(string chatPrefix)
-    {
-        lock (signedOut) signedOut.Add(chatPrefix);
-        Reschedule(false);
-    }
-
-    /// <summary>
-    /// A service connected again (its connection scope): one signed out here has its reminders handed back to Windows.
-    /// Nothing else puts a service in that set, so a dropped connection or a helper restarting changes nothing here.
-    /// </summary>
-    public void Connected(string scope)
-    {
-        if (ReminderAccounts.Forget(signedOut, scope)) Reschedule(false);
-    }
-
-    private readonly HashSet<string> signedOut = new(StringComparer.Ordinal);
     private IReadOnlySet<string> currentScopes = new HashSet<string>(StringComparer.Ordinal);
 
-    // Not wanted, yet still owed: its account is not signed in as far as this pass knows, and was not signed out here.
-    private bool Owed(MessageLink.Core.Services.NotificationRecord record)
-    {
-        if (record.SourceScope is not { } scope || currentScopes.Contains(scope)) return false;
-        lock (signedOut) return !signedOut.Any(prefix => MessageLink.Core.Services.ConnectionScope.Covers(prefix, record.ChatId));
-    }
+    // Not wanted, yet still owed: its account is not signed in as far as this pass knows, and the server hasn't said it is gone.
+    private bool Owed(MessageLink.Core.Services.NotificationRecord record) =>
+        record.SourceScope is { } scope && !currentScopes.Contains(scope) && gone?.Invoke(record.ChatId) != true;
 
     private void SavedChanged(object? sender, EventArgs args)
     {

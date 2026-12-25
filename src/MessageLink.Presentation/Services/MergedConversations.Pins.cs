@@ -27,7 +27,7 @@ public sealed partial class MergedConversations
     /// A pin to such a conversation is passed over, as a read-only one is, without being ended: the composer and the chat
     /// console send by the usual rule until the service is back, and then by the pin again. Only that state, not a
     /// connection that merely dropped: a helper restarting is back within seconds, and the route would otherwise move under
-    /// whoever is writing and move back. A service the user signs out of ends its pins (<see cref="EndPinsAsync"/>).
+    /// whoever is writing and move back. An account removed on the server ends its pins (<see cref="WithoutRoutesOf"/>).
     /// </remarks>
     public Func<string, bool>? ServiceNeedsSignIn { get; set; }
 
@@ -64,36 +64,15 @@ public sealed partial class MergedConversations
     }
 
     /// <summary>
-    /// Ends every pin whose conversation belongs to a service that was signed out, in one write, and remembers for each
-    /// merged conversation that it has to say so once. A manual choice of the same conversation goes too, so sending falls
-    /// back to the newest incoming message. Returns the merged conversations whose pin ended.
+    /// The merge once the account <paramref name="removed"/> names by its conversations' ids is gone: a pin on one ends,
+    /// remembered so it is said once, and so does a manual choice of one, so sending falls back to the newest incoming
+    /// message. The same instance when neither named it. The server makes this change where the account is removed
+    /// (SharedMergeMembership), once for every device.
     /// </summary>
-    public async Task<IReadOnlyList<string>> EndPinsAsync(Func<ChatSummary, bool> signedOut)
+    public static MergedConversation WithoutRoutesOf(MergedConversation group, Func<string, bool> removed)
     {
-        await LoadForChangeAsync();
-        bool Ends(MergedConversation group) => group.PinnedRoute is { } pin && Members(group).FirstOrDefault(m => m.Id == pin.ChatId) is { } member && signedOut(member);
-        if (!groups.Any(Ends)) return [];
-        IReadOnlyList<string> result = [];
-        await ChangeAsync(existing =>
-        {
-            // A list of its own each time: a client of a server makes this change again over another device's merges (CatchUpAsync), after the list
-            // handed back here is the caller's.
-            var ended = new List<string>();
-            result = ended;
-            return [.. existing.Select(group =>
-            {
-                if (!Ends(group)) return group;
-                ended.Add(group.Id);
-                var pin = group.PinnedRoute!;
-                var service = Members(group).First(m => m.Id == pin.ChatId).Network;
-                return group with
-                {
-                    PinnedRoute = null, PinEnded = new(service, EndedPin.SignedOut),
-                    SendingRoute = group.SendingRoute?.ChatId == pin.ChatId ? null : group.SendingRoute
-                };
-            })];
-        });
-        return result;
+        if (group.SendingRoute is { } choice && removed(choice.ChatId)) group = group with { SendingRoute = null };
+        return WithoutPinOn(group, group.Members, id => !removed(id), EndedPin.SignedOut);
     }
 
     /// <summary>The ended pin has been told; it is not told again.</summary>
@@ -109,7 +88,7 @@ public sealed partial class MergedConversations
         string reason = EndedPin.Left)
     {
         if (group.PinnedRoute is not { } pin || stays(pin.ChatId)) return group;
-        var service = before.FirstOrDefault(m => m.Id == pin.ChatId)?.Network ?? "That service";
+        var service = before.FirstOrDefault(m => m.Id == pin.ChatId)?.Network ?? MessageLink.Core.Services.ServiceTags.Of(pin.ChatId)?.Name ?? "That service";
         return group with { PinnedRoute = null, PinEnded = new(service, reason) };
     }
 }

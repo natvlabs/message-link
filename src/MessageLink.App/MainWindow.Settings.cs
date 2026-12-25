@@ -151,7 +151,7 @@ public sealed partial class MainWindow
     // whose service is not connected is kept, and applies again once it is (TextingServices.Default).
     private void FillTextingServices()
     {
-        var texting = MessageLink.Presentation.Services.TextingServices.Accounts(MessagingAccounts());
+        var texting = MessageLink.Presentation.Services.TextingServices.Accounts(AllAccounts.StartsChats());
         TextingServiceRow.Visibility = texting.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         TextingServiceBox.Items.Clear();
         var current = MessageLink.Presentation.Services.TextingServices.Default(AppPreferences.TextingAccount, texting);

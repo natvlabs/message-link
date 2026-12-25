@@ -36,11 +36,15 @@ public static class ServiceTags
         return null;
     }
 
+    /// <summary>Google Messages' local data was reset, as an ended account is named: what was kept of its conversations goes,
+    /// and the account stays signed in.</summary>
+    public const string GoogleReset = "google-reset";
+
     /// <summary>
     /// The conversation id prefixes an ended account owned (<c>ProtocolServices.AccountEnded</c>): an added account's
-    /// slot (<c>account-slot</c> with its key) in every service it can belong to, <c>messenger</c> or <c>instagram</c>
-    /// signed out, a Voice number by its key, Google Messages' local data reset (<c>google-reset</c>), or an account id
-    /// that carries its own key. None for anything else.
+    /// slot (<c>account-slot</c> with its key) in every service it can belong to, <c>messenger</c>, <c>instagram</c> or
+    /// <c>google</c> removed, a Voice number by its key, Google Messages' local data reset (<see cref="GoogleReset"/>), or an
+    /// account id that carries its own key. None for anything else.
     /// </summary>
     public static IReadOnlyList<string> EndedPrefixes(string account, string? key)
     {
@@ -51,7 +55,7 @@ public static class ServiceTags
             "messenger" => Messenger.Prefix,
             "instagram" => Instagram.Prefix,
             "voice" when !string.IsNullOrEmpty(key) => GoogleVoiceIds.Account(key) + ":",
-            "google-reset" => GoogleMessages.Prefix,
+            "google" or GoogleReset => GoogleMessages.Prefix,
             _ => AccountNamespace.KeyOf(account) is not null ? account : null,
         };
         return prefix is null ? [] : [prefix];

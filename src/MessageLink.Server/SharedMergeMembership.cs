@@ -6,11 +6,12 @@ using MessageLink.Protocol;
 namespace MessageLink.Server;
 
 /// <summary>
-/// The clients' merges as a server reads them, and the one change it makes to them: the one <c>merges:</c> row of its
+/// The clients' merges as a server reads them, and the changes it makes to them: the one <c>merges:</c> row of its
 /// shared state, under the profile its space key gives, read through the window's own <see cref="MergedConversations"/>
 /// so a Google Voice person's other conversations and a call's text route count as they count there. The server changes
-/// only what an arrival changes: it lifts a merge's archive and ends a manual sending choice a newer text ends
-/// (<see cref="ServerIncomingUnarchive"/>); everything else in the row is each client's to change.
+/// only what an arrival changes (it lifts a merge's archive and ends a manual sending choice a newer text ends,
+/// <see cref="ServerIncomingUnarchive"/>) and what an account removed here ends (<see cref="EndRoutesAsync"/>);
+/// everything else in the row is each client's to change.
 /// </summary>
 /// <remarks>The row is read again for each question: one SQLite read and a few KB of JSON, asked once for each new
 /// message.</remarks>
@@ -82,5 +83,25 @@ internal sealed class SharedMergeMembership
             if (await filed.WriteIfAsync(SharedCategories.Merges.Row!, changed, row.Rev, cancellationToken).ConfigureAwait(false)) return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// An account was removed here, named by the id prefixes it owned (<see cref="ServiceTags.EndedPrefixes"/>): "Always
+    /// send with" and Send using end where they name one of its conversations
+    /// (<see cref="MergedConversations.WithoutRoutesOf"/>). The conversation stays in its merge, with its history. Held
+    /// to the row's rev as <see cref="ArrivedAsync"/> is. How many merges changed; -1 when the row kept moving.
+    /// </summary>
+    public async Task<int> EndRoutesAsync(IReadOnlyList<string> prefixes, CancellationToken cancellationToken)
+    {
+        if (prefixes.Count == 0) return 0;
+        for (var tries = 0; tries < ChangeTries; tries++)
+        {
+            if (await view.FiledAsync(cancellationToken).ConfigureAwait(false) is not { } filed) return 0;
+            if (await filed.ReadAsync(SharedCategories.Merges.Row!, cancellationToken).ConfigureAwait(false) is not { } row) return 0;
+            var changed = row.Value.Select(group => MergedConversations.WithoutRoutesOf(group, id => prefixes.Any(prefix => ServiceTags.EndedOwns(prefix, id)))).ToArray();
+            var ended = changed.Zip(row.Value).Count(pair => !ReferenceEquals(pair.First, pair.Second));
+            if (ended == 0 || await filed.WriteIfAsync(SharedCategories.Merges.Row!, changed, row.Rev, cancellationToken).ConfigureAwait(false)) return ended;
+        }
+        return -1;
     }
 }

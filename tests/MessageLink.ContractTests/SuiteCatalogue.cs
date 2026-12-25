@@ -457,6 +457,7 @@ internal static class SuiteCatalogue
         Of(NewcomerSignInChecks.RunAsync, 0.1),
         Of(MessengerGroupChecks.RunAsync, 0.1),
         Of(FirstUseChecks.RunAsync, 0.3),
+        Of(AppAccountsChecks.RunAsync, 1.0),
         Of(StartupProgressChecks.RunAsync, 2.0),
         Of(ProgressIndicatorChecks.RunAsync, 0.1),
         Of(GoogleSimChecks.RunAsync, 0.1),

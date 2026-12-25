@@ -66,6 +66,7 @@
     <Compile Include="../../src/MessageLink.App/Services/TerminalLauncher.cs" Link="TerminalLauncher.cs" />
     <Compile Include="../../src/MessageLink.App/Services/GoogleSignInNotices.cs" Link="GoogleSignInNotices.cs" />
     <Compile Include="../../src/MessageLink.App/Services/FirstUse.cs" Link="FirstUse.cs" />
+    <Compile Include="../../src/MessageLink.App/Services/AppAccounts.cs" Link="AppAccounts.cs" />
     <Compile Include="../../src/MessageLink.App/Services/SetupChoices.cs" Link="SetupChoices.cs" />
     <Compile Include="../../src/MessageLink.App/Services/SampleMode.cs" Link="SampleMode.cs" />
     <Compile Include="../../src/MessageLink.App/Services/DevelopmentStart.cs" Link="DevelopmentStart.cs" />

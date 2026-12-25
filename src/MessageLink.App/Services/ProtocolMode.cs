@@ -153,7 +153,7 @@ internal static class ProtocolMode
         var choice = Choose(Environment.GetEnvironmentVariable(Variable), dataRoot, sample, serverFingerprint: serverFingerprint);
         if (choice is { ClaimOwnServer: true, Refused: false })
         {
-            try { MoveMarker.Write(dataRoot, new MoveMark(MoveState.Moved, ProtocolClient.NewOperationId(), MoveMarker.LocalServer, At: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())); }
+            try { OwnServerSwitch.UseOwn(dataRoot, DateTimeOffset.UtcNow); }
             catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
             {
                 choice = choice with { Refused = true, Lines = [.. choice.Lines, $"protocol refused reason=marker_write type={failure.GetType().Name}"] };

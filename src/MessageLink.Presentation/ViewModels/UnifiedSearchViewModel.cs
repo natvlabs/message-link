@@ -145,8 +145,12 @@ public sealed class UnifiedSearchViewModel(ISearchBackend searches, IContactBack
         var known = conversations.Where(row => row.Hit?.Chat is { Type: not "group" })
             .SelectMany(row => row.Hit!.Chat.Participants.Where(person => person.IsSelf != true)).Select(person => PhoneKey(person.Id))
             .Where(key => key.Length > 0).ToHashSet();
+        // Google Voice's contacts are its Google account's, which the phone and its other numbers have too, so one of its
+        // people is left out when an account before it has the number.
+        var numbers = new HashSet<string>();
+        bool Repeats(ContactPerson person) => PhoneKey(person.Phone) is { Length: > 0 } key && !numbers.Add(key) && GoogleVoiceIds.AccountKey(person.AccountId) is not null;
         var contactRows = found.People.DistinctBy(person => (person.AccountId, person.Id))
-            .Where(person => PhoneKey(person.Phone) is not { Length: > 0 } key || !known.Contains(key)).Take(ContactLimit)
+            .Where(person => PhoneKey(person.Phone) is not { Length: > 0 } key || !known.Contains(key)).Where(person => !Repeats(person)).Take(ContactLimit)
             .Select(person => new UnifiedSearchRow(person.Name, ConversationHeaderText.Phone(person.Phone) ?? person.Username ?? person.Email ?? "Contact", Contact: person)
                 { Time = person.CannotMessage ? "" : "New chat", Query = text }).ToList();
         if (contactRows.Count > 0) contactRows.Insert(0, Header("Contacts"));

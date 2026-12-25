@@ -14,11 +14,14 @@ internal sealed class ServerPlaceHooks
     /// <summary>Opens a page in this PC's browser; whether Windows took it.</summary>
     public Func<Uri, Task<bool>> Launch { get; init; } = _ => Task.FromResult(false);
     public Action OpenServerPage { get; init; } = () => { };
-    public Action Restart { get; init; } = () => { };
+    /// <summary>Starts Message Link again; what it is given runs first, once nothing keeps the app from closing.</summary>
+    public Func<Action?, Task> Restart { get; init; } = _ => Task.CompletedTask;
     public Action<string> Log { get; init; } = AppLog.Write;
     public string AppVersion { get; init; } = "dev";
     public Func<string> DeviceName { get; init; } = RemoteServer.DeviceName;
     public Func<string> DataRoot { get; init; } = () => AppPaths.DataRoot;
+    /// <summary>Whether a sign-in is saved on this PC, which its own server would connect.</summary>
+    public Func<bool> SignedInHere { get; init; } = SavedSignIns.Here.Any;
     public Func<string, string?> Variable { get; init; } = Environment.GetEnvironmentVariable;
     public Func<ProtocolChoice> Mode { get; init; } = () => ProtocolMode.Current;
     /// <summary>The routes to a server (<see cref="RemoteServer.DialerFor"/>, through this PC's node too while it runs).</summary>
@@ -47,7 +50,7 @@ internal class LiveServerPlace(ServerPlaceHooks hooks) : IServerPlace
         var saved = fromEnvironment ? null : await Keys().Store.ReadAsync();
         var settings = RemoteSettings.Resolve(hooks.Variable, () => saved);
         var root = hooks.DataRoot();
-        return new(ServerSetup.ViewOf(MoveMarker.Read(root), settings, fromEnvironment, MessageLink.Server.LocalPageLink.ReadPort(root)), settings);
+        return new(ServerSetup.ViewOf(MoveMarker.Read(root), settings, fromEnvironment, MessageLink.Server.LocalPageLink.ReadPort(root), hooks.SignedInHere()), settings);
     }
 
     public virtual ServerConnectionState? Connection => hooks.ClientConnection();
@@ -97,14 +100,28 @@ internal class LiveServerPlace(ServerPlaceHooks hooks) : IServerPlace
         return connect(ServerAdminWords.Address(settings.Socket) ?? "", ServerAdminWords.Fingerprint(settings.Fingerprint) ?? "", typed, cancellationToken);
     }
 
+    /// <summary>
+    /// The server's details go, and a PC that joined it uses its own server from its next start, which opens on the welcome, where a server can be joined
+    /// again. That PC's record changes before the details go: having lost only those it would be refused at its next start (ProtocolMode.MovedNoServer), while
+    /// details left behind are never read. A development folder that only named a server has no record to change. The copy of the server's rows (Replica)
+    /// stays. Refused while a sign-in is saved here, which this PC's own server would start on beside the server that may use that account.
+    /// </summary>
     public virtual void Forget()
     {
-        Keys().Store.Forget();
+        if (hooks.SignedInHere()) throw new InvalidOperationException("A sign-in is saved on this PC.");
+        var joined = OwnServerSwitch.Joined(MoveMarker.Read(hooks.DataRoot()));
+        if (joined)
+        {
+            OwnServerSwitch.UseOwn(hooks.DataRoot(), DateTimeOffset.UtcNow);
+            AppPreferences.MarkWelcomeDue();
+        }
+        try { Keys().Store.Forget(); }
+        catch (Exception failure) when (joined && failure is IOException or UnauthorizedAccessException) { hooks.Log($"server setup details left error={failure.GetType().Name}"); }
         hooks.Log("server setup forgotten");
     }
 
     public virtual void OpenServerPage() => hooks.OpenServerPage();
-    public virtual void Restart() => hooks.Restart();
+    public virtual Task RestartAsync(Action? first = null) => hooks.Restart(first);
 
     public virtual void OpenJoinPage(Uri page) => _ = LaunchAsync(page, "server page open", "join", "join_refused");
     public virtual void OpenTailnetPage(Uri page) => _ = LaunchAsync(page, "tailnet page open", "opened", "refused");

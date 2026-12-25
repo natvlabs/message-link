@@ -25,22 +25,11 @@ public sealed partial class MainWindow
     // first frame or not at all, and an existing install's notes are settled before it can close or connect anything.
     private void InitializeFirstRun()
     {
-        var accounts = AppPreferences.SettleFirstUse(AnySavedAccount);
+        var accounts = AppPreferences.SettleFirstUse(SavedSignIns.Here.Any);
         AppLog.Write($"first use launch accounts={accounts} tray_hint={(AppPreferences.TrayHintDue ? "due" : "done")} " +
             $"setup={(AppPreferences.SetupDue ? "due" : "done")}");
         OpenCrashNoticeIfDue();
         InitializeSetup();
-    }
-
-    // Any service's saved sign-in on this PC. Unreadable counts as saved: a note an existing install never sees is the
-    // safe mistake, setup pages shown on a restore the unsafe one.
-    private static bool AnySavedAccount()
-    {
-        try
-        {
-            return Services.ServiceSetup.Any;
-        }
-        catch (Exception) { return true; }
     }
 
     // ---- Closing to the tray ----

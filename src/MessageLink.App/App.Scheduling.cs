@@ -23,7 +23,7 @@ public partial class App
             sp.GetRequiredService<NotificationPreferences>(), log: AppLog.Write));
         collection.AddSingleton(sp => new MessageReminders(sp.GetRequiredService<SavedMessages>(),
             async _ => await Ports.SavedMessageAccountsAsync(), sp.GetRequiredService<NotificationObserver>(),
-            dispatcher: sp.GetRequiredService<IUiDispatcher>(), log: AppLog.Write, windows: sp.GetRequiredService<ReminderSchedule>()));
+            dispatcher: sp.GetRequiredService<IUiDispatcher>(), log: AppLog.Write, windows: sp.GetRequiredService<ReminderSchedule>(), gone: GoneFromServer));
     }
 
     // A conversation as this PC last showed it, for building what Windows holds for a snooze: the list's copy of a single
@@ -38,8 +38,8 @@ public partial class App
     };
 
     // What Windows holds for reminders follows what they should show: notifications on or off, Notification options (the
-    // detail shown, a service off, its sound) and Pause each build them again. An account signing in or out changes which
-    // reminders are wanted at all. Hooked once, with the reminders; the settings live as long as the app.
+    // detail shown, a service off, its sound) and Pause each build them again. An account added or removed changes which
+    // reminders are wanted at all (AccountsChanged). Hooked once, with the reminders; the settings live as long as the app.
     private bool reminderSettingsHooked;
     private void HookReminderSettings()
     {
@@ -58,21 +58,35 @@ public partial class App
         services?.GetService<NotificationSnoozeService>()?.Reschedule(rebuild);
     }
 
-    // After a service signs out, named by the prefix its conversations' ids share: Windows stops holding its reminders (they
-    // stay on this PC for when it is back), and every sender's photo on disk goes, since it may show someone from that
-    // account. Called once the sign-out has worked, inside its caller's try: each step on its own, and none of them throws,
-    // so a photo that could not be deleted never reads as "Could not sign out" or skips what the caller does next.
-    internal void AccountSignedOut(string chatPrefix)
+    // Whether the server has said it doesn't have this conversation's account. Not while nothing is known, nor for an account
+    // that is signed out, down or out of reach (IProviderConnectionState.Lacks): what this PC keeps of those stays.
+    private static bool GoneFromServer(string chatId) => Ports.ProviderConnectionsIfAny?.Lacks(chatId) == true;
+
+    // The server said which accounts it has, for the first time in this run or because one came or went (ServerAccounts).
+    // Windows stops holding the reminders of an account that is gone (they stay on this PC for when it is back) and holds an
+    // added one's, and the senders' photos of a gone account's notifications go. Each looks at what this PC holds rather than
+    // at what changed, so an account removed while Message Link was closed is caught at the next start. Search drops its rows by
+    // itself (ComposedClient), and the server ends what always sent with it (SharedMergeMembership).
+    private void AccountsChanged(IReadOnlyList<string> left)
     {
-        Step("reminders", () => services?.GetService<MessageReminders>()?.SignedOut(chatPrefix));
-        Step("snoozes", () => services?.GetService<NotificationSnoozeService>()?.SignedOut(chatPrefix));
-        Step("photos", () => services?.GetService<NotificationPhotos>()?.Clear("signed_out"));
-        Step("jump list pictures", () => services?.GetService<JumpListIcons>()?.Clear("signed_out"));
-        Step("saved photos", () => ForgetSavedPhotos(chatPrefix, "signed_out"));
+        Step("reminders", () => RescheduleReminders(rebuild: false));
+        Step("photos", () => _ = ReleaseGonePhotosAsync());
+        // Drawn again from the list; one drawn at a start holds only what the list shows.
+        if (left.Count > 0) Step("jump list pictures", () => services?.GetService<JumpListIcons>()?.Clear("account_removed"));
     }
 
-    // Google Messages' local data was reset: the service stays signed in, so its reminders are not set aside as a sign-out's
-    // are (the reset ends Google's snoozes and reminders itself, and Windows lets them go as they end); only the photos go,
+    private async Task ReleaseGonePhotosAsync()
+    {
+        try
+        {
+            if (services?.GetService<NotificationPhotos>() is { } photos && services.GetService<WindowsNotifications>() is { } toasts && await toasts.LiveIdsAsync() is { } live)
+                await photos.ReleaseGoneAsync(live, services.GetRequiredService<INotificationStore>(), GoneFromServer);
+        }
+        catch (Exception failure) { AppLog.Write($"notification photos release failed error={failure.GetType().Name}"); }
+    }
+
+    // Google Messages' local data was reset: the service stays signed in, so its reminders are not set aside as a removed
+    // account's are (the reset ends Google's snoozes and reminders itself, and Windows lets them go as they end); only the photos go,
     // the senders' and the originals kept for its saved messages.
     internal void AccountDataReset()
     {
@@ -92,16 +106,6 @@ public partial class App
             try { await kept.ForgetAsync(chatPrefix, reason); }
             catch (Exception failure) { AppLog.Write($"saved photos forget failed reason={reason} error={failure.GetType().Name}"); }
         });
-    }
-
-    // A service reported itself connected (ConnectionHealth.Connected, brought to the interface thread): one signed out
-    // here has its reminders handed back to Windows, and what Windows holds is looked at again, since a service that has
-    // just signed in brings reminders of its own. A helper restarting, or a service still connecting, never set anything
-    // aside: an account that is only not known keeps its reminders with Windows (ReminderSchedule).
-    private void AccountConnected(string scope)
-    {
-        Step("reminders", () => services?.GetService<MessageReminders>()?.Connected(scope));
-        Step("snoozes", () => services?.GetService<NotificationSnoozeService>()?.Connected(scope));
     }
 
     private static void Step(string what, Action step)
@@ -126,21 +130,27 @@ public partial class App
             _ = StartScheduledSendsAsync(scheduled);
         services?.GetService<MessageReminders>()?.Start(ProgressIndicator.QuietRemaining(ProgressIndicator.StartupQuiet) + TimeSpan.FromSeconds(5));
         HookReminderSettings();
-        HookAccountConnections();
+        HookAccounts();
     }
 
-    // Once, with the reminders. Nothing has been signed out before this in a run, so a connection reported earlier at the
-    // start has nothing to hand back. Taken to the interface thread, where the reminders' account lookups belong.
-    private bool accountConnectionsHooked;
-    private void HookAccountConnections()
+    // Once, with the reminders, each brought to the interface thread, where the reminders' account lookups belong. A service
+    // that has just connected can bring snoozes of its own, looked at again from this PC's copies; one that only dropped, or
+    // is still connecting, changes nothing here.
+    private bool accountsHooked;
+    private void HookAccounts()
     {
-        if (accountConnectionsHooked) return;
-        accountConnectionsHooked = true;
-        Ports.ConnectionHealth.Connected += scope =>
-        {
-            try { _ = dispatcher?.InvokeAsync(() => { AccountConnected(scope); return Task.CompletedTask; }); }
-            catch (Exception) { /* Shutting down: nothing to hand back. */ }
-        };
+        if (accountsHooked) return;
+        accountsHooked = true;
+        Ports.ConnectionHealth.Connected += _ => OnInterface(() => Step("snoozes", () => services?.GetService<NotificationSnoozeService>()?.Reschedule(false)));
+        if (services?.GetService<MessageLink.Client.ServerAccounts>() is not { } accounts) return;
+        accounts.Changed += left => OnInterface(() => AccountsChanged(left));
+        AccountsChanged([]);
+    }
+
+    private void OnInterface(Action act)
+    {
+        try { _ = dispatcher?.InvokeAsync(() => { act(); return Task.CompletedTask; }); }
+        catch (Exception) { /* Shutting down: nothing to look at again. */ }
     }
 
     private static async Task StartScheduledSendsAsync(ScheduledSends scheduled)

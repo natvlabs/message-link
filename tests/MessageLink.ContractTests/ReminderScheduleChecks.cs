@@ -1,6 +1,7 @@
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
+using MessageLink.Protocol;
 
 // Reminders that come on time while Message Link is closed (ReminderSchedule), and the sender's photo on notifications
 // (NotificationPhotos). Windows is a fake that holds scheduled notifications across "runs" of the app and shows them
@@ -24,20 +25,22 @@ internal static class ReminderScheduleChecks
         await CancelAndChangeAsync();
         await OptionsAsync();
         await AccountsAsync();
+        await RemovedWhileClosedAsync();
         await UnavailableAsync();
         await SnoozesAsync();
         PhotoOption();
         await PhotoFilesAsync();
+        await PhotosOfGoneAccountAsync();
         await PhotoNotificationsAsync();
         await SnoozeScheduleReadsNothingAsync();
-        await BackAfterSignOutAsync();
-        await SignedOutByAccountAsync();
+        await BackAfterRemovalAsync();
+        await GoneByAccountAsync();
         await SnoozeFromClosedNotificationAsync();
         PhotoClearNeverThrows();
     }
 
     // What Windows is handed for a snooze is built from this PC's copy of the conversation: scheduling again and again
-    // (a snooze, Notification options, Pause, sign-out) never asks a service, which on Instagram is a live request. One
+    // (a snooze, Notification options, Pause, an account removed) never asks a service, which on Instagram is a live request. One
     // this PC has not shown yet keeps what Windows holds, and is looked for again until it is.
     private static async Task SnoozeScheduleReadsNothingAsync()
     {
@@ -46,7 +49,7 @@ internal static class ReminderScheduleChecks
         var snoozes = new ObservedChatSnoozes(new Snoozes());
         var profile = (await NotificationIdentity.ProfileAsync(pc.Tokens))!;
         ChatSummary? shown = null;
-        var service = new NotificationSnoozeService(snoozes, reads, pc.Observer(), pc.Tokens, null, pc.Schedule(), pc.Clock, localChat: _ => shown);
+        var service = new NotificationSnoozeService(snoozes, reads, pc.Observer(), pc.Tokens, null, pc.Schedule(), pc.Clock, localChat: _ => shown, gone: pc.IsGone);
         var until = Start.AddHours(1);
         await snoozes.SetAsync(profile, Chat, until);
         await service.DeliverDueAsync();
@@ -60,7 +63,8 @@ internal static class ReminderScheduleChecks
             service.Reschedule(rebuildAll: change % 2 == 0);
             await service.DeliverDueAsync();
         }
-        service.SignedOut("instagram:");
+        pc.Gone.Add("instagram:");
+        service.Reschedule(rebuildAll: false);
         await service.DeliverDueAsync();
         Check(pc.Windows.Held.Count == 1 && reads.Reads == 0);
         // Gone from the list again (a start still loading it): Windows keeps what it holds.
@@ -71,9 +75,9 @@ internal static class ReminderScheduleChecks
         Console.WriteLine("PASS Reminder schedule: a snooze is handed to Windows from this PC's copy of the conversation; scheduling again never reads a service");
     }
 
-    // A service signed out and back: its reminders are with Windows again, and a later moment when its account is only
-    // not known (a helper restarting) keeps them there rather than treating it as still signed out.
-    private static async Task BackAfterSignOutAsync()
+    // An account removed on the server and added again: its reminders are with Windows again, and a later moment when it is only
+    // not known (a helper restarting) keeps them there rather than treating it as still gone.
+    private static async Task BackAfterRemovalAsync()
     {
         var pc = new Pc();
         using var run = pc.Launch();
@@ -82,24 +86,20 @@ internal static class ReminderScheduleChecks
         await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
         Check(pc.Windows.Held.Count == 1);
         lock (pc.Accounts) pc.Accounts.Clear();
-        run.Reminders.SignedOut("messenger:");
+        pc.Gone.Add("messenger:");
+        run.Reminders.Reschedule(rebuildAll: false);
         await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
         Check(pc.Windows.Held.Count == 0);
         lock (pc.Accounts) pc.Accounts["messenger:me"] = "scope-a";
-        run.Reminders.Connected("messenger:");
+        pc.Gone.Clear();
+        run.Reminders.Reschedule(rebuildAll: false);
         await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
         Check(pc.Windows.Held.Count == 1);
-        // The helper restarts: for a moment the account is not known. Unknown is not signed out.
+        // The helper restarts: for a moment the account is not known. Unknown is not gone.
         lock (pc.Accounts) pc.Accounts.Clear();
         run.Reminders.Reschedule(rebuildAll: false);
         await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
         Check(pc.Windows.Held.Count == 1);
-        // Another service connecting hands back nothing of this one's.
-        run.Reminders.SignedOut("messenger:");
-        await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
-        run.Reminders.Connected("instagram:");
-        await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
-        Check(pc.Windows.Held.Count == 0);
 
         // Snoozes, the same way.
         var snoozePc = new Pc();
@@ -107,76 +107,89 @@ internal static class ReminderScheduleChecks
         var profile = (await NotificationIdentity.ProfileAsync(snoozePc.Tokens))!;
         ChatSummary? shown = Summary(Chat);
         var service = new NotificationSnoozeService(snoozes, new Chats(Summary(Chat)), snoozePc.Observer(), snoozePc.Tokens, null, snoozePc.Schedule(),
-            snoozePc.Clock, localChat: _ => shown);
+            snoozePc.Clock, localChat: _ => shown, gone: snoozePc.IsGone);
         await snoozes.SetAsync(profile, Chat, Start.AddHours(2));
         await service.DeliverDueAsync();
         Check(snoozePc.Windows.Held.Count == 1);
-        shown = null;
-        service.SignedOut("messenger:");
+        // The list may still show it for a moment.
+        snoozePc.Gone.Add("messenger:");
+        service.Reschedule(rebuildAll: false);
         await service.DeliverDueAsync();
         Check(snoozePc.Windows.Held.Count == 0);
-        shown = Summary(Chat);
-        service.Connected("messenger:");
+        snoozePc.Gone.Clear();
+        service.Reschedule(rebuildAll: false);
         await service.DeliverDueAsync();
         Check(snoozePc.Windows.Held.Count == 1);
         shown = null;
         service.Reschedule(rebuildAll: false);
         await service.DeliverDueAsync();
         Check(snoozePc.Windows.Held.Count == 1);
-        Console.WriteLine("PASS Reminder schedule: a service signed back in has its reminders and snoozes with Windows again, and a restart's unknown account keeps them");
+        Console.WriteLine("PASS Reminder schedule: an account added again has its reminders and snoozes with Windows again, and a restart's unknown account keeps them");
     }
 
-    // Two accounts of one service, whose ids share a prefix: signing one out takes only its own reminders and snoozes from
-    // Windows while the other is only not known, and one connecting never answers for the other's sign-out.
-    private static async Task SignedOutByAccountAsync()
+    // Two accounts of one service, whose ids share a prefix, judged by the server's own state: one that is only signed out loses nothing, one that is gone
+    // loses its own reminders and snoozes and never the other's while the other is only not known, and the other connecting never brings it back.
+    private static async Task GoneByAccountAsync()
     {
         const string first = "messenger:", added = "messenger:account:0123456789abcdef0123456789abcdef:";
         const string theirs = added + "reminder-schedule-thread";
         string[] both = [Chat, theirs];
-        foreach (var (signedOut, other, kept) in new[] { (first, added, theirs), (added, first, Chat) })
+        var signedOut = AccountHealth.WaitsOnSignIn(AccountHealthReasons.SignedOut);
+        // The first account always has a row, not set up once it is gone; an added one has none then.
+        static ServerState Says(AccountHealth firstNow, AccountHealth? addedNow) => new([ScopeState.For(first, firstNow), .. addedNow is { } now ? new[] { ScopeState.For(added, now) } : []],
+            new(false, false, false, MessengerEncryption.Unknown), new(false, false, null, null), new(false, false, false, false, null, null, false), [], [], new(), new(), new());
+        var cases = new[]
         {
-            var pc = new Pc();
+            (What: "the first account", Kept: theirs, Down: Says(signedOut, AccountHealth.Reconnecting), Gone: Says(AccountHealth.NotSetUp, AccountHealth.Reconnecting), Other: Says(AccountHealth.NotSetUp, AccountHealth.Connected)),
+            (What: "the added account", Kept: Chat, Down: Says(AccountHealth.Reconnecting, signedOut), Gone: Says(AccountHealth.Reconnecting, null), Other: Says(AccountHealth.Connected, null)),
+        };
+        foreach (var (what, kept, down, gone, other) in cases)
+        {
+            var pc = new Pc { Server = new() };
             pc.Accounts[added + "me"] = "scope-b";
             using var run = pc.Launch();
             await pc.SetAsync(Start.AddHours(1));
             await pc.Saved.SetReminderAsync("scope-b", Summary(theirs) with { AccountId = added + "me" }, Message("incoming-2", theirs, Start.AddMinutes(-3), Words, false), Start.AddHours(1));
-            await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
-            Check(pc.Windows.HeldChats().SetEquals(both));
-            // Signed out, and the other account connects before anything is looked at again.
+            async Task HoldsAsync(string when, ServerState said, params string[] chats)
+            {
+                pc.Server.Apply(said);
+                run.Reminders.Reschedule(rebuildAll: false);
+                await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
+                Check(pc.Windows.HeldChats().SetEquals(chats), $"reminders, {what} {when}: " + string.Join(", ", pc.Windows.HeldChats()));
+            }
+            await HoldsAsync("connected", Says(AccountHealth.Connected, AccountHealth.Connected), both);
+            // Neither is known to this PC now, as at a start or while both are down.
             lock (pc.Accounts) pc.Accounts.Clear();
-            run.Reminders.SignedOut(signedOut);
-            run.Reminders.Connected(other);
-            await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
-            Check(pc.Windows.HeldChats().SetEquals([kept]));
-            // Back, and only its own connection says so.
+            await HoldsAsync("signed out", down, both);
+            await HoldsAsync("gone", gone, kept);
+            await HoldsAsync("gone, the other connected", other, kept);
             lock (pc.Accounts) { pc.Accounts["messenger:me"] = "scope-a"; pc.Accounts[added + "me"] = "scope-b"; }
-            run.Reminders.Connected(signedOut);
-            await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
-            Check(pc.Windows.HeldChats().SetEquals(both));
+            await HoldsAsync("back", Says(AccountHealth.Connected, AccountHealth.Connected), both);
         }
-        Console.WriteLine("PASS Reminder schedule: signing out one account of a service takes only its own reminders, and another account connecting never undoes it");
-
-        foreach (var (signedOut, other, kept) in new[] { (first, added, theirs), (added, first, Chat) })
+        foreach (var (what, kept, down, gone, other) in cases)
         {
-            var pc = new Pc();
+            var pc = new Pc { Server = new() };
             var snoozes = new ObservedChatSnoozes(new Snoozes());
             var profile = (await NotificationIdentity.ProfileAsync(pc.Tokens))!;
             var listed = true;
-            var service = new NotificationSnoozeService(snoozes, new Chats(Summary(Chat)), pc.Observer(), pc.Tokens, null, pc.Schedule(), pc.Clock, localChat: id => listed ? Summary(id) : null);
+            var service = new NotificationSnoozeService(snoozes, new Chats(Summary(Chat)), pc.Observer(), pc.Tokens, null, pc.Schedule(), pc.Clock, localChat: id => listed ? Summary(id) : null, gone: pc.IsGone);
             foreach (var id in both) await snoozes.SetAsync(profile, id, Start.AddHours(2));
-            await service.DeliverDueAsync();
-            Check(pc.Windows.HeldChats().SetEquals(both));
+            async Task HoldsAsync(string when, ServerState said, params string[] chats)
+            {
+                pc.Server.Apply(said);
+                service.Reschedule(rebuildAll: false);
+                await service.DeliverDueAsync();
+                Check(pc.Windows.HeldChats().SetEquals(chats), $"snoozes, {what} {when}: " + string.Join(", ", pc.Windows.HeldChats()));
+            }
+            await HoldsAsync("connected", Says(AccountHealth.Connected, AccountHealth.Connected), both);
             listed = false;
-            service.SignedOut(signedOut);
-            service.Connected(other);
-            await service.DeliverDueAsync();
-            Check(pc.Windows.HeldChats().SetEquals([kept]));
+            await HoldsAsync("signed out", down, both);
+            await HoldsAsync("gone", gone, kept);
+            await HoldsAsync("gone, the other connected", other, kept);
             listed = true;
-            service.Connected(signedOut);
-            await service.DeliverDueAsync();
-            Check(pc.Windows.HeldChats().SetEquals(both));
+            await HoldsAsync("back", Says(AccountHealth.Connected, AccountHealth.Connected), both);
         }
-        Console.WriteLine("PASS Reminder schedule: signing out one account of a service takes only its own snoozes, and another account connecting never undoes it");
+        Console.WriteLine("PASS Reminder schedule: of two accounts of one service, one the server says is gone loses only its own reminders and snoozes, and one only signed out loses none");
     }
 
     // "Remind me in 1 hour" on a notification while Message Link is closed: the process Windows starts for the click
@@ -421,7 +434,7 @@ internal static class ReminderScheduleChecks
         Console.WriteLine("PASS Reminder schedule: Windows never holds the words, and No details, Pause and notifications off rebuild or remove what it holds");
     }
 
-    // Signed out here: Windows stops holding it. Not known yet (a start still connecting): kept. Back: held again.
+    // Gone from the server: Windows stops holding it. Not known yet (a start still connecting): kept. Back: held again.
     private static async Task AccountsAsync()
     {
         var pc = new Pc();
@@ -433,17 +446,82 @@ internal static class ReminderScheduleChecks
         run.Reminders.Reschedule(rebuildAll: false);
         await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
         Check(pc.Windows.Held.Count == 1);
-        run.Reminders.SignedOut("messenger:");
+        pc.Gone.Add("messenger:");
+        run.Reminders.Reschedule(rebuildAll: false);
         await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
         Check(pc.Windows.Held.Count == 0);
         lock (pc.Accounts) pc.Accounts["messenger:me"] = "scope-a";
+        pc.Gone.Clear();
         run.Reminders.Reschedule(rebuildAll: false);
         await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
         Check(pc.Windows.Held.Count == 1);
         await pc.MoveAsync(run, at - pc.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
         pc.Windows.DeliverDue();
         Check(pc.Presenter.Shown.Count + pc.Windows.Shown.Count == 1);
-        Console.WriteLine("PASS Reminder schedule: signing a service out takes its reminders from Windows, an account not known yet keeps them, signing back in holds them again");
+        Console.WriteLine("PASS Reminder schedule: an account gone from the server takes its reminders from Windows, one not known yet keeps them, one added again has them held again");
+    }
+
+    // Removed on the server while Message Link was closed: nothing told this PC at the time, and the next start takes the first account's reminder
+    // and snooze from Windows. An added account of the same service keeps its own, though its ids begin with the first one's.
+    private static async Task RemovedWhileClosedAsync()
+    {
+        var added = new AccountNamespace(new string('c', 32)).Qualify(Chat);
+        var pc = new Pc();
+        var snoozes = new ObservedChatSnoozes(new Snoozes());
+        var profile = (await NotificationIdentity.ProfileAsync(pc.Tokens))!;
+        ChatSummary? Shown(string id) => pc.Accounts.Count > 0 ? Summary(id) : null;
+        NotificationSnoozeService Service() => new(snoozes, new Chats(Summary(Chat)), pc.Observer(), pc.Tokens, null, pc.Schedule(), pc.Clock, localChat: Shown, gone: pc.IsGone);
+        var at = Start.AddHours(1);
+        using (var run = pc.Launch())
+        {
+            await pc.SetAsync(at);
+            await pc.SetAsync(at, added);
+            await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
+            await snoozes.SetAsync(profile, Chat, at.AddHours(1));
+            await snoozes.SetAsync(profile, added, at.AddHours(1));
+            await Service().DeliverDueAsync();
+        }
+        string Held() => string.Join(" ", pc.Windows.Held.Values.Select(item => (item.Content.Record.IsReminder ? "message" : "chat") + (item.Content.Record.ChatId == added ? "-added" : "-first")).Order());
+        Check(Held() == "chat-added chat-first message-added message-first", Held());
+
+        lock (pc.Accounts) pc.Accounts.Clear();
+        // A start that has not heard from its server yet keeps every one.
+        using (var unheard = pc.Launch()) { await pc.MoveAsync(unheard, TimeSpan.FromSeconds(1)); await Service().DeliverDueAsync(); }
+        Check(pc.Windows.Held.Count == 4, Held());
+        pc.Gone.Add("messenger:");
+        using var next = pc.Launch();
+        await pc.MoveAsync(next, TimeSpan.FromSeconds(1));
+        await Service().DeliverDueAsync();
+        Check(Held() == "chat-added message-added", Held());
+        // The saved message and the snooze stay, for when the account is back.
+        Check((await pc.Saved.ListAsync(["scope-a"])).Count(item => item.RemindAt == at) == 2 && (await snoozes.ListAsync()).Count == 2);
+        Console.WriteLine("PASS Reminder schedule: an account removed while Message Link was closed has its reminders and snoozes taken from Windows at the next start, an added account's stay");
+    }
+
+    // A notification's photo goes when the server no longer has its account, as its record says, and the other photos stay.
+    private static async Task PhotosOfGoneAccountAsync()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "nb-photo-gone-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var pc = new Pc();
+            var photos = new NotificationPhotos(directory, new PhotoSource(), pc.Clock);
+            var added = new AccountNamespace(new string('c', 32)).Qualify(Chat);
+            async Task<string> ShownAsync(string chat)
+            {
+                var id = NotificationIdentity.Hash("shown " + chat);
+                await pc.Records.UpdateAsync(id, _ => (new NotificationRecord(id, "profile", chat, "message", Start, true, true), true));
+                await photos.PrepareAsync(id, Summary(chat), null);
+                return id;
+            }
+            string first = await ShownAsync(Chat), other = await ShownAsync(added), text = await ShownAsync("google-direct:7");
+            bool Kept(string id) => File.Exists(Path.Combine(directory, NotificationPhotos.FileName(id)));
+            Check(await photos.ReleaseGoneAsync([first, other, text], pc.Records, pc.IsGone) == 0 && Kept(first) && Kept(other) && Kept(text));
+            pc.Gone.Add("messenger:");
+            Check(await photos.ReleaseGoneAsync([first, other, text, NotificationIdentity.Hash("no record"), "not an id"], pc.Records, pc.IsGone) == 1 && !Kept(first) && Kept(other) && Kept(text));
+        }
+        finally { try { Directory.Delete(directory, true); } catch (DirectoryNotFoundException) { } }
+        Console.WriteLine("PASS Sender's photo: an account gone from the server takes the photos of its notifications, and no other's");
     }
 
     // Where Windows cannot hold one (a development copy), or refuses it, the app raises it itself.
@@ -614,8 +692,8 @@ internal static class ReminderScheduleChecks
         new(id, chat, outgoing ? "self" : "synthetic-contact", outgoing ? "You" : "Synthetic person", at, at.ToUnixTimeMilliseconds().ToString(), text, "text",
             outgoing, false, false, null, null, [], [], new(null, null, null, null, new Dictionary<string, bool?>()));
 
-    private static void Check(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
-    { if (!value) throw new Exception($"Reminder schedule assertion failed at ReminderScheduleChecks.cs:{line}"); }
+    private static void Check(bool value, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    { if (!value) throw new Exception($"Reminder schedule assertion failed at ReminderScheduleChecks.cs:{line} {what}"); }
 
     // One PC: what outlives a run of the app (the saved messages, the notification records, Windows' schedule, the
     // clock) and what each run builds again (Launch). A scheduled message held as not sent says so once, across a
@@ -654,6 +732,11 @@ internal static class ReminderScheduleChecks
         public readonly NotificationPreferences Preferences = new() { RequireUnreadSnapshot = false };
         public readonly FakeTokens Tokens = new("synthetic-schedule-token");
         public readonly Dictionary<string, string> Accounts = new() { ["messenger:me"] = "scope-a" };
+        // The scopes the server has said it doesn't have.
+        public readonly HashSet<string> Gone = new(StringComparer.Ordinal);
+        // The server's own state, for a check that goes by it instead.
+        public ServerStateCache? Server { get; init; }
+        public bool IsGone(string chatId) => Server?.Lacks(chatId) ?? Gone.Any(scope => ConnectionScope.Covers(scope, chatId));
         private readonly List<string> log = [];
 
         public Pc() { Saved = new SavedMessages(Store, Clock); Windows = new FakeWindows(Clock); }
@@ -666,13 +749,13 @@ internal static class ReminderScheduleChecks
             var reminders = new MessageReminders(Saved, _ =>
             {
                 lock (Accounts) return Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>(Accounts));
-            }, Observer(), Clock, log: Log, windows: Schedule());
+            }, Observer(), Clock, log: Log, windows: Schedule(), gone: IsGone);
             reminders.Start(quiet ?? TimeSpan.Zero);
             return new Run(reminders);
         }
 
-        public Task SetAsync(DateTimeOffset? at) =>
-            Saved.SetReminderAsync("scope-a", Summary(Chat), Message("incoming-1", Chat, Start.AddMinutes(-3), Words, false), at);
+        public Task SetAsync(DateTimeOffset? at, string chat = Chat) =>
+            Saved.SetReminderAsync("scope-a", Summary(chat), Message("incoming-1", chat, Start.AddMinutes(-3), Words, false), at);
 
         public async Task MoveAsync(Run run, TimeSpan by)
         {

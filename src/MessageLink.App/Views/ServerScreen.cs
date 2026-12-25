@@ -98,7 +98,7 @@ internal sealed class ServerScreen
                 if (!view.FromEnvironment && actions.Tailnet is not null) Content.Children.Add(Card(TailscaleCard()));
                 if (!view.FromEnvironment) Content.Children.Add(pairCard = Card(PairCard()));
                 Content.Children.Add(PageLink());
-                if (view.Page == ServerPage.Connected && !view.FromEnvironment) Content.Children.Add(Card(ForgetCard()));
+                if (view.CanForget) Content.Children.Add(Card(ForgetCard()));
                 break;
             case ServerPage.OwnServer:
                 Content.Children.Add(Card(Body(ServerWords.RowOwnServer(view.Server))));

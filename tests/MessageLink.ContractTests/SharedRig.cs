@@ -233,6 +233,8 @@ internal static class SharedRig
         public ProtocolCallStats Calls { get; }
         public ProtocolClient Client { get; }
         public ComposedClient Composed { get; }
+        /// <summary>The server's pushed state as this client holds it.</summary>
+        public ServerStateCache ServerState { get; } = new();
         public IAccessTokenStore Tokens { get; }
         /// <summary>The conversations the port set's reader gives: none until the check puts its own there.</summary>
         public Provided Conversations { get; } = new();
@@ -283,7 +285,7 @@ internal static class SharedRig
             // The port set as a server's proxies fill it (ClientPorts.Over), with the check's own conversations, sender
             // and identity, and its profile key: the test server serves the shared state and the snoozes, nothing
             // pushes a state, and the proxies call nothing until asked.
-            var state = new ServerStateCache();
+            var state = ServerState;
             var messaging = new MessagingProxy(Client, state);
             // One identity over the pushed state, the port set's unless the check gives its own; the rig lets go of it
             // and the caught-up feed, as mlink does.

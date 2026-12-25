@@ -131,7 +131,7 @@ public sealed partial class MainWindow
             var displayed = new System.Collections.ObjectModel.ObservableCollection<UnifiedSearchRow> { new("Searching…") };
             TitleSearch.ItemsSource = displayed;
             TitleSearch.IsSuggestionListOpen = true;
-            await model.SearchAsync(query, Connection.Accounts.ToArray(), token, async rows =>
+            await model.SearchAsync(query, AllAccounts.FindsContacts(), token, async rows =>
             {
                 if (!await at.StillAsync(token)) return;
                 token.ThrowIfCancellationRequested();

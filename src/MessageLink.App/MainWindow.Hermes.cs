@@ -1,7 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MessageLink.App.Services;
-using MessageLink.Core.Backend;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
 
@@ -26,14 +25,6 @@ public sealed partial class MainWindow
         UpdateAccountFilters();
         UpdateHermesSettings();
     });
-
-    // One filter account each profile, under the profile's thread id: the chat list offers Hermes as a service, and each profile once there are two.
-    private IReadOnlyList<ChatAccount> HermesFilterAccounts()
-    {
-        if (!App.Ports.HermesRuns) return [];
-        return [.. HermesService.State.Agents.Select(agent => new ChatAccount(HermesIds.Chat(agent.Name) + ":account", HermesIds.Network,
-            HermesThreads.Title(agent), HermesThreads.StatusWord(agent.Status), "", "hermes"))];
-    }
 
     private void UpdateHermesSettings()
     {

@@ -308,7 +308,7 @@ public sealed partial class MainWindow : Window
     }
     private async Task ConnectAndLoadAsync()
     {
-        bool otherSaved;
+        bool onList;
         Task phone;
         // Until the Connect below starts, nothing shows busy; the wait for the server's Google (MainWindow.LocalServer) keeps out of this window.
         connectingAndLoading = true;
@@ -325,13 +325,13 @@ public sealed partial class MainWindow : Window
             if (closed) return;
             googleSettingsHeld = false;
             await Sync.StopAsync();
-            otherSaved = MessageLink.App.Services.ServiceSetup.OtherThanGoogle;
+            onList = AllAccounts.OpensOnList;
             phone = Connection.ConnectCommand.ExecuteAsync(null);
             // Its ending, connected or not, is how the launch's still-loading sign learns of a failure (MainWindow.StartupIndicator).
             NoteLaunchAttempt("google-direct:", phone);
         }
         finally { connectingAndLoading = false; }
-        if (otherSaved)
+        if (onList)
         {
             ShowSettings(false);
             Sync.Start();
@@ -341,7 +341,7 @@ public sealed partial class MainWindow : Window
         }
         await phone;
         if (closed) return;
-        if (Connection.IsConnected || otherSaved)
+        if (Connection.IsConnected || onList)
         {
             ShowSettings(false);
             await Chats.RefreshCommand.ExecuteAsync(null);
@@ -354,7 +354,7 @@ public sealed partial class MainWindow : Window
         else
         {
             // Nothing set up: the welcome, already on screen from the first frame, stays; Settings opens by itself only for a copy
-            // past it whose services are all signed out. Either way a launch command waiting for the list (a jump-list task, the
+            // past it whose accounts are all gone, or whose own server has Google Messages alone and can't connect it. Either way a launch command waiting for the list (a jump-list task, the
             // tray's New chat) runs now and says what to do, rather than waiting for a list that never comes.
             if (!welcomeDue) ShowSettings(true);
             RunPendingLaunch();

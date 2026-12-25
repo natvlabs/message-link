@@ -58,6 +58,8 @@ internal static class ProtocolSharedReadChecks
         await AbandonThenReloadAsync();
         await QuietAsync();
         await DelayedAckAsync();
+        await OnThenOffAsync();
+        await OnThenOffWithAnotherDeviceAsync();
         await ImmediatePrivateAsync();
         await PendingOffDoesNotHideNewerPrivateAsync();
         await PendingOffSurvivesAReconnectAndARestartAsync();
@@ -1660,6 +1662,273 @@ internal static class ProtocolSharedReadChecks
         await a.SettledAsync("A's choice sent");
         Check(a.Reading.IsOn(ReadService.Messenger) && await HostChoiceAsync(host, ReadService.Messenger) == true);
         Console.WriteLine("PASS A write queued behind a conditional one is rebased onto its answer only when it is conditional itself: A's later private choice is not discarded by another device's off committed before the late answer");
+    }
+
+    // Serves state.* for the answers that arrive late: the next state.put is either held before the server has it
+    // (Before), or taken by the server with its answer held (After). What is held goes on when released, or is lost
+    // with the connection, and one lost before the server had it can still be taken (TakeLostAsync: the server had it
+    // after all, and the device hears nothing of it). While `Snapshots` is set every sync is answered from the start, as a server that no longer
+    // has the device's position answers one.
+    private sealed class LateAnswers(ISharedState inner) : ISharedState
+    {
+        private sealed record Hold(bool Before, TaskCompletionSource Go);
+        private volatile Hold? next, current;
+        public volatile bool Snapshots;
+        public volatile bool Held;
+        private volatile StatePutParams? lost;
+        public Task TakeLostAsync() => inner.PutAsync(lost!);
+        public void Before() => Arm(true);
+        public void After() => Arm(false);
+        private void Arm(bool before) { Held = false; next = current = new(before, new(TaskCreationOptions.RunContinuationsAsynchronously)); }
+        public void Release() => current?.Go.TrySetResult();
+        public Task<StateSyncResult> SyncAsync(StateSyncParams request, int protocol = ProtocolVersion.Current, CancellationToken cancellationToken = default) =>
+            inner.SyncAsync(Snapshots ? request with { Since = null } : request, protocol, cancellationToken);
+        public Task<StateGetResult> GetAsync(StateGetParams request, int protocol = ProtocolVersion.Current, CancellationToken cancellationToken = default) => inner.GetAsync(request, protocol, cancellationToken);
+        public async Task<StatePutResult> PutAsync(StatePutParams request, int protocol = ProtocolVersion.Current, CancellationToken cancellationToken = default)
+        {
+            var hold = Interlocked.Exchange(ref next, null);
+            if (hold is { Before: true }) { lost = request; Held = true; await hold.Go.Task.WaitAsync(cancellationToken); }
+            var result = await inner.PutAsync(request, protocol, cancellationToken);
+            if (hold is { Before: false }) { Held = true; await hold.Go.Task.WaitAsync(cancellationToken); }
+            return result;
+        }
+    }
+
+    // One device (A) with "not private" at the server, whose choices are made while its writes wait for late answers,
+    // and another device's writes made at the server directly.
+    private sealed class OneChoice : IDisposable
+    {
+        private readonly Folder root = new();
+        private bool closed;
+        public TestServer Host { get; } = new();
+        public LateAnswers Late { get; }
+        public Peer A { get; private set; }
+
+        public OneChoice()
+        {
+            Late = new(Host.Store);
+            Host.Serving = Late;
+            A = new Peer(Host, root.Sub("a"));
+        }
+
+        public async Task StartOffAsync()
+        {
+            await A.ReadyAsync();
+            Choose(false);
+            await A.SettledAsync("A's first off sent");
+            Check(await AtServerAsync() == false, "the server does not hold A's first off");
+        }
+
+        public void Choose(bool isPrivate) => A.Reading.Set(ReadService.Messenger, isPrivate);
+        // Another device's choice, and one for another service after it, so the row is not the server's newest.
+        public async Task OtherAsync(bool isPrivate)
+        {
+            foreach (var service in new[] { ReadService.Messenger, ReadService.Instagram })
+                await Host.Store.PutAsync(new StatePutParams(ProtocolClient.NewOperationId(), [new SharedWrite(ChoiceKey(service), Bool(isPrivate))]));
+        }
+        public Task<bool?> AtServerAsync() => HostChoiceAsync(Host, ReadService.Messenger);
+        public Task HeldAsync(string what) => Until(() => Late.Held, what);
+        public Task WaitingAsync(int writes, string what) => Until(async () => await A.Device.Replica.PendingCountAsync() == writes, what);
+        public async Task CutAsync()
+        {
+            A.Cut();
+            await Until(() => !A.Device.Client.IsConnected, "A cut off");
+        }
+
+        public void Close()
+        {
+            A.Dispose();
+            closed = true;
+        }
+
+        public void Reopen()
+        {
+            A = new Peer(Host, root.Sub("a"));
+            closed = false;
+        }
+
+        // Nothing waits any more, the server holds the answer expected, and A shows it and goes on showing it.
+        public async Task EndsAsync(bool isPrivate, string what)
+        {
+            await A.SettledAsync(what + ": A's choices answered");
+            Check(await AtServerAsync() == isPrivate, $"{what}: the server ended {(isPrivate ? "not private" : "private")}");
+            await Until(() => A.Shared.SourceWord == "rows" && A.Reading.IsOn(ReadService.Messenger) == isPrivate, $"{what}: A showing what the server holds");
+            // Fixed: nothing signals that a look still to come did not change it back.
+            await Task.Delay(100);
+            Check(A.Reading.IsOn(ReadService.Messenger) == isPrivate && await AtServerAsync() == isPrivate, what + ": the choice changed back");
+        }
+
+        public void Dispose()
+        {
+            Late.Release();
+            if (!closed) A.Dispose();
+            Host.Dispose();
+            root.Dispose();
+        }
+    }
+
+    // Each case has its own server and device, so they run side by side; every one that failed is named.
+    private static async Task CasesAsync(params (string Name, Func<OneChoice, string, Task> Run)[] cases)
+    {
+        var failures = await Task.WhenAll(cases.Select(async item =>
+        {
+            using var one = new OneChoice();
+            try
+            {
+                await one.StartOffAsync();
+                await item.Run(one, item.Name);
+                return null;
+            }
+            catch (Exception failure) { return $"{item.Name}: {failure.Message}"; }
+        }));
+        Check(failures.All(failure => failure is null), string.Join("; ", failures.Where(failure => failure is not null)));
+    }
+
+    // Private reading turned on and then off again on one device: the off is the newest choice and stays, whenever the
+    // answer to the on arrives.
+    private static async Task OnThenOffAsync()
+    {
+        await CasesAsync(
+            ("the on answered", async (one, what) =>
+            {
+                for (var round = 1; round <= 2; round++)
+                {
+                    one.Choose(true);
+                    await one.EndsAsync(true, $"{what}, on {round}");
+                    one.Choose(false);
+                    await one.EndsAsync(false, $"{what}, off {round}");
+                }
+            }),
+            ("the on unanswered", async (one, what) =>
+            {
+                one.Late.After();
+                one.Choose(true);
+                await one.HeldAsync("A's on taken by the server, unanswered");
+                one.Choose(false);
+                await one.WaitingAsync(2, "A's off waiting behind its on");
+                one.Late.Release();
+                await one.EndsAsync(false, what);
+            }),
+            // The off was chosen against the row from before the on, whose answer comes before the off is handed on.
+            ("the on answered while the off is handed on", async (one, what) =>
+            {
+                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var real = one.A.Shared.Writer;
+                one.A.Shared.Writer = async (key, bytes, rev, epoch) =>
+                {
+                    if (rev is not null) { entered.TrySetResult(); await go.Task; }
+                    await real(key, bytes, rev, epoch);
+                };
+                one.Late.After();
+                one.Choose(true);
+                await one.HeldAsync("A's on taken by the server, unanswered");
+                one.Choose(false);
+                await Within(entered.Task);
+                one.Late.Release();
+                await one.WaitingAsync(0, "A's on answered");
+                go.SetResult();
+                await Until(async () => await one.AtServerAsync() == false, "A's off at the server");
+                await one.EndsAsync(false, what);
+            }),
+            ("the answer to the on lost", (one, what) => CutAsync(one, what, taken: true)),
+            ("the on lost", (one, what) => CutAsync(one, what, taken: false)));
+        Console.WriteLine("PASS Private reading turned on and then off again stays off: with the on answered, unanswered, answered while the off is handed on, and with the connection lost before the answer, whether or not the server had taken the on");
+
+        static async Task CutAsync(OneChoice one, string what, bool taken)
+        {
+            one.Late.Before();
+            one.Choose(true);
+            await one.HeldAsync("A's on on its way");
+            await one.CutAsync();
+            one.Choose(false);
+            await one.WaitingAsync(2, "A's off waiting behind its on");
+            if (taken) await one.Late.TakeLostAsync();
+            one.A.Mend();
+            await one.EndsAsync(false, what);
+        }
+    }
+
+    // The same with another device turning private reading on after this device's off: that is the newest choice, and
+    // it stays on both. Then the off chosen again by a person who has been shown it.
+    private static async Task OnThenOffWithAnotherDeviceAsync()
+    {
+        await CasesAsync(
+            ("another on before A's on was answered", async (one, what) =>
+            {
+                one.Late.After();
+                one.Choose(true);
+                await one.HeldAsync("A's on taken by the server, unanswered");
+                one.Choose(false);
+                await one.WaitingAsync(2, "A's off waiting behind its on");
+                await one.OtherAsync(true);
+                one.Late.Release();
+                await one.EndsAsync(true, what);
+            }),
+            ("another on while A was away, A's on taken", (one, what) => AwayAsync(one, what, taken: true)),
+            ("another on while A was away, A's on lost", (one, what) => AwayAsync(one, what, taken: false)),
+            ("another on while A was away, A's on taken, a snapshot", (one, what) => AwayAsync(one, what, taken: true, snapshot: true)),
+            ("another on while A was away, A's on lost, a snapshot", (one, what) => AwayAsync(one, what, taken: false, snapshot: true)),
+            ("another on while A was closed, A's on lost", (one, what) => AwayAsync(one, what, taken: false, restart: true)),
+            ("another on while A was closed, A's on lost, a snapshot", (one, what) => AwayAsync(one, what, taken: false, snapshot: true, restart: true)),
+            ("off again, A's on taken", (one, what) => AgainAsync(one, what, first: true, taken: true)),
+            ("off again, A's on lost", (one, what) => AgainAsync(one, what, first: true, taken: false)),
+            ("off again, A's off taken", (one, what) => AgainAsync(one, what, first: false, taken: true)),
+            ("off again, A's off lost", (one, what) => AgainAsync(one, what, first: false, taken: false)),
+            ("off again, A's on taken, a snapshot", (one, what) => AgainAsync(one, what, first: true, taken: true, snapshot: true)),
+            ("off again, A's on lost, a snapshot", (one, what) => AgainAsync(one, what, first: true, taken: false, snapshot: true)),
+            ("off again, A's off taken, a snapshot", (one, what) => AgainAsync(one, what, first: false, taken: true, snapshot: true)),
+            ("off again, A's off lost, a snapshot", (one, what) => AgainAsync(one, what, first: false, taken: false, snapshot: true)));
+        Console.WriteLine("PASS Another device's private reading turned on after this device's on and off wins, seen in an event, a sync or a snapshot, before or after a restart, and is in force before this device's writes are answered; an off chosen again by a person who has seen it stays off");
+
+        static async Task AwayAsync(OneChoice one, string what, bool taken, bool snapshot = false, bool restart = false)
+        {
+            one.Late.Before();
+            one.Choose(true);
+            await one.HeldAsync("A's on on its way");
+            await one.CutAsync();
+            one.Choose(false);
+            await one.WaitingAsync(2, "A's off waiting behind its on");
+            if (taken) await one.Late.TakeLostAsync();
+            if (restart) one.Close();
+            await one.OtherAsync(true);
+            one.Late.Snapshots = snapshot;
+            // Held again: the other device's choice is in force while A's writes are unanswered.
+            one.Late.Before();
+            if (restart) one.Reopen(); else one.A.Mend();
+            await one.HeldAsync("A's on on its way again");
+            await Until(() => one.A.Shared.SourceWord == "rows", "A's connection settled");
+            // Fixed: nothing signals that A's own off was not shown over the other device's on.
+            await Task.Delay(100);
+            Check(one.A.Reading.IsOn(ReadService.Messenger), "A's older off hid the other device's on");
+            one.Late.Release();
+            await one.EndsAsync(true, what);
+        }
+
+        // The write on its way is an on, or an off made after an answered on.
+        static async Task AgainAsync(OneChoice one, string what, bool first, bool taken, bool snapshot = false)
+        {
+            if (!first)
+            {
+                one.Choose(true);
+                await one.EndsAsync(true, "A's on");
+            }
+            one.Late.Before();
+            one.Choose(first);
+            await one.HeldAsync("A's write on its way");
+            await one.CutAsync();
+            if (taken) await one.Late.TakeLostAsync();
+            await one.OtherAsync(true);
+            one.Late.Snapshots = snapshot;
+            one.Late.Before();
+            one.A.Mend();
+            await one.HeldAsync("A's write on its way again");
+            await Until(() => one.A.Shared.SourceWord == "rows" && one.A.Reading.IsOn(ReadService.Messenger), "A showing the other device's on");
+            one.Choose(false);
+            await one.WaitingAsync(2, "A's off waiting");
+            one.Late.Release();
+            await one.EndsAsync(false, what);
+        }
     }
 
     // The replica takes a row that makes a service private while the look at the choice is waiting its turn (a write of

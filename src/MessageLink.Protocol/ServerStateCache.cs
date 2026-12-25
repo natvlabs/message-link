@@ -294,6 +294,27 @@ public sealed class ServerStateCache
         return lost && health.IsConnected ? AccountHealth.Reconnecting : health;
     }
 
+    /// <summary>
+    /// The server has said which accounts it has, and the one this conversation id or scope belongs to isn't one of them:
+    /// it was removed there, or never added. What this device keeps of such an account may go, so anything less certain is
+    /// false: before the server's first word, for an account that is signed out, down or out of reach, for a service this
+    /// server can't run at this start (it names none of that service's accounts, and has lost none), from a server that
+    /// doesn't say what it can't run, for an id that names no one account (a merge), and for Hermes, which reads as not set
+    /// up while its settings can't be read.
+    /// </summary>
+    public bool Lacks(string scopeOrChatId)
+    {
+        if (current is not { Scopes.Count: > 0, State.Limits: { } limits } said || ConnectionScope.Of(scopeOrChatId) is not { } account || !Runs(limits, account.Service)) return false;
+        var named = said.Scopes.TryGetValue(account.ToString(), out var row);
+        // A service's first account is named whether or not it is set up. Any other is named for as long as the server has it,
+        // also while it waits to be signed in again after a restore.
+        return account.Account is null ? named && row!.AccountHealth.State == AccountHealthState.NotSetUp : !named;
+    }
+
+    private static bool Runs(ServerLimits limits, ServiceTag service) =>
+        service == ServiceTags.GoogleMessages ? !limits.GoogleAbsent : service == ServiceTags.GoogleVoice ? !limits.VoiceAbsent
+        : service == ServiceTags.Instagram ? !limits.InstagramAbsent : service != ServiceTags.Hermes;
+
     // ---- What a scope's conversations and attachments can do ----
 
     public bool HoldsPartialCopies(string chatId) => ScopeOf(chatId) is { HoldsPartialCopies: true };

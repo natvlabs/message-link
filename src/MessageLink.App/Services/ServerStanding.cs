@@ -144,7 +144,16 @@ internal sealed class ServerStanding(IServerPlace place, Action<string> log) : I
 
     public Task<ConnectResult> PairAgainAsync(string typed, CancellationToken cancellationToken) => place.PairAgainAsync(typed, cancellationToken, ConnectAsync);
 
-    public void Forget() => place.Forget();
+    /// <summary>
+    /// "Forget", once <paramref name="ask"/> (the screen's question) says yes: Message Link starts again without the server. What this PC holds for it goes only
+    /// once nothing keeps the app from closing, so a refused restart leaves everything as it was. False when the person said no.
+    /// </summary>
+    public async Task<bool> ForgetAsync(Func<Task<bool>> ask)
+    {
+        if (!await ask()) return false;
+        await place.RestartAsync(place.Forget);
+        return true;
+    }
 
     /// <summary>The page the request to join <paramref name="address"/> is approved on, where it may be opened (<see cref="ServerSetup.WhileJoining"/>).</summary>
     public void OpenJoinPage(string address)
@@ -157,7 +166,7 @@ internal sealed class ServerStanding(IServerPlace place, Action<string> log) : I
     public void OpenServerPage() => place.OpenServerPage();
 
     /// <summary>The new address is used from the next start: this run's connection was made from the old one, and keeps trying it until then.</summary>
-    public void Restart() => place.Restart();
+    public void Restart() => _ = place.RestartAsync();
 
     public void SignIn()
     {
@@ -234,7 +243,8 @@ internal interface IServerPlace
     void Forget();
 
     void OpenServerPage();
-    void Restart();
+    /// <summary>Starts Message Link again, unless something keeps it from closing; <paramref name="first"/> runs once nothing does.</summary>
+    Task RestartAsync(Action? first = null);
     void OpenJoinPage(Uri page);
     void OpenTailnetPage(Uri page);
     void SignInTailnet();
