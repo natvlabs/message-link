@@ -14,7 +14,7 @@ public sealed partial class ProtocolDispatcher
         if (parameters.Source is null)
             page = await (services.Search ?? throw new NotSupportedException()).SearchAsync(parameters.Request, parameters.Cursor, cancellationToken).ConfigureAwait(false);
         else if (parameters.Source == SearchQueryParams.KeptSource && parameters.Cursor is null)
-            page = new(await (services.KeptHistory ?? throw new NotSupportedException()).SearchAsync(parameters.Request, cancellationToken).ConfigureAwait(false), false, null, null);
+            page = HistoryBudget.Newest(await (services.KeptHistory ?? throw new NotSupportedException()).SearchAsync(parameters.Request, cancellationToken).ConfigureAwait(false));
         else throw Invalid();
         return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(page, ProtocolJson.Options);
     });

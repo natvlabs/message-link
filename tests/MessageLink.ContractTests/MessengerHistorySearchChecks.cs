@@ -52,7 +52,7 @@ internal static class MessengerHistorySearchChecks
         // conversation, the sender and the time a result shows.
         var heapBefore = GC.GetTotalMemory(true);
         var first = Stopwatch.StartNew();
-        var hits = await search.SearchAsync(new("birthday", SearchKind.Messages), default);
+        var hits = (await search.SearchAsync(new("birthday", SearchKind.Messages), default)).Items;
         var firstMs = first.ElapsedMilliseconds;
         var heapMb = (GC.GetTotalMemory(true) - heapBefore) / 1048576;
         Check(hits.Select(h => h.Message!.Id).SequenceEqual(["messenger:m3", "messenger:m2", "messenger:m1"]));
@@ -80,29 +80,29 @@ internal static class MessengerHistorySearchChecks
         Pass("the helper and this reader share the Message Link prefix and entropy, and a foreign or plaintext cell does not open");
 
         Check(!hits.Any(h => h.Message!.Id is "messenger:m4" or "messenger:m5" or "messenger:m8"));
-        Check((await search.SearchAsync(new("secret", SearchKind.Messages), default)).Count == 0);
-        Check((await search.SearchAsync(new("timestamps", SearchKind.Messages), default)).Count == 0);
+        Check((await search.SearchAsync(new("secret", SearchKind.Messages), default)).Items.Count == 0);
+        Check((await search.SearchAsync(new("timestamps", SearchKind.Messages), default)).Items.Count == 0);
         Pass("a message taken back, a deleted conversation and the part of one cleared before its cutoff stay out");
 
         // Filters: service, conversation, dates, person and content, as the dialog passes them.
-        Check((await search.SearchAsync(new("birthday", SearchKind.Messages, Filters: new(Service: "Google Messages")), default)).Count == 0);
-        Check((await search.SearchAsync(new("birthday", SearchKind.Messages, Filters: new(Service: "Messenger")), default)).Count == 3);
-        Check((await search.SearchAsync(new("birthday", SearchKind.Messages, "messenger:5002"), default)).Single().Message!.Id == "messenger:m2");
-        Check((await search.SearchAsync(new("birthday", SearchKind.Messages, "instagram:5002"), default)).Count == 0);
+        Check((await search.SearchAsync(new("birthday", SearchKind.Messages, Filters: new(Service: "Google Messages")), default)).Items.Count == 0);
+        Check((await search.SearchAsync(new("birthday", SearchKind.Messages, Filters: new(Service: "Messenger")), default)).Items.Count == 3);
+        Check((await search.SearchAsync(new("birthday", SearchKind.Messages, "messenger:5002"), default)).Items.Single().Message!.Id == "messenger:m2");
+        Check((await search.SearchAsync(new("birthday", SearchKind.Messages, "instagram:5002"), default)).Items.Count == 0);
         var day = DateOnly.FromDateTime(T0.AddDays(1).LocalDateTime);
-        Check((await search.SearchAsync(new("birthday", SearchKind.Messages, Filters: new(From: day, Through: day)), default)).Single().Message!.Id == "messenger:m2");
-        Check((await search.SearchAsync(new("birthday", SearchKind.Messages, Filters: new(Person: "ben")), default)).Select(h => h.Message!.Id)
+        Check((await search.SearchAsync(new("birthday", SearchKind.Messages, Filters: new(From: day, Through: day)), default)).Items.Single().Message!.Id == "messenger:m2");
+        Check((await search.SearchAsync(new("birthday", SearchKind.Messages, Filters: new(Person: "ben")), default)).Items.Select(h => h.Message!.Id)
             .SequenceEqual(["messenger:m3", "messenger:m2"]));
-        var photos = await search.SearchAsync(new("", SearchKind.Messages, Filters: new(Content: SearchContent.Photos)), default);
+        var photos = (await search.SearchAsync(new("", SearchKind.Messages, Filters: new(Content: SearchContent.Photos)), default)).Items;
         Check(photos.Single().Message is { Id: "messenger:m6", Text: "" } photo && photo.Attachments.Single() is { Type: "img", Name: "beach.jpg", Id: null, SourceUrl: null });
-        Check((await search.SearchAsync(new("beach", SearchKind.Messages), default)).Single().Message!.Id == "messenger:m6");
-        Check((await search.SearchAsync(new("guide", SearchKind.Messages, Filters: new(Content: SearchContent.Links)), default)).Single().Message!.Id == "messenger:m7");
-        Check((await search.SearchAsync(new("birthday", SearchKind.Conversations), default)).Count == 0);
+        Check((await search.SearchAsync(new("beach", SearchKind.Messages), default)).Items.Single().Message!.Id == "messenger:m6");
+        Check((await search.SearchAsync(new("guide", SearchKind.Messages, Filters: new(Content: SearchContent.Links)), default)).Items.Single().Message!.Id == "messenger:m7");
+        Check((await search.SearchAsync(new("birthday", SearchKind.Conversations), default)).Items.Count == 0);
         Pass("service, conversation, inclusive dates, person and photo/link filters apply to kept messages and their attachments");
 
         // A conversation the list has shown this session is shown as the list shows it (local names included).
-        live["messenger:5001"] = (await search.SearchAsync(new("cake", SearchKind.Messages), default)).Single().Chat with { Title = "Ana (my name for her)" };
-        Check((await search.SearchAsync(new("cake", SearchKind.Messages), default)).Single().Chat.Title == "Ana (my name for her)");
+        live["messenger:5001"] = (await search.SearchAsync(new("cake", SearchKind.Messages), default)).Items.Single().Chat with { Title = "Ana (my name for her)" };
+        Check((await search.SearchAsync(new("cake", SearchKind.Messages), default)).Items.Single().Chat.Title == "Ana (my name for her)");
         live.Clear();
         Pass("a conversation the list has shown is presented as the list shows it");
 
@@ -122,9 +122,9 @@ internal static class MessengerHistorySearchChecks
             InsertMessage(writer, "m9", 5002, Ben, "A later birthday reminder", T0.AddDays(5));
         }
         lines.Clear();
-        hits = await search.SearchAsync(new("birthday", SearchKind.Messages), default);
+        hits = (await search.SearchAsync(new("birthday", SearchKind.Messages), default)).Items;
         Check(hits.Select(h => h.Message!.Id).SequenceEqual(["messenger:m9", "messenger:m3"]));
-        Check((await search.SearchAsync(new("anniversary", SearchKind.Messages), default)).Single().Message is { Id: "messenger:m1", EditedAt: not null });
+        Check((await search.SearchAsync(new("anniversary", SearchKind.Messages), default)).Items.Single().Message is { Id: "messenger:m1", EditedAt: not null });
         var read = lines.Single(line => line.StartsWith("kept history read ", StringComparison.Ordinal));
         // The legacy plaintext row stays counted as unreadable but is not opened again while its bytes are unchanged.
         Check(Number(read, "opened") == 4 && Number(read, "unreadable") == 1);
@@ -132,8 +132,38 @@ internal static class MessengerHistorySearchChecks
 
         // The time of an edit is its sender's own word, and an earlier helper kept it as it came.
         using (var writer = Writer(who.DatabasePath)) Exec(writer, "UPDATE encrypted_message SET edited_at=$e WHERE id='m1'", ("$e", 1L << 62));
-        Check((await search.SearchAsync(new("anniversary", SearchKind.Messages), default)).Single().Message is { Id: "messenger:m1", EditedAt.Year: 9999 });
+        Check((await search.SearchAsync(new("anniversary", SearchKind.Messages), default)).Items.Single().Message is { Id: "messenger:m1", EditedAt.Year: 9999 });
         Pass("a message whose edit names a time out of range is still found");
+
+        // An attachment is the kind the conversation shows it as: a voice message is audio and not a file, whichever way its
+        // type is written.
+        (string Id, bool Video, string Mime, string Link, SearchContent Content)[] kinds =
+        [
+            ("k1", false, "audio/mp4", "", SearchContent.Audio), ("k2", false, "Audio/AAC", "", SearchContent.Audio), ("k3", true, "video/mp4", "", SearchContent.Videos),
+            ("k4", false, "application/pdf", "", SearchContent.Files), ("k5", false, "image/png", "", SearchContent.Photos), ("k6", false, "", "https://example.invalid/card", SearchContent.Links),
+        ];
+        var kindsAt = T0.AddDays(60);
+        using (var writer = Writer(who.DatabasePath))
+            foreach (var (id, video, mime, link, _) in kinds)
+            {
+                InsertMessage(writer, id, 5002, Ana, "", kindsAt);
+                Exec(writer, """
+                    INSERT INTO message_attachment (id, message, thread, name, mime, size, width, height, video, animated, source, preview, playable, previewSource, link, description)
+                    VALUES ($i, $m, 5002, $n, $t, 1, 0, 0, $v, 0, $e, $e, $e, $e, $l, $e)
+                    """, ("$i", "a" + id), ("$m", id), ("$n", Sealed("synthetic")), ("$t", Sealed(mime)), ("$v", video ? 1 : 0), ("$l", Sealed(link)), ("$e", Sealed("")));
+            }
+        // Moments, as an app sends them beside the days it was given: they decide, and the days are an older server's.
+        SearchFilters Then(SearchContent content) => new(From: DateOnly.MinValue, Through: DateOnly.MinValue, Content: content, FromTime: kindsAt, BeforeTime: kindsAt.AddTicks(1));
+        foreach (var (id, video, mime, link, _) in kinds)
+        {
+            var shown = MessengerModels.Map(new MessengerMessage(id, "5002", "200002", null, "", kindsAt, false, false, Media: [new("a" + id, "synthetic", mime, 1, 0, 0, video, Link: link)])).Attachments.Single();
+            var match = (await search.SearchAsync(new("", SearchKind.Messages, Filters: Then(SearchContent.All)), default)).Items.Single(hit => hit.Message!.Id == "messenger:" + id);
+            Check(match.Message!.Attachments.Single().Type == shown.Type);
+        }
+        foreach (var group in kinds.GroupBy(kind => kind.Content))
+            Check((await search.SearchAsync(new("", SearchKind.Messages, Filters: Then(group.Key)), default)).Items.Select(hit => hit.Message!.Id).Order(StringComparer.Ordinal)
+                .SequenceEqual(group.Select(kind => "messenger:" + kind.Id)));
+        Pass("a kept attachment is the kind its conversation shows, so voice messages are audio and not files, and exact times decide over days");
 
         // A helper-style writer (rollback journal, five-second busy timeout) keeps committing while searches read.
         var sealedRows = Enumerable.Range(0, 400).Select(i => Seal($"concurrent note {i}")).ToArray();
@@ -172,7 +202,7 @@ internal static class MessengerHistorySearchChecks
         Check(writerFailure is null && writes.Count == 80 && searches > 0);
         var slowestWrite = writes.Max();
         Check(slowestWrite < 1000);
-        Check((await search.SearchAsync(new("concurrent", SearchKind.Messages), default)).Count == 400);
+        Check((await search.SearchAsync(new("concurrent", SearchKind.Messages), default)).Items.Count == 400);
         Pass($"a helper-style writer is never held up by searching: 80 commits, slowest {slowestWrite:F0} ms, over {searches} searches");
 
         // Busy: a writer holding the store's exclusive lock. A search already holding an index answers from it; one
@@ -186,34 +216,34 @@ internal static class MessengerHistorySearchChecks
             InsertMessage(holder, "m10", 5001, Ana, "birthday while locked", T0.AddDays(20));
             var clock = Stopwatch.StartNew();
             lines.Clear();
-            var stale = await search.SearchAsync(new("birthday", SearchKind.Messages), default);
-            var none = await fresh.SearchAsync(new("birthday", SearchKind.Messages), default);
+            var stale = (await search.SearchAsync(new("birthday", SearchKind.Messages), default)).Items;
+            var none = (await fresh.SearchAsync(new("birthday", SearchKind.Messages), default)).Items;
             Check(clock.ElapsedMilliseconds < 5000);
             Check(stale.Select(h => h.Message!.Id).SequenceEqual(["messenger:m9", "messenger:m3"]) && none.Count == 0);
             Check(lines.Count(line => line.StartsWith("kept search outcome=busy ", StringComparison.Ordinal)) == 2);
             exclusive.CommandText = "COMMIT";
             exclusive.ExecuteNonQuery();
         }
-        Check((await fresh.SearchAsync(new("birthday", SearchKind.Messages), default)).Select(h => h.Message!.Id).SequenceEqual(["messenger:m10", "messenger:m9", "messenger:m3"]));
+        Check((await fresh.SearchAsync(new("birthday", SearchKind.Messages), default)).Items.Select(h => h.Message!.Id).SequenceEqual(["messenger:m10", "messenger:m9", "messenger:m3"]));
         Pass("a store busy past the timeout is skipped quietly, keeping the last index, and read again once free");
 
         // Missing, corrupt, another account's, and nobody signed in: nothing, quietly, and nothing written.
         var missing = who with { DatabasePath = Path.Combine(folder, "absent", "messages.db") };
-        Check((await new MessengerKeptHistory(() => missing, _ => null, lines.Enqueue, new MessengerSealedCells()).SearchAsync(new("birthday", SearchKind.Messages), default)).Count == 0);
+        Check((await new MessengerKeptHistory(() => missing, _ => null, lines.Enqueue, new MessengerSealedCells()).SearchAsync(new("birthday", SearchKind.Messages), default)).Items.Count == 0);
         Check(!File.Exists(missing.DatabasePath) && !Directory.Exists(Path.GetDirectoryName(missing.DatabasePath)));
         var corruptPath = Path.Combine(folder, "corrupt", "messages.db");
         Directory.CreateDirectory(Path.GetDirectoryName(corruptPath)!);
         File.WriteAllBytes(corruptPath, [.. Encoding.ASCII.GetBytes("SQLite format 3\0"), .. Enumerable.Repeat((byte)0x5a, 4000)]);
         var corruptBefore = Fingerprint(corruptPath);
-        Check((await new MessengerKeptHistory(() => who with { DatabasePath = corruptPath }, _ => null, lines.Enqueue, new MessengerSealedCells()).SearchAsync(new("birthday", SearchKind.Messages), default)).Count == 0);
+        Check((await new MessengerKeptHistory(() => who with { DatabasePath = corruptPath }, _ => null, lines.Enqueue, new MessengerSealedCells()).SearchAsync(new("birthday", SearchKind.Messages), default)).Items.Count == 0);
         Check(Fingerprint(corruptPath) == corruptBefore);
         var otherAccount = new MessengerKeptHistory(() => who with { OwnerKey = new string('0', 32) }, _ => null, lines.Enqueue, new MessengerSealedCells());
-        Check((await otherAccount.SearchAsync(new("birthday", SearchKind.Messages), default)).Count == 0);
+        Check((await otherAccount.SearchAsync(new("birthday", SearchKind.Messages), default)).Items.Count == 0);
         MessengerKeptAccount? signedIn = who;
         var signOut = new MessengerKeptHistory(() => signedIn, _ => null, lines.Enqueue, new MessengerSealedCells());
-        Check((await signOut.SearchAsync(new("birthday", SearchKind.Messages), default)).Count == 3);
+        Check((await signOut.SearchAsync(new("birthday", SearchKind.Messages), default)).Items.Count == 3);
         signedIn = null;
-        Check((await signOut.SearchAsync(new("birthday", SearchKind.Messages), default)).Count == 0);
+        Check((await signOut.SearchAsync(new("birthday", SearchKind.Messages), default)).Items.Count == 0);
         foreach (var outcome in new[] { "missing", "unreadable", "other_account", "no_account" })
             Check(lines.Any(line => line.StartsWith($"kept search outcome={outcome} ", StringComparison.Ordinal)));
         Pass("a missing, corrupt or other account's store, or no signed-in account, answers nothing without an error or a write");
@@ -254,7 +284,7 @@ internal static class MessengerHistorySearchChecks
             catch (OperationCanceledException) { }
         }
         patient.Warm();
-        Check((await patient.SearchAsync(new("birthday", SearchKind.Messages), default)).Count == 3);
+        Check((await patient.SearchAsync(new("birthday", SearchKind.Messages), default)).Items.Count == 3);
         Pass("a cancelled search and a warm-up share one read of the store");
 
         // The log: counts and timings only, never the words searched for, the text or anyone's name.
@@ -354,15 +384,15 @@ internal static class MessengerHistorySearchChecks
         await search.SearchAsync(new("birthday", SearchKind.Messages), default);
         var unchangedMs = timer.ElapsedMilliseconds;
         timer.Restart();
-        var broad = await search.SearchAsync(new("filler", SearchKind.Messages), default);
+        var broad = (await search.SearchAsync(new("filler", SearchKind.Messages), default)).Items;
         var broadMs = timer.ElapsedMilliseconds;
         using (var writer = Writer(who.DatabasePath)) InsertMessage(writer, "m13", 5001, Ana, "one more birthday", T0.AddDays(30));
         timer.Restart();
-        Check((await search.SearchAsync(new("birthday", SearchKind.Messages), default)).Count == 4);
+        Check((await search.SearchAsync(new("birthday", SearchKind.Messages), default)).Items.Count == 4);
         var changedMs = timer.ElapsedMilliseconds;
         Console.WriteLine($"  timing kept store rows={filler + 13} first_search_ms={firstMs} unchanged_search_ms={unchangedMs} " +
             $"broad_search_ms={broadMs} (hits={broad.Count}) one_new_row_search_ms={changedMs} index_heap_mb={heapMb} (seal_ms={sealMs} to build the store)");
-        Check(count == 20);
+        Check(count == 21);
     }
 
     // ---- The synthetic store -------------------------------------------------------------------------------------

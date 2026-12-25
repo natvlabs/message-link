@@ -14,9 +14,11 @@ data class HistoryResults(
     val hits: List<SearchHit> = emptyList(), val cursor: String? = null, val warning: String? = null,
     val seenCursors: Set<String> = emptySet(),
     val sourceWarning: String? = null,
+    /** That the server left older matches out, which trying again would not change. */
+    val notice: String? = null,
 )
 
-/** The existing server sources are separate: Google's paged archive and Messenger's whole kept-history answer. */
+/** The existing server sources are separate: Google's paged archive and Messenger's kept history in one answer, whose hasMore says older matches were left out. */
 class HistorySearch(private val sourceTimeoutMs: Long = 20_000, private val read: suspend (SearchQueryParams) -> Page<SearchHit>) {
     private data class Answer(val page: Page<SearchHit> = Page(), val failed: Boolean = false, val missing: Boolean = false)
     private suspend fun fetch(params: SearchQueryParams): Answer = try { Answer(withTimeout(sourceTimeoutMs) { read(params) }) }
@@ -39,7 +41,7 @@ class HistorySearch(private val sourceTimeoutMs: Long = 20_000, private val read
         val none = asked.isNotEmpty() && asked.all { it.missing }
         val warning = listOfNotNull(if (a.failed || b.failed) "Some server history couldn't be searched. Try again." else null, NoHistory.takeIf { none }, a.page.warning, b.page.warning,
             "The server stopped returning more results. Search again to refresh them.".takeIf { a.page.hasMore && next == null }).distinct().joinToString(" ").ifBlank { null }
-        HistoryResults(combine(b.page.items, a.page.items), next, warning, setOfNotNull(next), warning)
+        HistoryResults(combine(b.page.items, a.page.items), next, warning, setOfNotNull(next), warning, OlderLeftOut.takeIf { b.page.hasMore })
     }
 
     suspend fun more(query: String, service: Service?, previous: HistoryResults): HistoryResults {
@@ -50,13 +52,16 @@ class HistorySearch(private val sourceTimeoutMs: Long = 20_000, private val read
         val next = next(page, cursor)?.takeIf { it !in previous.seenCursors }
         return HistoryResults(combine(previous.hits, page.items), next,
             page.warning ?: if (page.hasMore && next == null) "The server stopped returning more results. Search again to refresh them." else previous.sourceWarning,
-            previous.seenCursors + setOfNotNull(next), previous.sourceWarning)
+            previous.seenCursors + setOfNotNull(next), previous.sourceWarning, previous.notice)
     }
 
     private fun next(page: Page<SearchHit>, previous: String?) = page.oldestCursor?.takeIf { page.hasMore && it != previous }
     companion object {
         /** The server keeps no searchable history at all: worth saying only when nothing else was found (SearchResultsList). */
         const val NoHistory = "Your server has no saved history to search."
+
+        /** The PC's words for the same (UniversalSearchBackend), held to one table by kept-search-cases.json. */
+        private const val OlderLeftOut = "Showing only the newest matches from Messenger. Narrow your search to find older ones."
 
         fun combine(first: List<SearchHit>, second: List<SearchHit>) = (first + second)
             .filter { it.message != null && !it.message.isDeleted && !it.message.isHidden }

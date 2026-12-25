@@ -185,7 +185,12 @@ and needs a registered device.
   after each failure, with no upper bound. It forces a reconnect once keepalives, sent every 20-30 s, have failed for
   three minutes. A first connect that fails on the network, in the handshake, or with HTTP 408 or 500-504 is retried
   the same way. A stream replaced by a second process on the same keys is not reconnected. Of Facebook's refusals, only
-  500, 503 and a token to renew are tried again.
+  500, 503 and a token to renew are tried again. After any other, or a renewal that failed, it stops for good.
+- The helper then asks the same client to connect again (`encryptedretry.go`). In that version this can't add a device:
+  `Connect` uses the stored one and answers `ErrDeviceDeleted` once its keys are gone, and only `RegisterE2EE` registers.
+  It disconnects first, which also ends the library's own retries. A temporary block names its length in seconds
+  (`expire`, which can be missing), and the helper never asks before it ends. It doesn't ask again after 401, 403, 405,
+  406, 409, 415 or 418, a replaced stream or a sign-in that is over. Not tested against a real refusal.
 - The same source shows three more behaviors. An encrypted media download answered with 403, 404 or 410, or failing its
   hash or MAC check, is not tried on another host. On Messenger, a message that can't be decrypted is never requested
   again from the phone. Our delivery receipts go as `inactive` until the helper has said it is available.

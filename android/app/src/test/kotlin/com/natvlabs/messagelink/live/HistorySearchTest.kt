@@ -4,8 +4,15 @@ import com.natvlabs.messagelink.model.Service
 import com.natvlabs.messagelink.protocol.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
 import java.time.Instant
 
 class HistorySearchTest {
@@ -31,6 +38,29 @@ class HistorySearchTest {
         val json = WireJson.encodeToString(SearchQueryParams.serializer(), calls.first { it.source == "kept" })
         assertTrue(json.contains("\"kind\":\"messages\""))
         assertTrue(json.contains("\"source\":\"kept\""))
+    }
+
+    // The PC's table (kept-search-cases.json): older matches the server left out are said with the results, and stay said as more of the archive is loaded.
+    // It is no failure, so it is never the warning that offers to try again.
+    @Test fun olderMatchesLeftOutAreSaidAsOnThePc() = runBlocking {
+        val cases = Json.parseToJsonElement(File("../../tests/MessageLink.ContractTests/Fixtures/kept-search-cases.json").readText())
+            .jsonObject.getValue("cases").jsonArray.map { it.jsonObject.only("name found leftOut notice") }
+        assertTrue("the table is there", cases.size >= 3)
+        for (case in cases) {
+            val name = case.getValue("name").jsonPrimitive.content
+            val found = case.getValue("found").jsonArray.map { it.jsonPrimitive.content }
+            val notice = case.getValue("notice").jsonPrimitive.contentOrNull
+            val search = HistorySearch { p -> when {
+                p.source == "kept" -> Page(found.mapIndexed { i, id -> hit(id, 1000L - i) }, hasMore = case.getValue("leftOut").jsonPrimitive.boolean)
+                p.cursor == null -> Page(hasMore = true, oldestCursor = "next")
+                else -> Page(listOf(hit("older", 0)))
+            } }
+            val first = search.first("sample", null)
+            assertEquals(name, found, first.hits.map { it.message!!.id })
+            assertEquals(name, notice, first.notice)
+            assertNull(name, first.warning)
+            assertEquals(name, notice, search.more("sample", null, first).notice)
+        }
     }
 
     @Test fun sourceFailureKeepsOtherResultsAndCanBeRetried() = runBlocking {

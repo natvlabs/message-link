@@ -24,6 +24,7 @@ internal static class HistoryBudgetChecks
         await AnswersAsync().WaitAsync(TimeSpan.FromMinutes(1));
         await EditsAsync().WaitAsync(TimeSpan.FromMinutes(1));
         await LastGuardAsync().WaitAsync(TimeSpan.FromMinutes(1));
+        await SearchAsync().WaitAsync(TimeSpan.FromMinutes(1));
     }
 
     private static async Task AnswersAsync()
@@ -264,6 +265,24 @@ internal static class HistoryBudgetChecks
         Check(await NextAsync() is { IsResync: true } resync && resync.Seq == at && await NextAsync() is { State: not null } state && state.Seq == at, "a resync, then the state");
         Check((await wire.Client.CallAsync<ChatIdParams, SendPermission>(ProtocolMethods.ChatsSendPermission, new(Plain))).Allowed, "the connection still answers");
         Console.WriteLine("PASS An answer longer than a frame fails its own request, a send's as one that may have gone, an event that long is a resync and the state, and the connection stays");
+    }
+
+    // A kept search has no next page to go on to, so its one answer carries the newest matches a frame holds, and says when
+    // that is not all of them.
+    private static async Task SearchAsync()
+    {
+        foreach (var (matches, length, all) in new[] { (120, 60_000, false), (50, 60_000, true), (3, 5, true), (3, 2_000_000, true) })
+        {
+            var kept = new KeptSearchCase("budget", [.. Enumerable.Range(0, matches).Select(i => KeptSearchCase.Hit("m" + i.ToString("D3"), T0.AddMinutes(-i), new string('x', length)))], false, null);
+            using var wire = ProtocolRig.Start(new ProtocolServices(KeptHistory: kept), "0.0-test");
+            var found = await new KeptHistoryProxy(wire.Client).SearchAsync(new("x", SearchKind.Messages), default);
+            var size = Size(found);
+            Check(found.HasMore == !all && found.OldestCursor is null && found.Items.Count == matches == all, $"{matches} matches of {length}: {found.Items.Count} came, more={found.HasMore}");
+            Check(found.Items.Select(hit => hit.Message!.Id).SequenceEqual(kept.Found.Take(found.Items.Count).Select(hit => hit.Message!.Id)), "the newest, in order");
+            // The most that fits, not a history page's share: what is left out here can't be asked for next.
+            Check(all || size > 2_500_000 && size < WebSocketFrameChannel.MaxMessageBytes, $"{size} bytes");
+        }
+        Console.WriteLine("PASS A kept search too big for one answer gives the newest matches that fit and says older ones were left out, and any other gives them all");
     }
 
     private static async Task<Exception> FailsAsync(Func<Task> call)

@@ -100,6 +100,42 @@ internal static class UniversalSearchChecks
         }
         Pass("blank words browse filters or a selected conversation and reversed dates stay local");
 
+        // The day a person picks is theirs, whatever clock the server runs on: two zones a day apart nearly, so this computer's
+        // own can't stand in for both. Each search is read as a server reads it.
+        foreach (var hours in new[] { 13, -10 })
+        {
+            var zone = TimeZoneInfo.CreateCustomTimeZone("invented " + hours, TimeSpan.FromHours(hours), null, null);
+            var sent = await SentAsync(new(From: day, Through: day), zone);
+            var midnight = new DateTimeOffset(day.ToDateTime(default), zone.BaseUtcOffset);
+            bool Found(DateTimeOffset at) => MessageSearch.Matches(chat, photo with { Timestamp = at }, new("", SearchKind.Messages, Filters: sent.Read));
+            Check(Found(midnight) && Found(midnight.AddDays(1).AddTicks(-1)) && !Found(midnight.AddTicks(-1)) && !Found(midnight.AddDays(1)), $"a day {hours} hours from UTC");
+            // A server from before the moments skips them and goes by the days, which are still there.
+            Check(sent.Json.Contains($"\"from\":\"{day:yyyy-MM-dd}\",\"through\":\"{day:yyyy-MM-dd}\"", StringComparison.Ordinal), sent.Json);
+        }
+        // Clocks that change at midnight: the day with no midnight starts as they go forward, and the one with two at the first.
+        var changing = TimeZoneInfo.CreateCustomTimeZone("invented changing", TimeSpan.FromHours(-5), null, null, null,
+            [TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(DateTime.MinValue.Date, DateTime.MaxValue.Date, TimeSpan.FromHours(1),
+                TimeZoneInfo.TransitionTime.CreateFixedDateRule(default, 3, 8), TimeZoneInfo.TransitionTime.CreateFixedDateRule(new(1, 1, 1, 1, 0, 0), 11, 1))]);
+        foreach (var (on, starts, ends) in new[] { (new DateOnly(2026, 3, 8), "2026-03-08T05:00Z", "2026-03-09T04:00Z"), (new(2026, 11, 1), "2026-11-01T04:00Z", "2026-11-02T05:00Z") })
+        {
+            var sent = (await SentAsync(new(From: on, Through: on), changing)).Read;
+            Check(sent.FromTime == DateTimeOffset.Parse(starts) && sent.BeforeTime == DateTimeOffset.Parse(ends), $"{on}: {sent.FromTime} to {sent.BeforeTime}");
+        }
+        var open = (await SentAsync(new(From: day), changing)).Read;
+        Check(open is { FromTime: not null, BeforeTime: null } && (await SentAsync(new(Service: "Messenger"), changing)).Read is { FromTime: null, BeforeTime: null });
+        // An app from before the moments sends the days alone, and they are the server's own as they were.
+        Check(MessageSearch.MatchesDate(photo.Timestamp, new(From: day, Through: day)) && !MessageSearch.MatchesDate(photo.Timestamp, new(From: day.AddDays(1))));
+        Pass("a day is the person's own from midnight to midnight, on any server's clock, and days alone still work");
+
+        foreach (var item in KeptSearchCase.All())
+        {
+            using var model = new SearchViewModel(item.Search());
+            await model.SearchAsync(new("sample", SearchKind.Messages));
+            Check(model.Results.Select(row => row.Hit.Message!.Id).SequenceEqual(item.Found.Select(hit => hit.Message!.Id)), item.Name);
+            Check(item.Notice is null ? !model.Status.Contains("newest matches", StringComparison.Ordinal) : model.Status.EndsWith(" · " + item.Notice, StringComparison.Ordinal), $"{item.Name}: {model.Status}");
+        }
+        Pass("a search that leaves older Messenger matches out says so with its results");
+
         var merges = new MergedConversations(new PrivateState(new MemoryState(), tokens));
         var alias = messenger with { Title = "Different handle", Participants = [new("person-b", "Different handle", IsSelf: false)] };
         var merged = await merges.MergeAsync("Friendly name", [google, alias]);
@@ -171,7 +207,16 @@ internal static class UniversalSearchChecks
         false, false, false, false, null, null, [], null, null, ChatCapabilities.Unknown, [new("person", title, IsSelf: false)], 1);
     private static ChatMessage Message(string chat, string id, int minutes) => new(id, chat, "person", "Friend", At.AddMinutes(minutes), id,
         "Hello synthetic", "text", false, false, false, null, null, [], [], new("SUCCESS", null, null, null, new Dictionary<string, bool?>()));
-    private static void Check(bool condition) { if (!condition) throw new Exception("Universal search assertion failed."); }
+    // The filters a search sends, as JSON and as a server reads them back.
+    private static async Task<(string Json, SearchFilters Read)> SentAsync(SearchFilters filters, TimeZoneInfo zone)
+    {
+        SearchRequest? sent = null;
+        using var model = new SearchViewModel(new DelegateSearch((request, _, _) => { sent = request; return Task.FromResult(new Page<SearchHit>([], false, null, null)); }), zone);
+        await model.SearchAsync(new("", SearchKind.Messages, Filters: filters));
+        var json = System.Text.Json.JsonSerializer.Serialize(sent!.Filters, MessageLink.Protocol.ProtocolJson.Options);
+        return (json, System.Text.Json.JsonSerializer.Deserialize<SearchFilters>(json, MessageLink.Protocol.ProtocolJson.Options)!);
+    }
+    private static void Check(bool condition, string? what = null) { if (!condition) throw new Exception("Universal search assertion failed. " + what); }
     private sealed class Archive(SearchHit[] rows) : ISearchBackend
     {
         public Task<Page<SearchHit>> SearchAsync(SearchRequest request, string? cursor = null, CancellationToken cancellationToken = default)

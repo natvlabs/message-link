@@ -29,8 +29,10 @@ internal static class MessengerEncryptedStatus
         "conversations cannot send or receive. Sign in to Messenger again on your Message Link Server's page to register it.";
     public const string DeviceMissing = "This PC's encrypted-device keys are missing, so end-to-end encrypted conversations cannot send or receive, and Message Link did not register a new device on its own. "
         + "To use them again, sign in to Messenger again on your Message Link Server's page, which registers a new Messenger device.";
+    // No promise to reconnect: the helper asks again after some refusals and not others (its encryptedretry.go). A restart
+    // asks at once, so it is offered for one that stays down, not straight away.
     public const string Down = "Encrypted conversations are on, but their connection is down, so they can't send or receive here " +
-        "right now. Message Link keeps trying.";
+        "right now. If it stays down for a few hours, restart Messenger in Settings → Troubleshooting → Connection health.";
     public const string Connecting = "Encrypted conversations are still connecting; new messages in them arrive once they have.";
 
     /// <summary>

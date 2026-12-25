@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using MessageLink.App.Services;
 using MessageLink.App.Services.Messenger;
 using MessageLink.Core.Backend;
 using MessageLink.Core.Messaging;
@@ -26,6 +27,7 @@ internal static class ProtocolKeptHistoryChecks
         Catalogue();
         await ConformanceAsync();
         await RefusalsAsync();
+        await TwoAccountsAsync();
         Guards();
     }
 
@@ -45,7 +47,7 @@ internal static class ProtocolKeptHistoryChecks
     private sealed class Counting(IKeptHistorySearch inner) : IKeptHistorySearch
     {
         public int Warms;
-        public Task<IReadOnlyList<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken) => inner.SearchAsync(request, cancellationToken);
+        public Task<Page<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken) => inner.SearchAsync(request, cancellationToken);
         public void Warm() { Interlocked.Increment(ref Warms); inner.Warm(); }
     }
 
@@ -101,6 +103,7 @@ internal static class ProtocolKeptHistoryChecks
             new("birthday", SearchKind.Messages, "messenger:5002"),
             new("birthday", SearchKind.Messages, "instagram:5002"),
             new("birthday", SearchKind.Messages, Filters: new(From: day, Through: day)),
+            new("birthday", SearchKind.Messages, Filters: new(FromTime: new(2025, 3, 11, 0, 0, 0, TimeSpan.Zero), BeforeTime: new(2025, 3, 12, 0, 0, 0, TimeSpan.Zero))),
             new("birthday", SearchKind.Messages, Filters: new(Person: "ben")),
             new("", SearchKind.Messages, Filters: new(Content: SearchContent.Photos)),
             new("guide", SearchKind.Messages, Filters: new(Content: SearchContent.Links)),
@@ -120,19 +123,19 @@ internal static class ProtocolKeptHistoryChecks
             var actual = await Within(proxy.SearchAsync(request, default));
             Check(Json(expected) == Json(actual), "the kept history differs through the transport for " + Json(request.Filters) + " / " + request.ChatId + " / " + request.Kind);
             Check(protocol.Served.Count(ProtocolMethods.SearchQuery) == served + 1, "a kept search did not cross the transport exactly once");
-            Check(expected.Count == actual.Count && expected.Select(hit => hit.Message?.Id).SequenceEqual(actual.Select(hit => hit.Message?.Id)), "the order differs");
-            if (expected.Count > 0) nonEmpty++;
+            Check(expected.Items.Select(hit => hit.Message?.Id).SequenceEqual(actual.Items.Select(hit => hit.Message?.Id)), "the order differs");
+            if (expected.Items.Count > 0) nonEmpty++;
         }
         Check(nonEmpty >= 11, "the cases found little to compare: " + nonEmpty);
-        var wide = await Within(proxy.SearchAsync(new("", SearchKind.Messages, "messenger:5001"), default));
+        var wide = (await Within(proxy.SearchAsync(new("", SearchKind.Messages, "messenger:5001"), default))).Items;
         Check(wide.Count > 100, "a whole conversation did not come back at once: " + wide.Count);
         Check(wide.Select(hit => hit.Message!.Timestamp).SequenceEqual(wide.Select(hit => hit.Message!.Timestamp).OrderDescending()), "newest first");
 
         // A conversation the list has shown this session is presented as the list shows it, on both sides of the
         // transport.
-        live["messenger:5001"] = (await direct.SearchAsync(new("cake", SearchKind.Messages), default)).Single().Chat with { Title = "Ana (my name for her)" };
+        live["messenger:5001"] = (await direct.SearchAsync(new("cake", SearchKind.Messages), default)).Items.Single().Chat with { Title = "Ana (my name for her)" };
         var named = await Within(proxy.SearchAsync(new("cake", SearchKind.Messages), default));
-        Check(named.Single().Chat.Title == "Ana (my name for her)" && Json(named) == Json(await direct.SearchAsync(new("cake", SearchKind.Messages), default)));
+        Check(named.Items.Single().Chat.Title == "Ana (my name for her)" && Json(named) == Json(await direct.SearchAsync(new("cake", SearchKind.Messages), default)));
         live.Clear();
 
         // The universal search merges the kept answer the same either way: every page, from the first to the last.
@@ -205,9 +208,34 @@ internal static class ProtocolKeptHistoryChecks
         Console.WriteLine("PASS A host with no kept history says so without taking the other results with it, a bad source is refused before anything is read, a failing store carries no words, and a cancelled search is cancelled");
     }
 
+    // Two Messenger accounts answer as one, newest first across both: the server keeps the front of the list when it is too long.
+    private static async Task TwoAccountsAsync()
+    {
+        await using var set = await MultipleAccountChecks.AccountSet.OpenAsync();
+        var added = await set.Pool.AddAsync("messenger");
+        var backend = added.MessengerOf()!;
+        // Its saved list says whose it is, as after an earlier run. It is never connected.
+        Directory.CreateDirectory(Path.GetDirectoryName(backend.SessionFile)!);
+        await File.WriteAllBytesAsync(backend.SessionFile, [1]);
+        MessengerChat[] chats = [new("5001", "Someone", [new(Self, "Me", true, Self)], "", DateTimeOffset.UnixEpoch, false, false) { OutgoingId = Self }];
+        await File.WriteAllBytesAsync(Path.Combine(Path.GetDirectoryName(backend.SessionFile)!, "chats.protected"),
+            await set.Protector.ProtectAsync(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(chats)));
+        await backend.GetChatsAsync();
+        var key = MessengerKeptAccount.StoreKey(Self);
+        var store = added.Slot.PathFor("Messenger", "accounts", key, "messages.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(store)!);
+        MessengerHistorySearchChecks.CreateStore(store, key, 0);
+        var first = new KeptSearchCase("the first account", [KeptSearchCase.Hit("new", new(2025, 3, 11, 18, 0, 0, TimeSpan.Zero), "birthday"), KeptSearchCase.Hit("old", new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero), "birthday")], true, null);
+        var found = await new ProviderAccountKeptHistory(set.Pool, first, new MessengerSealedCells(), _ => { }).SearchAsync(new("birthday", SearchKind.Messages), default);
+        var order = string.Join(",", found.Items.Select(hit => hit.Message!.Id[(hit.Message.Id.LastIndexOf(':') + 1)..]));
+        Check(order == "m3,new,m2,m1,old", "two accounts' matches came as " + order);
+        Check(found.HasMore, "what one account left out was not said");
+        Console.WriteLine("PASS Two Messenger accounts' kept matches come newest first as one, and either one leaving some out is said");
+    }
+
     private sealed class Throwing : IKeptHistorySearch
     {
-        public Task<IReadOnlyList<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken) => throw new InvalidOperationException("SECRET detail");
+        public Task<Page<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken) => throw new InvalidOperationException("SECRET detail");
     }
 
     private sealed class Archive(Page<SearchHit> page) : ISearchBackend

@@ -46,12 +46,16 @@ type encrypted struct {
 	// The device's address as it was when the client started. whatsmeow's own Delete clears device.ID, so what a
 	// refusal left behind on e2ee.db is looked up by this.
 	jid waTypes.JID
+	// When it is asked to connect again after a refusal (encryptedretry.go), under the adapter's mu.
+	retry encryptedRetry
 }
 
 // What a message goes out on: the client itself, or a test's stand-in, since a client can't be up without Facebook.
 type encryptedLine interface {
 	IsConnected() bool
 	IsLoggedIn() bool
+	Connect() error
+	Disconnect()
 	Upload(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
 	SendFBMessage(context.Context, waTypes.JID, armadillo.RealMessageApplicationSub, *waMsgApplication.MessageApplication_Metadata,
 		...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error)
@@ -290,7 +294,7 @@ func (a *adapter) encryptedEvent(from *encrypted, raw any) {
 	defer func() { _ = recover() }()
 	switch raw.(type) {
 	case *events.Connected, *events.Disconnected, *events.LoggedOut, *events.ConnectFailure, *events.TemporaryBan,
-		*events.ClientOutdated, *events.CATRefreshError:
+		*events.ClientOutdated, *events.CATRefreshError, *events.StreamReplaced:
 		// A client given up on says nothing about the connection any more: a late refusal of the old device would
 		// otherwise turn the conversations off, or release, under a client started since. Its messages still count.
 		a.mu.Lock()
@@ -317,6 +321,7 @@ func (a *adapter) encryptedEvent(from *encrypted, raw any) {
 		a.encryptedUnreadable(evt)
 	case *events.Connected:
 		logf("e2ee socket connected")
+		a.encryptedBack(from)
 		// Signed-in may follow the event by a moment; the word is looked at again once it has.
 		time.AfterFunc(2*time.Second, a.announceEncrypted)
 	case *events.Disconnected:
@@ -338,6 +343,11 @@ func (a *adapter) encryptedEvent(from *encrypted, raw any) {
 		// The token the encrypted connection authenticates with could not be renewed, which is a refusal of a
 		// different kind: the session is the problem, not the device.
 		logf("e2ee authentication token could not be renewed")
+		a.encryptedStateChanged()
+	case *events.StreamReplaced:
+		// Another connection with this device's keys took this one's place, and the library stops for good.
+		logf("e2ee socket was replaced by another connection")
+		a.encryptedStateChanged()
 	case *events.TemporaryBan:
 		logf("e2ee temporarily blocked by Facebook")
 		a.chats.setSecure(false)
@@ -352,6 +362,9 @@ func (a *adapter) encryptedEvent(from *encrypted, raw any) {
 		logf("e2ee waiting messages announced: %d", evt.Messages)
 	case *events.OfflineSyncCompleted:
 		logf("e2ee waiting messages delivered: %d", evt.Count)
+	}
+	if least, again := encryptedRetryAfter(raw); again {
+		a.retryEncrypted(from, least)
 	}
 }
 

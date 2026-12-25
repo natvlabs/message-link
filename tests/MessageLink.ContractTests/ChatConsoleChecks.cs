@@ -780,6 +780,17 @@ internal static partial class ChatConsoleChecks
         env.Search.Hits = [];
         await session.SubmitAsync("/search nothing here");
         Check(Bodies(session).Last() == "No messages found for “nothing here”.");
+        // A search of the server's kept Messenger history that leaves older matches out says so under its results.
+        foreach (var item in KeptSearchCase.All())
+        {
+            env.Search.Instead = item.Search();
+            var shown = session.BufferCount;
+            await session.SubmitAsync("/search sample");
+            var said = Bodies(session).Skip(shown + 1).ToArray();
+            if (said.Length != Math.Max(item.Found.Count, 1) + (item.Notice is null ? 0 : 1) || item.Notice is not null && said[^1] != item.Notice)
+                throw new Exception($"{item.Name}: {string.Join(" / ", said)}");
+        }
+        env.Search.Instead = null;
         // Opening, the tour and pausing notifications are the app's: each is an unknown command here, and does nothing
         // else.
         var before = (env.Sender.Sends, env.Reads.Marks.Count, env.Host.Mutes.Count, env.Search.Calls);
@@ -1396,9 +1407,11 @@ internal static partial class ChatConsoleChecks
         public int Calls;
         public SearchRequest? Last;
         public IReadOnlyList<SearchHit> Hits = [];
+        public ISearchBackend? Instead;
         public Task<Page<SearchHit>> SearchAsync(SearchRequest request, string? cursor = null, CancellationToken cancellationToken = default)
         {
             Calls++; Last = request;
+            if (Instead is { } other) return other.SearchAsync(request, cursor, cancellationToken);
             return Task.FromResult(new Page<SearchHit>(Hits, false, null, null));
         }
     }

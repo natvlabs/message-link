@@ -549,11 +549,11 @@ internal static class LinuxServerChecks
                 {
                     var served = await Within(proxy.SearchAsync(request, default));
                     var expected = await Within(windowsSide.SearchAsync(request, default));
-                    Check(Json(served) == Json(expected), $"the server's kept answer differs from the Windows app's for '{request.Query}' {request.ChatId} {Json(request.Filters)}: {served.Count} against {expected.Count}");
-                    found += served.Count > 0 ? 1 : 0;
+                    Check(Json(served) == Json(expected), $"the server's kept answer differs from the Windows app's for '{request.Query}' {request.ChatId} {Json(request.Filters)}: {served.Items.Count} against {expected.Items.Count}");
+                    found += served.Items.Count > 0 ? 1 : 0;
                 }
                 Check(found >= 5, "the kept cases found little to compare: " + found);
-                var birthday = await proxy.SearchAsync(new("birthday", SearchKind.Messages), default);
+                var birthday = (await proxy.SearchAsync(new("birthday", SearchKind.Messages), default)).Items;
                 // The three a search should find (m1, m2 and the encrypted m3); a deleted conversation, a deleted
                 // message and one before a clear are not.
                 Check(birthday.Select(hit => hit.Message!.Id).Order(StringComparer.Ordinal).SequenceEqual(["messenger:m1", "messenger:m2", "messenger:m3"]),
@@ -570,7 +570,7 @@ internal static class LinuxServerChecks
                 // Signed out: the list names nobody, and the kept source answers nothing rather than the last account's
                 // history.
                 await messenger.SignOutAsync();
-                Check((await proxy.SearchAsync(new("birthday", SearchKind.Messages), default)).Count == 0, "a signed-out host answered from the kept history");
+                Check((await proxy.SearchAsync(new("birthday", SearchKind.Messages), default)).Items.Count == 0, "a signed-out host answered from the kept history");
             }
             // A cell the helper itself sealed (protectString in protection_linux.go, run under WSL with a throwaway
             // key) opens, so the layout above is the helper's and not only this harness's. The same key's cell in the
