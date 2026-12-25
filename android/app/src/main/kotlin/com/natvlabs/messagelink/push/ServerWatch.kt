@@ -19,6 +19,7 @@ import com.natvlabs.messagelink.MainActivity
 import com.natvlabs.messagelink.R
 import com.natvlabs.messagelink.live.ServerStore
 import com.natvlabs.messagelink.model.Service
+import com.natvlabs.messagelink.protocol.PushMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
@@ -30,7 +31,7 @@ import java.util.concurrent.TimeUnit
  * once, and only when that fails too (for any reason, its tailnet not coming up included) says so, in its own "Server
  * status" category. The next sign of the server replaces that with one saying it is back. Both open a page with a shortcut
  * to each installed service app's own notification settings, to turn them on for the outage and off after it. One job waits
- * for the deadline; it names nothing.
+ * for the deadline; it names nothing. The same category carries what the server says of itself: that its backups stopped working ([told]).
  */
 object ServerWatch {
     /** The phone's deadline after the last it heard of its server: three hours, three of its hourly heartbeats. */
@@ -49,7 +50,14 @@ object ServerWatch {
         data object Check : Next
     }
 
-    enum class Notice { Quiet, Back }
+    enum class Notice(val title: String, val words: String) {
+        Quiet("Message Link can't reach your server", "New messages may not notify you. Tap to turn on each service's own notifications."),
+        Back("Message Link can reach your server again", "Tap to turn off each service's own notifications."),
+        Backups("Check your server's backups", "No backup has worked for two days. Open the server page to see why."),
+    }
+
+    /** What a push says of the server itself: "backup", sent once each time no backup has worked for two days. Null for any other. */
+    internal fun noticeOf(push: PushMessage): Notice? = if (push.kind == "backup") Notice.Backups else null
 
     /** What the watch does now: nothing (not armed, switched off, or already said and waiting for the server), wait for the deadline, or check. */
     internal fun next(state: State, now: Long, enabled: Boolean): Next = when {
@@ -95,6 +103,7 @@ object ServerWatch {
     private const val ENABLED = "enabled"
     private const val CHANNEL = "server-status"
     private const val TAG = "server-status"
+    private const val BACKUPS_TAG = "server-backups"
     /** How long the deadline's check waits for the server, its tailnet coming up included. */
     private const val CHECK_MS = 60_000L
     /** Opens the page of the services' notification settings (MainActivity), with the app's own token like every notification's open. */
@@ -199,36 +208,43 @@ object ServerWatch {
         PhoneDiary.write("server watch checked reached=$reached")
     }
 
-    @SuppressLint("MissingPermission") // Checked below, with the version Android asks it from.
+    /** Shows what [push] says of the server itself, if it says anything ([noticeOf]). Not the switch's to stop, which is for losing the server. */
+    internal fun told(context: Context, push: PushMessage) {
+        noticeOf(push)?.let { post(context, it) }
+    }
+
     private fun show(context: Context, notice: Notice) {
-        if (!enabled(context)) return
+        if (enabled(context)) post(context, notice)
+    }
+
+    @SuppressLint("MissingPermission") // Checked below, with the version Android asks it from.
+    private fun post(context: Context, notice: Notice) {
         PhoneDiary.write("server watch notice=${notice.name.lowercase()}")
         // The app's notifications and permission, not Notifications.allowed: that also asks the messages category, and this category has its own switch.
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
-        val manager = context.getSystemService(NotificationManager::class.java)
-        if (manager.getNotificationChannel(CHANNEL) == null)
-            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Server status", NotificationManager.IMPORTANCE_DEFAULT)
-                .apply { description = "When Message Link can't reach your server, and when it can again" })
-        val open = PendingIntent.getActivity(context, TAG.hashCode(),
-            Intent(context, MainActivity::class.java).setAction(ACTION_SERVICES).putExtra(Notifications.EXTRA_TOKEN, Notifications.openToken(context))
+        // Made again each time: a category that is there keeps the person's own choices and takes the new words.
+        context.getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(CHANNEL, "Server status", NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = "When Message Link can't reach your server and when it can again, and when no backup has worked for two days" })
+        // The services' notification settings while the server is away and once it is back; a word about its backups only opens the app.
+        val tag = if (notice == Notice.Backups) BACKUPS_TAG else TAG
+        val open = PendingIntent.getActivity(context, tag.hashCode(),
+            Intent(context, MainActivity::class.java)
+                .apply { if (notice != Notice.Backups) setAction(ACTION_SERVICES).putExtra(Notifications.EXTRA_TOKEN, Notifications.openToken(context)) }
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val (title, words) = when (notice) {
-            Notice.Quiet -> "Message Link can't reach your server" to "New messages may not notify you. Tap to turn on each service's own notifications."
-            Notice.Back -> "Message Link can reach your server again" to "Tap to turn off each service's own notifications."
-        }
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
-            .setContentText(words)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(words))
+            .setContentTitle(notice.title)
+            .setContentText(notice.words)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(notice.words))
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        NotificationManagerCompat.from(context).notify(TAG, 1, notification)
+        NotificationManagerCompat.from(context).notify(tag, 1, notification)
     }
 
     private fun clear(context: Context) = NotificationManagerCompat.from(context).cancel(TAG, 1)

@@ -421,7 +421,7 @@ class LiveInboxTest {
             assertTrue("still unread at its service", read.unreadCount > 0)
             val push = address.pushed(2)
             // As the phone takes a push with its app closed (Pushes.handle): a "read" is kept in the list, and every kind catches up.
-            if (push.kind == "read") memory.kept = Pushed.replacing(memory.kept!!, Pushed.rowRead(memory.kept!!.chats.single { it.id == dad })!!)
+            if (push.kind == "read") memory.kept = Pushed.replacing(memory.kept!!, Pushed.rowRead(memory.kept!!.chats.single { it.id == dad }, push.at)!!)
             catchUp()
             val again = LiveInbox(scope, saved, "0.1-test", memory)
             again.start()
@@ -746,7 +746,7 @@ class LiveInboxTest {
             PreferenceRows.key(profile, markedHere.id, "MarkedUnread") to PreferenceRows.on(),
             // A member marked unread before the merge marks the merge (ConversationPreferences.ofMerge).
             PreferenceRows.key(profile, second.id, "MarkedUnread") to PreferenceRows.on(),
-        )
+        ) + listOf(named.id, "merged:synthetic", first.id).associate { com.natvlabs.messagelink.protocol.SharedKeys.Snooze.keyOf(profile, it) to PreferenceRows.snooze(profile, it, java.time.Instant.now().plusSeconds(3600)) }
         val head = Remembered(chats, shared = shared, profile = profile)
         val inbox = LiveInbox(scope, saved, "0.1-test", Kept().apply { kept = head })
         inbox.start()
@@ -775,14 +775,20 @@ class LiveInboxTest {
         assertEquals(live.keys - merge.id, alone.map { it.id }.toSet())
         alone.forEach { chat ->
             val shown = live.getValue(chat.id)
-            assertEquals(chat.id, shown.title, offline.named(chat).title)
-            assertEquals(chat.id, shown.people.map { it.name }, peopleOf(offline.named(chat)).map { it.name })
+            assertEquals(chat.id, shown.title, chat.title)
+            assertEquals(chat.id, shown.title, offline.chat(chat.id)!!.title)
+            assertEquals(chat.id, shown.people.map { it.name }, peopleOf(chat).map { it.name })
             assertEquals(chat.id, shown.unread, offline.unread(chat))
             assertEquals(chat.id, shown.archived, offline.archived(chat))
         }
         // The cases this head was built to hold, so the comparison above is not over rows that all look alike.
-        assertEquals("Given name", offline.named(named).title)
-        assertEquals("Given member", offline.givenName(group, "p2"))
+        assertEquals("Given name", offline.chat(named.id)!!.title)
+        assertEquals(listOf("Synthetic one", "Given member"), offline.chat(group.id)!!.participants.map { it.displayName })
+        // What a push's own names are matched by.
+        assertEquals("Synthetic " + named.id, offline.served(named.id)!!.title)
+        // Remind me later as the list has it: the merge's own reminder under its name, never a member's.
+        assertEquals(live.values.mapNotNull { chat -> chat.snoozedUntil?.let { KeptReminder(chat.id, chat.title, it) } }.toSet(), offline.reminders(java.time.Instant.now()).toSet())
+        assertEquals(setOf(named.id to "Given name", merge.id to "Synthetic merged"), offline.reminders(java.time.Instant.now()).map { it.chatId to it.title }.toSet())
         assertTrue(offline.archived(archivedHere))
         assertEquals(1, offline.unread(markedHere))
         // A flag the service reports is not a mark as unread (ConversationPreferences): no service sends one.
@@ -2419,6 +2425,15 @@ class LiveInboxTest {
         phone.takeBackReplies()
         phone.until("both") { list -> list.single { it.id == tommy }.draft == "Said in the car\nAnd this" }
         withTimeout(10_000) { while (kept.replies.isNotEmpty()) delay(20) }
+        // Another first Messenger account's words wait for it; no other conversation's are held back by which one is signed in.
+        val dad = "google-direct:dad"
+        val waiting = KeptReply(tommy, "Another account's", "another-scope")
+        kept.replies = listOf(waiting, KeptReply(dad, "To Dad", "another-scope"))
+        phone.takeBackReplies()
+        phone.until("Dad's words in the draft") { list -> list.single { it.id == dad }.draft == "To Dad" }
+        withTimeout(10_000) { while (kept.replies != listOf(waiting)) delay(20) }
+        phone.setDraft(dad, "")
+        phone.keepDraft(dad)
         phone.setDraft(tommy, "")
         phone.keepDraft(tommy)
         phone.close()

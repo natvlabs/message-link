@@ -496,7 +496,8 @@ The log shows:
   the key, or `outcome=refused reason=` with nothing changed;
 - `push on apps=` at each start;
 - `push registered` when a phone signs up;
-- `push sent kind=message outcome=sent` for a message while the phone is in the background.
+- `push sent kind=message outcome=sent` for a message while the phone is in the background. After `outcome=failed`, a
+  push Google did not take is sent again up to three times, and each of those lines ends in `tried=`.
 
 Files put by hand in the data folder's `push/` still work when the keys volume has none. `MESSAGES_PUSH` names one
 folder for both.

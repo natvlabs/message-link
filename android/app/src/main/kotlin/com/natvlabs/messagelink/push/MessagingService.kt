@@ -50,12 +50,13 @@ object Pushes {
                 if (push.kind == "message") keep(context, push)
             }
             "read" -> {
-                Notifications.read(context, push.chatId)
+                Notifications.readElsewhere(context, push, java.time.Instant.ofEpochMilli(sentAt))
                 keep(context, push)
             }
             "scheduled" -> Notifications.scheduledHeld(context, push.chatId, push.quiet == true)
             // The server page's test: shown, then answered; nothing to keep or catch up.
             TestPush.KIND -> TestPush.handle(context, push)
+            else -> ServerWatch.told(context, push)
         }
         // "sync" carries no alert or unread increment: an outgoing message on another device only wakes the read-only catch-up.
         // "contacts" (protocol 29): a PC's Add to contacts waits on the server for this phone (contacts/PhoneContacts.kt), answered in the same job.
@@ -79,7 +80,7 @@ object Pushes {
                             val message = com.natvlabs.messagelink.live.Pushed.messageOf(push, chat) ?: return@keepPushed null to null
                             com.natvlabs.messagelink.live.Pushed.rowWith(chat, message) to message.takeIf { push.whole }
                         }
-                        else -> com.natvlabs.messagelink.live.Pushed.rowRead(chat) to null
+                        else -> com.natvlabs.messagelink.live.Pushed.rowRead(chat, push.at) to null
                     }
                 }
                 // In the diary too, with its time and the heap: a push kept in 5 s, or one failing for memory, delays a message.

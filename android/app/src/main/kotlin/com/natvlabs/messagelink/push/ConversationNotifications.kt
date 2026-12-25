@@ -26,9 +26,33 @@ internal class ConversationNotifications(private val shade: Shade, private val m
         return Posted.Shown
     }
 
-    /** [chatId] (a member or a merge) was read: every member's notifications go, its messages', calls', voicemail's, reminder and held scheduled message. */
+    /** [chatId] (a member or a merge) was read, or is gone: every member's notifications go, its messages', calls', voicemail's, reminder and held scheduled message. */
     fun read(chatId: String) {
         for (id in merges.of(chatId)) for (tag in ALL_TAGS) shade.cancel(NotificationIdentity.tag(tag, id))
+    }
+
+    /**
+     * A conversation was read on another device, or is gone, as the "read" [push] Google took at [sentAt] says. It names the newest message this phone had
+     * been told of. Android can hold that push for minutes, so what came after the read stays: a newer message, call or voicemail, and a reaction shown
+     * since. A reminder and a held scheduled message stay too, as they belong to a conversation read or not. One naming no message is of a conversation
+     * gone or filed as spam, or from an older server: everything of it goes.
+     */
+    fun readElsewhere(push: PushMessage, sentAt: Instant) {
+        val through = push.at ?: return read(push.chatId)
+        val readAt = sentAt.toEpochMilli() - (push.heldMs ?: 0)
+        val members = merges.of(push.chatId)
+        val showing = shade.showing()
+        clear(showing, members.associateWith { through.toEpochMilli() })
+        clear(showing, members.associateWith { readAt }, listOf(REACTION_TAG))
+    }
+
+    /**
+     * What became of the phone's own reply to [chatId], in place of Sending… beside the message it answers. That notification can be gone by then (swiped
+     * away, read elsewhere, the phone restarted): a reply that did not plainly go is then said in a notice of its own, as the person believes it went.
+     */
+    fun replied(chatId: String, words: String, went: Boolean) {
+        val noted = synchronized(inTurn) { shade.note(chatId, words, replacing = NotificationReplies.SENDING, unsettled = !went) }
+        if (!noted && !went) shade.tell(chatId, words)
     }
 
     /**
@@ -65,12 +89,15 @@ internal class ConversationNotifications(private val shade: Shade, private val m
         return if (showing.isEmpty()) 0 else clear(showing, marks.mapValues { it.value.toEpochMilli() })
     }
 
-    // The notifications of [showing] whose newest message their conversation was read [through], by conversation; a newer message keeps its own. Those are
-    // looked at again as they go: a message posted meanwhile adds to its conversation's under the same tag, and would go unread with it.
-    private fun clear(showing: Map<String, Long>, through: Map<String, Long>): Int {
-        fun reaches(mark: Long, newest: Long?) = newest != null && mark >= newest
+    // The notifications of [showing] whose newest message their conversation was read [through], by conversation; a newer message keeps its own. The phone's
+    // own reply is no such message, though always newer than what it answers. One that did not plainly go keeps its notification whatever was read: only
+    // this phone knows of it. What is to go is looked at again as it goes: a message or outcome added meanwhile is under the same tag, and would go unseen
+    // with it.
+    private fun clear(showing: Map<String, List<Shade.Line>>, through: Map<String, Long>, kinds: List<String?> = Kind.entries.map { it.tag }): Int {
+        fun reaches(mark: Long, lines: List<Shade.Line>?) =
+            lines?.takeIf { all -> all.none { it.unsettled } }?.filter { !it.own }?.maxOfOrNull { it.at }?.let { mark >= it } == true
         val read = through.mapNotNull { (id, mark) ->
-            Kind.entries.map { NotificationIdentity.tag(it.tag, id) }.filter { reaches(mark, showing[it]) }.takeIf { it.isNotEmpty() }?.let { mark to it }
+            kinds.map { NotificationIdentity.tag(it, id) }.filter { reaches(mark, showing[it]) }.takeIf { it.isNotEmpty() }?.let { mark to it }
         }
         if (read.isEmpty()) return 0
         return synchronized(inTurn) {
@@ -80,13 +107,14 @@ internal class ConversationNotifications(private val shade: Shade, private val m
     }
 
     companion object {
-        // Held while a message is added to the shade, and while what was read is checked and taken away: across the app, as each push, catch-up and inbox
-        // makes a ConversationNotifications of its own.
+        // Held while a message or a reply's outcome is added to the shade, and while what was read is checked and taken away: across the app, as each push,
+        // catch-up and inbox makes a ConversationNotifications of its own.
         private val inTurn = Any()
         const val REMINDER_TAG = "reminder"
         const val SCHEDULED_TAG = "scheduled"
         const val REACTION_TAG = "reaction"
-        private val ALL_TAGS = Kind.entries.map { it.tag } + REMINDER_TAG + SCHEDULED_TAG + REACTION_TAG
+        const val REPLY_TAG = "reply"
+        private val ALL_TAGS = Kind.entries.map { it.tag } + REMINDER_TAG + SCHEDULED_TAG + REACTION_TAG + REPLY_TAG
     }
 }
 
@@ -94,9 +122,16 @@ internal class ConversationNotifications(private val shade: Shade, private val m
  * Android's notification shade, behind a port so the decisions above are tested over a fake. Notifications are told apart by tag ([NotificationIdentity]).
  */
 internal interface Shade {
-    /** The notifications showing, by tag, each with the newest message time it shows; none for one whose messages can't be read. */
-    fun showing(): Map<String, Long>
+    /** One line of a notification and its time; [own] for the phone's own, a reply or what became of it, [unsettled] where that did not plainly go. */
+    data class Line(val at: Long, val own: Boolean = false, val unsettled: Boolean = false)
+
+    /** The notifications showing, by tag, each with its messages' lines, or for a reaction the one of when it was shown; none for any other. */
+    fun showing(): Map<String, List<Line>>
     fun cancel(tag: String)
+    /** Adds the phone's own [words] to [chatId]'s message notification, in place of its line [replacing]; false when none is showing. [unsettled]: Line's. */
+    fun note(chatId: String, words: String, replacing: String, unsettled: Boolean): Boolean
+    /** Says [words] about [chatId] in a notice of their own. */
+    fun tell(chatId: String, words: String)
     /** Whether Android lets the app show [kind]: its notifications allowed, and that category not turned off in Android's settings. */
     fun allows(kind: Kind): Boolean
     /** Makes [push]'s notification of [kind] ready, its pictures loaded; what it returns shows it, with what its conversation's then shows. */
@@ -125,6 +160,9 @@ internal enum class Kind(val channel: String, val title: String, val description
     Message(Notifications.CHANNEL, "Messages", "New messages in your conversations", null, ""),
     Missed("missed-calls", "Missed calls", "Calls you missed", "missed", "Missed call"),
     Voicemail("voicemail", "Voicemail", "New voicemail", "voicemail", "Voicemail");
+
+    /** Whether its notification offers Reply: a call or voicemail is Google Voice's own record of it, which takes no message. */
+    val replies: Boolean get() = this == Message
 
     companion object {
         fun of(push: PushMessage) = when (push.callKind) { "missed" -> Missed; "voicemail" -> Voicemail; else -> Message }

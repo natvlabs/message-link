@@ -218,6 +218,24 @@ class ReplyQueueTest {
         assertEquals(3, com.natvlabs.messagelink.live.KeptReply.adding(com.natvlabs.messagelink.live.KeptReply.adding(kept, plain), plain).size)
     }
 
+    // The first Messenger account's conversations go by the same ids under whichever account comes after it; an added account's, and every other
+    // service's, name their own.
+    @Test fun onlyTheFirstMessengerAccountsWordsWaitToKnowIt() {
+        val first = "messenger:pat"
+        val named = listOf("messenger:account:" + "a".repeat(32) + ":pat", "google-direct:pat")
+        fun of(chatId: String, scope: String?) = com.natvlabs.messagelink.live.KeptReply.of(chatId, "words", scope, "action")
+        assertEquals("not known, so there is nowhere to put them", null, of(first, null))
+        assertEquals("one", of(first, "one")!!.messengerScope)
+        assertEquals(false, of(first, "one")!!.belongsTo("two"))
+        assertEquals(true, of(first, "one")!!.belongsTo("one"))
+        for (chatId in named) {
+            assertEquals(chatId, null, of(chatId, null)!!.messengerScope)
+            assertEquals(chatId, null, of(chatId, "one")!!.messengerScope)
+            // Kept by a version that wrote the first account's scope beside every reply.
+            assertEquals(chatId, true, com.natvlabs.messagelink.live.KeptReply(chatId, "words", "one").belongsTo("two"))
+        }
+    }
+
     // Another reply kept and being sent is left as it was, whatever happens to this one.
     @Test fun otherRepliesStay() {
         val other = reply("other", ReplyRun.MAY_HAVE_LEFT)

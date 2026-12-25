@@ -115,9 +115,8 @@ private class ConversationsScreen(context: CarContext) : Screen(context) {
         val self = Person.Builder().setName("You").setKey(SELF).build()
         val carMessages = messages.takeLast(CarConversations.MESSAGES).map { message ->
             val shaped = messageOf(message, chat)
-            val name = shaped?.sender?.name ?: chat.title
             CarMessage.Builder()
-                .setSender(if (message.isOutgoing) self else Person.Builder().setName(name).setKey(chat.id + "\n" + name).build())
+                .setSender(if (message.isOutgoing) self else CarConversations.writerOf(message, chat).let { Person.Builder().setName(it.name).setKey(it.key).build() })
                 .setBody(CarText.create(shaped?.let { messageWords(it) } ?: message.words.orEmpty()))
                 .setReceivedTimeEpochMillis(message.timestamp.toEpochMilli())
                 .setRead(message.isOutgoing || !conversation.unread)
@@ -162,7 +161,7 @@ private class ConversationsScreen(context: CarContext) : Screen(context) {
         val words = text.trim().takeIf { it.isNotEmpty() } ?: return
         actions.launch {
             val outcome = NotificationActions.reply(app, chatId, words, ActionLines.CAR)
-            Notifications.note(app, chatId, outcome)
+            Notifications.note(app, chatId, outcome, unsettled = outcome != words)
             withContext(Dispatchers.Main) {
                 if (outcome == words) {
                     sentHere[chatId] = sentHere[chatId].orEmpty() + ChatMessage(id = "car:" + Instant.now().toEpochMilli(), chatId = chatId, text = words,

@@ -789,7 +789,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
             launch {
                 inbox.chats.collectDistinctReminders { wanted ->
                     val kept = cache ?: return@collectDistinctReminders
-                    withContext(Dispatchers.IO) { runCatching { com.natvlabs.messagelink.push.Reminders.sync(getApplication(), kept, wanted) } }
+                    withContext(Dispatchers.IO) { runCatching { com.natvlabs.messagelink.push.Reminders.sync(getApplication(), kept) { wanted } } }
                 }
             }
         }

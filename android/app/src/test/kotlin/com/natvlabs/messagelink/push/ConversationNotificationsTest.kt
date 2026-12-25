@@ -2,6 +2,7 @@ package com.natvlabs.messagelink.push
 
 import com.natvlabs.messagelink.protocol.ChatSummary
 import com.natvlabs.messagelink.protocol.PushMessage
+import com.natvlabs.messagelink.protocol.WireJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,17 +16,30 @@ class ConversationNotificationsTest {
 
     private class FakeShade(var off: Set<Kind> = emptySet()) : Shade {
         val shown = LinkedHashMap<String, Long>()
+        /** The phone's own line in a notification: a reply, or what became of it. */
+        val own = HashMap<String, Shade.Line>()
         val posted = mutableListOf<Pair<String, Kind>>()
         /** Run once a look at the shade was taken, before anything is done about it. */
         var looked: () -> Unit = {}
-        override fun showing(): Map<String, Long> = synchronized(shown) { shown.toMap() }.also { looked() }
-        override fun cancel(tag: String) { synchronized(shown) { shown.remove(tag) } }
+        override fun showing(): Map<String, List<Shade.Line>> = synchronized(shown) {
+            shown.mapValues { (tag, at) -> listOf(Shade.Line(at)) + listOfNotNull(own[tag]) }
+        }.also { looked() }
+        override fun cancel(tag: String) { synchronized(shown) { shown.remove(tag); own.remove(tag) } }
         override fun allows(kind: Kind) = kind !in off
+        /** What was added to a message notification that is up, and what was said in a notice of its own. */
+        val noted = mutableListOf<String>()
+        val told = mutableListOf<Pair<String, String>>()
+        override fun note(chatId: String, words: String, replacing: String, unsettled: Boolean): Boolean = synchronized(shown) {
+            val tag = NotificationIdentity.tag(null, chatId)
+            (tag in shown).also { if (it) { noted += words; own[tag] = Shade.Line(40, own = true, unsettled = unsettled) } }
+        }
+        override fun tell(chatId: String, words: String) { told += chatId to words }
         override fun ready(push: PushMessage, kind: Kind): () -> Unit = {
             posted += push.chatId to kind
             synchronized(shown) { shown[NotificationIdentity.tag(kind.tag, push.chatId)] = push.at?.toEpochMilli() ?: 0 }
         }
         fun show(chatId: String, at: Long, tag: String? = null) { shown[NotificationIdentity.tag(tag, chatId)] = at }
+        fun reply(chatId: String, at: Long) { own[NotificationIdentity.tag(null, chatId)] = Shade.Line(at, own = true) }
         fun has(chatId: String, tag: String? = null) = NotificationIdentity.tag(tag, chatId) in shown
     }
 
@@ -34,6 +48,15 @@ class ConversationNotificationsTest {
 
     private fun push(chatId: String, at: Long = 10, callKind: String? = null) =
         PushMessage(kind = "message", chatId = chatId, messageId = "m", text = "hi", at = Instant.ofEpochMilli(at), callKind = callKind)
+
+    private fun readPush(chatId: String, at: Long?) = PushMessage(kind = "read", chatId = chatId, at = at?.let(Instant::ofEpochMilli))
+
+    /** Each way the phone hears that [google] was read elsewhere, here through [at]. */
+    private fun readsThrough(at: Long) = mapOf<String, (ConversationNotifications) -> Unit>(
+        "a read push" to { it.readElsewhere(readPush(google, at), sentAt = Instant.ofEpochMilli(at + 40)) },
+        "a read row" to { it.rowsSeen(listOf(row(google, at))) },
+        "a read-here mark" to { it.marksSeen(mapOf(google to Instant.ofEpochMilli(at))) },
+    )
 
     @Test
     fun `reactions respect the message channel and open chat and clear with the conversation`() {
@@ -117,6 +140,127 @@ class ConversationNotificationsTest {
         val shade = FakeShade().apply { show(google, 1, ConversationNotifications.REMINDER_TAG); show(google, 1, ConversationNotifications.SCHEDULED_TAG) }
         assertEquals(0, ConversationNotifications(shade, Merges.none).rowsSeen(listOf(row(google, 50))))
         assertEquals(2, shade.shown.size)
+    }
+
+    @Test
+    fun `a read push held back leaves what came after the read, and a reminder or held scheduled message`() {
+        val shade = FakeShade().apply {
+            show(google, 30); show(google, 20, "missed"); show(messenger, 20); show(messenger, 21, "voicemail"); show(other, 5)
+            show(google, 1, ConversationNotifications.REMINDER_TAG); show(google, 1, ConversationNotifications.SCHEDULED_TAG)
+            show(google, 23, ConversationNotifications.REACTION_TAG); show(messenger, 26, ConversationNotifications.REACTION_TAG)
+        }
+        ConversationNotifications(shade, merges).readElsewhere(readPush(google, at = 20), sentAt = Instant.ofEpochMilli(25))
+        assertTrue("a message newer than the read stays", shade.has(google) && shade.has(messenger, "voicemail"))
+        assertTrue("what the read covers goes, in every member", !shade.has(google, "missed") && !shade.has(messenger))
+        assertTrue("a reaction shown before the push was sent goes",
+            !shade.has(google, ConversationNotifications.REACTION_TAG) && shade.has(messenger, ConversationNotifications.REACTION_TAG))
+        assertTrue(shade.has(google, ConversationNotifications.REMINDER_TAG) && shade.has(google, ConversationNotifications.SCHEDULED_TAG))
+        assertTrue("another conversation keeps its own", shade.has(other))
+    }
+
+    @Test
+    fun `a read push the server had to send again leaves a reaction shown since the read`() {
+        val shade = FakeShade().apply { show(google, 23, ConversationNotifications.REACTION_TAG); show(messenger, 26, ConversationNotifications.REACTION_TAG) }
+        // As the server writes it (PushNotifier).
+        val push = WireJson.decodeFromString(PushMessage.serializer(), """{"v":1,"kind":"read","chatId":"$google","at":"1970-01-01T00:00:00.020+00:00","heldMs":90000}""")
+        ConversationNotifications(shade, merges).readElsewhere(push, sentAt = Instant.ofEpochMilli(90_025))
+        assertTrue(!shade.has(google, ConversationNotifications.REACTION_TAG) && shade.has(messenger, ConversationNotifications.REACTION_TAG))
+    }
+
+    @Test
+    fun `a read push naming no message takes everything of the conversation`() {
+        val shade = FakeShade().apply { show(google, 30); show(google, 40, ConversationNotifications.REACTION_TAG); show(google, 1, ConversationNotifications.REMINDER_TAG) }
+        ConversationNotifications(shade, merges).readElsewhere(readPush(google, at = null), sentAt = Instant.ofEpochMilli(25))
+        assertTrue(shade.shown.isEmpty())
+    }
+
+    /** Replied to from the shade or the car, then read on another device: the phone's own lines are newer than any message the read names. */
+    @Test
+    fun `the phone's own reply never keeps a notification its conversation's read covers`() {
+        for ((way, read) in readsThrough(20)) {
+            val answered = FakeShade().apply { show(google, 20); reply(google, 40) }
+            read(ConversationNotifications(answered, merges))
+            assertTrue("$way clears one answered since", !answered.has(google))
+            val newer = FakeShade().apply { show(google, 50); reply(google, 40) }
+            read(ConversationNotifications(newer, merges))
+            assertTrue("$way leaves a message that came after the reply", newer.has(google))
+        }
+    }
+
+    /** Refused and Not sent, which certainly did not go, and one that may not have. */
+    @Test
+    fun `a reply that did not plainly go stays said in its notification whatever read covers it, and one that went does not`() {
+        val lost = mutableListOf<String>()
+        for (words in listOf("Not sent: the service didn't take it", NotificationReplies.NOT_QUEUED, NotificationReplies.MAYBE))
+            // Read through the message it answers, or later than the reply itself.
+            for (at in listOf(20L, 90L)) for ((way, read) in readsThrough(at)) {
+                val shade = FakeShade().apply { show(google, 20) }
+                val notifications = ConversationNotifications(shade, merges)
+                notifications.replied(google, words, went = false)
+                read(notifications)
+                if (!shade.has(google)) lost += "$words / $way through $at"
+                assertTrue("said once", shade.noted == listOf(words) && shade.told.isEmpty())
+            }
+        assertEquals(emptyList<String>(), lost)
+        for ((way, read) in readsThrough(20)) {
+            val shade = FakeShade().apply { show(google, 20) }
+            val notifications = ConversationNotifications(shade, merges)
+            notifications.replied(google, "See you there", went = true)
+            read(notifications)
+            assertTrue("$way clears one whose reply went", !shade.has(google))
+        }
+    }
+
+    @Test
+    fun `a reply still going when its notification is read away is said in a notice of its own once it did not go`() {
+        for ((way, read) in readsThrough(20)) {
+            val shade = FakeShade().apply { show(google, 20); note(google, NotificationReplies.SENDING, replacing = "", unsettled = false) }
+            val notifications = ConversationNotifications(shade, merges)
+            read(notifications)
+            assertTrue("$way clears one still sending", !shade.has(google))
+            notifications.replied(google, NotificationReplies.MAYBE, went = false)
+            assertEquals(way, listOf(google to NotificationReplies.MAYBE), shade.told)
+        }
+    }
+
+    /** The reply's job ends on a thread of its own, right after the shade was looked at to take away what was read. */
+    @Test
+    fun `a reply that fails while its notification is taken away is still said, once`() {
+        for (look in 1..2) for ((way, read) in readsThrough(20)) {
+            val shade = FakeShade().apply { show(google, 20); reply(google, 30) }
+            var looks = 0
+            val failing = Thread { ConversationNotifications(shade, merges).replied(google, "Not sent", went = false) }
+            // Time for the outcome to be said, unless it has to wait for the look to be acted on.
+            shade.looked = { if (++looks == look) { failing.start(); failing.join(300) } }
+            read(ConversationNotifications(shade, merges))
+            failing.join(5000)
+            assertEquals("$way, failing after look $look", 1, (if (shade.has(google)) shade.noted.size else 0) + shade.told.size)
+        }
+    }
+
+    @Test
+    fun `a reply that did not plainly go is always said, once`() {
+        val shade = FakeShade().apply { show(google, 10) }
+        val notifications = ConversationNotifications(shade, merges)
+        notifications.replied(google, "Not sent", went = false)
+        assertEquals("beside the message it answered", listOf("Not sent") to emptyList<Pair<String, String>>(), shade.noted to shade.told)
+        // Swiped away, or read on another device, while the reply was on its way.
+        shade.cancel(NotificationIdentity.tag(null, google))
+        notifications.replied(google, "It may not have gone", went = false)
+        notifications.replied(google, "See you there", went = true)
+        assertEquals("in a notice of its own, and only when it did not go", listOf(google to "It may not have gone"), shade.told)
+        assertEquals(1, shade.noted.size)
+        // Reading the conversation takes that notice away with the rest.
+        shade.show(google, 1, ConversationNotifications.REPLY_TAG)
+        notifications.read(google)
+        assertTrue(shade.shown.isEmpty())
+    }
+
+    @Test
+    fun `only a message's notification offers Reply, as a call's own conversation takes none`() {
+        assertEquals(listOf(Kind.Message), Kind.entries.filter { it.replies })
+        // Their Mark as read stays, and is still known by its conversation.
+        for (kind in Kind.entries) assertTrue(NotificationIdentity.matches(NotificationIdentity.action(NotificationIdentity.tag(kind.tag, other), "phone"), other, "phone"))
     }
 
     @Test

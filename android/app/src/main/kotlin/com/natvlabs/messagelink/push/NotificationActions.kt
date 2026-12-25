@@ -51,8 +51,7 @@ class NotificationActions : BroadcastReceiver() {
                         if (failed != null) {
                             val said = if (failed == NotificationReplies.MAYBE) "maybe" else "failed"
                             line = { via -> ActionLines.reply(said, 0, via) }
-                            // In place of Sending…, which queue may have said already: left beside the failure, it would read as still going.
-                            Notifications.note(app, chatId, failed, replacing = NotificationReplies.SENDING)
+                            Notifications.replied(app, chatId, failed, went = false)
                         }
                     }
                     READ -> {
@@ -125,7 +124,7 @@ class NotificationActions : BroadcastReceiver() {
 
         // Words certainly not sent go to their conversation's draft: spoken in a car or typed in the shade, saying them again would be the only way back. The words
         // the notification adds, or nothing when they could not be kept. Never for one that may have gone: words in a draft read as unsent, and could go twice.
-        // Only for the server they were sent to, and in Messenger under the account the list last knew: a thread has one id under each account, and they aren't another's to find.
+        // Only for the server they were sent to, and in the first Messenger account under the one the list last knew: a thread has one id under each, and they aren't another's to find.
         internal fun keptWords(context: Context, joined: com.natvlabs.messagelink.live.SavedServer?, chatId: String, text: String): String =
             restoreWords(context, joined, chatId, text).orEmpty()
 
@@ -138,9 +137,8 @@ class NotificationActions : BroadcastReceiver() {
                 val saved = ServerStore(context).read() ?: return ""
                 if (joined == null || saved.deviceId != joined.deviceId || !saved.pin.contentEquals(joined.pin)) return ""
                 val cache = com.natvlabs.messagelink.live.InboxCache(context, saved)
-                val scope = OfflineInbox.of(cache)?.messengerScope
-                if (chatId.startsWith("messenger:") && scope == null) return ""
-                cache.writeReplies(com.natvlabs.messagelink.live.KeptReply.adding(cache.readReplies(), com.natvlabs.messagelink.live.KeptReply(chatId, text, scope, actionId)))
+                val reply = com.natvlabs.messagelink.live.KeptReply.of(chatId, text, OfflineInbox.of(cache)?.messengerScope, actionId) ?: return ""
+                cache.writeReplies(com.natvlabs.messagelink.live.KeptReply.adding(cache.readReplies(), reply))
                 com.natvlabs.messagelink.live.Pushed.live?.takeBackReplies()
             }
             " Your words are in its draft."

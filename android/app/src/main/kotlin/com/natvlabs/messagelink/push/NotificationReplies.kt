@@ -388,8 +388,9 @@ object NotificationReplies {
             // Not let go, nor its words put back: the next start's job does both.
             ReplyQueue.Released.Unreadable, ReplyQueue.Released.Held -> ""
         }
-        val (words, said) = wordsOf(reply, ReplyQueue.said(outcome, released), draft)
-        Notifications.note(context, reply.chatId, words, replacing = SENDING)
+        val shown = ReplyQueue.said(outcome, released)
+        val (words, said) = wordsOf(reply, shown, draft)
+        Notifications.replied(context, reply.chatId, words, went = shown == ReplyRun.Outcome.Sent)
         PhoneDiary.write(ActionLines.reply(said, System.currentTimeMillis() - reply.tappedAt, ActionLines.notificationVia(Notifications.inCar(context))))
         if (outcome == ReplyRun.Outcome.Sent || outcome == ReplyRun.Outcome.Maybe) NotificationActions.catchUpAfter(context)
     }

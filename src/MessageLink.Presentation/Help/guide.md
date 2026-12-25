@@ -498,6 +498,8 @@ Click to open the chat in its current window. **Mute** lasts until you unmute. *
 
 Notification buttons work for a week even after you close Message Link. Where available, use **Reply** or **Mark read**. Check for “Reply accepted”, “Reply not sent” or “Reply outcome unknown”. If unknown, **check the conversation before replying again**. Message Link won't retry.
 
+On Android, message notifications have **Reply**. Missed calls and voicemail don't. If a reply doesn't go, its notification says so. If you dismissed that one, a new notification tells you.
+
 ### When notifications appear {#when-notifications-appear}
 
 - No alerts while the main window is in front. You also won't get alerts for muted, archived or spam chats, disabled services, your own messages, edits or messages over 10 minutes old at reconnect.

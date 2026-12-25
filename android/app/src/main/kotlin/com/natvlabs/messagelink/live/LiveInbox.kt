@@ -650,7 +650,7 @@ class LiveInbox(
                 if (push.whole) putFetched(chat.id, message)
                 log("push kept kind=message whole=${push.whole} live=true")
             }
-            "read" -> Pushed.rowRead(chat)?.let { summaries.changedHere(chat.id, it) }
+            "read" -> Pushed.rowRead(chat, push.at)?.let { summaries.changedHere(chat.id, it) }
         }
         publish("push")
         keep()
@@ -2173,7 +2173,7 @@ class LiveInbox(
         val kept = withContext(Dispatchers.IO) { synchronized(Pushed.gate) { runCatching { store.readReplies() }.getOrDefault(emptyList()) } }
         // The account judged just before each is filed, as filing one waits for the phone to keep it and the account can change meanwhile.
         val back = kept.mapNotNull { reply ->
-            if (reply.messengerScope != null && reply.messengerScope != messengerScope) null else reply to drafts.giveBack(reply.chatId, reply.chatId, reply.text)
+            if (!reply.belongsTo(messengerScope)) null else reply to drafts.giveBack(reply.chatId, reply.chatId, reply.text)
         }
         repliesWaiting = kept.size > back.count { it.second != DraftBack.NotFiled }
         val filed = back.filter { it.second == DraftBack.Kept }.map { it.first }

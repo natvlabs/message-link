@@ -43,8 +43,15 @@ object Pushed {
         return chat.copy(preview = message, lastActivity = if (last == null || last < message.timestamp) message.timestamp else last, unreadCount = chat.unreadCount + 1)
     }
 
-    /** [chat] read on another device (a quiet push): no longer unread here either. Null when it already shows so. */
-    fun rowRead(chat: ChatSummary): ChatSummary? = if (chat.unreadCount == 0 && !chat.isMarkedUnread) null else chat.copy(unreadCount = 0, isMarkedUnread = false)
+    /**
+     * [chat] read on another device (a quiet push) through [through], the newest message this phone had been told of; null [through] for one gone, or from
+     * an older server. No longer unread here either. Null when it already shows so, or when its newest message came after: Android can hold that push.
+     */
+    fun rowRead(chat: ChatSummary, through: Instant?): ChatSummary? {
+        if (chat.unreadCount == 0 && !chat.isMarkedUnread) return null
+        if (through != null && chat.preview?.let { !it.isOutgoing && it.timestamp > through } == true) return null
+        return chat.copy(unreadCount = 0, isMarkedUnread = false)
+    }
 
     /** [remembered] with [chat]'s row replaced by [row], everything else as it was, to be written as a new copy (its mark and pushed rows go). */
     fun replacing(remembered: Remembered, row: ChatSummary): Remembered = remembered.copy(

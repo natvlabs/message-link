@@ -1,11 +1,14 @@
 package com.natvlabs.messagelink.car
 
+import com.natvlabs.messagelink.live.AvatarRows
 import com.natvlabs.messagelink.live.KeptConversation
 import com.natvlabs.messagelink.live.MergeEdits
+import com.natvlabs.messagelink.live.NameRows
 import com.natvlabs.messagelink.live.OfflineInbox
 import com.natvlabs.messagelink.live.PreferenceRows
 import com.natvlabs.messagelink.live.ReadState
 import com.natvlabs.messagelink.live.Remembered
+import com.natvlabs.messagelink.live.messageOf
 import com.natvlabs.messagelink.protocol.ChatMessage
 import com.natvlabs.messagelink.protocol.ChatParticipant
 import com.natvlabs.messagelink.protocol.ChatSummary
@@ -59,6 +62,38 @@ class CarConversationsTest {
     }
 
     private val profile = SharedKeys.profileOf("car-space")!!
+
+    // The title and who wrote each line, as the car shows and speaks them (CarMessaging): a name given on any device in place of the service's, which each
+    // message carries too. The person stays the same one to Android Auto, by their id.
+    @Test fun conversationsAndWritersGoByTheNamesGiven() {
+        fun from(id: String, chat: String, minute: Long, person: String, name: String?) = message(chat, id, minute).copy(senderId = person, senderName = name)
+        val pat = chat("google-direct:pat", 3).copy(title = "+1 202 555 0143", participants = listOf(ChatParticipant("person:pat", "+1 202 555 0143")),
+            preview = from("p", "google-direct:pat", 3, "person:pat", "+1 202 555 0143"))
+        val group = chat("google-direct:group", 2).copy(title = "Trip", type = "group", participants = listOf(ChatParticipant("p1", "Sam"), ChatParticipant("p2", "Lee")),
+            preview = from("g3", "google-direct:group", 2, "", "Sam"))
+        val earlier = listOf(from("g1", group.id, 0, "p1", "Sam"), from("g2", group.id, 1, "p2", "Lee"))
+        val kept = Remembered(listOf(pat, group), profile = profile, shared = mapOf(
+            NameRows.key(profile, AvatarRows.idOf(pat)) to NameRows.value("Pat")!!,
+            NameRows.key(profile, AvatarRows.personId(group.network, "p1")) to NameRows.value("Samantha")!!,
+        ))
+        val shown = CarConversations.pick(OfflineInbox(kept)) { id -> KeptConversation(earlier).takeIf { id == group.id } }
+        assertEquals(listOf("Pat", "Trip"), shown.map { it.chat.title })
+        fun writers(conversation: CarConversation) = conversation.messages.map { line -> messageOf(line, conversation.chat)!!.sender!!.let { it.id to it.name } }
+        assertEquals(listOf("person:pat" to "Pat"), writers(shown[0]))
+        assertEquals(listOf("p1" to "Samantha", "p2" to "Lee", "p1" to "Samantha"), writers(shown[1]))
+    }
+
+    // Android Auto takes two lines with one key as one person's.
+    @Test fun writersAreToldApartEvenWhenOnlyTheirNamesAreKnown() {
+        fun from(id: String, minute: Long, person: String, name: String) = message("google-direct:group", id, minute).copy(senderId = person, senderName = name)
+        val group = chat("google-direct:group", 4).copy(title = "Trip", type = "group", participants = listOf(ChatParticipant("p1", "Sam")),
+            preview = from("g5", 4, "p1", "Sam"))
+        val lines = listOf(from("g1", 0, "", "Kit"), from("g2", 1, "", "Lou"), from("g3", 2, "", "Sam"), from("g4", 3, "p9", "Ash"))
+        val shown = CarConversations.pick(OfflineInbox(Remembered(listOf(group), profile = profile))) { KeptConversation(lines) }.single()
+        val writers = shown.messages.map { CarConversations.writerOf(it, shown.chat) }
+        assertEquals(listOf("Kit", "Lou", "Sam", "Ash", "Sam"), writers.map { it.name })
+        assertEquals(listOf("Kit", "Lou", "p1", "p9", "p1").map { group.id + "\n" + it }, writers.map { it.key })
+    }
 
     @Test fun markedUnreadCountsAsThePhonesListDoesUntilReadInTheCar() {
         // Two conversations marked unread on a device (MarkedUnread rows); a flag the service reports is no mark (ConversationPreferences).

@@ -33,6 +33,13 @@ class ServerWatchTest {
         assertNull(ServerWatch.checked(quiet, reached = false, now = start + 10 * hour).second)
     }
 
+    // The server sends it once in a stretch without a good backup (PushNotifier.BackupStale), naming no conversation, and it is a sign of the server like any other.
+    @Test fun aServerWhoseBackupsStoppedWorkingSaysSo() {
+        val push = com.natvlabs.messagelink.protocol.WireJson.decodeFromString(com.natvlabs.messagelink.protocol.PushMessage.serializer(), """{"v":1,"kind":"backup","chatId":""}""")
+        assertEquals(ServerWatch.Notice.Backups, ServerWatch.noticeOf(push))
+        assertNull(ServerWatch.noticeOf(push.copy(kind = "heartbeat")))
+    }
+
     // A heartbeat that came while the check ran (it failed on a flaky network meanwhile) says the server is up.
     @Test fun aFailedCheckRaisesNothingOnceTheServerWasHeardMeanwhile() {
         val heard = ServerWatch.heard(armed, start + 3 * hour).first

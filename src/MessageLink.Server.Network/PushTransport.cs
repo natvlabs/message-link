@@ -14,7 +14,11 @@ public enum PushOutcome { Sent, Gone, Failed }
 
 /// <summary>What became of one push, with Google's HTTP status when it answered (0 when nothing came back), for the
 /// health the server's page shows.</summary>
-public readonly record struct PushResult(PushOutcome Outcome, int Status = 0);
+/// <param name="NotTaken">The push certainly never got past Google (nothing reached it, or it answered that it would
+/// not take the push now), so sending it again cannot show a phone the same message twice. False whenever Google may
+/// have it.</param>
+/// <param name="RetryAfter">How long Google asks to be left alone first, when it says.</param>
+public readonly record struct PushResult(PushOutcome Outcome, int Status = 0, bool NotTaken = false, TimeSpan? RetryAfter = null);
 
 /// <summary>Which of a phone's pending pushes Firebase lets a newer one of the same kind replace while the phone can't
 /// take them.</summary>
@@ -283,7 +287,8 @@ public sealed class FirebaseTransport : IPushTransport, IDisposable
         catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
         {
             log($"push token failed type={failure.GetType().Name}");
-            return new(PushOutcome.Failed, failure is TokenRefusedException refused ? refused.Status : 0);
+            // Without an access token nothing was sent. A key Google refuses stays refused.
+            return new(PushOutcome.Failed, failure is TokenRefusedException refused ? refused.Status : 0, NotTaken: failure is not TokenRefusedException { Status: 400 or 401 or 403 });
         }
         var body = MessageBody(token, sealedPush, urgent, collapse);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"https://fcm.googleapis.com/v1/projects/{projectId}/messages:send")
@@ -303,14 +308,25 @@ public sealed class FirebaseTransport : IPushTransport, IDisposable
                 (response.StatusCode == HttpStatusCode.BadRequest && text.Contains("registration token", StringComparison.OrdinalIgnoreCase));
             if (response.StatusCode == HttpStatusCode.Unauthorized) accessToken = null;
             log($"push refused status={(int)response.StatusCode} gone={gone}");
-            return new(gone ? PushOutcome.Gone : PushOutcome.Failed, (int)response.StatusCode);
+            if (gone) return new(PushOutcome.Gone, (int)response.StatusCode);
+            // The answers Firebase documents as worth another try. A gateway's own (502, 504) says nothing of what became
+            // of the push behind it. A 401 goes again with the new access token asked for above.
+            var notTaken = response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.TooManyRequests or HttpStatusCode.InternalServerError or HttpStatusCode.ServiceUnavailable;
+            return new(PushOutcome.Failed, (int)response.StatusCode, notTaken, RetryAfterOf(response));
         }
         catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException)
         {
             log($"push failed type={failure.GetType().Name}");
-            return new(PushOutcome.Failed);
+            // Only a connection never made is certain. A timeout, or one lost midway, can come after Google took the push.
+            return new(PushOutcome.Failed, NotTaken: failure is HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError
+                or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError });
         }
     }
+
+    // Firebase asks for a minute after a 429 that names no time.
+    private static TimeSpan? RetryAfterOf(HttpResponseMessage response) =>
+        response.Headers.RetryAfter is { } asked ? asked.Delta ?? asked.Date - DateTimeOffset.UtcNow
+            : response.StatusCode == HttpStatusCode.TooManyRequests ? TimeSpan.FromMinutes(1) : null;
 
     // An OAuth access token for the project, from a JWT the service account signs (RFC 7523), kept until five minutes
     // before it runs out.

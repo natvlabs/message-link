@@ -730,8 +730,9 @@ data class GroupOptions(
     val heartbeat: Boolean = false)
 
 /**
- * What a push says once opened (PushNotifier's PushMessage): a new message, or a conversation read elsewhere. [whole]: [text] is the message's own words,
- * uncut, and it carries nothing else (false from a server that doesn't say).
+ * What a push says once opened (PushNotifier's PushMessage): a new message, or a conversation read elsewhere, whose [at] is the newest message this phone
+ * was told of (none for one deleted or filed as spam, or from an older server). [whole]: [text] is the message's own words, uncut, and it carries nothing
+ * else (false from a server that doesn't say).
  */
 @Serializable
 data class PushMessage(
@@ -741,6 +742,8 @@ data class PushMessage(
     val quiet: Boolean? = null,
     /** "missed" or "voicemail" for a call record, which has its own notification category; null for a message (and from a server that doesn't send it). */
     val callKind: String? = null,
+    /** How long before this push the conversation was read, on a "read" push the server had to send again; null on any other. */
+    val heldMs: Long? = null,
 )
 
 // ---- The server's whole history (protocol 24) ----

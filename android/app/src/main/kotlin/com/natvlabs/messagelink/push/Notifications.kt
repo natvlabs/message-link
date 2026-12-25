@@ -18,6 +18,7 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import com.natvlabs.messagelink.MainActivity
 import com.natvlabs.messagelink.R
+import com.natvlabs.messagelink.live.called
 import com.natvlabs.messagelink.protocol.PushMessage
 
 /**
@@ -37,6 +38,8 @@ object Notifications {
 
     /** Android tells notifications apart by tag and number. The tag says which, so the number is the same for all. */
     private const val NOTIFICATION_ID = 1
+    // On a line of the phone's own (note): a reply that did not plainly go.
+    private const val UNSETTLED = "unsettled"
 
     /**
      * Whether Android lets the app show notifications: the permission from Android 13 (below it the permission does not exist, and asking for it reads as
@@ -76,8 +79,14 @@ object Notifications {
     /** [push]'s message added to its conversation's notification, or one started; not while it is open on screen. */
     internal fun posted(context: Context, push: PushMessage) = conversations(context, Merges.none).posted(push)
 
-    /** [chatId], a conversation or a merge, was read: on the phone, opened, from the shade or the car, or on another device. */
+    /** [chatId], a conversation or a merge, was read: on the phone, opened, from the shade or the car; or it is gone. */
     internal fun read(context: Context, chatId: String, merges: Merges? = null) = conversations(context, merges).read(chatId)
+
+    /** Read on another device or gone, as [push] says (ConversationNotifications.readElsewhere). */
+    internal fun readElsewhere(context: Context, push: PushMessage, sentAt: java.time.Instant) = conversations(context).readElsewhere(push, sentAt)
+
+    /** What became of the phone's own reply to [chatId] (ConversationNotifications.replied). */
+    internal fun replied(context: Context, chatId: String, words: String, went: Boolean) = conversations(context, Merges.none).replied(chatId, words, went)
 
     /** The rows a catch-up brought: those read elsewhere take their notifications away (ConversationNotifications.rowsSeen). */
     internal fun rowsSeen(context: Context, rows: List<com.natvlabs.messagelink.protocol.ChatSummary>): Int {
@@ -92,13 +101,20 @@ object Notifications {
     private fun keptMerges(context: Context): Merges = com.natvlabs.messagelink.live.OfflineInbox.read(context)?.merges ?: Merges.none
 
     private class AndroidShade(private val context: Context) : Shade {
-        override fun showing(): Map<String, Long> = runCatching { context.getSystemService(NotificationManager::class.java).activeNotifications }.getOrNull().orEmpty()
+        override fun showing(): Map<String, List<Shade.Line>> = runCatching { context.getSystemService(NotificationManager::class.java).activeNotifications }.getOrNull().orEmpty()
             .filter { it.id == NOTIFICATION_ID && it.tag != null }
             .mapNotNull { posted ->
-                NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(posted.notification)?.messages?.maxOfOrNull { it.timestamp }?.let { posted.tag to it }
+                val lines = if (NotificationIdentity.isOf(posted.tag, ConversationNotifications.REACTION_TAG)) listOf(Shade.Line(posted.postTime))
+                    // The phone's own lines name no person (note).
+                    else NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(posted.notification)?.messages
+                        ?.map { Shade.Line(it.timestamp, own = it.person == null, unsettled = it.extras.getBoolean(UNSETTLED)) }
+                lines?.let { posted.tag to it }
             }.toMap()
 
         override fun cancel(tag: String) = NotificationManagerCompat.from(context).cancel(tag, NOTIFICATION_ID)
+        override fun note(chatId: String, words: String, replacing: String, unsettled: Boolean) = Notifications.note(context, chatId, words, replacing, unsettled)
+        override fun tell(chatId: String, words: String) =
+            plain(context, chatId, titleOf(context, chatId), words, ConversationNotifications.REPLY_TAG, silent = false)
 
         // A category the person turned off in Android's settings shows nothing.
         override fun allows(kind: Kind): Boolean {
@@ -110,8 +126,8 @@ object Notifications {
         override fun ready(push: PushMessage, kind: Kind): () -> Unit {
             // A reaction belongs beside the messages, with no reply or read action on the outgoing target.
             if (push.kind == "reaction") {
-                val chat = push.title ?: "Message Link"
-                val title = if (push.group) "${push.sender ?: "Someone"} · $chat" else chat
+                val called = com.natvlabs.messagelink.live.OfflineInbox.read(context).called(push)
+                val title = if (push.group) "${if (push.sender == null) "Someone" else called.sender} · ${called.title}" else called.title
                 val silent = push.quiet == true && !inCar(context)
                 return { plain(context, push.chatId, title, push.text ?: "Reacted to your message", ConversationNotifications.REACTION_TAG, silent = silent) }
             }
@@ -122,33 +138,26 @@ object Notifications {
     // What adds [push]'s message to its conversation's notification of [kind], or starts one: its faces and names are found here, before.
     private fun ready(context: Context, push: PushMessage, kind: Kind): () -> Unit {
         val chatId = push.chatId
-        val title = push.title ?: push.sender ?: "Message Link"
-        val name = push.sender ?: title
+        val name = push.sender ?: push.title ?: "Message Link"
         // The face the list last drew for the person writing, when the phone kept one; otherwise their initial. A one-to-one conversation wears
         // its person's face as its shortcut too; a group its own picture, or its members' faces as the list draws them.
+        // Found by the service's names, which the push's own are.
         val inbox = com.natvlabs.messagelink.live.OfflineInbox.read(context)
-        val kept = inbox?.chat(chatId)
+        val kept = inbox?.served(chatId)
         val own = kept?.let { senderFace(context, it, name, push.group, inbox) }
         // A merged conversation's row wears one member's face, and only that one is kept: a push to another member finds none of its own.
         val merged = if (own == null && !push.group && inbox != null) mergeFace(context, inbox, chatId) else null
         val face = own ?: merged
         // Hermes has no picture of its own: its app icon, as the list draws it (Avatar.kt).
         val shown = face ?: if (com.natvlabs.messagelink.live.isHermes(chatId)) hermesPicture(context) else null
-        // A name given on any device (NameRows) in place of the service's, as the list shows it: the conversation's, and in a group the person's. The
-        // faces above were found by the service's names, which the pushed ones are.
-        val named = kept?.let { inbox.givenName(it) }
-        val shownTitle = named ?: title
-        val shownName = if (!push.group) named ?: name
-            // Only when one member goes by the pushed name: with two, the push doesn't say which wrote, and the service's name is the true one.
-            else kept?.participants?.filter { it.isSelf != true && it.displayName == name }?.singleOrNull()
-                ?.let { inbox.givenName(kept, it.id) } ?: name
-        val sender = Person.Builder().setName(shownName).setKey(chatId + "\n" + name).setIcon(shown?.let(::faceIcon) ?: initialIcon(shownName, chatId + "\n" + name)).build()
-        val icon = if (push.group) kept?.let { groupIcon(context, it, inbox) } else shown?.let(::faceIcon)
+        val called = inbox.called(push)
+        val sender = Person.Builder().setName(called.sender).setKey(chatId + "\n" + name).setIcon(shown?.let(::faceIcon) ?: initialIcon(called.sender, chatId + "\n" + name)).build()
+        val icon = if (push.group) inbox?.chat(chatId)?.let { groupIcon(context, it, inbox) } else shown?.let(::faceIcon)
         // Fixed words for the diary: whether the faces kept on the phone were found (the conversation's own, or its merge's), and where not, the first
         // thing missing.
         PhoneDiary.write("push face=${if (own != null) "kept" else if (merged != null) "merge" else "initial"} icon=${if (icon != null) "kept" else "initial"} " +
             "group=${push.group} why=${if (face != null && icon != null) "none" else keptWhy(context, kept, name, push.group)}")
-        val shortcut = shortcutFor(context, chatId, shownTitle, sender, push.group, icon)
+        val shortcut = shortcutFor(context, chatId, called.title, sender, push.group, icon)
         // A reply Hermes wrote comes as its Markdown: read without the marks, as the list's preview line reads it.
         val words = push.text?.takeIf { it.isNotBlank() }?.let {
             if (push.kind == "message" && com.natvlabs.messagelink.live.isHermes(chatId))
@@ -158,7 +167,7 @@ object Notifications {
         val silent = push.quiet == true && !inCar(context)
         return {
             val style = previous(context, chatId, kind) ?: NotificationCompat.MessagingStyle(Person.Builder().setName("You").build())
-            if (push.group) style.setConversationTitle(shownTitle).setGroupConversation(true)
+            if (push.group) style.setConversationTitle(called.title).setGroupConversation(true)
             style.addMessage(words ?: kind.fallback, (push.at?.toEpochMilli() ?: System.currentTimeMillis()), sender)
             post(context, chatId, style, shortcut, push.messageId, alert = true, silent = silent, kind = kind)
         }
@@ -176,20 +185,19 @@ object Notifications {
     }.getOrDefault(false)
 
     /**
-     * Adds this phone's own reply (or what became of it) to the conversation's notification, quietly. With [replacing], a line of the phone's own that says
-     * exactly that ("Sending…") is taken out first, so the outcome stands in its place.
+     * Adds this phone's own reply (or what became of it) to the conversation's message notification, quietly; false when none is showing. With [replacing],
+     * a line of the phone's own that says exactly that ("Sending…") is taken out first, so the outcome stands in its place. [unsettled], a reply that did
+     * not plainly go, is kept on the line itself, so Android still has it after the app's process ends.
      */
-    fun note(context: Context, chatId: String, text: String, replacing: String? = null) {
-        // Whichever of the conversation's notifications was replied from: otherwise a missed call's keeps its spinner for
-        // good, and a failure there is never said.
-        val kind = Kind.entries.firstOrNull { previous(context, chatId, it) != null } ?: return
-        val style = previous(context, chatId, kind) ?: return
+    fun note(context: Context, chatId: String, text: String, replacing: String? = null, unsettled: Boolean = false): Boolean {
+        val style = previous(context, chatId, Kind.Message) ?: return false
         if (replacing != null) (style.messages as? MutableList)?.let { lines ->
             val at = lines.indexOfLast { it.person == null && it.text?.toString() == replacing }
             if (at >= 0) lines.removeAt(at)
         }
-        style.addMessage(text, System.currentTimeMillis(), null as Person?)
-        post(context, chatId, style, chatId, null, alert = false, kind = kind)
+        style.addMessage(NotificationCompat.MessagingStyle.Message(text, System.currentTimeMillis(), null as Person?).apply { extras.putBoolean(UNSETTLED, unsettled) })
+        post(context, chatId, style, chatId, null, alert = false)
+        return true
     }
 
     /** Remind me later's reminder: the conversation's name, opening it when tapped. Not a message, so no Reply: nothing arrived. */
@@ -201,10 +209,12 @@ object Notifications {
      * knows until the moment has gone. The push names only the conversation, and its name is the one the list last kept.
      * Not a message that arrived, so no Reply.
      */
-    fun scheduledHeld(context: Context, chatId: String, quiet: Boolean) {
-        val title = com.natvlabs.messagelink.live.OfflineInbox.read(context)?.chat(chatId)?.title?.takeIf { it.isNotBlank() } ?: "Message Link"
-        plain(context, chatId, title, "Your scheduled message wasn't sent. Open it to send or drop it.", ConversationNotifications.SCHEDULED_TAG, silent = quiet)
-    }
+    fun scheduledHeld(context: Context, chatId: String, quiet: Boolean) =
+        plain(context, chatId, titleOf(context, chatId), "Your scheduled message wasn't sent. Open it to send or drop it.", ConversationNotifications.SCHEDULED_TAG, silent = quiet)
+
+    // [chatId]'s name as the list last had it.
+    private fun titleOf(context: Context, chatId: String) =
+        com.natvlabs.messagelink.live.OfflineInbox.read(context)?.chat(chatId)?.title?.takeIf { it.isNotBlank() } ?: "Message Link"
 
     @SuppressLint("MissingPermission") // allowed() checks it, with the version Android asks it from.
     private fun plain(context: Context, chatId: String, title: String, words: String, kind: String, silent: Boolean) {
@@ -215,7 +225,13 @@ object Notifications {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(words)
-            .setCategory(if (kind == ConversationNotifications.REACTION_TAG) NotificationCompat.CATEGORY_MESSAGE else NotificationCompat.CATEGORY_REMINDER)
+            .setCategory(when (kind) {
+                ConversationNotifications.REACTION_TAG -> NotificationCompat.CATEGORY_MESSAGE
+                ConversationNotifications.REPLY_TAG -> NotificationCompat.CATEGORY_ERROR
+                else -> NotificationCompat.CATEGORY_REMINDER
+            })
+            // Why it didn't go, and where its words are, run past one line.
+            .apply { if (kind == ConversationNotifications.REPLY_TAG) setStyle(NotificationCompat.BigTextStyle().bigText(words)) }
             .setContentIntent(openIntent(context, chatId, tag))
             .setAutoCancel(true)
             .setSilent(silent)
@@ -251,10 +267,10 @@ object Notifications {
             .setAutoCancel(true)
             .setOnlyAlertOnce(!alert)
             .setSilent(silent)
-            .addAction(NotificationCompat.Action.Builder(R.drawable.ic_notification, "Reply", reply)
-                .addRemoteInput(RemoteInput.Builder(REPLY_KEY).setLabel("Reply").build())
-                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).setShowsUserInterface(false).setAllowGeneratedReplies(true).build())
             .apply {
+                if (kind.replies) addAction(NotificationCompat.Action.Builder(R.drawable.ic_notification, "Reply", reply)
+                    .addRemoteInput(RemoteInput.Builder(REPLY_KEY).setLabel("Reply").build())
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).setShowsUserInterface(false).setAllowGeneratedReplies(true).build())
                 if (messageId != null) addAction(NotificationCompat.Action.Builder(R.drawable.ic_notification, "Mark as read", read)
                     // Never from the lock screen: it tells the service, and the person on the other end may see it read.
                     .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ).setShowsUserInterface(false).setAuthenticationRequired(true).build())
@@ -306,11 +322,9 @@ object Notifications {
             .take(SHARE_TARGETS)
         chats.forEachIndexed { rank, chat ->
             val face = keptFaceOf(context, chat, inbox)
-            // A name given on any device (NameRows), as the list shows it.
-            val title = inbox?.givenName(chat) ?: chat.title
-            val person = Person.Builder().setName(title).setKey(chat.id).setIcon(face?.let(::faceIcon) ?: initialIcon(title, chat.id)).build()
+            val person = Person.Builder().setName(chat.title).setKey(chat.id).setIcon(face?.let(::faceIcon) ?: initialIcon(chat.title, chat.id)).build()
             val icon = if (chat.isGroup) groupIcon(context, chat, inbox) else face?.let(::faceIcon)
-            shortcutFor(context, chat.id, title, person, chat.isGroup, icon, rank)
+            shortcutFor(context, chat.id, chat.title, person, chat.isGroup, icon, rank)
         }
         PhoneDiary.write("share targets published=${chats.size}")
     }
@@ -328,7 +342,10 @@ internal object NotificationIdentity {
         return (kind ?: "message") + ":" + digest.take(16).joinToString("") { "%02x".format(it) }
     }
 
-    // The kinds whose notifications carry Reply and Mark as read (Notifications.Kind's tags).
+    /** Whether [tag] is one of [kind]'s. */
+    fun isOf(tag: String, kind: String): Boolean = tag.startsWith("$kind:")
+
+    // The kinds whose notifications carry Reply or Mark as read (Kind's tags).
     private val ACTION_KINDS = listOf(null, "missed", "voicemail")
 
     /**
