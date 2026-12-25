@@ -11,13 +11,14 @@ public sealed class ConnectionHealth
     public DateTimeOffset? LastEvent(string scope) => events.TryGetValue(scope, out var at) ? at : null;
     public DateTimeOffset? LastConfirmedSend(string scope) => sends.TryGetValue(scope, out var at) ? at : null;
     /// <summary>
-    /// Raised with a service's connection scope each time it reports itself connected, on the feed's thread: what was set
-    /// aside when it was signed out (reminders handed to Windows) is taken up again. A handler must be quick and not throw.
+    /// Raised with an account's exact connection scope each time it reports itself connected, on the feed's thread: what was
+    /// set aside when it was signed out (reminders handed to Windows) is taken up again. A handler must be quick and not
+    /// throw, and must keep the scope out of any log, since every account but a service's first carries its key there.
     /// </summary>
     public event Action<string>? Connected;
     public void Observe(RealtimeEvent change)
     {
-        var scope = ServiceScopes.Scope(change.ChatId ?? change.Scope);
+        var scope = ConnectionScope.Of(change.ChatId ?? change.Scope)?.ToString();
         if (scope is not null) events[scope] = DateTimeOffset.UtcNow;
         // A listener's failure must not reach the feed, which would take every service's events down with it.
         if (change.Kind == RealtimeKind.Connected && scope is not null)
@@ -28,7 +29,7 @@ public sealed class ConnectionHealth
     }
     public void Confirmed(ChatMessage message)
     {
-        if (message.IsOutgoing && message.Delivery.SendState is "SUCCESS" or "SENT" or "DELIVERED" or "READ" && ServiceScopes.Scope(message.ChatId) is { } scope)
+        if (message.IsOutgoing && message.Delivery.SendState is "SUCCESS" or "SENT" or "DELIVERED" or "READ" && ConnectionScope.Of(message.ChatId)?.ToString() is { } scope)
             sends[scope] = DateTimeOffset.UtcNow;
     }
 }

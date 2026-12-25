@@ -28,6 +28,8 @@ internal static class EndedAccountChecks
         Check(ServiceTags.EndedOwns("messenger:", "messenger:thread-1") && !ServiceTags.EndedOwns("messenger:", added) && ServiceTags.EndedOwns(slot.Qualify("messenger:"), added));
         Check(!ServiceTags.EndedOwns(slot.Qualify("messenger:"), "messenger:thread-1") && !ServiceTags.EndedOwns("instagram:", "messenger:thread-1"));
         Check(ServiceTags.EndedOwns("gvoice:0123456789abcdef:", "gvoice:0123456789abcdef:t1") && !ServiceTags.EndedOwns("gvoice:0123456789abcdef:", "gvoice:fedcba9876543210:t1"));
+        // An id whose account part is malformed is no added account's, and never stops the forgetting of the rest.
+        Check(ServiceTags.EndedOwns("messenger:", "messenger:account:bad:1") && !ServiceTags.EndedOwns(slot.Qualify("messenger:"), "messenger:account:bad:1"));
         Console.WriteLine("PASS Ended accounts: an added account's slot ends in Google Messages, Messenger and Instagram by the one list on ServiceTags, a first account, a Voice number and Google's reset each by their prefix, and a service's own prefix never takes an added account's conversations");
     }
 

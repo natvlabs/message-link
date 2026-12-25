@@ -163,6 +163,27 @@ internal static class VisibleReadChecks
         shown.Read.HistorySettled();
         await shown.Read.ScheduleAsync();
         Check(shown.Reads.Marks.Count == 1 && !shown.Chats.Inbox.AllLoadedChats.Single().IsMarkedUnread);
+        // By account, as Connection health says it: an added account's connection holds its own conversation's read and not the
+        // first account's, and the first account's not the added one's.
+        const string added = "messenger:account:0123456789abcdef0123456789abcdef:";
+        foreach (var (id, own, other) in new[] { ("messenger:sal", "messenger:", added), (added + "sal", added, "messenger:") })
+        {
+            var open = Chat(id, "Messenger", 5, unread: 1);
+            await using var several = await Fixture.OpenAsync([open], open);
+            several.Read.HistorySettled();
+            var health = new ConnectionHealth();
+            var held = false;
+            health.Connected += scope => held = several.Read.ServiceConnected(scope);
+            health.Observe(new(RealtimeKind.Connected, Scope: other));
+            Check(!held);
+            health.Observe(new(RealtimeKind.Connected, Scope: own));
+            Check(held);
+            await several.Read.ScheduleAsync();
+            Check(several.Reads.Marks.Count == 0);
+            several.Read.HistorySettled();
+            await several.Read.ScheduleAsync();
+            Check(several.Reads.Marks.Count == 1);
+        }
         Console.WriteLine("PASS A read waits for the reload its service's connection starts, also one made as the read settles, and is told once it settles");
     }
 

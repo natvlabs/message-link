@@ -37,6 +37,30 @@ public sealed record ConnectionScope(ServiceTag Service, string? Account = null)
         catch (ArgumentException) { return null; }
     }
 
+    /// <summary>
+    /// Whether what happened to <paramref name="scope"/> happened to the account <paramref name="id"/> (a conversation id
+    /// or a scope) belongs to. A service's first account shares its prefix with the added ones and covers none of them;
+    /// Google Voice's own prefix covers every number, and null or empty covers everything. An id that names no account
+    /// it can be sure of stays with the prefix it carries.
+    /// <para>What only holds a removal back while a connection can't answer (<c>ConversationSync</c>, <c>HistoryRows</c>,
+    /// <c>PartialChatPages</c>) tests the prefix alone on purpose: it waits for the added accounts too, and never removes early.</para>
+    /// </summary>
+    public static bool Covers(string? scope, string id) => Covers(scope, SharesPrefix(scope), id);
+
+    /// <summary><see cref="Covers(string?, string)"/> for asking about many ids: the scope is worked out once, and no id
+    /// costs an allocation.</summary>
+    public static Func<string, bool> Covering(string? scope)
+    {
+        var sharesPrefix = SharesPrefix(scope);
+        return id => Covers(scope, sharesPrefix, id);
+    }
+
+    private static bool Covers(string? scope, bool sharesPrefix, string id) =>
+        scope is null || id.StartsWith(scope, StringComparison.Ordinal) && !(sharesPrefix && AccountNamespace.HasKey(id));
+
+    // A first account's scope, where added accounts' ids can begin with it as well.
+    private static bool SharesPrefix(string? scope) => Parse(scope) is { Account: null, Service.AddedAccounts: true };
+
     private const string Marker = "account:";
 
     public override string ToString() => Service.ScopedByAccount ? Service.Prefix + Account + ":" : new AccountNamespace(Account).Qualify(Service.Prefix);

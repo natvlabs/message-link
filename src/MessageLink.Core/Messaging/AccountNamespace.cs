@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace MessageLink.Core.Messaging;
 
 /// <summary>A stable account slot. The original slot keeps its existing identifiers.</summary>
@@ -10,7 +12,9 @@ public sealed class AccountNamespace
         Key = key;
     }
 
-    public static bool ValidKey(string? key) => key is { Length: 32 } && key.All(c => char.IsAsciiHexDigit(c) && !char.IsAsciiLetterUpper(c));
+    public static bool ValidKey(string? key) => key is not null && IsKey(key);
+    private static bool IsKey(ReadOnlySpan<char> key) => key.Length == 32 && !key.ContainsAnyExcept(KeyCharacters);
+    private static readonly SearchValues<char> KeyCharacters = SearchValues.Create("0123456789abcdef");
     // The marker cannot be confused with legacy numeric conversation ids or the helper's media namespaces.
     private string Marker => "account:" + Key + ":";
     public string Qualify(string id)
@@ -33,14 +37,20 @@ public sealed class AccountNamespace
         if (!rest.StartsWith(Marker, StringComparison.Ordinal)) throw new ArgumentException("Another account owns this identity.");
         return id[..(colon + 1)] + rest[Marker.Length..];
     }
-    public static string? KeyOf(string id)
+    public static string? KeyOf(string id) => !Marked(id, out var rest) ? null
+        : StartsWithKey(rest) ? rest[..32].ToString() : throw new ArgumentException("Invalid account identity.");
+    /// <summary>Whether an id is an added account's: <see cref="KeyOf"/> without making the key, and false for the malformed
+    /// id that refuses. It allocates nothing, for asking about every message held.</summary>
+    public static bool HasKey(string id) => Marked(id, out var rest) && StartsWithKey(rest);
+    private static bool Marked(string id, out ReadOnlySpan<char> rest)
     {
-        var colon = id.IndexOf(':');
-        if (colon < 0 || !id[(colon + 1)..].StartsWith("account:", StringComparison.Ordinal)) return null;
-        var rest = id[(colon + 9)..];
-        if (rest.Length < 33 || rest[32] != ':' || !ValidKey(rest[..32])) throw new ArgumentException("Invalid account identity.");
-        return rest[..32];
+        const string marker = "account:";
+        rest = id.AsSpan(id.IndexOf(':') + 1);
+        if (!rest.StartsWith(marker, StringComparison.Ordinal)) return false;
+        rest = rest[marker.Length..];
+        return true;
     }
+    private static bool StartsWithKey(ReadOnlySpan<char> rest) => rest.Length > 32 && rest[32] == ':' && IsKey(rest[..32]);
 
     public string? NativeMediaValue(string? value) => value is not null && (value.StartsWith("google-", StringComparison.Ordinal) || value.StartsWith("messenger-media:", StringComparison.Ordinal) || value.StartsWith("instagram-media:", StringComparison.Ordinal)) ? Native(value) : value;
     public MessageLink.Core.Services.RealtimeEvent Map(MessageLink.Core.Services.RealtimeEvent value) => Key is null ? value : value with

@@ -101,7 +101,7 @@ public sealed class MessageReminders : IDisposable
     private bool Owed(MessageLink.Core.Services.NotificationRecord record)
     {
         if (record.SourceScope is not { } scope || currentScopes.Contains(scope)) return false;
-        lock (signedOut) return !signedOut.Any(prefix => record.ChatId.StartsWith(prefix, StringComparison.Ordinal));
+        lock (signedOut) return !signedOut.Any(prefix => MessageLink.Core.Services.ConnectionScope.Covers(prefix, record.ChatId));
     }
 
     private void SavedChanged(object? sender, EventArgs args)

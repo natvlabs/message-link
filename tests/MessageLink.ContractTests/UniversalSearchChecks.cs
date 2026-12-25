@@ -132,6 +132,27 @@ internal static class UniversalSearchChecks
         Check(linkCatalog.Search(new("birthday", SearchKind.Messages), default).Count == 0);
         Pass("the PC losing its link to its server keeps the index, and a service's own disconnect or a feed that could not resume clears it");
 
+        // An added account's ids begin with its service's own prefix, which is the first account's scope.
+        const string addedScope = "messenger:account:0123456789abcdef0123456789abcdef:";
+        foreach (var (scope, clearsFirst, clearsAdded) in new[] { ("messenger:", true, false), (addedScope, false, true), (null, true, true) })
+            foreach (var kind in new[] { RealtimeKind.Connected, RealtimeKind.Disconnected, RealtimeKind.AuthenticationRequired })
+            {
+                var several = new LocalSearchCatalog();
+                var severalGeneration = several.SetProfile(await ProfileEpochs.ReadAsync(tokens));
+                ChatSummary[] both = [Chat("messenger:b", "Messenger", "Friend"), Chat(addedScope + "b", "Messenger", "Friend")];
+                several.Observe(both, severalGeneration);
+                foreach (var one in both) several.Observe([Message(one.Id, "m", 1)], severalGeneration);
+                var seeds = several.TakeUnseeded(both.Select(one => one.Id), 2);
+                several.Invalidate(new(kind, Scope: scope));
+                foreach (var (one, cleared) in new[] { (both[0].Id, clearsFirst), (both[1].Id, clearsAdded) })
+                {
+                    Check(several.Search(new("hello", SearchKind.Messages), default).Any(hit => hit.Chat.Id == one) == !cleared);
+                    Check(several.Search(new("friend", SearchKind.Conversations), default).Any(hit => hit.Chat.Id == one) == !cleared);
+                    Check(several.StillSeeding(one, seeds.Single(seed => seed.ChatId == one).Token) == !cleared);
+                }
+            }
+        Pass("an account's connection clears its own conversations from the index, never another account's on the same service");
+
         var moving = new LocalSearchCatalog();
         var movingGeneration = moving.SetProfile(await ProfileEpochs.ReadAsync(tokens));
         moving.Observe([messenger], movingGeneration);

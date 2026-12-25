@@ -200,6 +200,7 @@ internal static class SuiteCatalogue
         Of(WholeHistoryChecks.OlderWhileForgottenAsync, 0.7),
         Of(WholeHistoryChecks.RefusedForgetAsync, 0.6),
         Of(WholeHistoryChecks.RefusedCatchUpAsync, 0.1),
+        Of(WholeHistoryChecks.AccountReconnectAsync, 0.3),
         Of(WholeHistoryChecks.RowReadBeforeDeletionAsync, 2.8),
         Of(WholeHistoryChecks.RowWaitingInPassAsync, 1.5),
         Of(RefusedChatChecks.RunAsync, 0.4),

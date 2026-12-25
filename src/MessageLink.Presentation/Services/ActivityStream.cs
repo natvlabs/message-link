@@ -557,7 +557,7 @@ public sealed class ActivityStream(IMessagePeek peek, IAccessTokenStore tokens, 
     }
 
     private DateTimeOffset Since(string chatId) =>
-        connectedAt.Where(pair => chatId.StartsWith(pair.Key, StringComparison.Ordinal))
+        connectedAt.Where(pair => ConnectionScope.Covers(pair.Key, chatId))
             .OrderByDescending(pair => pair.Key.Length).Select(pair => pair.Value).DefaultIfEmpty(connectedEverywhere).First();
 
     // Whoever did it. In a one-to-one conversation that is the conversation's own title, which carries the local

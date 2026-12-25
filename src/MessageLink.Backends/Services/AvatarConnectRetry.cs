@@ -1,3 +1,4 @@
+using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
 
 namespace MessageLink.App.Services;
@@ -32,10 +33,10 @@ internal static class AvatarConnectRetry
         };
     }
 
-    // The service a connection scope belongs to: a Google Voice account's scope names the account as well.
-    internal static string ServiceOf(string scope) => scope.StartsWith(Voice, StringComparison.Ordinal) ? Voice : scope;
+    // The service a connection scope belongs to: a Google Voice number's scope and an added account's name the account as well.
+    internal static string ServiceOf(string scope) => ServiceTags.Of(scope)?.Prefix ?? scope;
 
-    // What a log line calls the service. Never the scope itself, which for Voice carries an account key.
+    // What a log line calls the service. Never the scope itself, which can carry an account key.
     internal static string Diagnostic(string? service) => service switch
     {
         Google => "google",

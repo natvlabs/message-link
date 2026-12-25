@@ -232,7 +232,7 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
         bool Owed(NotificationRecord record)
         {
             if (!unknown.Contains(record.Id)) return false;
-            lock (signedOut) return !signedOut.Any(prefix => record.ChatId.StartsWith(prefix, StringComparison.Ordinal));
+            lock (signedOut) return !signedOut.Any(prefix => ConnectionScope.Covers(prefix, record.ChatId));
         }
         try { await windows!.ReconcileAsync(messageReminders: false, wanted, full, Owed, cancellationToken); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }

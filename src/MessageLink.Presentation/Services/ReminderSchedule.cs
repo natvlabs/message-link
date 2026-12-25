@@ -222,6 +222,6 @@ internal static class ReminderAccounts
     public static bool Forget(HashSet<string> signedOut, string scope)
     {
         if (string.IsNullOrEmpty(scope)) return false;
-        lock (signedOut) return signedOut.RemoveWhere(prefix => prefix.StartsWith(scope, StringComparison.Ordinal)) > 0;
+        lock (signedOut) return signedOut.RemoveWhere(prefix => ConnectionScope.Covers(scope, prefix)) > 0;
     }
 }

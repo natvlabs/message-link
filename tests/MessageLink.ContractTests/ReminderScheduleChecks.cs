@@ -31,6 +31,7 @@ internal static class ReminderScheduleChecks
         await PhotoNotificationsAsync();
         await SnoozeScheduleReadsNothingAsync();
         await BackAfterSignOutAsync();
+        await SignedOutByAccountAsync();
         await SnoozeFromClosedNotificationAsync();
         PhotoClearNeverThrows();
     }
@@ -123,6 +124,59 @@ internal static class ReminderScheduleChecks
         await service.DeliverDueAsync();
         Check(snoozePc.Windows.Held.Count == 1);
         Console.WriteLine("PASS Reminder schedule: a service signed back in has its reminders and snoozes with Windows again, and a restart's unknown account keeps them");
+    }
+
+    // Two accounts of one service, whose ids share a prefix: signing one out takes only its own reminders and snoozes from
+    // Windows while the other is only not known, and one connecting never answers for the other's sign-out.
+    private static async Task SignedOutByAccountAsync()
+    {
+        const string first = "messenger:", added = "messenger:account:0123456789abcdef0123456789abcdef:";
+        const string theirs = added + "reminder-schedule-thread";
+        string[] both = [Chat, theirs];
+        foreach (var (signedOut, other, kept) in new[] { (first, added, theirs), (added, first, Chat) })
+        {
+            var pc = new Pc();
+            pc.Accounts[added + "me"] = "scope-b";
+            using var run = pc.Launch();
+            await pc.SetAsync(Start.AddHours(1));
+            await pc.Saved.SetReminderAsync("scope-b", Summary(theirs) with { AccountId = added + "me" }, Message("incoming-2", theirs, Start.AddMinutes(-3), Words, false), Start.AddHours(1));
+            await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
+            Check(pc.Windows.HeldChats().SetEquals(both));
+            // Signed out, and the other account connects before anything is looked at again.
+            lock (pc.Accounts) pc.Accounts.Clear();
+            run.Reminders.SignedOut(signedOut);
+            run.Reminders.Connected(other);
+            await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
+            Check(pc.Windows.HeldChats().SetEquals([kept]));
+            // Back, and only its own connection says so.
+            lock (pc.Accounts) { pc.Accounts["messenger:me"] = "scope-a"; pc.Accounts[added + "me"] = "scope-b"; }
+            run.Reminders.Connected(signedOut);
+            await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
+            Check(pc.Windows.HeldChats().SetEquals(both));
+        }
+        Console.WriteLine("PASS Reminder schedule: signing out one account of a service takes only its own reminders, and another account connecting never undoes it");
+
+        foreach (var (signedOut, other, kept) in new[] { (first, added, theirs), (added, first, Chat) })
+        {
+            var pc = new Pc();
+            var snoozes = new ObservedChatSnoozes(new Snoozes());
+            var profile = (await NotificationIdentity.ProfileAsync(pc.Tokens))!;
+            var listed = true;
+            var service = new NotificationSnoozeService(snoozes, new Chats(Summary(Chat)), pc.Observer(), pc.Tokens, null, pc.Schedule(), pc.Clock, localChat: id => listed ? Summary(id) : null);
+            foreach (var id in both) await snoozes.SetAsync(profile, id, Start.AddHours(2));
+            await service.DeliverDueAsync();
+            Check(pc.Windows.HeldChats().SetEquals(both));
+            listed = false;
+            service.SignedOut(signedOut);
+            service.Connected(other);
+            await service.DeliverDueAsync();
+            Check(pc.Windows.HeldChats().SetEquals([kept]));
+            listed = true;
+            service.Connected(signedOut);
+            await service.DeliverDueAsync();
+            Check(pc.Windows.HeldChats().SetEquals(both));
+        }
+        Console.WriteLine("PASS Reminder schedule: signing out one account of a service takes only its own snoozes, and another account connecting never undoes it");
     }
 
     // "Remind me in 1 hour" on a notification while Message Link is closed: the process Windows starts for the click
@@ -662,6 +716,7 @@ internal static class ReminderScheduleChecks
             lock (Held) Held[content.Record.Id] = (content, at);
         }
         public bool Remove(string id) { lock (Held) return Held.Remove(id); }
+        public HashSet<string> HeldChats() { lock (Held) return [.. Held.Values.Select(item => item.Content.Record.ChatId)]; }
         public void DeliverDue()
         {
             lock (Held)

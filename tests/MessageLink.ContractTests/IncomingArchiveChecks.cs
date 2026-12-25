@@ -120,6 +120,40 @@ internal static class IncomingArchiveChecks
             await f.Observer.ObserveAsync(new(RealtimeKind.Connected, ReceivedAt: Now.AddSeconds(2), Scope: "gvoice:a:"), default);
             Check(!await f.Observer.ObserveAsync(f.Event with { Ids = ["next"] }, default) && f.Backend.Mutations == 1);
         });
+        // An added account's ids begin with its service's own prefix, which is the first account's scope.
+        const string added = "messenger:account:0123456789abcdef0123456789abcdef:";
+        foreach (var trouble in new[] { RealtimeKind.Disconnected, RealtimeKind.AuthenticationRequired })
+            await Test("the first account's " + trouble + " leaves an added account's arrivals returning to the inbox, and the other way around", async () =>
+            {
+                foreach (var (chat, own, other) in new[] { (added + "c", added, "messenger:"), ("messenger:c", "messenger:", added) })
+                {
+                    var f = new Fixture(chat);
+                    await f.ConnectAsync("messenger:");
+                    await f.ConnectAsync(added);
+                    await f.Observer.ObserveAsync(new(trouble, Scope: other), default);
+                    Check(await f.Observer.ObserveAsync(f.Event, default) && f.Backend.Mutations == 1);
+                    // Its own trouble still stops it, and the other account's connection never answers for it.
+                    f.Backend.Chat = f.Backend.Chat with { IsArchived = true };
+                    f.Backend.Message = f.Backend.Message with { Id = "next", Timestamp = Now.AddSeconds(1) };
+                    await f.Observer.ObserveAsync(new(trouble, Scope: own), default);
+                    await f.ConnectAsync(other);
+                    Check(!await f.Observer.ObserveAsync(f.Event with { Ids = ["next"] }, default) && f.Backend.Mutations == 1);
+                    await f.ConnectAsync(own);
+                    Check(await f.Observer.ObserveAsync(f.Event with { Ids = ["next"] }, default) && f.Backend.Mutations == 2);
+                }
+            });
+        await Test("Google Voice's own scope covers every number, and no scope every account", async () =>
+        {
+            foreach (var (chat, own, wide) in new[] { ("gvoice:a:c", "gvoice:a:", "gvoice:"), (added + "c", added, null) })
+            {
+                var f = new Fixture(chat);
+                await f.ConnectAsync(own);
+                await f.Observer.ObserveAsync(new(RealtimeKind.Disconnected, Scope: wide), default);
+                Check(!await f.Observer.ObserveAsync(f.Event, default) && f.Backend.Mutations == 0);
+                await f.Observer.ObserveAsync(new(RealtimeKind.Connected, ReceivedAt: Now.AddMinutes(-1), Scope: wide), default);
+                Check(await f.Observer.ObserveAsync(f.Event, default) && f.Backend.Mutations == 1);
+            }
+        });
         await Test("an unavailable message does not hide a valid arrival in the same batch", async () =>
         {
             var f = new Fixture(); await f.ConnectAsync();

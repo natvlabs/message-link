@@ -294,6 +294,20 @@ internal static class ActivityStreamChecks
         await Until(() => run.Stream.Snapshot().Count(e => e.Kind == ActivityKind.Message) == 4);
         messages = run.Stream.Snapshot().Where(e => e.Kind == ActivityKind.Message).ToArray();
         Check(messages[2] is { IsBackfill: true, Message.Id: "replayed" } && messages[3] is { IsBackfill: false, Message.Id: "live" });
+        // By account: the first account's reconnect says nothing about an added account's messages, whose ids share its prefix.
+        const string added = "messenger:account:0123456789abcdef0123456789abcdef:";
+        await using (var several = new Run())
+        {
+            var theirs = Chat(added + "bf");
+            several.Clock.Now = T0;
+            several.Stream.Offer(Batch([new(RealtimeKind.ResyncRequired)]));
+            several.Clock.Now = T0.AddHours(1);
+            several.Stream.Offer(Batch([new(RealtimeKind.Connected, Scope: "messenger:")]));
+            several.Peek.Put(Msg("theirs", theirs.Id, at: T0.AddMinutes(30)));
+            several.Stream.Offer(Batch([New(theirs.Id, "theirs")], theirs));
+            await Until(() => several.Stream.Snapshot().Any(e => e.Message?.Id == "theirs"));
+            Check(several.Stream.Snapshot().Single(e => e.Message?.Id == "theirs") is { IsBackfill: false });
+        }
         // From before launch, however the event labels it: the rows a history page stores, and a reaction on an older
         // message of one's own that nothing holds a copy of. Neither is an arrival, and with no earlier copy nothing at
         // all.
