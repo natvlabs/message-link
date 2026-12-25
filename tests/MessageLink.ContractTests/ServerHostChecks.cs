@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using MessageLink.App.Services;
 using MessageLink.App.Services.GoogleVoice;
+using MessageLink.App.Services.Helpers;
 using MessageLink.Server;
 using MessageLink.Server.Windows;
 
@@ -11,7 +12,7 @@ using MessageLink.Server.Windows;
 // C# (the arguments, linked here).
 internal static class ServerHostChecks
 {
-    public static Task RunAsync()
+    public static async Task RunAsync()
     {
         Lease();
         AppRunning();
@@ -23,10 +24,10 @@ internal static class ServerHostChecks
         RealDataAliases();
         KeptProfile();
         Preferences();
+        await PreferenceChangesAsync();
         LogNames();
         Stopping();
         Tooling();
-        return Task.CompletedTask;
     }
 
     private static string Source(params string[] parts) => File.ReadAllText(Path.Combine([RepositoryRoot(), .. parts]));
@@ -220,6 +221,83 @@ internal static class ServerHostChecks
         var apply = server.IndexOf("ServerPreferences.Apply();", StringComparison.Ordinal);
         Check(apply > 0 && apply < server.IndexOf("AppRunning()", StringComparison.Ordinal) && apply < server.IndexOf("AppLog.UseFile", StringComparison.Ordinal));
         Console.WriteLine("PASS The server records nothing when the app's diagnostics switch is off, read from the app's own preferences file before any log is written");
+    }
+
+    // The switch turned while the server runs, saved as the app saves it: the server follows it both ways with no
+    // restart, and so does the one helper that keeps a log of its own.
+    private static async Task PreferenceChangesAsync()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "messages-prefs-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var recording = Diagnostics.Recording;
+        try
+        {
+            var file = Path.Combine(folder, ServerPreferences.FileName);
+            void Save(string text)
+            {
+                var temp = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(temp, text);
+                // The server may be reading the save before this one, which the app waits out too.
+                for (var tries = 0; ; tries++)
+                    try { File.Move(temp, file, true); return; }
+                    catch (UnauthorizedAccessException) when (tries < 100) { Thread.Sleep(10); }
+            }
+            static async Task Until(Func<bool> met, string what)
+            {
+                for (var waited = 0; !met(); waited += 20)
+                {
+                    Check(waited < 10_000, what);
+                    await Task.Delay(20);
+                }
+            }
+            Diagnostics.Recording = true;
+            var told = new List<bool>();
+            FakeHelperProcess Helper() => new((method, parameters, _) =>
+            {
+                if (method != "log.record") throw new InvalidOperationException("unexpected_response");
+                lock (told) told.Add(parameters.GetProperty("on").GetBoolean());
+                return Task.FromResult<object?>(new { });
+            });
+            bool Told(params bool[] expected) { lock (told) return told.SequenceEqual(expected); }
+            var (keeps, other) = (Helper(), Helper());
+            await using var messenger = HelperConnection.Over(keeps, "messenger-helper");
+            await using var instagram = HelperConnection.Over(other, "instagram-helper");
+            var lines = new List<(string Line, bool Recording)>();
+            using (ServerPreferences.Watch(file, line => { lock (lines) lines.Add((line, Diagnostics.Recording)); }))
+            {
+                Save("{\"RecordDiagnostics\":false}");
+                await Until(() => !Diagnostics.Recording && Told(false), "the running server kept recording after the switch was turned off");
+                Save("{\"RecordDiagnostics\":true}");
+                await Until(() => Diagnostics.Recording && Told(false, true), "the running server did not record again");
+                // Another preference saved says nothing new, and neither do the files the app writes beside this one.
+                Save("{\"RecordDiagnostics\":true,\"KeepRunningInTray\":false}");
+                File.WriteAllText(Path.Combine(folder, "other.json"), "{\"RecordDiagnostics\":false}");
+                Save("{\"RecordDiagnostics\":false,\"KeepRunningInTray\":false}");
+                await Until(() => !Diagnostics.Recording && Told(false, true, false), "the running server missed a later change");
+                // Both ways are said in the log, while it still or again takes lines.
+                lock (lines) Check(lines.Select(entry => entry.Line).SequenceEqual(["server diagnostics recording=off", "server diagnostics recording=on", "server diagnostics recording=off"])
+                    && lines.All(entry => entry.Recording), string.Join(" | ", lines));
+            }
+            // A choice saved between the server's first look and the watch is caught as the watch starts, and one that
+            // is over follows nothing.
+            Save("{\"RecordDiagnostics\":true}");
+            Check(!Diagnostics.Recording, "a watch that ended still follows the file");
+            using (ServerPreferences.Watch(file, _ => { })) await Until(() => Diagnostics.Recording, "a choice saved before the watch was missed");
+            Check(other.Asked.Count == 0, "a helper with no log of its own was asked");
+
+            // A helper started while the switch is off opens no log.
+            Check(HelperConnection.StartInfo("helper.exe", null, null).Environment.TryGetValue("MESSAGELINK_DIAGNOSTICS", out _) == false);
+            Diagnostics.Recording = false;
+            Check(HelperConnection.StartInfo("helper.exe", null, null).Environment.TryGetValue("MESSAGELINK_DIAGNOSTICS", out var off) && off == "off", "a helper started with diagnostics off is not told");
+        }
+        finally
+        {
+            Diagnostics.Recording = recording;
+            Directory.Delete(folder, true);
+        }
+        var server = Source("src", "MessageLink.Server.Windows", "Program.cs");
+        Check(server.Contains("using var preferences = ServerPreferences.Watch(", StringComparison.Ordinal), "the server does not follow the switch");
+        Console.WriteLine("PASS Turning the diagnostics switch while the server runs stops and starts its logs and the Messenger helper's own, with no restart");
     }
 
     // The server's provider logs are not the window's: a server run must not move the window's app.log to .previous.

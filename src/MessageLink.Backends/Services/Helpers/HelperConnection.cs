@@ -79,14 +79,14 @@ internal sealed class HelperConnection : IAsyncDisposable
     // A connection over a process that is not one (a stand-in helper the harness answers for: HelperSupervisor's fake),
     // served exactly as a started helper is: its requests, events, mutations, seal and close. It joins the live set as
     // one does.
-    internal static HelperConnection Over(IHelperProcess process, string name) => new(new Spawned(name, process, "none", false, 0, false), false);
+    internal static HelperConnection Over(IHelperProcess process, string name) => new(new Spawned(name, process, "none", false, 0, false, Diagnostics.Recording), false);
     private static void Discard(IHelperProcess started)
     {
         try { started.Kill(); } catch (Exception) { }
         try { started.Dispose(); } catch (Exception) { }
     }
     [ThreadStatic] private static IReadOnlyDictionary<string, string>? extraEnvironment;
-    private readonly record struct Spawned(string Name, IHelperProcess Process, string Placement, bool DataRootGiven, long Milliseconds, bool OnPool);
+    private readonly record struct Spawned(string Name, IHelperProcess Process, string Placement, bool DataRootGiven, long Milliseconds, bool OnPool, bool Records);
     private static Spawned Spawn(string executable, string? arguments, IReadOnlyDictionary<string, string>? environment = null)
     {
         var name = Path.GetFileNameWithoutExtension(executable);
@@ -99,11 +99,12 @@ internal sealed class HelperConnection : IAsyncDisposable
         // Extra environment for this one start (the account move's offline history helper), read by StartInfo on this
         // same thread.
         extraEnvironment = environment;
+        var records = Diagnostics.Recording;
         Process started;
         try { started = HelperJob.Start(StartInfo(executable, arguments, dataRoot)); }
         finally { extraEnvironment = null; }
         var placement = HelperJob.Assign(started);
-        return new Spawned(name, new ProcessHelper(started), placement, dataRoot is not null, clock.ElapsedMilliseconds, Thread.CurrentThread.IsThreadPoolThread);
+        return new Spawned(name, new ProcessHelper(started), placement, dataRoot is not null, clock.ElapsedMilliseconds, Thread.CurrentThread.IsThreadPoolThread, records);
     }
     private HelperConnection(Spawned spawned, bool offloaded)
     {
@@ -111,6 +112,7 @@ internal sealed class HelperConnection : IAsyncDisposable
         process = spawned.Process;
         JobPlacement = spawned.Placement;
         SpawnedOnPool = spawned.OnPool;
+        records = spawned.Records;
         // The offloaded start also says how long the spawn took and where.
         Trace?.Invoke($"helper start name={name} job={JobPlacement}" + (spawned.DataRootGiven ? " data_root=given" : "")
             + (offloaded ? $" spawn_ms={spawned.Milliseconds} thread={(spawned.OnPool ? "pool" : "caller")}" : ""));
@@ -122,6 +124,39 @@ internal sealed class HelperConnection : IAsyncDisposable
         errors = DrainErrorsAsync();
         pump = PumpAsync();
         lock (Live) Live.Add(this);
+        // The switch turned while the process was starting.
+        if (records != Diagnostics.Recording) _ = TellRecordingAsync();
+    }
+    // The one helper that keeps a log of its own. It is started with the person's diagnostics choice (StartInfo) and told
+    // when that changes, so turning diagnostics off stops its writing too, with no restart.
+    private const string KeepsOwnLog = "messenger-helper";
+    private readonly SemaphoreSlim telling = new(1, 1);
+    private bool records;
+    /// <summary>Tells every open helper that keeps a log what <see cref="Diagnostics.Recording"/> now says. Called by
+    /// whoever changed it.</summary>
+    internal static void FollowRecording()
+    {
+        HelperConnection[] open;
+        lock (Live) open = [.. Live];
+        foreach (var connection in open) _ = connection.TellRecordingAsync();
+    }
+    private async Task TellRecordingAsync()
+    {
+        if (name != KeepsOwnLog) return;
+        // One at a time: the helper answers calls side by side, so two choices sent together could land the other way
+        // round.
+        await telling.WaitAsync();
+        try
+        {
+            while (Diagnostics.Recording is var on && on != records)
+            {
+                await CallAsync("log.record", new { on }, lifetime.Token);
+                records = on;
+            }
+        }
+        // The helper is ending or gone, and the next one is started with the choice.
+        catch (Exception) { }
+        finally { telling.Release(); }
     }
     // How every helper is started: private pipes, no window, no shell, and the data folder when there is one.
     internal static ProcessStartInfo StartInfo(string executable, string? arguments, string? dataRoot)
@@ -134,6 +169,7 @@ internal sealed class HelperConnection : IAsyncDisposable
             StandardInputEncoding = new UTF8Encoding(false)
         };
         if (dataRoot is { Length: > 0 }) start.Environment["MESSAGELINK_DATA_ROOT"] = dataRoot;
+        if (!Diagnostics.Recording) start.Environment["MESSAGELINK_DIAGNOSTICS"] = "off";
         if (extraEnvironment is { } extra) foreach (var (name, value) in extra) start.Environment[name] = value;
         // The process the helper ends with (HelperJob.Start).
         if (OperatingSystem.IsLinux()) start.Environment["MESSAGES_HELPER_PARENT_PID"] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);

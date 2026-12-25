@@ -12,5 +12,6 @@
     <Compile Include="../../../src/MessageLink.Backends/Services/Helpers/HelperRequests.cs" Link="HelperRequests.cs" />
     <Compile Include="../../../src/MessageLink.Backends/Services/Helpers/HelperMethods.cs" Link="HelperMethods.cs" />
     <Compile Include="../../../src/MessageLink.Backends/Services/Helpers/HelperJob.cs" Link="HelperJob.cs" />
+    <Compile Include="../../../src/MessageLink.Backends/Services/Diagnostics.cs" Link="Diagnostics.cs" />
   </ItemGroup>
 </Project>

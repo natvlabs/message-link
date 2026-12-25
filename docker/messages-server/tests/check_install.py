@@ -46,7 +46,7 @@ elif a[0] == 'cp':
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
 elif a[0] == 'logs':
-    print('server listening transport=network')
+    print(os.environ.get('SERVER_LOG', 'server listening transport=network'))
 elif a[0] == 'run':
     print('synthetic-server')
 '''
@@ -69,6 +69,16 @@ if os.environ.get('CURL_SERVES'):
     open(target, 'w').write(os.environ['CURL_SERVES'])
 else:
     shutil.copyfile(os.environ['FAKE_COSIGN'], target)
+'''
+# rm's stand-in: removes only what is under the invented host, so a folder a check names can never be one of this machine's.
+RM = r'''#!/usr/bin/env python3
+import os, sys
+root = os.environ['HOST_ROOT']
+for name in sys.argv[1:]:
+    if not name.startswith('-') and not os.path.abspath(name).startswith(root + os.sep):
+        print('rm asked for ' + name, file=sys.stderr)
+        sys.exit(97)
+os.execv('/bin/rm', ['rm'] + sys.argv[1:])
 '''
 COSIGN_IDENTITY = 'https://github.com/natvlabs/message-link/.github/workflows/messages-server.yml@refs/heads/main'
 COSIGN_SHA256 = '318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6'
@@ -141,6 +151,7 @@ class InstallerChecks(unittest.TestCase):
             template = root / 'boot/config/plugins/dockerMan/templates-user/my-messages-server.xml'
             saved = ET.parse(template).getroot() if template.exists() else None
             self.ran = (root / 'ran').exists()
+            self.kept = '\n'.join(path.read_text(errors='replace') for path in root.rglob('*') if path.is_file())
             if saved is not None:
                 profiles = list((root / 'boot/config/plugins/dockerMan/messages-server').glob('*.json'))
                 if '--no-chrome-sandbox' not in options:
@@ -240,24 +251,49 @@ class InstallerChecks(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual({item.get('Target'): item.text for item in template.findall('Config')}['MESSAGES_ADMIN_PASSWORD'], 'saved & "kept" <ok>')
         self.assertFalse(any('kept' in arg for call in calls for arg in call))
-        # A character the template holds as a numeric reference is not guessed at: the page stays off, and the owner is told to enter it again.
+        # A character the template holds as a numeric reference is not guessed at: none is set, and the owner is told to enter it again and what the page takes until then.
         odd = '<Container><Config Name="Server page password" Target="MESSAGES_ADMIN_PASSWORD" Type="Variable" Mask="true">caf&#233; password</Config></Container>'
         result, calls, template = self.run_install('--ghcr', saved_template=odd)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIsNone({item.get('Target'): item.text for item in template.findall('Config')}['MESSAGES_ADMIN_PASSWORD'])
         self.assertIn('enter it again', result.stderr)
+        self.assertIn('Until then the page takes the password chosen on it, or asks for the setup code', result.stderr)
         self.assertNotIn('caf', result.stdout + result.stderr)
-        # A password set empty, here or in the running container, turns the page off: an older one is never brought back.
+        # A password set empty, here or in the running container, stays empty: an older one is never brought back.
         result, calls, template = self.run_install('--ghcr', extra={'INSTALLED_ENV': 'MESSAGES_ADMIN_PASSWORD=the old password', 'MESSAGES_ADMIN_PASSWORD': ''})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIsNone({item.get('Target'): item.text for item in template.findall('Config')}['MESSAGES_ADMIN_PASSWORD'])
         result, calls, template = self.run_install('--ghcr', extra={'INSTALLED_ENV': 'MESSAGES_RESTORE=1\nMESSAGES_ADMIN_PASSWORD='}, saved_template=saved)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIsNone({item.get('Target'): item.text for item in template.findall('Config')}['MESSAGES_ADMIN_PASSWORD'])
-        # None anywhere: the page stays off, and the field is there, empty.
+        # None anywhere: the field is there, empty, and says what an empty one does (the page is on either way).
         result, calls, template = self.run_install('--ghcr')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual({item.get('Target'): item.text for item in template.findall('Config')}.get('MESSAGES_ADMIN_PASSWORD', 'missing'), None)
+        said = next(item for item in template.findall('Config') if item.get('Target') == 'MESSAGES_ADMIN_PASSWORD').get('Description')
+        self.assertNotIn('page off', said)
+        self.assertIn('Empty: the page asks for the setup code', said)
+
+    # The server prints a setup code while its page waits for a password. The install ends with it, for the page's first visit, and keeps it nowhere.
+    def test_the_setup_code_is_shown_when_the_servers_log_holds_one(self):
+        listening = '03:00:02.000 server listening transport=network'
+        for options, bundle in [(('--ghcr',), False), ((), True)]:
+            with self.subTest(options=options):
+                result, calls, _ = self.run_install(*options, bundle=bundle, extra={'SERVER_LOG': '\n'.join([
+                    '03:00:01.000 server setup code=ABCDE-FGHJK expires_s=86400', '03:00:01.500 server setup code=MNPQR-STUVW expires_s=86400', listening])})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                said = [line for line in result.stdout.splitlines() if 'Setup code' in line]
+                self.assertEqual(len(said), 1, result.stdout)
+                self.assertIn('MNPQR-STUVW', said[0])
+                self.assertIn('https://192.0.2.10:8788', said[0])
+                self.assertNotIn('ABCDE-FGHJK', result.stdout + result.stderr)
+                self.assertNotIn('MNPQR-STUVW', self.kept)
+        # A page with a password already has none, and nothing is said of one.
+        for log in [listening, '03:00:01.000 server page on password=stored\n' + listening, '03:00:01.000 server setup_code issued expires_s=86400\n' + listening]:
+            with self.subTest(log=log):
+                result, calls, _ = self.run_install('--ghcr', extra={'SERVER_LOG': log})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn('setup code', result.stdout.lower())
 
     def test_failed_pull_or_assets_leave_running_server_alone(self):
         for failure in ['pull', 'cp', 'missing', 'port']:
@@ -363,37 +399,151 @@ class InstallerChecks(unittest.TestCase):
                 self.assertIn('cp -r', result.stderr)
                 self.assertFalse(calls)
 
-    def test_uninstall_removes_registry_artifacts_and_keeps_data_and_login(self):
+    @contextlib.contextmanager
+    def uninstall_host(self):
+        """An invented Unraid host with the uninstaller on it: yields its root and a way to run the uninstaller there."""
         with tempfile.TemporaryDirectory(prefix='messages-uninstall-check-') as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
+            here = root / 'bundle & quoted'
+            here.mkdir()
+            here.chmod(0o755)
             script = (SCRIPT.parent / 'uninstall-unraid.sh').read_text()
             for host in ['/boot/config/plugins/dockerMan', '/var/lib/docker/unraid/images',
-                         '/usr/local/emhttp/state/plugins/dynamix.docker.manager/images']:
+                         '/usr/local/emhttp/state/plugins/dynamix.docker.manager/images', '/mnt']:
                 script = script.replace(host, str(root / host.lstrip('/')))
-            target = root / 'uninstall.sh'
+            target = here / 'uninstall-unraid.sh'
             target.write_text(script)
             target.chmod(0o644)
             commands = root / 'commands'
             commands.mkdir()
-            docker = commands / 'docker'
-            docker.write_text(DOCKER)
-            docker.chmod(0o755)
-            artifacts = ['boot/config/plugins/dockerMan/templates-user/my-messages-server.xml',
-                         'boot/config/plugins/dockerMan/messages-server/chrome-seccomp.json']
-            retained = ['data/keep', 'root/.docker/config.json']
-            for name in artifacts + retained:
-                path = root / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text('synthetic')
-            env = {'PATH': str(commands) + ':/usr/bin:/bin', 'CALLS': str(root / 'calls'),
-                   'MESSAGES_APPDATA': str(root / 'data')}
-            result = subprocess.run(['bash', str(target)], env=env, capture_output=True, text=True, timeout=15)
+            for name, source in {'docker': DOCKER, 'rm': RM}.items():
+                (commands / name).write_text(source)
+                (commands / name).chmod(0o755)
+            def run(*options, settings=None, answers='', **environment):
+                if settings is not None:
+                    (here / 'install.env').write_text(settings.replace('ROOT', str(root)))
+                    (here / 'install.env').chmod(0o644)
+                (root / 'calls').write_text('')
+                result = subprocess.run(['bash', str(target), *options], input=answers, capture_output=True, text=True, timeout=15, cwd=root,
+                                        env={'PATH': str(commands) + ':/usr/bin:/bin', 'CALLS': str(root / 'calls'), 'HOST_ROOT': str(root), **environment})
+                return result, [json.loads(line) for line in (root / 'calls').read_text().splitlines()]
+            yield root, run
+
+    def write(self, root, *names):
+        for name in names:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('synthetic')
+
+    def test_uninstall_removes_registry_artifacts_and_keeps_data_and_login(self):
+        artifacts = ['boot/config/plugins/dockerMan/templates-user/my-messages-server.xml',
+                     'boot/config/plugins/dockerMan/messages-server/chrome-seccomp.json']
+        retained = ['data/keep', 'root/.docker/config.json']
+        with self.uninstall_host() as (root, run):
+            self.write(root, *artifacts, *retained)
+            result, calls = run(MESSAGES_APPDATA=str(root / 'data'))
             self.assertEqual(result.returncode, 0, result.stderr)
-            calls = [json.loads(line) for line in (root / 'calls').read_text().splitlines()]
             self.assertIn(['image', 'rm', 'ghcr.io/natvlabs/messages-server:latest-google'], calls)
             self.assertFalse(any(call[:2] == ['volume', 'rm'] or call[0] == 'login' for call in calls))
             self.assertTrue(all(not (root / name).exists() for name in artifacts))
             self.assertTrue(all((root / name).exists() for name in retained))
+
+    # --data removes the folder the install was given, which install.env names, and only once the person has been shown that folder and typed the word.
+    def test_uninstall_removes_the_data_folder_install_env_names_once_confirmed(self):
+        settings = "# Written by the publisher.\nMESSAGES_PORT=8790\nMESSAGES_APPDATA='ROOT/mnt/user/messages data/server'\r\n"
+        data, default, other = 'mnt/user/messages data/server/devices.json', 'mnt/user/appdata/messages-server/keep', 'mnt/user/other/server/keep'
+        with self.uninstall_host() as (root, run):
+            self.write(root, data, default, other)
+            for answers in ['', 'yes\n', 'DELETE\n']:
+                with self.subTest(answers=answers):
+                    result, _ = run('--data', settings=settings, answers=answers)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('This removes the data folder ' + str((root / data).parent) + '.', result.stdout)
+                    self.assertTrue((root / data).exists())
+            # install.env wins over the environment, as in the install.
+            result, _ = run('--data', settings=settings, answers='delete\n', MESSAGES_APPDATA=str((root / other).parent))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((root / data).parent.exists())
+            self.assertTrue((root / data).parent.parent.exists() and (root / default).exists() and (root / other).exists())
+            # Gone already: the folder it looked for is named, and nothing is asked.
+            result, _ = run('--data', settings=settings)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('No data folder at ' + str((root / data).parent), result.stdout)
+            self.assertNotIn('Type "delete"', result.stdout)
+        # Named nowhere, or left blank: the install script's own default.
+        for settings in ['MESSAGES_PORT=8790\n', 'MESSAGES_APPDATA=\n', 'MESSAGES_APPDATA=""\n']:
+            with self.subTest(settings), self.uninstall_host() as (root, run):
+                self.write(root, default)
+                result, _ = run('--data', settings=settings, answers='delete\n')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((root / default).parent.exists())
+
+    def test_the_install_and_the_uninstall_read_the_same_folder_from_install_env(self):
+        for written in ['ROOT/mnt/share/one two/data', '"ROOT/mnt/share/quoted/data"', "'ROOT/mnt/share/single/data'", 'ROOT/mnt/share/first/data\nMESSAGES_APPDATA=ROOT/mnt/share/last/data', 'ROOT/mnt/share/carriage/data\r']:
+            with self.subTest(written):
+                settings = 'MESSAGES_APPDATA=' + written + '\n'
+                result, calls, _ = self.run_install('--ghcr', settings=settings)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                mapped = next(arg for call in calls if call[:2] == ['run', '-d'] for arg in call if arg.endswith(':/data'))[:-len(':/data')]
+                folder = str(Path(mapped).relative_to(self.root))
+                with self.uninstall_host() as (root, run):
+                    self.write(root, folder + '/devices.json')
+                    result, _ = run('--data', settings=settings, answers='delete\n')
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertFalse((root / folder).exists(), result.stdout)
+
+    # A saved folder that can't be this server's own is refused before anything is touched, whatever is typed.
+    def test_uninstall_refuses_a_data_folder_that_is_not_one_of_its_own(self):
+        kept = ['mnt/user/appdata/messages-server/keep', 'mnt/user/appdata/other/keep', 'mnt/user/real/server/keep', 'boot/config/plugins/dockerMan/templates-user/my-messages-server.xml']
+        cases = {'the root': ('/', 'is not in a share'), 'the root twice': ('//', 'is not in a share'), 'a folder of the system': ('/usr/lib/', 'is not in a share'),
+                 "Docker's own folder": ('/var/lib/docker', 'is not in a share'), 'a home folder': ('/root/one/two', 'is not in a share'),
+                 'a folder of the flash drive': ('/boot/config/one', 'is not in a share'), 'every share': ('ROOT/mnt/user', 'whole'), 'a share': ('ROOT/mnt/user/appdata', 'whole'),
+                 'a share, written longer': ('ROOT/mnt/user//appdata/', 'whole'), 'a way back out': ('ROOT/mnt/user/appdata/messages-server/..', 'full path'),
+                 'a dot': ('ROOT/mnt/user/appdata/.', 'full path'), 'not from the root': ('mnt/user/appdata/messages-server', 'full path'),
+                 'a link': ('ROOT/mnt/user/appdata/link', 'link'), 'a link with a slash': ('ROOT/mnt/user/appdata/link/', 'link'), 'a share under a link': ('ROOT/mnt/user/up/real', 'whole')}
+        for label, (written, words) in cases.items():
+            for option in ['--data', '--all']:
+                with self.subTest(label, option=option), self.uninstall_host() as (root, run):
+                    self.write(root, *kept)
+                    (root / 'mnt/user/appdata/link').symlink_to(root / 'mnt/user/real/server')
+                    (root / 'mnt/user/up').symlink_to(root / 'mnt/user')
+                    result, calls = run(option, settings='MESSAGES_APPDATA=' + written + '\n', answers='delete\n' * 5)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(words, result.stderr)
+                    self.assertIn('Nothing was changed.', result.stderr)
+                    self.assertEqual(calls, [])
+                    self.assertTrue(all((root / name).exists() for name in kept) and (root / 'mnt/user/appdata/link').is_symlink() and (root / 'bundle & quoted/install.env').exists())
+
+    def test_uninstall_takes_a_share_that_links_to_its_pool_and_says_where_kept_data_is(self):
+        # Unraid can make a share a link to the folder on its one pool.
+        with self.uninstall_host() as (root, run):
+            self.write(root, 'mnt/cache/appdata/messages-server/devices.json')
+            (root / 'mnt/user').mkdir()
+            (root / 'mnt/user/appdata').symlink_to(root / 'mnt/cache/appdata')
+            result, _ = run('--data', answers='delete\n')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse((root / 'mnt/cache/appdata/messages-server').exists())
+            self.assertTrue((root / 'mnt/cache/appdata').exists())
+        with self.uninstall_host() as (root, run):
+            # Without --data the folder isn't touched, so a strange one stops nothing. It is named before install.env, which names it, goes.
+            self.write(root, 'mnt/user/other/server/keep')
+            result, _ = run(settings='MESSAGES_APPDATA=/\n')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            result, _ = run('--bundle', settings='MESSAGES_APPDATA=ROOT/mnt/user/other/server\n')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('Kept the data folder ' + str(root / 'mnt/user/other/server'), result.stdout)
+            self.assertTrue((root / 'mnt/user/other/server/keep').exists())
+
+    def test_uninstall_refuses_settings_another_account_can_change(self):
+        with self.uninstall_host() as (root, run):
+            self.write(root, 'mnt/user/other/server/keep')
+            run(settings='MESSAGES_APPDATA=ROOT/mnt/user/other/server\n')
+            (root / 'bundle & quoted/install.env').chmod(0o666)
+            result, calls = run('--data', answers='delete\n')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('can be changed by another account', result.stderr)
+            self.assertEqual(calls, [])
+            self.assertTrue((root / 'mnt/user/other/server/keep').exists())
 
 
 class PublishChecks(unittest.TestCase):
@@ -1453,6 +1603,31 @@ case "$1" in
     *) exec /bin/cat "$@" ;;
 esac
 '''
+# systemctl's stand-in for the checks that ask what the server is left doing: the state is a file, each call is kept, and a unit starts and stops as asked.
+SYSTEMCTL = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys
+file = pathlib.Path(os.environ['SYSTEMD_STATE'])
+units = json.loads(file.read_text())
+words = [a for a in sys.argv[1:] if not a.startswith('-')]
+units['calls'].append(' '.join(words))
+name = words[-1]
+server = name == 'messages-server'
+answer = 0
+if words[0] == 'is-active':
+    answer = 0 if server and units['active'] == 'active' else 3
+elif words[0] == 'is-enabled':
+    print(units['enabled'])
+    answer = 0 if units['enabled'] == 'enabled' else 1
+elif words[0] == 'show':
+    print({'ActiveState': units['active'], 'Result': units['result']}[words[1]])
+elif words[0] in ['start', 'stop'] and server:
+    units['active'] = 'active' if words[0] == 'start' else 'inactive'
+    units['result'] = 'success'
+elif words[0] in ['enable', 'disable'] and server:
+    units['enabled'] = words[0] + 'd'
+file.write_text(json.dumps(units))
+sys.exit(answer)
+'''
 # What dpkg says of a package that is not whole: removed with its settings left, and an install that ended midway.
 NOT_WHOLE = ['deinstall ok config-files', 'install ok half-installed', 'install reinstreq half-installed', 'install ok unpacked']
 CHROME_LIST = 'deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main\n'
@@ -1471,7 +1646,10 @@ Signed-By: /usr/share/keyrings/google-chrome.gpg
 class UpdateChecks(unittest.TestCase):
     """systemd/update.sh on a stand-in host: its paths in a temporary folder, id, systemctl and curl stand-ins, the package's signature checked for real."""
 
-    def run_update(self, version, installed='0.1.600', allow_older=False, built=2_000_000_000, installed_built=None, sources=None, release=True, **apt_environment):
+    # served: what the release's address answers ('whole', 'nothing', or a signed package that is 'not an archive'). server: what systemd says of the
+    # server before the run, as (its state, enabled or disabled, and how it ended when it failed); the package then holds the real install.sh, run by hand instead of by the update with by_hand.
+    def run_update(self, version, installed='0.1.600', allow_older=False, built=2_000_000_000, installed_built=None, sources=None, release=True,
+                   served_as='whole', server=None, by_hand=False, **apt_environment):
         import hashlib
         import re
         with tempfile.TemporaryDirectory(prefix='messages-update-check-') as temp:
@@ -1501,6 +1679,12 @@ class UpdateChecks(unittest.TestCase):
             folder.mkdir(parents=True)
             (folder / 'install.sh').write_text('#!/bin/sh\necho "$(basename "$(dirname "$0")")" > "' + str(root / 'installed') + '"\n')
             (folder / 'messages-server').write_text('#!/bin/sh\n')
+            stubs = {}
+            state = root / 'systemd'
+            if server is not None:
+                stubs = self.with_the_real_install(root, folder)
+                active, enabled, result = (*server, 'exit-code' if server[0] == 'failed' else 'success')[:3]
+                state.write_text(json.dumps({'active': active, 'enabled': enabled, 'result': result, 'calls': []}))
             for name in ['install.sh', 'messages-server']:
                 (folder / name).chmod(0o755)
             os.utime(folder, (built, built))
@@ -1509,13 +1693,17 @@ class UpdateChecks(unittest.TestCase):
             package = served / 'messages-server-linux-x64.tar.gz'
             with tarfile.open(package, 'w:gz') as archive:
                 archive.add(folder, arcname=folder.name)
+            if served_as == 'not an archive':
+                package.write_bytes(b'not an archive')
             (served / (package.name + '.sha256')).write_text(hashlib.sha256(package.read_bytes()).hexdigest() + '  ' + package.name + '\n')
             subprocess.run(['ssh-keygen', '-q', '-Y', 'sign', '-f', str(key), '-n', 'message-link-package', str(package)], check=True, capture_output=True)
+            if served_as == 'nothing':
+                (served / (package.name + '.sha256')).unlink()
             commands = root / 'commands'
             commands.mkdir()
             for name, source in {'curl': UPDATE_CURL, 'id': '#!/bin/sh\necho 0\n',
                                  'systemctl': '#!/bin/sh\n[ "$1" = is-active ] && exit 3\nexit 0\n',
-                                 'apt-get': UPDATE_APT, 'dpkg-query': DPKG_QUERY, 'google-chrome-stable': '#!/bin/sh\necho Google Chrome 101\n'}.items():
+                                 'apt-get': UPDATE_APT, 'dpkg-query': DPKG_QUERY, 'google-chrome-stable': '#!/bin/sh\necho Google Chrome 101\n', **stubs}.items():
                 (commands / name).write_text(source)
                 (commands / name).chmod(0o755)
             # With sources, Google is on here and these are apt's source files.
@@ -1527,19 +1715,42 @@ class UpdateChecks(unittest.TestCase):
                 dropin.write_text('')
                 for name, text in sources.items():
                     (apt / 'sources.list.d' / name).write_text(text)
-            result = subprocess.run(['sh', str(root / 'update.sh')],
-                                    env={'PATH': str(commands) + ':/usr/bin:/bin', 'SERVED': str(served), 'APT_ROOT': str(apt),
+            result = subprocess.run(['sh', str(folder / 'install.sh' if by_hand else root / 'update.sh')],
+                                    env={'PATH': str(commands) + ':/usr/bin:/bin', 'SERVED': str(served), 'APT_ROOT': str(apt), 'SYSTEMD_STATE': str(state),
                                          'STATUSES': 'google-chrome-stable=install ok installed', **apt_environment},
                                     capture_output=True, text=True, timeout=30)
             self.chrome_upgraded = (apt / 'upgraded').exists()
             ran = (root / 'installed').read_text().strip() if (root / 'installed').exists() else None
+            if server is not None:
+                self.systemd = json.loads(state.read_text())
+                ran = (app / '.package-version').read_text().strip()
             return result, ran
+
+    # The package's own install.sh and what it installs, every path it writes or asks about moved under the invented host, and the commands it runs there.
+    def with_the_real_install(self, root, folder):
+        source = ROOT / 'docker/messages-server/systemd'
+        for name in ['install.sh', 'uninstall.sh', 'update.sh', 'messages-server.service', 'messages-server-update.service', 'messages-server-update.timer', 'google.conf']:
+            text = (source / name).read_text()
+            if name == 'install.sh':
+                for host in ['/opt/messages-server', '/etc/messages-server', '/etc/systemd/system', '/run/systemd/system', '/etc/opt/chrome', '/etc/apt', '/etc/ssl/certs',
+                             '/etc/pki', '/usr/local/bin', '/usr/share/zoneinfo', '/usr/share/keyrings']:
+                    text = text.replace(host, str(root / host.lstrip('/')))
+            (folder / name).write_text(text)
+        for helper in ['messenger-helper', 'instagram-helper', 'messages-tailnet', 'mlink']:
+            (folder / helper).write_text('#!/bin/sh\n')
+            (folder / helper).chmod(0o755)
+        for host in ['etc/systemd/system', 'run/systemd/system', 'usr/share/zoneinfo', 'etc/ssl/certs', 'usr/local/bin']:
+            (root / host).mkdir(parents=True)
+        (root / 'etc/ssl/certs/ca-certificates.crt').write_text('synthetic')
+        never = '#!/bin/sh\necho "$0 is not for a check" >&2\nexit 97\n'
+        return {'systemctl': SYSTEMCTL, 'uname': '#!/bin/sh\necho x86_64\n', 'ldconfig': '#!/bin/sh\necho libicuuc.so.76 libssl.so.3\n', 'getent': '#!/bin/sh\nexit 0\n',
+                'chown': '#!/bin/sh\nexit 0\n', 'sleep': '#!/bin/sh\nexit 0\n', 'journalctl': '#!/bin/sh\nexit 0\n', 'dnf': never, 'useradd': never, 'groupadd': never}
 
     def test_an_older_release_is_refused_unless_allowed(self):
         result, ran = self.run_update('0.1.599')
         self.assertNotEqual(result.returncode, 0)
         self.assertIsNone(ran)
-        self.assertIn('0.1.599, older than the installed 0.1.600; nothing was updated', result.stderr)
+        self.assertIn('0.1.599, older than the installed 0.1.600; the server was not updated', result.stderr)
         result, ran = self.run_update('0.1.599', allow_older=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(ran, 'messages-server-0.1.599-linux-x64')
@@ -1609,6 +1820,70 @@ class UpdateChecks(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(self.chrome_upgraded)
                 self.assertIn(said, result.stderr)
+
+    # The other way round: a release that can't be taken, which can last as long, holds back no Chrome, and the run still fails for it.
+    def test_a_failing_release_keeps_chromes_update_and_fails_the_run(self):
+        chrome = {'google-chrome.sources': CHROME_SOURCES}
+        for label, given, said in [('an older release', dict(version='0.1.599'), 'older than the installed 0.1.600'),
+                                   ('an address that answers nothing', dict(version='0.1.601', served_as='nothing'), 'could not fetch'),
+                                   ('a package that does not open', dict(version='0.1.601', served_as='not an archive'), 'could not be opened')]:
+            with self.subTest(label):
+                result, ran = self.run_update(**given, sources=chrome)
+                self.assertTrue(self.chrome_upgraded, result.stdout + result.stderr)
+                self.assertIn('Google Chrome is now', result.stdout)
+                self.assertIsNone(ran)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(said, result.stderr)
+                self.assertNotIn('nothing to do', result.stdout)
+                # Both failing is said of both; a host without Google fails for the release alone.
+                result, ran = self.run_update(**given, sources=chrome, APT_OFFLINE='1')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.chrome_upgraded)
+                self.assertIn(said, result.stderr)
+                self.assertIn('could not refresh', result.stderr)
+                result, ran = self.run_update(**given)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIsNone(ran)
+                self.assertNotIn('nothing to do', result.stdout)
+
+    # The owner may have moved the server elsewhere: one they stopped takes the release and is neither started nor set to start with the host again.
+    def test_an_update_leaves_a_server_its_owner_stopped_stopped(self):
+        # A stop that ran out of time is one too, though systemd calls that server failed.
+        for server in [('inactive', 'enabled'), ('inactive', 'disabled'), ('deactivating', 'enabled'), ('failed', 'disabled'), ('failed', 'enabled', 'timeout')]:
+            with self.subTest(server=server):
+                result, ran = self.run_update('0.1.601', server=server)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(ran, '0.1.601')
+                self.assertEqual((self.systemd['active'], self.systemd['enabled']), server[:2])
+                self.assertFalse([call for call in self.systemd['calls'] if call in ['start messages-server', 'enable messages-server']])
+                self.assertIn('stays stopped', result.stdout)
+        # Chrome's update alone starts it no more than the release does.
+        result, _ = self.run_update('0.1.601', release=False, sources={'google-chrome.sources': CHROME_SOURCES}, server=('inactive', 'enabled'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.chrome_upgraded)
+        self.assertEqual(self.systemd['active'], 'inactive')
+
+    # A night made up at boot runs once the server's own start is over, so a server yet to start is not taken for a stopped one.
+    def test_an_update_at_boot_waits_for_the_servers_start(self):
+        unit = (ROOT / 'docker/messages-server/systemd/messages-server-update.service').read_text()
+        self.assertIn('messages-server.service', re.search(r'^After=(.*)$', unit, re.M).group(1).split())
+
+    def test_an_update_starts_a_server_that_was_running_or_kept_failing(self):
+        # Failing is not the owner's doing, and a newer release can be what mends it.
+        for server in [('active', 'enabled'), ('active', 'disabled'), ('activating', 'enabled'), ('failed', 'enabled')]:
+            with self.subTest(server=server):
+                result, ran = self.run_update('0.1.601', server=server)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(ran, '0.1.601')
+                # Whether it starts with the host stays as its owner set it.
+                self.assertEqual((self.systemd['active'], self.systemd['enabled']), ('active', server[1]))
+        # An install by hand is asked for: it starts the server, stopped before or not.
+        for server in [('inactive', 'disabled'), ('active', 'enabled')]:
+            with self.subTest(server=server, by_hand=True):
+                result, ran = self.run_update('0.1.601', server=server, by_hand=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(ran, '0.1.601')
+                self.assertEqual((self.systemd['active'], self.systemd['enabled']), ('active', 'enabled'))
 
     def test_a_chrome_that_is_not_whole_is_not_updated(self):
         for status in NOT_WHOLE:

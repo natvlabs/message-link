@@ -24,6 +24,8 @@ type logger struct {
 	mu      sync.Mutex
 	file    *os.File
 	written int64
+	// The person turned diagnostics off: nothing is written until it is on again.
+	off bool
 }
 
 var diagnostics = &logger{}
@@ -41,6 +43,23 @@ func logPath() string {
 		return ""
 	}
 	return filepath.Join(root, "helper.log")
+}
+
+// Follows the person's diagnostics switch while the helper runs (log.record). The file stays open while it is off, so the
+// run's lines stay in one log; a helper started with it off opens one only now.
+func recordLog(on bool) {
+	diagnostics.mu.Lock()
+	diagnostics.off = !on
+	opened := diagnostics.file != nil
+	diagnostics.mu.Unlock()
+	if on && !opened {
+		openLog()
+	}
+}
+
+// The switch as the app starts the helper, before the first line: off leaves the last run's log as it is.
+func startLog() {
+	recordLog(os.Getenv("MESSAGELINK_DIAGNOSTICS") != "off")
 }
 
 func openLog() {
@@ -69,7 +88,7 @@ func openLog() {
 func logf(format string, args ...any) {
 	diagnostics.mu.Lock()
 	defer diagnostics.mu.Unlock()
-	if diagnostics.file == nil || diagnostics.written > logLimit {
+	if diagnostics.file == nil || diagnostics.off || diagnostics.written > logLimit {
 		return
 	}
 	line := time.Now().Format("15:04:05.000") + " " + fmt.Sprintf(format, args...) + "\n"

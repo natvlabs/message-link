@@ -39,6 +39,9 @@ internal static class XInputTranslator
     /// <summary>The keysym the shift key makes (used to type a shifted character).</summary>
     public const int ShiftKeysym = ShiftL;
 
+    /// <summary>The keysyms of the modifiers a key event can press.</summary>
+    public static IReadOnlyList<int> ModifierKeysyms { get; } = [ShiftL, ControlL];
+
     private static readonly Dictionary<string, int> ControlKeys = new(StringComparer.Ordinal)
     {
         ["Enter"] = Return, ["Tab"] = Tab, ["Backspace"] = BackSpace, ["Delete"] = Delete, ["Escape"] = Escape,
@@ -181,18 +184,32 @@ internal sealed class XInputRunner(IXDisplay display)
                     if (action.B != 0) buttonsDown.Add(action.A); else buttonsDown.Remove(action.A);
                     break;
                 case XActionKind.Key:
-                    if (display.Keyboard.Find(action.A, 0) is > 0 and var keycode)
-                    {
-                        display.Key(keycode, action.B != 0);
-                        if (action.B != 0) keysDown.Add(keycode); else keysDown.Remove(keycode);
-                    }
+                    if (display.Keyboard.Find(action.A, 0) is not (> 0 and var keycode)) break;
+                    if (action.B != 0) { display.Key(keycode, true); keysDown.Add(keycode); }
+                    // A modifier goes up with the key it was pressed for: let go first, only the key's own release
+                    // comes, naming no modifier.
+                    else { Lift(keycode); LiftModifiers(); }
                     break;
                 case XActionKind.Text:
+                    // Whatever release was lost before it, no key is held under typed text: a password would go in with
+                    // the wrong case.
+                    LiftModifiers();
                     if (action.Text is { } text) await TypeAsync(text, cancellationToken).ConfigureAwait(false);
                     break;
             }
         }
         display.Sync();
+    }
+
+    // A key this runner holds goes up; one it does not hold is left alone.
+    private void Lift(int keycode)
+    {
+        if (keysDown.Remove(keycode)) display.Key(keycode, false);
+    }
+
+    private void LiftModifiers()
+    {
+        foreach (var modifier in XInputTranslator.ModifierKeysyms) Lift(display.Keyboard.Find(modifier, 0));
     }
 
     private async Task TypeAsync(string text, CancellationToken cancellationToken)

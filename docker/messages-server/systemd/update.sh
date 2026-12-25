@@ -11,8 +11,9 @@
 #   - a newer stable Google Chrome, when Google is on here (install.sh --google): Chrome is replaced only while the
 #     server is stopped, since a running Chrome whose files were replaced cannot start its next renderer.
 #
-# A failed download or check changes nothing. The server's stop lets pending sends finish (up to 60 s), and its start
-# resumes the same accounts, paced as after any restart.
+# A failed download or check changes nothing. Either of the two failing leaves the other to go in, and fails the run at
+# its end. A server its owner stopped takes both and stays stopped. The server's stop lets pending sends finish (up to
+# 60 s), and its start resumes the same accounts, paced as after any restart.
 set -eu
 
 app=/opt/messages-server
@@ -61,43 +62,48 @@ trap finish EXIT
 trap 'exit 1' HUP INT TERM
 
 # ---- A newer release, downloaded and checked before anything is stopped. ----
+# In a shell of its own, so that whatever fails in it ends the release alone: Chrome is still updated below, and the run
+# fails at its end. What it found is in the two files it writes last.
+releasefailed=no
+set +e
+(
+set -e
 package=""
-want=""
 if [ -n "$url" ]; then
     case "$url" in
         https://*) ;;
-        *) fail "MESSAGES_RELEASE_URL in $settings is not an https:// address; nothing was updated." ;;
+        *) fail "MESSAGES_RELEASE_URL in $settings is not an https:// address; the server was not updated." ;;
     esac
     command -v curl >/dev/null 2>&1 || fail "curl is missing; install it (apt-get install curl) for updates."
     command -v ssh-keygen >/dev/null 2>&1 || fail "ssh-keygen is missing; install it (apt-get install openssh-client) for updates."
     curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 120 -o "$work/package.sha256" "$url.sha256" \
-        || fail "could not fetch $url.sha256; nothing was updated."
+        || fail "could not fetch $url.sha256; the server was not updated."
     want=$(cut -d ' ' -f 1 "$work/package.sha256" | head -n 1 | tr 'A-F' 'a-f')
     case "$want" in
-        *[!0-9a-f]*|'') fail "$url.sha256 does not hold a SHA-256; nothing was updated." ;;
+        *[!0-9a-f]*|'') fail "$url.sha256 does not hold a SHA-256; the server was not updated." ;;
     esac
-    [ "${#want}" -eq 64 ] || fail "$url.sha256 does not hold a SHA-256; nothing was updated."
+    [ "${#want}" -eq 64 ] || fail "$url.sha256 does not hold a SHA-256; the server was not updated."
     have=$(cat "$app/.package-sha256" 2>/dev/null || true)
     if [ "$want" = "$have" ]; then
         say "the installed release is the newest."
     else
         curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 1800 -o "$work/package.tar.gz" "$url" \
-            || fail "could not download $url; nothing was updated."
-        echo "$want  $work/package.tar.gz" | sha256sum -c --status - || fail "the download does not match its .sha256; nothing was updated."
+            || fail "could not download $url; the server was not updated."
+        echo "$want  $work/package.tar.gz" | sha256sum -c --status - || fail "the download does not match its .sha256; the server was not updated."
         curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 120 -o "$work/package.tar.gz.sig" "$url.sig" \
-            || fail "could not fetch $url.sig; nothing was updated."
+            || fail "could not fetch $url.sig; the server was not updated."
         printf 'message-link-release %s\n' "$signer" > "$work/allowed-signers"
         ssh-keygen -Y verify -f "$work/allowed-signers" -I message-link-release -n message-link-package -s "$work/package.tar.gz.sig" \
-            < "$work/package.tar.gz" >/dev/null 2>&1 || fail "the download is not signed by the release key; nothing was updated."
+            < "$work/package.tar.gz" >/dev/null 2>&1 || fail "the download is not signed by the release key; the server was not updated."
         mkdir "$work/package"
-        tar -xzf "$work/package.tar.gz" -C "$work/package" --no-same-owner
+        tar -xzf "$work/package.tar.gz" -C "$work/package" --no-same-owner || fail "the download could not be opened; the server was not updated."
         for folder in "$work/package"/messages-server-*-linux-x64; do
             [ -x "$folder/install.sh" ] && [ -x "$folder/messages-server" ] || continue
             # One package, one version: a download holding two is not one the release made.
-            [ -z "$package" ] || fail "the download holds more than one package; nothing was updated."
+            [ -z "$package" ] || fail "the download holds more than one package; the server was not updated."
             package="$folder"
         done
-        [ -n "$package" ] || fail "the download is not a Message Link Server package; nothing was updated."
+        [ -n "$package" ] || fail "the download is not a Message Link Server package; the server was not updated."
         # The version is the package's top folder, which the signature covers. An older release than the one installed (install.sh keeps
         # its version in .package-version) is refused: an address serving an earlier signed release, with a hole since fixed, must not
         # move the server back. MESSAGES_ALLOW_OLDER=1 in $settings lets a deliberate rollback through while it is there.
@@ -108,7 +114,7 @@ if [ -n "$url" ]; then
             *.*.*) ;;
             *) version="" ;;
         esac
-        [ -n "$version" ] || fail "the download's version is not three numbers; nothing was updated."
+        [ -n "$version" ] || fail "the download's version is not three numbers; the server was not updated."
         # Builds of one version (each build of main between releases) are told apart by the commit time every entry of the package carries
         # (package-linux.sh), the top folder's included; install.sh keeps the installed one's in .package-built.
         built=$(stat -c %Y "$package")
@@ -124,13 +130,24 @@ if [ -n "$url" ]; then
             version="$version (an earlier build)"
         fi
         if [ "$older" = yes ]; then
-            [ "$allow_older" = 1 ] || fail "the release at $url is $version, older than the installed $installed; nothing was updated (MESSAGES_ALLOW_OLDER=1 in $settings allows it)."
+            [ "$allow_older" = 1 ] || fail "the release at $url is $version, older than the installed $installed; the server was not updated (MESSAGES_ALLOW_OLDER=1 in $settings allows it)."
             say "the release at $url is $version, older than the installed $installed; MESSAGES_ALLOW_OLDER=1 allows it."
         fi
         say "a newer release is ready: $(basename "$package")."
+        printf '%s\n' "$want" > "$work/want"
+        printf '%s\n' "$package" > "$work/ready"
     fi
 else
     say "no release address in $settings; the server itself is not updated (see the comments in that file)."
+fi
+)
+[ "$?" -eq 0 ] || releasefailed=yes
+set -e
+package=""
+want=""
+if [ "$releasefailed" = no ] && [ -e "$work/ready" ]; then
+    package=$(cat "$work/ready")
+    want=$(cat "$work/want")
 fi
 
 # ---- A newer Google Chrome, when Google is on. ----
@@ -168,7 +185,7 @@ if [ -e "$dropin" ] && command -v apt-get >/dev/null 2>&1 && packages_installed 
 fi
 
 if [ -z "$package" ] && [ "$chrome" = no ]; then
-    [ "$chromefailed" = no ] || exit 1
+    [ "$chromefailed$releasefailed" = nono ] || exit 1
     say "nothing to do."
     exit 0
 fi
@@ -209,4 +226,4 @@ elif [ "$running" = yes ]; then
     systemctl start messages-server || fail "the server did not start; see journalctl -u messages-server."
     say "the server is running again."
 fi
-[ "$chromefailed" = no ] || exit 1
+[ "$chromefailed$releasefailed" = nono ] || exit 1

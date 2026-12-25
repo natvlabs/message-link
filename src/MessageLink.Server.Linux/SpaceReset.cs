@@ -4,14 +4,14 @@ using MessageLink.Server;
 namespace MessageLink.Server.Linux;
 
 /// <summary>
-/// <c>messages-server --reset-space</c>: removes the server's shared state, so a PC can move its own choices into an
-/// empty space and the server adopts that PC's key. It removes every row of <c>Server/shared.db</c> (a new file with a
-/// new epoch and no rows takes its place, its <c>-wal</c> and <c>-shm</c> go) and <c>Server/space.protected</c>
-/// together, and nothing else: no session, no key, no paired device, no helper's data, no log. The shared state is a
-/// copy of what the person chose, which an older version's app on a PC (its own stores, never deleted) holds the other way round, so
-/// this is the one place a server's choices are thrown away, and it asks for it. The one thing the new file keeps is
-/// the <c>retired</c> table: a device whose answer to a scheduled create was lost replays it later, and a space that
-/// had forgotten the message had gone would send it a second time.
+/// <c>messages-server --reset-space</c>: removes the server's shared state, so the server starts over with an empty
+/// space. It removes every row of <c>Server/shared.db</c> (a new file with a new epoch and no rows takes its place, its
+/// <c>-wal</c> and <c>-shm</c> go) and <c>Server/space.protected</c> together, and nothing else: no session, no key, no
+/// paired device, no helper's data, no log. A device drops its copy of the old rows when it next connects and finds
+/// another epoch (only a change of its own that never reached the server is sent), and no app can put them back, so
+/// this is the one place a person's choices are thrown away everywhere: it says so, and asks for it. The one thing the
+/// new file keeps is the <c>retired</c> table: a device whose answer to a scheduled create was lost replays it later,
+/// and a space that had forgotten the message had gone would send it a second time.
 /// </summary>
 /// <remarks>
 /// Only while the data folder's server is not running (it takes the same <see cref="ServerLease"/> the server holds, so
@@ -87,7 +87,8 @@ internal static class SpaceReset
                 return new(3, Refused, "sends_waiting");
             }
             output.WriteLine("This removes everything this server keeps of your choices: merges, labels, drafts, names, pins, saved messages and the other shared settings.");
-            output.WriteLine("Sign-ins, keys, paired devices and the other devices' own data are not touched. Your PC keeps its own copy and can move it in again.");
+            output.WriteLine("Every PC and phone removes them too when it next connects. Only a backup made before this can bring them back.");
+            output.WriteLine("Sign-ins, keys and paired devices are not touched.");
             output.WriteLine("Only a list of scheduled messages that have already gone is kept, so that none of them can be sent a second time.");
             output.Write($"Type {Confirmation} to remove them, or anything else to stop: ");
             output.Flush();
@@ -103,7 +104,7 @@ internal static class SpaceReset
             var beside = database + ".new";
             // The new file is whole before anything of the old one goes, so a stop at any point leaves the old database
             // (whose -wal the retired read emptied into it) or the new one with the record. Kept private: the person
-            // had choices here, and a receipt sent on a default before they move theirs in cannot be taken back.
+            // had choices here, and a receipt sent on a default before they choose again cannot be taken back.
             try { if (File.Exists(database)) SharedStateStore.CreateFresh(beside, retired, keepPrivate: true); }
             catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or SqliteException)
             {
@@ -141,7 +142,7 @@ internal static class SpaceReset
                 output.WriteLine("Some files could not be removed, so this is not finished. Run it again once the server is stopped.");
                 return new(3, Failed, "files", removed);
             }
-            output.WriteLine(removed == 0 ? "There was nothing to remove: the server's shared state is already empty." : "Done. The server's shared state is empty. Start the server, then move your PC's choices in.");
+            output.WriteLine(removed == 0 ? "There was nothing to remove: the server's shared state is already empty." : "Done. The server's shared state is empty. Start the server again.");
             return new(0, Done, "none", removed);
         }
     }

@@ -38,8 +38,9 @@ internal sealed class LinuxServerRun(string root, LinuxServerKeys keys, LinuxSer
     /// <summary>
     /// The home network: TLS with a self-signed certificate the client pins, a one-time pairing code for a new device
     /// and a token per device, sealed with the server's own key. On the stop, new requests are refused and those
-    /// already taken get the sends' bound. The server's own page is on when <c>MESSAGES_ADMIN_PASSWORD</c> is set (read
-    /// here and handed on, never kept in the options, whose text would print it).
+    /// already taken get the sends' bound. The server's own page is on: with <c>MESSAGES_ADMIN_PASSWORD</c> when it is
+    /// set (read here and handed on, never kept in the options, whose text would print it), else with the password
+    /// chosen on the page, or, before one is, asking for the setup code from the container's output.
     /// </summary>
     /// <param name="restart">Stops the run so it starts again in this process (a restore or a reset from the page,
     /// applied before anything opens); false when it cannot.</param>

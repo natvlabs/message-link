@@ -166,6 +166,11 @@ internal static class SpaceResetChecks
             && SpaceReset.Files.Contains(Path.Combine("Server", "shared.db-shm")) && SpaceReset.Files.Contains(Path.Combine("Server", "space.protected")));
         Check(!File.Exists(Path.Combine(root.Path, "host.lock")) || File.ReadAllText(Path.Combine(root.Path, "host.lock")) == "KEEP-host.lock", "the lock file changed");
         Check(output.ToString().Contains("Type RESET to remove them", StringComparison.Ordinal) && output.ToString().Contains("Done.", StringComparison.Ordinal));
+        // Every device drops its copy at its next sync of the new space, and no app can put one back: said before the
+        // word is typed, with the one way back there is.
+        var warned = output.ToString()[..output.ToString().IndexOf("Type RESET", StringComparison.Ordinal)];
+        Check(warned.Contains("when it next connects", StringComparison.Ordinal) && warned.Contains("Only a backup made before this", StringComparison.Ordinal), warned);
+        Check(!output.ToString().Contains("own copy", StringComparison.Ordinal) && !Regex.IsMatch(output.ToString(), "\\bmove\\b"), "the reset promises a way back that no app has");
         Check(SpaceReset.LogLine(outcome) == "space reset outcome=done reason=none files=4");
         // Again: the empty database is replaced by another empty one (a new epoch), and nothing else is touched.
         var again = Run(root, "RESET\n");
@@ -299,11 +304,15 @@ internal static class SpaceResetChecks
         Check(script.Contains("--reset-space", StringComparison.Ordinal) && script.Contains("RESET", StringComparison.Ordinal), "the installer does not say how to reset");
         var readme = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker", "messages-server", "README.md"));
         Check(readme.Contains("docker run --rm -it", StringComparison.Ordinal) && readme.Contains("--reset-space", StringComparison.Ordinal));
-        // The reset runs from the image the container itself runs, with no network, and the person is told to keep
-        // every other device closed until the move is done.
-        foreach (var text in new[] { readme, script })
+        // The reset runs from the image the container itself runs, with no network, and the person is told that every
+        // device loses the choices too and that a backup made first is the way back.
+        var section = Regex.Match(readme, "^## Starting the shared choices over\n.*?(?=^## )", RegexOptions.Multiline | RegexOptions.Singleline).Value;
+        var printed = script[script.IndexOf("echo \"Fresh start", StringComparison.Ordinal)..];
+        foreach (var text in new[] { section, printed })
             Check(text.Contains("--network none", StringComparison.Ordinal) && text.Contains("docker inspect -f '{{.Config.Image}}'", StringComparison.Ordinal)
-                && text.Contains("other device", StringComparison.Ordinal) && !text.Contains("messages-server:local --reset-space", StringComparison.Ordinal), "the reset command or its warning");
+                && Regex.IsMatch(text, "every\\s+device\\s+when\\s+it\\s+next\\s+connects") && text.Contains("backup", StringComparison.Ordinal)
+                && !text.Contains("messages-server:local --reset-space", StringComparison.Ordinal), "the reset command or its warning");
+        Check(!section.Contains("writes its own choices", StringComparison.Ordinal), "the README says a device puts its choices back");
         // Nothing here builds an image or touches Docker.
         var code = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "MessageLink.Server.Linux", "SpaceReset.cs"));
         Check(!Regex.IsMatch(code, @"AppLog|Process\.Start|Console\.", RegexOptions.None), "the reset logs through the server's log or runs a process");
