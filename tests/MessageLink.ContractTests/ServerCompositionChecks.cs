@@ -557,6 +557,7 @@ internal static class ServerCompositionChecks
                 Check(ReferenceEquals(served.ClientState, clientState) && ReferenceEquals(services.GetRequiredService<IClientBusy>(), clientState)
                     && ReferenceEquals(services.GetRequiredService<IAppPresence>(), clientState) && Holds(clientState, layout.ClientState), name + ": client state");
                 Check(Holds(services.GetRequiredService<MessagingRouter>(), clientState.Reading) && Holds(services.GetRequiredService<TypingRouter>(), clientState.Reading)
+                    && Holds(services.GetRequiredService<MediaRouter>(), clientState.Reading)
                     && ReferenceEquals(services.GetRequiredService<IChatReader>(), services.GetRequiredService<MessagingRouter>()), name + ": the routers do not read the host's private reading");
                 // The diagnostics, the incoming cards, the unarchive over the server's own state.db rows, the schedule
                 // and the saved photos are the server's.

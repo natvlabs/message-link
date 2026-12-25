@@ -10,8 +10,8 @@ public enum ReadService { GoogleMessages, Messenger, Instagram, GoogleVoice }
 /// On by default: a service is read privately until the person turns it off (SharedPrivateReading in Client). With a
 /// service on, opening and reading its conversations sends no read marker and the composer sends no typing; the
 /// conversation is read on Message Link devices only (<see cref="ReadHereMarks"/>), so the service and the other person
-/// still see it unread. What the user asks for by name —
-/// a notification's Mark read, the conversation menu's Send read receipt, the console's /read — still tells the service.
+/// still see it unread, and a message sent there marks nothing read either. What the user asks for by name
+/// (a notification's Mark read, the conversation menu's Send read receipt, the console's /read) still tells the service.
 /// The rule itself is enforced in one place, <see cref="PrivateReadingGate"/>; this holds the choice and the counts.
 /// </summary>
 /// <remarks>Thread-safe: reads happen on helper and pool threads as well as the interface thread.</remarks>

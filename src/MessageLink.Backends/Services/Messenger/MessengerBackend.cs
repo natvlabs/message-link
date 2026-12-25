@@ -927,9 +927,13 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     // Text messages. A send whose outcome the helper could not confirm is reported as unknown, never retried: the
     // outbox keeps it pending until the message itself arrives.
     public Task<SendReceipt> SendTextAsync(string chatId, string text, CancellationToken cancellationToken = default)
-        => SendTextCoreAsync(chatId, text, null, cancellationToken);
+        => SendTextAsync(chatId, text, false, cancellationToken);
 
-    private async Task<SendReceipt> SendTextCoreAsync(string chatId, string text, string? replyTo, CancellationToken cancellationToken)
+    // A send can also tell Facebook the conversation was read, which the helper does only when marksRead says so.
+    public Task<SendReceipt> SendTextAsync(string chatId, string text, bool marksRead, CancellationToken cancellationToken)
+        => SendTextCoreAsync(chatId, text, null, marksRead, cancellationToken);
+
+    private async Task<SendReceipt> SendTextCoreAsync(string chatId, string text, string? replyTo, bool marksRead, CancellationToken cancellationToken)
     {
         MessengerLog.Write($"send chat={MessengerLog.Tag(chatId)} length={text.Length} reply={replyTo is not null} connected={helper is not null} {MessageLink.Presentation.Services.TypingPings.Shared.Field(chatId)}");
         ThrowIfRestarting();
@@ -943,6 +947,7 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
                 chatId = Models.Native(chatId),
                 text,
                 replyTo = replyTo is null ? "" : Models.Native(replyTo),
+                marksRead,
             }, cancellationToken);
         }
         catch (OperationCanceledException) { MessengerLog.Write("send cancelled"); throw; }
@@ -1078,7 +1083,9 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     };
 
     public Task<SendReceipt> ReplyAsync(string chatId, string messageId, string text, CancellationToken cancellationToken = default)
-        => SendTextCoreAsync(chatId, text, messageId, cancellationToken);
+        => ReplyAsync(chatId, messageId, text, false, cancellationToken);
+    public Task<SendReceipt> ReplyAsync(string chatId, string messageId, string text, bool marksRead, CancellationToken cancellationToken)
+        => SendTextCoreAsync(chatId, text, messageId, marksRead, cancellationToken);
 
     public async Task ReactAsync(string chatId, string messageId, string reaction, bool remove, CancellationToken cancellationToken = default)
     {
@@ -1206,7 +1213,10 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     private static readonly HelperMediaTransfer.Stage BatchStage = (index, offset, data) =>
         ("ui.mediaBatchStage", new { index, offset, reset = index == 0 && offset == 0, data });
 
-    public async Task<SendReceipt> SendBatchAsync(string chatId, IReadOnlyList<AttachmentFile> files, CancellationToken cancellationToken = default)
+    public Task<SendReceipt> SendBatchAsync(string chatId, IReadOnlyList<AttachmentFile> files, CancellationToken cancellationToken = default)
+        => SendBatchAsync(chatId, files, false, cancellationToken);
+
+    public async Task<SendReceipt> SendBatchAsync(string chatId, IReadOnlyList<AttachmentFile> files, bool marksRead, CancellationToken cancellationToken)
     {
         ThrowIfRestarting();
         if (!CanSendBatch(chatId, files)) throw new SendException(false, $"Messenger can group two to ten still photos at a time.");
@@ -1227,6 +1237,7 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
                 {
                     chatId = Models.Native(chatId),
                     files = files.Select(file => new { name = Path.GetFileName(file.Name), mime = file.MimeType }).ToArray(),
+                    marksRead,
                 }, token);
                 var outcome = result.TryGetProperty("outcome", out var state) ? state.GetString() : null;
                 if (outcome != "accepted") throw new SendException(true, $"Messenger did not confirm the photo set. Check the conversation before sending it again.");
@@ -1263,7 +1274,10 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
         }
     }
 
-    public async Task<SendReceipt> SendAsync(string chatId, AttachmentFile file, CancellationToken cancellationToken = default, string? caption = null)
+    public Task<SendReceipt> SendAsync(string chatId, AttachmentFile file, CancellationToken cancellationToken = default, string? caption = null)
+        => SendAsync(chatId, file, caption, false, cancellationToken);
+
+    public async Task<SendReceipt> SendAsync(string chatId, AttachmentFile file, string? caption, bool marksRead, CancellationToken cancellationToken)
     {
         ThrowIfRestarting();
         var permission = await GetFilePermissionAsync(chatId, file, cancellationToken);
@@ -1289,6 +1303,7 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
                     // A recording's length, which an encrypted conversation carries with the message; zero for any
                     // other file.
                     seconds = file.IsVoiceNote ? file.DurationSeconds ?? 0 : 0,
+                    marksRead,
                 }, token);
                 var outcome = result.TryGetProperty("outcome", out var state) ? state.GetString() : null;
                 if (outcome != "accepted")

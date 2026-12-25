@@ -19,6 +19,7 @@ internal static class PrivateReadingChecks
         await TypingPerServiceAsync();
         await ExplicitStillSendsAsync();
         await UngatedCallsRefusedAsync();
+        await SendsFollowTheChoiceAsync();
         await LocalReadStateAsync();
         await MergedMembersFollowOwnSettingAsync();
         Wiring();
@@ -166,6 +167,56 @@ internal static class PrivateReadingChecks
         Check(reading.Summary() == " private_reading=instagram reads_withheld=0 typing_withheld=0 reads_explicit=1 refused=3");
         Console.WriteLine("PASS A read or typing start that reaches a service's router without passing the gate is refused and logged");
     }
+
+    // Messenger's own apps read a chat by sending in it, so its helper is told with each send whether this one may. The
+    // routers are the server's over the real Messenger backend, whose helper is a stand-in that keeps what it is asked.
+    private static async Task SendsFollowTheChoiceAsync()
+    {
+        await using var idle = new TestKit.IdleBackends();
+        var asked = new List<(string Method, bool? MarksRead)>();
+        idle.Messenger.Helper.Launcher = new FakeHelper((method, parameters, _) =>
+        {
+            if (method.StartsWith("ui.send", StringComparison.Ordinal))
+                lock (asked) asked.Add((method, parameters.TryGetProperty("marksRead", out var said) ? said.GetBoolean() : null));
+            return Task.FromResult<object?>(method switch
+            {
+                "hello" => new { protocol = 4 },
+                "session" => new { cookies = new { c_user = "1" } },
+                "ui.chats" => System.Text.Json.JsonDocument.Parse("[]").RootElement,
+                "ui.mediaStage" or "ui.mediaBatchStage" => new { next = 3 },
+                _ => new { id = "sent", outcome = "accepted" },
+            });
+        });
+        await idle.Messenger.ConnectAsync(new() { ["c_user"] = "1" });
+        var reading = new PrivateReading(PrivateReading.All);
+        var owners = idle.Owners();
+        async Task<bool?[]> SentAsync(PrivateReading? choice)
+        {
+            asked.Clear();
+            var messaging = new MessageLink.App.Services.Messenger.MessagingRouter(owners, choice);
+            var media = new MessageLink.App.Services.Messenger.MediaRouter(owners, null!, null!, reading: choice);
+            await messaging.SendTextAsync("messenger:7", "words");
+            await messaging.ReplyAsync("messenger:7", "messenger:m1", "words");
+            await media.SendAsync("messenger:7", Photo("one.jpg"));
+            await media.SendBatchAsync("messenger:7", [Photo("one.jpg"), Photo("two.jpg")]);
+            Check(asked.Select(call => call.Method).SequenceEqual(["ui.sendText", "ui.sendText", "ui.sendMedia", "ui.sendMediaBatch"]));
+            return [.. asked.Select(call => call.MarksRead)];
+        }
+        Check((await SentAsync(reading)).All(said => said is false));
+        // Another service's choice is not Messenger's.
+        reading.Set(ReadService.GoogleMessages, false);
+        Check((await SentAsync(reading)).All(said => said is false));
+        reading.Set(ReadService.Messenger, false);
+        Check((await SentAsync(reading)).All(said => said is true));
+        // A scheduled message goes with nobody looking. The next one a person sends is theirs again.
+        Check((await PrivateReadingGate.RunScheduledAsync(() => SentAsync(reading))).All(said => said is false));
+        Check((await SentAsync(reading)).All(said => said is true));
+        // A router that was given no choice does not know, so nothing is read.
+        Check((await SentAsync(null)).All(said => said is false));
+        Console.WriteLine("PASS A Messenger send may mark its chat read only while private reading is off for Messenger, and a scheduled one never does");
+    }
+
+    private static AttachmentFile Photo(string name) => new(name, "image/jpeg", 3, _ => Task.FromResult<Stream>(new MemoryStream([1, 2, 3])));
 
     // The caller's side as ConversationView does it for an open conversation: pending read, the marker, acknowledged.
     private static async Task ReadAsViewDoesAsync(ChatListViewModel chats, IReadStateWriter reads, ChatSummary chat)

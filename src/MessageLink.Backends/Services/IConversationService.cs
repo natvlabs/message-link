@@ -58,6 +58,10 @@ internal interface IConversationService
     // ---- sending and actions (MessagingRouter) ----
     Task<SendPermission> GetSendPermissionAsync(string chatId, CancellationToken cancellationToken = default);
     Task<SendReceipt> SendTextAsync(string chatId, string text, CancellationToken cancellationToken = default);
+    /// <summary>The routers' send, which says whether it may also mark the conversation read
+    /// (PrivateReadingGate.SendMarksRead). Only a service whose sends can (Messenger's) answers this, the reply and the
+    /// file sends that say it; the plain ones mark nothing read.</summary>
+    Task<SendReceipt> SendTextAsync(string chatId, string text, bool marksRead, CancellationToken cancellationToken) => SendTextAsync(chatId, text, cancellationToken);
     Task EditAsync(string chatId, string messageId, string? originalText, string text, CancellationToken cancellationToken = default)
         => Task.FromException(Cannot(Tag, $"edit a message"));
     Task DeleteAsync(string chatId, string messageId, bool forEveryone, CancellationToken cancellationToken = default)
@@ -66,6 +70,8 @@ internal interface IConversationService
         => Task.FromResult(new MessageActionOptions(false, [], []));
     Task<SendReceipt> ReplyAsync(string chatId, string messageId, string text, CancellationToken cancellationToken = default)
         => Task.FromException<SendReceipt>(Cannot(Tag, $"reply to a message"));
+    Task<SendReceipt> ReplyAsync(string chatId, string messageId, string text, bool marksRead, CancellationToken cancellationToken)
+        => ReplyAsync(chatId, messageId, text, cancellationToken);
     Task ReactAsync(string chatId, string messageId, string reaction, bool remove, CancellationToken cancellationToken = default)
         => Task.FromException(Cannot(Tag, $"react to a message"));
     /// <summary>The conversation described without offering to change it, where the service's own archive is not an
@@ -114,9 +120,14 @@ internal interface IMediaService
     Task<SendPermission> GetFilePermissionAsync(string chatId, AttachmentFile file, CancellationToken cancellationToken = default);
     Task<AttachmentCaptionSupport> GetCaptionSupportAsync(string chatId, AttachmentFile file, CancellationToken cancellationToken = default);
     Task<SendReceipt> SendAsync(string chatId, AttachmentFile file, CancellationToken cancellationToken = default, string? caption = null);
+    /// <summary>As IConversationService's sends that say whether they may mark the conversation read.</summary>
+    Task<SendReceipt> SendAsync(string chatId, AttachmentFile file, string? caption, bool marksRead, CancellationToken cancellationToken)
+        => SendAsync(chatId, file, cancellationToken, caption);
     bool CanSendBatch(string chatId, IReadOnlyList<AttachmentFile> files) => false;
     Task<SendReceipt> SendBatchAsync(string chatId, IReadOnlyList<AttachmentFile> files, CancellationToken cancellationToken = default)
         => throw new NotSupportedException(RoutedWords.NoPhotoSet);
+    Task<SendReceipt> SendBatchAsync(string chatId, IReadOnlyList<AttachmentFile> files, bool marksRead, CancellationToken cancellationToken)
+        => SendBatchAsync(chatId, files, cancellationToken);
     /// <summary>Whether every photo can be drawn when Send is pressed: Google Messages' alone (its copies carry their
     /// receipts).</summary>
     bool DrawsPhotosAtOnce(string chatId, IReadOnlyList<AttachmentFile> files) => false;

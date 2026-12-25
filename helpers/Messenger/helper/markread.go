@@ -81,7 +81,7 @@ func (a *adapter) writeThreadRead(ctx context.Context, key, watermark int64) str
 	if a.client == nil {
 		return "login_required"
 	}
-	if !a.readyToSend(ctx) {
+	if a.executeTasks == nil && !a.readyToSend(ctx) {
 		return "not_connected"
 	}
 	task := a.chats.threadReadTask(key, watermark)
@@ -241,12 +241,6 @@ func (s *store) markReadUpTo(key, watermark int64) bool {
 }
 
 // How far reading through watermark reads: the thread's activity time when no message is newer than the watermark.
-func (s *store) readThrough(key, watermark int64) int64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.readThroughLocked(key, watermark)
-}
-
 func (s *store) readThroughLocked(key, watermark int64) int64 {
 	current, ok := s.threads[key]
 	if !ok || s.newerMessageLocked(key, watermark) {
@@ -257,15 +251,17 @@ func (s *store) readThroughLocked(key, watermark int64) int64 {
 
 func (s *store) newerMessageLocked(key, watermark int64) bool {
 	for _, message := range s.messages[key] {
-		// A hidden Marketplace receipt can never be read up to, so it must not hold the read short of the conversation's
-		// newest moment. Anything else not drawn here (an encrypted poll this build cannot read) still does:
-		// reading here must not tell Facebook it was seen.
-		if !message.unsent && message.timestamp > watermark && !(message.receipt && message.text == "") {
+		if message.holdsRead() && message.timestamp > watermark {
 			return true
 		}
 	}
 	return false
 }
+
+// A hidden Marketplace receipt can never be read up to, so it must not hold the read short of the conversation's
+// newest moment. Anything else not drawn here (an encrypted poll this build cannot read) still does:
+// reading here must not tell Facebook it was seen.
+func (m *message) holdsRead() bool { return !m.unsent && !(m.receipt && m.text == "") }
 
 // How far past the newest message a read is told to Facebook, in milliseconds. An encrypted message brings its own time
 // and not the thread's, which only a thread row says, and usually not before the next connect: a read sent short
@@ -284,14 +280,71 @@ func (s *store) readToTell(key, watermark, now int64) (through, activity int64) 
 	return max(watermark, current.lastActivity, min(watermark+readMargin, now)), max(current.lastActivity-watermark, 0)
 }
 
-// Replying in a conversation reads it, as Messenger's own apps do. The ordinary connection sends that with the
-// message; an encrypted send has no room for it, so Facebook kept every conversation answered from here unread on the
-// web while this helper showed it read. Told after the send, off its path: the message has gone either
-// way, and a lost read marker is only a dot on another device.
-func (a *adapter) readAfterSend(key, at int64) {
+// What a send may tell Facebook was read. Messenger's own apps read a conversation by replying in it, but whether a
+// send from here does is the app's to say (marksRead, decided in PrivateReadingGate): not for a chat read privately,
+// nor for a message going out on a schedule. The zero value tells nothing, and so does an app that doesn't say.
+type sendRead struct {
+	tell bool
+	// The chat's newest activity when the send was asked for: the most the person can have seen.
+	seen int64
+}
+
+// Taken as the send is asked for, before an upload or a reconnect it waits on, so it never covers what arrives meanwhile.
+func (s *store) readForSend(key int64, marksRead bool) sendRead {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if current, ok := s.threads[key]; ok && marksRead {
+		return sendRead{tell: true, seen: current.lastActivity}
+	}
+	return sendRead{tell: marksRead}
+}
+
+// How far a send made at this moment tells Facebook the conversation was read, or zero for nothing to tell.
+func (s *store) readBySend(key int64, read sendRead, at int64) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !read.tell {
+		return 0
+	}
+	if !s.arrivedLocked(key, read.seen, at) {
+		return s.readThroughLocked(key, at)
+	}
+	if current, ok := s.threads[key]; ok && current.readAt >= read.seen {
+		return 0
+	}
+	return read.seen
+}
+
+// Whether somebody else's message came after one moment and by another. Call with the lock held.
+func (s *store) arrivedLocked(key, after, by int64) bool {
+	for _, message := range s.messages[key] {
+		if message.sender != s.self && message.holdsRead() && message.timestamp > after && message.timestamp <= by {
+			return true
+		}
+	}
+	return false
+}
+
+// An ordinary send's request: the message, and in the same request the read it makes, if any (readBySend).
+func sendTasks(message *socket.SendMessageTask, through int64) []socket.Task {
+	tasks := []socket.Task{message}
+	if through > 0 {
+		tasks = append(tasks, &socket.ThreadMarkReadTask{ThreadId: message.ThreadId, SyncGroup: message.SyncGroup, LastReadWatermarkTs: through})
+	}
+	return tasks
+}
+
+// An encrypted send has no room for the read, and without one Facebook keeps a conversation answered from here unread
+// on the web. Told after the send, off its path: the message has gone either way, and a lost read marker is only a dot
+// on another device.
+func (a *adapter) readAfterSend(key int64, read sendRead, at int64) {
+	through := a.chats.readBySend(key, read, at)
+	if through == 0 {
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		a.writeThreadRead(ctx, key, a.chats.readThrough(key, at))
+		a.writeThreadRead(ctx, key, through)
 	}()
 }

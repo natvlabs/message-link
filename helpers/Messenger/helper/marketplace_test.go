@@ -38,7 +38,7 @@ func TestMarketplaceNoticesSurviveRestartAndCardStaysHidden(t *testing.T) {
 		t.Fatal("Marketplace's receipt card must be named hidden")
 	}
 	// Reading the conversation reads past the hidden card: it is never drawn, so it cannot be read up to.
-	if through := a.chats.readThrough(7, 2000); through < 3000 {
+	if through, _ := a.chats.readToTell(7, 2000, 5000); through < 3000 {
 		t.Fatalf("a hidden receipt held the read short: %d", through)
 	}
 	check := func(s *store) {

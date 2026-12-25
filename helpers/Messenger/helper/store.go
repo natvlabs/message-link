@@ -1551,8 +1551,9 @@ func (s *store) chatByKey(key int64) (viewChat, bool) {
 }
 
 // A message this account just sent moves its conversation up the list, whether or not Facebook's reply carried the
-// message row itself. Only the conversation's own activity is touched; no message is invented.
-func (s *store) markSent(key int64, text string, timestamp int64) {
+// message row itself. Only the conversation's own activity is touched; no message is invented. through is how far the
+// send told Facebook the conversation was read (readBySend); a send that told nothing leaves the read position alone.
+func (s *store) markSent(key int64, text string, timestamp, through int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current := s.get(key)
@@ -1561,10 +1562,16 @@ func (s *store) markSent(key int64, text string, timestamp int64) {
 		if text != "" {
 			current.snippet = text
 		}
-		// Sending in a conversation reads it, which is the task that went out with the message.
-		current.readAt = timestamp
 		current.previewOutgoing = true
 	}
+	if through <= 0 {
+		return
+	}
+	// The read went out a moment before the message has its time here, and takes in the message itself.
+	if !s.arrivedLocked(key, through, timestamp) {
+		through = max(through, timestamp)
+	}
+	current.readAt = max(current.readAt, through)
 }
 
 // Call with the lock held. Thread activity can be a few milliseconds ahead of its message,

@@ -370,7 +370,8 @@ internal static class ConversationOwnersChecks
     // A backend answers a member itself or leaves it to the interface's refusing default. A method meant to answer one
     // but named or typed differently, or left internal, would refuse instead without a word, so which members each
     // backend leaves to the defaults is pinned here: each is a refusal or a neutral answer that service gives on
-    // purpose.
+    // purpose. A send named here is the one that says whether it may mark the conversation read, which only Messenger
+    // answers.
     private static void Defaults()
     {
         static string Defaulted(Type backend, Type port) => string.Join(" ", backend.GetInterfaceMap(port).TargetMethods
@@ -379,27 +380,27 @@ internal static class ConversationOwnersChecks
         (Type Backend, Type Port, string Expected)[] table =
         [
             (typeof(MessageLink.App.Services.GoogleMessages.GoogleMessagesBackend), typeof(IConversationService),
-                "AddGroupMembersAsync PeekWholeAsync RemoveGroupMemberAsync RenameGroupAsync StartDirectWithMessageAsync TryTakeUnaskedRead"),
+                "AddGroupMembersAsync PeekWholeAsync RemoveGroupMemberAsync RenameGroupAsync ReplyAsync SendTextAsync StartDirectWithMessageAsync TryTakeUnaskedRead"),
             (typeof(MessageLink.App.Services.GoogleMessages.GoogleMediaBackend), typeof(IMediaService),
-                "CanSendBatch CopyImageToAsync CopyToAsync Original ReadVideoAsync SendBatchAsync"),
+                "CanSendBatch CopyImageToAsync CopyToAsync Original ReadVideoAsync SendAsync SendBatchAsync SendBatchAsync"),
             (typeof(MessageLink.App.Services.Messenger.MessengerBackend), typeof(IConversationService),
                 "GetFrequentContactsAsync PeekWholeAsync ReadHeldAsync StartDirectWithMessageAsync TryTakeUnaskedRead"),
             (typeof(MessageLink.App.Services.Messenger.MessengerBackend), typeof(IMediaService), "DrawsPhotosAtOnce ReadImageAsync ReadVideoAsync"),
             (typeof(MessageLink.App.Services.GoogleVoice.GoogleVoiceBackend), typeof(IConversationService),
                 "AddGroupMembersAsync CanReadWindow GetFrequentContactsAsync GetOptionsAsync LoadLinkPreviewsAsync NoteComposerActivity PeekWholeAsync "
-                + "ReadHeldAsync ReadWindowAsync RemoveGroupMemberAsync RenameGroupAsync SetTypingAsync StartDirectWithMessageAsync TryTakeUnaskedRead"),
-            (typeof(MessageLink.App.Services.GoogleVoice.GoogleVoiceBackend), typeof(IMediaService), "CanSendBatch DrawsPhotosAtOnce ReadImageAsync SendBatchAsync"),
+                + "ReadHeldAsync ReadWindowAsync RemoveGroupMemberAsync RenameGroupAsync ReplyAsync SendTextAsync SetTypingAsync StartDirectWithMessageAsync TryTakeUnaskedRead"),
+            (typeof(MessageLink.App.Services.GoogleVoice.GoogleVoiceBackend), typeof(IMediaService), "CanSendBatch DrawsPhotosAtOnce ReadImageAsync SendAsync SendBatchAsync SendBatchAsync"),
             (typeof(MessageLink.App.Services.Instagram.InstagramBackend), typeof(IConversationService),
                 "AddGroupMembersAsync CanReadWindow DeleteChatAsync GetFrequentContactsAsync GetSettingsAsync LoadLinkPreviewsAsync ReadWindowAsync "
-                + "RemoveGroupMemberAsync RenameGroupAsync SetAsync"),
+                + "RemoveGroupMemberAsync RenameGroupAsync ReplyAsync SendTextAsync SetAsync"),
             (typeof(MessageLink.App.Services.Instagram.InstagramBackend), typeof(IMediaService),
-                "CanSendBatch CopyToAsync DrawsPhotosAtOnce ReadImageAsync ReadVideoAsync SendBatchAsync"),
+                "CanSendBatch CopyToAsync DrawsPhotosAtOnce ReadImageAsync ReadVideoAsync SendAsync SendBatchAsync SendBatchAsync"),
             (typeof(MessageLink.App.Services.Hermes.HermesBackend), typeof(IConversationService),
                 "AddGroupMembersAsync CanReadWindow DeleteAsync DeleteChatAsync EditAsync GetFrequentContactsAsync GetOptionsAsync GetSettingsAsync Health LoadLinkPreviewsAsync "
-                + "NoteComposerActivity PeekWholeAsync ReactAsync ReadHeldAsync ReadWindowAsync RemoveGroupMemberAsync RenameGroupAsync ReplyAsync SetAsync "
+                + "NoteComposerActivity PeekWholeAsync ReactAsync ReadHeldAsync ReadWindowAsync RemoveGroupMemberAsync RenameGroupAsync ReplyAsync ReplyAsync SendTextAsync SetAsync "
                 + "StartDirectWithMessageAsync TryTakeUnaskedRead"),
             (typeof(MessageLink.App.Services.Hermes.HermesBackend), typeof(IMediaService),
-                "CanSendBatch CopyImageToAsync CopyToAsync DrawsPhotosAtOnce Original ReadImageAsync ReadVideoAsync SendBatchAsync"),
+                "CanSendBatch CopyImageToAsync CopyToAsync DrawsPhotosAtOnce Original ReadImageAsync ReadVideoAsync SendAsync SendBatchAsync SendBatchAsync"),
         ];
         foreach (var (backend, port, expected) in table)
             Check(Defaulted(backend, port) == expected, $"{backend.Name} leaves to {port.Name}'s defaults: {Defaulted(backend, port)}");

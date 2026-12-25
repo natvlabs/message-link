@@ -56,7 +56,7 @@ func shapeOf(mime string) mediaShape {
 
 // Sends one file into an encrypted conversation. Nothing about this is shared with the ordinary connection: the bytes
 // are encrypted here, uploaded to Meta's media servers, and the message carries only the key and the path to them.
-func (a *adapter) sendEncryptedMedia(ctx context.Context, key int64, staged []byte, name, mime, text string, voice bool, seconds uint32) (any, string) {
+func (a *adapter) sendEncryptedMedia(ctx context.Context, key int64, staged []byte, name, mime, text string, voice bool, seconds uint32, read sendRead) (any, string) {
 	a.mu.Lock()
 	crypto := a.crypto
 	a.mu.Unlock()
@@ -116,7 +116,7 @@ func (a *adapter) sendEncryptedMedia(ctx context.Context, key int64, staged []by
 	}
 	touched := a.addEncrypted(crypto.messages, author{key, a.chats.viewer()}, sent)
 	a.out.write(response{Event: "changed", Result: touched})
-	a.readAfterSend(key, at)
+	a.readAfterSend(key, read, at)
 	logf("sendMedia chat=%s encrypted accepted message=%s drawn=%v", tag(key), tagOf(id), item != nil && held != nil)
 	return map[string]any{"outcome": "accepted", "id": id, "otid": id}, ""
 }
@@ -125,7 +125,7 @@ func (a *adapter) sendEncryptedMedia(ctx context.Context, key int64, staged []by
 // image messages. The Armadillo ImageGalleryMessage schema is accepted by the server but silently discarded before
 // delivery to Messenger clients. Upload every file first, then submit the prepared image messages as one helper-level
 // operation so an upload failure cannot leave a partial set.
-func (a *adapter) sendEncryptedMediaBatch(ctx context.Context, key int64, staged [][]byte, files []mediaBatchFile) (any, string) {
+func (a *adapter) sendEncryptedMediaBatch(ctx context.Context, key int64, staged [][]byte, files []mediaBatchFile, read sendRead) (any, string) {
 	a.mu.Lock()
 	crypto := a.crypto
 	a.mu.Unlock()
@@ -193,7 +193,7 @@ func (a *adapter) sendEncryptedMediaBatch(ctx context.Context, key int64, staged
 		ids = append(ids, id)
 	}
 	a.out.write(response{Event: "changed", Result: &changes{Chats: []string{chat}, Messages: map[string][]string{chat: ids}}})
-	a.readAfterSend(key, last)
+	a.readAfterSend(key, read, last)
 	logf("sendMediaBatch chat=%s encrypted accepted message=%s count=%d nativeSequence=true", tag(key), tagOf(ids[0]), len(ids))
 	return map[string]any{"outcome": "accepted", "id": ids[0], "otid": ids[0], "ids": ids}, ""
 }

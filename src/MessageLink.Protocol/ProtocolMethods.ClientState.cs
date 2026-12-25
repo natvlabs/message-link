@@ -5,8 +5,8 @@ namespace MessageLink.Protocol;
 //
 //   presence       Some Message Link window is shown and not minimized and the session is not locked (AppPresence). Instagram's poll slows while false.
 //   busy           A dialog is open in the main window (MainWindow.dialogOpen). The Google sign-in keeper puts a renewal off while true.
-//   privateReading The services (the words PrivateReading.Word gives) whose conversations are read here without telling the service. The router's
-//                  safety net refuses an unadmitted read or typing start for these.
+//   privateReading The services (the words PrivateReading.Word gives) whose conversations are read here without telling the service. The routers
+//                  refuse an unadmitted read or typing start for these, and let no send to them mark its conversation read.
 //   linkPreviews   The "load link previews" setting: false means no page is fetched for a link the host would otherwise draw a card for.
 //   active         Optional, a PC's: someone is at it and Message Link there would show a new message as a banner (notifications on, not paused,
 //                  input in the last 3 minutes, not locked). A phone's notification then arrives without a sound (PushNotifier). Left out by a
