@@ -112,19 +112,9 @@ func (a *adapter) editMessage(ctx context.Context, r request) (any, string) {
 }
 
 func (a *adapter) editEncrypted(ctx context.Context, key int64, target viewMessage, text string) (any, string) {
-	a.mu.Lock()
-	crypto := a.crypto
-	a.mu.Unlock()
-	if crypto == nil {
-		return nil, "e2ee_off"
-	}
-	if !a.encryptedReady() {
-		logf("edit chat=%s encrypted socket is not up", tag(key))
-		return nil, "e2ee_offline"
-	}
-	to, ok := a.encryptedAddress(key)
-	if !ok {
-		return nil, "edit_failed"
+	crypto, to, refusal := a.encryptedRoute("edit", key)
+	if refusal != "" {
+		return nil, refusal
 	}
 	at := time.Now().UnixMilli()
 	message := &waConsumerApplication.ConsumerApplication{
@@ -143,7 +133,7 @@ func (a *adapter) editEncrypted(ctx context.Context, key int64, target viewMessa
 		},
 	}
 	id := strconv.FormatInt(methods.GenerateEpochID(), 10)
-	if _, err := crypto.client.SendFBMessage(ctx, to, message, nil, whatsmeow.SendRequestExtra{ID: waTypes.MessageID(id)}); err != nil {
+	if _, err := crypto.line.SendFBMessage(ctx, to, message, nil, whatsmeow.SendRequestExtra{ID: waTypes.MessageID(id)}); err != nil {
 		logf("edit chat=%s encrypted send failed: %s", tag(key), scrub(err.Error()))
 		return nil, "edit_failed"
 	}
@@ -195,7 +185,7 @@ func (a *adapter) deleteMessage(ctx context.Context, r request) (any, string) {
 	if a.client == nil {
 		return nil, "login_required"
 	}
-	if !a.readyToSend(ctx) {
+	if a.executeTasks == nil && !a.readyToSend(ctx) {
 		return nil, "not_connected"
 	}
 	tbl, err := a.request(ctx, func() []socket.Task {
@@ -204,30 +194,25 @@ func (a *adapter) deleteMessage(ctx context.Context, r request) (any, string) {
 		}
 		return []socket.Task{&socket.DeleteMessageMeOnlyTask{ThreadKey: key, MessageId: target.ID}}
 	})
-	if err != nil {
+	// No answer says neither that it was taken back nor that it was not.
+	if err != nil || tbl == nil {
 		logf("delete chat=%s everyone=%v failed", tag(key), p.Everyone)
 		return nil, "delete_failed"
 	}
 	a.applyTable(ctx, tbl)
+	// The request held this one task, so a failed one is it.
+	if len(tbl.LSHandleFailedTask) > 0 || len(tbl.LSIssueNewError) > 0 {
+		logf("delete chat=%s everyone=%v refused", tag(key), p.Everyone)
+		return nil, "delete_rejected"
+	}
 	logf("delete chat=%s message=%s everyone=%v accepted", tag(key), tagOf(target.ID), p.Everyone)
 	return map[string]any{"outcome": "accepted"}, ""
 }
 
 func (a *adapter) deleteEncrypted(ctx context.Context, key int64, target viewMessage) (any, string) {
-	a.mu.Lock()
-	crypto := a.crypto
-	a.mu.Unlock()
-	if crypto == nil {
-		return nil, "e2ee_off"
-	}
-	// A test standing in for the send has no socket to be up.
-	if a.revokeSend == nil && !a.encryptedReady() {
-		logf("delete chat=%s encrypted socket is not up", tag(key))
-		return nil, "e2ee_offline"
-	}
-	to, ok := a.encryptedAddress(key)
-	if !ok {
-		return nil, "delete_failed"
+	crypto, to, refusal := a.encryptedRoute("delete", key)
+	if refusal != "" {
+		return nil, refusal
 	}
 	// A revoke is application data rather than content: it is not a message in the conversation, it is an instruction
 	// about one.
@@ -245,7 +230,7 @@ func (a *adapter) deleteEncrypted(ctx context.Context, key int64, target viewMes
 		},
 	}
 	id := strconv.FormatInt(methods.GenerateEpochID(), 10)
-	if err := a.sendRevoke(ctx, crypto, to, message, id); err != nil {
+	if _, err := crypto.line.SendFBMessage(ctx, to, message, nil, whatsmeow.SendRequestExtra{ID: waTypes.MessageID(id)}); err != nil {
 		logf("delete chat=%s encrypted send failed: %s", tag(key), scrub(err.Error()))
 		return nil, "delete_failed"
 	}
@@ -263,17 +248,17 @@ func (a *adapter) deleteEncrypted(ctx context.Context, key int64, target viewMes
 func (a *adapter) unsendHeld(kept *messageStore, by author, id string) *changes {
 	a.state.Lock()
 	defer a.state.Unlock()
-	touched := a.chats.removeEncrypted(by, id)
-	a.unsendKept(kept, by, id)
-	return touched
+	return a.unsendHeldLocked(kept, by, id)
 }
 
-func (a *adapter) sendRevoke(ctx context.Context, crypto *encrypted, to waTypes.JID, message *waConsumerApplication.ConsumerApplication, id string) error {
-	if a.revokeSend != nil {
-		return a.revokeSend(ctx, to, message, id)
+// Call with a.state held. The conversation is saved too, since the list's line went with the message.
+func (a *adapter) unsendHeldLocked(kept *messageStore, by author, id string) *changes {
+	touched := a.chats.removeEncrypted(by, id)
+	a.unsendKept(kept, by, id)
+	if !touched.empty() {
+		kept.saveIdentity(context.Background(), a.chats)
 	}
-	_, err := crypto.client.SendFBMessage(ctx, to, message, nil, whatsmeow.SendRequestExtra{ID: waTypes.MessageID(id)})
-	return err
+	return touched
 }
 
 // How long a write that failed waits before the next try; it doubles, up to a minute.

@@ -189,3 +189,26 @@ func TestEncryptedSendReadsOnlyWhenTheAppSaysSo(t *testing.T) {
 		})
 	}
 }
+
+// The message names an upload Facebook took, so a file whose upload failed was not sent.
+func TestAFileWhoseUploadFailedWasNotSent(t *testing.T) {
+	for _, tc := range []struct{ name, method, params string }{
+		{"file", "ui.sendMedia", `{"chatId":"7","name":"x.jpg","mime":"image/jpeg"}`},
+		{"photo set", "ui.sendMediaBatch", `{"chatId":"7","files":[{"name":"x.jpg","mime":"image/jpeg"},{"name":"y.jpg","mime":"image/jpeg"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newSendRig(t)
+			rig.a.client.GetHTTP().HTTP = &http.Client{Transport: mediaTestTransport(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{}, Request: r, Body: io.NopCloser(strings.NewReader(""))}, nil
+			})}
+			rig.a.executeTasks = func(context.Context, ...socket.Task) (*table.LSTable, error) {
+				t.Error("something was submitted")
+				return &table.LSTable{}, nil
+			}
+			rig.a.upload, rig.a.batchUploads = []byte("synthetic"), [][]byte{[]byte("synthetic"), []byte("synthetic")}
+			if _, code := call(rig.a, tc.method, tc.params); code != "upload_failed" {
+				t.Fatalf("answered %q", code)
+			}
+		})
+	}
+}

@@ -18,28 +18,24 @@ internal static class MessengerFixChecks
         Check(MessengerFailure.ExplainDelete("delete_failed") == "The delete outcome is unknown. Check Messenger before trying again.");
         Console.WriteLine("PASS Messenger marks an errored conversation delete as uncertain and a refusal as definite");
 
-        // Archiving and bringing back: Messenger can acknowledge an unarchive and leave the conversation archived
-        // while every Message Link client shows it in the inbox. A move Messenger did not state reaches the app as
-        // update_unconfirmed, intact, and reads as uncertain like an errored request: it may yet happen, so it is never
-        // repeated by itself. A refusal, an unloaded conversation and a helper not connected are definite.
-        Check(HelperErrorCodes.Sanitize("update_unconfirmed") == "update_unconfirmed");
-        Check(Said("ui.updateChat", "update_unconfirmed", MessengerFailure.ExplainUpdate).OutcomeUnknown && Said("ui.updateChat", "update_failed", MessengerFailure.ExplainUpdate).OutcomeUnknown);
+        // Archiving and bringing back: a request that errored may yet have moved the conversation, so it reads as
+        // uncertain and is never repeated by itself. A refusal, an unloaded conversation and a helper not connected are
+        // definite.
+        Check(Said("ui.updateChat", "update_failed", MessengerFailure.ExplainUpdate).OutcomeUnknown);
         Check(Said("ui.updateChat", "upstream prose", MessengerFailure.ExplainUpdate).OutcomeUnknown
             && MessengerFailure.Failed(new IOException("synthetic"), MessengerFailure.ExplainUpdate, send: false).OutcomeUnknown);
         foreach (var code in new[] { "update_rejected", "chat_unavailable", "not_connected", "login_required", "invalid_input" })
             Check(HelperErrorCodes.Sanitize(code) == code && !Said("ui.updateChat", code, MessengerFailure.ExplainUpdate).OutcomeUnknown);
-        Check(MessengerFailure.ExplainUpdate("update_unconfirmed")
-            == "Messenger didn't confirm the move, so the conversation stays where it was here. Check Messenger before trying again.");
         Check(MessengerFailure.ExplainUpdate("update_rejected") == "Messenger would not change that conversation.");
         Check(MessengerFailure.ExplainUpdate("update_failed") == "The archive result is unknown. Refresh chats before trying again.");
         Check(MessengerFailure.ExplainUpdate("not_connected") == "Messenger is not connected. Reconnect it in Settings.");
-        foreach (var code in new[] { "update_unconfirmed", "update_rejected", "update_failed", "chat_unavailable", "not_connected", "invalid_input", "" })
+        foreach (var code in new[] { "update_rejected", "update_failed", "chat_unavailable", "not_connected", "invalid_input", "" })
             Check(!MessengerFailure.ExplainUpdate(code).Text.Contains('_'));
         // The backend answers with the helper's verdict and moves nothing itself; the helper moves its own copy on
         // Messenger's bare acknowledgement, as Messenger states neither move to the device that asked, through the
         // same rows as Messenger's own move, and never sends remove type 2.
         var update = Source(@"helpers\Messenger\helper\updatechat.go");
-        Check(update.Contains("return nil, \"update_unconfirmed\"", StringComparison.Ordinal) && !update.Contains("RemoveType: 2", StringComparison.Ordinal)
+        Check(!update.Contains("RemoveType: 2", StringComparison.Ordinal)
             && update.Contains("LSMoveThreadToInboxAndUpdateParent{{ThreadKey: key}}", StringComparison.Ordinal) && update.Contains("outcome=acknowledged", StringComparison.Ordinal)
             && !Source(@"helpers\Messenger\helper\store.go").Contains("func (s *store) setArchived", StringComparison.Ordinal));
         // Kept history reads a conversation as archived under every name the helper may have saved for it.
@@ -47,7 +43,7 @@ internal static class MessengerFixChecks
             Check(MessengerKeptHistory.ArchivedFolder(folder));
         foreach (var folder in new[] { "inbox", "e2ee_cutover", "pending", "spam", "other", "" })
             Check(!MessengerKeptHistory.ArchivedFolder(folder));
-        Console.WriteLine("PASS Messenger reports an archive move it did not see confirmed as uncertain, a refusal as definite, and reads every archived folder name");
+        Console.WriteLine("PASS Messenger reports an archive move whose request errored as uncertain, a refusal as definite, and reads every archived folder name");
 
         // Startup restore stops at Facebook's own refusal of the session, and keeps retrying what a moment may fix:
         // login_failed is also how a network that is not up yet at boot reads, so it must stay retryable.
@@ -88,6 +84,7 @@ internal static class MessengerFixChecks
         await TypingWaitsForReadyAsync();
         await RestartFailureClosesSealedAsync();
         await SendOutcomesAsync();
+        await FileAndChangeOutcomesAsync();
         await RestartRefusesSendsAsync();
         await UnreadyHelperRefusesSendsAsync();
         await SavedListBesideConnectAsync();
@@ -335,6 +332,64 @@ internal static class MessengerFixChecks
             try { Directory.Delete(root, true); } catch (IOException) { }
         }
         Console.WriteLine("PASS A Messenger send the transport cannot call refused is unknown, and one that never reached the helper was not sent");
+    }
+
+    // What the person is told of a file, a photo set, an edit and an unsend by the helper's answer. Only an answer that
+    // says nothing was submitted reads as not sent. No call is made twice.
+    private static async Task FileAndChangeOutcomesAsync()
+    {
+        const string unconfirmed = "Messenger didn't confirm the change. Check the conversation before trying again.";
+        const string refused = "Facebook refused to remove that message. It's still in the conversation.";
+        var root = Path.Combine(Path.GetTempPath(), "messages-messenger-outcomes-" + Guid.NewGuid().ToString("N"));
+        var answer = "";
+        var fake = new FakeHelperProcess((method, parameters, _) => method is "ui.sendMedia" or "ui.sendMediaBatch" or "ui.editMessage" or "ui.deleteMessage"
+            ? answer == "partial" ? Task.FromResult<object?>(new { outcome = "unknown", id = "1", ids = new[] { "1" } }) : throw new InvalidOperationException(answer)
+            : Task.FromResult<object?>(method is "ui.mediaStage" or "ui.mediaBatchStage" ? new { next = parameters.GetProperty("offset").GetInt32() + 3 } : Array.Empty<object>()));
+        var connection = HelperConnection.Over(fake, "messenger-helper");
+        var messenger = new MessengerBackend(new XorProtector(), new MessageLink.App.Services.ProviderAccountSlot(null, root));
+        try
+        {
+            messenger.Adopt(connection);
+            messenger.Helper.MarkReady(connection);
+            static AttachmentFile Photo(string name) => new(name, "image/jpeg", 3, _ => Task.FromResult<Stream>(new MemoryStream([1, 2, 3])));
+            Task File() => messenger.SendAsync("messenger:77", Photo("a.jpg"));
+            Task Set() => messenger.SendBatchAsync("messenger:77", [Photo("a.jpg"), Photo("b.jpg")]);
+            Task Edit() => messenger.EditAsync("messenger:77", "messenger:1", "before", "after");
+            Task Unsend() => messenger.DeleteAsync("messenger:77", "messenger:1", true);
+            Task Hide() => messenger.DeleteAsync("messenger:77", "messenger:1", false);
+            var wrong = new List<string>();
+            foreach (var (code, what, change, unknown, words) in new (string, string, Func<Task>, bool, string)[]
+            {
+                ("upload_failed", "file", File, false, "Messenger could not upload that attachment, so it was not sent."),
+                ("send_failed", "file", File, true, "Messenger did not confirm the message."),
+                ("chat_unavailable", "file", File, false, "Messenger can't reach this conversation right now, so nothing was sent."),
+                ("upload_failed", "photo set", Set, false, "Messenger could not upload the photo set. Nothing was sent."),
+                ("partial", "photo set", Set, true, "Messenger did not confirm the photo set. Check the conversation before sending it again."),
+                ("chat_unavailable", "edit", Edit, false, "Messenger can't reach this conversation right now, so nothing was changed."),
+                ("edit_rejected", "edit", Edit, true, "Facebook refused the edit. It may be too old to change."),
+                ("edit_failed", "edit", Edit, true, unconfirmed),
+                ("chat_unavailable", "unsend", Unsend, false, "Messenger can't reach this conversation right now, so nothing was changed."),
+                ("delete_rejected", "unsend", Unsend, false, refused),
+                ("delete_failed", "unsend", Unsend, true, unconfirmed),
+                ("delete_rejected", "removal for me", Hide, false, refused),
+            })
+            {
+                answer = code;
+                var before = fake.Asked.Count(Acts);
+                if (await FailureOf(change()) is not SendException said || said.OutcomeUnknown != unknown || said.Message != words)
+                    wrong.Add($"{what} {code}");
+                Check(fake.Asked.Count(Acts) == before + 1);
+            }
+            if (wrong.Count > 0) throw new Exception("Messenger outcome regression: " + string.Join(", ", wrong));
+            static bool Acts(string method) => method is "ui.sendMedia" or "ui.sendMediaBatch" or "ui.editMessage" or "ui.deleteMessage";
+        }
+        finally
+        {
+            messenger.Dispose();
+            await connection.DisposeAsync();
+            try { Directory.Delete(root, true); } catch (IOException) { }
+        }
+        Console.WriteLine("PASS A Messenger file, photo set, edit or unsend reads as not done only when the helper says nothing was submitted");
     }
 
     // A helper is current before it has signed in, as during a slow launch restore. Until it is ready, the composer is

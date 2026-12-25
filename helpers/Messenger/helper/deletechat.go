@@ -330,11 +330,8 @@ func (s *store) forgetThreadThrough(key, through int64) (count int, dropped []st
 	if len(dropped) == 0 {
 		return 0, nil, forgotCutoff
 	}
-	// The list's line may have been a message that went. One with no words shows its file's name (attachSecure).
-	current.snippet = newest.text
-	if files := s.attached[newest.id]; current.snippet == "" && len(files) > 0 {
-		current.snippet = files[0].name
-	}
+	// The list's line may have been a message that went.
+	current.snippet = s.lineLocked(newest)
 	if current.anchorAt <= through {
 		current.anchorAt, current.anchorID = 0, ""
 	}

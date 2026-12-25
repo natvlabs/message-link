@@ -90,8 +90,9 @@ func (a *adapter) sendMedia(ctx context.Context, r request) (any, string) {
 	logf("sendMedia chat=%s bytes=%d mime=%s voice=%v", tag(key), len(staged), mime, voice)
 	uploaded, err := a.uploadMedia(ctx, key, &httpclient.MercuryUploadMedia{Filename: name, MimeType: mime, MediaData: staged, IsVoiceClip: voice})
 	if err != nil {
+		// The message names the upload, so there is no message without one.
 		logf("sendMedia chat=%s upload failed", tag(key))
-		return nil, "send_failed"
+		return nil, "upload_failed"
 	}
 	attachment := uploaded.Payload.RealMetadata.GetFbId()
 	if attachment == 0 {

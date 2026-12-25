@@ -10,6 +10,7 @@ import (
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/methods"
 	"go.mau.fi/whatsmeow"
+	armadillo "go.mau.fi/whatsmeow/proto"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
 	"go.mau.fi/whatsmeow/proto/waMsgApplication"
@@ -39,11 +40,21 @@ import (
 type encrypted struct {
 	devices  *sqlstore.Container
 	client   *whatsmeow.Client
+	line     encryptedLine
 	device   *wadevice.Device
 	messages *messageStore
 	// The device's address as it was when the client started. whatsmeow's own Delete clears device.ID, so what a
 	// refusal left behind on e2ee.db is looked up by this.
 	jid waTypes.JID
+}
+
+// What a message goes out on: the client itself, or a test's stand-in, since a client can't be up without Facebook.
+type encryptedLine interface {
+	IsConnected() bool
+	IsLoggedIn() bool
+	Upload(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
+	SendFBMessage(context.Context, waTypes.JID, armadillo.RealMessageApplicationSub, *waMsgApplication.MessageApplication_Metadata,
+		...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error)
 }
 
 // How a restore looks at e2ee.db; a test stands in a disk that does not answer.
@@ -224,7 +235,7 @@ func (a *adapter) startEncrypted(ctx context.Context, restore bool) string {
 	// its conversations — the helper restores the whole store at login.
 	a.mu.Lock()
 	kept := a.kept
-	crypto = &encrypted{devices: devices, client: client, device: device, messages: kept, jid: *device.ID}
+	crypto = &encrypted{devices: devices, client: client, line: client, device: device, messages: kept, jid: *device.ID}
 	a.crypto = crypto
 	a.deviceID = device.ID.Device
 	a.mu.Unlock()
@@ -420,8 +431,7 @@ func (a *adapter) applyEncrypted(evt *events.FBMessage) {
 		}
 		logf("e2ee revoke chat=%s about=%s admin=%v", tag(key), tagOf(about), evt.Info.Edit == waTypes.EditAttributeAdminRevoke)
 		by := author{key, sender}
-		touched := a.chats.removeEncrypted(by, about)
-		a.unsendKept(kept, by, about)
+		touched := a.unsendHeldLocked(kept, by, about)
 		if !touched.empty() {
 			a.out.write(response{Event: "changed", Result: touched})
 		}
@@ -477,25 +487,34 @@ func (a *adapter) encryptedAddress(key int64) (waTypes.JID, bool) {
 	return waTypes.JID{User: strconv.FormatInt(jid, 10), Server: server}, true
 }
 
-// Sends one text message into an encrypted conversation, quoting another one when replyTo names it. Facebook will not
-// take it on the ordinary connection at all: a reply sent there into one of these goes nowhere.
-func (a *adapter) sendEncrypted(ctx context.Context, key int64, text, replyTo string, read sendRead) (any, string) {
+// Where a message for an encrypted conversation goes and what carries it, or the code for why it can't go now. Every
+// send, reaction, edit and take-back asks here first, so each code means nothing was submitted (HelperErrorCodes.cs).
+func (a *adapter) encryptedRoute(what string, key int64) (*encrypted, waTypes.JID, string) {
 	a.mu.Lock()
 	crypto := a.crypto
 	a.mu.Unlock()
 	if crypto == nil {
-		return nil, "e2ee_off"
+		return nil, waTypes.JID{}, "e2ee_off"
 	}
 	// A socket that was started but never came up refuses a message in a way that reads like Facebook rejecting it.
-	// Saying so plainly means the app can report it as not sent, rather than leaving it uncertain forever.
 	if !a.encryptedReady() {
-		logf("send chat=%s encrypted socket is not up", tag(key))
-		return nil, "e2ee_offline"
+		logf("%s chat=%s encrypted socket is not up", what, tag(key))
+		return nil, waTypes.JID{}, "e2ee_offline"
 	}
 	to, ok := a.encryptedAddress(key)
 	if !ok {
-		logf("send chat=%s has no encrypted address", tag(key))
-		return nil, "send_failed"
+		logf("%s chat=%s has no encrypted address", what, tag(key))
+		return nil, waTypes.JID{}, "chat_unavailable"
+	}
+	return crypto, to, ""
+}
+
+// Sends one text message into an encrypted conversation, quoting another one when replyTo names it. Facebook will not
+// take it on the ordinary connection at all: a reply sent there into one of these goes nowhere.
+func (a *adapter) sendEncrypted(ctx context.Context, key int64, text, replyTo string, read sendRead) (any, string) {
+	crypto, to, refusal := a.encryptedRoute("send", key)
+	if refusal != "" {
+		return nil, refusal
 	}
 	metadata := &waMsgApplication.MessageApplication_Metadata{}
 	if replyTo != "" {
@@ -523,7 +542,7 @@ func (a *adapter) sendEncrypted(ctx context.Context, key int64, text, replyTo st
 			},
 		},
 	}
-	receipt, err := crypto.client.SendFBMessage(ctx, to, message, metadata,
+	receipt, err := crypto.line.SendFBMessage(ctx, to, message, metadata,
 		whatsmeow.SendRequestExtra{ID: waTypes.MessageID(id)})
 	if err != nil {
 		logf("send chat=%s encrypted send failed: %s", tag(key), scrub(err.Error()))
@@ -554,7 +573,7 @@ func (a *adapter) encryptedReady() bool {
 	a.mu.Lock()
 	crypto := a.crypto
 	a.mu.Unlock()
-	return crypto != nil && crypto.client != nil && crypto.client.IsConnected() && crypto.client.IsLoggedIn()
+	return crypto != nil && crypto.line != nil && crypto.line.IsConnected() && crypto.line.IsLoggedIn()
 }
 
 // What Facebook's three-digit refusal means, in words. Which one it is decides what can be done about it: a device

@@ -21,7 +21,6 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/messagix/socket"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
-	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
 	waTypes "go.mau.fi/whatsmeow/types"
 	"messagelink.local/hostpipe"
 )
@@ -80,8 +79,6 @@ type adapter struct {
 	mu             sync.Mutex
 	deleteMu       sync.Mutex
 	deleteWatches  map[int64]chan struct{}
-	// Archive moves waiting for Messenger to state the conversation's new folder (updatechat.go).
-	folders folderWatches
 	// Serialize applying incoming state with persistence/deletion; never held during a network request.
 	state            sync.Mutex
 	identityRequests map[int64]bool
@@ -91,15 +88,13 @@ type adapter struct {
 	client *messagix.Client
 	// Stands in for the socket so a task round trip can be driven offline; nil means the client is used.
 	executeTasks func(context.Context, ...socket.Task) (*table.LSTable, error)
-	// Stands in for the encrypted connection's send of a take-back in tests; nil means the client is used.
-	revokeSend func(ctx context.Context, to waTypes.JID, message *waConsumerApplication.ConsumerApplication, id string) error
-	totals     summary
-	events     map[string]int
-	lifetime   context.Context
-	stop       context.CancelFunc
-	out        *output
-	chats      *store
-	media      []*mediaCache
+	totals       summary
+	events       map[string]int
+	lifetime     context.Context
+	stop         context.CancelFunc
+	out          *output
+	chats        *store
+	media        []*mediaCache
 	// Whether a sweep of idle downloads is pending, under mediaMu; and the clock they are aged by, nil but in tests.
 	mediaSweep bool
 	mediaNow   func() time.Time

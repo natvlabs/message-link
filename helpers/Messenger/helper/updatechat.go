@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/socket"
@@ -31,10 +30,6 @@ type unarchiveThreadTask struct {
 
 func (t *unarchiveThreadTask) GetLabel() string      { return unarchiveThreadLabel }
 func (t *unarchiveThreadTask) Create() (any, string) { return t, "unarchive_thread" }
-
-// How long a move waits for Messenger to say the conversation is in its new folder, before its acknowledgement is taken
-// instead (docs/PROVIDERS.md). A statement arriving after this is still applied, as any other folder change is.
-var folderEchoWait = 3 * time.Second
 
 // An encrypted conversation's mailbox tasks go to its own sync group, as marking read and deleting do.
 func chatFolderGroup(encrypted bool) int64 {
@@ -92,9 +87,6 @@ func (a *adapter) updateChat(ctx context.Context, r request) (any, string) {
 	encrypted, _ := a.chats.encryptedThread(key)
 	task := chatFolderTask(key, *p.Archived, encrypted)
 	to := folderWord(*p.Archived)
-	// Watched from before the request leaves: Messenger's statement can arrive on the socket ahead of the reply.
-	confirmed, stopWatching := a.watchFolderMove(key, *p.Archived)
-	defer stopWatching()
 	started := time.Now()
 	logf("folder move chat=%s to=%s %s group=%d sent", tag(key), to, folderTaskWords(task), chatFolderGroup(encrypted))
 	tbl, err := a.request(ctx, func() []socket.Task { return []socket.Task{task} })
@@ -109,118 +101,22 @@ func (a *adapter) updateChat(ctx context.Context, r request) (any, string) {
 	if tbl != nil {
 		logRows("folder move reply", tbl, a.applyTable(ctx, tbl))
 	}
-	// A move Messenger acknowledged is applied as its own statement would be. It archives and never says so to the
-	// device that asked, and an encrypted conversation's arrival states no folder either, so waiting for a
-	// statement left a conversation with a new message under Archived until the next full read. A later
-	// statement from Messenger still replaces this. A move given up on (ctx) is unconfirmed, and never sent again.
-	if !waitForFolderMove(ctx, confirmed, folderEchoWait) {
-		if ctx.Err() != nil {
-			logf("folder move chat=%s to=%s outcome=unconfirmed after=%dms", tag(key), to, time.Since(started).Milliseconds())
-			return nil, "update_unconfirmed"
-		}
-		if *p.Archived {
-			a.applyTable(ctx, &table.LSTable{LSMoveThreadToArchivedFolder: []*table.LSMoveThreadToArchivedFolder{{ThreadKey: key}}})
-		} else {
-			a.applyTable(ctx, &table.LSTable{LSMoveThreadToInboxAndUpdateParent: []*table.LSMoveThreadToInboxAndUpdateParent{{ThreadKey: key}}})
-		}
-		logf("folder move chat=%s to=%s outcome=acknowledged after=%dms", tag(key), to, time.Since(started).Milliseconds())
+	// A move Messenger acknowledged is applied as its own statement would be, at once: it archives and never says so to
+	// the device that asked, an encrypted conversation's arrival states no folder either, and everything else the person
+	// does in Messenger waits behind this (dispatch.go). A later statement from Messenger still replaces it.
+	moved := &table.LSTable{}
+	if *p.Archived {
+		moved.LSMoveThreadToArchivedFolder = []*table.LSMoveThreadToArchivedFolder{{ThreadKey: key}}
 	} else {
-		logf("folder move chat=%s to=%s outcome=confirmed after=%dms", tag(key), to, time.Since(started).Milliseconds())
+		moved.LSMoveThreadToInboxAndUpdateParent = []*table.LSMoveThreadToInboxAndUpdateParent{{ThreadKey: key}}
 	}
+	a.applyTable(ctx, moved)
+	logf("folder move chat=%s to=%s outcome=acknowledged after=%dms", tag(key), to, time.Since(started).Milliseconds())
 	found, ok := a.chats.chatByKey(key)
 	if !ok {
 		return nil, "chat_unavailable"
 	}
 	return found, ""
-}
-
-type folderWatch struct {
-	archived bool
-	done     chan struct{}
-}
-
-type folderWatches struct {
-	mu      sync.Mutex
-	pending map[int64]folderWatch
-}
-
-func (a *adapter) watchFolderMove(key int64, archived bool) (<-chan struct{}, func()) {
-	a.folders.mu.Lock()
-	defer a.folders.mu.Unlock()
-	if a.folders.pending == nil {
-		a.folders.pending = map[int64]folderWatch{}
-	}
-	watch := folderWatch{archived: archived, done: make(chan struct{})}
-	a.folders.pending[key] = watch
-	return watch.done, func() {
-		a.folders.mu.Lock()
-		if current, ok := a.folders.pending[key]; ok && current.done == watch.done {
-			delete(a.folders.pending, key)
-		}
-		a.folders.mu.Unlock()
-	}
-}
-
-// Called by applyTable once a table's rows are in the store: a move is confirmed when Messenger stated the folder of
-// that conversation and the store now shows the folder that was asked for. A statement of the old folder (a row sent
-// before Messenger acted) leaves the move waiting.
-func (a *adapter) noteFolderMoves(tbl *table.LSTable) {
-	if tbl == nil {
-		return
-	}
-	a.folders.mu.Lock()
-	defer a.folders.mu.Unlock()
-	if len(a.folders.pending) == 0 {
-		return
-	}
-	for key := range folderStatements(tbl) {
-		watch, ok := a.folders.pending[key]
-		if !ok {
-			continue
-		}
-		if archived, known := a.chats.archivedNow(key); known && archived == watch.archived {
-			close(watch.done)
-			delete(a.folders.pending, key)
-		}
-	}
-}
-
-func waitForFolderMove(ctx context.Context, confirmed <-chan struct{}, timeout time.Duration) bool {
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case <-confirmed:
-		return true
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return false
-	}
-}
-
-// The conversations whose folder a table states: the two folder moves, a whole conversation row, and a partial row that
-// names a folder.
-func folderStatements(tbl *table.LSTable) map[int64]bool {
-	stated := map[int64]bool{}
-	if tbl == nil {
-		return stated
-	}
-	for _, row := range tbl.LSMoveThreadToArchivedFolder {
-		stated[row.ThreadKey] = true
-	}
-	for _, row := range tbl.LSMoveThreadToInboxAndUpdateParent {
-		stated[row.ThreadKey] = true
-	}
-	for _, row := range tbl.LSDeleteThenInsertThread {
-		stated[row.ThreadKey] = true
-	}
-	for _, row := range tbl.LSUpdateOrInsertThread {
-		if rowFolder(row.FolderName, row.ParentThreadKey) != "" {
-			stated[row.ThreadKey] = true
-		}
-	}
-	delete(stated, 0)
-	return stated
 }
 
 // The folder names that mean archived. "archive" is this helper's own word, which identities saved by an earlier

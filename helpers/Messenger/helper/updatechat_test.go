@@ -106,19 +106,16 @@ func folderAdapter(t *testing.T, reply func(task socket.Task) (*table.LSTable, e
 		sent = append(sent, tasks...)
 		return reply(tasks[0])
 	}
-	previous := folderEchoWait
-	folderEchoWait = 150 * time.Millisecond
-	t.Cleanup(func() { folderEchoWait = previous })
 	return a, &sent
 }
 
 func archivedNow(t *testing.T, a *adapter, key int64) bool {
 	t.Helper()
-	archived, known := a.chats.archivedNow(key)
+	chat, known := a.chats.chatByKey(key)
 	if !known {
 		t.Fatalf("conversation %d is not held", key)
 	}
-	return archived
+	return chat.Archived
 }
 
 // A move back to the inbox shows once Messenger states it or acknowledges the request: it states nothing for an encrypted
@@ -243,9 +240,6 @@ func TestAnAcknowledgedArchiveIsApplied(t *testing.T) {
 					t.Fatalf("an acknowledged archive answered %+v", result)
 				}
 			}
-			if len(a.folders.pending) != 0 {
-				t.Fatal("a finished move left its watch behind")
-			}
 			restartIdentityAdapter(t, a)
 			if got := archivedNow(t, a, 41); got != tc.archived {
 				t.Fatalf("archived=%v after a restart, want %v", got, tc.archived)
@@ -254,8 +248,7 @@ func TestAnAcknowledgedArchiveIsApplied(t *testing.T) {
 	}
 }
 
-// Messenger's statement after the move stopped waiting is still believed, and the watch it no longer has is not in the
-// way of the next move.
+// Messenger's statement after a move was applied is still believed.
 func TestALateStatementStillMovesTheConversation(t *testing.T) {
 	a, sent := folderAdapter(t, func(socket.Task) (*table.LSTable, error) { return &table.LSTable{}, nil })
 	if _, code := call(a, "ui.updateChat", `{"chatId":"40","archived":false}`); code != "" {
@@ -265,10 +258,20 @@ func TestALateStatementStillMovesTheConversation(t *testing.T) {
 	if !archivedNow(t, a, 40) {
 		t.Fatal("Messenger's late statement was not applied")
 	}
-	if len(a.folders.pending) != 0 {
-		t.Fatal("a finished move left its watch behind")
-	}
 	if len(*sent) != 1 {
 		t.Fatalf("an acknowledged move was sent %d times", len(*sent))
+	}
+}
+
+// What a person does next in Messenger waits behind an archive (dispatch.go), so it is answered as soon as Messenger
+// acknowledges it, with nothing stated.
+func TestAnAcknowledgedMoveIsNotWaitedOn(t *testing.T) {
+	a, _ := folderAdapter(t, func(socket.Task) (*table.LSTable, error) { return &table.LSTable{}, nil })
+	asked := time.Now()
+	if _, code := call(a, "ui.updateChat", `{"chatId":"41","archived":true}`); code != "" {
+		t.Fatalf("answered %q", code)
+	}
+	if took := time.Since(asked); took > time.Second {
+		t.Fatalf("the archive held up the next action for %v", took)
 	}
 }

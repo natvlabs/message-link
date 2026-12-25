@@ -78,20 +78,9 @@ func (a *adapter) reactTo(ctx context.Context, key int64, messageID, reaction st
 // The same thing over the encrypted connection, where a reaction is an ordinary message that names the one it is
 // about. Nothing comes back to confirm it, so what this account did is put into the conversation here.
 func (a *adapter) reactEncrypted(ctx context.Context, key int64, target viewMessage, reaction string, self int64) (any, string) {
-	a.mu.Lock()
-	crypto := a.crypto
-	a.mu.Unlock()
-	if crypto == nil {
-		return nil, "e2ee_off"
-	}
-	if !a.encryptedReady() {
-		logf("react chat=%s encrypted socket is not up", tag(key))
-		return nil, "e2ee_offline"
-	}
-	to, ok := a.encryptedAddress(key)
-	if !ok {
-		logf("react chat=%s has no encrypted address", tag(key))
-		return nil, "react_failed"
+	crypto, to, refusal := a.encryptedRoute("react", key)
+	if refusal != "" {
+		return nil, refusal
 	}
 	reacted := &waCommon.MessageKey{RemoteJID: proto.String(to.String()), ID: proto.String(target.ID)}
 	if target.Outgoing {
@@ -117,7 +106,7 @@ func (a *adapter) reactEncrypted(ctx context.Context, key int64, target viewMess
 		},
 	}
 	id := strconv.FormatInt(methods.GenerateEpochID(), 10)
-	if _, err := crypto.client.SendFBMessage(ctx, to, message, nil, whatsmeow.SendRequestExtra{ID: waTypes.MessageID(id)}); err != nil {
+	if _, err := crypto.line.SendFBMessage(ctx, to, message, nil, whatsmeow.SendRequestExtra{ID: waTypes.MessageID(id)}); err != nil {
 		logf("react chat=%s encrypted send failed: %s", tag(key), scrub(err.Error()))
 		return nil, "react_failed"
 	}
