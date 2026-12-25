@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -359,4 +361,53 @@ func TestTypingRunsBesideASlowCall(t *testing.T) {
 		t.Fatalf("the slow call was disturbed: %+v", reply)
 	}
 	d.end()
+}
+
+// A send, or any other change, whose time went by behind a slow read is refused without being started, which the app
+// words as nothing sent. So is one with too little time left to finish, since a send cut off part way may have gone.
+// One with time enough runs, and is answered within the app's wait too.
+func TestASendWhoseTurnCameTooLateIsNotStarted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		begun := time.Now()
+		var ran []int
+		var left time.Duration
+		d := startDispatch(t, func(ctx context.Context, r request) (any, string) {
+			ran = append(ran, r.ID)
+			if deadline, ok := ctx.Deadline(); ok {
+				left = time.Until(deadline)
+			}
+			if r.ID != 1 {
+				return true, ""
+			}
+			<-ctx.Done()
+			return nil, "request_timeout"
+		}, nil, nil)
+		defer func() {
+			d.in.Close()
+			<-d.served
+		}()
+		d.send(`{"id":1,"method":"ui.messages"}`)
+		time.Sleep(time.Second)
+		d.send(`{"id":2,"method":"ui.sendText"}`)
+		d.send(`{"id":3,"method":"ui.createGroup"}`)
+		time.Sleep(59 * time.Second)
+		d.send(`{"id":4,"method":"ui.sendText"}`)
+		for at, want := range []string{"request_timeout", "request_cancelled", "request_cancelled", ""} {
+			var reply response
+			select {
+			case reply = <-d.replies:
+			case <-time.After(time.Hour):
+				t.Fatal("no answer")
+			}
+			if reply.ID != at+1 || reply.Error != want {
+				t.Fatalf("request %d was answered %+v, not %q", at+1, reply, want)
+			}
+		}
+		if took := time.Since(begun); took != callBudget {
+			t.Fatalf("the queue moved on after %v", took)
+		}
+		if !slices.Equal(ran, []int{1, 4}) || left != time.Minute {
+			t.Fatalf("requests %v were started, the last with %v left", ran, left)
+		}
+	})
 }

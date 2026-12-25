@@ -18,7 +18,10 @@ public static class MessengerGroupMembership
 
     public static bool IsMember(ChatSummary chat, ContactPerson person) => Owns(chat.Id) && HasMember(chat, person);
 
-    // Search answers with Facebook's own id; a conversation's people carry it as "fb:" and that id.
-    public static bool HasMember(ChatSummary chat, ContactPerson person) =>
-        chat.Participants.Any(member => member.Id == (string.IsNullOrEmpty(person.Id) ? "" : PersonPrefix + person.Id));
+    // A conversation's people carry Facebook's own id behind "fb:"; the person may be picked under either.
+    public static bool HasMember(ChatSummary chat, ContactPerson person)
+    {
+        var id = PersonIds.Messenger(person.Id);
+        return chat.Participants.Any(member => member.Id == (id.Length == 0 ? "" : PersonPrefix + id));
+    }
 }

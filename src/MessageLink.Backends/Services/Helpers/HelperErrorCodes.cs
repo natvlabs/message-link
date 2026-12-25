@@ -22,8 +22,9 @@ internal static class HelperErrorCodes
     {
         // Answered before the handler runs, by every helper's dispatcher (dispatch.go, main.go), or by a helper started
         // for something other than the live connection. request_cancelled means the call never started (its input
-        // ended, or its time ran out in the queue), except Google Voice's mark read, which also answers it for a request
-        // cancelled on its way (main.go authCode).
+        // ended, or its time ran out in the queue) or, on Instagram, that its time ran out on the upload or lookup before
+        // its change. The exception is Google Voice's mark read, which also answers it for a request cancelled on its way
+        // (main.go authCode).
         ["invalid_request"] = NotStarted,
         ["unknown_method"] = NotStarted,
         ["unsupported_method"] = NotStarted,

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 )
 
 func lifecycleMethod(method string) bool {
@@ -23,7 +25,8 @@ func lifecycleMethod(method string) bool {
 // Calls that change the account, or stage a file for one that will. Once started, one runs to the end under its own
 // budget whatever happens to the pipe: cutting it short would leave a message that may or may not have gone, which
 // is exactly the uncertainty nothing here may create. One still waiting when input ends is never started — the end of
-// input is teardown, not permission to finish somebody's queued message.
+// input is teardown, not permission to finish somebody's queued message. Nor is one whose turn comes too late for it to
+// finish (mutationReserve).
 func mutationMethod(method string) bool {
 	switch method {
 	case "ui.sendText", "ui.sendMedia", "ui.mediaStage", "ui.markRead", "ui.react", "ui.editMessage", "ui.deleteMessage",
@@ -33,8 +36,38 @@ func mutationMethod(method string) bool {
 	return false
 }
 
-// How long one call in the queue may take.
+// How long one call may take, counted from when it arrived: the time it waits its turn, in one queue or both, is part of
+// it. The app counts the same way, and ends a helper that has not answered within 135 seconds (HelperRequests). Only the
+// request that makes a change may outlast it (changeBudget).
 const callBudget = 2 * time.Minute
+
+// The least of callBudget a mutation is started with. One cut off part way may or may not have gone, so with less than
+// this left it is answered as never started instead.
+const mutationReserve = 15 * time.Second
+
+// How long after its call arrived the request that makes a change may still be answered. Cut off, it may or may not have
+// been made, so it gets nearly all of the app's wait, less a few seconds for the answer to get there.
+const changeBudget = 130 * time.Second
+
+// A mutation's own request of Instagram, or requests, as against the upload or lookup before it.
+type change struct {
+	ctx   context.Context // ends with changeBudget
+	begun bool
+}
+
+type changeKey struct{}
+
+// The context every request that changes something on Instagram is made with. One attempt: upstream would otherwise post
+// it again after a lost answer (httpclient.SendOnce). That is also why only these get changeBudget. An upload or a lookup
+// is tried again when it fails, and upstream waits up to 15 seconds between two uploads whatever its context says, so
+// there more time would buy more requests and an answer later than the app waits.
+func changing(ctx context.Context) context.Context {
+	if c, ok := ctx.Value(changeKey{}).(*change); ok && (c.begun || ctx.Err() == nil) {
+		c.begun = true
+		ctx = c.ctx
+	}
+	return httpclient.SendOnce(ctx)
+}
 
 // A call answered beside the serial queue rather than in it. Only typing is one: it is worth nothing late, so it must
 // never wait behind a send or a history read, and a send must never wait behind it.
@@ -61,12 +94,23 @@ func contained(ctx context.Context, call func(context.Context) (any, string)) (r
 }
 
 type job struct {
-	r        request
-	run      func(context.Context) (any, string)
-	ctx      context.Context
-	cancel   context.CancelFunc
-	mutation bool
-	refusal  string // answered without calling anything: a malformed frame or a method this helper does not have
+	r       request
+	run     func(context.Context) (any, string)
+	ctx     context.Context
+	cancel  context.CancelFunc
+	change  *change // set for a mutation, and only for one
+	refusal string  // answered without calling anything: a malformed frame or a method this helper does not have
+}
+
+// Whether the job's turn came in time to start it. By the clock as well as the context: calls that arrived together run
+// out together, and the one before may end a moment before this one's context does.
+func (j *job) startable() bool {
+	deadline, _ := j.ctx.Deadline()
+	left := time.Until(deadline)
+	if j.change != nil {
+		return left >= mutationReserve
+	}
+	return left > 0 && j.ctx.Err() == nil
 }
 
 // Calls execute one at a time and in the order they arrived, so a.op and every ordering the app relies on hold, but
@@ -93,12 +137,14 @@ func dispatch(in io.Reader, out *output, call func(context.Context, request) (an
 			reply := response{ID: j.r.ID, Error: j.refusal}
 			if reply.Error == "" {
 				// closing as well as the context: a read ended at teardown brings the next one here before its own is ended.
-				if j.ctx.Err() != nil || closing.Load() {
+				if !j.startable() || closing.Load() {
 					reply.Error = "request_cancelled"
 				} else {
-					ctx, cancel := context.WithTimeout(j.ctx, callBudget)
-					reply.Result, reply.Error = j.run(ctx)
-					cancel()
+					reply.Result, reply.Error = j.run(j.ctx)
+					// Its time ran out on the upload or lookup before its change, so it changed nothing.
+					if j.change != nil && !j.change.begun && reply.Error == "request_timeout" {
+						reply.Error = "request_cancelled"
+					}
 				}
 			}
 			if rest, ok := reply.Result.(download); ok {
@@ -130,7 +176,7 @@ func dispatch(in io.Reader, out *output, call func(context.Context, request) (an
 		if json.Unmarshal(scanner.Bytes(), &cancellation) == nil && cancellation.Cancel > 0 {
 			// Only a read is ever cancelled, whatever the frame names. The app never cancels a mutation, and one that
 			// said so would still be answered with what happened rather than cut off halfway.
-			if found, ok := pending.Load(cancellation.Cancel); ok && !found.(*job).mutation {
+			if found, ok := pending.Load(cancellation.Cancel); ok && found.(*job).change == nil {
 				found.(*job).cancel()
 			}
 			continue
@@ -147,13 +193,17 @@ func dispatch(in io.Reader, out *output, call func(context.Context, request) (an
 		} else if !lifecycleMethod(r.Method) {
 			j.refusal = "unknown_method"
 		}
-		j.r, j.mutation = r, mutationMethod(r.Method)
+		j.r = r
 		j.run = func(ctx context.Context) (any, string) { return call(ctx, r) }
-		parent := root
-		if j.mutation {
-			parent = context.Background() // Never cut off once started; see mutationMethod.
+		if mutationMethod(r.Method) {
+			// Never cut off by the end of input once started; see mutationMethod.
+			longer, release := context.WithTimeout(context.Background(), changeBudget)
+			j.change = &change{ctx: longer}
+			ctx, cancel := context.WithTimeout(context.WithValue(longer, changeKey{}, j.change), callBudget)
+			j.ctx, j.cancel = ctx, func() { cancel(); release() }
+		} else {
+			j.ctx, j.cancel = context.WithTimeout(root, callBudget)
 		}
-		j.ctx, j.cancel = context.WithCancel(parent)
 		if r.ID > 0 {
 			pending.Store(r.ID, j)
 		}

@@ -10,7 +10,6 @@ import (
 
 	"go.mau.fi/mautrix-meta/pkg/instameow"
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
-	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 	"go.mau.fi/mautrix-meta/pkg/messagix/methods"
 )
 
@@ -239,7 +238,7 @@ func (a *readOnlyAdapter) uiStartDirectWithText(ctx context.Context, raw json.Ra
 	} else {
 		request.RecipientIGIDs = []string{params.PersonID}
 	}
-	response, err := client.SendMessage(httpclient.SendOnce(ctx), request)
+	response, err := client.SendMessage(changing(ctx), request)
 	a.requests.note(ctx, &a.requests.mutations, err != nil)
 	if err != nil {
 		return nil, failureCode(err)
@@ -394,8 +393,8 @@ func (a *readOnlyAdapter) uiCreateGroup(ctx context.Context, raw json.RawMessage
 		}
 		seen[id] = true
 	}
-	// Never twice: a second attempt after a lost answer would make a second group (httpclient.SendOnce).
-	response, err := client.CreateGroup(httpclient.SendOnce(ctx), &slidetypes.CreateGroupRequest{
+	// Never twice: a second attempt after a lost answer would make a second group (changing).
+	response, err := client.CreateGroup(changing(ctx), &slidetypes.CreateGroupRequest{
 		RecipientFBIDs:     params.PersonIDs,
 		OfflineThreadingID: strconv.FormatInt(methods.GenerateEpochID(), 10),
 	})
@@ -412,7 +411,7 @@ func (a *readOnlyAdapter) uiCreateGroup(ctx context.Context, raw json.RawMessage
 	created := &uiCreatedGroup{ThreadID: response.Data.ID}
 	// Everything past this point is about a group that already exists. No failure here may say it does not.
 	if params.Title != "" {
-		created.Named = client.EditGroupTitle(httpclient.SendOnce(ctx), response.Data.ID, params.Title) == nil
+		created.Named = client.EditGroupTitle(changing(ctx), response.Data.ID, params.Title) == nil
 		a.requests.note(ctx, &a.requests.mutations, !created.Named)
 	}
 	if chat, code := a.resolveGroup(ctx, client, response.Data.ID); code == "" {

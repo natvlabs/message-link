@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
-	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 	"go.mau.fi/mautrix-meta/pkg/messagix/methods"
 	"go.mau.fi/util/jsontime"
 )
@@ -75,8 +74,7 @@ func (a *readOnlyAdapter) uiSendText(ctx context.Context, raw json.RawMessage) (
 		return nil, code
 	}
 	short := chat.shortID
-	// One attempt: upstream would otherwise post the same message again after a lost answer (httpclient.SendOnce).
-	response, err := client.SendMessage(httpclient.SendOnce(ctx), &slidetypes.SendTextRequest{
+	response, err := client.SendMessage(changing(ctx), &slidetypes.SendTextRequest{
 		IGThreadIGID:       &short,
 		OfflineThreadingID: strconv.FormatInt(methods.GenerateEpochID(), 10),
 		Text:               slidetypes.SensitiveString{Value: params.Text},
@@ -129,14 +127,14 @@ func (a *readOnlyAdapter) uiMarkRead(ctx context.Context, raw json.RawMessage) (
 		Metadata: slidetypes.MarkReadMetadata{IGThreadIGID: chat.longID},
 		Data:     slidetypes.MarkReadData{MessageID: params.MessageID, ItemID: ptr("")},
 	}
-	marked, err := client.MarkRead(httpclient.SendOnce(ctx), request)
+	marked, err := client.MarkRead(changing(ctx), request)
 	a.requests.note(ctx, &a.requests.mutations, err != nil)
 	if err != nil {
 		return nil, failureCode(err)
 	}
 	// The validation call carries the message's time instead of the item id — the message's own, as upstream sends
 	// it (igconnector/handlematrix.go HandleMatrixReadReceipt), which is the app's to supply.
-	validation, err := client.MarkReadValidation(httpclient.SendOnce(ctx), &slidetypes.MarkReadRequest{
+	validation, err := client.MarkReadValidation(changing(ctx), &slidetypes.MarkReadRequest{
 		Metadata: request.Metadata,
 		Data:     slidetypes.MarkReadData{MessageID: params.MessageID, MessageTimestampMS: unixMilli(params.At)},
 	})
@@ -199,7 +197,7 @@ func (a *readOnlyAdapter) uiReact(ctx context.Context, raw json.RawMessage) (any
 	if params.Remove {
 		status = slidetypes.ReactionStatusDeleted
 	}
-	_, err := client.SendReaction(httpclient.SendOnce(ctx), &slidetypes.CreateReactionRequest{Input: slidetypes.ReactionInput{
+	_, err := client.SendReaction(changing(ctx), &slidetypes.CreateReactionRequest{Input: slidetypes.ReactionInput{
 		Emoji: params.Emoji, ItemID: "", MessageID: params.MessageID, ReactionStatus: status, ThreadID: chat.shortID,
 	}})
 	a.requests.note(ctx, &a.requests.mutations, err != nil)
@@ -229,7 +227,7 @@ func (a *readOnlyAdapter) uiEditMessage(ctx context.Context, raw json.RawMessage
 	if code != "" {
 		return nil, code
 	}
-	_, err := client.EditMessage(httpclient.SendOnce(ctx), &slidetypes.EditMessageRequest{
+	_, err := client.EditMessage(changing(ctx), &slidetypes.EditMessageRequest{
 		ThreadID: chat.shortID, TargetItemID: "", Body: slidetypes.SensitiveString{Value: params.Text},
 		OfflineThreadingID: strconv.FormatInt(methods.GenerateEpochID(), 10), TargetMessageID: params.MessageID,
 	})
@@ -259,7 +257,7 @@ func (a *readOnlyAdapter) uiDeleteMessage(ctx context.Context, raw json.RawMessa
 	if !known || chat.longID == "" {
 		return nil, "chat_unknown"
 	}
-	_, err := client.UnsendMessage(httpclient.SendOnce(ctx), &slidetypes.UnsendMessageRequest{
+	_, err := client.UnsendMessage(changing(ctx), &slidetypes.UnsendMessageRequest{
 		MessageID: params.MessageID, SendData: slidetypes.SendData{ThreadID: chat.longID},
 	})
 	a.requests.note(ctx, &a.requests.mutations, err != nil)

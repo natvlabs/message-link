@@ -137,8 +137,9 @@ internal static class InstagramSendSafetyChecks
 
     private static void ChangeClassification()
     {
-        // Answered by the helper before it touches Instagram: a plain refusal that can be tried again.
-        string[] before = ["invalid_params", "chat_unknown", "chat_not_writable", "read_only", "login_required", "unsupported", "unknown_method"];
+        // Answered by the helper before it touches Instagram: a plain refusal that can be tried again. request_cancelled
+        // is a call whose turn came too late to start.
+        string[] before = ["invalid_params", "chat_unknown", "chat_not_writable", "read_only", "login_required", "unsupported", "unknown_method", "request_cancelled"];
         // Anything else may have reached the conversation: the helper's own uncertain code, every network code, a
         // dropped pipe.
         string[] after = ["send_uncertain", "connection_failed", "request_timeout", "failed", "internal_error", "session_expired"];
