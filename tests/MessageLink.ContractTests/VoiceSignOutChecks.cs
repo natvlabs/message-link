@@ -200,8 +200,8 @@ internal static class VoiceSignOutChecks
         finally { GoogleSignInProfile.DeleteRetryDelay = delay; }
         // The Windows server sweeps as it is composed, before its pipe and page open and before anything restores.
         var startup = await File.ReadAllTextAsync(Path.Combine(RepositoryRoot(), "src", "MessageLink.Server.Windows", "WindowsServerStartup.cs"));
-        Check(InOrder(startup, "public static ComposedServer Compose", "GoogleProfileSweep.SweepVoiceAsync(protector, log)", "new ServerPlatform(protector"),
-            "the Windows server's start doesn't sweep the Voice profiles first");
+        Check(InOrder(startup, "public static ComposedServer Compose", "GoogleProfileSweep.AtStartAsync(protector, log)", "new ServerPlatform(protector"),
+            "the Windows server's start doesn't sweep the Google profiles first");
         Console.WriteLine("PASS A server's start deletes the Voice profiles no saved number names, on Windows too, and none while a saved session can't be read");
     }
 

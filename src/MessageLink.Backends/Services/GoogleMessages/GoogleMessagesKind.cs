@@ -42,7 +42,7 @@ internal sealed class GoogleMessagesKind(IStateProtector protector, IGoogleBrows
             new(backend, new GoogleMediaBackend(backend, tokens, mediaCache), new GoogleSignInKeeper(backend, browser, tokens), archive));
     }
 
-    public override bool SessionSavedAt(string root) => File.Exists(Path.Combine(root, "GoogleMessagesSpike", "session.protected"));
+    public override bool SessionSavedAt(string root) => File.Exists(GoogleSessionProfile.SessionFileIn(root));
 
     public override void Attach(ProviderAccounts.Account account, Func<string?, CancellationToken, Task> validate, Func<bool>? mayStart, Action? changed)
     {
@@ -112,6 +112,16 @@ internal sealed class GoogleMessagesKind(IStateProtector protector, IGoogleBrows
         catch { await backend.ForgetVideosAsync(); throw; }
         await close();
         if (File.Exists(backend.Files.SessionFile)) File.Delete(backend.Files.SessionFile);
+    }
+
+    public override async Task ForgetRemovedAsync(ProviderAccountSlot slot)
+    {
+        var files = new GoogleSessionProfile(protector, slot);
+        files.DeleteSession();
+        // The sign-in's age and the browser profile that renewed it, for a pairing made with a Google account.
+        if (!Directory.Exists(Path.GetDirectoryName(files.BrowserProfile.PointerPath))) return;
+        await files.Clock.ClearAsync();
+        await files.BrowserProfile.ForgetAsync();
     }
 
     public override ValueTask CloseAsync(ProviderAccounts.Account account)

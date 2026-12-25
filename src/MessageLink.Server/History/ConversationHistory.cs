@@ -155,15 +155,15 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
 
     private Task Forget(string account, string prefix)
     {
-        bool Matches(string id) => ServiceTags.EndedOwns(prefix, id);
+        rows.DropAccount(prefix);
         return Task.Run(async () =>
         {
             try
             {
                 await copy.Ready.ConfigureAwait(false);
-                var forgotten = await copy.ForgetWhereAsync(Matches).ConfigureAwait(false);
+                var forgotten = await copy.ForgetWhereAsync(id => ServiceTags.EndedOwns(prefix, id)).ConfigureAwait(false);
                 // Its list rows leave the feed too, the conversations never filled among them.
-                var gone = await rows.ForgetWhereAsync(Matches).ConfigureAwait(false);
+                var gone = await rows.ForgetAccountAsync(prefix).ConfigureAwait(false);
                 log($"history store forgotten account={account} chats={forgotten} rows={gone}");
             }
             catch (Exception failure) when (!stop.IsCancellationRequested) { log($"history store forget failed error={failure.GetType().Name}"); }

@@ -173,11 +173,17 @@ internal sealed class GoogleSignInProfile
             throw new InvalidOperationException("The profiles folder was already chosen.");
     }
 
-    // Whether the service's profiles folder is itself a link (a junction into another data root's): its profiles are
-    // then not this root's to sweep.
+    // Whether the service's profiles folder is a link (a junction into another data root's), or is inside one below the
+    // data folder: its profiles are then not this root's to sweep.
     internal static bool RootIsLink(string service)
     {
-        try { var root = Root(service); return Directory.Exists(root) && (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0; }
+        try
+        {
+            var top = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(Volatile.Read(ref profilesRoot) ?? AppPaths.DataRoot));
+            for (var folder = Root(service); folder is not null && folder.Length > top.Length; folder = System.IO.Path.GetDirectoryName(folder))
+                if (Directory.Exists(folder) && (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) return true;
+            return false;
+        }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { return true; }
     }
 

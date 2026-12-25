@@ -92,9 +92,31 @@ internal sealed partial class ProviderAccounts(IStateProtector protector, IAppPr
             accounts = recovered.Select(Make).ToArray();
             if (!rows.SequenceEqual(recovered)) await SaveAsync(accounts, token);
             foreach (var kind in slotKinds) kind.Attach(kind.First, (id, ct) => BindAsync(null, kind.Service, id, ct), null, null);
+            foreach (var account in accounts.Where(a => a.Registration.Removed)) await FinishRemovalAsync(account);
             loaded = true;
         }
         finally { gate.Release(); }
+    }
+
+    // The registry says removed before the session goes (RemoveAsync), so a stop between the two, or a file held at the
+    // time, leaves the session in a slot nothing uses again, where it holds up a restore
+    // (ServerBackupAccounts.HasSessions). Only for a row the registry marks removed: a slot it doesn't name is left as
+    // it is. What can't be deleted now is tried again at the next start.
+    private static async Task FinishRemovalAsync(Account account)
+    {
+        var folder = account.Slot.Root;
+        try
+        {
+            // Never through a link into some other folder.
+            if (!Directory.Exists(folder) || (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) return;
+            var saved = account.Kind.SessionSavedAt(folder);
+            await account.Kind.ForgetRemovedAsync(account.Slot);
+            if (saved) AppLog.Write($"account removal finished service={account.Registration.Service}");
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write($"account removal unfinished service={account.Registration.Service} type={failure.GetType().Name}");
+        }
     }
 
     private SlotAccountKind? KindOf(string service) => slotKinds.FirstOrDefault(kind => kind.Service == service);

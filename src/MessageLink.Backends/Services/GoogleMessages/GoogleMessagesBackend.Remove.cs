@@ -57,7 +57,7 @@ internal sealed partial class GoogleMessagesBackend
             // rename, and would otherwise put the file back after this delete. Any save after this finds itself
             // detached. The pairing a new device replaced goes too.
             await sessionWrites.WaitAsync(CancellationToken.None);
-            try { File.Delete(Files.SessionFile); File.Delete(Files.SessionFile + ".previous"); }
+            try { Files.DeleteSession(); }
             finally { sessionWrites.Release(); }
             Files.Cookies.Forget();
             await Files.Clock.ClearAsync();

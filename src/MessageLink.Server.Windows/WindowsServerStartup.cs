@@ -29,9 +29,9 @@ internal static partial class WindowsServerStartup
         var version = typeof(WindowsServerStartup).Assembly.GetName().Version?.ToString(3) ?? "dev";
         var protector = new WindowsStateProtector();
         // Before anything can open a profile or a page sign-in make one (the pipe and the page open after this): the
-        // Voice profiles no saved number names go, as on Linux. A sweep that fails leaves them for the next start.
-        try { GoogleProfileSweep.SweepVoiceAsync(protector, log).GetAwaiter().GetResult(); }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { log($"browser sweep failed reason={failure.GetType().Name}"); }
+        // Google profiles no saved account names go, as on Linux. No age is given to spare another data folder's: here
+        // the profiles are inside the data folder, beside every pointer and session that can name one.
+        GoogleProfileSweep.AtStartAsync(protector, log).GetAwaiter().GetResult();
         var platform = new ServerPlatform(protector, new WindowsPhotoReencoder(),
             // The renewal's browser is WebView2 on the shell's STA thread, the app's own code (MessageLink.Windows).
             // Building it loads nothing: WebView2 starts only when something asks for a refresh, and nothing does until

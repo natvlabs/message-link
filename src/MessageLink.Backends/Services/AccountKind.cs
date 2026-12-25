@@ -118,6 +118,12 @@ internal abstract class SlotAccountKind : AccountKind
     /// left of its session.</summary>
     public abstract Task RemoveAsync(ProviderAccounts.Account account, Func<Task> close, CancellationToken token);
 
+    /// <summary>Finishes a removal that was cut off before it deleted the account's session: deletes from
+    /// <paramref name="slot"/> the files <see cref="RemoveAsync"/> does, nothing else, with no helper started and
+    /// nothing asked of the service. For a slot the registry says is removed, before anything starts. Throws an I/O
+    /// failure for a file that can't be deleted now.</summary>
+    public abstract Task ForgetRemovedAsync(ProviderAccountSlot slot);
+
     public abstract ValueTask CloseAsync(ProviderAccounts.Account account);
 
     /// <summary>The added account's rows of the server's account list, once a session is saved.</summary>

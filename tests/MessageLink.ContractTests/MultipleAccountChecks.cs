@@ -934,6 +934,10 @@ internal static class MultipleAccountChecks
             return set;
         }
 
+        /// <summary>The account set as the next start makes it, over this folder or another; not loaded yet.</summary>
+        public ProviderAccounts NextStart(string? root = null) =>
+            new(Protector, Presence, new Browser(), State, Disk, Google, new(Google, Tokens, Disk), Keeper, Messenger, Instagram, new GoogleVoiceAccounts(new Browser(), Protector), root ?? Root);
+
         public async ValueTask DisposeAsync()
         {
             await Pool.DisposeAsync();

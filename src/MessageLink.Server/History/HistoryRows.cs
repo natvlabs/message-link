@@ -100,11 +100,12 @@ internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, 
     // (LeaveAsync). One per conversation at most.
     private readonly ConcurrentDictionary<string, long> builtAt = new(StringComparer.Ordinal);
     private int deepReading;
-    // Each deletion's turn (Drop), and the turn each deleted conversation went at: a row read before its conversation's
-    // deletion (a client's read, an event's, a list read's) is neither kept nor stored after it, however late its read
-    // lands. A row read after it is the conversation begun again. In memory: a restart reads every row afresh.
+    // Each deletion's turn (Drop, DropAccount), and the turn each deleted conversation and each ended account (by its
+    // prefix, ServiceTags.EndedPrefixes) went at: a row read before then (a client's read, an event's, a list read's)
+    // is neither kept nor stored after it, however late its read lands. A row read after it is the conversation begun
+    // again, or the account signed in again. In memory: a restart reads every row afresh.
     private long turn;
-    private readonly ConcurrentDictionary<string, long> droppedAt = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, long> droppedAt = new(StringComparer.Ordinal), endedAt = new(StringComparer.Ordinal);
     private readonly Lock dropping = new();
 
     /// <summary>The log the row changes go into.</summary>
@@ -215,12 +216,25 @@ internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, 
         }
     }
 
+    /// <summary>An account ended: no row of its conversations is built again from now, nor one read before now, those
+    /// not stored yet among them.</summary>
+    public void DropAccount(string prefix)
+    {
+        lock (dropping)
+        {
+            endedAt[prefix] = ++turn;
+            foreach (var id in listed.Keys.Where(id => ServiceTags.EndedOwns(prefix, id))) listed.TryRemove(id, out _);
+            foreach (var id in rowsDue.Keys.Where(id => ServiceTags.EndedOwns(prefix, id))) rowsDue.TryRemove(id, out _);
+        }
+    }
+
     private long Turn { get { lock (dropping) return turn; } }
 
-    private bool DroppedSince(string chatId, long since) => droppedAt.TryGetValue(chatId, out var at) && at > since;
+    private bool DroppedSince(string chatId, long since) => droppedAt.TryGetValue(chatId, out var at) && at > since
+        || endedAt.Any(ended => ended.Value > since && ServiceTags.EndedOwns(ended.Key, chatId));
 
-    // A row read from the service since the turn given, kept as the list's unless its conversation was deleted after the
-    // read began.
+    // A row read from the service since the turn given, kept as the list's unless its conversation was deleted, or its
+    // account ended, after the read began.
     private bool Keep(ChatSummary row, long since)
     {
         lock (dropping)
@@ -250,15 +264,17 @@ internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, 
         finally { gate.Release(); }
     }
 
-    /// <summary>An account's rows leave the feed, the conversations never filled among them; returns how many
-    /// left.</summary>
-    public async Task<int> ForgetWhereAsync(Func<string, bool> matches)
+    /// <summary>An ended account's rows leave the feed (after <see cref="DropAccount"/>), the conversations never
+    /// filled among them; returns how many left.</summary>
+    public async Task<int> ForgetAccountAsync(string prefix)
     {
-        var rows = (await db.ReadListedAsync(stop).ConfigureAwait(false)).Select(row => row.ChatId).Where(matches).ToArray();
-        foreach (var id in rows) listed.TryRemove(id, out _);
         await gate.WaitAsync(stop).ConfigureAwait(false);
         try
         {
+            // Listed behind the gate, so no read under way is still storing one. A row listed again since the account
+            // ended is its new sign-in's, and stays.
+            var rows = (await db.ReadListedAsync(stop).ConfigureAwait(false)).Select(row => row.ChatId)
+                .Where(id => ServiceTags.EndedOwns(prefix, id) && !listed.ContainsKey(id)).ToArray();
             var gone = await db.WriteRowsAsync([.. rows.Select(id => new HistoryListRow(id, null))], stop).ConfigureAwait(false);
             ForgetLinks(rows);
             return gone.Count;

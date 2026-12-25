@@ -11,9 +11,20 @@ internal sealed class GoogleSessionProfile(IStateProtector protector, ProviderAc
     internal GoogleAccountClock Clock { get; } = accountSlot is null || accountSlot.Key is null ? GoogleSignInClock.Default : new(accountSlot.Root);
     internal GoogleAccountCookies Cookies { get; } = accountSlot is null || accountSlot.Key is null ? GoogleSignInCookies.Default : new();
     internal MessageLink.App.GoogleAccountBrowserProfile BrowserProfile { get; } = accountSlot is null || accountSlot.Key is null ? MessageLink.App.GoogleMessagesBrowserProfile.Default : new(accountSlot.Root);
-    internal string SessionFile => Slot.PathFor("GoogleMessagesSpike", "session.protected");
+    // Where the account whose folder this is (the data folder for the first, a slot's for an added one) saves its
+    // pairing.
+    internal static string SessionFileIn(string root) => Path.Combine(root, "GoogleMessagesSpike", "session.protected");
+    internal string SessionFile => SessionFileIn(Slot.Root);
     internal bool SessionSaved => File.Exists(SessionFile);
-    public static string SessionPath => MessageLink.App.Services.AppPaths.Combine("GoogleMessagesSpike", "session.protected");
+    public static string SessionPath => SessionFileIn(AppPaths.DataRoot);
+    // The pairing, and the one a new device replaced (GoogleMessagesBackend.KeepLocalProfileAsync), as a removal
+    // deletes them.
+    internal void DeleteSession()
+    {
+        if (!Directory.Exists(Path.GetDirectoryName(SessionFile))) return;
+        File.Delete(SessionFile);
+        File.Delete(SessionFile + ".previous");
+    }
     // Which device this account's local state is filed under, once a new pairing has given it another (KeepAsync).
     private string KeptPath => Slot.PathFor("GoogleMessagesSpike", "profile.protected");
     // Left the first time local state is filed under the unpaired identity, so a first pairing later knows to keep it
