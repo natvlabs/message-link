@@ -54,6 +54,8 @@ internal static partial class ChatConsoleChecks
         await TargetLockAsync();
         await HeldReplyAsync();
         await WeakNamesAsync();
+        await RouteAdviceAsync();
+        await NameAdviceAsync();
         await LinesAsync();
         await BackfillAndDaysAsync();
         await BufferAsync();
@@ -63,11 +65,16 @@ internal static partial class ChatConsoleChecks
         await ReadAllAsync();
         await MergedTimedMuteAsync();
         await LinkedCallerAsync();
+        await MergedRowAsync();
+        await LinkedCallActsAsync();
+        await ReadQuestionAsync();
+        await MutedElsewhereAsync();
         await VerbosityAndFilterAsync();
         await KeysAsync();
         Typing();
         await LogsAsync();
         await HistoryAsync();
+        await HistorySentAsync();
         Catalog();
         await ShellAsync();
         await AppsAsync();
@@ -80,6 +87,7 @@ internal static partial class ChatConsoleChecks
         await ConfirmationsAsync();
         await BlockAndNotSpamAsync();
         await ActsAloneAsync();
+        await EditWordsAsync();
         await CommandModeAsync();
         await LookalikeAsync();
         await GrepAndHelpAsync();
@@ -143,7 +151,7 @@ internal static partial class ChatConsoleChecks
         await using var env = await Env.CreateAsync();
         env.Add(Chat("messenger:terminal", "Messenger", "Terminal Friend") with { IsMarkedUnread = true, IsPinned = true });
         env.Add(Chat("instagram:quiet-terminal", "Instagram", "Quiet Friend") with { IsMuted = true, IsArchived = true });
-        env.Host.SystemStatus = new("test", [new("Messenger", ConsoleServiceState.Connected, true, TimeSpan.FromMinutes(5), 2)], 2);
+        env.Host.SystemStatus = new("test", [new("Messenger", ConsoleServiceState.Connected, true, TimeSpan.FromMinutes(5), 2, Network: "Messenger")], 2);
         var session = env.Start();
         await session.SubmitAsync("/ls chats unread");
         Check(Bodies(session).Any(b => b.Contains("Terminal Friend")) && !Bodies(session).Any(b => b.Contains("Quiet Friend")));
@@ -217,6 +225,8 @@ internal static partial class ChatConsoleChecks
         Check(L(E(ActivityKind.Typing, "messenger:alex", "Alex")).Body == "· Alex is typing…");
         Check(L(Conn(ActivityKind.Disconnected, "Messenger")) is { Kind: ConsoleLineKind.Connection, Body: "Messenger disconnected" } &&
             L(Conn(ActivityKind.Connected, "Messenger")).Body == "Messenger connected again" &&
+            L(Conn(ActivityKind.ServerLost, "")) is { Kind: ConsoleLineKind.Connection, ServiceTag: "", Network: null, Body: "Lost the connection to Message Link Server" } &&
+            L(Conn(ActivityKind.ServerBack, "")).Body == "Connected to Message Link Server again" &&
             L(Conn(ActivityKind.SignInNeeded, "Instagram")).Body == "Instagram needs you to sign in again in Message Link" &&
             L(Conn(ActivityKind.SignInNeeded, "Google Messages")).Body == "Google Messages needs pairing again in Message Link" &&
             L(Conn(ActivityKind.SignInNeeded, "Google Messages") with { Detail = ActivityEntry.SignInOnly }).Body == "Google Messages needs its sign-in renewed in Message Link");
@@ -336,13 +346,13 @@ internal static partial class ChatConsoleChecks
         var jordan = env.Add(Chat("messenger:jordan", "Messenger", "Jordan"));
         var session = env.Start();
         await session.SubmitAsync("/w Ann can you call me?");
-        Check(Bodies(session).Last() == "“Ann” could be Soccer parents · Messenger. Type more of the name, or add @service.");
+        Check(Bodies(session).Last() == "“Ann” could be Soccer parents @messenger. Type more of the name, or add @service.");
         await session.SubmitAsync("/w Jo running late");
-        Check(Bodies(session).Last() == "“Jo” could be Jordan · Messenger. Type more of the name, or add @service.");
+        Check(Bodies(session).Last() == "“Jo” could be Jordan @messenger. Type more of the name, or add @service.");
         await session.SubmitAsync("/w \"Jo\" running late");
-        Check(Bodies(session).Last() == "“Jo” could be Jordan · Messenger. Type more of the name, or add @service.");
+        Check(Bodies(session).Last() == "“Jo” could be Jordan @messenger. Type more of the name, or add @service.");
         await session.SubmitAsync("/w jo@fb running late");
-        Check(Bodies(session).Last() == "“jo” could be Jordan · Messenger. Type more of the name, or add @service.");
+        Check(Bodies(session).Last() == "“jo” could be Jordan @messenger. Type more of the name, or add @service.");
         Check(env.Sender.Sends == 0 && env.Sender.Permissions == 0 && session.Prompt == "mlink>");
 
         await session.SubmitAsync("/w Ann");
@@ -889,8 +899,8 @@ internal static partial class ChatConsoleChecks
         await session.SubmitAsync("/w al hi");
         var could = Bodies(session).Last();
         Check(could.StartsWith("“al” could be ", StringComparison.Ordinal) && could.EndsWith(". Type more of the name, or add @service.", StringComparison.Ordinal) &&
-            could.Contains("Alex Smith · Messenger", StringComparison.Ordinal) && could.Contains("Alan · Instagram", StringComparison.Ordinal) &&
-            could.Contains("Alba · Google", StringComparison.Ordinal));
+            could.Contains("Alex Smith @messenger", StringComparison.Ordinal) && could.Contains("Alan @instagram", StringComparison.Ordinal) &&
+            could.Contains("Alba @google", StringComparison.Ordinal));
         Check(env.Sender.Sends == 0);
         await session.SubmitAsync("/w zed hi");
         Check(Bodies(session).Last() == "Nobody called “zed” here. Press Tab after /w to see names.");
@@ -1177,6 +1187,12 @@ internal static partial class ChatConsoleChecks
             Targets = new ConversationTargets(() => snapshot, Merges);
             Explicit = new ExplicitRead(Reads, Chats.Inbox, Merges);
             ConsoleSender = new ConsoleSender(Sender, Outbox, Targets, Merges, Clock, Log, Replies);
+            Host.Muting = (chat, muted) =>
+            {
+                if (MergedConversations.IsMerged(chat.Id)) return Merges.SetMutedAsync(chat.Id, muted, null);
+                Replace(list.Single(c => c.Id == chat.Id) with { IsMuted = muted, MutedUntil = null });
+                return Task.CompletedTask;
+            };
         }
 
         public static async Task<Env> CreateAsync(bool mergesOnClock = false)
@@ -1262,6 +1278,7 @@ internal static partial class ChatConsoleChecks
     {
         public int Sends, Permissions, Resolves;
         public readonly List<string> SentTo = [];
+        public readonly List<string> Texts = [];
         public Func<string, SendPermission> Permission { get; set; } = _ => new SendPermission(true, $"");
         public Func<string, Task<SendReceipt>> Next { get; set; } = chatId => Task.FromResult(new SendReceipt(chatId, "pending"));
         // A permission check that has not answered yet, as Google's does while it asks the helper.
@@ -1275,7 +1292,7 @@ internal static partial class ChatConsoleChecks
         public Task<SendReceipt> SendTextAsync(string chatId, string text, CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref Sends);
-            lock (SentTo) SentTo.Add(chatId);
+            lock (SentTo) { SentTo.Add(chatId); Texts.Add(text); }
             return Next(chatId);
         }
         public Task<ChatMessage> ResolveMessageAsync(string chatId, string messageId, CancellationToken cancellationToken = default)
@@ -1309,11 +1326,13 @@ internal static partial class ChatConsoleChecks
         public readonly List<(string Chat, bool Muted)> Mutes = [];
         // What the next mute throws, as the terminal's does when its preference is not saved.
         public Exception? MuteFails;
+        // Puts the mute on the row or the merge before answering, as the terminal's does.
+        public Func<ChatSummary, bool, Task>? Muting;
         public Task SetMutedAsync(ChatSummary chat, bool muted)
         {
             if (MuteFails is { } failure) { MuteFails = null; return Task.FromException(failure); }
             Mutes.Add((chat.Id, muted));
-            return Task.CompletedTask;
+            return Muting?.Invoke(chat, muted) ?? Task.CompletedTask;
         }
         public string? Copied;
         public void Copy(string text) => Copied = text;

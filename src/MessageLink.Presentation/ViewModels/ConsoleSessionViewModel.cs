@@ -84,7 +84,6 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
     private readonly List<(string Network, string? Account, string Label)> serviceFilter = [];
     private (string DisplayId, HashSet<string> Members, string Title)? personFilter;
     private bool showMuted;
-    private readonly Dictionary<string, bool> mutedHere = new(StringComparer.Ordinal);
 
     // History and completion.
     private readonly List<string> history;
@@ -162,18 +161,26 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
             try { Echo(Prompt, "/neofetch"); Neofetch(); }
             finally { running.Value = previous; }
             Notice(ConsoleLineKind.Info, Banner);
-            TakeHeld(held);
+            TakeHeld(held, []);
             log($"console attach lines={buffer.Count.ToString(CultureInfo.InvariantCulture)}");
         }
     }
 
-    private void TakeHeld(IReadOnlyList<ActivityEntry> held)
+    // What the stream holds, with the console's own lines for its sends (a redraw's; none at the start) back among it by time.
+    private void TakeHeld(IReadOnlyList<ActivityEntry> held, IReadOnlyList<Held> sent)
     {
+        var next = 0;
+        void SentUntil(DateTimeOffset at)
+        {
+            for (; next < sent.Count && sent[next].Sent!.At <= at; next++) AddSent(sent[next].Sent!, sent[next].Vm.SendState);
+        }
         foreach (var entry in held)
         {
+            SentUntil(entry.At);
             fromSnapshot.Add(entry.Sequence);
             Take(entry);
         }
+        SentUntil(DateTimeOffset.MaxValue);
     }
 
     // ---- History ----
@@ -206,7 +213,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
     }
 
     // Oldest first, above the banner. Each line is the entry its arrival would have made, so it reads, filters and
-    // answers /r like a live one; a message the stream also holds is left to the stream. Returns how many were printed.
+    // answers /r like a live one; a message the stream also holds is left to the stream, and one sent from here to its own line. Returns how many were printed.
     private int PrintEarlier(IReadOnlyList<ConsoleHistoryItem> items, IReadOnlyList<ActivityEntry> held)
     {
         var live = new HashSet<(string, string)>(held.Where(entry => entry.Message is not null).Select(entry => (entry.Message!.ChatId, entry.Message.Id)));
@@ -214,6 +221,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
         foreach (var item in items)
         {
             if (live.Contains((item.Message.ChatId, item.Message.Id)) || merges.Source(item.Message.ChatId)?.IsSpam == true) continue;
+            if (item.Message.IsOutgoing && sender.ClaimEcho(item.Message) is { } localId && Attach(localId)) continue;
             if (stream.Earlier(item.Chat, item.Message) is not { } entry) continue;
             if (entry is { Kind: ActivityKind.Message, IsOutgoing: false, Message: { } seen, ChatId: { } from })
             {
@@ -252,7 +260,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
         ClearAll();
         query = null; replyLock = null; newerHint = null;
         history.Clear(); historyIndex = -1; completion = null; refs = []; messageRefs = []; confirming = null; held = null;
-        newestByChat.Clear(); newestByDisplay.Clear(); mutedHere.Clear();
+        newestByChat.Clear(); newestByDisplay.Clear();
         sender.Forget();
         Typing.Clear();
         UpdatePrompt(); UpdateHint();
@@ -274,7 +282,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
         if (entry.IsArchived) return;
         if (entry is { Kind: ActivityKind.Message, IsOutgoing: true, Message: { } mine })
         {
-            if (sender.ClaimEcho(mine) is { } localId) { Attach(localId); return; }
+            if (sender.ClaimEcho(mine) is { } localId) { Echoed(localId, entry); return; }
             if (sender.MayClaimLater(mine.ChatId))
             {
                 parked.Add((entry, clock.GetUtcNow()));
@@ -321,19 +329,26 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
         foreach (var item in parked.ToArray())
         {
             var message = item.Entry.Message!;
-            if (sender.ClaimEcho(message) is { } localId) { parked.Remove(item); Attach(localId); continue; }
+            if (sender.ClaimEcho(message) is { } localId) { parked.Remove(item); Echoed(localId, item.Entry); continue; }
             if (sender.MayClaimLater(message.ChatId) && !(force && now - item.Since >= EchoHold)) continue;
             parked.Remove(item);
             Print(item.Entry);
         }
     }
 
-    // The provider's copy of a console send: the line is already there, and its echo says it went.
-    private void Attach(string localId)
+    // The provider's copy of a console send: the line is already there, and its echo says it went. False when the line is gone.
+    private bool Attach(string localId)
     {
-        if (byLocalId.TryGetValue(localId, out var held) &&
-            held.Vm.SendState is ConsoleSendState.Sending or ConsoleSendState.Unconfirmed or ConsoleSendState.Unknown)
+        if (!byLocalId.TryGetValue(localId, out var held)) return false;
+        if (held.Vm.SendState is ConsoleSendState.Sending or ConsoleSendState.Unconfirmed or ConsoleSendState.Unknown)
             held.Vm.SendState = ConsoleSendState.Sent;
+        return true;
+    }
+
+    // With the line cleared away, a copy the stream draws again is printed in its place; one just arriving stays cleared.
+    private void Echoed(string localId, ActivityEntry entry)
+    {
+        if (!Attach(localId) && fromSnapshot.Contains(entry.Sequence)) Print(entry);
     }
 
     // ---- Lines ----
@@ -346,14 +361,22 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
         public string? Title { get; init; }
         public string? RouteLabel { get; init; }
         public string? AccountId { get; init; }
+        public SentText? Sent { get; init; }
         public Held? Day { get; set; }
         public bool Visible { get; set; }
         public bool Removed { get; set; }
     }
 
+    // A text sent from here, as its line shows it: enough to draw the line again.
+    private sealed record SentText(ConsoleRecipient To, string Text, string LocalId, DateTimeOffset At);
+
+    private void AddSent(SentText sent, ConsoleSendState state) =>
+        Add(sent.At, (n, withDate) => formatter.Sent(sent.To, sent.Text, sent.At, n, sent.LocalId, withDate), ConsoleVerbosity.Quiet, null, sent, state);
+
     private Held? Add(DateTimeOffset at, Func<long, bool, ConsoleLine?> make, ConsoleVerbosity level, ActivityEntry? entry,
-        ConsoleRecipient? to = null, ConsoleSendState state = ConsoleSendState.None, ChatMessage? shows = null)
+        SentText? sent = null, ConsoleSendState state = ConsoleSendState.None, ChatMessage? shows = null)
     {
+        var to = sent?.To;
         var date = formatter.LocalDate(at);
         var withDate = false;
         var newDay = sectionDate is { } current && date > current;
@@ -377,6 +400,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
             Title = entry is not null ? ConsoleLineFormatter.TitleOf(entry) : to?.Title,
             RouteLabel = entry is not null ? (entry.Network.Length == 0 ? null : formatter.RouteLabel(entry.ChatId, entry.Network, entry.AccountId)) : to?.Service,
             AccountId = entry?.AccountId ?? to?.AccountId,
+            Sent = sent,
             Day = sectionDay,
         };
         buffer.Add(held);
@@ -432,8 +456,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
         if (line.Kind is ConsoleLineKind.Info or ConsoleLineKind.Error) return true;
         if (held.Level > verbosity) return false;
         var display = line.DisplayChatId ?? line.SourceChatId;
-        var muted = display is not null && mutedHere.TryGetValue(display, out var here) ? here : line.Muted;
-        if (muted && !showMuted) return false;
+        if (!showMuted && ((line.SourceChatId ?? display) is { } chat ? MutedNow(chat, line.Muted) : line.Muted)) return false;
         if (serviceFilter.Count > 0 && line.Network is { } network && !serviceFilter.Any(f => ServiceMatches(f, network, held.RouteLabel))) return false;
         if (personFilter is { } person && line.SourceChatId is { } source &&
             person.DisplayId != display && !person.Members.Contains(source)) return false;
@@ -444,9 +467,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
     {
         if (filter.Network != network) return false;
         if (filter.Account is not { } account) return true;
-        var label = routeLabel ?? network;
-        var own = label.Length > network.Length + 3 ? label[(network.Length + 3)..] : "";
-        return own.StartsWith(account, StringComparison.OrdinalIgnoreCase);
+        return routeLabel?.Length > network.Length + 3 && ConversationTargets.IsAccount(account, routeLabel[(network.Length + 3)..]);
     }
 
     // Brings Lines in line with the filter by removing and inserting only what changed, so what stays keeps its place.
@@ -889,18 +910,21 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
                 if (earlier is null) { Say(ConsoleLineKind.Info, "History isn't available here."); return; }
                 var wantedSpan = hours is { } count ? TimeSpan.FromHours(count) : ConsoleHistory.DefaultSpan;
                 var (items, timedOut) = await ReadEarlierAsync(wantedSpan, "command", CommandHistoryBudget);
-                // Redrawn from the top, as /clear does, with the span above and the stream's own lines below it again.
+                // Redrawn from the top, as /clear does, with the span above and below it the stream's own lines and what was sent from here again.
                 lock (gate)
                 {
                     if (disposed) return;
+                    var sent = buffer.Where(line => line.Sent is not null).ToArray();
                     ClearAll();
+                    // Still known by their sends, so a copy read or replayed before its line is back only marks it sent.
+                    foreach (var line in sent) byLocalId[line.Sent!.LocalId] = line;
                     var held = stream.Snapshot();
                     var printed = PrintEarlier(items, held);
                     Notice(timedOut ? ConsoleLineKind.Error : ConsoleLineKind.Info,
                         timedOut ? $"Reading the last {Hours(wantedSpan)} took too long. Try a shorter span, such as /history 24."
                         : printed > 0 ? $"Above: the last {Hours(wantedSpan)} the server has sent this terminal."
                         : $"No earlier messages from the last {Hours(wantedSpan)} here.");
-                    TakeHeld(held);
+                    TakeHeld(held, sent);
                 }
                 return;
             case ConsoleCommand.Unknown { Word: var word }:
@@ -951,8 +975,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
                 return false;
             }
             var localId = ((ConsoleSendResult.Submitted)result).LocalId;
-            var now = clock.GetUtcNow();
-            Add(now, (n, withDate) => formatter.Sent(to, text, now, n, localId, withDate), ConsoleVerbosity.Quiet, null, to, ConsoleSendState.Sending);
+            AddSent(new SentText(to, text, localId, clock.GetUtcNow()), ConsoleSendState.Sending);
             if (stashed.Remove(localId, out var early)) foreach (var update in early) Apply(update);
             if (appending == 0) stashed.Clear();
             ReleaseParked(force: false);
@@ -1018,6 +1041,14 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
             Say(ConsoleLineKind.Error, ambiguous.Count > 0 ? AmbiguousText(typed, ambiguous) : NobodyText(typed));
             return;
         }
+        if (text?.StartsWith('·') == true)
+        {
+            // "/w Alex · Messenger hi": a name copied with the service the console shows beside it, which isn't part of the message.
+            log("console command name=w target=labeled");
+            Say(ConsoleLineKind.Error, $"Not sent. After {target.Title}, leave the service out" +
+                (target.Networks is [{ Length: > 0 } only] ? $" or write it as @{ConversationTargets.ServiceWord(only)}." : "."));
+            return;
+        }
         ConsoleRoute route;
         lock (gate) route = sender.Route(target, service, NewestByDisplay);
         if (route is ConsoleRoute.Refused { Message: var why, NeedsService: var needs })
@@ -1042,7 +1073,11 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
         $"Nobody called “{typed}” here. Press Tab after /w to see names.";
 
     private static string AmbiguousText(string typed, IReadOnlyList<ChatTarget> choices) =>
-        $"“{typed}” could be {string.Join(", ", choices.Select(Choice))}. Type more of the name, or add @service.";
+        $"“{typed}” could be {string.Join(", ", choices.Select(Typable))}. Type more of the name, or add @service.";
+
+    // A choice as it can be typed back: its label where another shares the title, else the title with its service as "Alex Smith @messenger".
+    private static string Typable(ChatTarget target) => target.Label == target.Title && target.Networks is [{ Length: > 0 } only]
+        ? target.Title + " @" + ConversationTargets.ServiceWord(only) : target.Label;
 
     // "Alex Smith · Messenger": a title with the service it is on (a merged person's services joined), unless its label
     // already names it.
@@ -1126,6 +1161,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
     {
         var provider = string.Join("|", target.Networks.Select(ConsoleLineFormatter.Provider).Distinct());
         if (provider.Length == 0) provider = "unknown";
+        var told = reads.Tells(target, NewestByChat);
         ReadOutcome outcome;
         try { outcome = await reads.MarkAsync(target, NewestByChat); }
         catch (Exception) { outcome = ReadOutcome.Failed; }
@@ -1137,10 +1173,9 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
             _ => "failed"
         };
         log($"console read provider={provider} outcome={word}");
-        var services = string.Join(", ", target.Networks.Where(n => n.Length > 0));
         Say(outcome == ReadOutcome.Failed ? ConsoleLineKind.Error : ConsoleLineKind.Info, outcome switch
         {
-            ReadOutcome.Complete => "Marked read: " + target.Title + (services.Length > 0 ? " · " + services : ""),
+            ReadOutcome.Complete => "Marked read: " + target.Title + (told.Count > 0 ? " · " + string.Join(", ", told) : ""),
             ReadOutcome.NothingUnread => $"Nothing unread in {target.Title}.",
             ReadOutcome.Unavailable => "Mark read isn't available for this conversation.",
             _ => "Couldn't mark it read. Nothing was retried."
@@ -1157,22 +1192,13 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
     private async Task MuteTargetAsync(ChatTarget target, bool muted)
     {
         if (target.Members.Count == 0) return;
-        // The row the list shows: a merged person's own id (its mute lives in the merge), else the conversation.
-        var chat = MergedConversations.IsMerged(target.DisplayId)
-            ? target.Members[0] with { Id = target.DisplayId, Title = target.Title, IsMuted = !muted }
-            : target.Members[0];
-        try { await host.SetMutedAsync(chat, muted); }
+        try { await host.SetMutedAsync(target.Row, muted); }
         catch (Exception failure)
         {
             Say(ConsoleLineKind.Error, MergedConversations.FailureWords(failure, muted ? $"Couldn't mute {target.Title}." : $"Couldn't unmute {target.Title}."));
             return;
         }
-        lock (gate)
-        {
-            mutedHere[target.DisplayId] = muted;
-            foreach (var member in target.Members) mutedHere[member.Id] = muted;
-            Rebuild();
-        }
+        lock (gate) Rebuild();
         Say(ConsoleLineKind.Info, muted ? $"Muted {target.Title} in Message Link. /filter muted shows its lines." : $"Unmuted {target.Title}.");
     }
 
@@ -1283,12 +1309,15 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
         ]);
     }
 
-    // Whether the list shows a conversation muted: a mute set here this session, else a merged person's mute as of now (a timed
-    // one that has ended is none, as in the window), else any member's.
-    private bool MutedNow(ChatTarget target) =>
-        mutedHere.TryGetValue(target.DisplayId, out var here) ? here
-            : MergedConversations.IsMerged(target.DisplayId) && merges.Find(target.DisplayId) is { } group ? MergedConversations.MutedAt(group, clock.GetUtcNow())
-            : target.Settings.Any(m => m.IsMuted);
+    // Whether the list shows a conversation muted, asked each time, so a change on any device counts once it arrives and a timed mute only until its end:
+    // its merge's mute, or for one in none (or a linked call) the row showing it. One the list doesn't hold is as given.
+    private bool MutedNow(string chatId, bool otherwise = false)
+    {
+        var now = clock.GetUtcNow();
+        var shown = merges.DisplayId(chatId);
+        if (MergedConversations.IsMerged(shown)) return merges.IsMuted(shown, now);
+        return merges.Source(shown) is { } row ? row.IsMuted && !(row.MutedUntil <= now) : otherwise;
+    }
 
     // ---- Typing strip ----
 
@@ -1302,8 +1331,7 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
             var display = merges.DisplayId(chatId);
             var shown = merges.SettingsOver(chatId, clock.GetUtcNow());
             if (shown?.Archived ?? chat?.IsArchived ?? false) return false;
-            var muted = mutedHere.TryGetValue(display, out var here) ? here : shown?.Muted ?? chat?.IsMuted ?? false;
-            if (muted && !showMuted) return false;
+            if (!showMuted && MutedNow(chatId)) return false;
             var network = chat?.Network ?? ServiceScopes.Name(chatId) ?? "";
             if (serviceFilter.Count > 0 && !serviceFilter.Any(f => ServiceMatches(f, network, formatter.RouteLabel(chatId, network, chat?.AccountId))))
                 return false;

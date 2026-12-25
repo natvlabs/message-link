@@ -1,4 +1,5 @@
 using MessageLink.Core.Messaging;
+using MessageLink.Core.Services;
 
 namespace MessageLink.Presentation.Services;
 
@@ -16,9 +17,12 @@ public sealed record ChatTarget(string DisplayId, string Title, string Label, bo
     /// <summary>A merged person's own row as the list shows it (MergedConversations.Summary): its members' unread by the merge's rule, and Mark unread.</summary>
     public ChatSummary? MergedRow { get; init; }
 
-    /// <summary>The rows whose pin, mute, archive and snooze are this entry's: its members, or for a conversation showing linked Voice calls its own row
-    /// alone, as the calls follow it.</summary>
-    public IReadOnlyList<ChatSummary> Settings => MergedRow is { } row && row.DefaultMemberChatId == row.Id ? [row] : Members;
+    /// <summary>The one row the list shows for it, whose pin, mute, archive, snooze and Mark unread are this entry's: what a merged person's
+    /// conversations were before they were merged, or a linked Voice call is, says nothing.</summary>
+    public ChatSummary Row => MergedRow ?? Members[0];
+
+    /// <summary>The unread it shows: its row's, and a spam member's besides, which the window leaves out; narrowed to a service, those members'.</summary>
+    public int UnreadCount { get; init; }
 
     /// <summary>
     /// Counted unread (<see cref="ShownUnread"/>, spam included: mlink counts everything), through any member or only <paramref name="network"/>'s. The
@@ -27,7 +31,10 @@ public sealed record ChatTarget(string DisplayId, string Title, string Label, bo
     /// </summary>
     public bool Unread(string? network = null) => network is null && MergedRow is { } merged
         ? ShownUnread.CountsShown(merged, countsSpam: true) || Members.Any(m => m.IsSpam && ShownUnread.CountsShown(m, countsSpam: true))
-        : Members.Any(m => (network is null || m.Network == network) && ShownUnread.CountsShown(m, countsSpam: true));
+        : Unread(m => network is null || m.Network == network);
+
+    /// <summary>Counted unread through one of the members named.</summary>
+    public bool Unread(Func<ChatSummary, bool> members) => Members.Any(m => members(m) && ShownUnread.CountsShown(m, countsSpam: true));
 }
 
 public abstract record TargetMatch
@@ -87,7 +94,7 @@ public sealed class ConversationTargets : IDisposable
 
     // One entry and everything it can be matched by, worked out once per build rather than on every keystroke. The
     // first NameKeys keys are its title and label; the rest are the people in it.
-    private sealed record Entry(ChatTarget Target, ChatSummary Row, (string Name, string? Phone)[] Keys, int NameKeys);
+    private sealed record Entry(ChatTarget Target, (string Name, string? Phone)[] Keys, int NameKeys);
 
     /// <param name="loaded">The rows as the list shows them (InboxState.AllShownChats).</param>
     /// <param name="present">How the list shows a row (InboxState.Present), for a merge's members <paramref name="loaded"/> leaves out: one a
@@ -197,14 +204,18 @@ public sealed class ConversationTargets : IDisposable
             foreach (var person in members.SelectMany(m => m.Participants).Where(p => p.IsSelf != true))
                 keys.Add((person.DisplayName ?? "", person.Phone));
             // Distinct keeps first occurrences in order, so the title and label stay at the front.
-            entries[i] = new(target, row, [.. keys.Distinct()], nameKeys);
+            entries[i] = new(target, [.. keys.Distinct()], nameKeys);
         }
         return entries;
     }
 
     private ChatTarget Target(ChatSummary row, IReadOnlyList<ChatSummary> members, string title, string label) =>
         new(row.Id, title, label, row.Type == "group", members, [.. members.Select(m => m.Network).Distinct(StringComparer.Ordinal)],
-            row.LastActivity, CanWrite(row, members)) { MergedRow = merges.Combined(row.Id) ? row : null };
+            row.LastActivity, CanWrite(row, members))
+        {
+            MergedRow = merges.Combined(row.Id) ? row : null,
+            UnreadCount = row.UnreadCount + (merges.Combined(row.Id) ? members.Where(m => m.IsSpam).Sum(m => m.UnreadCount) : 0),
+        };
 
     private bool CanWrite(ChatSummary row, IReadOnlyList<ChatSummary> members)
     {
@@ -386,32 +397,50 @@ public sealed class ConversationTargets : IDisposable
         return new RouteResult.NeedsService(route?.WaitingPin is null ? services : ServiceLabels([.. writable.Where(m => !merges.NeedsSignIn(m))]));
     }
 
+    // Each service's network name and the word for it after @, first the one the console prints.
+    private static readonly (string Network, string[] Words)[] Services =
+    [
+        ("Google Messages", ["google", "sms", "rcs"]), ("Messenger", ["messenger", "fb"]), ("Instagram", ["instagram", "ig"]), ("Google Voice", ["voice"]), (HermesIds.Network, ["hermes"]),
+    ];
+
     /// <summary>
-    /// The service a word names: google, sms or rcs; messenger or fb; instagram or ig; voice; hermes; or voice:label for one
-    /// Voice account. A leading @ is allowed. Returns the network, or for one Voice account its route label
-    /// ("Google Voice · label"); null when the word names no service.
+    /// The service a word names: google, sms or rcs; messenger or fb; instagram or ig; voice; or hermes, and with :label after it one of its accounts
+    /// (<see cref="ServiceWord"/>). A leading @ is allowed. Returns the network, or for one account its route label ("Google Voice · Work"); null when
+    /// the word names no service.
     /// </summary>
     public static string? ServiceOf(string word)
     {
         var value = word.Trim();
         if (value.StartsWith('@')) value = value[1..];
-        if (value.StartsWith("voice:", StringComparison.OrdinalIgnoreCase))
-        {
-            var label = Unquote(value["voice:".Length..]);
-            return label.Length == 0 ? null : "Google Voice" + Separator + label;
-        }
-        return value.ToLowerInvariant() switch
-        {
-            "google" or "sms" or "rcs" => "Google Messages",
-            "messenger" or "fb" => "Messenger",
-            "instagram" or "ig" => "Instagram",
-            "voice" => "Google Voice",
-            "hermes" => "Hermes",
-            _ => null
-        };
+        var colon = value.IndexOf(':');
+        var name = colon < 0 ? value : value[..colon];
+        if (Services.FirstOrDefault(s => s.Words.Contains(name, StringComparer.OrdinalIgnoreCase)).Network is not { } network) return null;
+        if (colon < 0) return network;
+        var label = Unquote(value[(colon + 1)..]);
+        return OneWord(label).Length == 0 ? null : network + Separator + label;
     }
 
-    private static readonly string[] Networks = ["Google Messages", "Messenger", "Instagram", "Google Voice", "Hermes"];
+    /// <summary>The word that names a route label after @, which <see cref="ServiceOf"/> reads back as that route alone: "messenger", or "voice:Account1"
+    /// for "Google Voice · Account 1". Always one word, as a space would leave the rest of the label in the message.</summary>
+    public static string ServiceWord(string routeLabel)
+    {
+        var (network, account) = ParseService(routeLabel);
+        if (network is null) return OneWord(routeLabel).ToLowerInvariant();
+        var word = Services.First(s => s.Network == network).Words[0];
+        return account is not null && OneWord(account) is { Length: > 0 } label ? word + ":" + label : word;
+    }
+
+    private static string OneWord(string label) => string.Concat(label.Where(char.IsLetterOrDigit));
+
+    /// <summary>Whether an account label as typed is <paramref name="label"/>: the whole of it, spaces, punctuation and case aside, or a number's last four
+    /// digits or more. The start of one isn't enough: "Account" is every account, and what follows it would go into the message.</summary>
+    public static bool IsAccount(string typed, string label)
+    {
+        if (OneWord(typed) is not { Length: > 0 } wanted) return false;
+        if (string.Equals(OneWord(label), wanted, StringComparison.OrdinalIgnoreCase)) return true;
+        // A Voice account is often named by its number; its last four digits are how people say which one.
+        return wanted.Length >= 4 && wanted.All(char.IsAsciiDigit) && NameMatch.Digits(label).EndsWith(wanted, StringComparison.Ordinal);
+    }
 
     // A service as given: a service word, a network's own name, or a route label ("Google Voice · Work"), which is what
     // NeedsService offers and so what may come back. Anything else is a service nothing is on.
@@ -419,7 +448,7 @@ public sealed class ConversationTargets : IDisposable
     private static ServiceFilter ParseService(string service)
     {
         var value = ServiceOf(service) ?? service.Trim();
-        foreach (var network in Networks)
+        foreach (var (network, _) in Services)
         {
             if (string.Equals(value, network, StringComparison.OrdinalIgnoreCase)) return new(network, null);
             if (value.StartsWith(network + Separator, StringComparison.OrdinalIgnoreCase) && value.Length > network.Length + Separator.Length)
@@ -432,15 +461,8 @@ public sealed class ConversationTargets : IDisposable
     {
         if (filter.Network is null || !string.Equals(chat.Network, filter.Network, StringComparison.Ordinal)) return false;
         if (filter.Account is not { } wanted) return true;
-        var route = merges.ServiceRouteLabel(chat);
-        var account = route.Length > chat.Network.Length + Separator.Length ? route[(chat.Network.Length + Separator.Length)..] : "";
-        var name = merges.AccountName(chat.AccountId) ?? "";
-        if (string.Equals(account, wanted, StringComparison.OrdinalIgnoreCase) || string.Equals(name, wanted, StringComparison.OrdinalIgnoreCase)) return true;
-        if (account.Length > 0 && account.StartsWith(wanted, StringComparison.OrdinalIgnoreCase)) return true;
-        // A Voice account is often named by its number; its last four digits are how people say which one.
-        var digits = NameMatch.Digits(wanted);
-        return digits.Length >= 4 && wanted.All(c => char.IsDigit(c) || c is ' ' or '(' or ')' or '-' or '+' or '.') &&
-            (NameMatch.Digits(account).EndsWith(digits, StringComparison.Ordinal) || NameMatch.Digits(name).EndsWith(digits, StringComparison.Ordinal));
+        return ParseService(merges.ServiceRouteLabel(chat)).Account is { } account && IsAccount(wanted, account) ||
+            merges.AccountName(chat.AccountId) is { } name && IsAccount(wanted, name);
     }
 
     private string[] ServiceLabels(IEnumerable<ChatSummary> members) =>
@@ -463,7 +485,7 @@ public sealed class ConversationTargets : IDisposable
             var target = entry.Target with
             {
                 Members = members, Networks = [.. members.Select(m => m.Network).Distinct(StringComparer.Ordinal)],
-                CanWrite = members.Any(Writable)
+                CanWrite = members.Any(Writable), UnreadCount = members.Sum(m => m.UnreadCount)
             };
             pool.Add(entry with { Target = target });
         }
@@ -487,7 +509,7 @@ public sealed class ConversationTargets : IDisposable
     // then id, so the same input always gives the same order.
     private static List<(Entry Entry, NewChatRank Rank)> Order(IEnumerable<(Entry Entry, NewChatRank Rank)> rows) =>
         [.. rows.OrderBy(r => r.Rank)
-            .ThenBy(r => r.Entry.Row.IsArchived)
+            .ThenBy(r => r.Entry.Target.Row.IsArchived)
             .ThenByDescending(r => r.Entry.Target.LastActivity ?? DateTimeOffset.MinValue)
             .ThenBy(r => r.Entry.Target.DisplayId, StringComparer.Ordinal)];
 

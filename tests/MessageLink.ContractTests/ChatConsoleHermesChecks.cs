@@ -19,7 +19,7 @@ internal static partial class ChatConsoleChecks
             P("/repeat weekdays 7:00 Morning brief") is ConsoleCommand.Act { Verb: "repeat", Rest: "weekdays 7:00 Morning brief" } &&
             P("/repeats cancel 2") is ConsoleCommand.Act { Verb: "repeat", Rest: "cancel 2" });
         HermesCheck(ConsoleCatalog.Find("new") is { Acts: true, Sends: false, Category: "talk" } && ConsoleCatalog.Find("repeat") is { Acts: true, Sends: false });
-        HermesCheck(ConversationTargets.ServiceOf("@hermes") == "Hermes" && ConsoleSender.ServiceWord("Hermes") == "hermes" && P("/w Hermes@hermes hi") is ConsoleCommand.Whisper { Name: "Hermes", Service: "hermes", Text: "hi" });
+        HermesCheck(ConversationTargets.ServiceOf("@hermes") == "Hermes" && ConversationTargets.ServiceWord("Hermes") == "hermes" && P("/w Hermes@hermes hi") is ConsoleCommand.Whisper { Name: "Hermes", Service: "hermes", Text: "hi" });
         HermesCheck(ServiceScopes.Name(HermesChat) == "Hermes" && ServiceScopes.Scope(HermesChat + ":0123456789abcdef") == "hermes:");
 
         static RepeatRequest R(string s) => RepeatRequest.Parse(s);
@@ -103,6 +103,16 @@ internal static partial class ChatConsoleChecks
         await session.SubmitAsync("/repeat weekdays 7:00 Morning brief");
         HermesCheck(Bodies(session).Last().StartsWith("Hermes will be asked “Morning brief” Weekdays at ", StringComparison.Ordinal) && Bodies(session).Last().Contains("the server's time. Next: ", StringComparison.Ordinal));
         lock (env.Host.HermesCalls) HermesCheck(env.Host.HermesCalls[^1] == ("create", $"{HermesChat}|Morning brief|{RepeatRule.Weekdays}|420"));
+        // The prompt is text: a ; | or && in it is part of it. One before the prompt is still a chain or a pipe, and nothing is set up.
+        await session.SubmitAsync("/repeat every day 7:00 News; weather | traffic && mail");
+        lock (env.Host.HermesCalls) HermesCheck(env.Host.HermesCalls[^1] == ("create", $"{HermesChat}|News; weather | traffic && mail|{RepeatRule.Everyday}|420"));
+        foreach (var chained in new[] { "/repeat daily 7:00 | copy", "/repeat daily 7:00; /ls", "/ls; /repeat daily 7:00 a; b", "/repeat cancel 1; /ls", "/repeat list | grep a" })
+            await session.SubmitAsync(chained);
+        lock (env.Host.HermesCalls)
+        {
+            HermesCheck(env.Host.HermesCalls.Count(c => c.Action == "create") == 2 && !env.Host.HermesCalls.Any(c => c.Action == "cancel"));
+            env.Host.HermesCalls.RemoveAt(env.Host.HermesCalls.Count - 1);
+        }
         // The server's refusal is said in its words; nothing is retried.
         env.Host.NextRepeat = new(ConsoleActionOutcome.Refused, "You have 20 repeats, the most the server keeps.");
         await session.SubmitAsync("/repeat daily 6:00 One more");

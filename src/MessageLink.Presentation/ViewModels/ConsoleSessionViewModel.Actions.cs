@@ -317,16 +317,9 @@ public sealed partial class ConsoleSessionViewModel
 
     // ---- Conversation commands ----
 
-    // The row the conversation list shows for a named conversation: a linked person's own row, else the conversation.
-    private static ChatSummary RowOf(ChatTarget target) =>
-        MergedConversations.IsMerged(target.DisplayId)
-            ? target.Members[0] with
-            {
-                Id = target.DisplayId, Title = target.Title, IsPinned = target.Members.Any(m => m.IsPinned),
-                IsArchived = target.Members.All(m => m.IsArchived), IsMarkedUnread = target.Members.Any(m => m.IsMarkedUnread),
-                UnreadCount = target.Members.Sum(m => m.UnreadCount),
-            }
-            : target.Members[0];
+    // What archive, delete, block and not spam act on, which the service may carry out: a merged person's own row, else the conversation itself. A linked
+    // Voice call named by its service is that call, never the Google Messages conversation showing it.
+    private static ChatSummary ServiceRow(ChatTarget target) => MergedConversations.IsMerged(target.DisplayId) ? target.Row : target.Members[0];
 
     // A conversation in Spam, which names leave out everywhere else: a number from /ls spam, ., or a name among Spam's conversations.
     private ChatTarget? NamedSpam(string typed)
@@ -350,7 +343,7 @@ public sealed partial class ConsoleSessionViewModel
     {
         if ((verb == "notspam" ? NamedSpam(typed) : Named(typed)) is not { } target || target.Members.Count == 0) return;
         if (IsHermes(target) && HermesRefusal(verb) is { } notHermes) { Fail(notHermes); return; }
-        var row = RowOf(target);
+        var row = verb is "archive" or "unarchive" or "notspam" ? ServiceRow(target) : target.Row;
         var provider = string.Join("|", target.Networks.Select(ConsoleLineFormatter.Provider).Distinct());
         if (provider.Length == 0) provider = "unknown";
         switch (verb)
@@ -450,7 +443,7 @@ public sealed partial class ConsoleSessionViewModel
             if (Named(typed) is not { } target || target.Members.Count == 0) return;
             var block = act.Verb == "block";
             if (IsHermes(target)) { Fail(block ? HermesRefusal(act.Verb)! : HermesNoDelete); return; }
-            var row = RowOf(target);
+            var row = ServiceRow(target);
             // The menu's own dialog, word for word, where the menu offers it.
             var offered = block ? ConversationActions.Offers(row).Block : ConversationActions.Offers(row).Delete;
             if (!offered) { Fail(ConversationActions.NotOffered(act.Verb, target.Title, row)); return; }
@@ -504,6 +497,12 @@ public sealed partial class ConsoleSessionViewModel
     private bool LeftOutUnread() => targets.Entries().Any(c => c.Members.Any(m =>
         !m.IsSpam && m.Network == ConsoleReadAll.LeftOut && ShownUnread.CountsShown(m, countsSpam: true)));
 
+    // The services marking these read would tell, in the order Message Link lists them.
+    private string[] Told(IEnumerable<ChatTarget> set) =>
+        [.. set.SelectMany(c => reads.Tells(c, NewestByChat)).Distinct().OrderBy(n => Array.IndexOf(ServiceOrder, n) is var i && i < 0 ? int.MaxValue : i)];
+
+    private const string SeenWords = "The other people may see that you've read their messages.";
+
     // A /read all marking conversations read now: a second one waits for it to finish rather than marking the same ones.
     private bool readingAll;
 
@@ -517,7 +516,7 @@ public sealed partial class ConsoleSessionViewModel
         if (busy) { Fail("/read all is still marking conversations read. Wait for its last line."); return; }
         var network = all.Service is { } service ? ConversationTargets.ServiceOf(service)!.Split(" · ")[0] : null;
         var now = clock.GetUtcNow();
-        if (!all.Confirmed)
+        void Ask()
         {
             var set = UnreadToRead(network);
             log($"console confirm name=read_all chats={set.Count.ToString(CultureInfo.InvariantCulture)}");
@@ -528,21 +527,20 @@ public sealed partial class ConsoleSessionViewModel
                 Out((network is null ? "Nothing unread." : $"Nothing unread on {network}.") + leftOut, ConsoleTone.Dim);
                 return;
             }
-            lock (gate) confirming = new Confirmation("read all", typed, "", now);
-            var services = set.SelectMany(c => c.Members.Select(m => m.Network)).Where(n => n.Length > 0).Distinct()
-                .OrderBy(n => Array.IndexOf(ServiceOrder, n) is var i && i < 0 ? int.MaxValue : i).ToArray();
-            var where = services.Length switch
-            {
-                0 => "",
-                1 => ", on " + services[0],
-                _ => ", on " + string.Join(", ", services[..^1]) + " and " + services[^1],
-            };
+            var services = Told(set);
+            // Its key: the services the question named, which its yes is about.
+            lock (gate) confirming = new Confirmation("read all", typed, string.Join('|', services), now);
             var count = ConsoleCells.Count(set.Count, "conversation");
-            Out($"Mark {count} read{where}? The other people may see that you've read their messages." + leftOut, ConsoleTone.Warn);
+            Out((services switch
+            {
+                [] => $"Mark {count} read in Message Link? No service is told.",
+                [var only] => $"Mark {count} read, on {only}? {SeenWords}",
+                _ => $"Mark {count} read, on {string.Join(", ", services[..^1])} and {services[^1]}? {SeenWords}",
+            }) + leftOut, ConsoleTone.Warn);
             Out(new ConsoleSpan("Type ", ConsoleTone.Dim), new ConsoleSpan(typed + " yes", ConsoleTone.Strong),
                 new ConsoleSpan($" within {ConsoleCells.Count((int)ConfirmWindow.TotalSeconds, "second")} to mark {(set.Count == 1 ? "it" : "them")} read.", ConsoleTone.Dim));
-            return;
         }
+        if (!all.Confirmed) { Ask(); return; }
         Confirmation? waiting;
         lock (gate) { waiting = confirming; confirming = null; }
         if (waiting is null || waiting.Verb != "read all" || !string.Equals(waiting.Typed, typed, StringComparison.OrdinalIgnoreCase))
@@ -552,6 +550,8 @@ public sealed partial class ConsoleSessionViewModel
         // The set as it is now: what /ls unread would list at this moment, not when the question was asked.
         var unread = UnreadToRead(network);
         if (unread.Count == 0) { log("console read_all chats=0"); Out("Nothing unread now.", ConsoleTone.Dim); return; }
+        // Unless a message since then adds a service to tell, which the yes wasn't about.
+        if (Told(unread).Except(waiting.Key.Split('|')).Any()) { log("console confirm name=read_all outcome=changed"); Ask(); return; }
         ReadCounts counts;
         lock (gate) readingAll = true;
         try { counts = await reads.MarkAllAsync(unread, NewestByChat); }

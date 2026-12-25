@@ -43,6 +43,8 @@ public interface IConsoleAppHost
     Task RunAsync(string line);
     void SetTarget(ChatTarget target);
     Task<string> ReadAsync(ChatTarget target);
+    /// <summary>The services <see cref="ReadAsync"/> would tell now (<see cref="ExplicitRead.Tells"/>); none for a mark kept in Message Link alone.</summary>
+    IReadOnlyList<string> ReadTells(ChatTarget target);
     Task<string> MuteAsync(ChatTarget target, bool muted);
     bool IsMuted(ChatTarget target);
     /// <summary>Hands the prompt to the app as its filter line (/ in less).</summary>

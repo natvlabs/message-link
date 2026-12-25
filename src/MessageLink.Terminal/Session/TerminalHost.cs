@@ -17,7 +17,7 @@ internal sealed record TerminalHostParts(ServerLink Link, MlinkContext Context, 
     MessagingProxy Messaging, InboxState Chats, MergedConversations Merges, LabelStore Labels, ILocalChatPreferences ChatPreferences,
     IChatSnoozes Snoozes, SavedMessages Saved, MessageActionsViewModel Actions, Outbox Outbox, FeedBatcher Pump, ServerDiagnosticsReader Diagnostics,
     IServerLogs Logs, IServerIdentity Identity, IAccessTokenStore Tokens, ScheduledServerLink Scheduled, Func<RepeatServerLink> Repeats,
-    DateTimeOffset Launched);
+    ConnectionHealth Health, DateTimeOffset Launched);
 
 /// <summary>
 /// What the chat console asks of the program around it, in a terminal over Message Link Server, with every member answered by the server: its status
@@ -46,17 +46,30 @@ internal sealed partial class TerminalHost : IConsoleHost
 
     // ---- The server and its helpers ----
 
-    // Each service the console reports on, in the house order: its row's name, its connection scope and its network.
+    // Each account the console reports on, its service in the house order: its row's name, its connection scope and its network.
     private List<(string Name, string Scope, string Network)> ServiceRows()
     {
-        var rows = new List<(string Name, string Scope, string Network)> { ("Google Messages", ProviderScopes.Google, "Google Messages"), ("Messenger", ProviderScopes.Messenger, "Messenger") };
+        List<(string Name, string Scope, string Network)> rows = [.. AccountRows(ServiceTags.GoogleMessages), .. AccountRows(ServiceTags.Messenger)];
         var voice = State.VoiceKnownKeys;
         if (voice.Count == 0) rows.Add(("Google Voice", ProviderScopes.VoicePrefix, "Google Voice"));
         for (var i = 0; i < voice.Count; i++) rows.Add(($"Google Voice {(i + 1).ToString(CultureInfo.InvariantCulture)}", ProviderScopes.Voice(voice[i]), "Google Voice"));
-        rows.Add(("Instagram", ProviderScopes.Instagram, "Instagram"));
+        rows.AddRange(AccountRows(ServiceTags.Instagram));
         // Hermes has no helper process of its own: the server reaches it over HTTP. Listed only where the server runs it.
         if (State.Hermes.Agents.Count > 0) rows.Add(("Hermes", ProviderScopes.Hermes, HermesIds.Network));
         return rows;
+    }
+
+    // A service's first account and those added beside it. With more than one they are numbered as their conversations' labels number them ("Account 2", by
+    // account id: MergedConversations.ServiceRouteLabel), then those with no conversation yet. Never named: /diag is made to be shared.
+    private IEnumerable<(string Name, string Scope, string Network)> AccountRows(ServiceTag service)
+    {
+        var added = State.Scopes.Select(ConnectionScope.Parse).OfType<ConnectionScope>().Where(scope => scope.Service == service && scope.Account is not null).ToArray();
+        if (added.Length == 0) return [(service.Name, service.Prefix, service.Name)];
+        var chats = parts.Chats.AllLoadedChats;
+        return added.Select(scope => scope.ToString()).Prepend(service.Prefix)
+            .Select(scope => (Scope: scope, Account: chats.FirstOrDefault(chat => ServiceTags.EndedOwns(scope, chat.Id))?.AccountId))
+            .OrderBy(row => row.Account is null).ThenBy(row => row.Account, StringComparer.Ordinal)
+            .Select((row, index) => ($"{service.Name} {(index + 1).ToString(CultureInfo.InvariantCulture)}", row.Scope, service.Name));
     }
 
     // Each account's health, in mlink's words (HealthWords); Google Messages says why its link to the phone is down. With
@@ -82,7 +95,8 @@ internal sealed partial class TerminalHost : IConsoleHost
                 var (state, word) = StateOf(row.Scope, row.Network);
                 return new ConsoleProcessStatus(row.Name, state, running, running ? now - helper!.StartedAt : null,
                     Math.Max(0, (helper?.Starts ?? 1) - 1), exit, row.Network, running ? helper!.ProcessId : null, helper?.WorkingSetBytes,
-                    helper?.CpuMilliseconds is { } cpu ? TimeSpan.FromMilliseconds(cpu) : null, null, null, helper?.LastExit?.How, helper?.LastExit?.At, word);
+                    helper?.CpuMilliseconds is { } cpu ? TimeSpan.FromMilliseconds(cpu) : null, parts.Health.LastEvent(row.Scope), parts.Health.LastConfirmedSend(row.Scope),
+                    helper?.LastExit?.How, helper?.LastExit?.At, word, row.Scope);
             }).ToArray();
             return new(parts.Context.Version, processes, parts.Outbox.Unsettled.Count, scheduledHeld);
         }

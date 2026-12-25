@@ -135,7 +135,7 @@ public sealed partial class ConsoleSessionViewModel : IConsoleAppHost
         Out([new ConsoleSpan("signed in: ", ConsoleTone.Dim), .. services.SelectMany((p, i) => new[]
         {
             new ConsoleSpan(i == 0 ? "" : ", "),
-            ConsoleSpan.For(p.Name, BubbleColours.TagFamily(p.Network.Length > 0 ? p.Network : TopApp.NetworkOf(p.Name), null)),
+            ConsoleSpan.For(p.Name, BubbleColours.TagFamily(p.Network, null)),
         })]);
         if (Target is { } to) Out(new ConsoleSpan("talking to: ", ConsoleTone.Dim), ConsoleSpan.For(to.Title, BubbleColours.TagFamily(to.Network, null)));
     }
@@ -388,6 +388,8 @@ public sealed partial class ConsoleSessionViewModel : IConsoleAppHost
         return said;
     }
 
+    IReadOnlyList<string> IConsoleAppHost.ReadTells(ChatTarget target) => reads.Tells(target, NewestByChat);
+
     async Task<string> IConsoleAppHost.MuteAsync(ChatTarget target, bool muted)
     {
         var said = "";
@@ -407,6 +409,6 @@ public sealed partial class ConsoleSessionViewModel : IConsoleAppHost
 
     bool IConsoleAppHost.IsMuted(ChatTarget target)
     {
-        lock (gate) return MutedNow(target);
+        lock (gate) return MutedNow(target.DisplayId);
     }
 }

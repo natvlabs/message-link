@@ -18,7 +18,8 @@ public sealed class ChatsApp : ConsoleApp
     private string? service;
     private int selected, top, page = 10;
     private IReadOnlyList<ChatTarget> rows = [];
-    private ChatTarget? confirmRead;
+    // The conversation r asked about, and the services its question named.
+    private (ChatTarget Chat, IReadOnlyList<string> Told)? confirmRead;
 
     public ChatsApp(IConsoleAppHost shell, string argument = "") : base(shell)
     {
@@ -44,15 +45,15 @@ public sealed class ChatsApp : ConsoleApp
         rows = [.. Shell.Targets.Entries().Where(chat => Views[view] switch
             {
                 "unread" => chat.Unread(),
-                "pinned" => chat.Settings.Any(m => m.IsPinned),
+                "pinned" => chat.Row.IsPinned,
                 "muted" => Shell.IsMuted(chat),
-                "archived" => chat.Settings.Any(m => m.IsArchived),
-                _ => !chat.Settings.All(m => m.IsArchived),
+                "archived" => chat.Row.IsArchived,
+                _ => !chat.Row.IsArchived,
             })
             .Where(chat => service is null || chat.Networks.Contains(service))
             .Where(chat => Filter.Length == 0 || chat.Title.Contains(Filter, StringComparison.CurrentCultureIgnoreCase) ||
                 chat.Label.Contains(Filter, StringComparison.CurrentCultureIgnoreCase))
-            .OrderByDescending(chat => chat.Settings.Any(m => m.IsPinned))
+            .OrderByDescending(chat => chat.Row.IsPinned)
             .ThenByDescending(chat => chat.LastActivity ?? DateTimeOffset.MinValue)];
         if (keep is not null && rows.ToList().FindIndex(r => r.DisplayId == keep) is var at and >= 0) selected = at;
         selected = Math.Clamp(selected, 0, Math.Max(0, rows.Count - 1));
@@ -64,8 +65,10 @@ public sealed class ChatsApp : ConsoleApp
         if (confirmRead is { } pending)
         {
             confirmRead = null;
-            if (key.Is('y')) { _ = ReadAsync(pending); return true; }
-            Message = "Not marked read.";
+            if (!key.Is('y')) { Message = "Not marked read."; return true; }
+            var now = Shell.Targets.Entries().FirstOrDefault(t => t.DisplayId == pending.Chat.DisplayId) ?? pending.Chat;
+            // A message since then can add a service to tell, which the yes wasn't about.
+            if (Shell.ReadTells(now).Except(pending.Told).Any()) AskRead(now); else _ = ReadAsync(now);
             return true;
         }
         if (Move(key, selected, rows.Count, page) is { } next) { selected = next; return true; }
@@ -89,13 +92,19 @@ public sealed class ChatsApp : ConsoleApp
             case 'i' when Selected is { } chat: _ = Shell.RunAsync("/thread info " + Reference(chat)); return true;
             case 's' when Selected is { } chat: _ = Shell.RunAsync("/thread stats " + Reference(chat)); return true;
             case 'R' or 'r' when Selected is { } chat:
-                if (!chat.Members.Any(m => m.UnreadCount > 0 || m.IsMarkedUnread)) { Message = $"Nothing unread in {chat.Title}."; return true; }
-                confirmRead = chat;
-                Message = $"Mark {chat.Title} read on {string.Join(" and ", chat.Networks.Select(ConsoleLineFormatter.Tag).Where(t => t.Length > 0))}? It tells them. y/n";
+                if (chat.UnreadCount == 0 && !chat.Row.IsMarkedUnread) Message = $"Nothing unread in {chat.Title}."; else AskRead(chat);
                 return true;
             case 'm' when Selected is { } chat: _ = MuteAsync(chat); return true;
         }
         return false;
+    }
+
+    private void AskRead(ChatTarget chat)
+    {
+        var told = Shell.ReadTells(chat);
+        confirmRead = (chat, told);
+        Message = told.Count == 0 ? $"Mark {chat.Title} read in Message Link? No service is told. y/n"
+            : $"Mark {chat.Title} read on {string.Join(" and ", told.Select(ConsoleLineFormatter.Tag))}? It tells them. y/n";
     }
 
     // A paste is never the answer to "Mark … read?": only a y typed on its own, after the question, tells a real person.
@@ -117,7 +126,7 @@ public sealed class ChatsApp : ConsoleApp
     // The command a row stands for, typed back by number so a name two conversations share still means this one.
     private string Reference(ChatTarget chat) => ConsoleLineFormatter.Typed(chat.Title) +
         (Shell.Targets.Entries().Count(t => t.Title.Equals(chat.Title, StringComparison.CurrentCultureIgnoreCase)) > 1 && chat.Networks.Count == 1
-            ? "@" + ConsoleSender.ServiceWord(chat.Networks[0]) : "");
+            ? "@" + ConversationTargets.ServiceWord(chat.Networks[0]) : "");
 
     private async Task ReadAsync(ChatTarget chat)
     {
@@ -156,9 +165,9 @@ public sealed class ChatsApp : ConsoleApp
             var chat = rows[index];
             var first = chat.Members.FirstOrDefault();
             var tags = string.Join("/", chat.Networks.Select(ConsoleLineFormatter.Tag).Where(t => t.Length > 0).Distinct());
-            var unread = chat.Members.Sum(m => m.UnreadCount);
-            var marked = chat.Members.Any(m => m.IsMarkedUnread);
-            var flags = (chat.Settings.Any(m => m.IsPinned) ? "*" : "·") + (Shell.IsMuted(chat) ? "m" : "·") + (chat.Settings.Any(m => m.IsArchived) ? "a" : "·") +
+            var unread = chat.UnreadCount;
+            var marked = chat.Row.IsMarkedUnread;
+            var flags = (chat.Row.IsPinned ? "*" : "·") + (Shell.IsMuted(chat) ? "m" : "·") + (chat.Row.IsArchived ? "a" : "·") +
                 (chat.IsGroup ? "g" : "·") + (chat.Members.Count > 1 ? "l" : "·");
             var cells = new List<ConsoleSpan>
             {
@@ -171,7 +180,7 @@ public sealed class ChatsApp : ConsoleApp
             };
             if (preview)
             {
-                var newest = chat.Members.Where(m => m.Preview is not null).OrderByDescending(m => m.Preview!.Timestamp).FirstOrDefault()?.Preview;
+                var newest = chat.Row.Preview;
                 cells.Add(new(newest is null ? "" : (newest.IsOutgoing ? "You: " : "") + ConsoleLineFormatter.Words(newest), ConsoleTone.Dim));
             }
             table.AddRow(index == selected, [.. cells]);

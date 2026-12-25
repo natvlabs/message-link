@@ -116,27 +116,13 @@ public sealed class ConsoleSender : IDisposable
         }
     }
 
-    // "Alex is linked on Messenger and Instagram, and nothing here says which Alex last wrote on. Add @messenger or @instagram."
+    // "Alex is linked on Messenger and Instagram, and nothing here says which Alex last wrote on. Add @messenger or @instagram after the name." Each word
+    // is typed back as printed, so none has a comma or a period against it.
     private static string NeedsServiceText(string title, IReadOnlyList<string> services)
     {
-        var words = services.Select(ServiceWord).ToArray();
-        if (services.Count == 1) return $"{title} can only be reached on {services[0]} from here. Add @{words[0]}.";
-        return $"{title} is linked on {Join(services, "and")}, and nothing here says which {title} last wrote on. Add {Join([.. words.Select(w => "@" + w)], "or")}.";
-    }
-
-    private static string Join(IReadOnlyList<string> items, string last) =>
-        items.Count == 1 ? items[0] : string.Join(", ", items.Take(items.Count - 1)) + " " + last + " " + items[^1];
-
-    /// <summary>The word that names a route label after @: google, messenger, instagram, voice, voice:label or hermes.</summary>
-    public static string ServiceWord(string routeLabel)
-    {
-        foreach (var (network, word) in new[] { ("Google Messages", "google"), ("Messenger", "messenger"), ("Instagram", "instagram"), ("Google Voice", "voice"), (HermesIds.Network, "hermes") })
-        {
-            if (routeLabel == network) return word;
-            if (routeLabel.StartsWith(network + " · ", StringComparison.Ordinal))
-                return word == "voice" ? "voice:" + routeLabel[(network.Length + 3)..] : word;
-        }
-        return routeLabel.ToLowerInvariant();
+        var words = string.Join(" or ", services.Select(s => "@" + ConversationTargets.ServiceWord(s)).Distinct()) + " after the name.";
+        if (services.Count == 1) return $"{title} can only be reached on {services[0]} from here. Add {words}";
+        return $"{title} is linked on {string.Join(", ", services.SkipLast(1))} and {services[^1]}, and nothing here says which {title} last wrote on. Add {words}";
     }
 
     /// <summary>

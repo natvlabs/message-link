@@ -25,7 +25,18 @@ internal static class MlinkSessionChecks
     {
         var (previous, retry) = (MlinkSession.ResyncDelay, MlinkSession.FeedRetryDelay);
         MlinkSession.ResyncDelay = MlinkSession.FeedRetryDelay = TimeSpan.FromMilliseconds(20);
-        try { await Task.Run(() => TerminalLoop.Run(async () => { await SessionAsync(); return 0; })); }
+        try
+        {
+            await Task.Run(() => TerminalLoop.Run(async () =>
+            {
+                await OfflineStartAsync();
+                await QuickOpenAsync();
+                await AddedAccountsAsync();
+                // Last: its reconnect check waits out the program's start-up quiet, which the others have mostly used by then.
+                await SessionAsync();
+                return 0;
+            }));
+        }
         finally { (MlinkSession.ResyncDelay, MlinkSession.FeedRetryDelay) = (previous, retry); }
     }
 
@@ -82,7 +93,7 @@ internal static class MlinkSessionChecks
                 await MessageActionsAsync(session, host);
                 await ArchiveAsync(session, host);
                 await ServerAsync(session);
-                await ReconnectAsync(host, lines);
+                await ReconnectAsync(session, host, lines);
             }
             finally { await session.DisposeAsync(); }
             Check(!said.ToString().Contains(MlinkSession.UnknownOutcomeLine, StringComparison.Ordinal), "a session whose sends settled said an outcome was unknown");
@@ -95,8 +106,75 @@ internal static class MlinkSessionChecks
             SqliteConnection.ClearAllPools();
             try { Directory.Delete(folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
-        await OfflineStartAsync();
-        await QuickOpenAsync();
+    }
+
+    // An account added on a service is a row of its own wherever mlink says how the services stand, numbered as its conversations' label numbers it and
+    // never named; a route goes by its own conversation's account.
+    private static async Task AddedAccountsAsync()
+    {
+        static string Scope(char key) => $"messenger:account:{new string(key, 32)}:";
+        var (work, club) = (Scope('a'), Scope('b'));
+        using var host = new Host(Host.State with
+        {
+            Scopes = [.. Host.State.Scopes, new ScopeState(work, false, true, WindowReads: WindowReads.Always), new ScopeState(club, true, true, WindowReads: WindowReads.Always)],
+        });
+        host.Provider.Chats = [.. host.Provider.Chats.Select(chat => chat with { AccountId = "messenger:100" }),
+            Chat(work + "cleo", "Cleo", null, DateTimeOffset.UtcNow.AddHours(-1)) with { AccountId = work + "me", UnreadCount = 1 }];
+        host.Provider.Helpers = [.. host.Provider.Helpers, new ServerHelper(work, DateTimeOffset.UtcNow.AddMinutes(-9), 3, null, true, 4343, 64 << 20, 1200)];
+        host.Provider.Confirms = true;
+        var folder = Path.Combine(Path.GetTempPath(), "mlink-added-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var context = new MlinkContext(folder, new UnmarkedXorProtector(), _ => { }, "0.0.0-test", new StringWriter(), _ => null);
+        try
+        {
+            var link = host.Link();
+            var session = await MlinkSession.CreateAsync(link, context, _ => { }, CancellationToken.None);
+            try
+            {
+                await Until(() => session.Conversations.Count == 3 && session.Host.SystemStatus.Processes.Any(p => p.Running), "the conversations and the helpers");
+                async Task<string[]> Said(string line)
+                {
+                    var mark = Lines(session).Count;
+                    await session.Console.SubmitAsync(line);
+                    return [.. Bodies(session).Skip(mark)];
+                }
+                Check(session.Host.SystemStatus.Processes.Select(p => p.Name).SequenceEqual(["Google Messages", "Messenger 1", "Messenger 2", "Messenger 3", "Google Voice", "Instagram"]),
+                    "the rows were " + string.Join(", ", session.Host.SystemStatus.Processes.Select(p => p.Name)));
+                Check((await Said("/ls")).Any(b => b.Contains("Cleo", StringComparison.Ordinal)), "the added account's conversation is not listed");
+                // Its own state, helper and conversations, beside the first account's.
+                var status = await Said("/status");
+                Check(status.Single(b => b.StartsWith("Messenger 1", StringComparison.Ordinal)) is var first && first.Contains("connected", StringComparison.Ordinal) &&
+                    first.TrimEnd().EndsWith("2       0", StringComparison.Ordinal), "the first account's row was " + first);
+                Check(status.Single(b => b.StartsWith("Messenger 2", StringComparison.Ordinal)) is var second && second.Contains("reconnecting", StringComparison.Ordinal) &&
+                    second.Contains("2 restarts", StringComparison.Ordinal) && second.TrimEnd().EndsWith("1       1", StringComparison.Ordinal), "the added account's row was " + second);
+                Check((await Said("/top | grep 4343")).Any(b => b.StartsWith("Messenger 2", StringComparison.Ordinal)), "/top left out the added account's helper");
+                var checks = await Said("/diag");
+                Check(checks.Any(b => b.Contains("Messenger 2 helper", StringComparison.Ordinal)) && checks.Any(b => b.Contains("Messenger 3", StringComparison.Ordinal)), "/diag left out an added account");
+                Check((await Said("/whoami")).Any(b => b.Contains("Messenger 1, Messenger 2, Messenger 3", StringComparison.Ordinal)), "/whoami left out an added account");
+                Check((await Said("/uptime")).Any(b => b.Contains("2 services connected", StringComparison.Ordinal)), "/uptime did not count the added account");
+                Check((await Said("/neofetch")).Any(b => b.Contains("Services: 2 of 4 connected", StringComparison.Ordinal)), "/neofetch did not count the added accounts");
+                // Cleo's account is the one that is offline; Alex's is not.
+                var route = await Said("/route Cleo");
+                Check(route.Any(b => b.Contains("Messenger · Account 2", StringComparison.Ordinal)) && route.Any(b => b.Contains("pid 4343", StringComparison.Ordinal)) &&
+                    route.Last().EndsWith("once it is connected again", StringComparison.Ordinal), "/route went by another account");
+                Check((await Said("/route Alex")).Any(b => b.Contains("pid 4242", StringComparison.Ordinal)), "/route Alex went by another account");
+                // When each last sent this terminal anything, and when a send from it was last confirmed.
+                ConsoleProcessStatus Row(string name) => session.Host.SystemStatus.Processes.Single(p => p.Name == name);
+                Check(Row("Instagram") is { LastEvent: null, LastSend: null } && Row("Messenger 1").LastSend is null, "a time was given for nothing");
+                await IncomingAsync(session, host);
+                await session.Console.SubmitAsync("/w Alex on my way");
+                await Until(() => Row("Messenger 1") is { LastEvent: not null, LastSend: not null }, "the last event and the last confirmed send");
+                Check((await Said("/route Alex")).Any(b => b.Contains("last confirmed send", StringComparison.Ordinal)), "/route left out the last confirmed send");
+            }
+            finally { await session.DisposeAsync(); }
+            await link.DisposeAsync();
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            try { Directory.Delete(folder, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+        Console.WriteLine("PASS mlink session: an added account has its own row in /status, /top, /diag, /whoami, /uptime and /neofetch, /route goes by its own account, and the last event and send are real");
     }
 
     // The console opens after the feed's first pass, so that pass must not wait out the resync delay meant for a
@@ -228,14 +306,25 @@ internal static class MlinkSessionChecks
     }
 
     // The connection to the server drops and comes back: each time, what changed meanwhile is read again whole.
-    private static async Task ReconnectAsync(Host host, LogLines lines)
+    private static async Task ReconnectAsync(MlinkSession session, Host host, LogLines lines)
     {
+        // Nothing is said of a connection while a program starts, so this waits until that is over.
+        using (var process = System.Diagnostics.Process.GetCurrentProcess())
+        {
+            var left = ProgressIndicator.StartupQuiet - (DateTime.Now - process.StartTime);
+            if (left > TimeSpan.Zero) await Task.Delay(left);
+        }
         for (var round = 1; round <= 3; round++)
         {
             host.Drop();
             await Until(() => lines.Count("^mlink resync reason=reconnected") >= round, $"the resync after reconnection {round}");
         }
         Console.WriteLine("PASS mlink session: a connection to the server that drops and comes back is followed by a full resync, every time");
+        string[] Link() => [.. Lines(session).Where(l => l.Line.Kind == ConsoleLineKind.Connection).Select(l => l.Line.Body)];
+        await Until(() => Link().Length > 0, "the line for a lost connection");
+        Check(Link().SequenceEqual(["Lost the connection to Message Link Server", "Connected to Message Link Server again"]),
+            "the console said its connection's end and return as " + string.Join(" / ", Link()));
+        Console.WriteLine("PASS mlink session: its own connection's loss and return are each said once, as the server's and no service's, however often it drops again");
     }
 
     // A server with nothing connected as the console opens: the console opens after the feed's first pass, and the
@@ -569,8 +658,11 @@ internal static class MlinkSessionChecks
             if (HoldSends) await Task.Delay(Timeout.Infinite, cancellationToken);
             return new SendReceipt(chatId, "pending-" + Guid.NewGuid().ToString("N")[..6]);
         }
+        /// <summary>While set, a send is confirmed as soon as it is looked up.</summary>
+        public volatile bool Confirms;
         public Task<ChatMessage> ResolveMessageAsync(string chatId, string messageId, CancellationToken cancellationToken = default) =>
-            Task.FromException<ChatMessage>(new BackendException(BackendFailure.Unavailable, $"Not here."));
+            Confirms ? Task.FromResult(Message(messageId, chatId, "sent", DateTimeOffset.UtcNow, outgoing: true) with { Delivery = new("SUCCESS", null, null, null, new Dictionary<string, bool?>()) })
+                : Task.FromException<ChatMessage>(new BackendException(BackendFailure.Unavailable, $"Not here."));
 
         public ValueTask<ChatMessage?> PeekAsync(string chatId, string messageId, CancellationToken cancellationToken = default)
         {
@@ -616,9 +708,9 @@ internal static class MlinkSessionChecks
             return Task.CompletedTask;
         }
 
-        // The server's helpers: Messenger's running.
-        public Task<ServerDiagnostics> ReadAsync(CancellationToken cancellationToken = default) => Task.FromResult(new ServerDiagnostics(
-            [new ServerHelper(ProviderScopes.Messenger, DateTimeOffset.UtcNow.AddMinutes(-5), 1, null, true, 4242, 64 << 20, 1200)], []));
+        /// <summary>The server's helpers: Messenger's running.</summary>
+        public IReadOnlyList<ServerHelper> Helpers = [new ServerHelper(ProviderScopes.Messenger, DateTimeOffset.UtcNow.AddMinutes(-5), 1, null, true, 4242, 64 << 20, 1200)];
+        public Task<ServerDiagnostics> ReadAsync(CancellationToken cancellationToken = default) => Task.FromResult(new ServerDiagnostics(Helpers, []));
 
         public Task<ServerLogChunk> ReadAsync(string name, long offset, CancellationToken cancellationToken = default)
         {

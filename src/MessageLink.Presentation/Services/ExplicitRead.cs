@@ -37,15 +37,28 @@ public sealed class ExplicitRead(IReadStateWriter reads, InboxState chats, Merge
             [.. members.Select(m => m.Network).Distinct()], row.LastActivity, false), _ => null, ct);
     }
 
-    public async Task<ReadOutcome> MarkAsync(ChatTarget target, Func<string, ChatMessage?> newestIncoming, CancellationToken ct = default)
+    // The list's own copy of each conversation, where it has one: a member snapshot can be older than the row the user is looking at.
+    private Dictionary<string, ChatSummary> Current()
     {
         var current = new Dictionary<string, ChatSummary>(StringComparer.Ordinal);
         foreach (var chat in chats.AllLoadedChats) current.TryAdd(chat.Id, chat);
-        // The list's own copy where it has one: a member snapshot can be older than the row the user is looking at.
-        var members = target.Members.Select(m => current.GetValueOrDefault(m.Id) ?? m).DistinctBy(m => m.Id)
-            .Where(m => !MergedConversations.IsMerged(m.Id)).ToArray();
+        return current;
+    }
+    private static ChatSummary[] Members(ChatTarget target, Dictionary<string, ChatSummary> current) =>
+        [.. target.Members.Select(m => current.GetValueOrDefault(m.Id) ?? m).DistinctBy(m => m.Id).Where(m => !MergedConversations.IsMerged(m.Id))];
+    private static bool IsUnread(ChatSummary member) => member.UnreadCount > 0 || member.IsMarkedUnread;
+
+    /// <summary>The services <see cref="MarkAsync"/> would tell if it marked this read now, for a question to name. None when all there is to clear is
+    /// kept here: a merged conversation's own Mark unread, or one on a conversation with nothing incoming to mark through.</summary>
+    public IReadOnlyList<string> Tells(ChatTarget target, Func<string, ChatMessage?> newestIncoming) =>
+        [.. Members(target, Current()).Where(m => IsUnread(m) && Through(m, newestIncoming(m.Id)) is not null).Select(m => m.Network).Distinct(StringComparer.Ordinal)];
+
+    public async Task<ReadOutcome> MarkAsync(ChatTarget target, Func<string, ChatMessage?> newestIncoming, CancellationToken ct = default)
+    {
+        var current = Current();
+        var members = Members(target, current);
         var group = MergedConversations.IsMerged(target.DisplayId) ? merges.Find(target.DisplayId) : null;
-        var unread = members.Where(m => m.UnreadCount > 0 || m.IsMarkedUnread).ToArray();
+        var unread = members.Where(IsUnread).ToArray();
         if (unread.Length == 0 && group?.MarkedUnread != true) return ReadOutcome.NothingUnread;
 
         int done = 0, unavailable = 0;
