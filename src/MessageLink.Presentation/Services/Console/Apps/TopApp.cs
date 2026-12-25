@@ -106,9 +106,9 @@ public sealed class TopApp(IConsoleAppHost shell, string page = "overview") : Co
             var family = entry.Network.Length == 0 ? (BubbleFamily?)null : BubbleColours.TagFamily(entry.Network, entry.Message?.Transport);
             rows.Add(new ConsoleRow([
                 new(Shell.Formatter.Time(entry.At, false).PadRight(9), ConsoleTone.Dim),
-                new(KindWord(entry).PadRight(10), entry.Kind is ActivityKind.Disconnected or ActivityKind.SignInNeeded ? ConsoleTone.Warn : ConsoleTone.Default),
+                new(KindWord(entry).PadRight(10), entry.Kind is ActivityKind.Disconnected or ActivityKind.SignInNeeded or ActivityKind.ServerLost ? ConsoleTone.Warn : ConsoleTone.Default),
                 ConsoleSpan.For(ConsoleCells.Pad(ConsoleLineFormatter.Tag(entry.Network), 10), family),
-                new(ConsoleCells.Fit(entry.ConversationTitle ?? entry.Network, Math.Max(4, width - 31))),
+                new(ConsoleCells.Fit(entry.Kind is ActivityKind.ServerLost or ActivityKind.ServerBack ? "Message Link Server" : entry.ConversationTitle ?? entry.Network, Math.Max(4, width - 31))),
             ]));
         }
         return rows;
@@ -123,8 +123,8 @@ public sealed class TopApp(IConsoleAppHost shell, string page = "overview") : Co
         ActivityKind.Read => "read",
         ActivityKind.Call => "call",
         ActivityKind.Voicemail => "voicemail",
-        ActivityKind.Connected => "connected",
-        ActivityKind.Disconnected => "offline",
+        ActivityKind.Connected or ActivityKind.ServerBack => "connected",
+        ActivityKind.Disconnected or ActivityKind.ServerLost => "offline",
         ActivityKind.SignInNeeded => "sign-in",
         _ => "event",
     };
@@ -151,14 +151,13 @@ public sealed class TopApp(IConsoleAppHost shell, string page = "overview") : Co
     private IEnumerable<ConsoleRow> ServiceTable(int width, DateTimeOffset now)
     {
         var chats = Shell.Targets.Everything();
-        var table = new ConsoleTable(new("SERVICE", 15), new("STATE", 0, Min: 9), new("PID", 6, Right: true), new("UPTIME", 9, Right: true),
+        var table = new ConsoleTable(new("SERVICE", 0, Min: 17), new("STATE", 0, Min: 9), new("PID", 6, Right: true), new("UPTIME", 9, Right: true),
             new("RST", 3, Right: true), new("MEM", 6, Right: true), new("CPU%", 5, Right: true), new("EVENT", 5, Right: true),
             new("SENT", 5, Right: true), new("UNREAD", 6, Right: true));
         foreach (var process in status.Processes)
         {
-            var network = process.Network.Length > 0 ? process.Network : NetworkOf(process.Name);
-            var unread = chats.Count(chat => chat.Unread(network));
-            table.Add(ConsoleSpan.For(process.Name, BubbleColours.TagFamily(network, null)), State(process),
+            var unread = chats.Count(chat => chat.Unread(member => process.Owns(member.Id, member.Network)));
+            table.Add(ConsoleSpan.For(process.Name, BubbleColours.TagFamily(process.Network, null)), State(process),
                 new(process.ProcessId?.ToString(CultureInfo.InvariantCulture) ?? "—", ConsoleTone.Dim),
                 new(process.Uptime is { } up ? ConsoleCells.Uptime(up) : "—"),
                 new(process.Restarts.ToString(CultureInfo.InvariantCulture), process.Restarts > 0 ? ConsoleTone.Warn : ConsoleTone.Dim),
@@ -181,20 +180,17 @@ public sealed class TopApp(IConsoleAppHost shell, string page = "overview") : Co
         _ => new("✗ " + (process.Word ?? "sign in"), ConsoleTone.Error),
     };
 
-    public static string NetworkOf(string name) =>
-        name.StartsWith("Google Voice", StringComparison.Ordinal) ? "Google Voice" : name;
-
     private IEnumerable<ConsoleRow> Workers(int width)
     {
         var now = Shell.Clock.GetUtcNow();
-        var table = new ConsoleTable(new("HELPER", 15), new("STATE", 9), new("PID", 6, Right: true), new("UPTIME", 9, Right: true),
+        var table = new ConsoleTable(new("HELPER", 0, Min: 17), new("STATE", 9), new("PID", 6, Right: true), new("UPTIME", 9, Right: true),
             new("RESTARTS", 8, Right: true), new("MEM", 6, Right: true), new("CPU%", 5, Right: true), new("LAST EXIT", 0, Flex: true));
         foreach (var process in status.Processes)
         {
             var exit = process.LastExit is { } code
                 ? $"{process.ExitHow ?? "exited"} {code.ToString(CultureInfo.InvariantCulture)}" + (process.ExitAt is { } at ? " · " + ConsoleCells.Age(now - at) + " ago" : "")
                 : process.ExitHow ?? "—";
-            table.Add(ConsoleSpan.For(process.Name, BubbleColours.TagFamily(process.Network.Length > 0 ? process.Network : NetworkOf(process.Name), null)),
+            table.Add(ConsoleSpan.For(process.Name, BubbleColours.TagFamily(process.Network, null)),
                 new(process.Running ? "running" : "stopped", process.Running ? ConsoleTone.Ok : ConsoleTone.Dim),
                 new(process.ProcessId?.ToString(CultureInfo.InvariantCulture) ?? "—", ConsoleTone.Dim),
                 new(process.Uptime is { } up ? ConsoleCells.Uptime(up) : "—"),
@@ -205,7 +201,7 @@ public sealed class TopApp(IConsoleAppHost shell, string page = "overview") : Co
         }
         var rows = table.Render(width).Select(row => new ConsoleRow(row.Spans)).ToList();
         rows.Add(ConsoleRow.Blank);
-        rows.Add(ConsoleRow.Of("One helper process per service (one per Voice account). A helper that stops after connecting is", ConsoleTone.Dim));
+        rows.Add(ConsoleRow.Of("One helper process for each account. A helper that stops after connecting is", ConsoleTone.Dim));
         rows.Add(ConsoleRow.Of("resumed from its saved session by Message Link itself; nothing here starts or stops one.", ConsoleTone.Dim));
         return rows;
     }

@@ -5,7 +5,9 @@ using MessageLink.Presentation.ViewModels;
 
 namespace MessageLink.Presentation.Services;
 
-public enum ActivityKind { Message, Edited, Unsent, Reaction, Read, Call, Voicemail, Typing, Connected, Disconnected, SignInNeeded }
+public enum ActivityKind { Message, Edited, Unsent, Reaction, Read, Call, Voicemail, Typing, Connected, Disconnected, SignInNeeded,
+    // This client's own link to its server, which is no service's.
+    ServerLost, ServerBack }
 
 // Where an entry's message came from: memory a backend already held, the list's newest-message copy, nowhere (a fixed
 // "new message" line), the outbox's own confirmation, or a connection or typing state with no message at all.
@@ -49,6 +51,8 @@ public sealed class ActivityStream(IMessagePeek peek, IAccessTokenStore tokens, 
         Once = [TimeSpan.Zero];
     private static readonly TimeSpan HeadWait = TimeSpan.FromSeconds(2.5);
     private static readonly TimeSpan TypingInterval = TimeSpan.FromSeconds(60);
+    // A link that comes and goes gets no line each time: one lost within LinkSettled of its last change is said only once it has been gone for LinkPatience.
+    private static readonly TimeSpan LinkSettled = TimeSpan.FromMinutes(1), LinkPatience = TimeSpan.FromSeconds(10);
     private const int Parallel = 8;
 
     private readonly TimeProvider time = clock ?? TimeProvider.System;
@@ -105,6 +109,8 @@ public sealed class ActivityStream(IMessagePeek peek, IAccessTokenStore tokens, 
         IReadOnlyDictionary<string, (DateTimeOffset At, string Id)> Newest) : Work(At);
     private sealed record SentWork(DateTimeOffset At, ChatMessage Message) : Work(At);
     private sealed record TypingWork(DateTimeOffset At, TypingUpdate Update) : Work(At);
+    // LostAt: the wait for a loss from then to last has ended.
+    private sealed record LinkWork(DateTimeOffset At, bool Connected, DateTimeOffset? LostAt = null) : Work(At);
     // Where a conversation is shown: its merged conversation when it belongs to one, with that group's own title and flags.
     private sealed record Place(string DisplayId, string? Title, bool? Muted, bool? Archived);
 
@@ -149,6 +155,9 @@ public sealed class ActivityStream(IMessagePeek peek, IAccessTokenStore tokens, 
     /// <summary>Who is typing where. Only a start is an entry, at most one per conversation a minute.</summary>
     public void ObserveTyping(TypingUpdate update) => Queue.Writer.TryWrite(new TypingWork(time.GetUtcNow(), update));
 
+    /// <summary>Whether this client has its server, as often as anyone likes to say: only a change counts. What the server then replays is backfill.</summary>
+    public void ObserveLink(bool connected) => Queue.Writer.TryWrite(new LinkWork(time.GetUtcNow(), connected));
+
     private Place PlaceOf(string chatId, Dictionary<string, Place>? places = null)
     {
         if (places?.TryGetValue(chatId, out var known) == true) return known;
@@ -171,6 +180,9 @@ public sealed class ActivityStream(IMessagePeek peek, IAccessTokenStore tokens, 
     // Scopes whose SignInNeeded only needs the sign-in renewed; one that turns into a pairing to make again is a new line.
     private readonly HashSet<string> renewOnly = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (bool Typing, DateTimeOffset? Entered)> typing = new(StringComparer.Ordinal);
+    // The client's own link: how it is, what its last line said, and when it last changed.
+    private bool linked = true, linkSaid = true;
+    private DateTimeOffset linkChanged = DateTimeOffset.MinValue;
     private bool profileRead;
     private string? profile;
     private long sequence;
@@ -209,6 +221,7 @@ public sealed class ActivityStream(IMessagePeek peek, IAccessTokenStore tokens, 
             case BatchWork batch: await BatchAsync(batch, output, token); break;
             case SentWork sent: Sent(sent, output); break;
             case TypingWork update: Typing(update, output); break;
+            case LinkWork link: Link(link, output, token); break;
         }
         if (output.Count > 0) await onUiThread(() => Apply(output));
     }
@@ -540,7 +553,8 @@ public sealed class ActivityStream(IMessagePeek peek, IAccessTokenStore tokens, 
         else { connectedAt.Clear(); connectedEverywhere = at; }
         // A resync moves the since and is not a line of its own.
         if (change.Kind == RealtimeKind.ResyncRequired) return;
-        var scope = change.Scope ?? "";
+        // With no scope it is this client's own link, which has its own line (Link).
+        if (change.Scope is not { } scope) return;
         var signInOnly = kind == ActivityKind.SignInNeeded && change.SignInOnly;
         // "Needs its sign-in renewed" becoming "needs pairing again" is the same kind with a different detail, but the
         // console must not go on showing the first once the second is known.
@@ -553,7 +567,36 @@ public sealed class ActivityStream(IMessagePeek peek, IAccessTokenStore tokens, 
         // A sign-in that only needs renewing (Google Messages) is told apart from a pairing to make again.
         var detail = kind == ActivityKind.SignInNeeded && change.SignInOnly ? ActivityEntry.SignInOnly : null;
         output.Add(new Append(new ActivityEntry(Interlocked.Increment(ref sequence), kind, at, null, null,
-            ServiceScopes.Name(change.Scope) ?? "", null, null, false, null, false, null, detail, false, false, false, ActivitySource.State)));
+            ServiceScopes.Name(scope) ?? "", null, null, false, null, false, null, detail, false, false, false, ActivitySource.State)));
+    }
+
+    // A loss is said as it happens, unless the link has just changed or the program is still starting; its return, only when the loss was said.
+    private void Link(LinkWork work, List<Output> output, CancellationToken token)
+    {
+        if (work.LostAt is { } lostAt)
+        {
+            if (linked || linkChanged != lostAt) return;
+        }
+        else
+        {
+            if (work.Connected == linked) return;
+            var settled = work.At - linkChanged >= LinkSettled && work.At - launched >= ProgressIndicator.StartupQuiet;
+            (linked, linkChanged) = (work.Connected, work.At);
+            if (linked) { connectedAt.Clear(); connectedEverywhere = work.At; }
+            else if (!settled) { _ = StillLostAsync(work.At, token); return; }
+        }
+        if (linked == linkSaid) return;
+        linkSaid = linked;
+        Count(Counter.Connections);
+        output.Add(new Append(new ActivityEntry(Interlocked.Increment(ref sequence), linked ? ActivityKind.ServerBack : ActivityKind.ServerLost, work.At,
+            null, null, "", null, null, false, null, false, null, null, false, false, false, ActivitySource.State)));
+    }
+
+    private async Task StillLostAsync(DateTimeOffset lostAt, CancellationToken token)
+    {
+        try { await Task.Delay(LinkPatience, time, token); }
+        catch (OperationCanceledException) { return; }
+        Queue.Writer.TryWrite(new LinkWork(time.GetUtcNow(), false, lostAt));
     }
 
     private DateTimeOffset Since(string chatId) =>

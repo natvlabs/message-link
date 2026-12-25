@@ -24,7 +24,8 @@ public sealed record ConsoleOutLine(IReadOnlyList<ConsoleSpan> Spans, bool Error
 /// <summary>
 /// The shell around console commands: splitting a line into a chain (";", "&amp;&amp;") of pipelines ("|"), and the filters a
 /// pipeline's output goes through. Pure. A line that can send — plain text, //text, /r, /w and its aliases — is never
-/// split: it is one message, whatever it contains, and nothing that sends can be chained or piped.
+/// split: it is one message, whatever it contains, and nothing that sends can be chained or piped. Nor is an /edit or a
+/// /repeat once its text has begun.
 /// </summary>
 public static class ConsoleShell
 {
@@ -35,7 +36,7 @@ public static class ConsoleShell
     public static (IReadOnlyList<ConsolePipeline> Chain, string? Error) Split(string line)
     {
         var text = line.Trim();
-        if (ConsoleCatalog.StartsWithSend(text) || IsWord(text, "alias") || IsWord(text, "unalias"))
+        if (ConsoleCatalog.StartsWithSend(text) || IsWord(text, "alias") || IsWord(text, "unalias") || HasText(text))
             return ([new ConsolePipeline(ConsoleJoin.First, text, [])], null);
         var chain = new List<ConsolePipeline>();
         var join = ConsoleJoin.First;
@@ -88,6 +89,17 @@ public static class ConsoleShell
         if (Close(pipe: false) is { } last) return ([], last);
         return (chain, null);
     }
+
+    // An /edit with its new words, or a /repeat with its prompt: what follows is text, a ; | or && in it included. One right where the text would start
+    // is still the shell's.
+    private static bool HasText(string line) => ConsoleCommandParser.Parse(line) switch
+    {
+        ConsoleCommand.Act { Verb: "edit", Ref: { } message, Rest: var words } => ConsoleCommandParser.IsMessageRef(message) && !StartsWithJoin(words),
+        ConsoleCommand.Act { Verb: "repeat", Rest: var words } => RepeatRequest.Parse(words) is RepeatRequest.Create { Text: var prompt } && !StartsWithJoin(prompt),
+        _ => false,
+    };
+
+    private static bool StartsWithJoin(string text) => text[0] is ';' or '|' || text.StartsWith("&&", StringComparison.Ordinal);
 
     private static bool IsWord(string text, string word) =>
         text.StartsWith("/" + word, StringComparison.OrdinalIgnoreCase) &&

@@ -53,8 +53,9 @@ public static class ConsoleStates
     };
 }
 
-/// <summary>One service's connection and its helper process, as the server already knows them.</summary>
-/// <param name="Network">The service's network name ("Messenger", "Google Voice"); empty when not known.</param>
+/// <summary>One account's connection and its helper process, as the server already knows them.</summary>
+/// <param name="Name">Its service, with a number where the service has more than one account.</param>
+/// <param name="Network">The service's network name ("Messenger", "Google Voice").</param>
 /// <param name="ProcessId">The helper's process id while it runs.</param>
 /// <param name="MemoryBytes">The helper process's working set while it runs.</param>
 /// <param name="CpuTime">The helper process's total processor time while it runs; the console works out a rate from two.</param>
@@ -62,11 +63,14 @@ public static class ConsoleStates
 /// <param name="LastSend">When a send on the service was last confirmed (ConnectionHealth).</param>
 /// <param name="ExitHow">How the helper last ended ("exited", "killed", "gone"), with <paramref name="LastExit"/> its code.</param>
 /// <param name="Word">The service's own word for its state, where it has one (Google Messages' link to the phone); otherwise the state's.</param>
+/// <param name="Scope">The account's connection scope; empty when only its service is known.</param>
 public sealed record ConsoleProcessStatus(string Name, ConsoleServiceState State, bool Running = false, TimeSpan? Uptime = null,
     int Restarts = 0, int? LastExit = null, string Network = "", int? ProcessId = null, long? MemoryBytes = null,
     TimeSpan? CpuTime = null, DateTimeOffset? LastEvent = null, DateTimeOffset? LastSend = null, string? ExitHow = null,
-    DateTimeOffset? ExitAt = null, string? Word = null)
+    DateTimeOffset? ExitAt = null, string? Word = null, string Scope = "")
 {
+    /// <summary>Whether a conversation is this account's, or its service's when the row says nothing of accounts.</summary>
+    public bool Owns(string chatId, string network) => Scope.Length > 0 ? ServiceTags.EndedOwns(Scope, chatId) : network == Network;
     /// <summary>What the console says of the state.</summary>
     public string Says => Word ?? State.Word();
 }

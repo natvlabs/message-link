@@ -206,6 +206,12 @@ public sealed class ConsoleLineFormatter(MergedConversations? merges = null, Tim
                 if (entry.Network == "Google Messages")
                     return entry.Detail == ActivityEntry.SignInOnly ? "Google Messages needs its sign-in renewed in Message Link" : "Google Messages needs pairing again in Message Link";
                 return Service(entry.Network) + " needs you to sign in again in Message Link";
+            case ActivityKind.ServerLost:
+                kind = ConsoleLineKind.Connection;
+                return "Lost the connection to Message Link Server";
+            case ActivityKind.ServerBack:
+                kind = ConsoleLineKind.Connection;
+                return "Connected to Message Link Server again";
             default:
                 return null;
         }
@@ -227,7 +233,7 @@ public sealed class ConsoleLineFormatter(MergedConversations? merges = null, Tim
     }
 
     private string Caller(ActivityEntry entry) => entry.IsGroup ? Name(entry.SenderName, entry.ConversationTitle) : Conversation(entry);
-    private static string Service(string network) => network.Length == 0 ? "Every service" : network;
+    private static string Service(string network) => network.Length == 0 ? "A service" : network;
 
     /// <summary>"· 3 new messages from Alex while disconnected: newest text", for entries a reconnect replayed.</summary>
     public ConsoleLine CatchUp(IReadOnlyList<ActivityEntry> entries, long seq, bool withDate)

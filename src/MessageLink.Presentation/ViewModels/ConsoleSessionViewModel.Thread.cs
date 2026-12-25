@@ -66,17 +66,16 @@ public sealed partial class ConsoleSessionViewModel
         Out(InfoKey("kind"), new ConsoleSpan((target.IsGroup ? "group" : "one-to-one") + (people > 0 ? " · " + ConsoleCells.Count(people, "person", "people") : "")));
         var flags = new List<ConsoleSpan>();
         void Flag(string text, ConsoleTone tone = ConsoleTone.Default) { if (flags.Count > 0) flags.Add(new ConsoleSpan(" · ", ConsoleTone.Dim)); flags.Add(new ConsoleSpan(text, tone)); }
-        var unread = target.Members.Sum(m => m.UnreadCount);
-        if (unread > 0) Flag($"{unread.ToString(CultureInfo.CurrentCulture)} unread", ConsoleTone.Strong);
-        if (target.Members.Any(m => m.IsMarkedUnread)) Flag("marked unread", ConsoleTone.Strong);
-        if (target.Settings.Any(m => m.IsPinned)) Flag("pinned");
-        if (((IConsoleAppHost)this).IsMuted(target))
-            // A merged person's mute ends when the merge's does, not a member's.
-            Flag((MergedConversations.IsMerged(target.DisplayId) ? merges.MutedUntil(target.DisplayId)
-                    : target.Settings.Select(m => m.MutedUntil).FirstOrDefault(u => u is not null)) is { } until
+        var row = target.Row;
+        if (target.UnreadCount > 0) Flag($"{target.UnreadCount.ToString(CultureInfo.CurrentCulture)} unread", ConsoleTone.Strong);
+        if (row.IsMarkedUnread) Flag("marked unread", ConsoleTone.Strong);
+        if (row.IsPinned) Flag("pinned");
+        if (MutedNow(row.Id))
+            // A merged person's mute ends when the merge's does, which its row doesn't say.
+            Flag((MergedConversations.IsMerged(row.Id) ? merges.MutedUntil(row.Id) : row.MutedUntil) is { } until
                 ? "muted until " + TimeZoneInfo.ConvertTime(until, clock.LocalTimeZone).ToString("t", CultureInfo.CurrentCulture) : "muted", ConsoleTone.Dim);
-        if (target.Settings.Any(m => m.IsArchived)) Flag("archived", ConsoleTone.Dim);
-        if (target.Settings.Select(m => m.SnoozedUntil).FirstOrDefault(u => u is not null && u > now) is { } snoozed)
+        if (row.IsArchived) Flag("archived", ConsoleTone.Dim);
+        if (row.SnoozedUntil is { } snoozed && snoozed > now)
             Flag("snoozed until " + TimeZoneInfo.ConvertTime(snoozed, clock.LocalTimeZone).ToString("t", CultureInfo.CurrentCulture), ConsoleTone.Dim);
         if (target.Members.Any(m => m.IsEncrypted == true)) Flag("end-to-end encrypted", ConsoleTone.Ok);
         if (target.Members.All(m => m.IsReadOnly)) Flag("read only", ConsoleTone.Warn);

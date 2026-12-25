@@ -28,6 +28,7 @@ internal static class ActivityStreamChecks
         await SpamAndDeleted();
         await Capacity();
         await Connections();
+        await OwnLink();
         await Backfill();
         await Novelty();
         await ProfileChange();
@@ -270,6 +271,65 @@ internal static class ActivityStreamChecks
             entries[3] is { Kind: ActivityKind.SignInNeeded, Network: "Google Messages", Detail: ActivityEntry.SignInOnly });
         Check(run.Stream.Summary().Contains(" connections=4 ", StringComparison.Ordinal));
         Console.WriteLine("PASS Activity: disconnect then connect gives two lines, a repeat gives none, the start-up quiet gives none");
+    }
+
+    // 7b. The client's own link to its server is no service's: said once when lost and once when back, quiet while it comes and goes every few seconds,
+    // and what came meanwhile is backfill.
+    private static async Task OwnLink()
+    {
+        await using var run = new Run(launchedAt: T0, timers: ClockTimers.Held);
+        var chat = Chat("messenger:ln");
+        var count = 0;
+        // A message offered last and seen in the list: everything before it has been taken.
+        async Task<ActivityEntry> Message(DateTimeOffset at)
+        {
+            var id = "ln" + ++count;
+            run.Peek.Put(Msg(id, chat.Id, at: at));
+            run.Stream.Offer(Batch([New(chat.Id, id)], chat));
+            await Until(() => run.Stream.Snapshot().Any(e => e.Message?.Id == id));
+            return run.Stream.Snapshot().Single(e => e.Message?.Id == id);
+        }
+        ActivityKind[] Said() => [.. run.Stream.Snapshot().Where(e => e.Source == ActivitySource.State).Select(e => e.Kind)];
+        async Task Link(bool connected, params ActivityKind[] said)
+        {
+            // Said again and again, as a feed that keeps trying does, with the feed's own unscoped word for it.
+            for (var again = 0; again < 3; again++)
+            {
+                if (!connected) run.Stream.Offer(Batch([new(RealtimeKind.Disconnected, ClientLink: true)]));
+                run.Stream.ObserveLink(connected);
+            }
+            await Message(run.Clock.Now);
+            Check(Said().SequenceEqual(said));
+        }
+        ActivityKind lost = ActivityKind.ServerLost, back = ActivityKind.ServerBack;
+        // Starting: nothing yet, and nothing of a return either.
+        run.Clock.Now = T0.AddSeconds(1);
+        await Link(true);
+        await Link(false);
+        run.Clock.Advance(TimeSpan.FromSeconds(1));
+        await Link(true);
+        run.Clock.Advance(TimeSpan.FromMinutes(5));
+        await Link(false, lost);
+        run.Clock.Advance(TimeSpan.FromSeconds(30));
+        await Link(true, lost, back);
+        Check((await Message(run.Clock.Now.AddSeconds(-20))).IsBackfill && !(await Message(run.Clock.Now.AddSeconds(1))).IsBackfill);
+        for (var flap = 0; flap < 30; flap++)
+        {
+            run.Clock.Advance(TimeSpan.FromSeconds(3));
+            await Link(flap % 2 == 1, lost, back);
+        }
+        // Gone for good this time: said once it has lasted, and then its return.
+        run.Clock.Advance(TimeSpan.FromSeconds(3));
+        await Link(false, lost, back);
+        run.Clock.Advance(TimeSpan.FromSeconds(9));
+        await Link(false, lost, back);
+        run.Clock.Advance(TimeSpan.FromSeconds(1));
+        await Until(() => Said().Length == 3);
+        await Link(false, lost, back, lost);
+        run.Clock.Advance(TimeSpan.FromSeconds(3));
+        await Link(true, lost, back, lost, back);
+        Check(run.Stream.Snapshot().Where(e => e.Source == ActivitySource.State).All(e => e is { Network: "", IsMuted: false, ChatId: null }));
+        Console.WriteLine("PASS Activity: the client's own link is said once when lost and once when back, a link that flaps every few seconds stays quiet, and what it missed is backfill");
     }
 
     // 8. A message older than its scope's connection is backfill; one after it is not.
@@ -651,12 +711,14 @@ internal static class ActivityStreamChecks
     {
         public readonly PeekFake Peek = new();
         public readonly FakeTokens Tokens = new("activity-profile");
-        public readonly ManualClock Clock = new(T0) { Timers = ClockTimers.AtOnce };
+        public readonly ManualClock Clock;
         public readonly ActivityStream Stream;
         private readonly CancellationTokenSource stop = new();
         private readonly Task worker;
-        public Run(Func<string, IReadOnlyList<ChatMessage>?>? cached = null, DateTimeOffset? launchedAt = null, MergedConversations? merges = null)
+        public Run(Func<string, IReadOnlyList<ChatMessage>?>? cached = null, DateTimeOffset? launchedAt = null, MergedConversations? merges = null,
+            ClockTimers timers = ClockTimers.AtOnce)
         {
+            Clock = new(T0) { Timers = timers };
             Stream = new ActivityStream(Peek, Tokens, merges, cached, Clock, launchedAt: launchedAt ?? T0.AddHours(-1));
             worker = Task.Run(() => Stream.RunAsync(action => { action(); return Task.CompletedTask; }, stop.Token));
         }

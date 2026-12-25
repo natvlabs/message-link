@@ -54,6 +54,7 @@ public sealed class MlinkSession : IAsyncDisposable
     private SavedMessages saved = null!;
     private Task? streamWorker, loading;
     private EventHandler? mergesChanged;
+    private EventHandler<ServerState>? linkChanged;
     private SharedListChanges? shared;
     private MergedConversations? merges;
     private int disposed;
@@ -93,8 +94,9 @@ public sealed class MlinkSession : IAsyncDisposable
         identity = new StateIdentity(state, new LastKnownIdentity(layout.Identity, context.Protector), log);
         owned.Add(identity);
         // A plain media proxy: the terminal drafts no pictures and makes no stills. Its feed waits as the checks say before it subscribes again.
+        var health = new ConnectionHealth();
         var ports = ClientPorts.Over(client, state, messaging, new MediaProxy(client, state), identity)
-            with { Events = new RealtimeFeedProxy(client, state) { RetryDelay = FeedRetryDelay } };
+            with { Events = new ConnectionHealthFeed(new RealtimeFeedProxy(client, state) { RetryDelay = FeedRetryDelay }, health) };
         // The one port with a lifetime of its own: its handler on the pushed state.
         if (ports.CaughtUp is IDisposable caughtUp) owned.Add(caughtUp);
         var tokens = ports.AccessTokens;
@@ -140,8 +142,8 @@ public sealed class MlinkSession : IAsyncDisposable
         var launched = LaunchedAt();
         stream = new ActivityStream(messaging, tokens, merges, cached: id => HeldHistory(id)?.Messages, launchedAt: launched);
         outbox = composed.Outbox;
-        outbox.Resolved += (_, message) => stream.ObserveSent(message);
-        outbox.BatchResolved += (_, batch) => stream.ObserveSent(batch.Messages[^1]);
+        outbox.Resolved += (_, message) => { stream.ObserveSent(message); health.Confirmed(message); };
+        outbox.BatchResolved += (_, batch) => { stream.ObserveSent(batch.Messages[^1]); health.Confirmed(batch.Messages[^1]); };
         var gate = composed.ReadingGate;
         Typing = new WatchOnlyTyping(gate);
         var token = lifetime.Token;
@@ -151,6 +153,9 @@ public sealed class MlinkSession : IAsyncDisposable
         pump = composed.Feed;
         pump.ResyncDelay = ResyncDelay;
         pump.BatchApplied += (_, batch) => stream.Offer(batch);
+        // Raised as the link is lost and, before anything is replayed, as it is back.
+        linkChanged = (_, _) => stream.ObserveLink(!state.IsLost);
+        state.StateChanged += linkChanged;
         pump.ListResynced += (_, resync) => log($"mlink resync reason={resync.Reason} chats={chats.AllLoadedChats.Count.ToString(CultureInfo.InvariantCulture)}");
 
         // ---- Search, history, and what the console is built from ----
@@ -167,7 +172,7 @@ public sealed class MlinkSession : IAsyncDisposable
         var actions = new MessageActionsViewModel(messaging, tokens, messaging);
         preferences = await ConsolePreferences.LoadAsync(context.Folder, context.Protector, log);
         host = new TerminalHost(new TerminalHostParts(link, context, copy, messaging, chats, merges, labels, chatPreferences, snoozes, saved, actions,
-            outbox, pump, diagnostics, logs, identity, tokens, composed.Scheduled!, () => composed.Repeats!, launched));
+            outbox, pump, diagnostics, logs, identity, tokens, composed.Scheduled!, () => composed.Repeats!, health, launched));
         Console = new ConsoleSessionViewModel(stream, targets, reads, sender, search, merges, host, preferences, null, log, history);
 
         // The console opens once the server's pushed state (accounts, helpers, identity) is here and the list has been read, so its first lines (/neofetch's
@@ -271,6 +276,7 @@ public sealed class MlinkSession : IAsyncDisposable
             catch (Exception) { }
         }
         if (merges is not null && mergesChanged is not null) merges.Changed -= mergesChanged;
+        link.State.StateChanged -= linkChanged;
         if (chats is not null) shared?.Detach(chats);
         Console?.Dispose();
         sender?.Dispose();

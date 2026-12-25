@@ -125,17 +125,16 @@ public sealed partial class ConsoleSessionViewModel
         if (status.Processes.Count > 0)
         {
             var chats = targets.Everything();
-            var table = new ConsoleTable(new("SERVICE", 15), new("STATE", 0, Min: 9), new("HELPER", 0), new("EVENT", 5, Right: true),
+            var table = new ConsoleTable(new("SERVICE", 0, Min: 17), new("STATE", 0, Min: 9), new("HELPER", 0), new("EVENT", 5, Right: true),
                 new("SENT", 5, Right: true), new("CHATS", 5, Right: true), new("UNREAD", 6, Right: true));
             foreach (var process in status.Processes)
             {
-                var network = process.Network.Length > 0 ? process.Network : TopApp.NetworkOf(process.Name);
-                var mine = chats.Where(c => c.Networks.Contains(network)).ToArray();
-                var unread = mine.Count(c => c.Unread(network));
+                var mine = chats.Where(c => c.Members.Any(m => process.Owns(m.Id, m.Network))).ToArray();
+                var unread = mine.Count(c => c.Unread(m => process.Owns(m.Id, m.Network)));
                 var helper = process.Running ? "up " + (process.Uptime is { } up ? ConsoleCells.Uptime(up) : "?") : "stopped";
                 if (process.Restarts > 0) helper += " · " + ConsoleCells.Count(process.Restarts, "restart");
                 if (!process.Running && process.LastExit is { } exit) helper += " · exit " + exit.ToString(CultureInfo.InvariantCulture);
-                table.Add(ConsoleSpan.For(process.Name, BubbleColours.TagFamily(network, null)), TopApp.State(process),
+                table.Add(ConsoleSpan.For(process.Name, BubbleColours.TagFamily(process.Network, null)), TopApp.State(process),
                     new(helper, process.Restarts > 0 ? ConsoleTone.Warn : ConsoleTone.Dim), new(ConsoleCells.Age(process.LastEvent, now)),
                     new(ConsoleCells.Age(process.LastSend, now), ConsoleTone.Dim), new(mine.Length.ToString(CultureInfo.InvariantCulture), ConsoleTone.Dim),
                     new(unread.ToString(CultureInfo.InvariantCulture), unread > 0 ? ConsoleTone.Strong : ConsoleTone.Dim));
@@ -161,15 +160,15 @@ public sealed partial class ConsoleSessionViewModel
         var network = ConversationTargets.ServiceOf(word) is { } label ? label.Split(" · ")[0] : null;
         var rows = (word == "spam" ? targets.Spam() : targets.Entries()).Where(c => word switch
         {
-            "" or "all" or "*" => !c.Settings.All(m => m.IsArchived),
+            "" or "all" or "*" => !c.Row.IsArchived,
             "unread" => c.Unread(),
-            "pinned" => c.Settings.Any(m => m.IsPinned),
-            "muted" => MutedNow(c),
-            "archive" or "archived" => c.Settings.Any(m => m.IsArchived),
+            "pinned" => c.Row.IsPinned,
+            "muted" => MutedNow(c.DisplayId),
+            "archive" or "archived" => c.Row.IsArchived,
             "spam" => true,
             _ when network is not null => c.Networks.Contains(network),
             _ => c.Title.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase),
-        }).OrderByDescending(c => c.Settings.Any(m => m.IsPinned)).ThenByDescending(c => c.LastActivity ?? DateTimeOffset.MinValue).ToArray();
+        }).OrderByDescending(c => c.Row.IsPinned).ThenByDescending(c => c.LastActivity ?? DateTimeOffset.MinValue).ToArray();
         var shown = Capturing ? rows : rows.Take(50).ToArray();
         lock (gate) refs = [.. shown.Select(chat => new ConsoleRef(chat, null))];
         if (rows.Length == 0) { Out("No matching chats.", ConsoleTone.Dim); return; }
@@ -179,10 +178,10 @@ public sealed partial class ConsoleSessionViewModel
         for (var i = 0; i < shown.Length; i++)
         {
             var chat = shown[i];
-            var unread = chat.Members.Sum(m => m.UnreadCount);
-            var marked = chat.Members.Any(m => m.IsMarkedUnread);
-            var flags = (chat.Settings.Any(m => m.IsPinned) ? "*" : " ") + (unread > 0 || marked ? "u" : " ") +
-                (MutedNow(chat) ? "m" : " ") + (chat.Settings.Any(m => m.IsArchived) ? "a" : " ");
+            var unread = chat.UnreadCount;
+            var marked = chat.Row.IsMarkedUnread;
+            var flags = (chat.Row.IsPinned ? "*" : " ") + (unread > 0 || marked ? "u" : " ") +
+                (MutedNow(chat.DisplayId) ? "m" : " ") + (chat.Row.IsArchived ? "a" : " ");
             var tags = string.Join("/", chat.Networks.Select(ConsoleLineFormatter.Tag).Where(t => t.Length > 0).Distinct());
             table.Add(new((i + 1).ToString(CultureInfo.InvariantCulture), ConsoleTone.Accent), new(flags, ConsoleTone.Dim),
                 ConsoleSpan.For(tags, chat.Networks.Count == 1 ? BubbleColours.TagFamily(chat.Networks[0], null) : null),
@@ -235,7 +234,7 @@ public sealed partial class ConsoleSessionViewModel
         {
             if (Target is not { } current) { Say(ConsoleLineKind.Info, "No recipient selected. Use /to name, or /route name."); return; }
             target = current.Target ?? targets.Entries().FirstOrDefault(e => e.DisplayId == current.DisplayChatId);
-            service = current.Network.Length > 0 ? ConsoleSender.ServiceWord(current.Service) : null;
+            service = current.Network.Length > 0 ? ConversationTargets.ServiceWord(current.Service) : null;
             if (target is null) { Out("Route: " + current.Title + " → " + current.Service); return; }
         }
         else
@@ -285,7 +284,7 @@ public sealed partial class ConsoleSessionViewModel
         Hop(3, "chat", new ConsoleSpan(Tag(to.SourceChatId), ConsoleTone.Strong),
             new ConsoleSpan((source?.ExpectedTransport is { Length: > 0 } transport ? " · expects " + transport.ToUpperInvariant() : "") +
                 (source?.IsEncrypted == true ? " · end-to-end encrypted" : ""), ConsoleTone.Dim));
-        var process = host.SystemStatus.Processes.FirstOrDefault(p => (p.Network.Length > 0 ? p.Network : TopApp.NetworkOf(p.Name)) == to.Network);
+        var process = host.SystemStatus.Processes.FirstOrDefault(p => p.Owns(to.SourceChatId, to.Network));
         if (process is not null)
             Hop(4, "service", TopApp.State(process), new ConsoleSpan((process.Running ? " · helper" + (process.ProcessId is { } pid ? " pid " + pid.ToString(CultureInfo.InvariantCulture) : "") +
                 (process.Uptime is { } up ? " up " + ConsoleCells.Uptime(up) : "") : " · helper stopped") +

@@ -222,9 +222,9 @@ public static class ConsoleCommandParser
         var middle = words[1..(yes ? words.Length - 1 : words.Length)];
         if (middle.Length == 0) return new ConsoleCommand.ReadAll(null, yes);
         if (middle.Length != 1 || middle[0].Length < 2 || middle[0][0] != '@' || ConversationTargets.ServiceOf(middle[0]) is not { } service) return null;
-        // One Google Voice number isn't a scope /read all keeps: it reads by service.
+        // One account isn't a scope /read all keeps: it reads by service.
         if (service.Contains(ConversationTargets.Separator, StringComparison.Ordinal))
-            return new ConsoleCommand.Invalid("/read all reads every Google Voice number at once: use /read all @voice.", "read");
+            return new ConsoleCommand.Invalid($"/read all reads every account on a service at once: use /read all {middle[0][..middle[0].IndexOf(':')].ToLowerInvariant()}", "read");
         if (service == ConsoleReadAll.LeftOut) return new ConsoleCommand.Invalid(ConsoleReadAll.LeftOutWords, "read");
         return new ConsoleCommand.ReadAll(middle[0][1..].ToLowerInvariant(), yes);
     }

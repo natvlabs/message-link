@@ -422,6 +422,30 @@ internal static partial class ChatConsoleChecks
         Console.WriteLine("PASS Console /block and /notspam: offered where the menu offers them, /block only on yes within 60 s, spam named by /ls spam or its name");
     }
 
+    // The new words of an edit are text like a message's: a ; | or && in them is part of them. With no words before one it is still a chain or a pipe, and an
+    // edit in either, or in an alias, never runs.
+    private static async Task EditWordsAsync()
+    {
+        var (env, session, _, _, _) = await ActEnvAsync();
+        await using var _env = env;
+        await session.SubmitAsync("/msgs Alex");
+        foreach (var words in new[] { "see you at 8; bring wine", "this | that", "you && me", "8 & 9; /archive Alex", "a \"quoted; bit\" | b" })
+        {
+            await session.SubmitAsync("/edit m2 " + words);
+            Check(Acted(env)[^1] is ("edit", _, _, var said) && said == words);
+        }
+        var before = Acted(env).Length;
+        foreach (var line in new[] { "/ls; /edit m2 a; b", "/edit m2; /ls", "/edit m2 | copy", "/edit m2 && /ls", "/edit | grep x", "/echo a | /edit m2 b" })
+        {
+            await session.SubmitAsync(line);
+            Check(Acted(env).Length == before && Lines(session).Last().Line.Kind == ConsoleLineKind.Error);
+        }
+        foreach (var value in new[] { "/edit m2 a; /ls", "/ls; /edit m2 a", "/edit m2 a | b", "/repeat daily 7:00 a; b" })
+            Check(ConsoleSessionViewModel.AliasProblem("x", value)?.StartsWith("Aliases can't change", StringComparison.Ordinal) == true);
+        Check(env.Sender.Sends == 0 && BadLog() is null);
+        Console.WriteLine("PASS Console: /edit keeps ; | and && in the new words; an edit in a chain, a pipe or an alias still never runs");
+    }
+
     private static async Task ActsAloneAsync()
     {
         var (env, session, alex, _, _) = await ActEnvAsync(e => e.Preferences.SavedAliases["arc"] = "/archive Alex");

@@ -597,12 +597,14 @@ Start with `/help`. Try `/help talk` for messaging commands, `/help route` for o
 
 **Last login** shows when you last opened the console. Messages stay in terminal scrollback. Look above the prompt for typing and below for completions. `mlink:Robin>` means plain text goes to Robin. `/theme` changes the display but keeps service colors.
 
+If `mlink` loses its connection to Message Link Server, it says so and says when it is connected again. Messages that arrived meanwhile are shown as one line for each chat.
+
 ### Talking {#console-talking}
 
-- Choose a recipient with `/to name` and clear with `/to off`. `/w name` selects, but `/w name text` sends (also `/msg`, `/query`). Quote names with spaces. Specify `@google`, `@messenger`, `@voice`, `@voice:label`, `@instagram` or `@hermes`.
+- Choose a recipient with `/to name` and clear with `/to off`. `/w name` selects, but `/w name text` sends (also `/msg`, `/query`). Quote names with spaces. Specify `@google`, `@messenger`, `@voice`, `@instagram` or `@hermes` after the name. With more than one account on a service, add the account, as in `@messenger:Account2`.
 - `/r` selects whoever wrote last. `/r text` replies to that person. The recipient is set when you type the space, even if someone else writes next. `/reply text` works like `/r`. `/reply m3 text` quotes message 3 in its own chat.
 - `/react m3 heart`, `/like m3` and `/unreact m3` add or remove reactions. `/edit m3 text` changes your message. `/unsend m3` removes it for everyone where supported.
-- `/read name` marks a chat read on the service, including Instagram. `/read all` (or `/read *`) first shows how many chats from `/ls unread` it will mark read. It skips spam and Instagram. Add `@google`, `@messenger` or `@voice` to limit the service. Confirm within 60 seconds with `/read all yes` or include the same filter, as in `/read all @voice yes`.
+- `/read name` marks a chat read on the service, including Instagram. If you only marked a merged chat unread, that is cleared in Message Link and no service is told. `/read all` (or `/read *`) first shows how many chats from `/ls unread` it will mark read. It skips spam and Instagram. Add `@google`, `@messenger` or `@voice` to limit the service. Confirm within 60 seconds with `/read all yes` or include the same filter, as in `/read all @voice yes`.
 
 At `mlink>`, commands like `ls unread` work without a slash. Use the slash for `/r`, `/reply` and `/w`. **With a recipient selected, ordinary sentences send immediately.** For command-like text such as `delete 3`, press <kbd>Enter</kbd> again within 15 seconds to send or add the slash to run it. To send a line beginning with `/` or `!`, start with `//` or `\!`.
 
@@ -629,7 +631,7 @@ Deleting a message uses **Delete for me** or, if that's the only option, **Delet
 ### Looking {#console-looking}
 
 - `/ls unread` lists unread chats by number. Use `/msgs 3` to see recent messages in the third chat without marking it read. The server's copy appears newest last. `/msgs * | grep "dinner"` checks across chats. `/search words` looks deeper. `/grep words` searches scrollback.
-- `/thread stats .` inspects local activity. `/route name` explains routing without sending. `/history` shows what the server sent this terminal in the last day. Specify up to 168 hours.
+- `/thread stats .` inspects local activity. `/route name` explains routing without sending. `/history` shows what the server sent this terminal in the last day, with what you sent from it. Specify up to 168 hours.
 - Narrow the feed with `/filter` or `/watch`. Reset with `/filter all` or `/watch off`. `/events` controls detail.
 
 ### Console apps {#console-apps}
@@ -643,7 +645,7 @@ Press <kbd>q</kbd> or <kbd>Esc</kbd> to return to the scroll. Pasting works only
 
 ### The shell {#console-shell}
 
-`a ; b` runs both commands. `a && b` runs the second only if the first succeeds. Pipe output into filters like `/ls unread | head 5` or `/thread stats . | copy`.
+`a ; b` runs both commands. `a && b` runs the second only if the first succeeds. Pipe output into filters like `/ls unread | head 5` or `/thread stats . | copy`. In a message, the new text of an `/edit` or the prompt of a `/repeat`, `;`, `&&` and `|` are part of the text.
 
 `/commands` lists the last 500 lines stored encrypted on this computer for this terminal. `!!`, `!3` and `!word` rerun the last command, third entry or last matching prefix. Messages return to the prompt without resending.
 
@@ -651,7 +653,7 @@ Press <kbd>q</kbd> or <kbd>Esc</kbd> to return to the scroll. Pasting works only
 
 ### Everything else {#console-other}
 
-`/status` includes unread counts for muted, archived and spam chats. Check the server with `/diag`, `/whoami` and `/uptime`. `/mirror` shows the last service comparison. `/mirror now` checks without sending or marking read.
+`/status` has a row for each account: its state, when it last sent this terminal anything, when a message sent from here was last confirmed, and its unread chats, including muted, archived and spam. Check the server with `/diag`, `/whoami` and `/uptime`. `/mirror` shows the last service comparison. `/mirror now` checks without sending or marking read.
 
 Try `/help fun` for extras including `/banner`, `/neofetch`, `/fortune`, `/cowsay`, `/date` and `/echo`. `/guide [topic]` opens this guide. `/clear` clears the scroll without deleting messages. `/exit` or `/quit` leaves the console.
 
