@@ -144,7 +144,7 @@ internal static class MediaDownloadChecks
             var reading = rig.Media.ReadImageAsync(photo, leaving.Token);
             await Within(held.Reached);
             if (left) { leaving.Cancel(); await Cancelled(reading); }
-            rig.StopHelper();
+            await rig.StopHelperAsync();
             if (!left) Check(await FailureOf(reading) is not null, service, "a read outlived its helper");
             await rig.IdleAsync();
             Check(!await rig.HeldAsync(photo), service, "part of a file was kept");

@@ -89,7 +89,7 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
         return rig;
     }
 
-    /// <summary>Connects a helper, the next one after <see cref="StopHelper"/>.</summary>
+    /// <summary>Connects a helper, the next one after <see cref="StopHelperAsync"/>.</summary>
     public async Task ConnectAsync()
     {
         switch (service)
@@ -118,7 +118,21 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
 
     public void Connection(string state) => helpers.Started[^1].Emit("connection", new { state });
 
-    public void StopHelper() => (service == "messenger" ? messengerHelper! : (voice?.Helpers ?? helpers).Started[^1]).Kill();
+    /// <summary>Stops the helper, and returns once its service has noticed. Until then the service still counts the
+    /// stopped helper as ready, so connecting finds nothing to do and the next read fails.</summary>
+    public async Task StopHelperAsync()
+    {
+        var slot = service switch
+        {
+            "google" => google.Helper,
+            "messenger" => messenger.Helper,
+            "instagram" => instagram.Helper,
+            _ => voice!.Accounts.Accounts.Single(account => account.Key == voiceKey).Helper,
+        };
+        var stopped = slot.Current;
+        (service == "messenger" ? messengerHelper! : (voice?.Helpers ?? helpers).Started[^1]).Kill();
+        await Until(() => !slot.IsReady || !ReferenceEquals(slot.Current, stopped), "the stopped helper being noticed");
+    }
 
     /// <summary>A full-size photo arriving live in Google Messages.</summary>
     public void Arrive(string id) => helpers.Started[^1].Emit("message", new
