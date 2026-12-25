@@ -56,8 +56,8 @@ func (s *sealedStore) String() string { return "sealedStore" }
 
 func (s *sealedStore) ReadState(id ipn.StateKey) ([]byte, error) { return s.mem.ReadState(id) }
 
-// WriteState keeps the whole state sealed after each change: written beside the file, then moved over it, so a stop half
-// way leaves the last whole state.
+// WriteState keeps the whole state sealed after each change (replaceFile), so a stop or a power cut half way leaves the
+// last whole state.
 func (s *sealedStore) WriteState(id ipn.StateKey, bs []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -72,11 +72,29 @@ func (s *sealedStore) WriteState(id ipn.StateKey, bs []byte) error {
 	if err != nil {
 		return err
 	}
-	temporary := s.path + ".tmp"
-	if err := os.WriteFile(temporary, sealed, 0o600); err != nil {
+	return replaceFile(s.path, sealed)
+}
+
+// replaceFile writes data beside path and moves it over path only once the bytes are on the disk, so a power cut leaves
+// the old file or the new one. NTFS journals the rename but not the data: renamed before the sync, the file could come
+// back the right length and full of zeros.
+func replaceFile(path string, data []byte) error {
+	temporary := path + ".tmp"
+	file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(temporary, s.path)
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+	if closing := file.Close(); err == nil {
+		err = closing
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(temporary, path)
 }
 
 func seal(plain []byte) ([]byte, error) {

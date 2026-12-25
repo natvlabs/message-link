@@ -24,6 +24,7 @@ internal static class PcTailnetChecks
     public static async Task RunAsync()
     {
         await SavedRouteAsync();
+        await RefusedSaveAsync();
         Pasted();
         await ChangeAddressKeepsRouteAsync();
         Names();
@@ -110,6 +111,40 @@ internal static class PcTailnetChecks
         Check(RemoteSettings.Resolve(name => name == RemoteSettings.UrlVariable ? "wss://dev.example:8787" : name == RemoteSettings.FingerprintVariable ? Pin : null,
             () => new SavedServer(socket, pin, route)).Tailnet is null, "a server the environment names took the saved route");
         Console.WriteLine("PASS remote.settings is written as v2 with the server's Tailscale route (blank lines without one), a v1 file is still read, a route the door can't take is dropped but never the server, the finder keeps a route only for the server still saved, and Forget removes everything");
+    }
+
+    // A save that can't replace its file is thrown, and what was saved before still opens.
+    private static async Task RefusedSaveAsync()
+    {
+        using var scratch = new Scratch();
+        var protector = new UnmarkedXorProtector();
+        var pin = NetworkEndpoint.ParseFingerprint(Pin)!;
+        var saved = new SavedServer(NetworkEndpoint.SocketUri("wss://home.example:8787")!, pin);
+        var store = new SavedServerStore(scratch.Root, protector);
+        var token = new ClientToken(scratch.Root, protector, RemoteServer.TokenFile);
+        var binding = new ServerBinding(Path.Combine(scratch.Root, RemoteServer.ServerFile), protector);
+        var kept = RandomNumberGenerator.GetBytes(ClientToken.Length);
+        await store.StoreAsync(saved);
+        await token.StoreAsync(kept);
+        await binding.StoreAsync(pin, "home.example");
+        await RefusedAsync(store.Path, () => store.StoreAsync(saved with { Socket = NetworkEndpoint.SocketUri("wss://other.example:8787")! }));
+        await RefusedAsync(token.Path, () => token.StoreAsync(RandomNumberGenerator.GetBytes(ClientToken.Length)));
+        await RefusedAsync(binding.Path, () => binding.StoreAsync(RandomNumberGenerator.GetBytes(32), "other.example"));
+        Check((await store.ReadAsync())?.Socket == saved.Socket, "a refused save lost the saved server");
+        Check((await token.ReadAsync())?.SequenceEqual(kept) == true, "a refused save lost the device token");
+        Check(await binding.MatchesAsync(pin, "home.example") == true, "a refused save lost the server the token is for");
+        // The next save goes through, over what the refused one left.
+        await store.StoreAsync(saved with { Socket = NetworkEndpoint.SocketUri("wss://other.example:8787")! });
+        Check((await store.ReadAsync())?.Socket.Host == "other.example" && !File.Exists(store.Path + ".tmp"), "the save after a refused one");
+        Console.WriteLine("PASS A joined PC's saved server, device token and token's server are whole after a save that was refused, and the next save goes through");
+
+        static async Task RefusedAsync(string path, Func<Task> save)
+        {
+            using var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            try { await save(); }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { return; }
+            Check(false, "a save over a file in use was not refused: " + Path.GetFileName(path));
+        }
     }
 
     private static void Pasted()

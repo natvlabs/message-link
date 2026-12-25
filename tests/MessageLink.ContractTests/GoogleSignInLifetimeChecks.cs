@@ -110,7 +110,7 @@ internal static class GoogleSignInLifetimeChecks
             !helper.Contains("startRotation", StringComparison.Ordinal) && !helper.Contains("\"rotated\"", StringComparison.Ordinal) &&
             !File.Exists(Path.Combine(RepositoryRoot(), "helpers/GoogleVoice/helper/rotate.go")));
         // The saved session is written through to disk, since losing it means signing in again.
-        Check(Source("src/MessageLink.Backends/Services/GoogleVoice/GoogleVoiceAccounts.cs").Contains("DurableFile.WriteAsync(", StringComparison.Ordinal));
+        Check(Source("src/MessageLink.Backends/Services/GoogleVoice/GoogleVoiceAccounts.cs").Contains("DurableFile.ReplaceAsync(", StringComparison.Ordinal));
         // A helper diagnostic about the hand-over reaches the Voice log.
         Check(GoogleVoiceLog.Fields(JsonDocument.Parse("{\"replace\":\"adopted\",\"status\":200}").RootElement) == "replace=adopted status=200");
         Console.WriteLine("PASS Voice takes a renewed sign-in in place and never calls RotateCookies");

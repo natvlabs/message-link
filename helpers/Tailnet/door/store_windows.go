@@ -51,8 +51,8 @@ func (s *sealedStore) String() string { return "sealedStore" }
 
 func (s *sealedStore) ReadState(id ipn.StateKey) ([]byte, error) { return s.mem.ReadState(id) }
 
-// WriteState keeps the whole state sealed after each change: written beside the file, then moved over it, so a stop half
-// way leaves the last whole state.
+// WriteState keeps the whole state sealed after each change (replaceFile), so a stop or a power cut half way leaves the
+// last whole state.
 func (s *sealedStore) WriteState(id ipn.StateKey, bs []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -67,11 +67,7 @@ func (s *sealedStore) WriteState(id ipn.StateKey, bs []byte) error {
 	if err != nil {
 		return err
 	}
-	temporary := s.path + ".tmp"
-	if err := os.WriteFile(temporary, sealed, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(temporary, s.path)
+	return replaceFile(s.path, sealed)
 }
 
 func seal(plain []byte) ([]byte, error) {

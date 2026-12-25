@@ -67,7 +67,8 @@ hotkeys and the local cache. Servers never replicate to each other.
 Models and ports: `IChatBackend`, the account interfaces, `ChatModels`, the send answer types. Every other project
 builds on it. Its `Protocol` folder holds `ProtocolVersion` and the shared categories (`SharedCategories`), so the
 stores the Protocol project can't reach (the window's in Presentation, the backup in Backends) file a shared row's key
-by the same entry the server does.
+by the same entry the server does. `DurableFile`, which replaces a file that must survive a power cut, is here because
+Storage and Protocol both need it and neither references the other.
 
 **Invariant:** Core references no other project and no package. Enforced by its project file, which builds for plain
 `net10.0` with no references.
@@ -86,7 +87,7 @@ follow membership is `LabelStore.Follow`, for those and for a Google reset, a re
 
 ### MessageLink.Storage
 
-SQLite state, the media cache, the server's `history.db`, and file writes that survive a crash (`DurableFile`).
+SQLite state, the media cache and the server's `history.db`.
 
 **Invariant:** Storage knows no service and no protocol. Enforced by its project file, which references Core alone.
 

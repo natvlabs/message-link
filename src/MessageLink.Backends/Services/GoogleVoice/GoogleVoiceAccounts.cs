@@ -748,8 +748,7 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
         try
         {
             var protectedBytes = await protector.ProtectAsync(plain);
-            await MessageLink.Storage.DurableFile.WriteAsync(path + ".tmp", protectedBytes);
-            File.Move(path + ".tmp", path, true);
+            await DurableFile.ReplaceAsync(path, protectedBytes);
         }
         finally { CryptographicOperations.ZeroMemory(plain); }
         return (made, previousProfile);

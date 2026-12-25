@@ -133,8 +133,7 @@ public sealed class LocalChatPreferenceStore : ILocalChatPreferences
         try
         {
             // On the disk before the rename, so a power cut cannot leave the renamed file full of zeros.
-            await MessageLink.Storage.DurableFile.WriteAsync(temporary, JsonSerializer.SerializeToUtf8Bytes(entry, Writing), cancellationToken);
-            File.Move(temporary, path, true);
+            await DurableFile.ReplaceAsync(path, JsonSerializer.SerializeToUtf8Bytes(entry, Writing), temporary, cancellationToken: cancellationToken);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

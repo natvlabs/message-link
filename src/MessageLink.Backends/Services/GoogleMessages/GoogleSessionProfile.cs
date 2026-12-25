@@ -137,8 +137,7 @@ internal sealed class GoogleSessionProfile(IStateProtector protector, ProviderAc
             var sealedBytes = await protector.ProtectAsync(plain);
             // Flushed before it replaces the old one, as the session itself is: a crash here would file local state
             // afresh.
-            await MessageLink.Storage.DurableFile.WriteAsync(KeptPath + ".tmp", sealedBytes, token);
-            File.Move(KeptPath + ".tmp", KeptPath, true);
+            await DurableFile.ReplaceAsync(KeptPath, sealedBytes, cancellationToken: token);
             return true;
         }
         finally { CryptographicOperations.ZeroMemory(plain); }

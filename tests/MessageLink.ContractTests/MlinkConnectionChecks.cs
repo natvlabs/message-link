@@ -25,6 +25,7 @@ internal static class MlinkConnectionChecks
         KeysVolume();
         await ProtectorAsync();
         KeyFile();
+        await PrivateFileAsync();
         await JoinWithCodeAsync();
         await JoinRoutesAsync();
         await JoinByAskingAsync();
@@ -200,6 +201,33 @@ internal static class MlinkConnectionChecks
     {
         try { await action(); return false; }
         catch (Exception) { return true; }
+    }
+
+    // What mlink keeps is replaced whole and private; a save that is refused leaves the old file and nothing beside it.
+    private static async Task PrivateFileAsync()
+    {
+        using var scratch = new Scratch();
+        var file = Path.Combine(scratch.Sub("home"), "server.binding");
+        await MlinkPaths.WritePrivateAsync(file, [1, 2, 3, 4]);
+        await MlinkPaths.WritePrivateAsync(file, [5, 6]);
+        Check(File.ReadAllBytes(file).SequenceEqual(new byte[] { 5, 6 }) && Directory.GetFiles(scratch.Sub("home")).Length == 1, "the file was not replaced whole, or something was left beside it");
+        if (!OperatingSystem.IsWindows()) Check(File.GetUnixFileMode(file) == (UnixFileMode.UserRead | UnixFileMode.UserWrite), "the file is not 0600");
+        // A folder in the file's place refuses the rename everywhere.
+        var taken = Path.Combine(scratch.Sub("home"), "taken");
+        Directory.CreateDirectory(Path.Combine(taken, "inside"));
+        var refused = false;
+        try { await MlinkPaths.WritePrivateAsync(taken, [7]); }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { refused = true; }
+        Check(refused && Directory.Exists(Path.Combine(taken, "inside")) && Directory.GetFiles(scratch.Sub("home")).SequenceEqual([file]), "a refused save was not thrown, or left its temporary file");
+        if (OperatingSystem.IsWindows())
+        {
+            refused = false;
+            using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+                try { await MlinkPaths.WritePrivateAsync(file, [7]); }
+                catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { refused = true; }
+            Check(refused && File.ReadAllBytes(file).SequenceEqual(new byte[] { 5, 6 }) && Directory.GetFiles(scratch.Sub("home")).Length == 1, "a save refused by a reader changed the file or left its temporary file");
+        }
+        Console.WriteLine("PASS mlink's own files are replaced whole and private, and a refused save leaves the old one with nothing beside it");
     }
 
     // ---- Flow A: the link with a pairing code ----

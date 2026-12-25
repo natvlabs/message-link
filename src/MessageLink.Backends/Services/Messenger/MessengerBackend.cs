@@ -699,9 +699,7 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
         {
             var encrypted = await protector.ProtectAsync(plain);
             Directory.CreateDirectory(Path.GetDirectoryName(SessionFile)!);
-            var temporary = SessionFile + ".tmp";
-            await MessageLink.Storage.DurableFile.WriteAsync(temporary, encrypted);
-            File.Move(temporary, SessionFile, true);
+            await DurableFile.ReplaceAsync(SessionFile, encrypted);
         }
         catch (Exception) { /* Keep working without a saved session; the next connect signs in again. */ }
         finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(plain); }

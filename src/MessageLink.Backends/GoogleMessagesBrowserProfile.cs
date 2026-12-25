@@ -69,8 +69,7 @@ internal sealed class GoogleAccountBrowserProfile(string dataRoot)
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             // Flushed before it replaces the old pointer: across a restart this profile is the only thing that can
             // renew the sign-in without asking, and the old profile is deleted next.
-            await MessageLink.Storage.DurableFile.WriteAsync(FilePath + ".tmp", System.Text.Encoding.UTF8.GetBytes(signIn.ProfileId));
-            File.Move(FilePath + ".tmp", FilePath, true);
+            await MessageLink.Core.Services.DurableFile.ReplaceAsync(FilePath, System.Text.Encoding.UTF8.GetBytes(signIn.ProfileId));
             signIn.TransferProfileOwnership();
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)

@@ -389,10 +389,8 @@ internal sealed class ServerBinding(string path, IStateProtector protector)
     {
         var folder = System.IO.Path.GetDirectoryName(Path)!;
         Directory.CreateDirectory(folder);
-        var temporary = Path + ".tmp";
         var text = $"{Version}\n{Convert.ToHexStringLower(fingerprint)}\n{Normalize(host)}";
-        await File.WriteAllBytesAsync(temporary, await protector.ProtectAsync(System.Text.Encoding.UTF8.GetBytes(text)).ConfigureAwait(false)).ConfigureAwait(false);
-        File.Move(temporary, Path, true);
+        await DurableFile.ReplaceAsync(Path, await protector.ProtectAsync(System.Text.Encoding.UTF8.GetBytes(text)).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     private static string Normalize(string host) => host.Trim().TrimEnd('.').ToLowerInvariant();
