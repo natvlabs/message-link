@@ -365,6 +365,7 @@ public partial class App : Application
         // Send later and message reminders (App.Scheduling).
         StartScheduling();
         StartNotificationPhotoSweeps();
+        StartNotificationClearing();
         _ = services!.GetRequiredService<ProtectedNotificationStore>().SweepAsync(MessageLink.App.Services.AppLog.Write, snoozeLifetime.Token);
         // A voice message's temporary file left by a run that ended mid-recording. Nothing is recording this early.
         _ = Task.Run(() =>
@@ -543,7 +544,7 @@ public partial class App : Application
                 var (action, id) = WindowsNotifications.Parse(argument);
                 MessageLink.App.Services.AppLog.Write($"notification activation received action={action switch { "open" or "reply" or "read" or "snooze" or "mute" => action, null => "none", _ => "other" }}");
                 if (action is null || id is null) return;
-                ReleaseNotificationPhoto(id);
+                EndNotification(id);
                 var handled = false;
                 HandleNotificationActionFirst(action, id, ref handled);
                 if (handled) return;

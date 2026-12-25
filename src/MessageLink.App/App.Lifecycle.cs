@@ -156,6 +156,7 @@ public partial class App
         try
         {
             snoozeLifetime.Cancel();
+            clearing?.Dispose();
             if (notifications is not null) notifications.Invoked -= NotificationInvoked;
             // No provider runs in this process to close. A client of the server waits for its own sends, whose answers come over the connection it is about
             // to let go, and stops the server only if it started it (StopLocalAsync); a send this closing still cuts off is outcome unknown,

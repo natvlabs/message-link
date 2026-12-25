@@ -89,8 +89,8 @@ server assembly. A contract project build alone can leave those files missing or
 
 **What it catches.** App code the harness can't compile because it needs Windows' own APIs: user-bound state
 protection, the pasted-photo encoder, the white background a re-encoded photo's transparency gets, the protected
-notification records, the count of helpers left running from the install folder, and the size a recording is decoded to
-for its waveform.
+notification records, the tags and groups notifications are shown with, the count of helpers left running from the
+install folder, and the size a recording is decoded to for its waveform.
 
 **How to run it.** A full harness run starts the built program and fails if it is missing or older than its source. It
 leaves out the waveform checks, which time decodes: after changing the waveform, run

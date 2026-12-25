@@ -11,7 +11,11 @@ public sealed record NotificationRecord(string Id, string Profile, string ChatId
     // A reminder handed to Windows to show at this moment, so it comes while Message Link is closed (ReminderSchedule).
     // Until TakenBack the claim is Windows': the app raises nothing for it. TakenBack: the app took it back (it is
     // running near the moment, or the reminder was cancelled) and raises it itself, once.
-    DateTimeOffset? ScheduledFor = null, bool TakenBack = false);
+    DateTimeOffset? ScheduledFor = null, bool TakenBack = false,
+    // When the message this notification is about was sent, by its service: reading the conversation past it takes the
+    // notification away (NotificationClearService). Null for one a read never clears: a reminder, a reaction, a test, a
+    // result shown in its place, or a record saved before this was kept.
+    DateTimeOffset? MessageAt = null);
 // The sound a notification plays, chosen per service in Notification options. None plays nothing.
 public enum NotificationSound { TextMessage, Mail, Reminder, WindowsDefault, None, Balloon, Chimes, Chord, Ding, Notify, Nudge, Proximity, Ring, Tada, Custom, Wake, Acknowledge, Signal, Dock, Transmission, Swell, Descent, Resonance, Pulse, Blip, Beacon, Glow, Hum }
 // CustomSound: with NotificationSound.Custom, the name of the person's own sound file kept in the data folder. Silent:

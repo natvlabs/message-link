@@ -14,5 +14,6 @@ Console.WriteLine("PASS Windows user protection round-trip with synthetic data")
 await ClipboardPhotoCheck.RunAsync();
 await PhotoBackgroundCheck.RunAsync();
 await NotificationStoreCheck.RunAsync();
+NotificationTagCheck.Run();
 InstallHelpersCheck.Run();
 return 0;
