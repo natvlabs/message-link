@@ -207,8 +207,9 @@ and needs a registered device.
 - An archived conversation reads as folder `archived` or `e2ee_cutover_archived` (upstream's names), or as an empty
   folder under parent thread key -10. The last form is Messenger web's own archive move; Texts read archived from the
   parent alone. Messenger does not echo a move to the device that made it. Whether it reports an unarchive at all is
-  unverified, so the app applies an acknowledged unarchive (`outcome=acknowledged`). Every arrival in a conversation
-  carries a `moveThreadToInboxAndUpdateParent` row (`toInbox=1` in `helper.log`).
+  unverified, so the app applies either move as soon as Messenger acknowledges it (`outcome=acknowledged`), and a folder
+  Messenger states later replaces it. Waiting for a statement first held back every other Messenger action. Every
+  arrival in a conversation carries a `moveThreadToInboxAndUpdateParent` row (`toInbox=1` in `helper.log`).
 - A delete could return no failure and no `LSDeleteThread` while the phone kept the chat. So a conversation with
   messages here is removed only when a matching deletion arrives, and without one the outcome is unknown. A folder
   move's acknowledgment proves no more than a delete's.

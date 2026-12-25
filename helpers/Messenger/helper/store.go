@@ -508,19 +508,17 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 		}
 		touch(key)
 		s.revokeID(id)
-		if thread, ok := s.messages[key]; ok {
-			delete(thread, id)
-		}
+		gone := s.messages[key][id]
+		delete(s.messages[key], id)
 		s.staleLocked(key)
+		s.dropLineLocked(key, gone)
 		if known, ok := messages[key]; ok {
 			delete(known, id)
 		}
-		gone, ok := removed[key]
-		if !ok {
-			gone = map[string]bool{}
-			removed[key] = gone
+		if removed[key] == nil {
+			removed[key] = map[string]bool{}
 		}
-		gone[id] = true
+		removed[key][id] = true
 		delete(s.shares, shareMessageKey{key, id})
 	}
 	seen := map[int64]map[string]bool{}
@@ -1924,17 +1922,6 @@ func (s *store) retire(key int64, successor *thread) {
 	stale.deleted = true
 }
 
-// Whether the conversation is archived as Messenger last stated it; known is false for one not held or deleted.
-func (s *store) archivedNow(key int64) (archived, known bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	current := s.threads[key]
-	if current == nil || current.deleted {
-		return false, false
-	}
-	return archivedFolder(current.folder), true
-}
-
 // Whether a message arrived on the encrypted connection, rather than as a Lightspeed row.
 func (s *store) messageEncrypted(key int64, id string) bool {
 	s.mu.Lock()
@@ -2388,8 +2375,10 @@ func (s *store) withdraw(by author, id string) *changes {
 
 // Call with the lock held. A message and what hangs on it, out of memory, with the conversation told what to remove.
 func (s *store) dropLocked(key int64, id string) *changes {
+	gone := s.messages[key][id]
 	delete(s.messages[key], id)
 	s.staleLocked(key)
+	s.dropLineLocked(key, gone)
 	for _, item := range s.attached[id] {
 		delete(s.media, item.id)
 		delete(s.files, item.id)
@@ -2398,6 +2387,38 @@ func (s *store) dropLocked(key int64, id string) *changes {
 	delete(s.reactions, id)
 	chat := strconv.FormatInt(key, 10)
 	return &changes{Chats: []string{chat}, Deleted: map[string][]string{chat: {id}}}
+}
+
+// The list's line for a message: its words, or its file's name when it has none (attachSecure). Call with the lock held.
+func (s *store) lineLocked(held *message) string {
+	if held.text == "" && len(s.attached[held.id]) > 0 {
+		return s.attached[held.id][0].name
+	}
+	return held.text
+}
+
+// A message has gone from the conversation, its files not yet: when the list shows its line, the newest message left
+// gives the line instead, or there is none. Any other line stays, Facebook's own included. Somebody else's message left
+// under one of this account's gives none: previewOutgoing would call it this account's, and without it the chat could
+// read as unread. Call with the lock held.
+func (s *store) dropLineLocked(key int64, gone *message) {
+	current := s.threads[key]
+	if current == nil || gone == nil || current.snippet != s.lineLocked(gone) {
+		return
+	}
+	current.snippet = ""
+	var newest *message
+	for _, held := range s.messages[key] {
+		if !held.unsent && (newest == nil || held.timestamp > newest.timestamp) {
+			newest = held
+		}
+	}
+	if newest == nil {
+		return
+	}
+	if mine := s.self != 0 && newest.sender == s.self; mine || !current.previewOutgoing {
+		current.snippet, current.previewOutgoing = s.lineLocked(newest), mine
+	}
 }
 
 func (s *store) revision(key int64) int {

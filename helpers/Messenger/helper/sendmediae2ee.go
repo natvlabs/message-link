@@ -57,21 +57,9 @@ func shapeOf(mime string) mediaShape {
 // Sends one file into an encrypted conversation. Nothing about this is shared with the ordinary connection: the bytes
 // are encrypted here, uploaded to Meta's media servers, and the message carries only the key and the path to them.
 func (a *adapter) sendEncryptedMedia(ctx context.Context, key int64, staged []byte, name, mime, text string, voice bool, seconds uint32, read sendRead) (any, string) {
-	a.mu.Lock()
-	crypto := a.crypto
-	a.mu.Unlock()
-	if crypto == nil {
-		return nil, "e2ee_off"
-	}
-	// A socket that was started but never came up refuses a file in a way that reads like Facebook rejecting it.
-	if !a.encryptedReady() {
-		logf("sendMedia chat=%s encrypted socket is not up", tag(key))
-		return nil, "e2ee_offline"
-	}
-	to, ok := a.encryptedAddress(key)
-	if !ok {
-		logf("sendMedia chat=%s has no encrypted address", tag(key))
-		return nil, "send_failed"
+	crypto, to, refusal := a.encryptedRoute("sendMedia", key)
+	if refusal != "" {
+		return nil, refusal
 	}
 	kind := shapeOf(mime)
 	kind.voice = voice && kind.shape == "audio"
@@ -84,15 +72,15 @@ func (a *adapter) sendEncryptedMedia(ctx context.Context, key int64, staged []by
 		return nil, "invalid_input"
 	}
 	logf("sendMedia chat=%s encrypted bytes=%d shape=%s dimensions=%v", tag(key), len(data), kind.shape, width != 0)
-	uploaded, err := crypto.client.Upload(ctx, data, kind.upload)
+	uploaded, err := crypto.line.Upload(ctx, data, kind.upload)
 	if err != nil {
 		logf("sendMedia chat=%s encrypted upload failed: %s", tag(key), scrub(err.Error()))
-		return nil, "send_failed"
+		return nil, "upload_failed"
 	}
 	content, err := wrapEncryptedMedia(kind, &uploaded, data, name, mime, text, width, height)
 	if err != nil {
 		logf("sendMedia chat=%s could not be described for Messenger", tag(key))
-		return nil, "send_failed"
+		return nil, "invalid_input"
 	}
 	started := time.Now()
 	id := strconv.FormatInt(methods.GenerateEpochID(), 10)
@@ -101,7 +89,7 @@ func (a *adapter) sendEncryptedMedia(ctx context.Context, key int64, staged []by
 			Payload: &waConsumerApplication.ConsumerApplication_Payload_Content{Content: content},
 		},
 	}
-	receipt, err := crypto.client.SendFBMessage(ctx, to, message, nil, whatsmeow.SendRequestExtra{ID: waTypes.MessageID(id)})
+	receipt, err := crypto.line.SendFBMessage(ctx, to, message, nil, whatsmeow.SendRequestExtra{ID: waTypes.MessageID(id)})
 	if err != nil {
 		logf("sendMedia chat=%s encrypted send failed: %s", tag(key), scrub(err.Error()))
 		return nil, "send_failed"
@@ -123,65 +111,47 @@ func (a *adapter) sendEncryptedMedia(ctx context.Context, key int64, staged []by
 
 // Messenger's native clients send a multi-photo selection as a tight sequence of ordinary ConsumerApplication
 // image messages. The Armadillo ImageGalleryMessage schema is accepted by the server but silently discarded before
-// delivery to Messenger clients. Upload every file first, then submit the prepared image messages as one helper-level
-// operation so an upload failure cannot leave a partial set.
+// delivery to Messenger clients. Upload and describe every file first, then submit the messages as one helper-level
+// operation, so only a failed send can leave a partial set.
 func (a *adapter) sendEncryptedMediaBatch(ctx context.Context, key int64, staged [][]byte, files []mediaBatchFile, read sendRead) (any, string) {
-	a.mu.Lock()
-	crypto := a.crypto
-	a.mu.Unlock()
-	if crypto == nil {
-		return nil, "e2ee_off"
+	crypto, to, refusal := a.encryptedRoute("sendMediaBatch", key)
+	if refusal != "" {
+		return nil, refusal
 	}
-	if !a.encryptedReady() {
-		return nil, "e2ee_offline"
-	}
-	to, ok := a.encryptedAddress(key)
-	if !ok {
-		return nil, "send_failed"
-	}
-	type preparedImage struct {
-		data          []byte
-		width, height int
-		mime          string
-		uploaded      whatsmeow.UploadResponse
-	}
-	prepared := make([]preparedImage, 0, len(staged))
+	prepared := make([]*waConsumerApplication.ConsumerApplication_Content, 0, len(staged))
 	for index, original := range staged {
 		data, width, height, ok := preparePicture(original, files[index].Mime)
 		if !ok {
 			logf("sendMediaBatch chat=%s encrypted picture too large to prepare index=%d", tag(key), index)
 			return nil, "invalid_input"
 		}
-		uploaded, err := crypto.client.Upload(ctx, data, whatsmeow.MediaImage)
+		uploaded, err := crypto.line.Upload(ctx, data, whatsmeow.MediaImage)
 		if err != nil {
 			logf("sendMediaBatch chat=%s encrypted upload failed index=%d: %s", tag(key), index, scrub(err.Error()))
 			return nil, "upload_failed"
 		}
-		prepared = append(prepared, preparedImage{data: data, width: width, height: height, mime: files[index].Mime, uploaded: uploaded})
+		content, err := wrapEncryptedMedia(shapeOf(files[index].Mime), &uploaded, data, files[index].Name, files[index].Mime, "", width, height)
+		if err != nil {
+			logf("sendMediaBatch chat=%s encrypted describe failed index=%d", tag(key), index)
+			return nil, "invalid_input"
+		}
+		prepared = append(prepared, content)
 	}
 	ids := make([]string, 0, len(prepared))
 	var last int64
 	chat := strconv.FormatInt(key, 10)
 	groupID := strconv.FormatInt(methods.GenerateEpochID(), 10)
-	for index, image := range prepared {
-		content, err := wrapEncryptedMedia(shapeOf(image.mime), &image.uploaded, image.data, files[index].Name, image.mime, "", image.width, image.height)
-		if err != nil {
-			logf("sendMediaBatch chat=%s encrypted describe failed index=%d", tag(key), index)
-			return nil, "send_failed"
-		}
+	for index, content := range prepared {
 		message := &waConsumerApplication.ConsumerApplication{Payload: &waConsumerApplication.ConsumerApplication_Payload{
 			Payload: &waConsumerApplication.ConsumerApplication_Payload_Content{Content: content},
 		}}
 		started := time.Now()
 		id := strconv.FormatInt(methods.GenerateEpochID(), 10)
-		receipt, err := crypto.client.SendFBMessage(ctx, to, message,
+		receipt, err := crypto.line.SendFBMessage(ctx, to, message,
 			mediaBatchMetadata(groupID, len(prepared), index), whatsmeow.SendRequestExtra{ID: waTypes.MessageID(id)})
 		if err != nil {
 			logf("sendMediaBatch chat=%s encrypted send failed index=%d submitted=%d: %s", tag(key), index, len(ids), scrub(err.Error()))
-			if len(ids) > 0 {
-				return map[string]any{"outcome": "unknown", "id": ids[0], "ids": ids}, ""
-			}
-			return nil, "send_failed"
+			break
 		}
 		at := encryptedSendTimestamp(receipt.Timestamp, started)
 		sent := arrival{id: id, at: at}
@@ -192,8 +162,15 @@ func (a *adapter) sendEncryptedMediaBatch(ctx context.Context, key int64, staged
 		last = at
 		ids = append(ids, id)
 	}
+	if len(ids) == 0 {
+		return nil, "send_failed"
+	}
+	// However many went: Facebook doesn't send them back here, and somebody told to check the conversation must find them.
 	a.out.write(response{Event: "changed", Result: &changes{Chats: []string{chat}, Messages: map[string][]string{chat: ids}}})
 	a.readAfterSend(key, read, last)
+	if len(ids) < len(prepared) {
+		return map[string]any{"outcome": "unknown", "id": ids[0], "ids": ids}, ""
+	}
 	logf("sendMediaBatch chat=%s encrypted accepted message=%s count=%d nativeSequence=true", tag(key), tagOf(ids[0]), len(ids))
 	return map[string]any{"outcome": "accepted", "id": ids[0], "otid": ids[0], "ids": ids}, ""
 }

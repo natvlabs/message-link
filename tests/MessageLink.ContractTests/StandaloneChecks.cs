@@ -1021,7 +1021,7 @@ internal static class StandaloneChecks
                          "send_uncertain", "group_uncertain", "connection_failed", "request_timeout", "account_suspended",
                          "identity_mismatch", "session_failed", "internal_error", "invalid_response", "resnapshot_required",
                          "invalid_cookies", "pairing_lost", "delete_everyone_unsupported", "start_uncertain",
-                         "update_unconfirmed", "pair_refused_3_32", "pair_no_devices", "pair_start_google_5" })
+                         "pair_refused_3_32", "pair_no_devices", "pair_start_google_5" })
                 Check(MessageLink.App.Services.Helpers.HelperErrorCodes.Sanitize(code) == code);
             foreach (var text in new[] { "pair_x; private 12345678", "pair_refused_3_32_7", "Pair_no_devices", "", "pair_" + new string('a', 40) })
                 Check(MessageLink.App.Services.Helpers.HelperErrorCodes.Sanitize(text) == "Helper request failed.");

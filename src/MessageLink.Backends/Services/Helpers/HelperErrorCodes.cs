@@ -142,9 +142,8 @@ internal static class HelperErrorCodes
         ["update_failed"] = No,
         ["start_failed"] = No,
         ["start_unavailable"] = No,
-        // Messenger (directory.go, updatechat.go).
+        // Messenger (directory.go).
         ["start_uncertain"] = No,
-        ["update_unconfirmed"] = No,
         // Messenger's group changes (groupstate.go): Messenger's refusal of the task, and the helper's check that the
         // group offers the change, made before anything is sent. An error or no answer may still mean it was made.
         ["change_rejected"] = Yes,

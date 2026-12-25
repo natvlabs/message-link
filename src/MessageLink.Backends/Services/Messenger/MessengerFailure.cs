@@ -20,6 +20,7 @@ internal static class MessengerFailure
         "upload_failed" => Sentence.Of("Messenger could not upload that attachment, so it was not sent."),
         "not_connected" or "login_required" => Sentence.Of("Messenger is not connected. Reconnect it in Settings."),
         "invalid_input" => Sentence.Of("That message cannot be sent to Messenger."),
+        "chat_unavailable" => Sentence.Of("Messenger can't reach this conversation right now, so nothing was sent."),
         "reply_unavailable" => Sentence.Of("That message is no longer loaded, so it cannot be quoted."),
         "reaction_unavailable" => Sentence.Of("That message is no longer available for a reaction."),
         "e2ee_off" => Sentence.Of("This conversation is end-to-end encrypted. Sign in to Messenger again on your Message Link Server's page to reply to it here."),
@@ -37,13 +38,11 @@ internal static class MessengerFailure
         _ => Sentence.Of("The delete outcome is unknown. Check Messenger before trying again."),
     };
 
-    // Archiving or bringing back a conversation. The helper moves its copy when Messenger states the new folder or
-    // acknowledges the request, so update_unconfirmed means the wait was given up: like an errored request, it may yet
-    // have happened, and is never repeated by itself.
+    // Archiving or bringing back a conversation. The helper moves its copy once Messenger acknowledges the request. One
+    // that errored may yet have happened, and is never repeated by itself.
     public static Sentence ExplainUpdate(string code) => code switch
     {
         "update_rejected" or "chat_unavailable" => Sentence.Of("Messenger would not change that conversation."),
-        "update_unconfirmed" => Sentence.Of("Messenger didn't confirm the move, so the conversation stays where it was here. Check Messenger before trying again."),
         "not_connected" or "login_required" => Sentence.Of("Messenger is not connected. Reconnect it in Settings."),
         "invalid_input" => Sentence.Of("That change can't be made to this conversation."),
         _ => Sentence.Of("The archive result is unknown. Refresh chats before trying again."),

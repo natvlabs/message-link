@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"io"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
 	waTypes "go.mau.fi/whatsmeow/types"
 )
 
@@ -36,12 +34,8 @@ func TestAcceptedEncryptedUnsendWritesItsRecordLater(t *testing.T) {
 	a.chats.mu.Unlock()
 	a.chats.addEncrypted(7, "m", 1, "synthetic", "", 1000)
 	kept.remember(ctx, 7, "m", 1, "synthetic", "", 1000)
-	a.crypto = &encrypted{messages: kept}
-	var sends atomic.Int32
-	a.revokeSend = func(context.Context, waTypes.JID, *waConsumerApplication.ConsumerApplication, string) error {
-		sends.Add(1)
-		return nil
-	}
+	line := &syntheticLine{}
+	a.crypto = &encrypted{messages: kept, line: line}
 	if _, err := kept.db.ExecContext(ctx, `CREATE TRIGGER refuse BEFORE INSERT ON deleted_message BEGIN SELECT RAISE(ABORT, 'synthetic'); END`); err != nil {
 		t.Fatal(err)
 	}
@@ -66,8 +60,8 @@ func TestAcceptedEncryptedUnsendWritesItsRecordLater(t *testing.T) {
 			t.Fatalf("the deletion record was never written: record=%d message=%d", records, messages)
 		}
 	}
-	if sends.Load() != 1 {
-		t.Fatalf("the take-back was sent %d times", sends.Load())
+	if line.sends != 1 {
+		t.Fatalf("the take-back was sent %d times", line.sends)
 	}
 	// And a restart does not bring it back.
 	restored := newStore()

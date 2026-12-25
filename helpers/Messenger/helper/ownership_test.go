@@ -218,10 +218,7 @@ func TestAChangeFromHereWaitsForALaterTry(t *testing.T) {
 			a.editHeld(a.kept, author{100, 1}, "m", "corrected", 9000)
 		}, func(t *testing.T, a *adapter) { expectHeld(t, a, 100, "m", 1, "corrected") }},
 		"a take-back": {func(t *testing.T, a *adapter, sent func()) {
-			a.revokeSend = func(context.Context, waTypes.JID, *waConsumerApplication.ConsumerApplication, string) error {
-				sent()
-				return nil
-			}
+			a.crypto.line = &syntheticLine{sending: func(int) error { sent(); return nil }}
 			params, _ := json.Marshal(map[string]any{"chatId": "100", "messageId": "m", "everyone": true})
 			if _, code := a.deleteMessage(context.Background(), request{Params: params}); code != "" {
 				t.Errorf("the take-back was refused: %s", code)

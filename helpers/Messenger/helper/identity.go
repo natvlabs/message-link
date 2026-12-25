@@ -71,8 +71,6 @@ func (a *adapter) applyTable(ctx context.Context, tbl *table.LSTable) *changes {
 	}
 	kept = a.keepMessages(ctx, touched)
 	a.keepReceipts(ctx)
-	// After the save, so a move confirmed to the app is already the folder a restart reads back.
-	a.noteFolderMoves(tbl)
 	return touched
 }
 
