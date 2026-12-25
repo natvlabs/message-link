@@ -186,15 +186,18 @@ internal static class MessengerModels
     internal static bool Pictureless(MessengerMedia item) =>
         !string.IsNullOrEmpty(item.Link) && string.IsNullOrEmpty(item.Mime) && string.IsNullOrEmpty(item.Preview) && !item.Video;
 
+    // What an attachment is, for its conversation and for a search of the kept history alike (MessengerKeptHistory). Audio (a
+    // voice message, or a recording sent as a file) plays in place, as it does from the other services. A shared card with
+    // no picture, only its words (the helper's shareCardWords), is a link card all the same: "img" with no id is the card
+    // with its picture area folded away, on the PC and the phone alike.
+    internal static string TypeOf(bool video, string? mime, bool wordsOnly) =>
+        video ? "video" : wordsOnly || mime?.StartsWith("image/", StringComparison.Ordinal) == true ? "img"
+            : mime?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true ? "audio" : "file";
+
     public static ChatMessage Map(MessengerMessage message)
     {
         var attachments = (message.Media ?? []).Select(item => new MessageAttachment(
-            item.Name,
-            // Audio (a voice message, or a recording sent as a file) plays in place, as it does from the other
-            // services. A shared card with no picture, only its words (the helper's shareCardWords), is a link card all
-            // the same: "img" with no id is the card with its picture area folded away, on the PC and the phone alike.
-            item.Video ? "video" : item.Mime?.StartsWith("image/", StringComparison.Ordinal) == true || Pictureless(item) ? "img"
-                : item.Mime?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true ? "audio" : "file",
+            item.Name, TypeOf(item.Video, item.Mime, Pictureless(item)),
             Pictureless(item) ? null : item.Mime, item.Size == 0 ? null : item.Size, false, item.Animated || item.Mime == "image/gif", false,
             // SourceUrl carries a video's still, as the Google side does, so the conversation shows an image inline.
             Pictureless(item) ? null : QualifyMedia(item.Id), string.IsNullOrEmpty(item.Preview) ? null : QualifyMedia(item.Preview),

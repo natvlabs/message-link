@@ -319,7 +319,7 @@ if [ ! -e "$settings/environment" ]; then
 # else. Empty asks for a setup code on the first visit.
 #MESSAGES_ADMIN_PASSWORD=
 
-# Time zone for log timestamps.
+# Time zone for log timestamps and repeating Hermes messages, and for the days an older app searches by.
 #TZ=Etc/UTC
 EOF
     )

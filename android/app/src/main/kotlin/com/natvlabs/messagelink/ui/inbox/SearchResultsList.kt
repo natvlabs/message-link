@@ -57,7 +57,7 @@ import java.time.format.FormatStyle
 /**
  * Search's results, drawn as the list's rows are: the conversation's picture with its service, its name, and for a message the
  * list's short time and the words around the match, the matched words in bold. Nothing above them but a thin line while the server is still asked;
- * what the server could not search is said under the results, and that it keeps no history only when nothing was found.
+ * what the server could not search or left out is said under the results, and that it keeps no history only when nothing was found.
  */
 @Composable
 internal fun SearchResultsList(store: InboxStore, state: LazyListState, onOpen: (Chat) -> Unit) {
@@ -93,6 +93,12 @@ internal fun SearchResultsList(store: InboxStore, state: LazyListState, onOpen: 
                     Text(warning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (warning != HistorySearch.NoHistory) TextButton(onClick = store::retryHistorySearch, modifier = Modifier.padding(top = 4.dp)) { Text("Try again") }
                 }
+            }
+        }
+        store.historyNotice?.let { notice ->
+            item("notice") {
+                Text(notice, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = Grid.margin, vertical = 8.dp).testTag("search.notice"))
             }
         }
         if (store.moreHistoryAvailable) item("more") {

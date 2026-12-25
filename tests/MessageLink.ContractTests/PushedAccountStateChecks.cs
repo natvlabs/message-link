@@ -128,10 +128,10 @@ internal static class PushedAccountStateChecks
         Check(state.Contains("Event: \"encrypted\"", StringComparison.Ordinal) && state.Contains("func (a *adapter) announceEncrypted()", StringComparison.Ordinal));
         Check(!e2ee.Contains("encryptedChanged.Store(", StringComparison.Ordinal) && state.Contains("a.encryptedChanged.Store(", StringComparison.Ordinal),
             "the stamp that starts the grace is set somewhere that does not announce it");
-        Check(System.Text.RegularExpressions.Regex.Matches(e2ee, @"a.announceEncrypted()").Count >= 5 && System.Text.RegularExpressions.Regex.Matches(e2ee, @"a.encryptedStateChanged()").Count == 2,
+        Check(System.Text.RegularExpressions.Regex.Matches(e2ee, @"a.announceEncrypted()").Count >= 5 && System.Text.RegularExpressions.Regex.Matches(e2ee, @"a.encryptedStateChanged()").Count == 4,
             "e2ee.go no longer announces where the word can change");
         Check(ReadSource("src/MessageLink.Backends/Services/Messenger/MessengerBackend.cs").Contains("kind == \"encrypted\"", StringComparison.Ordinal));
-        Console.WriteLine("PASS The helper announces the encrypted connection's state where it can change: socket opened, dropped, connected, refused, device removed");
+        Console.WriteLine("PASS The helper announces the encrypted connection's state where it can change: socket opened, dropped, connected, refused, taken over, token not renewed, device removed");
     }
 
     private static string ReadSource(string path) => File.ReadAllText(Path.Combine(RepositoryRoot(), path));

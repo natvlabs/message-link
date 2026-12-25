@@ -21,6 +21,8 @@ public sealed class UniversalSearchBackend(ISearchBackend archive, LocalSearchCa
     // catalogue holds: messages loaded since the app started and saved copies of recent conversations (SavedSearchSeeding).
     public string SearchScopeDescription => "Google Voice and Instagram: recent messages only.";
     private const int PageSize = 30;
+    // The phone's words for the same (HistorySearch.kt), held to one table by kept-search-cases.json.
+    private const string OlderLeftOut = "Showing only the newest matches from Messenger. Narrow your search to find older ones.";
 
     public async Task<Page<SearchHit>> SearchAsync(SearchRequest request, string? cursor = null, CancellationToken cancellationToken = default)
     {
@@ -49,12 +51,18 @@ public sealed class UniversalSearchBackend(ISearchBackend archive, LocalSearchCa
         if (!google) state = state with { ArchiveDone = true, Buffer = [] };
         var local = (await Task.Run(() => catalog.Search(request, cancellationToken), cancellationToken))
             .Where(hit => !hit.Chat.Id.StartsWith("google-direct:", StringComparison.Ordinal)).ToArray();
+        var olderLeftOut = false;
         if (kept is not null && request.Kind == SearchKind.Messages)
         {
             // Answers with nothing when it cannot answer (IKeptHistorySearch); one that throws anyway must not take every other
             // service's results with it.
             IReadOnlyList<SearchHit> saved;
-            try { saved = await kept.SearchAsync(request, cancellationToken); }
+            try
+            {
+                var page = await kept.SearchAsync(request, cancellationToken);
+                saved = page.Items;
+                olderLeftOut = page.HasMore;
+            }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (Exception) { saved = []; }
             // A message this session has loaded is the catalogue's to answer for, matching or not: its copy is the one
@@ -94,6 +102,7 @@ public sealed class UniversalSearchBackend(ISearchBackend archive, LocalSearchCa
         cancellationToken.ThrowIfCancellationRequested();
         if (generation != catalog.SetProfile(await ProfileEpochs.ReadAsync(tokens, cancellationToken)))
             throw new BackendException(BackendFailure.NotReady, $"The connected accounts changed. Search again.");
+        if (olderLeftOut) warning = warning is null ? OlderLeftOut : warning + " " + OlderLeftOut;
         var more = state.Buffer.Length > 0 || !state.ArchiveDone || offset < local.Length;
         return new(hits, more, more ? Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(state)) : null, null, Warning: warning);
     }

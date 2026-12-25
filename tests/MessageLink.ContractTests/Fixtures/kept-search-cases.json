@@ -1,0 +1,8 @@
+{
+  "about": "What a person is told when a search matches more of the server's kept Messenger history than one answer holds. Held by the PC's search, mlink's /search (KeptSearchCases) and the phone's (HistorySearchTest), so all three say the same. found is the ids the server answers with, newest first, a minute apart; leftOut whether it left older matches out (hasMore, without a cursor); notice the words shown with the results, or null for none.",
+  "cases": [
+    { "name": "every match fits", "found": ["m3", "m2", "m1"], "leftOut": false, "notice": null },
+    { "name": "only the newest fit", "found": ["m9", "m8"], "leftOut": true, "notice": "Showing only the newest matches from Messenger. Narrow your search to find older ones." },
+    { "name": "nothing matches", "found": [], "leftOut": false, "notice": null }
+  ]
+}

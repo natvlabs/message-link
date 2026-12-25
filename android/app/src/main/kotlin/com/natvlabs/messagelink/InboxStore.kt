@@ -995,6 +995,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     private var historyRetry by mutableStateOf(0)
     private var moreHistory: Job? = null
     val historyWarning get() = history.warning
+    val historyNotice get() = history.notice
     val moreHistoryAvailable get() = history.cursor != null
 
     private var matched by mutableStateOf<Pair<Filter, List<MessageMatch>>?>(null)

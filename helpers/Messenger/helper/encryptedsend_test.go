@@ -28,6 +28,8 @@ type syntheticLine struct {
 
 func (l *syntheticLine) IsConnected() bool { return true }
 func (l *syntheticLine) IsLoggedIn() bool  { return true }
+func (l *syntheticLine) Connect() error    { return nil }
+func (l *syntheticLine) Disconnect()       {}
 
 func (l *syntheticLine) Upload(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
 	l.uploads++

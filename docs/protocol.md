@@ -945,8 +945,10 @@ the client then uses `contacts.startWithMessage`. A new conversation or group is
 | `snoozes.list` | 1 | read | none | ChatSnooze[] |
 | `snoozes.set` | 1 | mutation | SnoozeSetParams | `{}` |
 
-`search.query` with `source` `kept` searches the history a helper keeps on the server's disk; its answer is every match,
-newest first, with no cursor. `search.warmKept` starts reading that history in the background. Snoozes are also shared
+`search.query` with `source` `kept` searches the history a helper keeps on the server's disk. Its one answer has the
+matches newest first, with no cursor. It holds every match, or the newest that fit a frame, and then `hasMore` is true:
+there is no next page, so a client SHOULD say that only the newest matches are shown. An older server fails such a
+search with `internal`. `search.warmKept` starts reading that history in the background. Snoozes are also shared
 rows, which a client reads from its replica.
 
 | SearchQueryParams | Type | Required | Meaning |
@@ -966,10 +968,15 @@ rows, which a client reads from its replica.
 | --- | --- | --- | --- |
 | `person` | string | no | From or with this person. |
 | `service` | string | no | One service only. |
-| `from` | string | no | On or after this day (`YYYY-MM-DD`). |
-| `through` | string | no | On or before this day. |
+| `from` | string | no | On or after this day (`YYYY-MM-DD`), by the server's clock. |
+| `through` | string | no | On or before this day, by the server's clock. |
 | `content` | [SearchContent](#string-enums) | no | One kind of content. |
 | `linkedChatIds` | string[] | no | Conversations searched together as one. |
+| `fromTime` | date | no | At or after this moment. Decides instead of `from`. |
+| `beforeTime` | date | no | Before this moment. Decides instead of `through`. |
+
+A client that lets a person pick days sends the days, and with them the moments the first begins and the last ends where
+that person is, since the server can be in another time zone. An older server ignores the moments and goes by the days.
 
 | SearchHit | Type | Required | Meaning |
 | --- | --- | --- | --- |

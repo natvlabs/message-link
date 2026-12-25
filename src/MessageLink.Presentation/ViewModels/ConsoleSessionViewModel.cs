@@ -1248,10 +1248,11 @@ public sealed partial class ConsoleSessionViewModel : ObservableObject, IDisposa
         var hits = page.Items.Take(SearchShown).ToArray();
         lock (gate) refs = [.. hits.Select(hit => new ConsoleRef(TargetOf(hit.Chat.Id), hit))];
         log($"console search hits={hits.Length.ToString(CultureInfo.InvariantCulture)}");
-        if (hits.Length == 0) { Say(ConsoleLineKind.Info, $"No messages found for “{query}”."); return; }
+        if (hits.Length == 0) Say(ConsoleLineKind.Info, $"No messages found for “{query}”.");
         for (var index = 0; index < hits.Length; index++) Emit(Hit(index + 1, hits[index], query));
         if (page.HasMore || page.Items.Count > hits.Length)
             Out($"First {hits.Length.ToString(CultureInfo.CurrentCulture)} shown. /thread N inspects its conversation; /reply #N answers one.", ConsoleTone.Dim);
+        if (page.Warning is { } warning) Out(warning, ConsoleTone.Dim);
     }
 
     private ChatTarget? TargetOf(string chatId)

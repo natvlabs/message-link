@@ -2549,10 +2549,13 @@ func (s *store) encryptedThread(key int64) (bool, bool) {
 }
 
 // Set once the encrypted connection is up, so those conversations stop being described as ones this helper cannot carry.
-func (s *store) setSecure(ready bool) {
+// Answers whether that is a change.
+func (s *store) setSecure(ready bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	changed := s.secure != ready
 	s.secure = ready
+	return changed
 }
 
 // One message as it is held, for writing down. Call without the lock.

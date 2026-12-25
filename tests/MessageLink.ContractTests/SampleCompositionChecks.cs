@@ -146,7 +146,7 @@ internal static class SampleCompositionChecks
                 Check(arrived == 0, "something arrived in the sample");
             }
             Check((await ports.ArchiveSearch.SearchAsync(new SearchRequest("sample", SearchKind.Messages))).Items.Count == 0
-                && (await ports.KeptHistory.SearchAsync(new SearchRequest("sample", SearchKind.Messages), CancellationToken.None)).Count == 0,
+                && (await ports.KeptHistory.SearchAsync(new SearchRequest("sample", SearchKind.Messages), CancellationToken.None)).Items.Count == 0,
                 "the sample's searches found something");
             await ports.Typing.SetTypingAsync("synthetic:0", true);
             Check(!ports.Typing.CanSend && !ports.Typing.CanReceive, "the gate's typing says it reaches a service");

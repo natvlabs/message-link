@@ -99,12 +99,13 @@ internal sealed class MessengerKeptHistory(Func<MessengerKeptAccount?> account, 
     // Starts reading the store in the background, so the first search does not wait for the whole of it.
     public void Warm() => _ = Start();
 
-    public async Task<IReadOnlyList<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken)
+    public async Task<Page<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (request.Kind != SearchKind.Messages || !request.CanSearch) return [];
-        if (request.ChatId is { } only && !MessengerModels.Owns(only)) return [];
-        if (request.Filters?.Service is { Length: > 0 } service && !string.Equals(service, "Messenger", StringComparison.OrdinalIgnoreCase)) return [];
+        Page<SearchHit> none = new([], false, null, null);
+        if (request.Kind != SearchKind.Messages || !request.CanSearch) return none;
+        if (request.ChatId is { } only && !MessengerModels.Owns(only)) return none;
+        if (request.Filters?.Service is { Length: > 0 } service && !string.Equals(service, "Messenger", StringComparison.OrdinalIgnoreCase)) return none;
         var started = Stopwatch.GetTimestamp();
         // A refresh is shared and is not cancelled with the search that started it: typing a new word cancels each
         // search in turn, and a first read cancelled every time would never finish.
@@ -118,7 +119,7 @@ internal sealed class MessengerKeptHistory(Func<MessengerKeptAccount?> account, 
         log($"kept search outcome={refresh.Outcome} messages={snapshot?.Rows.Count ?? 0} threads={snapshot?.Threads.Count ?? 0} " +
             $"opened={refresh.Opened} unreadable={refresh.Unreadable} refresh_ms={(long)waited.TotalMilliseconds} hits={hits.Count} " +
             $"ms={(long)Stopwatch.GetElapsedTime(started).TotalMilliseconds}");
-        return hits;
+        return none with { Items = hits };
     }
 
     private Task<Refresh> Start()
@@ -444,9 +445,7 @@ internal sealed class MessengerKeptHistory(Func<MessengerKeptAccount?> account, 
         var outgoing = sender == snapshot.Self;
         var at = Time(row.At);
         var attachments = (snapshot.ItemsByMessage.GetValueOrDefault(id) ?? []).Select(item => new MessageAttachment(
-            // A card of words (link, no media type) is a link card, as MessengerModels.Map draws it.
-            Empty(item.Name), item.Video ? "video" : item.Mime.StartsWith("image/", StringComparison.Ordinal) ||
-                item.Mime.Length == 0 && !string.IsNullOrEmpty(item.Link) ? "img" : "file",
+            Empty(item.Name), MessengerModels.TypeOf(item.Video, item.Mime, item.Mime.Length == 0 && !string.IsNullOrEmpty(item.Link)),
             Empty(item.Mime), item.Size == 0 ? null : item.Size, false, item.Animated || item.Mime == "image/gif", false,
             Width: item.Width == 0 ? null : item.Width, Height: item.Height == 0 ? null : item.Height,
             Link: Empty(item.Link), Description: string.IsNullOrWhiteSpace(item.Description) ? null : item.Description)).ToArray();

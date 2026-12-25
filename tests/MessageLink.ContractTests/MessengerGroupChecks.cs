@@ -154,6 +154,8 @@ internal static class MessengerGroupChecks
         Check(MessengerEncryptedStatus.Problem(MessengerEncryption.Down, false) is null);
         Check(MessengerEncryptedStatus.Problem(MessengerEncryption.DeviceGone, false) == MessengerEncryptedStatus.DeviceGone);
         Check(MessengerEncryptedStatus.Down.Contains("down", StringComparison.Ordinal) && MessengerEncryptedStatus.Down.Contains("can't send or receive", StringComparison.Ordinal));
+        // Not every refusal is tried again, so the words promise nothing and say what the person can do.
+        Check(!MessengerEncryptedStatus.Down.Contains("trying", StringComparison.Ordinal) && MessengerEncryptedStatus.Down.Contains("restart Messenger in Settings → Troubleshooting → Connection health", StringComparison.Ordinal));
         // The pill is not On while nothing is carried.
         Check(MessengerEncryptedStatus.Pill(MessengerEncryption.Ready) == ("On", true));
         Check(MessengerEncryptedStatus.Pill(MessengerEncryption.Unknown) == ("On", true));

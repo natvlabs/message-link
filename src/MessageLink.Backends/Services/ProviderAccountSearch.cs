@@ -66,18 +66,23 @@ internal sealed class ProviderAccountKeptHistory(ProviderAccounts accounts, IKep
     /// <summary>How many messages the accounts' readers hold in memory now, for the memory report. Reads nothing.</summary>
     internal long HeldMessages => Sources().Select(source => source.Reader).OfType<MessengerKeptHistory>().Sum(reader => (long)reader.HeldMessages);
     public void Warm() { foreach (var source in Sources()) source.Reader.Warm(); }
-    public async Task<IReadOnlyList<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken)
+    public async Task<Page<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken)
     {
         var hits = new List<SearchHit>();
+        var leftOut = false;
         foreach (var source in Sources())
         {
             if (request.ChatId is { } chat && AccountNamespace.KeyOf(chat) != source.Ids.Key) continue;
             var links = request.Filters?.LinkedChatIds?.Where(id => AccountNamespace.KeyOf(id) == source.Ids.Key).Select(source.Ids.Native).ToArray();
             var local = request with { ChatId = request.ChatId is { } selected ? source.Ids.Native(selected) : null,
                 Filters = request.Filters is { } filters ? filters with { LinkedChatIds = links } : null };
-            foreach (var hit in await source.Reader.SearchAsync(local, cancellationToken))
+            var page = await source.Reader.SearchAsync(local, cancellationToken);
+            leftOut |= page.HasMore;
+            foreach (var hit in page.Items)
                 hits.Add(new(source.Ids.Map(hit.Chat), hit.Message is null ? null : source.Ids.Map(hit.Message)));
         }
-        return hits;
+        // Newest first across the accounts, not one account after another: a server that can't send them all keeps the front.
+        return new([.. hits.OrderByDescending(hit => hit.Message?.Timestamp).ThenBy(hit => hit.Chat.Id, StringComparer.Ordinal)
+            .ThenBy(hit => hit.Message?.Id, StringComparer.Ordinal)], leftOut, null, null);
     }
 }

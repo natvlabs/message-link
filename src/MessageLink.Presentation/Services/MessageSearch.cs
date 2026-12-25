@@ -36,8 +36,26 @@ public static class MessageSearch
 
     public static bool MatchesDate(DateTimeOffset timestamp, SearchFilters? filters)
     {
+        if (filters is null) return true;
+        // Days without their moments come from an app older than those, and are read by this computer's clock.
         var date = DateOnly.FromDateTime(timestamp.LocalDateTime);
-        return (filters?.From is not { } from || date >= from) && (filters?.Through is not { } through || date <= through);
+        return (filters.FromTime is { } start ? timestamp >= start : filters.From is not { } from || date >= from)
+            && (filters.BeforeTime is { } end ? timestamp < end : filters.Through is not { } through || date <= through);
+    }
+
+    /// <summary>The filters with the moments their days begin and end in a time zone: the person's, since the server that
+    /// searches can be in another.</summary>
+    public static SearchFilters InZone(SearchFilters filters, TimeZoneInfo zone) => filters with
+    {
+        FromTime = filters.From is { } from ? StartOf(from, zone) : null,
+        BeforeTime = filters.Through is { } through ? StartOf(through.AddDays(1), zone) : null
+    };
+
+    // Where clocks change at midnight, a day can have two or none: it starts at the first, or as the clocks go forward.
+    private static DateTimeOffset StartOf(DateOnly day, TimeZoneInfo zone)
+    {
+        var midnight = day.ToDateTime(TimeOnly.MinValue);
+        return new DateTimeOffset(midnight, zone.IsAmbiguousTime(midnight) ? zone.GetAmbiguousTimeOffsets(midnight).Max() : zone.GetUtcOffset(midnight)).ToUniversalTime();
     }
 
     public static bool HasContent(ChatMessage message, SearchContent content) => content switch

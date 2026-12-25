@@ -471,7 +471,7 @@ Match word beginnings in any order, ignoring case and accents. “rest caf” fi
 ### What search covers {#search-coverage}
 
 - For **Google Messages**, your server downloads older texts into an encrypted search archive in the background. Search works even with the phone offline.
-- For **Messenger**, search covers all history Message Link keeps.
+- For **Messenger**, search covers all history Message Link keeps. If a search matches more than fits, it shows the newest matches and says so. Narrow it to find older ones.
 - For **Google Voice and Instagram**, search covers loaded messages, recent conversations Message Link keeps and Voice call records. You can't jump beyond a chat's newest 1,000 messages.
 
 Opening results never marks conversations read.
@@ -935,7 +935,7 @@ To remove the leftover **Send to → Message Link** shortcut, type `shell:sendto
 - **Instagram messages arrive late**. Allow about 20 seconds, a minute with the app hidden or PC locked, or up to ten minutes for older chats.
 - **An Instagram conversation stays unread**: it's a spam or request conversation, which Message Link never marks read so the sender isn't told.
 - **An Instagram message request is missing**: requests aren't shown; open Instagram to see and accept them.
-- **A Messenger encrypted chat can't send**: wait for Messenger to reconnect. If Settings → Connections says encrypted conversations aren't on, sign in to Messenger again on the server's page.
+- **A Messenger encrypted chat can't send**: wait for Messenger to reconnect, which can take a few hours after Facebook refuses the connection. If it stays down, choose **Restart** for Messenger in **Settings → Troubleshooting → Connection health**. If Settings → Connections says encrypted conversations aren't on, sign in to Messenger again on the server's page.
 - **Older Messenger encrypted messages are missing**: encrypted messages from before your Message Link Server was registered as a Messenger device stay in Messenger's own backup and can't come here.
 - **A Messenger message says "Couldn't read this message"**: the message couldn't be decrypted here, and Messenger won't deliver it again. Open Messenger on your phone to read it.
 - **No notifications**. Keep Message Link running in the tray. Check Settings → Notifications, the service switch in Sounds and privacy, mutes and pauses. Try **Send test**.

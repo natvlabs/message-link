@@ -3,10 +3,11 @@ using MessageLink.Core.Services;
 namespace MessageLink.Protocol;
 
 // The history a provider's helper keeps on the server's disk, searched there. It is search.query with a source
-// (SearchQueryParams.KeptSource): the kept answer comes back as a page that is whole (every match, newest first, no
-// cursor), because the client's universal search merges it with the catalogue and pages through both itself. Nothing is
-// written to the store and nothing is journaled; the matches are results the person asked for, so they carry message
-// text on the wire and are written nowhere else.
+// (SearchQueryParams.KeptSource): the kept answer comes back as one page, newest first and with no cursor, because the
+// client's universal search merges it with the catalogue and pages through both itself. It holds every match, or the
+// newest that fit a frame, and then says there are more (HistoryBudget). Nothing is written to the store and nothing is
+// journaled; the matches are results the person asked for, so they carry message text on the wire and are written nowhere
+// else.
 public static partial class ProtocolMethods
 {
     /// <summary>Starts the first read of the kept history in the background (the search dialog is opening). Best

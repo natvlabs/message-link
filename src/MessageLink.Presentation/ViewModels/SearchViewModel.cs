@@ -23,8 +23,9 @@ public sealed record SearchResultViewModel(SearchHit Hit)
     public bool IsGroup => Hit.Chat.Type == "group";
 }
 
-public sealed partial class SearchViewModel(ISearchBackend backend) : ObservableObject, IDisposable
+public sealed partial class SearchViewModel(ISearchBackend backend, TimeZoneInfo? zone = null) : ObservableObject, IDisposable
 {
+    private readonly TimeZoneInfo zone = zone ?? TimeZoneInfo.Local;
     private CancellationTokenSource? request;
     private SearchRequest? active;
     private string? cursor;
@@ -50,7 +51,7 @@ public sealed partial class SearchViewModel(ISearchBackend backend) : Observable
         if (!search.CanSearch) { Status = "Enter words or choose a message filter to search."; return; }
         if (search.Filters is { From: { } from, Through: { } through } && from > through)
         { Status = "Choose an end date on or after the start date."; return; }
-        active = search with { Query = search.Query.Trim() };
+        active = search with { Query = search.Query.Trim(), Filters = search.Filters is { } filters ? MessageSearch.InZone(filters, zone) : null };
         await LoadAsync();
     }
     [RelayCommand(CanExecute = nameof(CanLoadMore))]
