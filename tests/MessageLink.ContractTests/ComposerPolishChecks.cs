@@ -22,8 +22,14 @@ internal static class ComposerPolishChecks
             or (0x55, 0x5F, 0x7D) or (0x6B, 0x5D, 0x73) or (0x46, 0x68, 0x72) or (0x5F, 0x6A, 0x72));
         Check(calmAvatar == AvatarText.Color(null, "contact-without-photo"));
         Console.WriteLine("PASS Initials-only avatars use the stable restrained palette");
-        foreach (var text in new[] { "😀", "❤️ 👍🏽", "👨‍👩‍👧‍👦 🇺🇸 1️⃣", "😂😂😂" }) Check(EmojiText.IsShortEmojiOnly(text));
-        foreach (var text in new[] { "", " ", "123", "Hello 😀", "😀😀😀😀", "🏽", "A\uFE0F", "😀\u200Dabc" }) Check(!EmojiText.IsShortEmojiOnly(text));
+        // Fixtures/short-emoji-cases.json, which the phone's ShortEmojiTest reads too.
+        using (var file = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot(), "tests", "MessageLink.ContractTests", "Fixtures", "short-emoji-cases.json"))))
+        {
+            string[] Texts(string kind) => [.. file.RootElement.GetProperty(kind).EnumerateArray().Select(item => item.GetString()!)];
+            Check(Texts("large").Length >= 9 && Texts("ordinary").Length >= 16);
+            foreach (var text in Texts("large")) if (!EmojiText.IsShortEmojiOnly(text)) throw new Exception($"\"{text}\" was not drawn large");
+            foreach (var text in Texts("ordinary")) if (EmojiText.IsShortEmojiOnly(text)) throw new Exception($"\"{text}\" was drawn large");
+        }
         Console.WriteLine("PASS Short emoji-only detection handles joined emoji, flags, keycaps and plain text boundaries");
         var original = new MessageAttachment("old.png", "img", "image/png", null, false, false, false, "mxc://server/id", "file:///old");
         Check(AttachmentIdentity.SameMedia(original, original with { Name = "new.png", Size = 123, SourceUrl = "file:///cached" }));
@@ -45,6 +51,11 @@ internal static class ComposerPolishChecks
         Check(rows.Any(r => r.Contact is not null) && rows.Any(r => r.Hit?.Message is not null) && rows.Any(r => r.Hit is { Message: null }));
         Check(rows.Where(r => r.Title is "Contacts" or "Messages" or "Conversations").All(r => !r.IsSelectable));
         Console.WriteLine("PASS Unified search groups real contacts, conversations and messages in one result set");
+        backend.File = new("report.pdf", "file", "application/pdf", 10, false, false, false, "m1");
+        rows = await model.SearchAsync("report", [], default);
+        Check(rows.Single(r => r.Hit?.Message is not null).Detail == "File");
+        backend.File = null;
+        Console.WriteLine("PASS A message with no words found by its file's name says what it carries, as its row does");
         backend.FailContacts = true;
         rows = await model.SearchAsync("hello", [new ChatAccount("a", "Network", "Account", "online", "bridge", "provider")], default);
         Check(rows.Any(r => r.Hit?.Message is not null) && rows.Any(r => r.Title.Contains("could not")));
@@ -142,6 +153,7 @@ internal static class ComposerPolishChecks
     private sealed class SearchBackend : ISearchBackend, IContactBackend
     {
         public bool FailContacts, Remote;
+        public MessageAttachment? File;
         public int ContactCalls;
         public TaskCompletionSource? ContactGate, MessageGate;
         public async Task<Page<SearchHit>> SearchAsync(SearchRequest request, string? cursor = null, CancellationToken cancellationToken = default)
@@ -149,7 +161,7 @@ internal static class ComposerPolishChecks
             cancellationToken.ThrowIfCancellationRequested();
             if (request.Kind == SearchKind.Messages && MessageGate is { } gate) await gate.Task;
             var chat = new ChatSummary("c", "a", "Chat", "Network", "single", null, 0, false, false, false, false, null, null, [], null, null, ChatCapabilities.Unknown, [], 0);
-            var message = new ChatMessage("m", "c", "p", "Person", DateTimeOffset.UtcNow, "1", "hello", "text", false, false, false, null, null, [], [], new(null, null, null, null, new Dictionary<string, bool?>()));
+            var message = new ChatMessage("m", "c", "p", "Person", DateTimeOffset.UtcNow, "1", File is null ? "hello" : null, "text", false, false, false, null, null, File is null ? [] : [File], [], new(null, null, null, null, new Dictionary<string, bool?>()));
             return new Page<SearchHit>([new(chat, request.Kind == SearchKind.Messages ? message : null)], false, null, null);
         }
         public async Task<ContactOptions> GetContactOptionsAsync(string accountId, CancellationToken cancellationToken = default)

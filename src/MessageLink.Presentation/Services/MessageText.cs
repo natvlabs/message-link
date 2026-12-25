@@ -1,7 +1,4 @@
-using System.Net;
-using System.Text;
 using System.Text.RegularExpressions;
-using HtmlAgilityPack;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 
@@ -33,7 +30,6 @@ public static class MessageText
     public static bool IsWeb(Uri link) => link.Scheme is "http" or "https";
     private static Uri? MailLink(string address) =>
         Uri.TryCreate("mailto:" + address, UriKind.Absolute, out var uri) && uri.Scheme == "mailto" ? uri : null;
-    private static readonly Regex Entity = new("&(?:#[0-9]+|#x[0-9a-f]+|[a-z][a-z0-9]*);", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     // A control character or a bidi override, embedding or isolate (which turns "Invoice[RLO]fdp.exe" round to read as a PDF) is nothing anyone types: it never
     // reaches the bubble, search, a copy or a notification. The marks and joiners right-to-left words and emoji are written with stay.
@@ -41,30 +37,8 @@ public static class MessageText
     private static bool Unspoken(char c) =>
         char.IsControl(c) && c is not ('\t' or '\n' or '\r') || (int)c is >= 0x202A and <= 0x202E || (int)c is >= 0x2066 and <= 0x2069;
 
-    // A note Google writes into a conversation: "Link previews are off.<br />Learn more or turn on in <u>Settings</u>."
+    // A note Google writes into a conversation (NoteMarkup). The server passes on its words; a row saved before that still holds the markup.
     private static bool IsMarkupNote(ChatMessage message) => message.Type == "system" && message.ChatId.StartsWith("google-direct:", StringComparison.Ordinal);
-    private static string NoteWords(string markup)
-    {
-        var document = new HtmlDocument();
-        document.LoadHtml(Cut(markup));
-        var words = new StringBuilder();
-        Read(document.DocumentNode, 0);
-        return words.ToString();
-
-        void Read(HtmlNode node, int depth)
-        {
-            if (depth > 64) return;
-            if (node is HtmlTextNode text) { words.Append(Entity.Replace(text.Text, entity => WebUtility.HtmlDecode(entity.Value))); return; }
-            var name = node.Name.ToLowerInvariant();
-            if (node.NodeType == HtmlNodeType.Comment || name is "script" or "style") return;
-            if (name == "br") { words.Append('\n'); return; }
-            var block = name is "p" or "div" or "li";
-            void Break() { if (block && words.Length > 0 && words[^1] != '\n') words.Append('\n'); }
-            Break();
-            foreach (var child in node.ChildNodes) Read(child, depth + 1);
-            Break();
-        }
-    }
     private static string Cut(string text) => text.Length > 65536 ? text[..65536] + "…" : text;
 
     /// <summary>
@@ -135,7 +109,7 @@ public static class MessageText
     /// <summary>Words that are no message's own (a caption, a transcript, a label), as they are shown.</summary>
     public static string PlainText(string words) => Spoken(Cut(words)).TrimEnd('\n');
     /// <summary>A message's words as its bubble, a copy, a search result, a notification and the console show them.</summary>
-    public static string PlainText(ChatMessage message) => message.Text is not { } text ? "" : PlainText(IsMarkupNote(message) ? NoteWords(text) : text);
+    public static string PlainText(ChatMessage message) => message.Text is not { } text ? "" : PlainText(IsMarkupNote(message) ? NoteMarkup.Words(text) : text);
     /// <summary>A message's words for what sends them again (Edit, Forward): as they came, with the characters its bubble leaves undrawn. A note's are read.</summary>
     public static string OwnText(ChatMessage message) => IsMarkupNote(message) ? PlainText(message) : message.Text ?? "";
     /// <summary>A reply Hermes wrote, which the bubble draws from its Markdown (HermesMarkdown).</summary>

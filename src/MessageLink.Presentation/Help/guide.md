@@ -343,7 +343,7 @@ Play one recording at a time and adjust playback speed. Instagram plays received
 
 Right-click a message or hover and choose **More actions** (⋯). Point at the time for the date and service.
 
-- **Copy code** appears for an incoming message with a clear one-time code. It skips phone numbers, amounts and dates. Copied codes stay out of Windows clipboard history and Android's clipboard preview.
+- **Copy code** appears for an incoming message with a clear one-time code. On Android it's under the message's words. It skips phone numbers, amounts and dates. Copied codes stay out of Windows clipboard history and Android's clipboard preview.
 - **Forward…** puts text and photos in another chat's message box for you to send.
 - [Save a copy](#saved-messages) or [set a reminder](#message-reminders) to return to a message.
 - **Message details** shows time, status, route, encryption and who read it. For an uncertain send, see [Safety nets](#safety-nets).

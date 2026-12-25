@@ -1,5 +1,6 @@
 package com.natvlabs.messagelink.model
 
+import com.natvlabs.messagelink.live.AttachmentLabel
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -71,9 +72,17 @@ data class Picture(val key: String, val attachment: com.natvlabs.messagelink.pro
 enum class CallKind { Missed, Voicemail, Answered }
 
 sealed interface Body {
-    data class Text(val text: String) : Body
-    /** [art] paints the sample's stand-in; a [picture] from the server is drawn in its place. [video]: the picture is a clip's still, and the clip plays in the viewer. */
-    data class Photo(val art: Int, val caption: String? = null, val aspect: Float = 4f / 3f, val picture: Picture? = null, val video: Boolean = false) : Body
+    /** [code]: the one-time code in a message that came, offered under its words as Copy code (OneTimeCode). */
+    data class Text(val text: String, val code: String? = null) : Body {
+        /** One to three emoji and nothing else, drawn large with no bubble. Worked out as the message is made, off the screen's thread. */
+        val shortEmoji: Boolean = ShortEmoji.only(text)
+    }
+    /**
+     * [art] paints the sample's stand-in; a [picture] from the server is drawn in its place. [video]: the picture is a clip's still, and the clip plays in the
+     * viewer. [label] is what a preview calls it with no words, as each kind's does ("Photo", "GIF", "Sticker": AttachmentLabel).
+     */
+    data class Photo(val art: Int, val caption: String? = null, val aspect: Float = 4f / 3f, val picture: Picture? = null, val video: Boolean = false,
+        val label: String = if (video) "Video" else "Photo") : Body
     /**
      * [url]: where the link leads, opened on a tap. [site]: its host, named on the card's last line. [description]: the page's words about itself, only when
      * they add to the [title] (SharedLinks.description). [aspect]: its picture's width over height, when known. [video]: the link is a clip, and its picture
@@ -89,16 +98,15 @@ sealed interface Body {
     data class Call(val kind: CallKind, val detail: String, val transcript: String? = null, val media: Picture? = null) : Body
     /**
      * A recording. [seconds] 0: the message gave no length (Google Messages never does), and it is read from the recording when the message is shown
-     * (Playbacks.prepare). [label] is what a preview calls it: "Voice message", the name a service gave it when that is words, or "Audio"
-     * (DraftRows.audioLabel).
+     * (Playbacks.prepare). [label]: "Voice message", the name a service gave it when that is words, or "Audio". [text]: words sent with it.
      */
-    data class VoiceNote(val seconds: Int, val media: Picture? = null, val label: String = "Voice message") : Body
-    data class Code(val text: String, val code: String) : Body
+    data class VoiceNote(val seconds: Int, val media: Picture? = null, val label: String = AttachmentLabel.VOICE_MESSAGE, val text: String? = null) : Body
     /**
      * A file that is not a picture, a clip or a recording: its name and size, opened in another app from [media], read from the server when tapped.
      * [deleted] when it was deleted from the server's file store: its name stays, and there is nothing to open.
      */
-    data class File(val name: String, val size: Long?, val text: String? = null, val media: Picture? = null, val deleted: Boolean = false) : Body
+    data class File(val name: String, val size: Long?, val text: String? = null, val media: Picture? = null, val deleted: Boolean = false,
+        val label: String = if (deleted) AttachmentLabel.DELETED else "File") : Body
 }
 
 /**
@@ -178,7 +186,7 @@ data class Message(
     val notSent: NotSent? = null,
     /** On a message kept to send later: the photos and files still to go with it, each drawn as its own message, its words ([body]) after them. */
     val scheduledFiles: List<Message> = emptyList(),
-    /** On the second and later photos and videos of what the service holds as one message, each drawn on its own: that message's id here, its first photo's. */
+    /** On the second and later photos and files of what the service holds as one message, each drawn on its own: that message's id here, its first part's. */
     val partOf: String? = null,
     /**
      * The phone's zone when it was made, which [time] reads [at] in. Part of the message, so one mapped again after the zone changed is not equal to the
@@ -323,11 +331,12 @@ data class Chat(
     /**
      * The newest message by its instant, whatever order [messages] holds them in: this phone's sends follow the server's messages, so a Not sent row stays
      * after a reply that came later. Of two at the same instant, the later in [messages], which the thread orders by the service's own order after the time.
-     * One kept for later and a send that did not go never count. It gives the row's line (RowSummary); the list's [lastActivity] gives its time and
-     * place. Worked out once for each Chat.
+     * One kept for later and a send that did not go never count, and one drawn as several parts is its first, which has its words. It gives the row's line
+     * (RowSummary); the list's [lastActivity] gives its time and place. Worked out once for each Chat.
      */
     val newest: Message? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         messages.fold(null as Message?) { best, it -> if (it.scheduledFor == null && it.notSent == null && (best == null || !it.at.isBefore(best.at))) it else best }
+            ?.let { last -> last.partOf?.let { whole -> messages.firstOrNull { it.id == whole } } ?: last }
     }
     val services get() = members.map { it.service }.distinct()
     /** The member a message goes through when nothing else says: a merge's [route], else its first (one conversation's only) member. A merge's may be only

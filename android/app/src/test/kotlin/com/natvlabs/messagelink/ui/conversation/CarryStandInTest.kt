@@ -28,6 +28,15 @@ class CarryStandInTest {
         assertEquals(mapOf("instagram:m9" to "instagram:c1:preview"), igCarried)
     }
 
+    /** A message of several parts takes the row with its first, which stands where the line stood. */
+    @Test fun theFirstPartTakesTheRow() {
+        val standIn = arrayOfNulls<Message>(1)
+        val carried = HashMap<String, String>()
+        carryStandIn(listOf(m("messenger:preview:c1", 0)), standIn, carried)
+        carryStandIn(listOf(m("messenger:m1", 0), m("messenger:m1-1", 0).copy(partOf = "messenger:m1")), standIn, carried)
+        assertEquals(mapOf("messenger:m1" to "messenger:preview:c1"), carried)
+    }
+
     /** Rows built off the main thread with each message's own id take the stand-in's key where the screen carried it: its bubble, and its when-line. */
     @Test fun rowsBuiltElsewhereTakeTheCarriedKey() {
         val chat = com.natvlabs.messagelink.model.Chat("c", "Sample", emptyList(), emptyList(), messages = listOf(m("google-direct:m1", -7200), m("google-direct:m2", 2)))

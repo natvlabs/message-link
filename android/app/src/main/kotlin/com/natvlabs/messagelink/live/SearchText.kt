@@ -65,8 +65,7 @@ object SearchText {
         is Body.Photo -> body.caption.orEmpty()
         is Body.Link -> listOfNotNull(body.text, body.title, body.description, body.site, body.url).joinToString(" ")
         is Body.Call -> listOfNotNull(body.detail, body.transcript).joinToString(" ")
-        is Body.Code -> "${body.text} ${body.code}"
         is Body.File -> listOfNotNull(body.name, body.text).joinToString(" ")
-        is Body.VoiceNote -> ""
+        is Body.VoiceNote -> body.text.orEmpty()
     }
 }

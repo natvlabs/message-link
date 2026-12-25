@@ -1,10 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Services/EmojiSequences.txt" />
+    <!-- In a folder of its own: the phone app takes the same file as a resource (android/app/build.gradle.kts). -->
+    <EmbeddedResource Include="Services/Emoji/EmojiSequences.txt" LogicalName="MessageLink.Presentation.EmojiSequences.txt" />
     <EmbeddedResource Include="Help/guide.md" LogicalName="MessageLink.Presentation.Help.guide.md" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-    <PackageReference Include="HtmlAgilityPack" Version="1.13.1" />
     <ProjectReference Include="../MessageLink.Core/MessageLink.Core.csproj" />
     <InternalsVisibleTo Include="MessageLink.ContractTests" />
   </ItemGroup>

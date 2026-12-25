@@ -110,6 +110,15 @@ class ComposerSessionTest {
         assertEquals(emptyList<String>(), w.port.typing)
     }
 
+    /** A reply to a later photo or file of a message answers the message, which is all the service knows, and is quoted as it will be once sent. */
+    @Test
+    fun aReplyToAPartAnswersTheWholeMessage() {
+        val part = message("m1-1", "google-direct:sam").copy(partOf = "m1", body = Body.File("Trip plan.pdf", 1))
+        val w = world(merged.copy(messages = merged.messages + part))
+        w.session.answer(part)
+        assertEquals(DraftReply("m1", "Words m1", "google-direct:sam"), w.session.reply.value)
+    }
+
     /** Words given back mid-edit (a refused Send later or message) are what the edit sets aside: in the box, Save would have made them the message. */
     @Test
     fun wordsBackMidEditGoToWhatItSetAside() {

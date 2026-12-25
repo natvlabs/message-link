@@ -168,16 +168,15 @@ fun messageWords(message: Message): String = when (val body = message.body) {
         // A reply Hermes wrote is Markdown: read without its marks, as the PC's list reads it (MessageText.Readable).
         is Body.Text -> if (message.service == Service.Hermes && !message.outgoing && !message.line && !message.deleted)
             com.natvlabs.messagelink.ui.conversation.HermesMarkdown.plainText(body.text).replace('\n', ' ').ifBlank { body.text } else body.text
-        is Body.Photo -> body.caption?.let { "Photo: $it" } ?: "Photo"
+        is Body.Photo -> body.caption ?: body.label
         is Body.Link -> body.text
         is Body.Call -> when (body.kind) {
             CallKind.Missed -> "Missed call"
             CallKind.Voicemail -> "Voicemail: ${body.transcript ?: body.detail}"
             CallKind.Answered -> "Call · ${body.detail}"
         }
-        is Body.VoiceNote -> body.label
-        is Body.Code -> body.text
-        is Body.File -> body.text ?: if (body.deleted) FILE_DELETED else "File: ${body.name}"
+        is Body.VoiceNote -> body.text ?: body.label
+        is Body.File -> body.text ?: body.label
     }
 
 /**
@@ -188,7 +187,7 @@ fun Chat.viewWords(view: InboxView): String? = when (view) {
     InboxView.Voicemail -> messages.lastOrNull { (it.body as? Body.Call)?.kind == CallKind.Voicemail }
         ?.let { com.natvlabs.messagelink.live.RowSummary.words(it, group, memberNames) }
     InboxView.Scheduled -> messages.firstOrNull { it.scheduledFor != null }?.let { kept ->
-        // One with no words says its first file ("Photo", "File: notes.txt").
+        // One with no words says its first file ("Photo", "File").
         val shown = kept.scheduledFiles.firstOrNull()?.takeIf { (kept.body as? Body.Text)?.text.isNullOrBlank() } ?: kept
         // Read as a reply would be, so a Hermes prompt kept for later shows without its Markdown.
         "${scheduledWords(kept)}: ${messageWords(shown.copy(outgoing = false))}"
@@ -211,9 +210,6 @@ fun statusWord(status: Status): String = when (status) {
  * number, someone not in the contacts), which shows the person glyph instead, as the PC's PersonPicture does.
  */
 fun initialOf(name: String): String = name.trim().firstOrNull { it.isLetter() }?.uppercase() ?: ""
-
-/** What a file deleted from the server's file store is called: the line under its name on its card, and a preview of its message (the PC's words). */
-const val FILE_DELETED = "File deleted"
 
 /** A file's size as a person reads it: "820 bytes", "14 KB", "2.3 MB". */
 fun sizeWords(bytes: Long): String = when {

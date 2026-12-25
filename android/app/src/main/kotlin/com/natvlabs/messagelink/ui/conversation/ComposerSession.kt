@@ -192,10 +192,14 @@ class ComposerSession(
             ?: back.via?.let { id -> chat.members.firstOrNull { it.chatId == id } }?.takeIf { it.blocked == null }?.let { via = it }
     }
 
-    /** A reply to [message], through the conversation it came in on; the words of why not when that conversation takes no message now. */
+    /**
+     * A reply to [message], through the conversation it came in on; the words of why not when that conversation takes no message now. One to a later part of a
+     * message answers the message, which its first part stands for.
+     */
     fun answer(message: Message): String? {
-        val preview = com.natvlabs.messagelink.ui.common.messageWords(message)
-        val chosen = DraftReply(message.id, preview, message.chatId)
+        val whole = message.partOf?.let { id -> latest()?.messages?.firstOrNull { it.id == id } } ?: message
+        val preview = com.natvlabs.messagelink.ui.common.messageWords(whole)
+        val chosen = DraftReply(whole.id, preview, whole.chatId)
         val member = latest()?.let { memberOf(chosen, it) }
         member?.blocked?.let { return it }
         reply.value = chosen

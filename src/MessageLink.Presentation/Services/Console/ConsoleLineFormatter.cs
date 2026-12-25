@@ -76,7 +76,7 @@ public sealed class ConsoleLineFormatter(MergedConversations? merges = null, Tim
         if (AgentApprovals.IsRequest(message)) return ApprovalWords(message.Approval!);
         if (message.IsDeleted || message.IsHidden) return MessageRow.PreviewText(message);
         var readable = MetaAiMessages.Text(message);
-        var files = message.Attachments.Select(MessageRow.MediaLabel).ToArray();
+        var files = message.Attachments.Select(AttachmentLabel.Of).ToArray();
         if (string.IsNullOrWhiteSpace(readable))
             return files.Distinct(StringComparer.Ordinal).Count() > 1 ? string.Join(", ", files) : MessageRow.PreviewText(message);
         var text = readable.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Trim();

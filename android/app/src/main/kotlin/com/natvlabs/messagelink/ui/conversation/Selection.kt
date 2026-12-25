@@ -56,7 +56,7 @@ class PickedAllow(val words: String?, val ownWords: String?, val forward: Boolea
  * several; null when none of them has any.
  */
 private fun pickedWords(chat: Chat, picked: Set<String>, of: (com.natvlabs.messagelink.model.Message) -> String?): String? {
-    val lines = chat.messages.filter { it.id in picked }.mapNotNull { m ->
+    val lines = chat.messages.filter { it.wholeId in picked }.mapNotNull { m ->
         val words = of(m) ?: return@mapNotNull null
         if (!chat.group) words else "${if (m.outgoing) "You" else m.sender?.name ?: "Unknown"}: $words"
     }
@@ -69,7 +69,7 @@ fun pickedAllow(chat: Chat, picked: Set<String>, options: Map<String, MessageAct
     return PickedAllow(
         pickedWords(chat, picked, ::wordsOf),
         ownWords = pickedWords(chat, picked, ::ownWordsOf),
-        forward = chat.messages.none { it.id in picked && isShortened(ownWordsOf(it).orEmpty()) },
+        forward = chat.messages.none { it.wholeId in picked && isShortened(ownWordsOf(it).orEmpty()) },
         deleteForMe = all && answered.all { it!!.canDeleteForMe },
         deleteForEveryone = all && answered.all { it!!.canDeleteForEveryone },
     )
@@ -84,18 +84,41 @@ internal fun pickedAfter(picked: Set<String>, message: Message): Set<String>? {
     return (if (id in picked) picked - id else picked + id).takeIf { it.isNotEmpty() }
 }
 
-/** What deleting [ids] ([Message.wholeId]) asks, its title and its text. A message of several photos goes whole, whichever of them was picked, so it says so. */
+/**
+ * [picked] as [messages] have it now: one that went meanwhile (deleted elsewhere, taken back) is no longer picked, and a photo picked while its set was being
+ * sent is the message the set has become. Null once none is picked.
+ */
+internal fun picksNow(picked: Set<String>, messages: List<Message>): Set<String>? {
+    val wholes = messages.filter { it.id in picked }.associate { it.id to it.wholeId }
+    return picked.mapNotNullTo(LinkedHashSet()) { wholes[it] }.takeIf { it.isNotEmpty() }
+}
+
+/**
+ * The [picked] messages whose options are still to be asked of the server, one part standing for each: not asked yet, or asked while they were the phone's
+ * own and not the service's. [asked]: each message ([Message.wholeId]) and what it was when it was asked ([askedAs]).
+ */
+internal fun picksToAsk(picked: Set<String>, messages: List<Message>, asked: Map<String, String>): List<Message> =
+    messages.filter { it.wholeId in picked && asked[it.wholeId] != askedAs(it) }.distinctBy { it.wholeId }
+
+internal fun askedAs(message: Message) = message.sourceId ?: message.id
+
+/** What deleting [ids] ([Message.wholeId]) asks, its title and its text. A message of several photos or files goes whole, whichever was picked, so it says so. */
 internal fun deleteQuestion(messages: List<Message>, ids: List<String>, everyone: Boolean): Pair<String, String> {
     val n = ids.size
     val title = if (n == 1) (if (everyone) "Delete for everyone?" else "Delete this message?") else if (everyone) "Delete $n messages for everyone?" else "Delete $n messages?"
     val albums = messages.filter { it.wholeId in ids }.groupBy { it.wholeId }.values.filter { it.size > 1 }
     val tiles = albums.flatten()
     val videos = tiles.count { (it.body as? Body.Photo)?.video == true }
-    fun kinds(photo: String, video: String) = when (videos) { 0 -> photo; tiles.size -> video; else -> "$photo and $video" }
+    fun kinds(photo: String, video: String, any: String) = when {
+        tiles.any { it.body !is Body.Photo } -> any
+        videos == 0 -> photo
+        videos == tiles.size -> video
+        else -> "$photo and $video"
+    }
     val with = when {
         albums.isEmpty() -> ""
-        n == 1 -> ", with its ${tiles.size} ${kinds("photos", "videos")}"
-        else -> ", with every ${kinds("photo", "video")} in them"
+        n == 1 -> ", with its ${tiles.size} ${kinds("photos", "videos", "attachments")}"
+        else -> ", with every ${kinds("photo", "video", "attachment")} in them"
     }
     val one = if (albums.isEmpty()) "It" else "The whole message"
     return title to when {

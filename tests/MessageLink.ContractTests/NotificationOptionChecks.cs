@@ -97,6 +97,42 @@ internal static class NotificationOptionChecks
                 Check(shown.Record.CanReply && shown.Record.CanRead);
             });
 
+        // The kind of a file is as much of the message as its words: said where they are, and hidden where they are.
+        await Test("A message with no words says what it carries as its row does, in a notification, its repeat and a reminder, and only when its message is shown", async () =>
+        {
+            foreach (var (file, words) in new (MessageAttachment File, string Words)[]
+            {
+                (new("IMG_1.jpg", "img", "image/jpeg", null, false, false, false, "m1"), "Photo"),
+                (new("VID_1.mp4", "video", "video/mp4", null, false, false, false, "m1"), "Video"),
+                (new(null, "file", "video/mp4", null, false, true, false, "m1"), "GIF"),
+                (new(null, "img", "image/webp", null, false, false, true, "m1"), "Sticker"),
+                (new(null, "audio", "audio/ogg", null, true, false, false, "m1"), "Voice message"),
+                (new("report.pdf", "file", "application/pdf", 10, false, false, false, "m1"), "File"),
+            })
+                foreach (var (detail, preview, reminder) in new[]
+                {
+                    (NotificationDetail.SenderAndMessage, words, words),
+                    (NotificationDetail.SenderOnly, "New message", "A message you saved"),
+                    (NotificationDetail.None, "New message", "Reminder"),
+                })
+                {
+                    var f = new Fixture();
+                    var chat = f.Add(f.Backend.Chat with { Id = "messenger:a", Network = "Messenger", Title = "Synthetic chat" }, null, file);
+                    f.Preferences.Options = NotificationOptions.Default with { Detail = detail };
+                    f.Preferences.RepeatInterval = TimeSpan.FromMinutes(15);
+                    var clock = new ManualClock(DateTimeOffset.UtcNow);
+                    var observer = await f.ObserverAsync();
+                    using var repeats = new NotificationRepeatService(observer, f.Backend, f.Backend, f.Tokens, f.Store, f.Shaped, f.Preferences, clock: clock);
+                    await observer.ObserveAsync(new(RealtimeKind.MessageChanged, chat.Id, ["m"]), default);
+                    Check(f.Presenter.Shown.Single().Preview == preview, $"{words}, {detail}: said {f.Presenter.Shown.Single().Preview}");
+                    clock.Advance(TimeSpan.FromMinutes(15)); Check(await repeats.DeliverDueAsync() == 1);
+                    Check(f.Presenter.Shown[^1] is { IsRepeat: true } again && again.Preview == preview, $"{words}, {detail}: repeated {f.Presenter.Shown[^1].Preview}");
+                    var at = DateTimeOffset.UtcNow;
+                    Check(await observer.RemindAboutMessageAsync(chat, f.Backend.Messages[(chat.Id, "m")], "scope-a", at) == ReminderOutcome.Shown);
+                    Check(f.Presenter.Shown[^1].Preview == reminder, $"{words}, {detail}: reminded {f.Presenter.Shown[^1].Preview}");
+                }
+        });
+
         await Test("A service's sound reaches the notification, and its unread repeat keeps it and the current detail choice", async () =>
         {
             Check(NotificationOptions.SoundUri(NotificationSound.TextMessage) == "ms-winsoundevent:Notification.SMS" &&
@@ -410,8 +446,8 @@ internal static class NotificationOptionChecks
         Console.WriteLine($"{passed} notification option checks passed.");
     }
 
-    private static void Check(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
-    { if (!value) throw new Exception($"Notification option assertion failed at NotificationOptionChecks.cs:{line}"); }
+    private static void Check(bool value, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    { if (!value) throw new Exception($"Notification option assertion failed at NotificationOptionChecks.cs:{line}{(what is null ? "" : " " + what)}"); }
 
     private sealed class ScratchFolder : IDisposable
     {
@@ -441,10 +477,10 @@ internal static class NotificationOptionChecks
         private NotificationObserver? observer;
         public Fixture() => Shaped = new(Presenter, () => observer);
 
-        public ChatSummary Add(ChatSummary chat, string text = "Synthetic text")
+        public ChatSummary Add(ChatSummary chat, string? text = "Synthetic text", params MessageAttachment[] files)
         {
             Backend.Chats[chat.Id] = chat;
-            Backend.Messages[(chat.Id, "m")] = Backend.Message with { ChatId = chat.Id, Text = text, Timestamp = DateTimeOffset.UtcNow.AddSeconds(1) };
+            Backend.Messages[(chat.Id, "m")] = Backend.Message with { ChatId = chat.Id, Text = text, Attachments = files, Timestamp = DateTimeOffset.UtcNow.AddSeconds(1) };
             return chat;
         }
 

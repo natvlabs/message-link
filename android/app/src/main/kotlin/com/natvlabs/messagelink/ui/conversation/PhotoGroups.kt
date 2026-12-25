@@ -256,14 +256,15 @@ internal fun PhotoGroup(
         // The words sent with the photos, below them, as their own bubble: a long press or a swipe there is the captioned photo's.
         captioned?.let { m ->
             val words = Corners(outgoing, joinAbove = true, joinBelow = corners.joinBelow)
-            val text = m.copy(body = Body.Text(captionOf(m)!!), reactions = emptyList())
+            val said = remember(captionOf(m)) { Body.Text(captionOf(m)!!) }
+            val text = m.copy(body = said, reactions = emptyList())
             @Composable
             fun Caption(press: Boolean) {
                 MessageContent(
                     text, words, fill, ink, maxWidth, quoted = null, group = group, highlight = press && spotlight == m.id,
                     onLongPress = {
                         captionPressed[0] = true
-                        onLongPress(m, captionAt[0], if (bigEmoji(captionOf(m)!!)) null else words.whole) { Caption(press = false) }
+                        onLongPress(m, captionAt[0], if (said.shortEmoji) null else words.whole) { Caption(press = false) }
                     },
                     onQuote = {}, interactive = press, onTap = onTap, onDoubleTap = { onLike(m) },
                 )

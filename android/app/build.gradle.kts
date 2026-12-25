@@ -74,6 +74,9 @@ android {
 
     buildFeatures { compose = true }
 
+    // The list of emoji the PC tells a message of emoji alone by, read by the phone too (model/ShortEmoji.kt).
+    sourceSets["main"].resources.srcDir("../../src/MessageLink.Presentation/Services/Emoji")
+
     // The protocol checks run on the JVM, where OkHttp asks android.util.Log whether to log: answered with defaults rather than thrown.
     testOptions { unitTests.isReturnDefaultValues = true }
 }

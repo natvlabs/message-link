@@ -30,6 +30,17 @@ class NewArrivalsTest {
         assertEquals("the person's own", 0, arrivals.update(thread + message("c", 2) + message("mine", 4, outgoing = true), live = true, away = true))
     }
 
+    // A message drawn as several (its photos and files) is one that came.
+    @Test
+    fun aMessageOfSeveralPartsIsOne() {
+        val arrivals = NewArrivals()
+        arrivals.update(thread, live = true, away = true)
+        val parts = listOf(message("c", 2), message("c-1", 2).copy(partOf = "c"), message("c-2", 2).copy(partOf = "c"))
+        assertEquals(1, arrivals.update(thread + parts, live = true, away = true))
+        assertEquals(2, arrivals.update(thread + parts + message("d", 3), live = true, away = true))
+        assertEquals("deleted, it is one line and none that came", 1, arrivals.update(thread + message("c", 2, deleted = true) + message("d", 3), live = true, away = true))
+    }
+
     @Test
     fun theBottomOrADeleteClearsThem() {
         val arrivals = NewArrivals()

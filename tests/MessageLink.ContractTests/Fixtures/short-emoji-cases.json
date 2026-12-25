@@ -1,0 +1,32 @@
+{
+  "about": "Which messages are drawn large with no bubble: one to three emoji and nothing else. For Windows (EmojiText.cs, ComposerPolishChecks) and Android (ShortEmoji.kt, ShortEmojiTest), which read the same list of emoji (EmojiSequences.txt). large: those that are. ordinary: those that are not, words, digits, symbols that are no emoji, and more than three among them.",
+  "large": [
+    "😀",
+    "❤️ 👍🏽",
+    "👨‍👩‍👧‍👦 🇺🇸 1️⃣",
+    "😂😂😂",
+    "  🎉\n🎉 ",
+    "🤦🏽‍♂️ 🤷🏽‍♀️ 🙋🏽‍♂️",
+    "👨🏻‍❤️‍💋‍👨🏿🏴󠁧󠁢󠁳󠁣󠁴󠁿🇯🇵",
+    "❤",
+    "™"
+  ],
+  "ordinary": [
+    "",
+    " ",
+    "123",
+    "1",
+    "#",
+    "Hello 😀",
+    "😀 hello",
+    "😀😀😀😀",
+    "🏽",
+    "A️",
+    "😀‍abc",
+    "🇺",
+    "°",
+    "♪♪♪",
+    "→",
+    "✓"
+  ]
+}

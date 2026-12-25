@@ -23,6 +23,7 @@ internal static class PushChecks
     {
         await RegistrationAsync();
         await NotifierAsync();
+        await WordlessAsync();
         await WithdrawnWhenGoneAsync();
         await SyncedWhenReadPrivatelyAsync();
         await ReadThroughAsync();
@@ -268,6 +269,45 @@ internal static class PushChecks
         Check(registry.All().Count == 0, "the gone token forgotten");
         Check(lines.All(line => !line.Contains("token-phone", StringComparison.Ordinal) && !line.Contains("Running late", StringComparison.Ordinal)), "nothing of a token or a message logged");
         Console.WriteLine("PASS Once a snooze and a merge's mute go the same conversations notify (a merge under its own name), a voicemail names its kind, long words are cut to fit, a gone token is forgotten, and nothing of a token or a message is logged");
+        Directory.Delete(folder, true);
+    }
+
+    // A message with no words says what it carries as its row does on every device, a file without its name, and is never taken for its own words.
+    private static async Task WordlessAsync()
+    {
+        var folder = Directory.CreateTempSubdirectory("messages-push-wordless").FullName;
+        var world = new SampleWorld();
+        var provider = new SampleProvider(world);
+        using var events = new EventLog(provider);
+        var registry = await PushRegistry.LoadAsync(folder, new CopyingProtector(), _ => { }, id => id == "phone");
+        using var phone = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        var auth = RandomNumberGenerator.GetBytes(16);
+        await registry.SetAsync(new PushRegistry.Registration("phone", "token-phone", "com.natvlabs.messagelink", WebPushEncryption.Point(phone), auth, DateTimeOffset.UtcNow));
+        var transport = new KeptTransport();
+        await using var notifier = new PushNotifier(events, new ServiceMutes(provider), provider, registry, transport, _ => false, _ => { }, new Rows(NotificationIdentity.ProfileOf(LocalKey)!), () => LocalKey);
+        await Until(() => events.SubscriberCount == 1, "the notifier's feed");
+        var danielle = SampleWorld.Messenger("danielle");
+        var cases = new (MessageAttachment File, string Words)[]
+        {
+            (new("IMG_1.jpg", "img", "image/jpeg", null, false, false, false, "m1"), "Photo"),
+            (new(null, "img", "image/gif", null, false, true, false, "m1"), "GIF"),
+            (new(null, "file", "video/mp4", null, false, true, false, "m1"), "GIF"),
+            (new(null, "img", "image/webp", null, false, false, true, "m1"), "Sticker"),
+            (new("VID_1.mp4", "video", "video/mp4", null, false, false, false, "m1"), "Video"),
+            (new("Voice message", "audio", "audio/mp4", null, false, false, false, "m1"), "Voice message"),
+            (new("report.pdf", "file", "application/pdf", 10, false, false, false, "m1"), "File"),
+        };
+        foreach (var (file, words) in cases)
+        {
+            var before = transport.Sent.Count;
+            var arrived = Arrive(world, danielle, null, files: file);
+            var seq = events.Append(new RealtimeEvent(RealtimeKind.MessageChanged, danielle, [arrived.Id], IsNewMessage: true));
+            await Until(() => notifier.Through >= seq && notifier.Settled, words);
+            Check(transport.Sent.Count == before + 1, words + " pushed once");
+            var said = JsonSerializer.Deserialize<PushMessage>(PushCryptoChecks.Open(transport.Sent[^1].Push, phone, WebPushEncryption.Point(phone), auth), ProtocolJson.Options)!;
+            Check(said.Text == words && !said.Whole, $"{words}: the push said {said.Text}");
+        }
+        Console.WriteLine("PASS A message with no words pushes what it carries, worded as its row is, never as its own words");
         Directory.Delete(folder, true);
     }
 
@@ -1168,12 +1208,12 @@ internal static class PushChecks
             Failing ? throw new IOException() : Task.FromResult(new StateGetResult([.. request.Keys.Where(rows.ContainsKey).Select(k => new SharedRow(k, 1, JsonDocument.Parse(rows[k]).RootElement.Clone()))]));
     }
 
-    private static ChatMessage Arrive(SampleWorld world, string chatId, string text, string? callKind = null)
+    private static ChatMessage Arrive(SampleWorld world, string chatId, string? text, string? callKind = null, params MessageAttachment[] files)
     {
         var chat = world.Find(chatId)!;
         var sender = chat.People.First(p => p.IsSelf != true);
         return world.Add(chatId, (id, at) => new ChatMessage(id, chatId, sender.Id, sender.DisplayName, at, SampleWorld.SortKey(at), text, callKind is null ? "text" : "call", false, false, false, null, null,
-            [], [], new MessageDelivery(null, null, null, null, new Dictionary<string, bool?>()), chat.Transport, CallKind: callKind))!;
+            files, [], new MessageDelivery(null, null, null, null, new Dictionary<string, bool?>()), chat.Transport, CallKind: callKind))!;
     }
 
     private static void FirebaseSetup()

@@ -128,7 +128,7 @@ class HermesTest {
         val still = messageOf(said(null, attachments = listOf(kept)), chat)!!.body as Body.File
         assertFalse(still.deleted)
         assertEquals("hermes-media:0123456789abcdef0123456789abcdef", still.media?.key)
-        assertEquals("File: report.pdf", com.natvlabs.messagelink.ui.common.messageWords(messageOf(said(null, attachments = listOf(kept)), chat)!!))
+        assertEquals("File", com.natvlabs.messagelink.ui.common.messageWords(messageOf(said(null, attachments = listOf(kept)), chat)!!))
     }
 
     // Hermes's tool progress, as the typing frame carries it ("status", left out when null).
