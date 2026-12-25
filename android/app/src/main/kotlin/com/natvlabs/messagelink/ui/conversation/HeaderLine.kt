@@ -44,7 +44,7 @@ import java.util.Locale
  * count beside the link's. Details lists them all.
  */
 fun headerLine(chat: Chat): String {
-    if (chat.group) return "${chat.people.size + 1} people"
+    if (chat.group) return groupSize(chat)
     val numbers = (chat.members
         .sortedBy { m -> when { m.service == Service.GoogleMessages && m.route == Route.Rcs -> 0; m.service == Service.GoogleMessages -> 1; m.service == Service.GoogleVoice -> 2; else -> 3 } } + chat.callOnly)
         .mapNotNull { it.phone?.takeIf(String::isNotBlank) }
@@ -58,6 +58,9 @@ fun headerLine(chat: Chat): String {
             ?: if (chat.merged) (chat.members + chat.callOnly).map { it.service.title }.distinct().joinToString(" · ") else chat.members.first().routeName()
     }
 }
+
+/** "4 people": the people Details lists, and you. */
+internal fun groupSize(chat: Chat): String = "${chat.listed.size + 1} people"
 
 /** As the person's own phone writes it. */
 internal fun phoneText(number: String): String = PhoneNumberUtils.formatNumber(number, Locale.getDefault().country) ?: number

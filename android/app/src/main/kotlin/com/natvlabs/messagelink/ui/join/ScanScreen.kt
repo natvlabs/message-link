@@ -60,6 +60,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
@@ -85,6 +87,8 @@ private object ScanWords {
     const val Close = "Close"
 }
 
+private fun cameraAllowed(context: android.content.Context) = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
 /**
  * The camera reading a server's "Add a phone" code: CameraX's frames into ZXing's decoder, with no Google Play services. A code that is a server's
  * goes to the join screen (InboxStore.takeJoinCode); anything else says so for a moment and the camera keeps looking. Nothing is kept or logged of what it
@@ -94,11 +98,13 @@ private object ScanWords {
 fun ScanScreen(store: InboxStore, onBack: () -> Unit) {
     val context = LocalContext.current
     BackHandler(onBack = onBack)
-    var allowed by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
+    var allowed by remember { mutableStateOf(cameraAllowed(context)) }
     // Asked once when the screen opens; refused for good, Android asks no more, and the button opens the app's settings instead.
     var refused by remember { mutableIntStateOf(0) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> allowed = granted; if (!granted) refused++ }
     LaunchedEffect(Unit) { if (!allowed) ask.launch(Manifest.permission.CAMERA) }
+    // Allowed in the app's settings meanwhile: Android tells nobody, so it is read again on coming back.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { allowed = cameraAllowed(context) }
     // Light bars over the camera whatever the app's theme, as the conversation's camera has them; the theme's own come back on leaving.
     val view = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.SideEffect {

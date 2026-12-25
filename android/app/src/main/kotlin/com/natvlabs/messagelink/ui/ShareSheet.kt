@@ -46,7 +46,7 @@ import com.natvlabs.messagelink.ui.theme.Grid
 fun ShareSheet(store: InboxStore, shared: InboxStore.Shared, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     var query by remember { mutableStateOf("") }
     val sheet = MaterialTheme.colorScheme.surfaceContainerLow
-    val chats = ConversationTargets.toShare(store.chats, query)
+    val chats = remember(store.chats, query) { ConversationTargets.toShare(store.chats, query) }
     val list = rememberLazyListState()
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = sheet, sheetState = rememberWholeSheetState()) {
         Text("Send to", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = Grid.margin + 8.dp))

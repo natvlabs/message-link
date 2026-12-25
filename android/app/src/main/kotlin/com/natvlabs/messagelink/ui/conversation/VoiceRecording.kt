@@ -35,8 +35,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.unit.dp
 import com.natvlabs.messagelink.model.OutgoingFile
+import com.natvlabs.messagelink.ui.common.SoundFocus
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -49,12 +51,16 @@ class VoiceRecorder(private val context: Context) {
     private var recorder: MediaRecorder? = null
     private var file: File? = null
     private var started = 0L
+    private var focus: SoundFocus? = null
 
     val recording get() = recorder != null
     val elapsedMs get() = if (recorder == null) 0L else SystemClock.elapsedRealtime() - started
 
-    /** Starts; false when the microphone could not be opened. [onLimit] is called when five minutes are reached, to stop there. */
-    fun start(onLimit: () -> Unit): Boolean {
+    /**
+     * Starts, with other apps quiet meanwhile; false when the microphone could not be opened. [onLimit] is called when five minutes are reached and
+     * [onInterrupted] when another app needs to be heard (a call), each to stop there.
+     */
+    fun start(onLimit: () -> Unit, onInterrupted: () -> Unit): Boolean {
         cancel()
         val target = File(context.cacheDir, "recording.m4a").apply { delete() }
         val made = MediaRecorder(context)
@@ -69,6 +75,7 @@ class VoiceRecorder(private val context: Context) {
             made.setOnInfoListener { _, what, _ -> if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) onLimit() }
             made.setOutputFile(target)
             made.prepare()
+            focus = SoundFocus(SoundFocus.toRecord(context), onLost = onInterrupted)
             made.start()
             recorder = made
             file = target
@@ -76,10 +83,13 @@ class VoiceRecorder(private val context: Context) {
             true
         } catch (e: Exception) {
             made.release()
+            quietNoMore()
             target.delete()
             false
         }
     }
+
+    private fun quietNoMore() { focus?.leave(); focus = null }
 
     /** The loudest moment since last asked, 0 to 1. */
     fun level(): Float = runCatching { (recorder?.maxAmplitude ?: 0) / 32767f }.getOrDefault(0f)
@@ -91,6 +101,7 @@ class VoiceRecorder(private val context: Context) {
         recorder = null
         val finished = runCatching { made.stop() }.isSuccess
         made.release()
+        quietNoMore()
         val target = file
         file = null
         return try {
@@ -107,6 +118,7 @@ class VoiceRecorder(private val context: Context) {
     fun cancel() {
         recorder?.let { made -> runCatching { made.stop() }; made.release() }
         recorder = null
+        quietNoMore()
         file?.delete()
         file = null
     }
@@ -121,6 +133,7 @@ class VoiceRecorder(private val context: Context) {
         const val NO_PERMISSION = "Message Link needs the microphone to record a voice message. You can allow it in the phone's Settings."
         const val LIMIT_REACHED = "Recordings stop at 5 minutes. This one is ready to send."
         const val STOPPED_AWAY = "The recording stopped when you left Message Link. Nothing was kept."
+        const val INTERRUPTED = "Recording stopped because another app needed the sound. This one is ready to send."
     }
 }
 
@@ -139,7 +152,8 @@ fun RecordingField(recorder: VoiceRecorder, modifier: Modifier = Modifier) {
     }
     val pulse by rememberInfiniteTransition(label = "recording").animateFloat(1f, 0.25f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "dot")
     val bar = MaterialTheme.colorScheme.primary
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    // The screen going off stops the app, and with it the recording (Composer).
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp).keepScreenOn()) {
         Box(Modifier.size(10.dp).alpha(pulse).background(Color(0xFFE5484D), CircleShape))
         Spacer(Modifier.width(10.dp))
         val seconds = (elapsed / 1000).toInt()

@@ -71,6 +71,73 @@ class RowDrawingTest {
         assertEquals(c.id, frame.row(c.id)?.id)
     }
 
+    /**
+     * What can be taken out of a merge, and what counts toward its eight, is what the person put in it: a call record and a read-only conversation, which no
+     * message goes by, but not a Voice conversation that only follows its person in.
+     */
+    @Test
+    fun aMergeNamesTheConversationsPutInItNotTheOnesAMessageGoesBy() {
+        val voice = "gvoice:1234567890abcdef"
+        val person = ChatParticipant("$voice:person:+12025550147", "Sam", phone = "+12025550147")
+        val text = chat("google-direct:a", 1)
+        val closed = chat("google-direct:b", 2).copy(isReadOnly = true)
+        fun voiced(id: String, call: Boolean) = ChatSummary(id = "$voice:$id", accountId = voice, title = "Sam", network = "Google Voice", type = "single",
+            lastActivity = now, isCallHistory = call, participants = listOf(ChatParticipant("me", "Me", isSelf = true), person), participantCount = 2,
+            preview = ChatMessage(id = "$id-last", chatId = "$voice:$id", timestamp = now, text = if (call) null else "Hi", callKind = if (call) "missed" else null))
+        val call = voiced("c.1", call = true)
+        val following = voiced("t.1", call = false)
+        val row = RowDrawing().frame(snapshot(listOf(text, closed, call, following), merged(text, closed, call)), Parts()).row("merged:m")!!
+        assertEquals("where a message can go", listOf(text.id, following.id), row.members.map { it.chatId })
+        assertEquals("what was put in it", listOf(text.id, closed.id, call.id), row.chosen.map { it.chatId })
+        assertEquals("only the call record says it is one", listOf(call.id), row.chosen.filter { it.calls }.map { it.chatId })
+        assertEquals(emptyList<String>(), RowDrawing().frame(snapshot(listOf(text)), Parts()).row(text.id)!!.chosen.map { it.title })
+    }
+
+    /** Calls and voicemail linked to a Google Messages conversation by themselves were put there by nobody: nothing to take out one by one. */
+    @Test
+    fun callsLinkedByThemselvesAreNotChosen() {
+        val voice = "gvoice:1234567890abcdef"
+        val phone = "+12025550102"
+        val text = chat("google-direct:auto", 1)
+        val call = ChatSummary(id = "$voice:c.auto", accountId = voice, title = "Sam", network = "Google Voice", type = "single", lastActivity = now, isCallHistory = true,
+            preview = ChatMessage(id = "call", chatId = "$voice:c.auto", timestamp = now, callKind = "missed"),
+            participants = listOf(ChatParticipant("me", "Me", isSelf = true), ChatParticipant("$voice:person:$phone", "Sam", phone = phone)), participantCount = 2)
+        val links = com.natvlabs.messagelink.protocol.RowJson.encodeToJsonElement(VoiceLinkIndex.serializer(),
+            VoiceLinkIndex(enabled = listOf("1234567890abcdef"), targets = mapOf(VoiceLinkIndex.callerHash(phone) to text.id)))
+        val row = RowDrawing().frame(snapshot(listOf(text, call), mapOf(SharedKeys.VoiceLinks.keyOf(profile) to links)), Parts()).row(text.id)!!
+        assertEquals(listOf(text.id, call.id), row.sourceChatIds)
+        assertEquals(emptyList<String?>(), row.chosen.map { it.chatId })
+    }
+
+    /** The rows of the PC's own check (StandaloneChecks): a person under a second identity, one without a number, and this account. */
+    @Test
+    fun aGoogleGroupCountsAndListsEachNumberOnceAsThePcDoes() {
+        val rows = listOf(ChatParticipant("+18605551234", "A", phone = "+18605551234"), ChatParticipant("opaque-a", "A again", phone = "(860) 555-1234"),
+            ChatParticipant("+18605552345", "B", phone = "+18605552345"), ChatParticipant("hidden", "Hidden"), ChatParticipant("me", "Me", isSelf = true))
+        val group = chat("google-direct:g", 1).copy(type = "group", participants = rows, participantCount = rows.size)
+        fun drawn(chat: ChatSummary) = RowDrawing().frame(snapshot(listOf(chat)), Parts()).row(chat.id)!!
+        val row = drawn(group)
+        assertEquals(listOf("A", "B"), row.listed.map { it.name })
+        assertEquals("3 people", com.natvlabs.messagelink.ui.conversation.headerLine(row))
+        // Every row still names who wrote or reacted.
+        assertEquals(listOf("+18605551234", "opaque-a", "+18605552345", "hidden"), row.people.map { it.id })
+        // With no number to go by, and in the services that give none, everyone counts.
+        assertEquals("4 people", com.natvlabs.messagelink.ui.conversation.headerLine(drawn(group.copy(participants = rows.take(3).map { it.copy(phone = null) }))))
+        assertEquals("5 people", com.natvlabs.messagelink.ui.conversation.headerLine(drawn(group.copy(id = "messenger:g", network = "Messenger"))))
+    }
+
+    /** The samples of mlink's own check (ChatConsoleShellChecks): a number is another where any digit but a leading 1 of eleven is, short codes included. */
+    @Test
+    fun aGoogleGroupTellsNumbersApartAsThePcsHeaderDoes() {
+        val written = listOf("Ana" to "+1 (202) 555-0147", "Ana again" to "2025550147", "Ben" to "+52 202 555 0147", "Cal" to "+44 20 7946 0958",
+            "Dee" to "020 7946 0958", "Alerts" to "55501", "Alerts again" to "555-01")
+        val group = chat("google-direct:g", 1).copy(type = "group", participantCount = written.size + 1,
+            participants = written.mapIndexed { i, (name, phone) -> ChatParticipant("p$i", name, phone = phone) } + ChatParticipant("me", "Me", isSelf = true))
+        val row = RowDrawing().frame(snapshot(listOf(group)), Parts()).row(group.id)!!
+        assertEquals(listOf("Ana", "Ben", "Cal", "Dee", "Alerts"), row.listed.map { it.name })
+        assertEquals("6 people", com.natvlabs.messagelink.ui.conversation.headerLine(row))
+    }
+
     @Test
     fun aConversationWithNothingToShowIsListedOnlyWhereItStarts() {
         val empty = chat("google-direct:e", 1).copy(preview = null)

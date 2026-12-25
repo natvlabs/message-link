@@ -2,6 +2,8 @@ package com.natvlabs.messagelink.live
 
 import com.natvlabs.messagelink.model.Body
 import com.natvlabs.messagelink.model.CallKind
+import com.natvlabs.messagelink.model.Label
+import com.natvlabs.messagelink.model.LabelColour
 import com.natvlabs.messagelink.model.Member
 import com.natvlabs.messagelink.model.Message
 import com.natvlabs.messagelink.model.Person
@@ -117,6 +119,26 @@ fun peopleOf(chat: ChatSummary): List<Person> {
     return others.map { Person(it.id, it.displayName.ifBlank { chat.title }, tintOf(it.id), faceOf(chat.id, it.id, if (lone) listOf(chat.avatarUrl, it.avatarUrl) else listOf(it.avatarUrl))) }
         .ifEmpty { listOf(Person(chat.id, chat.title, tintOf(chat.id), faceOf(chat.id, chat.id, chat.avatarUrl))) }
 }
+
+/**
+ * Who of [people] ([peopleOf]) a group counts and lists, as the PC's header counts a group (ConversationHeaderText.GroupSize): in Google Messages, each
+ * number once. Google's rows for a group include ones its phone never shows, which come without a number, and a person again under a second identity.
+ * Everyone where no row has a number, and in the other services.
+ */
+fun listedOf(chat: ChatSummary, people: List<Person>): List<Person> {
+    if (!chat.network.equals("Google Messages", true)) return people
+    val numbered = MergeSuggestions.others(chat).distinctBy { countedNumber(it.phone.orEmpty()) }.mapTo(HashSet()) { it.id }
+    return people.filter { it.id in numbered }.distinctBy { it.id }.ifEmpty { people }
+}
+
+/**
+ * One number however it is written, as the PC's header counts them (ConversationHeaderText.PhoneKey): every digit, less the leading 1 of eleven. Merge
+ * suggestions go by the last ten (MergeSuggestions.phoneKey), which makes one person of two countries' numbers that end alike.
+ */
+private fun countedNumber(phone: String): String = phone.filter(Char::isDigit).let { if (it.length == 11 && it[0] == '1') it.drop(1) else it }
+
+/** A shared label as the screens draw it; an unknown color reads as red, as on the PC (LabelColors). */
+fun labelOf(row: LabelRow): Label = Label(row.id, row.name, LabelColour.entries.firstOrNull { it.name.equals(row.color, ignoreCase = true) } ?: LabelColour.Red)
 
 /**
  * A group's own picture, which the PC draws before its members' faces (ChatAvatar); null for a conversation [peopleOf] counts as one person, or a group

@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import com.natvlabs.messagelink.ui.common.SoundFocus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -68,6 +70,7 @@ internal fun VideoClip(
         while (enabled) { if (!seek.isDragging) position = playback.progress; delay(200) }
     }
     LaunchedEffect(playback.completed) { if (playback.completed) { playing = false; position = 0f } }
+    LaunchedEffect(playback.interrupted) { if (playback.interrupted) playing = false }
     LaunchedEffect(playback.failed) {
         if (playback.failed) failure = "This video couldn't be played. Try again, or save it to open in another app."
     }
@@ -83,7 +86,8 @@ internal fun VideoClip(
         if (!playback.rendering || failure != null) still()
         val shown = file
         // Fitted inside the page as the still is: filling the page's width, a tall clip would run over the viewer's bar and reactions.
-        if (shown != null && failure == null) key(playback) { Box(frame.aspectRatio(playback.aspect ?: aspect)) {
+        // The screen stays on while it plays: a clip longer than the phone's screen timeout would stop partway as it went off.
+        if (shown != null && failure == null) key(playback) { Box(frame.aspectRatio(playback.aspect ?: aspect).then(if (enabled) Modifier.keepScreenOn() else Modifier)) {
             AndroidView(
                 factory = { context -> TextureView(context).apply { playback.bind(this, shown) } },
                 onRelease = { playback.release() },
@@ -154,6 +158,11 @@ internal class ClipPlayback {
         private set
     var completed by mutableStateOf(false)
         private set
+    /** Another app needed to be heard while it played: paused where it is, until it is played again. */
+    var interrupted by mutableStateOf(false)
+        private set
+    private var context: android.content.Context? = null
+    private var focus: SoundFocus? = null
     var aspect by mutableStateOf<Float?>(null)
         private set
     /** Its length in milliseconds once it is ready, 0 before. */
@@ -166,12 +175,13 @@ internal class ClipPlayback {
     val progress: Float get() = player?.takeIf { prepared && it.duration > 0 }?.let { (seekingTo ?: it.currentPosition) / it.duration.toFloat() } ?: 0f
 
     fun bind(view: TextureView, file: File) {
+        context = view.context.applicationContext
         view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
                 val out = Surface(texture).also { surface = it }
                 val next = MediaPlayer().also { player = it }
                 try {
-                    next.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
+                    next.setAudioAttributes(SOUND)
                     next.setSurface(out)
                     next.setOnPreparedListener {
                         if (player !== it) return@setOnPreparedListener
@@ -182,7 +192,7 @@ internal class ClipPlayback {
                     }
                     next.setOnVideoSizeChangedListener { p, w, h -> if (player === p && w > 0 && h > 0) aspect = w.toFloat() / h }
                     // Back to its first frame, where the slider goes, rather than holding its last under a slider at the start.
-                    next.setOnCompletionListener { if (player === it) { completed = true; it.seekTo(0) } }
+                    next.setOnCompletionListener { if (player === it) { completed = true; focus?.leave(); it.seekTo(0) } }
                     next.setOnSeekCompleteListener { if (player === it) seekingTo = null }
                     next.setOnErrorListener { p, what, extra ->
                         if (player !== p) return@setOnErrorListener true
@@ -210,8 +220,16 @@ internal class ClipPlayback {
         val p = player?.takeIf { prepared } ?: return
         if (playWhenReady) {
             if (completed) { p.seekTo(0); completed = false }
+            interrupted = false
+            focus?.leave()
+            // A clip with no sound leaves another app's playing.
+            val heard = runCatching { p.trackInfo.any { it.trackType == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO } }.getOrDefault(true)
+            focus = context?.takeIf { heard }?.let { SoundFocus(SoundFocus.toPlay(it, SOUND)) { runCatching { p.pause() }; interrupted = true } }
             p.start()
-        } else if (p.isPlaying) p.pause()
+        } else {
+            if (p.isPlaying) p.pause()
+            focus?.leave()
+        }
     }
 
     /** A drag goes to the nearest key frame, quick enough to follow the finger; letting go, to the very frame. */
@@ -224,10 +242,15 @@ internal class ClipPlayback {
         }
     }
     fun release() {
+        focus?.leave(); focus = null
         prepared = false
         seekingTo = null
         player?.release(); player = null
         surface?.release(); surface = null
         rendering = false
+    }
+
+    private companion object {
+        val SOUND by lazy { SoundFocus.attributes(AudioAttributes.CONTENT_TYPE_MOVIE) }
     }
 }

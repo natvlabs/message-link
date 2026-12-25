@@ -244,7 +244,7 @@ fun SettingsScreen(store: InboxStore, onBack: () -> Unit, onServices: () -> Unit
                     tag = "settings.server",
                 )
                 SettingRow(1, 2, Symbols.LinkOff, if (live) "Forget server" else "Exit sample mode", null, tag = "settings.forget") {
-                    if (live) forgetting = true else { store.leaveSample(); onBack() }
+                    if (live) forgetting = true else store.leaveSample()
                 }
             }
 

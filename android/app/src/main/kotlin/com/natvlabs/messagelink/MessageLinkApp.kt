@@ -129,6 +129,14 @@ fun MessageLinkApp() {
             if (backStack.lastOrNull() != ServiceNotificationsKey) backStack.add(ServiceNotificationsKey)
         }
 
+        // With no inbox any more (the server forgotten, the demo left), what was open over its list goes with it: the next one opens on its conversations.
+        LaunchedEffect(store.mode == Mode.NotJoined) {
+            if (store.mode != Mode.NotJoined) return@LaunchedEffect
+            while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+            newChat = false
+            newChatTyped = ""
+        }
+
         // Google Sans asked for at once, behind the splash, so the first screen is drawn in it.
         com.natvlabs.messagelink.ui.theme.PreloadFonts()
         if (store.mode == Mode.Opening) return@MessagesTheme

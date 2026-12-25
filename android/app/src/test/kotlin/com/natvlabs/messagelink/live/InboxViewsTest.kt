@@ -33,7 +33,7 @@ class InboxViewsTest {
             val rows = case.getValue("rows").jsonArray.map { chatOf(it.jsonObject) }
             val label = case["label"]?.jsonPrimitive?.content
             val view = when (val scope = case.getValue("view").jsonPrimitive.content) {
-                "Inbox" -> if (label == null) InboxView.All else InboxView.OfLabel(Label(label, LabelColour.Blue))
+                "Inbox" -> if (label == null) InboxView.All else InboxView.OfLabel(labelNamed(label))
                 "Unread" -> InboxView.Unread
                 "Archive" -> InboxView.Archive
                 "Spam" -> InboxView.Spam
@@ -63,8 +63,28 @@ class InboxViewsTest {
         assertTrue(InboxViews.lists(quiet.copy(archived = true), InboxView.Archive, searching = true))
         assertTrue(InboxViews.lists(quiet.copy(spam = true), InboxView.Spam))
         assertTrue(InboxViews.lists(quiet.copy(draft = "Sample"), InboxView.Drafts))
-        val label = Label("Work", LabelColour.Blue)
+        val label = labelNamed("Work")
         assertFalse(InboxViews.lists(quiet.copy(labels = listOf(label)), InboxView.OfLabel(label)))
+    }
+
+    /** Renamed or recolored while its view is open, on any device: the view keeps its conversations and takes the new name and color. */
+    @Test
+    fun aLabelsViewFollowsItsLabelThroughANewNameAndColor() {
+        val opened = InboxView.OfLabel(Label("l1", "Work", LabelColour.Blue))
+        val now = Label("l1", "Office", LabelColour.Teal)
+        val wearing = Chat("messenger:a", "Sample", emptyList(), emptyList(), messages = emptyList(), labels = listOf(now))
+        assertTrue("found by the label, not by the name it had", InboxViews.lists(wearing, opened))
+        assertEquals(InboxView.OfLabel(now), InboxViews.current(opened, listOf(Label("l2", "Work", LabelColour.Red), now)))
+        // Another label given the old name is another label.
+        assertFalse(InboxViews.lists(wearing.copy(labels = listOf(Label("l2", "Work", LabelColour.Red))), opened))
+    }
+
+    @Test
+    fun aDeletedLabelsViewIsInboxAgainAndNoOtherViewChanges() {
+        val others = listOf(Label("l2", "Work", LabelColour.Blue))
+        assertEquals(InboxView.All, InboxViews.current(InboxView.OfLabel(Label("l1", "Work", LabelColour.Blue)), others))
+        assertEquals(InboxView.Archive, InboxViews.current(InboxView.Archive, others))
+        assertEquals(InboxView.Unread, InboxViews.current(InboxView.Unread, emptyList()))
     }
 
     @Test
@@ -81,8 +101,10 @@ class InboxViewsTest {
         assertEquals(null, back.after(archived = true, spam = false))
     }
 
+    private fun labelNamed(name: String) = Label("label-$name", name, LabelColour.Blue)
+
     private fun chatOf(row: JsonObject): Chat {
-        val labels = row["labels"]?.jsonArray?.map { Label(it.jsonPrimitive.content, LabelColour.Blue) }.orEmpty()
+        val labels = row["labels"]?.jsonArray?.map { labelNamed(it.jsonPrimitive.content) }.orEmpty()
         return Chat(row.getValue("id").jsonPrimitive.content, "Sample", emptyList(), emptyList(), messages = emptyList(), labels = labels,
             archived = row["archived"]?.jsonPrimitive?.boolean ?: false, spam = row["spam"]?.jsonPrimitive?.boolean ?: false,
             unread = row["unread"]?.jsonPrimitive?.int ?: 0, draft = if (row["draft"]?.jsonPrimitive?.boolean == true) "Sample draft" else null)

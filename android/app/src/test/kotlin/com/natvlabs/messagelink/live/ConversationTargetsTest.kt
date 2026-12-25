@@ -2,6 +2,7 @@ package com.natvlabs.messagelink.live
 
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.Member
+import com.natvlabs.messagelink.model.Person
 import com.natvlabs.messagelink.model.Service
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -21,6 +22,21 @@ class ConversationTargetsTest {
         // Archived ones are the share sheet's newest and New chat's first by title here, and still come last.
         assertEquals(listOf("newer", "active", "archived", "older"), ConversationTargets.toShare(all, " sam ").map { it.id })
         assertEquals(listOf("active", "newer", "older", "archived"), ConversationTargets.toOpen(all, " sam ").map { it.id })
+    }
+
+    /** As the inbox's own search finds them: accents and word order aside, by a number or a member's name, and still by any part of the title. */
+    @Test
+    fun whatTheInboxSearchFindsIsOfferedHereToo() {
+        val jose = chat("jose", "José Reed", at = 50)
+        val numbered = chat("numbered", "Alex Lane", at = 60).copy(searchPhones = listOf("+1 (202) 555-0147"))
+        val group = chat("group", "Weekend", at = 70).copy(group = true, people = listOf(Person("p1", "Priya Sample", 0)), searchNames = listOf("Priya Sample"))
+        val rows = all + listOf(jose, numbered, group)
+        for ((typed, id) in listOf("jose" to "jose", "reed jose" to "jose", "555-0147" to "numbered", "2025550147" to "numbered", "priya" to "group", "eeken" to "group")) {
+            assertEquals(typed, listOf(id), ConversationTargets.toShare(rows, typed).map { it.id })
+            assertEquals(typed, listOf(id), ConversationTargets.toOpen(rows, typed).map { it.id })
+        }
+        assertEquals(listOf("active", "archived"), ConversationTargets.toOpen(rows, "reed sam").map { it.id }.filter { it != "newer" })
+        assertEquals(emptyList<Chat>(), ConversationTargets.toOpen(rows, "reed jane"))
     }
 
     @Test

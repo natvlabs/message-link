@@ -286,8 +286,31 @@ internal static partial class ChatConsoleChecks
         Check(Bodies(session).Last().StartsWith("2 chats · * pinned", StringComparison.Ordinal));
         await session.SubmitAsync("/ls unread");
         Check(Bodies(session).Last().StartsWith("1 chat · * pinned", StringComparison.Ordinal));
+
+        // Google lists a person of a group again under a second identity, and rows its phone never shows, without a number. Info and members count the
+        // people the Windows header counts: each number once, and this account.
+        env.Add(Chat("google-direct:crew", "Google Messages", "Crew", group: true) with { ParticipantCount = 5, Participants = [new("p1", "Ana", Phone: "+18605551234"),
+            new("p1b", "Ana Sample", Phone: "(860) 555-1234"), new("p2", "Ben", Phone: "+18605552345"), new("p3", ""), new("me", "Me", IsSelf: true)] });
+        await session.SubmitAsync("/thread info Crew");
+        Check(Bodies(session).Any(b => b.StartsWith("kind", StringComparison.Ordinal) && b.EndsWith("group · 3 people", StringComparison.Ordinal)));
+        await session.SubmitAsync("/thread members Crew");
+        Check(Bodies(session).Contains("Crew · 3 people") && !Bodies(session).Any(b => b.Contains("Ana Sample") || b.Contains("Someone")));
+        // A number is another where any digit but a leading 1 of eleven is, short codes included, on the PC's header and here. The phone's
+        // RowDrawingTest holds the same samples.
+        string[][] written = [["Ana", "+1 (202) 555-0147"], ["Ana again", "2025550147"], ["Ben", "+52 202 555 0147"], ["Cal", "+44 20 7946 0958"],
+            ["Dee", "020 7946 0958"], ["Alerts", "55501"], ["Alerts again", "555-01"]];
+        var mixed = Chat("google-direct:mixed", "Google Messages", "Mixed", group: true) with { ParticipantCount = written.Length + 1,
+            Participants = [.. written.Select((row, i) => new ChatParticipant("p" + i, row[0], Phone: row[1])), new("me", "Me", IsSelf: true)] };
+        Check(ConversationHeaderText.Subtitle(mixed, null) == "6 people");
+        env.Add(mixed);
+        await session.SubmitAsync("/thread members Mixed");
+        Check(Bodies(session).Contains("Mixed · 6 people") && !Bodies(session).Any(b => b.Contains("Ana again") || b.Contains("Alerts again")));
+        // Any other service's count stays its own, which can exceed the people it sent.
+        env.Add(Chat("messenger:club", "Messenger", "Club", group: true) with { ParticipantCount = 12, Participants = [new("a", "Ana"), new("b", "Ben")] });
+        await session.SubmitAsync("/thread info Club");
+        Check(Bodies(session).Any(b => b.EndsWith("group · 12 people", StringComparison.Ordinal)));
         Check(env.Sender.Sends == 0 && env.Reads.Marks.Count == 0);
-        Console.WriteLine("PASS Console counts: one chat, pending send, message and person read in the singular, others in the plural");
+        Console.WriteLine("PASS Console counts: one chat, pending send, message and person read in the singular, others in the plural; a Google group counts each number once");
     }
 
     private static async Task ToolsAsync()

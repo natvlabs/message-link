@@ -127,7 +127,7 @@ fun DetailsSheet(
                     Spacer(Modifier.height(12.dp))
                     Text(chat.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        if (chat.group) "${chat.people.size + 1} people" else (chat.members + chat.callOnly).map { it.service }.distinct().joinToString(" · ") { it.title },
+                        if (chat.group) groupSize(chat) else (chat.members + chat.callOnly).map { it.service }.distinct().joinToString(" · ") { it.title },
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(20.dp))
@@ -196,7 +196,7 @@ fun DetailsSheet(
                         Text("You", style = MaterialTheme.typography.bodyLarge)
                     }
                 }
-                items(chat.people, span = { GridItemSpan(maxLineSpan) }) { person ->
+                items(chat.listed, span = { GridItemSpan(maxLineSpan) }) { person ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                         PersonAvatar(person, 40.dp)
                         Spacer(Modifier.width(16.dp))

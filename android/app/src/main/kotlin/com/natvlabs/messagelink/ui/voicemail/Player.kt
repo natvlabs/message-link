@@ -49,6 +49,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.keepScreenOn
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -58,6 +60,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.natvlabs.messagelink.model.Recording
+import com.natvlabs.messagelink.ui.common.SoundFocus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -88,6 +91,7 @@ class Playback(val id: String, val seconds: Int) {
  * the playhead alone there.
  */
 object Playbacks {
+    private val SPEECH by lazy { SoundFocus.attributes(AudioAttributes.CONTENT_TYPE_SPEECH) }
     private val all = mutableMapOf<String, Playback>()
     var current by mutableStateOf<Playback?>(null)
         private set
@@ -148,6 +152,9 @@ object Playbacks {
             }
         }
         val p = current ?: return
+        val context = LocalContext.current
+        // A recording longer than the phone's screen timeout would stop partway as the screen went off.
+        if (p.playing) Spacer(Modifier.keepScreenOn())
         LaunchedEffect(p, p.playing) {
             val source = p.source
             if (source == null) { pretend(p); return@LaunchedEffect }
@@ -155,6 +162,11 @@ object Playbacks {
             val ready = prepared(p, source)
             if (ready == null) { p.playing = false; return@LaunchedEffect }
             var speed = p.speed
+            // Another app's sound stops while this plays, and this stops when another needs to be heard. Ours is let go of as soon as it stops.
+            val focus = SoundFocus(SoundFocus.toPlay(context, SPEECH), onQuiet = { quiet ->
+                val volume = if (quiet) SoundFocus.QUIET else 1f
+                runCatching { ready.setVolume(volume, volume) }
+            }) { runCatching { ready.pause() }; p.playing = false }
             runCatching {
                 if (p.progress > 0f) ready.seekTo((p.progress * ready.duration).toInt())
                 ready.playbackParams = ready.playbackParams.setSpeed(speed)
@@ -170,6 +182,7 @@ object Playbacks {
             } finally {
                 // Ended while still playing (another recording chosen, or the screen gone): paused, not left running unseen.
                 if (p.playing) { runCatching { ready.pause() }; p.playing = false }
+                focus.leave()
             }
         }
     }
@@ -211,7 +224,7 @@ object Playbacks {
         val ready = try {
             withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                 runCatching {
-                    made.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    made.setAudioAttributes(SPEECH)
                     recording.into(made)
                     made.prepare()
                 }.isSuccess

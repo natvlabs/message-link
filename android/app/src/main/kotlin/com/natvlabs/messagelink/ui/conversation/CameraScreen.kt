@@ -56,6 +56,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -77,6 +79,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -357,7 +360,13 @@ private fun LiveCameraArea(clipLimit: Long?, seen: Boolean, onShot: (Uri) -> Uni
     val discard = remember { booleanArrayOf(false) }
     fun stopAndDiscard() { recording?.let { discard[0] = true; it.stop() } }
     DisposableEffect(Unit) { onDispose { recording?.let { discard[0] = true; it.close() } } }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stopAndDiscard() }
+    // Said here, over the camera, which is still open on coming back.
+    val said = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if (recording != null) scope.launch { said.showSnackbar(FILMING_STOPPED_AWAY) }
+        stopAndDiscard()
+    }
     LaunchedEffect(seen) { if (!seen) stopAndDiscard() }
 
     fun record() {
@@ -398,7 +407,8 @@ private fun LiveCameraArea(clipLimit: Long?, seen: Boolean, onShot: (Uri) -> Uni
     // The clip's sound: asked for the first time a clip is started (as the mic button asks), and filmed either way, silent if refused.
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { record() }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // While a clip is filmed the screen stays on: going off, it would stop the app and throw the clip away.
+    Box(Modifier.fillMaxSize().background(Color.Black).then(if (recording != null) Modifier.keepScreenOn() else Modifier)) {
         CameraPreview(camera, Color.Black, Modifier.fillMaxSize())
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -423,6 +433,7 @@ private fun LiveCameraArea(clipLimit: Long?, seen: Boolean, onShot: (Uri) -> Uni
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 20.dp),
         ) {
+            SnackbarHost(said)
             zoom?.let { state -> ZoomSteps(state, onZoom = { camera.controller.setZoomRatio(it) }) }
             Row(horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Spacer(Modifier.size(Grid.control))
@@ -487,6 +498,7 @@ private fun ZoomSteps(state: androidx.camera.core.ZoomState, onZoom: (Float) -> 
 /** The share of the screen the camera takes, the status bar's included, below the photos' sheet. */
 private const val CAMERA_SHARE = 0.64f
 private val RECORDING_RED = Color(0xFFD93025)
+private const val FILMING_STOPPED_AWAY = "Filming stopped when you left Message Link. Nothing was kept."
 private val SETTLE = spring<Float>(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)
 /** How far, or how fast (px a second), a swipe on the sheet goes to give it the screen or take it back. */
 private const val SWIPE_PX = 48f

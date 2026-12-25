@@ -98,7 +98,6 @@ import com.natvlabs.messagelink.protocol.TailnetUnavailable
 import com.natvlabs.messagelink.protocol.tailnetReason
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.InboxView
-import com.natvlabs.messagelink.model.Label
 import com.natvlabs.messagelink.model.Service
 import com.natvlabs.messagelink.model.servicesShown
 import com.natvlabs.messagelink.ui.common.ServiceGlyph
@@ -544,7 +543,7 @@ private fun ViewsPanel(store: InboxStore, rail: WideNavigationRailState, onPick:
             if (labels.isNotEmpty()) {
                 divider()
                 heading("Labels")
-                labels.forEach { label -> item(InboxView.OfLabel(Label(label.name, label.colour))) }
+                labels.forEach { label -> item(InboxView.OfLabel(label)) }
             }
             divider()
             entry("Settings", false, onSettings, { Icon(Symbols.Settings, null) }, tag = "panel.settings")

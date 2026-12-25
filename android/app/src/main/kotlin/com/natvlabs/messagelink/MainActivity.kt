@@ -20,6 +20,7 @@ import androidx.core.content.IntentCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.lifecycle.lifecycleScope
 import com.natvlabs.messagelink.push.Notifications
+import com.natvlabs.messagelink.ui.settings.TextingLinks
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -99,17 +100,20 @@ class MainActivity : ComponentActivity() {
         // The dialer's Message, or an sms: link: texting a number. Only the first of several: a conversation with one person.
         if (intent.action == Intent.ACTION_SENDTO || intent.action == Intent.ACTION_VIEW) {
             val uri = intent.data?.takeIf { it.scheme in TEXTING } ?: return
-            val (recipients, query) = uri.schemeSpecificPart.orEmpty().split('?', limit = 2).let { it[0] to it.getOrNull(1) }
+            val asked = TextingLinks.read(uri.encodedSchemeSpecificPart.orEmpty())
             // No number: Settings' own offer, picked in Android's Open with (TextingLinks.offer). Nothing opens, and the form is not learned from it.
-            val number = recipients.split(',', ';').map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return
-            com.natvlabs.messagelink.ui.settings.TextingLinks.learn(this, intent)
-            val body = query?.split('&')?.firstOrNull { it.startsWith("body=") }?.let { Uri.decode(it.removePrefix("body=")) }
-                ?: intent.getStringExtra("sms_body") ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            val number = asked.number ?: return
+            TextingLinks.learn(this, intent)
+            val body = asked.body ?: intent.getStringExtra("sms_body") ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
             store.receiveTexting(number, body.orEmpty())
             return
         }
         if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
-        val text = listOfNotNull(intent.getStringExtra(Intent.EXTRA_SUBJECT), intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())
+        // Several texts come as a list, each on lines of its own; one beside several files comes alone, as with a single share. Android doesn't check the
+        // list's items, so anything but words in it is passed over.
+        val texts: List<*> = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let(::listOf)
+            ?: intent.takeIf { it.action == Intent.ACTION_SEND_MULTIPLE }?.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT).orEmpty()
+        val text = (listOfNotNull(intent.getStringExtra(Intent.EXTRA_SUBJECT)) + texts.filterIsInstance<CharSequence>().map { it.toString() })
             .filter { it.isNotBlank() }.distinct().joinToString("\n")
         // IntentCompat: the typed getters arrived in Android 13, and this app runs from 12. Below 14 it doesn't check the list's items, so they stay
         // untyped until ShareIntake.kept sorts out the Uris.

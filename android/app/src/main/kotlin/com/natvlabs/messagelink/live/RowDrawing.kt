@@ -1,8 +1,6 @@
 package com.natvlabs.messagelink.live
 
 import com.natvlabs.messagelink.model.Chat
-import com.natvlabs.messagelink.model.Label
-import com.natvlabs.messagelink.model.LabelColour
 import com.natvlabs.messagelink.model.Member
 import com.natvlabs.messagelink.model.Message
 import com.natvlabs.messagelink.model.NotSent
@@ -185,7 +183,7 @@ internal class RowDrawing {
             return drawn(messages, chats.map { NameRows.named(it, view) }.associateBy { it.id }, readers = emptyMap()).distinctBy { it.id }
         }
 
-        private fun labelsOf(id: String) = view.labels.assignments[id].orEmpty().mapNotNull { labelsById[it] }.map { Label(it.name, colourOf(it.color)) }
+        private fun labelsOf(id: String) = view.labels.assignments[id].orEmpty().mapNotNull { labelsById[it] }.map(::labelOf)
 
         // [chat] is drawn through NameRows.named, so a name given to it is already its title; customName says so.
         private fun memberFor(chat: ChatSummary) = memberOf(chat)?.copy(
@@ -222,6 +220,10 @@ internal class RowDrawing {
                 customName = merge.voiceCalls != null && view.name(photoId) != null,
                 customPhoto = photo != null,
                 members = routes.ifEmpty { members.mapNotNull { memberFor(it)?.copy(blocked = LiveInbox.CANNOT_REPLY) } },
+                // As the merge's row names them: [members] adds the Voice conversations that follow a person in. Calls linked by themselves were chosen by no one.
+                chosen = if (merge.voiceCalls != null) emptyList() else members.associateBy { it.id }.let { shown ->
+                    merge.members.mapNotNull { saved -> shown[saved.id]?.let { memberFor(it)?.copy(calls = MergeEdits.isCall(it)) } }
+                },
                 // Only beside routes: with none, every member is already in the list above. A person's many call records are one number.
                 callOnly = if (routes.isEmpty()) emptyList() else {
                     val routed = routes.mapNotNull { it.chatId }.toSet()
@@ -284,6 +286,7 @@ internal class RowDrawing {
                 id = chat.id,
                 title = chat.title,
                 people = if (photo != null && !asGroup) withPhoto(people, photoId, photo) else people,
+                listed = listedOf(chat, people),
                 memberNames = memberNamesOf(chat),
                 members = listOf(member),
                 group = chat.isGroup,
@@ -428,9 +431,6 @@ internal class RowDrawing {
                 ?: peopleOf(chat).let { people -> people.firstOrNull { it.id == who.userId } ?: people.singleOrNull()?.takeIf { !chat.isGroup } }?.face
             return Person(who.userId, who.displayName, tintOf(who.userId), face)
         }
-
-        // An unknown colour reads as red, as on the PC (LabelColors).
-        fun colourOf(word: String) = LabelColour.entries.firstOrNull { it.name.equals(word, ignoreCase = true) } ?: LabelColour.Red
     }
 }
 

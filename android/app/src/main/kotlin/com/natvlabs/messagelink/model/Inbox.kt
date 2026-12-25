@@ -39,7 +39,8 @@ data class Face(val keepAs: String, val source: String, val picture: Picture, va
 
 enum class LabelColour { Red, Orange, Yellow, Green, Teal, Blue, Purple, Pink }
 
-data class Label(val name: String, val colour: LabelColour)
+/** A label as the shared rows hold it: its [id] stays the same as it is renamed and recolored, on any device. */
+data class Label(val id: String, val name: String, val colour: LabelColour)
 
 /**
  * One service a conversation is reached through; a merged conversation has several. [chatId] is the server's conversation behind it (null in the
@@ -62,6 +63,8 @@ data class Member(
     val accountId: String? = null,
     /** [title] is a name given in Message Link on any device (NameRows), which hides whether the service knows the person. */
     val customName: Boolean = false,
+    /** It is a person's Google Voice call records, not a conversation that takes messages. */
+    val calls: Boolean = false,
 )
 
 /** A picture the server holds for a message, read through it when drawn; [key] names it for the phone's cache. */
@@ -233,6 +236,17 @@ data class Chat(
     val people: List<Person>,
     val members: List<Member>,
     val group: Boolean = false,
+    /**
+     * The people a group counts and lists in Details, without this account (listedOf); [people] keeps every row the service sent, to name senders and
+     * reactions by.
+     */
+    val listed: List<Person> = people,
+    /**
+     * The conversations the person put in a merge, call records and read-only ones included: what can be taken out of it and what counts toward its limit
+     * (MergeEdits.MAX_MEMBERS). [members] is where a message can go instead, with the Voice conversations that follow a person in. Empty for anything not
+     * merged by hand.
+     */
+    val chosen: List<Member> = emptyList(),
     /** A group's own picture, drawn in place of its members' faces when it can be read (as on the PC); null for none. */
     val picture: Face? = null,
     /**

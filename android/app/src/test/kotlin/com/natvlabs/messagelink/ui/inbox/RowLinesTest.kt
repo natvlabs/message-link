@@ -61,11 +61,11 @@ class RowLinesTest {
         assertTrue(gone, gone.contains(" time=none "))
     }
 
-    // A label's view reads "OfLabel(label=Label(name=…, colour=…))", spaces and all: the line's words are measured apart from it, and nothing of the
+    // A label's view reads "OfLabel(label=Label(id=…, name=…, colour=…))", spaces and all: the line's words are measured apart from it, and nothing of the
     // label (its name, its colour, that it is a label) reaches the line.
     @Test fun aLabelsViewIsNeitherMeasuredNorWritten() {
         val time = java.time.Instant.parse("2026-10-27T09:00:00Z")
-        val club = InboxView.OfLabel(Label("Book club night", LabelColour.Blue))
+        val club = InboxView.OfLabel(Label("label-club", "Book club night", LabelColour.Blue))
         val before = RowLines.Shown("message", club, "See you at nine", "google-direct:preview:c1", time)
         val after = RowLines.Shown("message", club, "Sample: See you at nine", "google-direct:m7", time)
         val line = RowLines.describe(before, after, "GoogleMessages", 350, 120)!!
@@ -73,7 +73,7 @@ class RowLinesTest {
             "since_ms=120", line)
         // A change of view alone changes nothing on the line, which is keyed by its words: from one label to another, or out to
         // All, with the same words, nothing is written; new words on the way into a view are said as any other.
-        val family = InboxView.OfLabel(Label("Family", LabelColour.Green))
+        val family = InboxView.OfLabel(Label("label-family", "Family", LabelColour.Green))
         assertNull(RowLines.describe(after, RowLines.Shown("message", family, "Sample: See you at nine", "google-direct:m7", time), "GoogleMessages", 10, 10))
         assertNull(RowLines.describe(after, RowLines.Shown("message", InboxView.All, "Sample: See you at nine", "google-direct:m7", time), "GoogleMessages", 10, 10))
         val into = RowLines.describe(RowLines.Shown("message", InboxView.All, "See you at nine", "m7", time), after, "GoogleMessages", 10, 10)!!

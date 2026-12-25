@@ -9,12 +9,14 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.natvlabs.messagelink.live.InboxCache
+import com.natvlabs.messagelink.live.InboxViews
 import com.natvlabs.messagelink.live.LiveInbox
 import com.natvlabs.messagelink.live.OlderEnd
 import com.natvlabs.messagelink.live.OlderFor
 import com.natvlabs.messagelink.live.OlderPages
 import com.natvlabs.messagelink.live.OlderRoom
 import com.natvlabs.messagelink.live.PictureReads
+import com.natvlabs.messagelink.live.labelOf
 import com.natvlabs.messagelink.live.tileName
 import com.natvlabs.messagelink.live.MessageMatch
 import com.natvlabs.messagelink.protocol.ContactOptions
@@ -343,16 +345,27 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     fun leaveSample() {
         if (mode !is Mode.Sample) return
         stopLive()
+        clearInbox()
+        startPage = StartPage.Welcome
+        mode = Mode.NotJoined
+    }
+
+    // What the inbox left (the demo's, or the forgotten server's) had on the screens and kept of its pictures and recordings. Its view, service and search
+    // go with it: they would open the next inbox on part of its conversations, or on none.
+    private fun clearInbox() {
         chats = emptyList()
         inboxChats = emptyList()
         ahead.clear()
+        view = InboxView.All
+        service = null
+        query = ""
+        promotion = null
+        composers.values.forEach { it.dropFiles() }
         composers.clear()
         faces.forget()
         pictureFiles.forget()
         com.natvlabs.messagelink.ui.common.DecodedPictures.clear()
         media.forget()
-        startPage = StartPage.Welcome
-        mode = Mode.NotJoined
     }
 
     // ---- First run: the welcome, setting a server up, and joining one ----
@@ -693,15 +706,10 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         cache = null
         com.natvlabs.messagelink.push.Reminders.forget(getApplication())
         com.natvlabs.messagelink.push.ServerWatch.forget(getApplication())
-        composers.values.forEach { it.dropFiles() }
-        faces.forget()
-        com.natvlabs.messagelink.ui.common.DecodedPictures.clear()
         com.natvlabs.messagelink.push.PhonePushes.forget(getApplication())
         com.natvlabs.messagelink.push.Notifications.forgetAll(getApplication())
-        media.forget()
         servers.forget()
-        pictureFiles.forget()
-        chats = emptyList()
+        clearInbox()
         startPage = StartPage.Join
         mode = Mode.NotJoined
     }
@@ -774,6 +782,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
             launch { inbox.chats.collect { list -> applyTimes.time({ list.size }) { inboxChats = list; chats = withAhead(list) } } }
             launch { inbox.shownWindow.collect(::windowDrawn) }
             launch { inbox.saved.collect { this@InboxStore.saved = it } }
+            launch { inbox.labelsDrawn.collect { labels -> if (labels != null) view = InboxViews.current(view, labels) } }
             launch { inbox.link.collect { link = it } }
             launch { inbox.loading.collect { loading = it } }
             launch { inbox.ready.collect { ready = it } }
@@ -1234,7 +1243,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     }
 
     /** The labels there are, in the order they were made. */
-    fun labels(): List<LabelChoice> = live?.labels()?.map { LabelChoice(it.id, it.name, labelColourOf(it.color)) }.orEmpty()
+    fun labels(): List<Label> = live?.labels()?.map(::labelOf).orEmpty()
 
     /** The ids of the labels [id] wears. */
     fun labelsOn(id: String): Set<String> = live?.labelsOn(id)?.toSet().orEmpty()
@@ -1922,11 +1931,6 @@ sealed interface JoinStep {
     data class Finish(val wrong: Boolean) : JoinStep
 }
 
-/** A label to offer: its [id] on the server, name and colour. */
-data class LabelChoice(val id: String, val name: String, val colour: LabelColour)
-
-/** The PC's label colour keys (LabelColors), as the list draws them; an unknown one reads as red. */
-fun labelColourOf(key: String): LabelColour = LabelColour.entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: LabelColour.Red
 
 /**
  * One search blank at a time for [times] (InboxStore's search_blank): begun when a search over more than 300 rows has nothing to
