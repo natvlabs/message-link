@@ -8,7 +8,8 @@ namespace MessageLink.App;
 // Send later and "Remind me about this message", where they meet the application. Both are local: a time kept in the
 // protected store and a timer that runs while Message Link does. Scheduled messages go through the one outbox every
 // composer uses; reminders are raised through the one notification observer, and are also handed to Windows for their
-// moment so they come while Message Link is closed (ReminderSchedule), as are snoozed conversations' reminders.
+// moment so they come while Message Link is closed (ReminderSchedule), as are snoozed conversations' reminders. One missed with the
+// PC off or asleep comes once Message Link runs again.
 public partial class App
 {
     partial void AddSchedulingServices(ServiceCollection collection)
@@ -18,7 +19,11 @@ public partial class App
         collection.AddSingleton(sp => new ScheduledHeldNotices(sp.GetRequiredService<ScheduledSends>(), sp.GetRequiredService<NotificationObserver>(), sp.GetRequiredService<IChatReader>()));
         // Reminders Windows holds for their moment, so they come on time while Message Link is closed (ReminderSchedule). The
         // snooze service picks the schedule up from the container through its optional parameter.
-        collection.AddSingleton<IScheduledNotifications>(sp => new WindowsScheduledNotifications(sp.GetRequiredService<WindowsNotifications>()));
+        collection.AddSingleton<IScheduledNotifications>(sp =>
+        {
+            var notifications = sp.GetRequiredService<WindowsNotifications>();
+            return new WindowsScheduledNotifications(notifications.Payload, () => notifications.IsReady, AppLog.Write);
+        });
         collection.AddSingleton(sp => new ReminderSchedule(sp.GetRequiredService<IScheduledNotifications>(), sp.GetRequiredService<INotificationStore>(),
             sp.GetRequiredService<NotificationPreferences>(), log: AppLog.Write));
         collection.AddSingleton(sp => new MessageReminders(sp.GetRequiredService<SavedMessages>(),
@@ -61,6 +66,9 @@ public partial class App
     // Whether the server has said it doesn't have this conversation's account. Not while nothing is known, nor for an account
     // that is signed out, down or out of reach (IProviderConnectionState.Lacks): what this PC keeps of those stays.
     private static bool GoneFromServer(string chatId) => Ports.ProviderConnectionsIfAny?.Lacks(chatId) == true;
+
+    // Whether a conversation's service is connected, for a snooze that was missed (NotificationSnoozeService). Without a server to say, it is.
+    private static bool ServiceConnected(string chatId) => Ports.ProviderConnectionsIfAny?.IsConnected(chatId) != false;
 
     // The server said which accounts it has, for the first time in this run or because one came or went (ServerAccounts).
     // Windows stops holding the reminders of an account that is gone (they stay on this PC for when it is back) and holds an
@@ -122,8 +130,9 @@ public partial class App
             ? Ports.SavedMessageScopeAsync(source) : Task.FromResult<string?>(null);
 
     // With the window, after notifications are registered: overdue scheduled messages are judged against this moment
-    // (held rather than sent when long past), and reminders that came due while Message Link was closed are raised once the
-    // start-up quiet period has passed, so they do not arrive among the start's own catching up.
+    // (held rather than sent when long past), and reminders that came due while Message Link was closed are looked at once the
+    // start-up quiet period has passed, so they do not arrive among the start's own catching up. One Windows held may have been
+    // shown, and is raised a little later (ReminderSchedule).
     private void StartScheduling()
     {
         if (services?.GetService<ScheduledSends>() is { } scheduled)

@@ -6,9 +6,9 @@ using MessageLink.Protocol;
 // Reminders that come on time while Message Link is closed (ReminderSchedule), and the sender's photo on notifications
 // (NotificationPhotos). Windows is a fake that holds scheduled notifications across "runs" of the app and shows them
 // only when a check says Windows' moment has come; time moves only when a check moves it. Nothing here reaches Windows
-// or a service. The one rule every check comes back to: exactly one notification per reminder, from the app or from
-// Windows.
-internal static class ReminderScheduleChecks
+// or a service. The one rule every check comes back to: one notification per reminder, from the app or from Windows, and a
+// second only where nothing says that Windows showed it, without a banner.
+internal static partial class ReminderScheduleChecks
 {
     private const string Chat = "messenger:reminder-schedule-thread";
     private const string Words = "synthetic scheduled reminder words";
@@ -37,6 +37,7 @@ internal static class ReminderScheduleChecks
         await GoneByAccountAsync();
         await SnoozeFromClosedNotificationAsync();
         PhotoClearNeverThrows();
+        await MissedAsync();
     }
 
     // What Windows is handed for a snooze is built from this PC's copy of the conversation: scheduling again and again
@@ -312,7 +313,8 @@ internal static class ReminderScheduleChecks
             await pc.MoveAsync(second, TimeSpan.FromMinutes(5));
             Check(pc.Presenter.Shown.Count == 0 && pc.Windows.Shown.Count == 1);
         }
-        Check(pc.Logged("reminder delivered_by=windows kind=message") == 1 && pc.Logged("message-reminder delivered", "by=windows") == 1);
+        // The click said it was shown, so nothing is worked out about it.
+        Check(pc.Logged("reminder delivered_by=") == 0 && pc.Logged("message-reminder delivered", "already=1") == 1);
         pc.CheckLogPrivate();
         Console.WriteLine("PASS Reminder schedule: with Message Link closed Windows shows it on time, the next start only ends it, and another account's click opens nothing");
     }
@@ -784,12 +786,18 @@ internal static class ReminderScheduleChecks
         public void Dispose() => Reminders.Dispose();
     }
 
-    // Windows' schedule: kept across runs, refuses a moment already past, and shows what is due only when told to.
-    private sealed class FakeWindows(TimeProvider clock) : IScheduledNotifications
+    // Windows' schedule and its Notification Center: kept across runs, refuses a moment already past, and shows or drops what is
+    // due only when told to. The tags it takes are checked against Windows itself (ScheduledToastCheck in the Windows checks).
+    internal sealed class FakeWindows(TimeProvider clock) : IScheduledNotifications
     {
         public bool Available = true, FailAdd;
         public readonly Dictionary<string, (NotificationContent Content, DateTimeOffset At)> Held = new(StringComparer.Ordinal);
         public readonly List<NotificationContent> Shown = [];
+        // Still in Notification Center: gone once dismissed or expired. Asking fails with HistoryFails.
+        public readonly HashSet<string> Listed = new(StringComparer.Ordinal);
+        public bool HistoryFails;
+        // Runs as Notification Center is asked: something that happens while the app decides.
+        public Action? OnListed;
         public bool IsAvailable => Available;
         public IReadOnlyList<ScheduledNotification> Pending() { lock (Held) return [.. Held.Select(pair => new ScheduledNotification(pair.Key, pair.Value.At))]; }
         public void Add(NotificationContent content, DateTimeOffset at)
@@ -799,12 +807,23 @@ internal static class ReminderScheduleChecks
             lock (Held) Held[content.Record.Id] = (content, at);
         }
         public bool Remove(string id) { lock (Held) return Held.Remove(id); }
+        public bool IsListed(string id)
+        {
+            OnListed?.Invoke();
+            return HistoryFails ? throw new InvalidOperationException("Synthetic history failure.") : Listed.Contains(id);
+        }
         public HashSet<string> HeldChats() { lock (Held) return [.. Held.Values.Select(item => item.Content.Record.ChatId)]; }
         public void DeliverDue()
         {
             lock (Held)
                 foreach (var (id, item) in Held.Where(pair => pair.Value.At <= clock.GetUtcNow()).ToArray())
-                { Held.Remove(id); Shown.Add(item.Content); }
+                { Held.Remove(id); Shown.Add(item.Content); Listed.Add(id); }
+        }
+        // The PC was off or asleep at the moment and for the minutes Windows still delivers in.
+        public void DropDue()
+        {
+            lock (Held)
+                foreach (var id in Held.Where(pair => pair.Value.At <= clock.GetUtcNow()).Select(pair => pair.Key).ToArray()) Held.Remove(id);
         }
     }
 

@@ -188,7 +188,7 @@ Muted conversations still count as unread. Hover over the bell to see when notif
 
 ### Remind me later {#remind-me-later}
 
-**Remind me later** silences notifications until the time you choose. Windows reminds you once if anything remains unread, even with Message Link closed. Choose **Cancel reminder** to stop it.
+**Remind me later** silences notifications until the time you choose, then reminds you if anything is still unread. With Message Link closed, Windows reminds you either way. If the PC was off or asleep, the reminder goes to Notification Center once Message Link is running again. Choose **Cancel reminder** to stop it.
 
 ### Archive and spam {#archive-and-spam}
 
@@ -209,7 +209,7 @@ Search **View → Saved** or open Saved Messages in a chat's details for just th
 
 ### Message reminders {#message-reminders}
 
-**Remind me** saves the message and schedules a notification, even if Message Link closes. Open the notification to highlight the message. Cancel the reminder in Saved Messages.
+**Remind me** saves the message and reminds you at the time you choose, even with Message Link closed. If the PC was off or asleep, the reminder goes to Notification Center once Message Link is running again. Open the notification to highlight the message. Cancel the reminder in Saved Messages.
 
 ### Your own names and photos {#custom-names}
 
@@ -505,7 +505,7 @@ On Android, message notifications have **Reply**. Missed calls and voicemail don
 
 - No alerts while the main window is in front. You also won't get alerts for muted, archived or spam chats, disabled services, your own messages, edits or messages over 10 minutes old at reconnect.
 - Alerts go straight to Notification Center without sound or banners while paused, locked, using a screen saver or idle for 15 minutes. This also applies to messages and reminders missed during sleep or time offline.
-- **Remind me later** silences a chat until one reminder is due.
+- **Remind me later** silences a chat until its reminder is due.
 - **Remind me about unread messages** (off by default) repeats every 15 minutes for up to a day until you read, mute or snooze. It stays quiet while you're using Message Link or away. Linked Voice calls and voicemail don't prolong text reminders.
 
 ### When notifications go away {#when-notifications-go-away}
