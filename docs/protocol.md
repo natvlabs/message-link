@@ -126,11 +126,19 @@ status and an empty body, and the connection closes.
 | `403` | A request to join from outside the server's home network. |
 | `404` | Any path other than `/v1/socket`, or a query string. |
 | `409` | A request to join while the server has no page ready to answer it. |
-| `429` | A pairing code or a request to join tried too soon after another. The code is still good; try later. |
+| `429` | A pairing code or a request to join tried too soon after another. The code is still good; try later. Also any request to join while the server's owner has them turned off (see below). |
 | `503` | The server is stopping. |
 
-A `401` MAY carry the header `X-Messages-Refusal` with the value `restored`: the server was restored from a backup
-made before this device joined, so the device has to ask to join again. A client that does not know the header reads it as a plain refusal.
+A refusal MAY carry the header `X-Messages-Refusal` with a word that says more than its status. A client that does not
+know the header or the word goes by the status alone.
+
+| Status | Word | Meaning |
+| --- | --- | --- |
+| `401` | `restored` | The server was restored from a backup made before this device joined, so the device has to ask to join again. |
+| `429` | `paused` | The server's owner turned requests to join off. Trying later does not help until they are turned on again; a pairing code still works. |
+
+After a request to join that ends without the device joining (canceled, denied, run out or not finished), the server
+holds that address for five minutes and answers `429` with no word. A client SHOULD say so.
 
 A client MUST treat a `401` for its token, and a certificate that does not match its pin, as final: it stops
 reconnecting and tells the person. Every other failure is temporary.

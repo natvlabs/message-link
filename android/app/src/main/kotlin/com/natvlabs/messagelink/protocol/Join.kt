@@ -26,9 +26,10 @@ sealed class JoinFailure(message: String) : Exception(message) {
     class Untrusted : JoinFailure("The server's answer could not be trusted.")
     /**
      * The server takes no requests: [notHome] it takes them only from its home network (or its tailnet), [noApprover] nobody could approve one yet
-     * (a first device pairs with the printed code), otherwise it is older than this phone accepts, or did not answer as a server that takes them.
+     * (a first device pairs with the printed code), [paused] its owner turned them off (a server's code still works), otherwise it is older than this phone
+     * accepts, or did not answer as a server that takes them.
      */
-    class NotOffered(val notHome: Boolean = false, val noApprover: Boolean = false) : JoinFailure("The server does not take requests to join.")
+    class NotOffered(val notHome: Boolean = false, val noApprover: Boolean = false, val paused: Boolean = false) : JoinFailure("The server does not take requests to join.")
     /** The server let the phone in but could not add it (its device list full, or its file not saved). */
     class Failed : JoinFailure("The server could not add this phone.")
     /** It holds as many requests as it takes, or this address asked too recently. */
@@ -150,7 +151,7 @@ object NetworkJoin {
             throw when (e.status) {
                 403 -> JoinFailure.NotOffered(notHome = true)
                 409 -> JoinFailure.NotOffered(noApprover = true)
-                429 -> JoinFailure.Paced()
+                429 -> if (e.word == "paused") JoinFailure.NotOffered(paused = true) else JoinFailure.Paced()
                 // An older server reads a connection with no token and no code as one without a token.
                 else -> JoinFailure.NotOffered()
             }

@@ -615,6 +615,9 @@ internal static class ServerCompositionChecks
                     name + ": the identity does not follow the files");
                 // The kept history is searched over every account.
                 Check(served.KeptHistory is ProviderAccountKeptHistory kept && Holds(kept, typeof(MessengerKeptHistory)), name + ": the kept history");
+                // The memory report counts that same search's rows (none here: nothing has searched).
+                Check((await served.Diagnostics!.ReadAsync()).Holdings.SingleOrDefault(holding => holding.Name == "messenger_kept") is { Count: 0 }
+                    && ReferenceEquals(services.GetRequiredService<ServerDiagnosticsSource>().KeptHistory, served.KeptHistory), name + ": the memory report leaves out Messenger's kept history");
                 // What the host serves over its routers: a read marker and a typing start under the client's own
                 // admission, the media preparer and incoming cards, the providers' catch-ups announced in the log, and
                 // its journal kept where the layout says.

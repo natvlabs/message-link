@@ -1661,7 +1661,7 @@ internal static partial class ServerPageChecks
         Check(site.Host.Joins.Paused && File.Exists(Path.Combine(site.Keys, "join-requests-paused")));
         Check(new JoinRequests(site.Clock, _ => { }, Path.Combine(site.Keys, "join-requests-paused")).Paused, "a restart lost the server's owner's pause");
         site.Clock.Now += JoinRequests.UnansweredSpacing;
-        Check(site.Host.Joins.Admit(IPAddress.Loopback, out _) == JoinRequests.Admission.Paced);
+        Check(site.Host.Joins.Admit(IPAddress.Loopback, out _) == JoinRequests.Admission.Paused);
         var (_, pausedPage) = await site.GetAsync("/", cookie);
         Check(pausedPage.Contains("name=\"paused\" value=\"no\"><button type=\"submit\" class=\"switch\" role=\"switch\" aria-checked=\"false\" aria-label=\"Requests to join\">", StringComparison.Ordinal), "the switch doesn't show the pause");
         await site.PostAsync("/joins/pause", new Dictionary<string, string> { ["form"] = token, ["paused"] = "no" }, cookie);
@@ -1977,6 +1977,18 @@ internal static partial class ServerPageChecks
             foreach (var form in forms)
                 await chooser.PostAsync("/signin/desktop", new Dictionary<string, string> { ["form"] = form.Token, ["service"] = form.Service, ["account"] = form.Slot }, cookie);
             Check(slots.SequenceEqual(forms.Select(form => (form.Service, (string?)form.Slot))), "a rendered form's slot did not reach the host");
+            // On setup's accounts screen Connect opens the same sign-in and comes back to that screen, which says so and
+            // looks again until the account is there.
+            var (_, setup) = await chooser.GetAsync("/welcome?step=accounts", cookie);
+            var connects = Regex.Matches(setup, "<form method=\"post\" action=\"/signin/desktop\">.*?</form>", RegexOptions.Singleline);
+            Check(connects.Count > 0 && connects.All(form => form.Value.Contains("<input type=\"hidden\" name=\"from\" value=\"welcome\">", StringComparison.Ordinal)), "Connect leaves setup");
+            var opened = (await chooser.PostAsync("/signin/desktop", new Dictionary<string, string> { ["form"] = TokenOf(setup), ["service"] = "instagram", ["account"] = "legacy", ["from"] = "welcome" }, cookie)).Response.Headers.Location?.OriginalString ?? "";
+            Check(opened == "/welcome?step=accounts&done=desktop_sign_in" && slots[^1] == ("instagram", "legacy"), "Connect in setup: " + opened);
+            (_, setup) = await chooser.GetAsync(opened, cookie);
+            Check(setup.Contains("The sign-in opened in Message Link on this PC.", StringComparison.Ordinal) && setup.Contains("content=\"30;url=/welcome?step=accounts&amp;done=desktop_sign_in_watch\"", StringComparison.Ordinal), "setup doesn't follow the sign-in it opened");
+            // It says so once, and goes on looking.
+            (_, setup) = await chooser.GetAsync("/welcome?step=accounts&done=desktop_sign_in_watch", cookie);
+            Check(!setup.Contains("The sign-in opened", StringComparison.Ordinal) && setup.Contains("content=\"30;url=/welcome?step=accounts&amp;done=desktop_sign_in_watch\"", StringComparison.Ordinal), "setup says again that the sign-in opened, or stops looking");
         }
         // A click while a sign-in window is open says so, apart from one that couldn't open; and the Windows page's
         // sign-in asks for no password, which nobody chose there, only where to open it from.
@@ -2011,6 +2023,15 @@ internal static partial class ServerPageChecks
             (_, told) = await busy.GetAsync(location, cookie);
             Check(told.Contains("The existing Google Messages pairing has no stable account identity. Adding another account is unavailable with this pairing.", StringComparison.Ordinal)
                 && !told.Contains("couldn't be opened on this PC", StringComparison.Ordinal), "the account refusal was not said");
+            // The same answers in setup, on its own screen.
+            fields["from"] = "welcome";
+            location = (await busy.PostAsync("/signin/desktop", fields, cookie)).Response.Headers.Location?.OriginalString ?? "";
+            (_, told) = await busy.GetAsync(location, cookie);
+            Check(location == "/welcome?step=accounts&done=account_refused_google_no_identity" && told.Contains("no stable account identity", StringComparison.Ordinal) && !told.Contains("http-equiv=\"refresh\"", StringComparison.Ordinal), "an account refusal in setup: " + location);
+            refusing = null;
+            answer = MessageLink.App.Services.NativeAuthenticationStart.Busy;
+            location = (await busy.PostAsync("/signin/desktop", fields, cookie)).Response.Headers.Location?.OriginalString ?? "";
+            Check(location == "/welcome?step=accounts&done=desktop_sign_in_busy" && (await busy.GetAsync(location, cookie)).Body.Contains("A sign-in is already in progress on this PC.", StringComparison.Ordinal), "a busy click in setup: " + location);
             Check(!(await busy.GetAsync("/?done=account_refused_not-a-word", cookie)).Body.Contains("account_refused", StringComparison.Ordinal), "an unknown refusal word was shown");
             var (_, login) = await busy.GetAsync("/login");
             Check(login.Contains("Sign in to Message Link Server", StringComparison.Ordinal) && login.Contains("Open this page from Message Link on this PC.", StringComparison.Ordinal)

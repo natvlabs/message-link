@@ -63,6 +63,8 @@ internal sealed class ProviderAccountKeptHistory(ProviderAccounts accounts, IKep
             return result;
         }
     }
+    /// <summary>How many messages the accounts' readers hold in memory now, for the memory report. Reads nothing.</summary>
+    internal long HeldMessages => Sources().Select(source => source.Reader).OfType<MessengerKeptHistory>().Sum(reader => (long)reader.HeldMessages);
     public void Warm() { foreach (var source in Sources()) source.Reader.Warm(); }
     public async Task<IReadOnlyList<SearchHit>> SearchAsync(SearchRequest request, CancellationToken cancellationToken)
     {

@@ -143,12 +143,11 @@ internal sealed partial class ServerPage
     // The field a problem is about: marked, and the cursor put in it.
     private static string Invalid(string? field, string id) => field == id ? " aria-invalid=\"true\" autofocus" : "";
 
-    // Where the Backups screen reloads itself while a backup or a check runs, so it shows the end without a click; null
-    // when nothing runs.
-    private const string WatchBackup = "/manage/backups?done=backup_watch", WatchCheck = "/manage/backups?done=check_watch";
+    // How often the card's page looks again while a backup or a check runs.
+    private const int BackupsReload = 2;
 
-    /// <returns>Where the page reloads itself to while a backup or a check runs (<see cref="WatchBackup"/>,
-    /// <see cref="WatchCheck"/>), or null.</returns>
+    /// <returns>Where the page reloads itself to while a backup or a check runs, so it shows the end without a click
+    /// (the walkthrough's screen in setup); null when nothing runs.</returns>
     private async Task<string?> BackupsCardAsync(StringBuilder body, string token, HttpRequest request, CancellationToken cancellationToken)
     {
         var done = request.Query["done"].ToString();
@@ -164,14 +163,14 @@ internal sealed partial class ServerPage
         if (done == "backup_folder" && service.Folder is { } now) body.Append(Notice("Backups go to " + now + " now."));
         else if (FolderWords(done) is { } folderSaid) body.Append(Notice(folderSaid));
         // Elsewhere the page around the card says it.
-        else if (fromSteps && done == "backup_password") body.Append(Notice(DoneWords(done)!));
+        else if (fromSteps && done is "backup_password" or "backup_busy") body.Append(Notice(DoneWords(done)!));
         if (ServerRestore.LastOutcome(service.Paths) is { } outcome && time.GetUtcNow() - outcome.At < TimeSpan.FromDays(2))
             body.Append(Notice(OutcomeWords(outcome)));
         // A reset or a restore chosen while the server could not start again by itself waits for the next start; it can
         // be called off until then.
         if (ServerRestore.Pending(service.Paths) is var waiting and (PendingRestore.ResetWaiting or PendingRestore.PlanWaiting))
             body.Append(Notice(waiting == PendingRestore.ResetWaiting ? "A reset waits for the server to start again." : "A restore waits for the server to start again."))
-                .Append(PendingCancel(token));
+                .Append(PendingCancel(token, fromSteps));
         if (!status.HasFolder)
         {
             body.Append(Para(service.DestinationUnreadable ? "The saved backup location couldn't be read. Choose it again." :
@@ -203,8 +202,8 @@ internal sealed partial class ServerPage
         var idle = !running && !checking;
         // Each button sits in the line it acts on, as one small form.
         string Do(string what, string words) =>
-            "<form method=\"post\" action=\"/backups\"><input type=\"hidden\" name=\"form\" value=\"" + Html(token) + "\"><button type=\"submit\" name=\"do\" value=\"" + what + "\" class=\"quiet\">" + Html(words) + "</button></form>";
-        body.Append("<div class=\"sh\"><h2>Status</h2><span class=\"r\"><a href=\"/manage/backups\">Refresh</a></span></div><div class=\"box\">");
+            FormStart("/backups", token, fromSteps) + "<button type=\"submit\" name=\"do\" value=\"" + what + "\" class=\"quiet\">" + Html(words) + "</button></form>";
+        body.Append("<div class=\"sh\"><h2>Status</h2><span class=\"r\"><a href=\"").Append(Html(BackupsAt(fromSteps))).Append("\">Refresh</a></span></div><div class=\"box\">");
         if (running)
         {
             var percent = (int)Math.Round((progress?.Done ?? 0) * 100);
@@ -213,7 +212,7 @@ internal sealed partial class ServerPage
                 .Append("<span class=\"v\">").Append(percent).Append("%</span></div>");
         }
         body.Append(Row("Daily backups", $"Backs up your conversations, settings and devices once a day, and keeps the last {BackupFolder.Keep}.", status.Enabled ? null : "Off",
-                Switch("/backups", token, status.Enabled, "do", status.Enabled ? "off" : "on", "Daily backups")))
+                Switch("/backups", token, status.Enabled, "do", status.Enabled ? "off" : "on", "Daily backups", before: fromSteps ? Hidden("from", "steps") : "")))
             .Append(Row("Last backup", status.Next is { } next && status.Enabled ? "Next backup " + (next <= time.GetUtcNow() ? "shortly" : When(next)) : null,
                 status.LastGood is { } good ? Ago(good) + " · " + BackupSettings.Size(status.Bytes) : "None yet", status.HasPassword && idle ? Do("now", "Back up now") : null));
         if (status.LastGood is not null)
@@ -234,7 +233,7 @@ internal sealed partial class ServerPage
         else body.Append(Row("Reset this server first", "A backup can only be restored to a server with no accounts signed in. Resetting signs out every account and erases this server.", null,
             "<a class=\"button quiet\" href=\"/reset\">Reset server…</a>"));
         body.Append("</div></section>");
-        return running ? WatchBackup : checking ? WatchCheck : null;
+        return running ? BackupsAt(fromSteps, "backup_watch") : checking ? BackupsAt(fromSteps, "check_watch") : null;
     }
 
     internal static string CheckWords(string check) => check switch
@@ -286,24 +285,26 @@ internal sealed partial class ServerPage
     {
         var (context, form) = (call.Context, call.Form!);
         var service = backups!.Service;
+        var fromSteps = form["from"].ToString() == "steps";
         switch (call.Step.Button)
         {
             case "now":
                 var started = await service.RunAsync(context.RequestAborted).ConfigureAwait(false);
-                Redirect(context.Response, started.Started ? "/manage/backups?done=backup_started" : "/manage/backups?done=backup_busy");
+                Redirect(context.Response, BackupsAt(fromSteps, started.Started ? "backup_started" : "backup_busy"));
                 return;
             case "check":
                 _ = Task.Run(service.CheckNowAsync);
-                Redirect(context.Response, "/manage/backups?done=backup_checking");
+                Redirect(context.Response, BackupsAt(fromSteps, "backup_checking"));
                 return;
             case "cancel":
                 var called = ServerRestore.CancelPending(service.Paths);
                 log($"server page pending cancelled={(called ? "yes" : "no")}");
-                Redirect(context.Response, "/manage/backups");
+                Redirect(context.Response, BackupsAt(fromSteps));
                 return;
             case "on":
             case "off":
-                string AskOff(string? problem) => AskBody(context, "/backups", call.Token, "Turn off daily backups? The backups already made are kept.", "Turn off", problem, does: "off", cancel: "/manage/backups");
+                string AskOff(string? problem) => AskBody(context, "/backups", call.Token, "Turn off daily backups? The backups already made are kept.", "Turn off", problem,
+                    before: fromSteps ? Hidden("from", "steps") : "", does: "off", cancel: BackTo(fromSteps));
                 if (await PasswordAgainAsync(context, form, "Turn off daily backups", AskOff).ConfigureAwait(false) is null) return;
                 try { service.SetEnabled(call.Step.Button == "on"); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -311,11 +312,10 @@ internal sealed partial class ServerPage
                     await PlainAsync(context, 500, "The server couldn't save the backup schedule. Try again.").ConfigureAwait(false);
                     return;
                 }
-                Redirect(context.Response, "/manage/backups");
+                Redirect(context.Response, BackupsAt(fromSteps));
                 return;
             case "folder":
                 var typed = form["folder"].ToString();
-                var fromSteps = form["from"].ToString() == "steps";
                 var (go, pass) = await PasswordForFolderAsync(call, LocationTitle,
                     problem => AskLocation(context, call.Token, typed, "folder", Hidden("folder", typed) + Hidden("via", form["via"].ToString()), fromSteps, problem)).ConfigureAwait(false);
                 if (!go) return;
@@ -330,7 +330,7 @@ internal sealed partial class ServerPage
             case "test":
                 // The location in use, checked as a new choice is; the answer is said on the location screen.
                 var tested = await service.TestDestinationAsync(context.RequestAborted).ConfigureAwait(false);
-                Redirect(context.Response, Address("/backups/location", ("tested", tested), ("from", StepsOf(form["from"].ToString() == "steps"))));
+                Redirect(context.Response, Address("/backups/location", ("tested", tested), ("from", StepsOf(fromSteps))));
                 return;
             case "share_held":
                 await ChooseHeldShareAsync(call).ConfigureAwait(false);
@@ -380,7 +380,7 @@ internal sealed partial class ServerPage
             await PageAsync(context, StatusCodes.Status500InternalServerError, title, Ask("The server couldn't keep the password. Try again.")).ConfigureAwait(false);
             return;
         }
-        Redirect(context.Response, fromSteps ? "/welcome?step=backups&done=backup_password#backups" : "/manage/backups?done=backup_password");
+        Redirect(context.Response, BackupsAt(fromSteps, "backup_password") + (fromSteps ? "#backups" : ""));
     }
 
     // Restore, step one: which backup, its password, and that the old server is off. The file is read whole before
@@ -646,8 +646,8 @@ internal sealed partial class ServerPage
 
     // Calls off a reset or a restore that waits for the next start (Restart answered that the server cannot start
     // itself again).
-    private static string PendingCancel(string token) =>
-        "<form method=\"post\" action=\"/backups\"><input type=\"hidden\" name=\"form\" value=\"" + Html(token) + "\"><button type=\"submit\" name=\"do\" value=\"cancel\" class=\"quiet\">Cancel it</button></form>";
+    private static string PendingCancel(string token, bool fromSteps = false) =>
+        FormStart("/backups", token, fromSteps) + "<button type=\"submit\" name=\"do\" value=\"cancel\" class=\"quiet\">Cancel it</button></form>";
 
     private void ResetCard(StringBuilder body) =>
         body.Append("<section><h2>Reset server</h2><p class=\"quiet\">Signs every account out and deletes everything the server holds, to start again or restore a backup.</p>")

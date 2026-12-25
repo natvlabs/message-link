@@ -801,8 +801,8 @@ internal sealed partial class ServerPage
     private static void Row(StringBuilder body, string name, string value, bool copy = false, bool large = false) =>
         body.Append("<dt>").Append(Html(name)).Append("</dt><dd").Append(copy ? large ? " class=\"copy large\"" : " class=\"copy\"" : "").Append('>').Append(Html(value)).Append("</dd>");
 
-    private static string Form(string action, string token, string button, bool quiet = false) =>
-        $"<form method=\"post\" action=\"{action}\"><input type=\"hidden\" name=\"form\" value=\"{Html(token)}\"><button type=\"submit\"{(quiet ? " class=\"quiet\"" : "")}>{Html(button)}</button></form>";
+    private static string Form(string action, string token, string button, bool quiet = false, string before = "") =>
+        $"<form method=\"post\" action=\"{action}\"><input type=\"hidden\" name=\"form\" value=\"{Html(token)}\">{before}<button type=\"submit\"{(quiet ? " class=\"quiet\"" : "")}>{Html(button)}</button></form>";
 
     private const string Style =
         // In the manner of a settings window: every color is a property set here, the dark set; the light one sets them

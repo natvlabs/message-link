@@ -65,7 +65,7 @@ import com.natvlabs.messagelink.ui.common.WebPages
 // The PC's Message Link Server dialog (src/MessageLink.App/Services/Move/ServerWords.cs, ServerSetup.cs), on the phone: the same steps and the same words,
 // with "this phone" for "this PC". The phone reaches the server through Tailscale first; a typed address stays for a server on the
 // same network and for the sample server on the PC. On screen it is "your Tailscale network", never "tailnet".
-private object JoinWords {
+internal object JoinWords {
     const val Title = "Connect to your Message Link Server"
     // One line, with scanning the way in: the other ways sit under it, each under its own heading.
     const val Intro = "Scan the code on your server's page to connect this phone."
@@ -122,18 +122,20 @@ private object JoinWords {
     fun lockSign(nodeKey: String?) = "tailscale lock sign ${nodeKey ?: "<this phone's key>"}"
     fun joiningAt(address: ServerAddress) = "Server: $address"
 
+    // The server holds this phone's address for 5 minutes after a request that didn't end in joining, so each such ending that says to ask again says when.
     fun failure(e: Throwable): String = when (e) {
         is JoinFailure.Declined -> "The server's owner turned the request away."
-        is JoinFailure.Expired -> "Nobody approved the request within 10 minutes. Ask again when someone can approve it."
+        is JoinFailure.Expired -> "Nobody approved the request within 10 minutes. Wait 5 minutes, then ask again when someone can approve it."
         is JoinFailure.NotOffered -> when {
             e.notHome -> "The server takes requests to join only from its home network. Ask from there."
             e.noApprover -> "Nobody can approve a request on this server yet. Set a password for its page."
+            e.paused -> "Requests to join are turned off on this server. Turn them on under Devices on the server's page, or scan your server's code instead."
             else -> "This server can't take requests to join. Update the server."
         }
         is JoinFailure.Untrusted -> "The server answered in a way Message Link didn't expect, so it stopped and saved nothing. Check the address, then ask again."
-        is JoinFailure.FinishMismatch -> "The finish code didn't match, so nothing was saved. Ask to join again."
-        is JoinFailure.Paced -> "Too many devices are asking to join right now, or this phone just asked. Try again in a minute."
-        is JoinFailure.Failed -> "The server approved this phone but couldn't add it. Ask again, or remove a device the server no longer needs."
+        is JoinFailure.FinishMismatch -> "The finish code didn't match, so nothing was saved. Wait 5 minutes, then ask to join again."
+        is JoinFailure.Paced -> "Too many devices are asking to join, or this phone asked recently. Try again in a minute, or in 5 minutes if its last request was canceled, denied or didn't finish."
+        is JoinFailure.Failed -> "The server approved this phone but couldn't add it. Remove any device the server no longer needs, then ask again in 5 minutes."
         is OpenFailure.WrongCertificate -> "The server answered differently the second time, so Message Link stopped. Ask again."
         is OpenFailure.TooOld -> "This version of Message Link can't talk to that server. Update the server, then try again."
         is OpenFailure, is ConnectionLost -> tailnetWords(e) ?: "Message Link couldn't reach the server. Check the address, and that the server is running."

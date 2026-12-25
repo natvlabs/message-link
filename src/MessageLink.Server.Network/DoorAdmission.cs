@@ -126,8 +126,13 @@ internal static class DoorAdmission
             // so at once, and a device pairs with the printed code.
             if (!request.Trusted()) return DoorDecision.Refuse(Forbidden, "join_not_home");
             if (!request.Approver()) return DoorDecision.Refuse(Conflict, "join_no_approver");
-            return answers.AdmitJoin(request.Source, out var joining) == JoinRequests.Admission.Admitted && joining is not null
-                ? new(DoorWay.Join, Joining: joining) : DoorDecision.Refuse(TooMany, "join_paced");
+            // Requests turned off is the same status with a word: an app that doesn't know the word says to try later.
+            return answers.AdmitJoin(request.Source, out var joining) switch
+            {
+                JoinRequests.Admission.Admitted when joining is not null => new(DoorWay.Join, Joining: joining),
+                JoinRequests.Admission.Paused => DoorDecision.Refuse(TooMany, "join_paused", NetworkPairing.RefusalPaused),
+                _ => DoorDecision.Refuse(TooMany, "join_paced"),
+            };
         }
         return DoorDecision.Refuse(Unauthorized, "token");
     }

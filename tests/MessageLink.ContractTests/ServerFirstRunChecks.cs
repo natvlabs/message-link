@@ -27,6 +27,7 @@ internal static class ServerFirstRunChecks
         await WalkthroughAsync();
         await SkippedStepsAsync();
         await SetupPasswordAsync();
+        await SetupStaysAsync();
         await PhoneAsync();
         await DesktopCodesAsync();
         HuJsonEdits();
@@ -542,6 +543,104 @@ internal static class ServerFirstRunChecks
             finally { Remove(root); }
         }
         Console.WriteLine("PASS The password chosen in setup stands for the steps setup leads through, each back to the walkthrough, only until setup is finished or left by any place in the page's list; then they ask as anywhere else");
+    }
+
+    // Every button on a setup screen answers on that screen, saying how it went: a backup, a check and the schedule, and
+    // what an OAuth client does for the server. Using them neither ends setup nor stands in for the password a phone's
+    // or a PC's code asks for.
+    private static async Task SetupStaysAsync()
+    {
+        var root = NewRoot();
+        var folder = Path.Combine(root, "chosen");
+        Directory.CreateDirectory(folder);
+        var clock = new ManualClock(new(2026, 10, 30, 12, 0, 0, TimeSpan.Zero));
+        var board = new TailnetBoard(true);
+        board.Set(Seen with { State = "NeedsMachineAuth" });
+        const string backupsStep = "/welcome?step=backups", tailscaleStep = "/welcome?step=tailscale";
+        try
+        {
+            await using var site = await Site.StartAsync(root, clock, tailnet: board, tailscale: new TailscaleStandIn(), withBackups: true, grace: TimeSpan.FromMinutes(10));
+            var session = await SetUpAsync(site);
+            static string[] FormsTo(string body, string action) => [.. Regex.Matches(body, "<form method=\"(?:post|get)\" action=\"" + Regex.Escape(action) + "\".*?</form>", RegexOptions.Singleline).Select(form => form.Value)];
+            static bool Asks(string body) => body.Contains("autocomplete=\"current-password\"", StringComparison.Ordinal);
+            static bool From(string form, string mark) => form.Contains("<input type=\"hidden\" name=\"from\" value=\"" + mark + "\">", StringComparison.Ordinal);
+            var token = TokenOf((await site.GetAsync("/welcome", session)).Body);
+            async Task<string> Open(string path) => (await site.GetAsync(path, session)).Body;
+            async Task<(string To, string Body, HttpStatusCode Status)> Post(string path, params (string Name, string Value)[] fields)
+            {
+                var (response, body) = await site.PostAsync(path, fields.Append(("form", token)).ToDictionary(field => field.Item1, field => field.Item2), session);
+                return (response.Headers.Location?.OriginalString ?? "", body, response.StatusCode);
+            }
+
+            // Backups: with no password yet a backup can't start, and the screen says so.
+            Check((await Post("/backups", ("do", "folder"), ("folder", folder), ("from", "steps"))).Status == HttpStatusCode.SeeOther, "the folder");
+            var early = await Post("/backups", ("do", "now"), ("from", "steps"));
+            Check(early.To == backupsStep + "&done=backup_busy" && (await Open(early.To)).Contains("there&#39;s no password yet", StringComparison.Ordinal), "a backup that can't start: " + early.To);
+            await Post("/backups/password", ("backup", "backup password"), ("again", "backup password"), ("from", "steps"));
+            var screen = await Open(backupsStep);
+            var buttons = FormsTo(screen, "/backups");
+            Check(buttons.Length == 2 && buttons.All(form => From(form, "steps")), "Back up now or Daily backups leaves setup");
+            Check(screen.Contains("<a href=\"" + backupsStep + "\">Refresh</a>", StringComparison.Ordinal) && !Regex.IsMatch(screen, "<main>.*href=\"/manage/backups", RegexOptions.Singleline), "Refresh leaves setup");
+            foreach (var turn in new[] { "off", "on" })
+            {
+                var turned = await Post("/backups", ("do", turn), ("from", "steps"));
+                Check(turned.To == backupsStep, "daily backups " + turn + ": " + turned.Status + " " + turned.To);
+            }
+            // The screen follows a backup, then a check, to its end by itself, as Backups in the page's list does.
+            async Task<string> FollowAsync(string button, string starts, string watches)
+            {
+                var began = await Post("/backups", ("do", button), ("from", "steps"));
+                Check(began.To == backupsStep + "&done=" + starts, button + " in setup: " + began.To);
+                var body = await Open(began.To);
+                var again = "content=\"2;url=" + WebUtility.HtmlEncode(backupsStep + "&done=" + watches) + "\"";
+                Check(body.Contains(again, StringComparison.Ordinal), button + " isn't followed in setup");
+                var waited = System.Diagnostics.Stopwatch.StartNew();
+                while ((body = await Open(backupsStep + "&done=" + watches)).Contains("http-equiv=\"refresh\"", StringComparison.Ordinal))
+                {
+                    Check(body.Contains(again, StringComparison.Ordinal) && waited.Elapsed < Waits.Patience, button + " never ended in setup");
+                    await Task.Delay(50);
+                }
+                return body;
+            }
+            Check((await FollowAsync("now", "backup_started", "backup_watch")).Contains("Backup finished.", StringComparison.Ordinal), "the backup's end isn't said in setup");
+            screen = await FollowAsync("check", "backup_checking", "check_watch");
+            Check(screen.Contains(WebUtility.HtmlEncode("Passed · "), StringComparison.Ordinal) && FormsTo(screen, "/backups") is { Length: 3 } all && all.All(form => From(form, "steps")), "the check's end isn't shown in setup, or Check now leaves it");
+            Check((await Post("/backups", ("do", "cancel"), ("from", "steps"))).To == backupsStep, "calling off a waiting reset leaves setup");
+
+            // Tailscale: an OAuth client added (or not), used and removed.
+            var add = FormsTo(await Open(tailscaleStep), "/tailnet/oauth");
+            Check(add.Length == 1 && From(add[0], "welcome"), "Add an OAuth client leaves setup");
+            var adding = await Open("/tailnet/oauth?from=welcome");
+            Check(Asks(adding) && From(FormsTo(adding, "/tailnet/oauth").Single(), "welcome") && adding.Contains("href=\"" + tailscaleStep + "\">Cancel</a>", StringComparison.Ordinal), "the OAuth client's form leaves setup, or asks for no password");
+            clock.Now += PairingCodes.LongestWait;
+            var refused = await Post("/tailnet/oauth", ("client", ClientId), ("secret", ClientSecret), ("from", "welcome"));
+            Check(refused.Status == HttpStatusCode.Unauthorized && From(FormsTo(refused.Body, "/tailnet/oauth").Single(), "welcome") && !File.Exists(Path.Combine(site.Keys, TailscaleAdmin.FileName)), "a client kept without the password");
+            clock.Now += PairingCodes.LongestWait;
+            var saved = await Post("/tailnet/oauth", ("client", ClientId), ("secret", ClientSecret), ("password", Password), ("from", "welcome"));
+            Check(saved.To == tailscaleStep + "&done=tailnet_oauth_saved", "the client saved in setup: " + saved.Status + " " + saved.To);
+            screen = await Open(saved.To);
+            Check(screen.Contains("OAuth client saved.", StringComparison.Ordinal) && new[] { "/tailnet/fix", "/tailnet/oauth/remove" }.All(action => FormsTo(screen, action) is [var form] && From(form, "welcome")), "Fix it for me or Remove leaves setup");
+            var report = await Post("/tailnet/fix", ("from", "welcome"));
+            Check(report.Status == HttpStatusCode.OK && report.Body.Contains("<a href=\"" + tailscaleStep + "\">Back to setup</a>", StringComparison.Ordinal) && !report.Body.Contains("Back to Remote access", StringComparison.Ordinal), "Fix it for me's report leaves setup");
+            var removed = await Post("/tailnet/oauth/remove", ("from", "welcome"));
+            Check(removed.To == tailscaleStep + "&done=tailnet_oauth_removed" && (await Open(removed.To)).Contains("The OAuth client was removed", StringComparison.Ordinal), "the client removed in setup: " + removed.To);
+
+            // None of it left setup, whose password still stands for its own steps; a device's code asks all the same.
+            Check(!Asks(await Open("/tailnet/signout?from=welcome")), "a setup button ended setup");
+            var codes = site.Shown.Count("^server pairing code=");
+            foreach (var path in new[] { "/phone", "/pair" })
+            {
+                clock.Now += PairingCodes.LongestWait;
+                var code = await Post(path, ("from", "welcome"));
+                Check(code.Status == HttpStatusCode.Unauthorized && Asks(code.Body) && site.Shown.Count("^server pairing code=") == codes, path + " gave a code without the password: " + code.Status);
+            }
+            // Still on the screen when setup's password has run out: turning backups off asks, and either answer stays.
+            clock.Now += TimeSpan.FromHours(1);
+            var ask = await Post("/backups", ("do", "off"), ("from", "steps"));
+            Check(ask.Status == HttpStatusCode.Unauthorized && From(FormsTo(ask.Body, "/backups").Single(), "steps") && ask.Body.Contains("href=\"" + backupsStep + "#backups\">Cancel</a>", StringComparison.Ordinal), "turning backups off asks outside setup: " + ask.Status);
+        }
+        finally { Remove(root); }
+        Console.WriteLine("PASS Every button on a setup screen answers there: Back up now and Check now are followed to their end, Daily backups, Refresh and a waiting reset stay, and so do an OAuth client added, used and removed; a phone's and a PC's code still ask for the password");
     }
 
     // ---- The walkthrough and the checklist ----

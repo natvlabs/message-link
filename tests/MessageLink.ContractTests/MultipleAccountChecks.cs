@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+using MessageLink.WindowsPlatform;
 using MessageLink.App.Services.GoogleVoice;
 using MessageLink.App;
 using System.Text.Json;
@@ -42,6 +44,7 @@ internal static class MultipleAccountChecks
     public static async Task RunAsync()
     {
         await CancelledRemovalAsync();
+        await KeptHistoryCountedAsync();
         var sample = new MessageLink.SampleServer.SampleWorld(multipleAccounts: true);
         Check(sample.AddedAccounts.Count == 3 && sample.AddedAccounts.All(a => sample.Summaries().Any(c => c.AccountId == a.Id)));
         var draftA = new AccountNamespace(new string('a', 32)).Qualify("messenger:same");
@@ -481,6 +484,47 @@ internal static class MultipleAccountChecks
         Check(archive.Entries.All(e => !e.FullName.Contains("session") && !e.FullName.Contains("credentials") && !e.FullName.Contains("e2ee")));
         Console.WriteLine("PASS Account backup keeps immutable registry bindings, excludes session/device files and reports a missing saved Messenger export as incomplete");
     }
+    // The memory report's count of Messenger's kept history is every account's, as the search reads them: none until a
+    // search has loaded any, then the first account's and an added one's together, and a removed account's no more.
+    private static async Task KeptHistoryCountedAsync()
+    {
+        await using var set = await AccountSet.OpenAsync();
+        static MessengerKeptAccount Store(string self, string path)
+        {
+            var account = new MessengerKeptAccount(self, path, MessengerKeptAccount.StoreKey(self));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            MessengerHistorySearchChecks.CreateStore(path, account.OwnerKey, 0);
+            return account;
+        }
+        var first = Store("100001", Path.Combine(set.Root, "first", "messages.db"));
+        var added = await set.Pool.AddAsync("messenger");
+        var backend = added.MessengerOf()!;
+        // The added account is known by the conversation list saved beside its session.
+        var list = Path.Combine(Path.GetDirectoryName(backend.SessionFile)!, "chats.protected");
+        Directory.CreateDirectory(Path.GetDirectoryName(list)!);
+        await File.WriteAllBytesAsync(backend.SessionFile, await set.Protector.ProtectAsync("{\"cookies\":{\"c_user\":\"202\"}}"u8.ToArray()));
+        MessengerChat[] chats = [new("1", "Someone", [new("202", "Me", true, "202"), new("303", "Someone", false, "303")], "", DateTimeOffset.UnixEpoch, false, false)];
+        await File.WriteAllBytesAsync(list, await set.Protector.ProtectAsync(JsonSerializer.SerializeToUtf8Bytes(chats)));
+        await backend.GetChatsAsync();
+        Check(backend.SelfId == "202", "the fixture's added account isn't known");
+        Store("202", added.Slot.PathFor("Messenger", "accounts", MessengerKeptAccount.StoreKey("202"), "messages.db"));
+
+        MessengerKeptHistory Reader() => new(() => first, _ => null, _ => { }, new MessengerSealedCells());
+        var birthdays = new SearchRequest("birthday", SearchKind.Messages);
+        var alone = Reader();
+        await alone.SearchAsync(birthdays, default);
+        var kept = new ProviderAccountKeptHistory(set.Pool, Reader(), new MessengerSealedCells(), _ => { });
+        using var none = new ServiceCollection().BuildServiceProvider();
+        var report = new ServerDiagnosticsSource(none) { KeptHistory = kept };
+        long? Held() => report.Read().Holdings.SingleOrDefault(holding => holding.Name == "messenger_kept")?.Count;
+        Check(Held() == 0, "kept history before a search: " + Held());
+        await kept.SearchAsync(birthdays, default);
+        Check(alone.HeldMessages > 0 && Held() == 2 * alone.HeldMessages, $"kept history over two accounts: {Held()} of {2 * alone.HeldMessages}");
+        await set.Pool.RemoveAsync(added.Registration.Key);
+        Check(Held() == alone.HeldMessages, "kept history after a removal: " + Held());
+        Console.WriteLine("PASS The memory report counts Messenger's kept history over the first account and each added one, once a search has loaded it, and lets a removed account's go");
+    }
+
     private static void Check(bool value, string? what = null) { if (!value) throw new Exception("Multiple-account contract failed." + (what is null ? "" : " " + what)); }
     // A saved Messenger session in the original slot that can't say whose it is (not a session, no cookies, no account
     // cookie or one with no value) keeps the slot for that account: another account's sign-in is refused, and the same

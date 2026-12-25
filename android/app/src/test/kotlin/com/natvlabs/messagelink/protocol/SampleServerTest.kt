@@ -42,6 +42,13 @@ class SampleServerTest {
         val path = System.getenv("MESSAGES_SAMPLE_SERVER")
         assumeTrue("MESSAGES_SAMPLE_SERVER names no sample server; run android/Test-Protocol.ps1", path != null && File(path).exists())
         folder = Files.createTempDirectory("messages-sample-kotlin").toFile()
+        launch(path)
+    }
+
+    // The server on the test's own folder, which it keeps when it is started again.
+    private fun launch(path: String = System.getenv("MESSAGES_SAMPLE_SERVER")) {
+        lines.clear()
+        port = 0
         val process = ProcessBuilder(path, "--data", folder.absolutePath, "--port", "0").redirectErrorStream(true).start()
         server = process
         Thread {
@@ -55,10 +62,14 @@ class SampleServerTest {
         }
     }
 
-    @After
-    fun stop() {
+    private fun halt() {
         server?.destroy()
         server?.waitFor(5, TimeUnit.SECONDS)
+    }
+
+    @After
+    fun stop() {
+        halt()
         if (::folder.isInitialized) folder.deleteRecursively()
     }
 
@@ -136,6 +147,16 @@ class SampleServerTest {
         } finally {
             connection.close()
         }
+    }
+
+    // Requests to join turned off on the server's page, which the server keeps over a restart as this file: the phone hears that, not that it asked too soon.
+    @Test
+    fun saysThatRequestsToJoinAreTurnedOff() = runBlocking {
+        halt()
+        File(folder, "join-requests-paused").writeText("paused")
+        launch()
+        val refused = runCatching { join() }.exceptionOrNull()
+        assertTrue("requests turned off were read as: $refused", refused is JoinFailure.NotOffered && refused.paused && !refused.notHome && !refused.noApprover)
     }
 
     @Test

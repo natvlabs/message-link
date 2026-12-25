@@ -91,7 +91,7 @@ internal sealed partial class ServerPage
         "push_on" => "Notifications are on. Phones with Message Link open sign up now, the others when Message Link on them next connects. Send a test below to be sure.",
         "push_on_unchecked" => "Notifications are on, but the server couldn't reach Google to check the key just now. Send a test below; if it doesn't arrive, add the files again.",
         // The Backups screen shows a backup or a check running, and its end, by itself.
-        "backup_started" or "backup_checking" or "backup_watch" or "check_watch" => null,
+        "backup_started" or "backup_checking" or "backup_watch" or "check_watch" or DesktopSignInWatch => null,
         "backup_busy" => "A backup is already running, or there's no password yet.",
         "backup_password" => "The backup password is set. Keep it safe: without it the backups can't be read.",
         "desktop_sign_in" => "The sign-in opened in Message Link on this PC.",
@@ -150,9 +150,9 @@ internal sealed partial class ServerPage
                 break;
             case "/manage/backups" when backups is not null:
                 title = "Backups";
-                // Only while a backup or a check runs, every 2 seconds, so it shows the end by itself.
+                // Only while a backup or a check runs, so it shows the end by itself.
                 watchTo = await BackupsCardAsync(card, token, context.Request, context.RequestAborted).ConfigureAwait(false);
-                refresh = watchTo is null ? null : 2;
+                refresh = watchTo is null ? null : BackupsReload;
                 break;
             case "/manage/storage" when storage is not null:
                 title = "Storage";
@@ -230,8 +230,9 @@ internal sealed partial class ServerPage
     private static string MenuNote(string text) => "<p>" + Html(text).Replace("&#39;", "'", StringComparison.Ordinal) + "</p>";
 
     // A switch: a form of one button that says which way it is and turns it the other way, by posting `name=value`.
-    private static string Switch(string action, string token, bool on, string name, string value, string label) =>
-        "<form method=\"post\" action=\"" + action + "\"><input type=\"hidden\" name=\"form\" value=\"" + Html(token) + "\"><input type=\"hidden\" name=\"" + name + "\" value=\"" + Html(value) + "\">"
+    // `before`: fields the form also carries.
+    private static string Switch(string action, string token, bool on, string name, string value, string label, string before = "") =>
+        "<form method=\"post\" action=\"" + action + "\"><input type=\"hidden\" name=\"form\" value=\"" + Html(token) + "\">" + before + "<input type=\"hidden\" name=\"" + name + "\" value=\"" + Html(value) + "\">"
         + "<button type=\"submit\" class=\"switch\" role=\"switch\" aria-checked=\"" + (on ? "true" : "false") + "\" aria-label=\"" + Html(label) + "\"><span></span></button></form>";
 
     /// <summary>

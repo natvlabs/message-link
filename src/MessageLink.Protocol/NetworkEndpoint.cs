@@ -22,13 +22,15 @@ public static class NetworkPairing
     /// <summary>The upgrade header that carries the pairing code, in place of <c>Authorization</c>.</summary>
     public const string Header = "X-Messages-Pair";
     /// <summary>
-    /// The header a refusal of a token names its reason in, when it has one a device should say:
+    /// The header a refusal names its reason in, when it has one a device should say: on a refused token,
     /// <see cref="RefusalRestored"/>, the server was restored from a backup made before this device joined (or the
-    /// restore forgot it), so it asks to join again. Any server version may send it; a device that does not know it
-    /// reads it as a plain refused token.
+    /// restore forgot it), so it asks to join again; on a refused request to join, <see cref="RefusalPaused"/>, the
+    /// server's owner turned requests to join off, so waiting doesn't help. Any server version may send it; a device
+    /// that does not know the word reads the status alone.
     /// </summary>
     public const string RefusalHeader = "X-Messages-Refusal";
     public const string RefusalRestored = "restored";
+    public const string RefusalPaused = "paused";
     /// <summary>The longest device name a server keeps; a longer one is cut.</summary>
     public const int MaxDeviceName = 64;
 
@@ -198,13 +200,15 @@ public sealed class JoinExpiredException() : TimeoutException("Nobody answered t
 public sealed class JoinUntrustedException() : IOException("The server's answer to the request to join could not be trusted.");
 
 /// <summary>The server takes no requests to join, or has nobody who could approve one yet.</summary>
-public sealed class JoinNotOfferedException(bool noApprover = false, bool notHome = false) : NotSupportedException("The server does not take requests to join.")
+public sealed class JoinNotOfferedException(bool noApprover = false, bool notHome = false, bool paused = false) : NotSupportedException("The server does not take requests to join.")
 {
     /// <summary>The server takes requests but has no device and no page to approve one (a first device pairs with the
     /// code the server printed).</summary>
     public bool NoApprover { get; } = noApprover;
     /// <summary>The server takes requests only from its home network, and this device asked from elsewhere.</summary>
     public bool NotHome { get; } = notHome;
+    /// <summary>The server's owner turned requests to join off; a pairing code still works.</summary>
+    public bool Paused { get; } = paused;
 }
 
 /// <summary>What a device that asked to join and was let in keeps: its id, its token and the server's certificate as it
@@ -371,8 +375,8 @@ public static class NetworkEndpoint
     /// Returns the device's id and token and the certificate to pin once approved, after <paramref name="keep"/> has
     /// kept them and the server was told so (a device that does not say so is removed again; <paramref name="keep"/>
     /// throwing ends the request that way). Throws <see cref="JoinDeclinedException"/>,
-    /// <see cref="JoinExpiredException"/>, <see cref="JoinNotOfferedException"/> (a server that takes no requests, or
-    /// one with nobody to approve), <see cref="Core.Backend.BackendException"/> with
+    /// <see cref="JoinExpiredException"/>, <see cref="JoinNotOfferedException"/> (a server that takes no requests, has
+    /// them turned off, or has nobody to approve one), <see cref="Core.Backend.BackendException"/> with
     /// <see cref="ProtocolClient.VersionSentence"/> (a server older than <see cref="ProtocolVersion.OldestServer"/>),
     /// <see cref="PairingPacedException"/> (the server holds as many requests as it takes, or this address asked too
     /// recently), <see cref="JoinUntrustedException"/>, <see cref="InvalidOperationException"/> with
@@ -595,11 +599,11 @@ public static class NetworkEndpoint
     private static Exception? Refusal(ClientWebSocket client, Exception ex, bool mismatch, CancellationToken cancellationToken)
     {
         var status = client.HttpStatusCode;
-        var restored = client.HttpResponseHeaders?.TryGetValue(NetworkPairing.RefusalHeader, out var words) == true && words.Contains(NetworkPairing.RefusalRestored);
+        bool Says(string word) => client.HttpResponseHeaders?.TryGetValue(NetworkPairing.RefusalHeader, out var words) == true && words.Contains(word);
         if (mismatch) return new CertificateMismatchException();
-        if (status == HttpStatusCode.Unauthorized && restored) return new ServerRestoredException();
+        if (status == HttpStatusCode.Unauthorized && Says(NetworkPairing.RefusalRestored)) return new ServerRestoredException();
         if (status == HttpStatusCode.Unauthorized) return new UnauthorizedAccessException("The server refused the token.");
-        if (status == HttpStatusCode.TooManyRequests) return new PairingPacedException();
+        if (status == HttpStatusCode.TooManyRequests) return Says(NetworkPairing.RefusalPaused) ? new JoinNotOfferedException(paused: true) : new PairingPacedException();
         // Only a join connection is answered 409 (the server has nobody, no paired device and no page, who could
         // approve it) or 403 (it asked from outside the home network).
         if (status == HttpStatusCode.Conflict) return new JoinNotOfferedException(noApprover: true);
