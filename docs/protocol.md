@@ -735,10 +735,10 @@ conversation.
 | --- | --- | --- | --- |
 | `revision` | string | yes | Commit it with what was applied. |
 | `reset` | boolean | yes | `messages` are the newest, oldest first, and replace the copy. |
-| `messages` | [ChatMessage](#chatmessage)[] | yes | On a reset, the newest messages; otherwise the messages changed after `since`, oldest change first. A changed message older than the copy's oldest is one the client hasn't read yet: leave it. When nothing lies before the copy (its reset's `moreOlder` was false, or an older page ended with none), the copy is the whole conversation, so put the message in. |
+| `messages` | [ChatMessage](#chatmessage)[] | yes | On a reset, the newest messages; otherwise the messages changed after `since`, oldest change first. A changed message older than the copy's oldest is one the client hasn't read yet: leave it. When nothing lies before the copy (its reset's `moreOlder` was false, or an older page ended with none), the copy is the whole conversation, so put the message in. Go by the copy as it was before this answer, whatever `complete` says. |
 | `removed` | string[] | yes | Ids of messages that went. |
 | `moreOlder` | boolean | yes | Something lies before the oldest message of a reset. |
-| `complete` | boolean | yes | The service has nothing older at all. |
+| `complete` | boolean | yes | The service has nothing older at all, as far as the server knows. It can turn false again. A copy with nothing before it then has more, to read with `history.older`. |
 
 | HistoryOlderParams | Type | Required | Meaning |
 | --- | --- | --- | --- |

@@ -13,6 +13,7 @@ import org.junit.Test
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -52,17 +53,26 @@ class WholeHistoryTest {
     fun aCopyWithNothingBeforeItTakesWhatIsOlder() {
         val table = Json.parseToJsonElement(File("../../tests/MessageLink.ContractTests/Fixtures/thread-copy-cases.json").readText()).jsonObject
         val cases = table.getValue("applied").jsonArray.map { it.jsonObject }
-        assertTrue("the table is there", cases.size >= 7)
+        val syncs = table.getValue("syncs").jsonArray.map { it.jsonObject }
+        assertTrue("the table is there", cases.size >= 7 && syncs.size >= 6)
+        fun name(case: JsonObject) = case.getValue("name").jsonPrimitive.content
+        fun messages(case: JsonObject, key: String) = case.getValue(key).jsonArray.map { minute -> minute.jsonPrimitive.content.toLong().let { m("m$it", it) } }
+        fun ids(case: JsonObject, key: String) = messages(case, key).map { it.id }
+        fun says(case: JsonObject, key: String) = case[key]?.jsonPrimitive?.boolean ?: false
+        fun copy(case: JsonObject) = KeptConversation(messages(case, "copy"), null, says(case, "more"), revision = "e1.4")
         for (case in cases) {
-            val name = case.getValue("name").jsonPrimitive.content
-            fun messages(key: String) = case.getValue(key).jsonArray.map { minute -> minute.jsonPrimitive.content.toLong().let { m("m$it", it) } }
-            val copy = KeptConversation(messages("copy"), null, case.getValue("more").jsonPrimitive.boolean, revision = "e1.4")
-            val removed = messages("removed").map { it.id }
-            val now = messages("now").map { it.id }
-            val change = HistoryChange(chatId = "c", from = "e1.4", to = "e1.7", messages = messages("changed"), removed = removed)
-            assertEquals("$name, a change", now, ThreadCopy.taking(copy, change)!!.messages.map { it.id })
-            val answer = HistorySyncResult(revision = "e1.7", messages = messages("changed"), removed = removed)
-            assertEquals("$name, a sync", now, ThreadCopy.syncedKept(copy, "e1.4", answer)!!.messages.map { it.id })
+            val change = HistoryChange(chatId = "c", from = "e1.4", to = "e1.7", messages = messages(case, "changed"), removed = ids(case, "removed"))
+            assertEquals("${name(case)}, a change", ids(case, "now"), ThreadCopy.taking(copy(case), change)!!.messages.map { it.id })
+            val answer = HistorySyncResult(revision = "e1.7", messages = messages(case, "changed"), removed = ids(case, "removed"))
+            assertEquals("${name(case)}, a sync", ids(case, "now"), ThreadCopy.syncedKept(copy(case), "e1.4", answer)!!.messages.map { it.id })
+        }
+        // And whether there is more before the copy once a sync has answered.
+        for (case in syncs) {
+            val answer = HistorySyncResult(revision = "e1.7", reset = says(case, "reset"), messages = messages(case, "changed"), moreOlder = says(case, "moreOlder"),
+                complete = says(case, "complete"))
+            val next = ThreadCopy.syncedKept(copy(case), "e1.4", answer)!!
+            assertEquals(name(case), ids(case, "now"), next.messages.map { it.id })
+            assertEquals(name(case), says(case, "nowMore"), next.hasMore)
         }
     }
 

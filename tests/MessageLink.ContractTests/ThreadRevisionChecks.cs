@@ -14,7 +14,8 @@ internal static class ThreadRevisionChecks
         var changes = file.RootElement.GetProperty("changes").EnumerateArray().ToArray();
         var answers = file.RootElement.GetProperty("answers").EnumerateArray().ToArray();
         var applied = file.RootElement.GetProperty("applied").EnumerateArray().ToArray();
-        Check(changes.Length >= 15 && answers.Length >= 4 && applied.Length >= 7, "the table is there");
+        var syncs = file.RootElement.GetProperty("syncs").EnumerateArray().ToArray();
+        Check(changes.Length >= 15 && answers.Length >= 4 && applied.Length >= 7 && syncs.Length >= 6, "the table is there");
         foreach (var item in changes)
         {
             var name = item.GetProperty("name").GetString()!;
@@ -34,16 +35,30 @@ internal static class ThreadRevisionChecks
         }
         foreach (var item in applied)
         {
-            ChatMessage[] Messages(string property) => [.. item.GetProperty(property).EnumerateArray().Select(minute => Message(minute.GetInt32()))];
-            var change = new HistoryChange("chat", "e1.4", "e1.7", Messages("changed"), [.. Messages("removed").Select(message => message.Id)]);
-            var (_, next) = ThreadCopies.Taking(new([.. Messages("copy")], "e1.4", item.GetProperty("more").GetBoolean()), change, 100);
-            var now = string.Join(",", next.Messages.Select(message => message.Id));
-            Check(now == string.Join(",", Messages("now").Select(message => message.Id)), $"{item.GetProperty("name").GetString()}: {now}");
+            string[] removed = [.. Messages(item, "removed").Select(message => message.Id)];
+            MessageLink.Protocol.ThreadState copy = new([.. Messages(item, "copy")], "e1.4", item.GetProperty("more").GetBoolean());
+            Holds(item, "a change", ThreadCopies.Taking(copy, new("chat", "e1.4", "e1.7", Messages(item, "changed"), removed), 100).Next.Messages);
+            Holds(item, "a sync", ThreadCopies.Synced(copy, new("e1.7", false, Messages(item, "changed"), removed, false, false)).Messages);
+        }
+        foreach (var item in syncs)
+        {
+            bool Says(string what) => item.TryGetProperty(what, out var value) && value.GetBoolean();
+            var next = ThreadCopies.Synced(new([.. Messages(item, "copy")], "e1.4", Says("more")), new("e1.7", Says("reset"), Messages(item, "changed"), [], Says("moreOlder"), Says("complete")));
+            Holds(item, "a sync", next.Messages);
+            Check(next.MoreOlder == Says("nowMore") && next.Revision == "e1.7", $"{item.GetProperty("name").GetString()}: more is {next.MoreOlder}");
         }
         // Every copy on the PC takes changes by it: the copies follow the one rule, and nothing else compares revisions.
         var copies = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "MessageLink.Protocol", "ThreadCopies.cs"));
         Check(copies.Contains("ThreadRevision.Take(", StringComparison.Ordinal), "the copies take changes by a rule of their own");
-        Console.WriteLine($"PASS A thread copy takes a change by the one table the phone holds too ({changes.Length} changes, what {applied.Length} put in, {answers.Length} sync answers)");
+        Console.WriteLine($"PASS A thread copy takes a change by the one table the phone holds too ({changes.Length} changes, what {applied.Length} put in, {answers.Length + syncs.Length} sync answers)");
+    }
+
+    private static ChatMessage[] Messages(JsonElement item, string property) => [.. item.GetProperty(property).EnumerateArray().Select(minute => Message(minute.GetInt32()))];
+
+    private static void Holds(JsonElement item, string taken, IEnumerable<ChatMessage> messages)
+    {
+        var now = string.Join(",", messages.Select(message => message.Id));
+        Check(now == string.Join(",", Messages(item, "now").Select(message => message.Id)), $"{item.GetProperty("name").GetString()}, {taken}: {now}");
     }
 
     private static ChatMessage Message(int minute) => new("m" + minute, "chat", "p", "Synthetic", DateTimeOffset.UnixEpoch.AddMinutes(minute), minute.ToString("D4"), "Synthetic", "text",

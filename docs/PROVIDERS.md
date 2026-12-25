@@ -344,6 +344,21 @@ and needs a registered device.
 - A history fetch in direction 0 excludes its reference message. Anchored at that expired video, it returned 20 text
   messages and no blob rows. Anchored at the video's closest newer neighbor, it renewed the video's address, and the
   whole file downloaded.
+- Facebook answers a history fetch with about 20 messages before the one it names, normally over the socket and not in
+  the reply. It ignores a fetch that gives only a time. Some of the rows have an id and a time and nothing to draw. So
+  neither a short page nor an empty reply shows where a conversation starts.
+- The helper alone says whether a conversation has older messages (`moreBefore` in `store.go`). It says no only when
+  Facebook accepted a fetch from the oldest message known, the connection held, and nothing came within 1.2 s. An older
+  message arriving later undoes that. A failed, refused or cut off fetch leaves it open, and the page is refused with
+  `history_failed` when there is nothing to show for it.
+  - An encrypted conversation ends at the oldest message held, because Facebook is never asked for its history.
+  - The background walk marks a conversation as finished by the same rule and never asks about it again.
+  - The server keeps the answer. When an older message turns up in a conversation it holds as whole, it reopens it and
+    asks Facebook nothing until someone scrolls there.
+  - A slow answer still looks like silence. Such a conversation stays closed until one of its older messages arrives.
+  - A server restored from a backup can hold more of a conversation than its new helper does. Scrolling back past what
+    the server holds then fails while the helper reads back to there, at most four fetches (about 80 messages) a try.
+    The Windows app says it couldn't load earlier messages, and trying again goes on from there.
 - The server can keep completed Messenger video and file downloads in the same 2 GB as Google Messages videos.
   Only fresh Lightspeed rows for an ordinary conversation, message and original blob can authorize a copy.
   A file supplied only at the preview address must match the original size and media type.
@@ -409,6 +424,11 @@ and needs a registered device.
 - An encrypted thread read while the encrypted connection is away sends the thread watermark alone
   (`mark read chat= encrypted offline thread only`). Whether that clears the web is unseen.
 - What `SendStatusV2` values mean. The log line is `send status seen value=N outgoing=`.
+- Whether Facebook's message ranges say where a conversation starts. `LSInsertNewMessageRange` has a "more before" flag,
+  and `LSUpdateExistingMessageRange` has two flags that upstream reads as closing one end of a range. Nothing is decided
+  by them yet. The `range chat=` lines in helper.log show the flags, whether the range starts at the oldest message
+  known and how many messages came with it. Compare them with `outcome=quiet` and `outcome=older` on the `history chat=`
+  lines.
 - How participants are addressed for quotes and reactions in encrypted groups.
 - Whether Facebook accepts a reaction outside its six, in ordinary and encrypted threads. The app offers any emoji, and
   this is untried live. A refusal logs `react refused:`.

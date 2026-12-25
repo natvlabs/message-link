@@ -1,5 +1,5 @@
 {
-  "about": "What a thread copy at a revision does with one change of the server's whole history, and whether it is already past a sync's answer. A revision is <epoch>.<number>. Held by the PC's ThreadRevision (ThreadRevisionChecks) and the phone's WholeHistory (WholeHistoryTest), so the two never disagree. take is follows (take it, then be at after), holds (already has it) or behind (ask what was missed at the next read). applied: what the messages of a change do to a copy that takes it, each message named by the minute it was sent. more says whether the copy knows of anything older than its oldest: a change older than that is left to the page that holds it, but a copy with nothing older is the whole conversation, and takes it.",
+  "about": "What a thread copy at a revision does with one change of the server's whole history, and whether it is already past a sync's answer. A revision is <epoch>.<number>. Held by the PC's ThreadRevision (ThreadRevisionChecks) and the phone's WholeHistory (WholeHistoryTest), so the two never disagree. take is follows (take it, then be at after), holds (already has it) or behind (ask what was missed at the next read). applied: what the messages of a change do to a copy that takes it, each message named by the minute it was sent. more says whether the copy knows of anything older than its oldest: a change older than that is left to the page that holds it, but a copy with nothing older is the whole conversation, and takes it. syncs: the same for a sync's answer, with whether the copy knows of anything older afterwards (nowMore): a service can turn out to have more than it said, and the server then no longer calls the conversation whole (complete).",
   "changes": [
     { "name": "at the change's start", "copy": "e1.4", "change": { "from": "e1.4", "to": "e1.7" }, "take": "follows", "after": "e1.7" },
     { "name": "inside the change", "copy": "e1.5", "change": { "from": "e1.4", "to": "e1.7" }, "take": "follows", "after": "e1.7" },
@@ -34,5 +34,13 @@
     { "name": "a newer answer", "copy": "e1.5", "answer": "e1.7", "ahead": false },
     { "name": "another run", "copy": "e0.9", "answer": "e1.7", "ahead": false },
     { "name": "no revision", "copy": null, "answer": "e1.7", "ahead": false }
+  ],
+  "syncs": [
+    { "name": "nothing changed", "copy": [3, 4], "more": false, "changed": [], "complete": true, "now": [3, 4], "nowMore": false },
+    { "name": "nothing before the copy, and the server knows of more now", "copy": [3, 4], "more": false, "changed": [], "complete": false, "now": [3, 4], "nowMore": true },
+    { "name": "nothing before the copy, and another device read some of what there is", "copy": [3, 4], "more": false, "changed": [2], "complete": false, "now": [2, 3, 4], "nowMore": true },
+    { "name": "nothing before the copy, and another device read all there is", "copy": [3, 4], "more": false, "changed": [1, 2], "complete": true, "now": [1, 2, 3, 4], "nowMore": false },
+    { "name": "more before the copy, of a conversation the server has whole", "copy": [3, 4], "more": true, "changed": [1, 5], "complete": true, "now": [3, 4, 5], "nowMore": true },
+    { "name": "a start over", "copy": [1, 2], "more": false, "reset": true, "changed": [3, 4], "moreOlder": true, "complete": false, "now": [3, 4], "nowMore": true }
   ]
 }

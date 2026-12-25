@@ -110,13 +110,14 @@ internal static class ConversationOwnersChecks
         }
         // What each service says of itself to the server's whole history: only Instagram's reads cost a budget, its own
         // sends go unannounced, and its events name only the newest of what arrived; neither it nor Google Voice says a
-        // message was removed elsewhere; Hermes's threads are kept on this server. An id no service owns reads as a
-        // plain service.
+        // message was removed elsewhere; Hermes's threads are kept on this server; only Messenger's older pages are asked
+        // for by a time. An id no service owns reads as a plain service.
         var router = new MessagingRouter(owners);
         var instagramFacts = new HistoryFacts(ReadsCostBudget: true, EchoesOwnSends: false, EventsNameEveryArrival: false, AnnouncesRemovals: false);
         foreach (var (id, tag) in table)
             Check(router.FactsOf(id) == (tag == ServiceTags.Instagram ? instagramFacts : tag == ServiceTags.Hermes ? new HistoryFacts(KeptOnServer: true)
-                : tag == ServiceTags.GoogleVoice ? new HistoryFacts(AnnouncesRemovals: false) : HistoryFacts.Plain), "facts " + id);
+                : tag == ServiceTags.GoogleVoice ? new HistoryFacts(AnnouncesRemovals: false) : tag == ServiceTags.Messenger ? new HistoryFacts(PagesFromTime: true)
+                : HistoryFacts.Plain), "facts " + id);
         Check(router.FactsOf("merged:x") == HistoryFacts.Plain && router.TryTakeUnaskedRead("merged:x") && router.TryTakeUnaskedRead("messenger:1"), "plain reads cost no budget");
         // The names a person reads, unchanged.
         Check(ServiceTags.All.Select(tag => tag.Name).SequenceEqual(["Google Messages", "Messenger", "Google Voice", "Instagram", "Hermes"]));

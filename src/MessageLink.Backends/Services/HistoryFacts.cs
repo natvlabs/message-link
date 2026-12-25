@@ -21,8 +21,12 @@ namespace MessageLink.App.Services;
 /// <param name="AnnouncesRemovals">Announces a message taken back or deleted elsewhere. Where one does not (Instagram's
 /// unsends, Google Voice's deletions), only a read shows it, and the newest message, which no page can span, is taken as
 /// gone once two reads agree.</param>
+/// <param name="PagesFromTime">An older page is asked for by a message's time, in Unix milliseconds, and nothing older
+/// is known only by the service bringing nothing (Messenger). A cursor can be made of any message held, so a
+/// conversation called whole is read further back again once an older message turns up, and a newest page that stops
+/// short of what is held never replaces it.</param>
 public sealed record HistoryFacts(bool ReadsCostBudget = false, bool EchoesOwnSends = true, bool EventsNameEveryArrival = true, bool KeptOnServer = false,
-    bool AnnouncesRemovals = true)
+    bool AnnouncesRemovals = true, bool PagesFromTime = false)
 {
     public static HistoryFacts Plain { get; } = new();
 }

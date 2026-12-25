@@ -90,7 +90,7 @@ internal static class MessengerFixChecks
         await SavedListBesideConnectAsync();
         await ArrivedCardsSayTheyArrivedAsync();
         await NewChatOpensTheChosenAsync();
-        await PageCutToFitGoesOnAsync();
+        await PageEndsWhereTheHelperSaysAsync();
     }
 
     // A conversation is asked for before Messenger has connected, so the list saved last time is read. The read is held
@@ -165,32 +165,33 @@ internal static class MessengerFixChecks
         Console.WriteLine("PASS a card asked for as its Messenger message arrives says so to the helper, one for the open conversation does not, and none is asked with previews off");
     }
 
-    // The helper leaves older messages out of a page of very long ones, so a page shorter than what was asked for isn't
-    // always the last. The helper is a stand-in.
-    private static async Task PageCutToFitGoesOnAsync()
+    // Only the helper knows whether a page is the last: it can be short with more before it (cut to fit its reply, or an
+    // ask that brought nothing yet), and full with none. The helper is a stand-in.
+    private static async Task PageEndsWhereTheHelperSaysAsync()
     {
         var root = Path.Combine(Path.GetTempPath(), "messages-messenger-cutpage-" + Guid.NewGuid().ToString("N"));
         try
         {
             var protector = new XorProtector();
-            var cut = true;
+            var (more, count) = (true, 1);
             var helpers = new FakeHelper((method, _, _) => Task.FromResult<object?>(method switch
             {
                 "hello" => new { protocol = 4 },
                 "session" => new { cookies = new { c_user = "1" } },
                 "ui.chats" => System.Text.Json.JsonDocument.Parse(Row("7", "Long")).RootElement,
-                "ui.messagePage" => new { messages = new[] { new { id = "m", chatId = "7", sender = "2", text = "Words", at = "2026-01-01T00:00:01Z" } }, more = cut, refreshing = false },
+                "ui.messagePage" => new { messages = Enumerable.Range(1, count).Select(i => new { id = "m" + i, chatId = "7", sender = "2", text = "Words", at = $"2026-01-01T00:00:{i:00}Z" }), more, refreshing = false },
                 _ => new { },
             }));
             using var messenger = new MessengerBackend(protector, new MessageLink.App.Services.ProviderAccountSlot(null, root)) { Helper = { Launcher = helpers } };
             await Within(messenger.ConnectAsync(new() { ["c_user"] = "1" }));
             var page = await Within(messenger.GetMessagesAsync("messenger:7"));
             Check(page.HasMore && page.OldestCursor == DateTimeOffset.Parse("2026-01-01T00:00:01Z").ToUnixTimeMilliseconds().ToString());
-            cut = false;
-            Check(!(await Within(messenger.GetMessagesAsync("messenger:7", page.OldestCursor))).HasMore);
+            (more, count) = (false, 50);
+            page = await Within(messenger.GetMessagesAsync("messenger:7", page.OldestCursor));
+            Check(page.Items.Count == 50 && !page.HasMore);
         }
         finally { try { Directory.Delete(root, true); } catch (IOException) { } }
-        Console.WriteLine("PASS A Messenger page cut to fit its reply goes on to an older one, and a short last page ends there");
+        Console.WriteLine("PASS A Messenger page goes on or ends as its helper says, however many messages it has");
     }
 
     private static string Row(string id, string title) =>

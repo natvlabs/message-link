@@ -25,6 +25,7 @@ type historyRecovery struct {
 	mu          sync.Mutex
 	generation  uint64
 	answers     uint64
+	failures    uint64
 	interrupted bool
 	armed       bool
 	attempted   bool
@@ -70,6 +71,27 @@ func (h *historyRecovery) matches(t historyRecoveryTicket) bool {
 	return t.active && h.armed && t.generation == h.generation && t.answers == h.answers
 }
 
+// Whether Facebook said the work a table answers failed.
+func historyFailure(tbl *table.LSTable) bool {
+	if tbl == nil {
+		return false
+	}
+	failure := len(tbl.LSHandleSyncFailure) > 0 || len(tbl.LSHandleFailedTask) > 0 || len(tbl.LSIssueNewError) > 0
+	for _, row := range tbl.LSMailboxTaskCompletionApiOnTaskCompletion {
+		failure = failure || !row.Success
+	}
+	return failure
+}
+
+// How often the socket has dropped or Facebook sent word of a failure over it. An ask during which this moved was not
+// answered by the silence that followed it.
+func (a *adapter) historyTroubles() uint64 {
+	h := &a.historyRecovery
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.generation + h.failures
+}
+
 // Receipt/typing/thread-only traffic is not an answer to a history read. Actual messages or attachments conservatively
 // clear suspicion even when they could be live arrivals. Range completion counts for a legitimately empty page. An
 // explicit server failure prevents this heuristic from diagnosing it as an unresponsive subscription.
@@ -77,10 +99,7 @@ func (a *adapter) observeHistoryTable(tbl *table.LSTable) {
 	if tbl == nil {
 		return
 	}
-	failure := len(tbl.LSHandleSyncFailure) > 0 || len(tbl.LSHandleFailedTask) > 0 || len(tbl.LSIssueNewError) > 0
-	for _, row := range tbl.LSMailboxTaskCompletionApiOnTaskCompletion {
-		failure = failure || !row.Success
-	}
+	failure := historyFailure(tbl)
 	attachments := len(tbl.LSInsertBlobAttachment) + len(tbl.LSInsertXmaAttachment) + len(tbl.LSInsertAttachment) +
 		len(tbl.LSInsertStickerAttachment) + len(tbl.LSInsertAttachmentItem) + len(tbl.LSInsertAttachmentCta)
 	messages := len(tbl.LSUpsertMessage) + len(tbl.LSInsertMessage) + len(tbl.LSDeleteThenInsertMessage)
@@ -93,6 +112,7 @@ func (a *adapter) observeHistoryTable(tbl *table.LSTable) {
 	h.answers++
 	h.suspects = nil
 	if failure {
+		h.failures++
 		h.armed = false
 	}
 	if h.cancel != nil {

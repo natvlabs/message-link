@@ -51,7 +51,8 @@ public sealed class ConversationExportReader(ProtocolClient client)
     /// <summary>
     /// Older messages than <paramref name="oldest"/> from the service, read on until it has no more,
     /// <see cref="MaxOlderMessages"/> are read, or the read is stopped; <paramref name="progress"/> gets the count so
-    /// far. Returns them oldest first and whether the beginning was reached.
+    /// far. Returns them oldest first and whether the beginning was reached. A page that fails ends the read with what
+    /// came before it; one that fails with nothing read yet is thrown.
     /// </summary>
     public async Task<(IReadOnlyList<ChatMessage> Messages, bool Complete)> ReadOlderAsync(string chatId, ChatMessage oldest, IProgress<int>? progress,
         CancellationToken stop, CancellationToken cancellationToken = default)
@@ -65,7 +66,7 @@ public sealed class ConversationExportReader(ProtocolClient client)
         {
             HistoryOlderResult page;
             try { page = await OlderAsync(chatId, from, heldOnly: false, cancellationToken, Math.Min(WholeHistoryLimits.MaxPage, MaxOlderMessages - count)).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { break; }
+            catch (Exception failure) when (failure is OperationCanceledException ? !cancellationToken.IsCancellationRequested : count > 0) { break; }
             if (page.Messages.Count > 0)
             {
                 pages.Add(page.Messages);
