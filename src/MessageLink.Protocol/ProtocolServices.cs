@@ -26,7 +26,7 @@ namespace MessageLink.Protocol;
 /// name="Devices"/> serves <c>devices.*</c>; only a server on the network has paired devices, and it gives each
 /// connection its own view (which device is asking). <paramref name="SharedState"/> serves <c>state.*</c>; only a
 /// server keeps one. <paramref name="AccountEnded"/> is told, once it has been done, of an account signed out
-/// (<c>messenger</c>, <c>instagram</c>) or of Google Messages' local data reset (<c>google-reset</c>), for a host that
+/// (<c>messenger</c>, <c>instagram</c>, <c>google</c>) or of Google Messages' local data reset (<c>google-reset</c>), for a host that
 /// keeps something of its own for the account (the saved photos' originals). A Google Voice number's sign-out forgets
 /// what the host kept of it itself, before the same number can be signed in again (GoogleVoiceAccounts.Forget).
 /// <paramref name="Scheduled"/> serves <c>scheduled.*</c> and <c>outbox.dismiss</c>; only a server fires its clients'

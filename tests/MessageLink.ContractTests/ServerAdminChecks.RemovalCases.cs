@@ -15,8 +15,8 @@ internal static partial class ServerAdminChecks
     // key. Device: where Messenger's device folder is after (in_place, set_aside, or none when there was none).
     private static readonly RemovalCase[] RemovalCases =
     [
-        new(Pc, ServerAccountProviders.GoogleMessages, null, "google", "removed", "google", "google-reset:", "none"),
-        new(Image, ServerAccountProviders.GoogleMessages, null, "google", "removed", "google", "google-reset:", "none"),
+        new(Pc, ServerAccountProviders.GoogleMessages, null, "google", "removed", "google", "google:", "none"),
+        new(Image, ServerAccountProviders.GoogleMessages, null, "google", "removed", "google", "google:", "none"),
         new(Pc, ServerAccountProviders.GoogleMessages, null, "none", "none", "", "", "none"),
         new(Image, ServerAccountProviders.GoogleMessages, null, "none", "none", "", "", "none"),
         new(Pc, ServerAccountProviders.Messenger, null, "messenger", "removed", "messenger", "messenger:", "in_place"),

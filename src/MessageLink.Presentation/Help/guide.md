@@ -26,7 +26,7 @@ On the welcome screen, choose **Sign in on this PC** to [connect your accounts](
 
 Search and navigation appear in the title bar after setup. Until then, search, **New chat** (<kbd>Ctrl+N</kbd>) and taskbar actions offer sign-in. The tray still opens Settings or the welcome screen.
 
-Once you connect an account or join a server, the welcome screen won't return. If you sign out of all accounts, choose **Add an account** in the list.
+Once you connect an account or join a server, the welcome screen returns only if you [forget that server](#messages-server). If you sign out of all accounts, choose **Add an account** in the list.
 
 #### Set up Message Link
 
@@ -444,7 +444,7 @@ Message Link uses the service where the person last wrote or asks if unclear. **
 
 If a draft is saved under another linked service, it appears in the message box and goes through the service shown in **Send using**. A drafted reply keeps its original service. On this PC, each service you pick shows its own draft.
 
-If you're switching services since your last send, Message Link asks for confirmation. Check both services. <kbd>Enter</kbd> confirms and <kbd>Esc</kbd> leaves the text unsent. With **Always use**, expect one prompt if the person replies elsewhere.
+If you're switching services since your last send, Message Link asks for confirmation. Check both services. <kbd>Enter</kbd> confirms and <kbd>Esc</kbd> leaves the text unsent. With **Always use**, expect one prompt if the person replies elsewhere. Removing an account ends **Always use** for its chats.
 
 Pins, mutes, labels and reminders cover the whole chat. You can archive it only here and can't delete it. **Merged conversations** lets you add or remove chats or unmerge. Removed chats keep messages and drafts.
 
@@ -460,7 +460,7 @@ On the [server page](#messages-server), enable **Combine calls and voicemail wit
 
 ### The search box {#search-box}
 
-Press <kbd>Ctrl+E</kbd> and type to find up to 4 conversations, 12 messages and 4 contacts. Choose a contact marked **New chat** to [message a contact](#new-chats-and-groups). Check below for accounts that couldn't be searched. Add a word for fewer matches.
+Press <kbd>Ctrl+E</kbd> and type to find up to 4 conversations, 12 messages and 4 contacts. Contacts come from Google Messages, Messenger and Google Voice. For someone new on Instagram, use **New chat**. Choose a contact marked **New chat** to [message a contact](#new-chats-and-groups). Check below for accounts that couldn't be searched. Add a word for fewer matches.
 
 ### The full search window {#search-window}
 
@@ -565,7 +565,7 @@ The badge counts unread chats up to 9+, including muted and archived chats but e
 
 Right-click for up to nine alphabetical pins (seven with suggestions). **Suggested** shows three recent or frequent chats based on when you write and what you open. Activity stays encrypted on this PC without message text.
 
-Windows needs ordinary files for **Photos in the taskbar menu**. Photo copies stay in the app data folder until the chat leaves the menu, you sign out or uninstall. Disable this in [Startup and tray](#settings-startup) to remove all copies and show the app icon.
+Windows needs ordinary files for **Photos in the taskbar menu**. Photo copies stay in the app data folder until the chat leaves the menu, you remove the account or uninstall. Disable this in [Startup and tray](#settings-startup) to remove all copies and show the app icon.
 
 ### Start with Windows {#start-with-windows}
 
@@ -710,7 +710,13 @@ Join from the server's home network or through Tailscale. With Tailscale, approv
 
 Alternatively, **Use a pairing code instead** takes the fingerprint and pairing code from the server page. **Address** also takes a phone join link.
 
-Join requests require a page password. Until you set one, use the installation pairing code. Message Link saves the server after it responds. Change the address here or **Forget this server** to remove saved details. If someone removed this PC, rejoin with a new pairing code.
+Join requests require a page password. Until you set one, use the installation pairing code. Message Link saves the server after it responds. You can change its address here. If someone removed this PC, use **Pair this PC again** with a new pairing code.
+
+To join a different server or sign in on this PC instead, choose **Forget this server**. Message Link asks first, then opens again on the welcome screen. **Before you sign in on this PC, remove your accounts on the old server or take it offline, so that two servers don't use the same accounts.**
+
+- The server keeps your accounts and messages, still sends anything you scheduled and lists this PC until you remove it on the server page.
+- Copies this PC saved stay on it but no longer show. Changes it hasn't sent to the server may be lost. Tailscale stays signed in.
+- If this PC has a sign-in of its own, or an earlier version of Message Link moved it to the server, the choice isn't there. To start over, uninstall Message Link and install it again. That removes this PC's saved copies.
 
 #### Reaching the server away from home
 

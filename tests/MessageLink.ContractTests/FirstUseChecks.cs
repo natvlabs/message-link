@@ -324,12 +324,12 @@ internal static class FirstUseChecks
         Check(FirstUse.TourBlocker(false, true, true) == "setup" && FirstUse.TourBlocker(false, false, true) == "setup");
         Check(FirstUse.TourBlocker(false, true, false) == "settings" && FirstUse.TourBlocker(false, false, false) is null);
         // The tour holds for them once armed, even while the only connection drops for a moment; before that while an
-        // account is connected, or on a client of a server elsewhere (no welcome) while its accounts are still to
-        // arrive. Never once they are shown or not offered.
-        Check(FirstUse.TourHeldForSetup(true, true, true, false, false) && FirstUse.TourHeldForSetup(true, true, false, true, false) &&
-            FirstUse.TourHeldForSetup(true, true, false, false, true));
-        Check(!FirstUse.TourHeldForSetup(true, true, false, false, false) && !FirstUse.TourHeldForSetup(true, false, true, true, true) &&
-            !FirstUse.TourHeldForSetup(false, true, true, true, true));
+        // account is set up, or while a server elsewhere has not said whether one is. Never once they are shown or not
+        // offered.
+        Check(FirstUse.TourHeldForSetup(true, true, true, false) && FirstUse.TourHeldForSetup(true, true, false, true) &&
+            FirstUse.TourHeldForSetup(true, true, false, null));
+        Check(!FirstUse.TourHeldForSetup(true, true, false, false) && !FirstUse.TourHeldForSetup(true, false, true, true) &&
+            !FirstUse.TourHeldForSetup(false, true, true, true));
         Console.WriteLine("PASS The setup pages go up after the welcome, over Settings if need be, and the tour waits for them");
 
         // The startup step opens on Start with Windows where it can be written, and is left out where it cannot.
@@ -372,13 +372,11 @@ internal static class FirstUseChecks
         // Done once an account connected or a server was joined, and an install with an account saved is past it.
         Check(!FirstUse.WelcomeDoneAtLaunch(null, false) && !FirstUse.WelcomeDoneAtLaunch(false, false));
         Check(FirstUse.WelcomeDoneAtLaunch(null, true) && FirstUse.WelcomeDoneAtLaunch(false, true) && FirstUse.WelcomeDoneAtLaunch(true, false));
-        // Shown only while nothing is set up, never to a client of a server elsewhere or in the sample. A new copy runs
-        // its own server before the window opens, and still gets it.
-        Check(FirstUse.WelcomeShows(welcomeDone: false, anySavedAccount: false, serverClient: false, ownServer: false, sample: false));
-        Check(FirstUse.WelcomeShows(welcomeDone: false, anySavedAccount: false, serverClient: true, ownServer: true, sample: false));
-        Check(!FirstUse.WelcomeShows(true, false, true, true, false) && !FirstUse.WelcomeShows(false, true, true, true, false));
-        Check(!FirstUse.WelcomeShows(true, false, false, false, false) && !FirstUse.WelcomeShows(false, true, false, false, false) &&
-            !FirstUse.WelcomeShows(false, false, true, false, false) && !FirstUse.WelcomeShows(false, false, false, false, true));
+        // Shown only while nothing is set up, never to a client of a server elsewhere (which can't say yet) or in the
+        // sample. A new copy runs its own server before the window opens, and still gets it.
+        Check(FirstUse.WelcomeShows(welcomeDone: false, savedHere: false, sample: false));
+        Check(!FirstUse.WelcomeShows(true, false, false) && !FirstUse.WelcomeShows(false, true, false) &&
+            !FirstUse.WelcomeShows(false, null, false) && !FirstUse.WelcomeShows(false, false, true));
         Console.WriteLine("PASS The welcome is the first screen only while nothing is set up, and ends for good with the first account or server");
 
         // A refusal is said in front of the person: Settings or the welcome when either hides the list's bar, else the
@@ -760,7 +758,7 @@ internal static class FirstUseChecks
         // sessions.
         Check(setup.Contains("if (ShellNavigationProbe.Preview && Environment.GetCommandLineArgs().Contains(\"--setup-preview\"))", StringComparison.Ordinal) &&
             Source("tools/Run-DevBuild.ps1").Contains("if ($Setup -and -not $Preview) { throw", StringComparison.Ordinal));
-        Check(setup.Contains("private bool SetupWaiting => FirstUse.TourHeldForSetup(setupOffered, AppPreferences.SetupDue, setupArmed, AnyServiceConnected(),", StringComparison.Ordinal));
+        Check(setup.Contains("private bool SetupWaiting => FirstUse.TourHeldForSetup(setupOffered, AppPreferences.SetupDue, setupArmed, AllAccounts.AnySetUp);", StringComparison.Ordinal));
         Check(setup.Contains("probe |= ShellNavigationProbe.Enabled;", StringComparison.Ordinal) &&
             setup.Contains("setupOffered = FirstUse.SetupOffered(AppPreferences.SetupDue, probe, SampleMode.Active);", StringComparison.Ordinal));
         Check(setup.Contains("FirstUse.SetupBlocker(shown, dialog, signingIn, WelcomeShown) is null", StringComparison.Ordinal));

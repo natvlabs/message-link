@@ -409,7 +409,9 @@ internal sealed class ReplicatedStateStore : IPrivateStateStore, ICompactableSto
                         ? "INSERT INTO rows(key, payload, rev, updated) VALUES($key, $payload, 0, $now) ON CONFLICT(key) DO UPDATE SET payload = excluded.payload"
                         : "INSERT INTO rows(key, payload, rev, updated) VALUES($key, $payload, 0, $now) ON CONFLICT(key) DO UPDATE SET payload = excluded.payload, updated = excluded.updated",
                     ("$key", key), ("$payload", sealedValue), ("$now", Now()));
-                if (shared) Queue(connection, transaction, key, sealedValue, category!, tag, ifRev, ifEpoch, neverHeld);
+                if (shared)
+                    Queue(connection, transaction, key, sealedValue, category!, tag, ifRev is >= 0 and var named ? PrivateReading.Behind(connection, transaction, key, named, ifEpoch) : ifRev,
+                        ifEpoch, neverHeld);
                 if (shared && tag is { } queued) queuedTags[key] = queued;
                 TrimCache(connection, transaction);
                 transaction.Commit();
@@ -1123,6 +1125,10 @@ internal sealed class ReplicatedStateStore : IPrivateStateStore, ICompactableSto
                     Execute(connection, transaction, "DELETE FROM overtaken");
                     Execute(connection, transaction, "INSERT INTO overtaken(key, rev) SELECT DISTINCT key, $rev FROM pending WHERE true ON CONFLICT(key) DO NOTHING",
                         ("$rev", position?.Rev ?? long.MaxValue));
+                    // A private reading row the snapshot holds is noted below at its own rev and with what it says,
+                    // which decide whether this device's choice still stands (PrivateReadingRows).
+                    foreach (var row in rows.Where(row => privateKeys.Contains(row.Key)))
+                        Execute(connection, transaction, "UPDATE overtaken SET rev = 0 WHERE key = $key", ("$key", row.Key));
                 }
                 foreach (var row in rows)
                 {
@@ -1381,6 +1387,7 @@ internal sealed class ReplicatedStateStore : IPrivateStateStore, ICompactableSto
         // A row this device held before it was shared, offered create only, that another device's replaces below: this
         // device's copy is kept.
         if (outcome is { Status: SharedWriteStatus.Conflict } && sent.IfRev == 0 && IsCompareAndSet(sent.Key, await ProfileAsync(token).ConfigureAwait(false))) await KeepReplacedAsync(sent, token).ConfigureAwait(false);
+        var privateChoice = PrivateReadingRows.KeysOf(await ProfileAsync(token).ConfigureAwait(false)).Contains(sent.Key);
         SharedRow? current = null;
         if (outcome is { Status: SharedWriteStatus.Conflict, Current: { } row })
             current = (await CompleteAsync([row], await ProfileAsync(token).ConfigureAwait(false), reset: false, token).ConfigureAwait(false)).FirstOrDefault();
@@ -1419,17 +1426,19 @@ internal sealed class ReplicatedStateStore : IPrivateStateStore, ICompactableSto
                     }
                     else
                     {
-                        Execute(connection, transaction, "UPDATE rows SET rev = MAX(rev, $rev) WHERE key = $key", ("$key", sent.Key), ("$rev", outcome.Rev));
                         // A compare-and-set row's writes queued behind this one were made from it: their condition is
                         // the rev it made. A write with no condition (the private choice made private, which must land
-                        // whatever the server holds) stays without one. The rev is the answering space's, which is the
+                        // whatever the server holds) stays without one, and that choice's others move on by a rule of
+                        // their own (PrivateReadingRows). The rev is the answering space's, which is the
                         // replica's epoch: the worker applies no snapshot between a put and settling it. (Were the
                         // server made anew in between, the replica's older epoch makes the condition fail, never
                         // match.)
-                        if (sent.IfRev is not null)
+                        if (privateChoice) PrivateReading.Answered(connection, transaction, sent.Key, outcome.Rev);
+                        else if (sent.IfRev is not null)
                             Execute(connection, transaction, "UPDATE pending SET if_rev = $rev, epoch = (SELECT epoch FROM meta WHERE id = 1) WHERE key = $key AND sent = 0 AND if_rev IS NOT NULL", ("$key", sent.Key), ("$rev", outcome.Rev));
                         else
                             Execute(connection, transaction, "UPDATE pending SET if_rev = $rev, epoch = (SELECT epoch FROM meta WHERE id = 1) WHERE key = $key AND sent = 0 AND if_rev = $after", ("$key", sent.Key), ("$rev", outcome.Rev), ("$after", AfterPending));
+                        Execute(connection, transaction, "UPDATE rows SET rev = MAX(rev, $rev) WHERE key = $key", ("$key", sent.Key), ("$rev", outcome.Rev));
                         // A delete the server made keeps its rev here, so the value it replaced cannot come back from
                         // an event that was late.
                         if (sent.Payload is null)
@@ -1475,6 +1484,7 @@ internal sealed class ReplicatedStateStore : IPrivateStateStore, ICompactableSto
         {
             losses.TryRemove(sent.Key, out _);
             parkings.TryRemove(sent.Key, out _);
+            if (privateChoice && !more) PrivateReading.RaiseSettled();
             // Before the server's newer row is read back (resolve), so the follower does not make again what the server
             // already holds.
             if (sent.Tag is { } tag && followers.TryGetValue(sent.Key, out var follower))

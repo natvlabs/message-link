@@ -62,6 +62,9 @@ public interface IProviderConnectionState
     // restart of either forgets nothing.
     AccountHealth Health(string scopeOrChatId) =>
         AccountHealth.Of(IsScopeConnected(scopeOrChatId) || IsConnected(scopeOrChatId), IsConfigured(scopeOrChatId));
+    // The server has said which accounts it has, and the one this conversation id or scope belongs to isn't one of them: it was removed there, or never
+    // added. Only a client of a server is told (ServerStateCache.Lacks, which owns the rule).
+    bool Lacks(string scopeOrChatId) => false;
 }
 public interface IRealtimeFeed
 {

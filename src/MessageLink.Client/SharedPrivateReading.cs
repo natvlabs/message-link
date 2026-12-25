@@ -35,7 +35,8 @@ namespace MessageLink.Client;
 /// choice is written unconditionally and always (the more private answer wins any race; one that failed to write is
 /// kept and tried again). A <i>not private</i> choice is written only while the server's row is still at the rev it was
 /// chosen against: a newer write of another device's, a private one above all, is never undone by an older queued one
-/// arriving after it, and this device then shows the server's answer.</para>
+/// arriving after it, and this device then shows the server's answer. This device's own writes before it do not count
+/// against it: it was chosen after them (<see cref="PrivateReadingRows"/>).</para>
 /// <para>Whether the server has moved on is checked under one lock with the application of the choice
 /// (<c>knowledge</c>), so a connection that begins while a refresh is under way cannot be overwritten with the last
 /// connection's rows.</para>
@@ -99,6 +100,7 @@ internal sealed class SharedPrivateReading : IDisposable
         reading.Follow(Save);
         replica.RemoteChanged += OnRemote;
         replica.ServerKnowledgeChanged += OnKnowledge;
+        replica.PrivateReading.Settled += OnSettled;
         _ = RefreshAsync();
     }
 
@@ -138,6 +140,9 @@ internal sealed class SharedPrivateReading : IDisposable
         if (settling) Log(Source.Unknown);
         else _ = RefreshAsync();
     }
+
+    // This device's newest choice is the server's row now, which says so from here (no row arrives for it).
+    private void OnSettled() => _ = RefreshAsync();
 
     private void OnRemote(object? sender, SharedRowsChange change)
     {
@@ -433,6 +438,7 @@ internal sealed class SharedPrivateReading : IDisposable
         disposed = true;
         replica.RemoteChanged -= OnRemote;
         replica.ServerKnowledgeChanged -= OnKnowledge;
+        replica.PrivateReading.Settled -= OnSettled;
         replica.PrivateReading.Unfollow();
     }
 }

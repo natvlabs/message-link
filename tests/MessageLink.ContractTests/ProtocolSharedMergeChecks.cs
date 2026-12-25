@@ -26,6 +26,7 @@ internal static class ProtocolSharedMergeChecks
     {
         Categories();
         await VoiceCallsAsync();
+        await AccountRemovedAsync();
         await TwoGroupsAsync();
         await SameChatAsync();
         await AddLeftOutAsync();
@@ -225,6 +226,54 @@ internal static class ProtocolSharedMergeChecks
         Check(!(await restarted.EnabledAsync(default)).Contains(key));
         Check((await HostMergesAsync(host)).Length == 0);
         Console.WriteLine("PASS Voice links only exact calls, keeps texts on Google Messages and remembers Unmerge across restarts");
+    }
+
+    // An account removed on the server takes "Always send with" its conversations along, once and for every device, whether or not any was running: the
+    // merges are the server's rows. An added account shares its service's prefix and is another account.
+    private static async Task AccountRemovedAsync()
+    {
+        var added = new AccountNamespace(new string('a', 32));
+        using var root = new Folder();
+        using var host = new TestServer();
+        string first, second, chosen, plain;
+        using (var a = new Peer(host, root.Sub("a")))
+        {
+            await a.ReadyAsync();
+            async Task<string> MergedAsync(string title, string id) =>
+                await a.Merges.MergeAsync(title, [Person(id), Chat("google-direct:" + title, "Google Messages", person: "person-" + title)]);
+            (first, second, chosen, plain) = (await MergedAsync("first", "messenger:1"), await MergedAsync("second", added.Qualify("messenger:2")),
+                await MergedAsync("chosen", "messenger:3"), await MergedAsync("plain", "messenger:4"));
+            await a.Merges.PinSendingRouteAsync(first, "messenger:1");
+            await a.Merges.PinSendingRouteAsync(second, added.Qualify("messenger:2"));
+            await a.Merges.RememberSendingRouteAsync(chosen, "messenger:3");
+            await a.Merges.SetMutedAsync(plain, true, null);
+            await a.Merges.PinSendingRouteAsync(plain, "google-direct:plain");
+            await a.SettledAsync("the merges on the server");
+        }
+        async Task<MergedConversation> NowAsync(string id) => (await HostMergesAsync(host)).Single(group => group.Id == id);
+
+        await host.Server.ForgetAsync("messenger", null);
+        Check(await NowAsync(first) is { PinnedRoute: null, SendingRoute: null, PinEnded: { Service: "Messenger", Reason: EndedPin.SignedOut }, Members.Length: 2 }, "the removed account's pin");
+        Check(await NowAsync(chosen) is { SendingRoute: null, PinEnded: null, Members.Length: 2 }, "a choice of the removed account");
+        Check(await NowAsync(second) is { PinnedRoute.ChatId: var kept, PinEnded: null } && kept == added.Qualify("messenger:2"), "the added account's pin");
+        Check(await NowAsync(plain) is { Muted: true, PinnedRoute.ChatId: "google-direct:plain", PinEnded: null, Members.Length: 2 }, "another service's pin");
+        var row = (await host.RowsAsync()).Single(held => held.Key == MergesKey).Rev;
+        await host.Server.ForgetAsync("messenger", null);
+        Check((await host.RowsAsync()).Single(held => held.Key == MergesKey).Rev == row, "the row was written with nothing to change");
+
+        await host.Server.ForgetAsync("account-slot", added.Key);
+        Check(await NowAsync(second) is { PinnedRoute: null, PinEnded: { Service: "Messenger", Reason: EndedPin.SignedOut } }, "the added account's pin once it is removed");
+        // Google Messages' local data reset leaves it signed in, so what always sends with it still does. Removed, it doesn't.
+        await host.Server.ForgetAsync("google-reset", null);
+        Check(await NowAsync(plain) is { PinnedRoute.ChatId: "google-direct:plain", PinEnded: null }, "a reset ended the pin");
+        await host.Server.ForgetAsync("google", null);
+        Check(await NowAsync(plain) is { PinnedRoute: null, PinEnded: { Service: "Google Messages", Reason: EndedPin.SignedOut }, Muted: true }, "Google Messages' pin once it is removed");
+        // A device that comes back later says it once, as it would have at the time.
+        using var b = new Peer(host, root.Sub("b"));
+        await b.ReadyAsync();
+        Check(b.Merges.PinnedRoute(first) is null && b.Merges.Find(first)!.PinEnded is { } ended
+            && MergedConversations.PinEndedText(ended).StartsWith("Messenger was signed out", StringComparison.Ordinal), "the device that was closed");
+        Console.WriteLine("PASS An account removed on the server ends the pins and choices of its conversations there, once, and leaves an added account's");
     }
 
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)

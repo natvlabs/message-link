@@ -18,7 +18,7 @@ internal static class EndedAccountChecks
         Check(ServiceTags.EndedPrefixes("account-slot", Key).SequenceEqual([slot.Qualify("google-direct:"), slot.Qualify("messenger:"), slot.Qualify("instagram:")]));
         Check(ServiceTags.EndedPrefixes("account-slot", "not-a-key").Count == 0 && ServiceTags.EndedPrefixes("account-slot", null).Count == 0);
         // The first accounts, a Voice number and Google's reset are one prefix each; anything else none.
-        Check(ServiceTags.EndedPrefixes("messenger", null) is ["messenger:"] && ServiceTags.EndedPrefixes("instagram", null) is ["instagram:"] && ServiceTags.EndedPrefixes("google-reset", null) is ["google-direct:"]);
+        Check(ServiceTags.EndedPrefixes("messenger", null) is ["messenger:"] && ServiceTags.EndedPrefixes("instagram", null) is ["instagram:"] && ServiceTags.EndedPrefixes("google-reset", null) is ["google-direct:"] && ServiceTags.EndedPrefixes("google", null) is ["google-direct:"]);
         Check(ServiceTags.EndedPrefixes("voice", "0123456789abcdef") is ["gvoice:0123456789abcdef:"] && ServiceTags.EndedPrefixes("voice", null).Count == 0);
         Check(ServiceTags.EndedPrefixes("hermes", null).Count == 0 && ServiceTags.EndedPrefixes("madeup", null).Count == 0);
 

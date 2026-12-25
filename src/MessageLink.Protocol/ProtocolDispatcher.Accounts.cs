@@ -73,9 +73,8 @@ public sealed partial class ProtocolDispatcher
     }
 
     // An account was signed out (or Google Messages' local data reset) and the server has done it: the server's own
-    // part that follows (it keeps the saved photos' originals for its clients, ServerSavedPhotos) is told, as the
-    // window tells its own (App.AccountSignedOut). A host that keeps nothing is told nothing, and a part that fails is
-    // never the sign-out's.
+    // part that follows (it keeps the saved photos' originals for its clients, ServerSavedPhotos) is told. A host that
+    // keeps nothing is told nothing, and a part that fails is never the sign-out's.
     private static void Ended(ProtocolServices services, string account, string? key)
     {
         try { services.AccountEnded?.Invoke(account, key); }
@@ -177,7 +176,7 @@ public sealed partial class ProtocolDispatcher
         routes[ProtocolMethods.AccountsGoogleSetHistoryIndexing] = AccountMutation<IGoogleMessagesAccount, GoogleIndexingParams, Done>(s => s.GoogleAccount,
             (port, p, ct) => Void(port.SetHistoryIndexingAsync(p.Enabled, ct)));
         routes[ProtocolMethods.AccountsGoogleReset] = Mutation<IGoogleMessagesAccount, GoogleResetParams, Done>(s => s.GoogleAccount,
-            (services, port, p, _, _) => Coded(async () => { await port.ResetLocalAsync(p.Profile).ConfigureAwait(false); Ended(services, "google-reset", null); return new Done(); }), null, true);
+            (services, port, p, _, _) => Coded(async () => { await port.ResetLocalAsync(p.Profile).ConfigureAwait(false); Ended(services, ServiceTags.GoogleReset, null); return new Done(); }), null, true);
         routes[ProtocolMethods.AccountsGoogleForgetAvatars] = AccountMutation<IGoogleMessagesAccount, AccountOpParams, Done>(s => s.GoogleAccount,
             (port, _, ct) => Void(port.ForgetAvatarsAsync(ct)));
         routes[ProtocolMethods.AccountsGoogleSimFor] = Of<IGoogleMessagesAccount, SimForParams, GoogleSimChip?>(s => s.GoogleAccount,

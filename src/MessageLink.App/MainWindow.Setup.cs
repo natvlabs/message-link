@@ -1,4 +1,3 @@
-using System.Collections.Specialized;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -32,8 +31,7 @@ public sealed partial class MainWindow
     private SetupChoices? setupBefore;
 
     // Due, not in a probe, the preview or the sample, and armed or about to be: the pages go up first, so the tour waits.
-    private bool SetupWaiting => FirstUse.TourHeldForSetup(setupOffered, AppPreferences.SetupDue, setupArmed, AnyServiceConnected(),
-        ProtocolMode.IsLocal && !ProtocolMode.Current.OwnServer);
+    private bool SetupWaiting => FirstUse.TourHeldForSetup(setupOffered, AppPreferences.SetupDue, setupArmed, AllAccounts.AnySetUp);
 
     private void InitializeSetup()
     {
@@ -53,34 +51,13 @@ public sealed partial class MainWindow
         if (ShellNavigationProbe.Preview && Environment.GetCommandLineArgs().Contains("--setup-preview")) { ArmSetup("preview"); return; }
 #endif
         setupOffered = FirstUse.SetupOffered(AppPreferences.SetupDue, probe, SampleMode.Active);
-        if (setupOffered) WatchForFirstConnection();
+        if (setupOffered) stopWatchingConnections = WatchAccounts(CheckFirstConnection);
     }
-
-    // Each service's own signal, rather than a hook in every sign-in flow: Google's account list, Voice's account changes, Messenger's
-    // and Instagram's chat changes. A server's accounts arrive through the same signals.
-    private void WatchForFirstConnection()
-    {
-        var voice = VoiceService;
-        var messenger = MessengerService;
-        var instagram = InstagramService;
-        void Changed(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(CheckFirstConnection);
-        void AccountsChanged(object? sender, NotifyCollectionChangedEventArgs args) => DispatcherQueue.TryEnqueue(CheckFirstConnection);
-        Connection.Accounts.CollectionChanged += AccountsChanged;
-        voice.Changed += Changed; messenger.Changed += Changed; instagram.Changed += Changed;
-        stopWatchingConnections = () =>
-        {
-            Connection.Accounts.CollectionChanged -= AccountsChanged;
-            voice.Changed -= Changed; messenger.Changed -= Changed; instagram.Changed -= Changed;
-        };
-    }
-
-    private bool AnyServiceConnected() => Connection.Accounts.Count > 0 || MessengerService.State.Connected || InstagramService.State.Connected ||
-        VoiceService.Accounts.Any(account => account.Connected);
 
     // Also from the tour's wait, which holds back for the pages: a connection made before the signals were heard still arms them.
     private void CheckFirstConnection()
     {
-        if (closed || setupArmed || !setupOffered || !AppPreferences.SetupDue || !AnyServiceConnected()) return;
+        if (closed || setupArmed || !setupOffered || !AppPreferences.SetupDue || !AllAccounts.AnyConnected) return;
         ArmSetup("first_run");
     }
 

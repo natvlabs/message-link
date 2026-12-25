@@ -1,4 +1,5 @@
 using MessageLink.Core.Messaging;
+using MessageLink.Core.Services;
 
 namespace MessageLink.Presentation.Services;
 
@@ -16,7 +17,8 @@ public interface INotificationPhotoSource
 /// its notification can still be seen. That is why the option is off unless turned on, and why the file is kept as briefly
 /// as the notification allows: it goes when the notification is clicked or acted on (<see cref="Release"/>), when a sweep
 /// finds Windows no longer has the notification (dismissed or expired), after <see cref="Lifetime"/> whatever happened,
-/// and all of them go when the option is turned off, details are hidden, or an account signs out (<see cref="Clear"/>).</para>
+/// all of them go when the option is turned off or details are hidden (<see cref="Clear"/>), and an account's go when the server no
+/// longer has it (<see cref="ReleaseGoneAsync"/>).</para>
 /// <para>One folder under the app's own data, whose permissions it inherits: this Windows user (with SYSTEM and
 /// administrators), as everything else there. A file is named by a one-way tag of the notification's record id, so the
 /// folder names no conversation or person, and it holds a small PNG and nothing else.</para>
@@ -61,6 +63,25 @@ public sealed class NotificationPhotos(string directory, INotificationPhotoSourc
     }
 
     /// <summary>
+    /// Removes the picture of each notification Windows still has (<paramref name="liveIds"/>) whose account the server
+    /// doesn't have (<paramref name="gone"/>, asked of its conversation's id): it may show someone from that account. The
+    /// notification's own record says whose it is, so an account removed while Message Link was closed is caught too.
+    /// Returns how many went.
+    /// </summary>
+    public async Task<int> ReleaseGoneAsync(IReadOnlyCollection<string> liveIds, INotificationStore records, Func<string, bool> gone, CancellationToken token = default)
+    {
+        var removed = 0;
+        foreach (var id in liveIds.Where(NotificationIdentity.IsValidId))
+        {
+            var path = Path.Combine(directory, FileName(id));
+            if (!File.Exists(path)) continue;
+            if (await records.UpdateAsync(id, prior => (prior, prior), token) is { } record && gone(record.ChatId) && TryDelete(path)) removed++;
+        }
+        if (removed > 0) log?.Invoke($"notification photos released removed={removed} reason=account_gone");
+        return removed;
+    }
+
+    /// <summary>
     /// Removes every picture older than <see cref="Lifetime"/> and, when <paramref name="liveIds"/> (the record ids of the
     /// notifications Windows still has) is known, every one whose notification is gone. Returns how many went.
     /// </summary>
@@ -88,10 +109,10 @@ public sealed class NotificationPhotos(string directory, INotificationPhotoSourc
         return removed;
     }
 
-    /// <summary>Every picture, at once: the option was turned off, details hidden, or an account signed out.</summary>
+    /// <summary>Every picture, at once: the option was turned off, details hidden, or an account's data reset.</summary>
     /// <remarks>
-    /// Never throws. It runs after the change that asked for it has already happened — a sign-out that worked, an option
-    /// already saved — and a folder that cannot be read must not make that change look as if it failed. What is left is
+    /// Never throws. It runs after the change that asked for it has already happened (a reset that worked, an option
+    /// already saved), and a folder that cannot be read must not make that change look as if it failed. What is left is
     /// taken by the hourly sweep, or the next clear.
     /// </remarks>
     public int Clear(string reason)

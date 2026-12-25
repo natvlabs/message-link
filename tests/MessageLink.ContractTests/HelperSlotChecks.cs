@@ -315,6 +315,10 @@ internal static class HelperSlotChecks
         slot.Recovery.Expect();
         Says("expected while closing", AccountHealth.GaveUp, null, false, null);
         await started.DisposeAsync();
+        // A helper missing from the install starts nothing, and what is saved is still an account of this server.
+        var missing = Messenger(new FakeHelper(Hello(new { protocol = 4 })) { IsInstalled = false });
+        missing.Recovery.Serve(HelperRecoveryPolicy.Messenger, new HelperRecoveryChecks.Recorded { FactsOf = () => new(Saved: true) });
+        Check(await Fails(Connect(missing, (_, _) => Task.FromResult(true))) is not null && missing.Availability.Health == AccountHealth.GaveUp, "a helper missing from the install: " + missing.Availability.Health);
 
         var google = Messenger(new FakeHelper(Hello(new { protocol = 4 })));
         google.Recovery.Serve(HelperRecoveryPolicy.GoogleMessages, new HelperRecoveryChecks.Recorded());

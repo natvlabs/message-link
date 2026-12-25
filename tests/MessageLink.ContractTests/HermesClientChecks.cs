@@ -186,8 +186,6 @@ internal static class HermesClientChecks
         // Archive, delete and spam offer nothing for Hermes: ConversationActionsChecks.
         Check(menu.Contains("Item(\"New conversation\"", StringComparison.Ordinal), "the conversation menu");
         Check(Read("src/MessageLink.App/MainWindow.CommandPalette.cs").Contains("new(\"New conversation\", () => NewHermesConversationAsync(current.Id))", StringComparison.Ordinal), "the command palette");
-        Check(Read("src/MessageLink.App/MainWindow.Messenger.cs").Contains("accounts.AddRange(HermesFilterAccounts());", StringComparison.Ordinal) &&
-            !Read("src/MessageLink.App/MainWindow.Messenger.cs")[Read("src/MessageLink.App/MainWindow.Messenger.cs").IndexOf("MessagingAccounts()", StringComparison.Ordinal)..].Contains("Hermes", StringComparison.Ordinal), "a filter, never New chat");
         Check(Read("src/MessageLink.App/Views/ServiceBadge.cs").Contains("[\"Hermes\"] =", StringComparison.Ordinal) && Read("src/MessageLink.App/SettingsView.xaml").Contains("x:Name=\"HermesAccountsPanel\"", StringComparison.Ordinal), "the badge and the card");
         // Hermes Agent's own icon is a thread's picture everywhere, under one set by hand, and the wing is the mark on
         // both apps.

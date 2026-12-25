@@ -450,6 +450,11 @@ internal static class ServerSetupChecks
         // A record the app does not open on is no state of its own.
         Check(ServerSetup.ViewOf(new MoveMark(MoveState.Moving, "i", Pin), named, false).Page == ServerPage.Connected && ServerSetup.ViewOf(new MoveMark(MoveState.Unreadable), none, false).Page == ServerPage.NotSetUp, "unfinished");
         Check(ServerSetup.ViewOf(MoveMark.Absent, new RemoteSettings(named.Socket, null, null), false).Page == ServerPage.NotSetUp, "half a server counts as none");
+        // Forgotten only where this PC holds no sign-in its own server would start on.
+        var joinedMark = new MoveMark(MoveState.Moved, "joined-i", Pin);
+        foreach (var mark in new[] { MoveMark.Absent, joinedMark })
+            Check(ServerSetup.ViewOf(mark, named, false).CanForget && !ServerSetup.ViewOf(mark, named, false, signedInHere: true).CanForget && !ServerSetup.ViewOf(mark, named, true).CanForget, "forgetting: " + mark.State);
+        Check(!ServerSetup.ViewOf(new MoveMark(MoveState.Moved, "i", Pin), named, false).CanForget, "a moved PC forgets");
         Check(Enum.GetNames<ServerPage>().SequenceEqual(["NotSetUp", "Connected", "Joined", "OwnServer"]), "the screen has a state of a move");
         Console.WriteLine("PASS The screen's state follows the marker and the settings: not set up, a server named, one this PC joined, or its own");
     }
@@ -462,7 +467,10 @@ internal static class ServerSetupChecks
         foreach (var sentence in all)
             foreach (var word in forbidden)
                 Check(!sentence.Contains(word, StringComparison.OrdinalIgnoreCase), $"\"{sentence}\" says {word}");
-        Console.WriteLine("PASS The screen's words are plain (no internal names)");
+        // A server that only no longer knows this PC takes it back with a new code, so that is named before forgetting it.
+        foreach (var outcome in new[] { AddressOutcome.Restored, AddressOutcome.KeyRefused, AddressOutcome.NotPaired })
+            Check(ServerSetup.AddressSentence(outcome).Contains(ServerWords.PairAgainTitle, StringComparison.Ordinal), $"{outcome}: {ServerSetup.AddressSentence(outcome)}");
+        Console.WriteLine("PASS The screen's words are plain (no internal names), and a PC its server no longer knows is told to pair again");
     }
 
     private static void Wiring()

@@ -105,7 +105,7 @@ public sealed partial class MainWindow
         AppPreferences.MarkTourShown();
         StopTourWait();
         EndTour("restarted", quiet: true);
-        tourSteps = TourSteps.For(AnyServiceConnected() || AnySavedAccount());
+        tourSteps = TourSteps.For(AllAccounts.AnySetUp != false);
         tourIndex = 0;
         var overlay = new TourOverlay();
         // Over everything in the window: every row and column of the root, and above the rest of its children.

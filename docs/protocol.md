@@ -1231,7 +1231,7 @@ message is the `ChatSummary` or `ChatMessage` the protocol describes, spelled in
 | `preferences:<H(profile, "quick-replies")>` | An array of `{Id, Name, Text}`, at most 50. |
 | `preferences:<H(profile, "pinned-order")>` | An array of chat ids, the pinned conversations in the order the person put them. |
 | `preferences:<H(profile, "voice-links")>` | Protocol 41 only. `Enabled` lists Voice account keys. `Exceptions` lists excluded caller hashes. `Targets` maps the uppercase SHA-256 hex of each full international number (UTF-8) to the unique eligible Google Messages chat id. `Unread` holds `{Owner, Chat, Message, At, Kind}` boundaries for linked unread calls including those outside the loaded list. Above 512 KiB the row is a base64 string containing gzip-compressed UTF-8 JSON (32 MiB expanded limit). Absent means off. |
-| `merges:<H(profile, "groups")>` | An array of merged conversations: `Id`, `Title`, `Members` (the member conversations as `ChatSummary` snapshots), `Archived`, `Pinned`, `Muted`, `MarkedUnread`, `SnoozedUntil`, `SendingRoute` (`{ChatId, ChosenAt}`), `MutedUntil`, `PinnedRoute` (`{ChatId, PinnedAt}`) and `PinEnded` (`{Service, Reason}`). Protocol 41 Unmerge for an automatic link appends a temporary entry with the caller hash as `Id`, empty `Title`, `Members: []` and `VoiceCalls: []`. The server records the caller exception and removes that entry together. Automatic membership never occupies the manual merges row. |
+| `merges:<H(profile, "groups")>` | An array of merged conversations: `Id`, `Title`, `Members` (the member conversations as `ChatSummary` snapshots), `Archived`, `Pinned`, `Muted`, `MarkedUnread`, `SnoozedUntil`, `SendingRoute` (`{ChatId, ChosenAt}`), `MutedUntil`, `PinnedRoute` (`{ChatId, PinnedAt}`) and `PinEnded` (`{Service, Reason}`). When an account is removed, the server clears a `PinnedRoute` or `SendingRoute` that names one of its conversations and says so in `PinEnded` for a pin. Protocol 41 Unmerge for an automatic link appends a temporary entry with the caller hash as `Id`, empty `Title`, `Members: []` and `VoiceCalls: []`. The server records the caller exception and removes that entry together. Automatic membership never occupies the manual merges row. |
 | `labels:<H(profile, "book")>` | `{Labels, Assignments}`: the labels as `{Id, Name, Color}` in the order they were made, and the label ids each chat id wears. |
 | `preferences:<H(profile, "read-here")>` | An object from chat id to the moment it was read here through, at most 2,000 entries. |
 | `preferences:<H(profile, "private-reading.<word>")>` | A JSON boolean, `true` for private. The words are `google-messages`, `messenger`, `instagram` and `google-voice`. |
@@ -2020,7 +2020,8 @@ account's key and a colon. An added account's is its service's prefix, `account:
 
 ServerLimits holds only optional fields, where zero and false are the careful answers: `hasLocalActionOptions`,
 `maxFirstMessageLength`, `groupNameMaximum`, `addMaximum`, `batchItemLimit`, `googleAbsent`, `voiceAbsent`,
-`instagramAbsent` (the server runs no such service), `unarchivesChats`, `firesScheduled` (the server serves
+`instagramAbsent` (the server runs no such service at this start: what became of its accounts is not known, so a client
+MUST NOT take them as removed), `unarchivesChats`, `firesScheduled` (the server serves
 `scheduled.*`), `chromeOutOfDate`, `repeats` (the server serves `repeats.*`) and `makesVideoStills` (the server makes
 the still for a video its service sent without one; see [`media.read`](#files-and-media)). A server from before that field makes
 them only on Windows, and can't say so: its absence means "not known".

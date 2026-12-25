@@ -47,6 +47,7 @@ internal sealed class ComposedClient : IDisposable
     private readonly Part<DraftOwners> draftOwners;
     private readonly Part<ComposerDrafts> drafts;
     private readonly Part<Outbox> outbox;
+    private readonly Part<ServerAccounts>? accounts;
     private readonly Part<LocalSearchCatalog> catalog;
     private readonly Part<LocalPreferenceChatReader> sources;
     private readonly Part<IChatReader> reader;
@@ -93,6 +94,7 @@ internal sealed class ComposedClient : IDisposable
             // The server's list followed from its feed and row events, under the list's reader: the window's list and mlink's take their rows from it
             // and save them with it.
             list = new(this, () => new ListFollower(from.Client, ports.Reader, PrivateState, host.Log));
+            accounts = new(this, () => new ServerAccounts(from.State, ports.Connections));
         }
         else
         {
@@ -119,7 +121,7 @@ internal sealed class ComposedClient : IDisposable
         // run's; over state.db, this PC's own schedule only.
         sendLater = new(this, () => new SendLater(outbox.Value, ports.Sender, ports.Actions, privateState.Value, host.Dispatcher, host.Log, host.Clock, host.AccountOf,
             scheduled?.Value, over?.Client));
-        catalog = new(this, () => new LocalSearchCatalog());
+        catalog = new(this, MakeCatalog);
         sources = new(this, MakeSources);
         reader = new(this, MakeReader);
         inbox = new(this, MakeInbox);
@@ -141,6 +143,16 @@ internal sealed class ComposedClient : IDisposable
             list?.Value, host.Clock);
         made.MarkedUnreadCleared += (_, chatId) => _ = ClearRowAsync("marked_unread", profile => preferences.SetAsync(profile, chatId, ChatSetting.MarkedUnread, false));
         made.SnoozeCleared += (_, chatId) => _ = ClearRowAsync("snooze", profile => observed.SetAsync(profile, chatId, null));
+        return made;
+    }
+
+    // Search over this device's copies. An account the server says is gone leaves it: the server's word, since a service whose helper wasn't running as it was
+    // removed never says it disconnected.
+    private LocalSearchCatalog MakeCatalog()
+    {
+        var made = new LocalSearchCatalog();
+        if (accounts is not null)
+            accounts.Value.Changed += left => { foreach (var scope in left) made.Invalidate(new RealtimeEvent(RealtimeKind.Disconnected, Scope: scope)); };
         return made;
     }
 
@@ -236,6 +248,8 @@ internal sealed class ComposedClient : IDisposable
     public ComposerDrafts ComposerDrafts => drafts.Value;
     public Outbox Outbox => outbox.Value;
     public LocalSearchCatalog SearchCatalog => catalog.Value;
+    /// <summary>Which accounts the server has, as it says it; null over <c>state.db</c>.</summary>
+    public ServerAccounts? Accounts => accounts?.Value;
     /// <summary>The conversation list's reader.</summary>
     public IChatReader Reader => reader.Value;
     /// <summary>The reader under the search and the merges, which over a replica keeps what it read: for the checks,

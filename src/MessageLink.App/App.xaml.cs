@@ -147,7 +147,8 @@ public partial class App : Application
         // What it hands Windows is built from this PC's own copy of each conversation, never a service read (see the class).
         collection.AddSingleton(sp => new NotificationSnoozeService(sp.GetRequiredService<IChatSnoozes>(), sp.GetRequiredService<IChatReader>(),
             sp.GetRequiredService<NotificationObserver>(), sp.GetRequiredService<IAccessTokenStore>(), sp.GetRequiredService<MergedConversations>(),
-            sp.GetService<ReminderSchedule>(), localChat: LocalChat(sp.GetRequiredService<LocalSearchCatalog>(), sp.GetRequiredService<MergedConversations>())));
+            sp.GetService<ReminderSchedule>(), localChat: LocalChat(sp.GetRequiredService<LocalSearchCatalog>(), sp.GetRequiredService<MergedConversations>()),
+            gone: GoneFromServer));
         collection.AddSingleton<NotificationRepeatService>();
         collection.AddSingleton<IUiDispatcher, UiDispatcher>();
         // A still made from a video a server on the network sent (ClientVideoStills).

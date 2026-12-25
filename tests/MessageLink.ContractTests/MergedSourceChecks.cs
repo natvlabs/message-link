@@ -519,7 +519,7 @@ internal static class MergedSourceChecks
         Console.WriteLine("PASS Forgetting the pinned conversation's service data (a Google reset) ends the pin and the choice together, said as a sign-out rather than as leaving");
     }
 
-    // A signed-out service's pin ends, with its choice, in one write; other merges and other services' pins stay.
+    // A removed account's pin ends, with its choice; other merges and other services' pins stay, and it is said once.
     private static async Task PinEndsOnSignOutAsync()
     {
         var f = new Fixture();
@@ -530,16 +530,17 @@ internal static class MergedSourceChecks
         var other = await f.Merges.MergeAsync("Kept", [d, e, g]);
         await f.Merges.PinSendingRouteAsync(id, c.Id);
         await f.Merges.PinSendingRouteAsync(other, e.Id);
-        var writes = f.Store.Writes;
-        var ended = await f.Merges.EndPinsAsync(chat => chat.Network == "Instagram");
-        Check(ended.SequenceEqual([id]) && f.Store.Writes == writes + 1 && f.Merges.PinnedRoute(id) is null && f.Merges.Find(id)!.SendingRoute is null &&
-            f.Merges.Find(id)!.PinEnded == new EndedPin("Instagram", EndedPin.SignedOut) && f.Merges.PinnedRoute(other)?.ChatId == e.Id);
-        Check((await f.Merges.EndPinsAsync(chat => chat.Network == "Instagram")).Count == 0 && f.Store.Writes == writes + 1);
+        // As the server writes the row when the account is removed there (SharedMergeMembership.EndRoutesAsync).
+        bool Removed(string chatId) => chatId.StartsWith("instagram:", StringComparison.Ordinal);
+        await f.Merges.SetAsync(id, group => MergedConversations.WithoutRoutesOf(group, Removed));
+        Check(f.Merges.PinnedRoute(id) is null && f.Merges.Find(id)!.SendingRoute is null && f.Merges.Find(id)!.PinEnded == new EndedPin("Instagram", EndedPin.SignedOut));
+        var kept = f.Merges.Find(other)!;
+        Check(ReferenceEquals(MergedConversations.WithoutRoutesOf(kept, Removed), kept) && kept.PinnedRoute?.ChatId == e.Id);
         using var history = new ConversationViewModel(f.Reader, new ConversationCache(), merges: f.Merges);
         await history.OpenAsync(a);
         Check(history.RouteNotice == MergedConversations.PinEndedText(new("Instagram", EndedPin.SignedOut)) && history.SendChatId == c.Id &&
             history.Members.All(m => !m.IsPinned));
-        Console.WriteLine("PASS Signing a service out ends its pins and their choice in one write, says so once, and falls back to the newest incoming message");
+        Console.WriteLine("PASS Removing an account ends its pins and their choice, says so once, and falls back to the newest incoming message");
     }
 
     // Groups saved without pins read back with none, and the ordinary rule.

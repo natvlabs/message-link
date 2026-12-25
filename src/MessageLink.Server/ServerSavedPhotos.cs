@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
 using MessageLink.Protocol;
 
@@ -63,16 +64,16 @@ internal sealed class ServerSavedPhotos : IDisposable
 
     /// <summary>
     /// An account was signed out here, or Google Messages' local data was reset (<c>reset</c>): the originals kept for
-    /// saved messages from its conversations go, and the saved messages stay, as on a PC (<c>App.AccountSignedOut</c>).
-    /// <paramref name="account"/> is <c>messenger</c>, <c>instagram</c>, <c>voice</c> (with the account's key) or
+    /// saved messages from its conversations go, and the saved messages stay.
+    /// <paramref name="account"/> is <c>messenger</c>, <c>instagram</c>, <c>google</c>, <c>voice</c> (with the account's key) or
     /// <c>google-reset</c>. The copies are named by their row's key here and by the message on a PC, but both record
     /// the conversation that owns them (<c>SavedPhotos.Keep</c>), and an account's conversations share an id prefix, so
     /// the same forget by prefix finds them. Never waits and never throws.
     /// </summary>
     public void Ended(string account, string? key)
     {
-        var reason = account == "google-reset" ? "reset" : "signed_out";
-        foreach (var prefix in MessageLink.Core.Services.ServiceTags.EndedPrefixes(account, key)) keys.Writer.TryWrite(new Look(null, null, prefix, reason));
+        var reason = account == ServiceTags.GoogleReset ? "reset" : "signed_out";
+        foreach (var prefix in ServiceTags.EndedPrefixes(account, key)) keys.Writer.TryWrite(new Look(null, null, prefix, reason));
     }
 
     // Under the store's gate: only queued, never read here.

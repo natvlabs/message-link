@@ -173,6 +173,8 @@ internal static class ClientPortRegistrations
         collection.AddSingleton(sp => Of(sp).ReplicaChatSnoozes!);
         // Another device's changes, which the window attaches its list to (MainWindow.SharedChanges).
         collection.AddSingleton(sp => Of(sp).Followers!);
+        // Which accounts the server has, for what Windows holds of one that is gone (App.Scheduling).
+        collection.AddSingleton(sp => Of(sp).Accounts!);
         // The server's scheduled sends and its record of sends that may not have gone: the composition hands them to Send later itself (SendLater).
         collection.AddSingleton(sp => Of(sp).Scheduled!);
         // The server's repeats, which the window's conversation view reads and changes (App.RepeatRows).

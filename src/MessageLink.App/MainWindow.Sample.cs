@@ -22,10 +22,12 @@ public sealed partial class MainWindow
 
     private async void LeaveSample_Click(object sender, RoutedEventArgs args) => await StartAgainAsync("", "sample mode leave");
 
-    private async Task StartAgainAsync(string arguments, string line)
+    // first: what the next run needs changed, done only once nothing keeps this one from closing; one that throws leaves this run open.
+    private async Task StartAgainAsync(string arguments, string line, Action? first = null)
     {
         if (closed) return;
         if (!await ReadyToQuitAsync()) { AppLog.Write($"{line} refused reason=busy"); return; }
+        first?.Invoke();
         AppLog.Write(line);
         Program.RelaunchArguments = arguments;
         await CloseWithConversationWindowsAsync();

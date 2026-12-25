@@ -32,7 +32,7 @@ public sealed partial class MainWindow
             ClientConnection = () => (UsesRemoteServer ? App.Ports.Seams : null)?.Client.Connection,
             Launch = async page => await Windows.System.Launcher.LaunchUriAsync(page),
             OpenServerPage = () => _ = App.Current.OpenServerPageAsync(),
-            Restart = () => _ = StartAgainAsync("", "server address changed"),
+            Restart = first => StartAgainAsync("", first is null ? "server address changed" : "server forgotten", first),
             AppVersion = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "dev",
         }), AppLog.Write);
         standing.TailnetMoved += TailnetChanged;
@@ -293,12 +293,31 @@ public sealed partial class MainWindow
         _ = fromOwnServer ? UseJoinedServerAsync() : ShowServerScreenAsync();
     }
 
-    private void ForgetServer()
+    // Asked first, then Message Link starts again without the server (LiveServerPlace.Forget). Still open afterward when something kept it from closing: the
+    // screen is drawn as things stand.
+    private async void ForgetServer()
     {
-        Standing.Forget();
-        UpdateServerRow();
-        _ = ShowServerScreenAsync();
+        try
+        {
+            if (!await Standing.ForgetAsync(AskToForgetAsync) || closed) return;
+            UpdateServerRow();
+            await ShowServerScreenAsync();
+        }
+        catch (Exception failure)
+        {
+            AppLog.Write($"server forget error={failure.GetType().Name}");
+            ShowActionNotice(ServerWords.ForgetFailed);
+        }
     }
+
+    private async Task<bool> AskToForgetAsync() => await AskFromScreenAsync(new ContentDialog
+    {
+        Title = ServerWords.ForgetTitle,
+        Content = new TextBlock { Text = ServerWords.ForgetQuestion, TextWrapping = TextWrapping.Wrap },
+        PrimaryButtonText = ServerWords.ForgetButton,
+        CloseButtonText = ServerWords.Cancel,
+        DefaultButton = ContentDialogButton.Close,
+    }) == ContentDialogResult.Primary;
 
     // A new copy joined a server elsewhere: its own server, which holds nothing, stops, and Message Link opens again as the joined server's client (OwnServerSwitch.LeaveFor).
     private async Task UseJoinedServerAsync()
@@ -306,7 +325,7 @@ public sealed partial class MainWindow
         try
         {
             if (await RemoteServer.SavedStore(ServerProtector).ReadAsync() is not { } joined) throw new InvalidDataException("The joined server was not saved.");
-            OwnServerSwitch.LeaveFor(AppPaths.DataRoot, joined.ServerId, DateTimeOffset.UtcNow);
+            OwnServerSwitch.LeaveFor(AppPaths.DataRoot, joined.ServerId, DateTimeOffset.UtcNow, SavedSignIns.Here.Any());
             EndWelcome("server");
             App.Current.StopServerOnQuit = true;
             await StartAgainAsync("", "server joined from new copy");

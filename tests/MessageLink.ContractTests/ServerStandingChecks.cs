@@ -36,6 +36,7 @@ internal static class ServerStandingChecks
         var root = Path.Combine(Path.GetTempPath(), "MessageLink-server-standing-" + Guid.NewGuid().ToString("N"));
         try { await LiveAsync(root); }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+        await ForgettingAsync();
         Console.WriteLine("PASS Server standing: offered, read, pasted route, Tailscale card and row, Anywhere, path, sign-in page once, following, buttons, the preview and this PC's own place");
     }
 
@@ -301,11 +302,18 @@ internal static class ServerStandingChecks
         Check(place.Opened.Count == 0, "opened a page at an address nothing had checked");
         standing.OpenJoinPage("127.0.0.1:9000");
         Check(place.Opened.SequenceEqual([new Uri("https://127.0.0.1:9000/?section=join")]));
-        standing.Forget();
         standing.OpenServerPage();
         standing.Restart();
         standing.FindAgain();
-        Check(place.Forgets == 1 && place.ServerPages == 1 && place.Restarts == 1 && place.Finds == 1);
+        Check(place.ServerPages == 1 && place.Restarts == 1 && place.Finds == 1);
+
+        // Forget: nothing before the question says yes, and then only as Message Link closes to start again. A restart
+        // something else held up forgets nothing.
+        Check(!await standing.ForgetAsync(() => Task.FromResult(false)) && place.Forgets == 0 && place.Restarts == 1, "forgot without a yes");
+        place.Busy = true;
+        Check(await standing.ForgetAsync(() => Task.FromResult(true)) && place.Forgets == 0 && place.Restarts == 1, "forgot while Message Link couldn't close");
+        place.Busy = false;
+        Check(await standing.ForgetAsync(() => Task.FromResult(true)) && place.Forgets == 1 && place.Restarts == 2, "not forgotten");
 
         // Sign out: only once the question says yes, and the path goes with it.
         place.RouteNow = RemoteServer.RouteTailnet;
@@ -342,7 +350,7 @@ internal static class ServerStandingChecks
         var typed = new Queue<string?>(["AAA-BBB", "m4r 9te"]);
         var joined = await standing.JoinAsync("anything", shown.Add, (again, _) => { tries.Add(again); return Task.FromResult(typed.Dequeue()); }, default);
         Check(joined.Outcome == JoinOutcome.Connected && shown.SequenceEqual([PreviewServerPlace.ShownCode]) && tries.SequenceEqual([false, true]));
-        Check(await standing.ReadAsync() == new ServerView(ServerPage.Connected, PreviewServerPlace.Server, false));
+        Check(await standing.ReadAsync() == new ServerView(ServerPage.Connected, PreviewServerPlace.Server, false, CanForget: true));
         Check((await standing.JoinAsync("x", _ => { }, (_, _) => Task.FromResult<string?>(null), default)).Outcome == JoinOutcome.FinishMismatch);
         using (var cancel = new CancellationTokenSource())
         {
@@ -354,7 +362,7 @@ internal static class ServerStandingChecks
         // Changing the address and pairing again succeed without reaching anything; forgetting goes back to not set up.
         Check(await standing.ChangeAddressAsync("new.test") == AddressOutcome.Changed);
         Check((await standing.PairAgainAsync("123", default)).Outcome == ConnectOutcome.Connected);
-        standing.Forget();
+        Check(await standing.ForgetAsync(() => Task.FromResult(true)));
         Check(await standing.ReadAsync() == new ServerView(ServerPage.NotSetUp, null, false));
         // No route, no node, no identity; Tailscale offered and drawn signed out; the Anywhere row offered and hidden for the run only.
         Check(standing.Route is null && preview.Node is null && !preview.HasTailnetIdentity);
@@ -378,7 +386,7 @@ internal static class ServerStandingChecks
         Check(touched.SequenceEqual(["log server connect refused reason=sample"]), string.Join(" | ", touched));
         // -ServerState: a client of a server, connected or lost.
         var connected = new ServerStanding(new PreviewServerPlace("connected", hooks), _ => { });
-        Check(await connected.ReadAsync() == new ServerView(ServerPage.Joined, PreviewServerPlace.Server, false) && connected.Connection == Up);
+        Check(await connected.ReadAsync() == new ServerView(ServerPage.Joined, PreviewServerPlace.Server, false, CanForget: true) && connected.Connection == Up);
         Check(new ServerStanding(new PreviewServerPlace("lost", hooks), _ => { }).Connection == ServerConnectionState.WaitingToRetry);
         // Without one, it is whatever this PC's client says (none in a preview).
         Check(standing.Connection is null);
@@ -392,7 +400,7 @@ internal static class ServerStandingChecks
         Protector = () => { touched.Add("keys"); return new CopyingProtector(); },
         Launch = page => { touched.Add("launch " + page); return Task.FromResult(false); },
         OpenServerPage = () => touched.Add("server page"),
-        Restart = () => touched.Add("restart"),
+        Restart = _ => { touched.Add("restart"); return Task.CompletedTask; },
         DataRoot = () => { touched.Add("data root"); return Path.GetTempPath(); },
         Dial = (socket, _) => { touched.Add("dial " + socket); return null; },
         DeviceName = () => { touched.Add("device name"); return "pc"; },
@@ -490,7 +498,7 @@ internal static class ServerStandingChecks
         dialed.Clear();
         Check(await standing.ChangeAddressAsync(address) == AddressOutcome.NotReached);
         Check(dialed.Count == 1 && dialed[0].Socket.Port == port && dialed[0].Route is null, string.Join(" ", dialed));
-        standing.Forget();
+        live.Forget();
         stop.Cancel();
         listener.Stop();
         await answering;
@@ -498,7 +506,7 @@ internal static class ServerStandingChecks
         // Nothing saved: changing the address says so, and pairing again connects to no address.
         Check(await standing.ChangeAddressAsync("server.test") == AddressOutcome.NotSaved);
         Check((await standing.PairAgainAsync("123456", default)).Outcome == ConnectOutcome.BadAddress);
-        standing.Forget();
+        live.Forget();
         Check(logs.Contains("server setup forgotten"));
 
         // Pages open in this PC's browser, said in the log, whether Windows took them or not.
@@ -514,15 +522,119 @@ internal static class ServerStandingChecks
         // The server page and the restart are the window's.
         var opened = 0;
         var restarted = 0;
-        var windowHooks = new LiveServerPlace(new ServerPlaceHooks { Protector = () => new CopyingProtector(), OpenServerPage = () => opened++, Restart = () => restarted++ });
+        var windowHooks = new LiveServerPlace(new ServerPlaceHooks { Protector = () => new CopyingProtector(), OpenServerPage = () => opened++, Restart = _ => { restarted++; return Task.CompletedTask; } });
         windowHooks.OpenServerPage();
-        windowHooks.Restart();
+        await windowHooks.RestartAsync();
         Check(opened == 1 && restarted == 1);
         // Sign out asks the question.
         Check(await live.ConfirmSignOutAsync(() => Task.FromResult(true)) && !await live.ConfirmSignOutAsync(() => Task.FromResult(false)));
     }
 
     // ---- Stand-ins ----
+
+    // A PC that joined a server elsewhere and forgets it: its next start runs its own server and shows the welcome again,
+    // where a server can be joined, rather than being refused for want of the details it no longer has.
+    private static async Task ForgettingAsync()
+    {
+        var welcomed = AppPreferences.WelcomeDone;
+        using var pc = new TestKit.Pc();
+        var folder = Path.Combine(pc.Root, MoveMarker.Folder);
+        var server = new SavedServer(new Uri("wss://server.test:8787"), Pin, Route);
+        bool busy = false, signedInHere = false;
+        LiveServerPlace Place(string? environment = null) => new(new ServerPlaceHooks
+        {
+            Protector = () => new CopyingProtector(),
+            DataRoot = () => pc.Root,
+            SignedInHere = () => signedInHere,
+            Variable = name => environment is null ? null : name == RemoteSettings.UrlVariable ? "wss://env.test:8787" : name == RemoteSettings.FingerprintVariable ? environment : null,
+            Log = _ => { },
+            Restart = first => { if (!busy) first?.Invoke(); return Task.CompletedTask; },
+        });
+        var keys = Place().Keys();
+        async Task JoinedAsync(Action mark)
+        {
+            await keys.Store.StoreAsync(server);
+            await keys.Token.StoreAsync(Enumerable.Repeat((byte)7, ClientToken.Length).ToArray());
+            await keys.Binding.StoreAsync(Pin, "server.test");
+            mark();
+        }
+        void Join() => OwnServerSwitch.LeaveFor(pc.Root, server.ServerId, DateTimeOffset.UtcNow, signedInHere);
+        ProtocolChoice NextStart() => ProtocolMode.Choose(null, pc.Root, isRealData: _ => true, serverFingerprint: () => keys.Store.Read()?.ServerId);
+        async Task<ServerView> ViewAsync(string? environment = null) => await new ServerStanding(Place(environment), _ => { }).ReadAsync();
+        // What this PC copied from the server, in a folder of the server's own.
+        var copy = Path.Combine(pc.Root, "Replica", server.ServerId, "state.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+        await File.WriteAllTextAsync(copy, "kept");
+
+        await JoinedAsync(Join);
+        Check(NextStart() is { Remote: true, Refused: false }, "the joined PC's start: " + NextStart());
+        Check(await ViewAsync() is { Page: ServerPage.Joined, Server: "server.test:8787", CanForget: true }, "a PC that joined a server can't forget it: " + await ViewAsync());
+        // One the environment names is not this screen's to forget.
+        Check(await ViewAsync(Convert.ToHexStringLower(Pin)) is { FromEnvironment: true, CanForget: false });
+
+        var standing = new ServerStanding(Place(), _ => { });
+        await standing.ForgetAsync(() => Task.FromResult(false));
+        busy = true;
+        await standing.ForgetAsync(() => Task.FromResult(true));
+        busy = false;
+        Check(NextStart() is { Remote: true, Refused: false } && await keys.Token.ReadAsync() is not null, "forgotten without a yes, or while busy");
+
+        // A sign-in saved on this PC: its own server would start on it, beside the server it joined, so nothing here brings that server up.
+        async Task RefusedAsync(string what)
+        {
+            Check(await ViewAsync() is { Page: ServerPage.Joined, CanForget: false }, what + " was offered to forget its server: " + await ViewAsync());
+            var refused = false;
+            try { await standing.ForgetAsync(() => Task.FromResult(true)); }
+            catch (InvalidOperationException) { refused = true; }
+            Check(refused && NextStart() is { Remote: true, Refused: false } && await keys.Token.ReadAsync() is not null, what + " forgot its server: " + NextStart());
+        }
+        signedInHere = true;
+        await RefusedAsync("a PC with a sign-in saved since it joined");
+        await JoinedAsync(Join);
+        await RefusedAsync("a PC with a sign-in saved before it joined");
+        signedInHere = false;
+        await JoinedAsync(Join);
+
+        AppPreferences.MarkWelcomeDone();
+        await standing.ForgetAsync(() => Task.FromResult(true));
+        Check(NextStart() is { OwnServer: true, Refused: false, Remote: false }, "the next start after forgetting: " + NextStart());
+        Check(MoveMarker.ServerMayOpen(pc.Root), "this PC's own server can't open its folder");
+        Check(await keys.Store.ReadAsync() is null && await keys.Token.ReadAsync() is null && !File.Exists(keys.Binding.Path), "the server's details stayed");
+        Check(await File.ReadAllTextAsync(copy) == "kept", "the copy this PC saved went too");
+        // The next start's first screen, with nothing signed in on this PC: the welcome, and Settings' form to join a server.
+        AppPreferences.SettleFirstUse(() => false);
+        var due = FirstUse.WelcomeShows(AppPreferences.WelcomeDone, savedHere: false, sample: false);
+        Check(due && ServerSetup.ForNewCopy(await ViewAsync(), due) is { Page: ServerPage.NotSetUp, CanForget: false }, "no way to join a server after forgetting one");
+        // And it can join again, the same server or another.
+        await JoinedAsync(Join);
+        Check(NextStart() is { Remote: true, Refused: false }, "joining again: " + NextStart());
+
+        // The record that can't be written changes nothing: the PC still opens on the server it joined.
+        using (File.Open(MoveMarker.PathFor(pc.Root), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var refused = false;
+            try { await standing.ForgetAsync(() => Task.FromResult(true)); }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { refused = true; }
+            Check(refused && keys.Store.Read() is not null, "half forgotten");
+        }
+        Check(NextStart() is { Remote: true, Refused: false });
+
+        // A PC an earlier version moved to its server may still hold sign-ins of its own, which its server uses now: it is not
+        // offered a server of its own beside that one.
+        await JoinedAsync(() => MoveMarker.Write(pc.Root, new MoveMark(MoveState.Moved, "move-1", server.ServerId, 1)));
+        Check(await ViewAsync() is { Page: ServerPage.Joined, CanForget: false }, "a moved PC was offered a second server on its accounts");
+
+        // A development folder that only names a server has joined nothing: its details go, and the folder is marked as nothing.
+        await JoinedAsync(() => File.Delete(MoveMarker.PathFor(pc.Root)));
+        AppPreferences.MarkWelcomeDone();
+        Check(await ViewAsync() is { Page: ServerPage.Connected, CanForget: true });
+        await standing.ForgetAsync(() => Task.FromResult(true));
+        Check(MoveMarker.Read(pc.Root).State == MoveState.Local && AppPreferences.WelcomeDone, "a folder that joined nothing was marked: " + MoveMarker.Read(pc.Root));
+        Check(await keys.Store.ReadAsync() is null && await keys.Token.ReadAsync() is null && await ViewAsync() is { Page: ServerPage.NotSetUp }, "the details of a named server stayed");
+        // The harness's settings are shared: a welcome this marked done would reach the first-use checks.
+        if (!welcomed) AppPreferences.MarkWelcomeDue();
+        Console.WriteLine("PASS Forgetting a joined server asks, waits until Message Link can close, and leaves a copy that opens on the welcome with its own server and can join again; never beside a sign-in saved here, and a folder that only named a server just loses its details");
+    }
 
     private sealed class FakePlace : IServerPlace
     {
@@ -547,6 +659,7 @@ internal static class ServerStandingChecks
         public List<string> Changes { get; } = [];
         public List<bool> SignOuts { get; } = [];
         public int SignIns, Forgets, ServerPages, Restarts, Finds;
+        public bool Busy;
         private Action? changed;
 
         public Task<ServerReading> ReadAsync() => Task.FromResult(Reading);
@@ -576,7 +689,13 @@ internal static class ServerStandingChecks
             connect(SavedAddress ?? "", "ab", typed, cancellationToken);
         public void Forget() => Forgets++;
         public void OpenServerPage() => ServerPages++;
-        public void Restart() => Restarts++;
+        public Task RestartAsync(Action? first = null)
+        {
+            if (Busy) return Task.CompletedTask;
+            first?.Invoke();
+            Restarts++;
+            return Task.CompletedTask;
+        }
         public void OpenJoinPage(Uri page) => Opened.Add(page);
         public void OpenTailnetPage(Uri page) => Opened.Add(page);
         public void SignInTailnet() { SignIns++; SignInAsked = true; }

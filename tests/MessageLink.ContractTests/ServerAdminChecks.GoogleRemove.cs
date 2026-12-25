@@ -20,7 +20,7 @@ internal static partial class ServerAdminChecks
         { Ended = (account, key) => ended.Add(account + ":" + key) };
         Check((await windows.AccountsAsync()).Single() is { Provider: ServerAccountProviders.GoogleMessages, Removable: true }, "Google Messages is not offered for removal");
         Check((await windows.RemoveAccountAsync(ServerAccountProviders.GoogleMessages, null)).Removed && removals == 1, "Google Messages was not removed");
-        Check(ended.SequenceEqual(["google-reset:"]), "the server's history of Google Messages was kept");
+        Check(ended.SequenceEqual(["google:"]), "the server's history of Google Messages was kept");
         Check(lines.Contains("server account remove provider=google-messages outcome=removed phone=not_connected"), "the removal was not logged");
         Check(!(await windows.RemoveAccountAsync(ServerAccountProviders.GoogleMessages, null)).Removed && removals == 1, "an unpaired Google Messages was removed again");
 
@@ -30,7 +30,7 @@ internal static partial class ServerAdminChecks
         var linux = rig.With(parts => parts with { GoogleRemove = _ => { linuxRemovals++; rig.GooglePaired = false; return Task.FromResult(GoogleMessagesBackend.Removal.Unpaired); } });
         linux.Ended = (account, key) => linuxEnded.Add(account + ":" + key);
         Check((await linux.AccountsAsync()).First() is { Provider: ServerAccountProviders.GoogleMessages, Removable: true }, "Google Messages is not offered for removal on Linux");
-        Check((await linux.RemoveAccountAsync(ServerAccountProviders.GoogleMessages, null)).Removed && linuxRemovals == 1 && linuxEnded.SequenceEqual(["google-reset:"]),
+        Check((await linux.RemoveAccountAsync(ServerAccountProviders.GoogleMessages, null)).Removed && linuxRemovals == 1 && linuxEnded.SequenceEqual(["google:"]),
             "Linux did not remove Google Messages");
         Check(rig.Lines.All.Contains("server account remove provider=google-messages outcome=removed phone=unpaired"), "the Linux removal was not logged");
         // A server that runs no Google Messages offers nothing to remove.

@@ -1,4 +1,3 @@
-using System.Collections.Specialized;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MessageLink.App.Services;
@@ -45,7 +44,7 @@ public sealed partial class MainWindow
 
     private void InitializeWelcome()
     {
-        welcomeDue = FirstUse.WelcomeShows(AppPreferences.WelcomeDone, AnySavedAccount(), ProtocolMode.IsLocal, ProtocolMode.Current.OwnServer, SampleMode.Active);
+        welcomeDue = FirstUse.WelcomeShows(AppPreferences.WelcomeDone, SignedInHere?.Any(), SampleMode.Active);
 #if DEBUG
         // The layout probes and the development preview look at the list.
         if (ShellNavigationProbe.Enabled || ProbeRun.Active) welcomeDue = false;
@@ -54,20 +53,8 @@ public sealed partial class MainWindow
         if (!welcomeDue) return;
         SetTitleBarControls(false);
         EnsureWelcome();
-        // Each service's own signal, as the Start with Windows offer hears the first connection (MainWindow.FirstRun); the list's
-        // refresh after any sign-in reaches CheckWelcomeDone too (NoticeChanged).
-        var voice = VoiceService;
-        var messenger = MessengerService;
-        var instagram = InstagramService;
-        void Changed(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(CheckWelcomeDone);
-        void AccountsChanged(object? sender, NotifyCollectionChangedEventArgs args) => DispatcherQueue.TryEnqueue(CheckWelcomeDone);
-        Connection.Accounts.CollectionChanged += AccountsChanged;
-        voice.Changed += Changed; messenger.Changed += Changed; instagram.Changed += Changed;
-        stopWatchingForWelcome = () =>
-        {
-            Connection.Accounts.CollectionChanged -= AccountsChanged;
-            voice.Changed -= Changed; messenger.Changed -= Changed; instagram.Changed -= Changed;
-        };
+        // The list's refresh after any sign-in reaches CheckWelcomeDone too (NoticeChanged).
+        stopWatchingForWelcome = WatchAccounts(CheckWelcomeDone);
         ShowWelcome("first_run");
     }
 
@@ -99,7 +86,7 @@ public sealed partial class MainWindow
     // Any account connected: the welcome is over, for good, and the list takes its place if it is on screen.
     private void CheckWelcomeDone()
     {
-        if (closed || !welcomeDue || !AnyServiceConnected()) return;
+        if (closed || !welcomeDue || !AllAccounts.AnyConnected) return;
         EndWelcome("account");
     }
 

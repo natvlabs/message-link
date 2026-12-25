@@ -72,7 +72,7 @@ internal sealed class ServerAdmin(ServerAdmin.Parts parts) : IServerAdmin
 
     /// <summary>
     /// Told of an account removed here, as a client's sign-out tells the server (<c>ProtocolServices.AccountEnded</c>:
-    /// <c>messenger</c>, <c>instagram</c>, or <c>google-reset</c>), so what the server keeps of it goes too: the whole
+    /// <c>messenger</c>, <c>instagram</c>, or <c>google</c>), so what the server keeps of it goes too: the whole
     /// history's copies of its conversations. A Voice number's sign-out forgets its own.
     /// </summary>
     public Action<string, string?>? Ended { get; set; }
@@ -91,7 +91,7 @@ internal sealed class ServerAdmin(ServerAdmin.Parts parts) : IServerAdmin
         switch (provider)
         {
             case ServerAccountProviders.GoogleMessages:
-                return Told(await RemoveGoogleAsync(cancellationToken).ConfigureAwait(false), "google-reset");
+                return Told(await RemoveGoogleAsync(cancellationToken).ConfigureAwait(false), "google");
             case ServerAccountProviders.GoogleVoice:
                 // What the server kept of the number goes with the sign-out, only when the number is gone: a sign-in of
                 // it again meanwhile keeps its own.

@@ -140,7 +140,7 @@ public sealed partial class MainWindow
         }
         finally { lease.Dispose(); }
     }
-    internal bool CanStartChats => MessagingAccounts().Count > 0;
+    internal bool CanStartChats => AllAccounts.StartsChats().Count > 0;
     internal static readonly string NoAccountForNewChat = Services.FirstUse.NeedsAccount("new_chat");
 
     // A number found somewhere else in the app, such as a shared contact card. New chat opens already looking it up,
@@ -158,9 +158,9 @@ public sealed partial class MainWindow
         if (dialogOpen || startingChat) return;
         // With none, it says where to go rather than doing nothing, which makes the button and Ctrl+N look broken on a
         // first run. Said in front of the person: on the welcome or in Settings when either hides the list (ShowActionNotice).
-        if (MessagingAccounts().Count == 0)
+        if (AllAccounts.StartsChats().Count == 0)
         {
-            Services.AppLog.Write($"new chat refused reason=no_account set_up={Services.ServiceSetup.Any}");
+            Services.AppLog.Write($"new chat refused reason=no_account set_up={AllAccounts.AnySetUp?.ToString() ?? "unknown"}");
             ShowActionNotice(NoAccountForNewChat, needsAccount: true);
             return;
         }
@@ -388,7 +388,7 @@ public sealed partial class MainWindow
         // seconds after launch, and a pane opened before then must gain its card rather than need reopening.
         void BuildServiceCards()
         {
-            accountChoices = MessagingAccounts().Select(a => new NewChatAccount(a)).ToArray();
+            accountChoices = AllAccounts.StartsChats().Select(a => new NewChatAccount(a)).ToArray();
             model.SetAvailableAccounts([.. accountChoices.Select(choice => choice.Account)]);
             serviceButtons.Clear(); servicePicker.Children.Clear();
             // Every service at once, which is what the pane opens in. Only worth offering when there is more than one.

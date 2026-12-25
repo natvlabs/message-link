@@ -44,6 +44,7 @@ public static class ProxyMembers
         ["IProviderConnectionState.IsConfigured"] = new(SyncAnswer.Pushed, "A flag per scope: a session is saved."),
         ["IProviderConnectionState.Health"] = new(SyncAnswer.Pushed, "Each scope's account health; a conversation id finds its scope's."),
         ["IProviderConnectionState.Scopes"] = new(SyncAnswer.Pushed, "The scopes the state has a row for."),
+        ["IProviderConnectionState.Lacks"] = new(SyncAnswer.Pushed, "Worked out from the scopes the state names, their health and the services the server can't run; false before the first state."),
         ["IMessagePeek.HoldsPartialCopies"] = new(SyncAnswer.Pushed, "A flag per scope (Instagram keeps some messages in part)."),
         ["IMessageActions.HasLocalActionOptions"] = new(SyncAnswer.Pushed, "A constant of the host."),
         ["IFirstMessageStarter.MaxFirstMessageLength"] = new(SyncAnswer.Pushed, "A constant of the host."),
