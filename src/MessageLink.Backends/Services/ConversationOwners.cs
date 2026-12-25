@@ -49,6 +49,8 @@ internal sealed class ConversationOwners
         {
             ChangesSentMessages = false,
             Plan = GoogleVoiceBackend.PlanOf,
+            // A message deleted elsewhere only lowers the conversation's newest time.
+            HistoryFacts = new(AnnouncesRemovals: false),
         };
         // Every read is a request on the real account; Instagram announces only what arrives, and a poll names only the
         // newest of what arrived since the last. It alone keeps some messages in part: the list's words for a photo or
@@ -62,7 +64,7 @@ internal sealed class ConversationOwners
             // Asking a conversation again is a request to Instagram: the account judges its own reads from memory.
             ReadKept = new InstagramReadKept((chatId, messageId) => InstagramAccount(chatId).ReadKept(chatId, messageId)),
             Plan = InstagramBackend.PlanOf,
-            HistoryFacts = new(ReadsCostBudget: true, EchoesOwnSends: false, EventsNameEveryArrival: false),
+            HistoryFacts = new(ReadsCostBudget: true, EchoesOwnSends: false, EventsNameEveryArrival: false, AnnouncesRemovals: false),
         };
         // Hermes keeps its read state here alone and tells no service, so private reading has nothing to hold back, and
         // it only ever reports its own working line into its threads. With no Hermes on this server its threads are

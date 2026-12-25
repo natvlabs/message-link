@@ -25,8 +25,11 @@ namespace MessageLink.Server;
 /// conversations are suspect: events still write, but only a read of the newest page that reaches back to the verified
 /// position (within <see cref="MaxCatchUpPages"/> pages) makes it whole again; one that cannot starts the conversation
 /// over, which tells every copy of it to replace itself. A held message missing from inside a page that spans it went
-/// on the service (an Instagram unsend made elsewhere shows only so). Each conversation's reads and writes run in order
-/// on a chain of its own, and a resolve asked meanwhile waits for the same read.
+/// on the service (an Instagram unsend made elsewhere shows only so), and so did one newer than the page that a second
+/// read, some minutes later, lacks too. A conversation kept on this server (<see cref="HistoryFacts.KeptOnServer"/>)
+/// neither starts over nor loses a message by absence: what its thread lacks may be a restored backup's only copy. Each
+/// conversation's reads and writes run in order on a chain of its own, and a resolve asked meanwhile waits for the same
+/// read.
 /// </remarks>
 internal sealed class HistoryCopy
 {
@@ -522,30 +525,41 @@ internal sealed class HistoryCopy
                 more = older.HasMore;
             }
             if (earlier is { Count: > 0 }) gathered = Sorted([.. earlier, .. gathered]);
-            if (!Meets(state, gathered))
+            // Never one kept on this server: it was read to its oldest, so what is held from before that is in no thread
+            // here any more (a restored backup's, its assistant added again with an empty thread), and this is its only
+            // copy. It stays, and what the thread has joins it.
+            if (!whole && !Meets(state, gathered))
             {
                 // What the service has now does not reach what is known whole: start the conversation over from this,
                 // and every copy of it does the same.
                 var newest = gathered.Count > 0 ? Position.Of(gathered[^1]) : (Position?)null;
                 var restarted = new HeldState(true, !more, more ? cursor : null, gathered.Count > 0 ? Position.Of(gathered[0]) : null, newest, newest);
                 await WriteAsync(chat, gathered, [], restarted, reset: true, found: true).ConfigureAwait(false);
+                chat.Lacked = null;
                 chat.LastDifference = new(gathered.Count, 0, 0);
                 Settle(chat, suspicions);
                 log($"history fill chat={Tag(chat.ChatId)} reason={Name(reason)} outcome=reset rows={gathered.Count} pages={pages} ms={Ms(clock)}");
                 return (page, true);
             }
             var (absent, missing, changed) = await CompareAsync(chat.ChatId, gathered, state.Floor, cancellationToken).ConfigureAwait(false);
-            chat.LastDifference = new(missing, absent.Count, changed);
+            // Nor is one gone from here for being in no thread: a thread here announces each message it drops, and one it
+            // never had can be the restored backup's, from while both servers ran. The cost is a stale line where the
+            // announcement is lost: the server stopped between dropping the message and announcing it, or Hermes's event
+            // buffer overflowed (256 slots, the oldest dropped) with the removal among what was lost. The thread is read
+            // again after either, and the line stays.
+            if (whole) absent = [];
+            var (gone, left) = await AboveAsync(chat, gathered, cancellationToken).ConfigureAwait(false);
+            chat.LastDifference = new(missing, absent.Count + gone.Count, changed);
             var joined = state;
             var reached = true;
             if (gathered.Count > 0)
             {
                 // Known whole up to what was read, and no further: messages events wrote above the page's newest (a
                 // service answering from a copy a moment old) were not checked by it, and the conversation stays
-                // suspect until a read reaches them.
+                // suspect until a read reaches them, or finds that they all went.
                 var seen = Position.Of(gathered[^1]);
                 var top = Max(state.Newest, seen);
-                var verified = Max(state.Verified, seen);
+                var verified = gone.Count > 0 && left == 0 ? top : Max(state.Verified, seen);
                 reached = verified.Equals(top);
                 joined = joined with { Newest = top, Verified = verified };
                 // Read further back than the floor while finding where the two meet: the floor moves down with it. One
@@ -554,7 +568,7 @@ internal sealed class HistoryCopy
                 if (state.Floor is not { } floor || Position.Of(gathered[0]).CompareTo(floor) < 0)
                     joined = joined with { Floor = Position.Of(gathered[0]), Cursor = more ? cursor : null, Complete = !more };
             }
-            var written = await WriteAsync(chat, gathered, absent, joined, found: true).ConfigureAwait(false);
+            var written = await WriteAsync(chat, gathered, [.. absent, .. gone], joined, found: true).ConfigureAwait(false);
             if (reached) Settle(chat, suspicions);
             log($"history fill chat={Tag(chat.ChatId)} reason={Name(reason)} outcome=joined rows={gathered.Count} put={written.Put.Count} absent={written.Removed.Count} pages={pages} reached={(reached ? 1 : 0)} ms={Ms(clock)}");
             return (page, reached);
@@ -602,6 +616,32 @@ internal sealed class HistoryCopy
             .Where(message => Position.Of(message) is var at && at.CompareTo(oldest) > 0 && at.CompareTo(newest) < 0 && at.Ticks < graceTicks)
             .Select(message => message.Id).ToArray();
         return (absent, missing, changed);
+    }
+
+    // The held messages newer than everything on the service's newest page: those that went, and how many are left. One
+    // read that lacks them says nothing, since the service can answer from a copy a moment old. Where it announces no
+    // removal, one that a read AbsenceAgreesAfter or more later lacks too went; a read that has it, or a start-over,
+    // begins the wait again. Kept in memory: a restart begins it again too.
+    private async Task<(IReadOnlyList<string> Gone, int Left)> AboveAsync(HeldChat chat, IReadOnlyList<ChatMessage> gathered, CancellationToken cancellationToken)
+    {
+        var earlier = chat.Lacked;
+        chat.Lacked = null;
+        if (facts.FactsOf(chat.ChatId).AnnouncesRemovals || gathered.Count == 0 || chat.State.Newest is not { } top) return ([], 0);
+        var newest = Position.Of(gathered[^1]);
+        if (top.CompareTo(newest) <= 0) return ([], 0);
+        var present = gathered.Select(message => message.Id).ToHashSet(StringComparer.Ordinal);
+        var rows = await db.ReadAtOrAfterAsync(chat.ChatId, gathered[^1].Timestamp.ToUnixTimeMilliseconds(), 5000, cancellationToken).ConfigureAwait(false);
+        var now = timings.Clock.GetTimestamp();
+        var gone = new List<string>();
+        var lacked = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var message in rows.Select(Message).OfType<ChatMessage>().Where(message => Position.Of(message).CompareTo(newest) > 0 && !present.Contains(message.Id)))
+        {
+            var since = earlier is not null && earlier.TryGetValue(message.Id, out var first) ? first : now;
+            if (since != now && timings.Clock.GetElapsedTime(since, now) >= timings.AbsenceAgreesAfter) gone.Add(message.Id);
+            else lacked[message.Id] = since;
+        }
+        chat.Lacked = lacked;
+        return (gone, lacked.Count);
     }
 
     // ---- Reads of the copy ----
@@ -969,6 +1009,9 @@ internal sealed class HeldChat(string chatId)
     // What its last read of the service found against what was held (for the mirror check); null when that read was not
     // taken.
     public MirrorDifference? LastDifference;
+    // The held messages its last whole read lacked though they are newer than its page, each with when a read first
+    // lacked it (HistoryCopy.AboveAsync, under Gate).
+    public IReadOnlyDictionary<string, long>? Lacked;
 
     /// <summary>Whether the list moved past what is held, newly: then it is taken as seen, and the caller reads the
     /// conversation once for it.</summary>

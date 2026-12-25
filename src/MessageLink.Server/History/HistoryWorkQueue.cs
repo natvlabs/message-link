@@ -8,16 +8,18 @@ internal enum HistoryReason { Open, Event, Arrival, Check, Refresh, CatchUp, Ini
 
 /// <summary>
 /// The background's work, each conversation at the most urgent of what it was asked for, and work put off until a time.
-/// A conversation holds at most one read someone asked for (Open, read whatever the budget) and one of the server's own
-/// (which waits for the budget), so the queue is bounded by twice the number of conversations.
+/// A conversation holds at most one read someone asked for (Open, read whatever the budget), one of the server's own
+/// (which waits for the budget) and one check (which reads only when the list moved), so the queue is bounded by three
+/// times the number of conversations.
 /// </summary>
 internal sealed class HistoryWorkQueue
 {
     // Order: when it was asked for, so work of one urgency goes first come first served (the walk asks for the most
     // recently active first).
     public sealed record Item(string ChatId, HistoryWork Work, int Tries, long NotBefore, long Order = 0);
+    private enum Slot { Asked, Own, Check }
     private readonly object gate = new();
-    private readonly Dictionary<(string ChatId, bool Asked), Item> items = new();
+    private readonly Dictionary<(string ChatId, Slot Slot), Item> items = new();
     private TaskCompletionSource signal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool completed;
     private long order;
@@ -33,13 +35,28 @@ internal sealed class HistoryWorkQueue
         lock (gate)
         {
             if (completed) return;
-            // An asked read takes the place of the server's own read due no sooner, since it reads the conversation for
-            // both. The server's own read due sooner stays apart: merged, it would take the asked read's class and skip
-            // the budget, or take the asked read's later time.
+            // An asked read takes the place of the server's own read and of a check due no sooner, since it reads the
+            // conversation for them. The server's own read due sooner stays apart: merged, it would take the asked
+            // read's class and skip the budget, or take the asked read's later time.
             var asked = item.Work == HistoryWork.Open;
-            if (asked && items.TryGetValue((item.ChatId, false), out var own) && own.NotBefore >= item.NotBefore) items.Remove((item.ChatId, false));
-            if (!asked && items.TryGetValue((item.ChatId, true), out var open) && open.NotBefore <= item.NotBefore) return;
-            var key = (item.ChatId, asked);
+            if (asked)
+                foreach (var slot in new[] { Slot.Own, Slot.Check })
+                {
+                    if (items.TryGetValue((item.ChatId, slot), out var other) && other.NotBefore >= item.NotBefore) items.Remove((item.ChatId, slot));
+                }
+            else if (items.TryGetValue((item.ChatId, Slot.Asked), out var open) && open.NotBefore <= item.NotBefore) return;
+            // A check may read nothing, so it never stands in for a read: where the read is due no later, the two are
+            // that read, as urgent as one the walk found moved. A read put off past the check keeps its time beside it.
+            else if (item.Work == HistoryWork.Check)
+            {
+                if (items.TryGetValue((item.ChatId, Slot.Own), out var own) && own.NotBefore <= item.NotBefore) item = item with { Work = HistoryWork.Refresh };
+            }
+            else if (items.TryGetValue((item.ChatId, Slot.Check), out var check) && check.NotBefore >= item.NotBefore)
+            {
+                items.Remove((item.ChatId, Slot.Check));
+                item = WithCheck(item);
+            }
+            var key = (item.ChatId, SlotOf(item.Work));
             if (items.TryGetValue(key, out var was) && was.Work <= item.Work && was.NotBefore <= item.NotBefore) return;
             // Merged, the work is the more urgent and the time the sooner, with that side's tries: a backed-off retry
             // of more urgent work does not put off work that was due now (it reads the conversation once either way),
@@ -52,12 +69,20 @@ internal sealed class HistoryWorkQueue
         wake.TrySetResult();
     }
 
-    /// <summary>Takes away the conversation's waiting open when it is a retry (tries past 0). An open asked for anew
-    /// has none: merged into a retry, it is due sooner and takes its own count.</summary>
-    public void RetireRetry(string chatId)
+    private static Slot SlotOf(HistoryWork work) => work switch { HistoryWork.Open => Slot.Asked, HistoryWork.Check => Slot.Check, _ => Slot.Own };
+
+    // The server's own read, taking a check of the same conversation with it.
+    private static Item WithCheck(Item own) => own with { Work = (HistoryWork)Math.Min((int)own.Work, (int)HistoryWork.Refresh) };
+
+    /// <summary>Takes away what the conversation still has put off until later, now that it was read: a retry, or a
+    /// read the budget did not allow. Work asked for anew is due at once, also merged into one put off, and stays.</summary>
+    public void RetirePutOff(string chatId)
     {
         lock (gate)
-            if (items.TryGetValue((chatId, true), out var open) && open.Tries > 0) items.Remove((chatId, true));
+            foreach (var slot in new[] { Slot.Asked, Slot.Own })
+            {
+                if (items.TryGetValue((chatId, slot), out var item) && item.NotBefore > 0) items.Remove((chatId, slot));
+            }
     }
 
     public void Complete()
@@ -78,10 +103,15 @@ internal sealed class HistoryWorkQueue
                 var due = items.Values.Where(item => item.NotBefore <= now).OrderBy(item => item.Work).ThenBy(item => item.Order).FirstOrDefault();
                 if (due is not null)
                 {
-                    items.Remove((due.ChatId, due.Work == HistoryWork.Open));
-                    // The server's own read of the conversation that is due too is done by this asked one (an asked one
-                    // due sorts first).
-                    if (due.Work == HistoryWork.Open && items.TryGetValue((due.ChatId, false), out var own) && own.NotBefore <= now) items.Remove((due.ChatId, false));
+                    items.Remove((due.ChatId, SlotOf(due.Work)));
+                    // What else the conversation has due is done by this one, the most urgent. Only a check does no
+                    // read for another: a read put off that came due meanwhile takes its place.
+                    foreach (var slot in new[] { Slot.Own, Slot.Check })
+                    {
+                        if (!items.TryGetValue((due.ChatId, slot), out var other) || other.NotBefore > now) continue;
+                        items.Remove((due.ChatId, slot));
+                        if (due.Work == HistoryWork.Check) due = WithCheck(other);
+                    }
                     return due;
                 }
                 if (signal.Task.IsCompleted) signal = new(TaskCreationOptions.RunContinuationsAsynchronously);

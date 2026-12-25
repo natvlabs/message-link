@@ -86,6 +86,7 @@ internal static partial class WholeHistoryChecks
         await WorkQueueMergeAsync();
         await WorkQueueBudgetAsync();
         await RetryRetiredByAReadAsync();
+        await WorkQueueCheckAsync();
         var folder = Path.Combine(Path.GetTempPath(), "messagelink-history-" + Guid.NewGuid().ToString("N"));
         var protector = new AesProtector();
         var service = new Service();
@@ -1981,13 +1982,15 @@ internal static partial class WholeHistoryChecks
             false, false, false, null, null, [], [], new(null, null, null, null, new Dictionary<string, bool?>()));
 
     // What the fake services say of themselves (HistoryFacts): an instagram: conversation as Instagram does, a hermes:
-    // one as the server keeps it, every other as a plain service. The budget is each check's own, over every
-    // conversation.
+    // one as the server keeps it, a gvoice: one as Google Voice does, every other as a plain service. The budget is each
+    // check's own, over every conversation.
     private sealed class Facts(Func<string, bool> budget) : IHistoryFacts
     {
-        private static readonly HistoryFacts Instagram = new(ReadsCostBudget: true, EchoesOwnSends: false, EventsNameEveryArrival: false);
+        private static readonly HistoryFacts Instagram = new(ReadsCostBudget: true, EchoesOwnSends: false, EventsNameEveryArrival: false, AnnouncesRemovals: false);
+        private static readonly HistoryFacts Voice = new(AnnouncesRemovals: false);
         private static readonly HistoryFacts Hermes = new(KeptOnServer: true);
-        public HistoryFacts FactsOf(string chatId) => ServiceTags.Instagram.Owns(chatId) ? Instagram : ServiceTags.Hermes.Owns(chatId) ? Hermes : HistoryFacts.Plain;
+        public HistoryFacts FactsOf(string chatId) => ServiceTags.Instagram.Owns(chatId) ? Instagram : ServiceTags.Hermes.Owns(chatId) ? Hermes
+            : ServiceTags.GoogleVoice.Owns(chatId) ? Voice : HistoryFacts.Plain;
         public bool TryTakeUnaskedRead(string chatId) => budget(chatId);
     }
 
