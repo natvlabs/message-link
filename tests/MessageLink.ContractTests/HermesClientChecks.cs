@@ -147,8 +147,16 @@ internal static class HermesClientChecks
         var invariant = CultureInfo.InvariantCulture;
         Check(HermesThreads.Describe(brief, invariant) == "Weekdays at 07:00 · Morning brief", HermesThreads.Describe(brief, invariant));
         Check(HermesThreads.Describe(evening, invariant) == "Every day at 21:30 · Evening wrap-up", "every day");
-        Check(HermesThreads.LastText(evening) == "Skipped last time" && HermesThreads.LastText(brief) is null &&
-            HermesThreads.LastText(brief with { LastOutcome = "failed" }) == "Didn't send last time", "last outcome");
+        // The days and time are the server's, so the line under them says the next time by this PC's clock, its day included.
+        var eastern = TimeZoneInfo.CreateCustomTimeZone("eastern", TimeSpan.FromHours(-5), "eastern", "eastern");
+        var atSeven = brief with { NextDue = new(2026, 11, 16, 7, 0, 0, TimeSpan.Zero) };
+        var next = HermesThreads.NextText(atSeven, eastern, invariant);
+        Check(next == "Next: Mon 02:00", next);
+        next = HermesThreads.NextText(atSeven with { NextDue = new(2026, 11, 16, 2, 0, 0, TimeSpan.Zero), LastOutcome = "skipped" }, eastern, invariant);
+        Check(next == "Next: Sun 21:00 · Skipped last time", next);
+        next = HermesThreads.NextText(atSeven with { LastOutcome = "failed" }, eastern, invariant);
+        Check(next == "Next: Mon 02:00 · Didn't send last time", next);
+        Check(HermesThreads.NextText(atSeven with { LastOutcome = "sent" }, eastern, invariant) == "Next: Mon 02:00", "a time that sent adds nothing");
         var before = CultureInfo.CurrentCulture;
         try
         {

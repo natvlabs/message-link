@@ -205,6 +205,14 @@ docker run --rm --user 0:0 --network none --entrypoint /bin/sh -v messages-serve
 Then run `cd docker/messages-server && docker compose up -d`. Its settings are at the top of `compose.yaml`. On Unraid,
 Compose needs a compose plugin.
 
+Set `TZ` to your time zone, such as `America/New_York`, in compose's `.env` or the install script's `install.env`.
+Hermes repeats run on the server's clock, and Compose leaves it on UTC. The Unraid script gives a new install Unraid's
+own time zone, and a reinstall keeps the container's.
+
+A server the Unraid script built before it set a time zone runs on UTC and stays there, even with `TZ` in
+`install.env`, because a new time zone moves every repeat by hours. The script says so when it runs. To move it, run the
+script once with `--change-time-zone`. It takes `TZ`, or Unraid's own time zone without one.
+
 Publish the port on the server's LAN address only, with `MESSAGES_BIND_IP` in compose's `.env` or the install script's
 `install.env`. Without one, Docker publishes the port on every interface, a VPN's (Tailscale, WireGuard) included. To
 reach the server from your tailnet, turn on its own Tailscale connection ([Your tailnet](#your-tailnet)) rather than

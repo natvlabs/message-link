@@ -65,7 +65,11 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
     private CancellationTokenSource? checking;
     internal TimeSpan ProbeTimeout { get; init; } = TimeSpan.FromSeconds(20);
 
-    private sealed record Status(string Word, string? Title, DateTimeOffset NextCheck, int Failures);
+    private sealed record Status(string Word, string? Title, DateTimeOffset NextCheck, int Failures)
+    {
+        // Hermes answered and won't take this profile as it is set up: only saving the settings asks it again (CheckLoopAsync).
+        public bool Refused => Word is "key_rejected" or "no_profile";
+    }
 
     /// <param name="connect">Opens each connection to Hermes: the server's, which decides the way to a Hermes at a tailnet
     /// address (<c>TailnetOutbound</c>). Without it, a plain socket.</param>
@@ -231,9 +235,11 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
             var addressChanged = settings.Address != next.Address;
             string[] removed = [.. settings.Profiles.Select(p => p.Name).Except(kept.Select(p => p.Name))];
             string[] added = [.. kept.Select(p => p.Name).Except(settings.Profiles.Select(p => p.Name))];
-            // A changed key or address is checked again at once; an unchanged profile keeps what is known of it.
+            // A changed key or address is checked again at once, and so is a refused profile, which may have been put
+            // right in Hermes instead; any other unchanged profile keeps what is known of it.
             foreach (var profile in kept)
-                if (addressChanged || settings.Profiles.FirstOrDefault(p => p.Name == profile.Name)?.Key != profile.Key) statuses.TryRemove(profile.Name, out _);
+                if (addressChanged || settings.Profiles.FirstOrDefault(p => p.Name == profile.Name)?.Key != profile.Key
+                    || statuses.TryGetValue(profile.Name, out var known) && known.Refused) statuses.TryRemove(profile.Name, out _);
             foreach (var gone in removed) statuses.TryRemove(gone, out _);
             // A removed profile's report token, codes and limits go with it, the token saved first (load drops any row
             // whose profile is gone, too). A changed address or key keeps them: the token is the profile's.
@@ -529,6 +535,9 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
             if (at >= 0 && !(outcome.Prompt is null && list[at].Run is { Id: null })) list[at] = list[at] with { Run = null, State = outcome.Prompt ?? list[at].State };
             if (outcome.Note is { } words) list.Add(new(NewMessageId(profile), clock.GetUtcNow(), false, words, Kind: "note", State: HermesMessageState.Done));
             var next = thread with { Messages = list };
+            // Read as it filled in, when only its first words had been seen: unread again now that it is whole, so a
+            // notification of it isn't taken for one already read.
+            if (reply is not null && shown >= 0 && thread.ReadUpTo >= reply.At) next = next with { ReadUpTo = reply.At.AddTicks(-1) };
             if (outcome.Took) next = Answered(next, turn);
             // Told as new only now, whole: a notification says the reply, not its first words.
             await book.CommitAsync(next, reply is null ? null : [reply.Id]).ConfigureAwait(false);
@@ -693,8 +702,8 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
     }
 
     // Each profile is asked at /v1/models when it was never checked, every CheckEvery while it answers, and on
-    // RetrySteps while it does not. A refused key or a missing profile is not asked again until its settings change:
-    // the answer would be the same.
+    // RetrySteps while it does not. A refused key or a missing profile is not asked again until the settings are saved,
+    // on the server's page or by the setup command adding a profile: the answer would be the same.
     private async Task CheckLoopAsync(CancellationToken cancellationToken)
     {
         while (!cancellationToken.IsCancellationRequested)
@@ -703,7 +712,7 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
             var now = clock.GetUtcNow();
             var address = HermesClient.ParseBase(settings.Address);
             var generation = Volatile.Read(ref this.generation);
-            var due = address is null ? [] : settings.Profiles.Where(p => !statuses.TryGetValue(p.Name, out var s) || s.Word is not ("key_rejected" or "no_profile") && s.NextCheck <= now).ToArray();
+            var due = address is null ? [] : settings.Profiles.Where(p => !statuses.TryGetValue(p.Name, out var s) || !s.Refused && s.NextCheck <= now).ToArray();
             foreach (var profile in due)
             {
                 // One check at a time, each bounded: a Hermes that never answers is unreachable, not a stall for every
@@ -725,7 +734,7 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
                 }
                 finally { Interlocked.CompareExchange(ref checking, null, pass); }
             }
-            var waits = settings.Profiles.Select(p => statuses.TryGetValue(p.Name, out var s) && s.Word is not ("key_rejected" or "no_profile") ? s.NextCheck - clock.GetUtcNow() : TimeSpan.MaxValue)
+            var waits = settings.Profiles.Select(p => statuses.TryGetValue(p.Name, out var s) && !s.Refused ? s.NextCheck - clock.GetUtcNow() : TimeSpan.MaxValue)
                 .Where(w => w != TimeSpan.MaxValue).DefaultIfEmpty(TimeSpan.FromHours(1)).Min();
             var wait = waits < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : waits > TimeSpan.FromHours(1) ? TimeSpan.FromHours(1) : waits;
             try { await Task.WhenAny(woken, Task.Delay(wait, clock, cancellationToken)).ConfigureAwait(false); }

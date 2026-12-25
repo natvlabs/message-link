@@ -63,7 +63,7 @@ public sealed partial class ConversationView
         var words = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
         var described = HermesThreads.Describe(repeat);
         words.Children.Add(new TextBlock { Text = described, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
-        if (HermesThreads.LastText(repeat) is { } last) words.Children.Add(new TextBlock { Text = last, FontSize = 12, Foreground = secondary });
+        words.Children.Add(new TextBlock { Text = HermesThreads.NextText(repeat), FontSize = 12, Foreground = secondary, TextTrimming = TextTrimming.CharacterEllipsis });
         Grid.SetColumn(words, 1);
         grid.Children.Add(words);
         var cancel = new Button { Content = "Cancel", FontSize = 12, Padding = new Thickness(10, 3, 10, 4), VerticalAlignment = VerticalAlignment.Center };

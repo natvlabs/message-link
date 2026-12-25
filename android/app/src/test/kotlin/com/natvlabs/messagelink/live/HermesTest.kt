@@ -14,6 +14,8 @@ import com.natvlabs.messagelink.protocol.SharedKeys
 import com.natvlabs.messagelink.protocol.TypingParticipant
 import com.natvlabs.messagelink.protocol.TypingUpdate
 import com.natvlabs.messagelink.protocol.WireJson
+import com.natvlabs.messagelink.ui.common.clockTime
+import com.natvlabs.messagelink.ui.common.repeatNextWords
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonObject
@@ -199,6 +201,21 @@ class HermesTest {
         val clock = { t: LocalTime -> "%d:%02d".format(t.hour, t.minute) }
         assertEquals("Weekdays at 7:00 · Morning brief", first.summary(clock))
         assertEquals("Every day at 20:30 · Evening wrap-up", repeats[1].summary(clock))
+    }
+
+    // The days and time are the server's, so the line under them says the next time by this phone's clock, its day included, in the PC's words.
+    @Test fun aRepeatSaysItsNextTimeByThisPhonesClock() {
+        val eastern = java.time.ZoneOffset.ofHours(-5)
+        val atSeven = RepeatRow(id = "r1", days = RepeatDays.WEEKDAYS, minute = 420, nextDue = Instant.parse("2026-11-16T07:00:00Z"))
+        val monday = java.time.LocalDate.of(2026, 11, 16)
+        fun day(date: java.time.LocalDate) = date.format(java.time.format.DateTimeFormatter.ofPattern("EEE"))
+        val next = "Next: " + day(monday) + " " + clockTime(monday.atTime(2, 0))
+        assertEquals(next, repeatNextWords(atSeven, eastern))
+        assertEquals(next, repeatNextWords(atSeven.copy(lastOutcome = "sent"), eastern))
+        assertEquals("$next · Didn't send last time", repeatNextWords(atSeven.copy(lastOutcome = "failed"), eastern))
+        assertEquals("Next: " + day(monday.minusDays(1)) + " " + clockTime(monday.minusDays(1).atTime(21, 0)) + " · Skipped last time",
+            repeatNextWords(atSeven.copy(nextDue = Instant.parse("2026-11-16T02:00:00Z"), lastOutcome = "skipped"), eastern))
+        assertNull("no line for a repeat without a next time", repeatNextWords(atSeven.copy(nextDue = null), eastern))
     }
 
     @Test fun daysAreNamedAsTheServerNamesThem() {

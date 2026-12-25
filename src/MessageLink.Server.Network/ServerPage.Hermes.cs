@@ -223,8 +223,8 @@ internal sealed partial class ServerPage
     }
 
     // One profile row of the form as typed or saved: its name, whether a key is saved for it (shown only as a
-    // placeholder), and the conversation's name given here.
-    private sealed record HermesRow(string Name, bool Saved, string Title = "");
+    // placeholder), the conversation's name given here, and whether Remove is ticked.
+    private sealed record HermesRow(string Name, bool Saved, string Title = "", bool Removed = false);
 
     private string HermesForm(HttpContext context, string token, string? problem, string? address, IReadOnlyList<HermesRow> rows)
     {
@@ -246,10 +246,10 @@ internal sealed partial class ServerPage
         var index = 0;
         foreach (var row in rows)
         {
-            Profile(index++, row.Name, row.Saved, row.Title, existing: true);
+            Profile(index++, row, existing: true);
         }
         // A blank row to add one; with nothing set up yet, the first is Hermes's own default profile.
-        Profile(index, rows.Count == 0 ? MessageLink.App.Services.Hermes.HermesClient.DefaultProfile : "", false, "", existing: false);
+        Profile(index, new(rows.Count == 0 ? MessageLink.App.Services.Hermes.HermesClient.DefaultProfile : "", false), existing: false);
         body.Append("</div><p class=\"hint\">The Hermes profile named default is Hermes's own.")
             .Append(rows.Any(row => row.Saved) ? " Leave a saved API key blank to keep it." : "").Append("</p></section>")
             .Append(PasswordAgainField(context, "/hermes"))
@@ -259,8 +259,9 @@ internal sealed partial class ServerPage
         // One line of the table. A saved profile's name is its identity (its key is kept under it), so it shows as
         // text; a typed one that isn't saved stays a field. On a narrow screen the line stacks and each field's label
         // shows.
-        void Profile(int i, string name, bool saved, string title, bool existing)
+        void Profile(int i, HermesRow row, bool existing)
         {
+            var (name, saved, title, removed) = row;
             body.Append("<div class=\"hgrid\">");
             if (saved)
                 body.Append("<div class=\"pn\">").Append(Html(name)).Append("</div><input type=\"hidden\" name=\"name-").Append(i).Append("\" value=\"").Append(Html(name)).Append("\">");
@@ -279,7 +280,7 @@ internal sealed partial class ServerPage
                 .Append("<div class=\"f\"><label class=\"vh\" for=\"key-").Append(i).Append("\">API key</label><input id=\"key-").Append(i).Append("\" name=\"key-").Append(i)
                 // new-password: a browser must not offer the page's own password here.
                 .Append("\" type=\"password\" autocomplete=\"new-password\"").Append(saved ? " placeholder=\"Saved\"" : "").Append("></div>");
-            if (existing) body.Append("<label class=\"rm\"><input class=\"vh\" type=\"checkbox\" name=\"remove-").Append(i).Append("\" value=\"yes\">Remove</label>");
+            if (existing) body.Append("<label class=\"rm\"><input class=\"vh\" type=\"checkbox\" name=\"remove-").Append(i).Append("\" value=\"yes\"").Append(removed ? " checked" : "").Append(">Remove</label>");
             body.Append("</div>");
         }
     }
@@ -297,8 +298,9 @@ internal sealed partial class ServerPage
                 HermesForm(context, token, null, state.Address, [.. state.Agents.Select(agent => new HermesRow(agent.Name, agent.HasKey, HermesGivenTitle(agent)))])).ConfigureAwait(false);
             return;
         }
-        // What was typed, keys aside, so a refused form comes back as it was sent.
+        // What was typed, keys aside, so a refused form comes back as it was sent, Remove still ticked.
         var address = form["address"].ToString().Trim();
+        var typed = new List<HermesRow>();
         var profiles = new List<HermesProfileInput>();
         var nameless = false;
         // Every name the form had a line for, removed ones too: an assistant added in one command while the form was
@@ -306,11 +308,13 @@ internal sealed partial class ServerPage
         var listed = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < MaxHermesRows && form.ContainsKey("name-" + i); i++)
         {
-            listed.Add(form["name-" + i].ToString().Trim().ToLowerInvariant());
-            if (form["remove-" + i] == "yes") continue;
             var name = form["name-" + i].ToString().Trim();
             var key = form["key-" + i].ToString();
             var given = form["title-" + i].ToString().Trim();
+            var removed = form["remove-" + i] == "yes";
+            listed.Add(name.ToLowerInvariant());
+            if (name.Length > 0) typed.Add(new(name, Saved(name.ToLowerInvariant()), given, removed));
+            if (removed) continue;
             if (name.Length == 0)
             {
                 nameless |= key.Trim().Length > 0;
@@ -320,7 +324,7 @@ internal sealed partial class ServerPage
             // keeping the saved one.
             profiles.Add(new(name, string.IsNullOrWhiteSpace(key) ? null : key, given));
         }
-        string Ask(string? problem) => HermesForm(context, token, problem, address, [.. profiles.Select(profile => new HermesRow(profile.Name, Saved(profile.Name.ToLowerInvariant()), profile.Title ?? ""))]);
+        string Ask(string? problem) => HermesForm(context, token, problem, address, typed);
         if (nameless)
         {
             await PageAsync(context, StatusCodes.Status400BadRequest, title, Ask("Enter a profile name for each API key.")).ConfigureAwait(false);
@@ -328,7 +332,11 @@ internal sealed partial class ServerPage
         }
         if (await PasswordAgainAsync(context, form, title, Ask).ConfigureAwait(false) is null) return;
         foreach (var agent in hermes.State.Agents)
-            if (!listed.Contains(agent.Name)) profiles.Add(new(agent.Name, null));
+            if (!listed.Contains(agent.Name))
+            {
+                profiles.Add(new(agent.Name, null));
+                typed.Add(new(agent.Name, agent.HasKey, HermesGivenTitle(agent)));
+            }
         try { await hermes.ConfigureAsync(address.Length == 0 ? null : address, profiles, context.RequestAborted).ConfigureAwait(false); }
         catch (ArgumentException refused)
         {

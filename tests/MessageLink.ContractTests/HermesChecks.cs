@@ -39,11 +39,13 @@ internal static class HermesChecks
         await StreamParsingAsync();
         await ContinuityAsync();
         await StreamingAsync();
+        await ReadWhileStreamingAsync();
         await NewConversationAsync();
         await SessionMovedAsync();
         await GreetingAsync();
         await UnreachableAsync();
         await KeyRejectedAsync();
+        await SavedAgainAsync();
         await InterruptedAsync();
         await ImagesAsync();
         await RefusedNoteUnsavedAsync();
@@ -451,6 +453,30 @@ internal static class HermesChecks
         Check((await rig.Backend.GetChatAsync("hermes:mltest")).UnreadCount == 0, "read here");
         // Written after the reply is saved and told.
         await Until(() => rig.Log.Any(l => l.StartsWith("hermes reply outcome=stop kind=message profile=", StringComparison.Ordinal)), "the reply's log line");
+    }
+
+    // An open conversation is marked read as a reply's first words land, and the person may look away before it is done:
+    // the finished reply is unread again, where a notification judges it too, and reading it then holds.
+    private static async Task ReadWhileStreamingAsync()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await rig.Backend.SendTextAsync("hermes:mltest", "a long one");
+        ChatMessage? half = null;
+        await Until(async () => (half = (await rig.MessagesAsync()).SingleOrDefault(m => !m.IsOutgoing && m.Text == "Hello")) is not null, "the reply half filled in");
+        var requests = rig.Hermes.Requests.Count;
+        await rig.Backend.MarkReadAsync("hermes:mltest", half!.Id);
+        Check((await rig.Backend.GetChatAsync("hermes:mltest")).UnreadCount == 0, "nothing unread while it fills in");
+        Check(rig.Hermes.Requests.Count == requests, "a read asked Hermes something");
+        rig.Hermes.HoldBeforeEnd.SetResult();
+        await Until(() => rig.Events.Any(e => e.IsNewMessage == true), "the whole reply told as new");
+        var reply = (await rig.MessagesAsync()).Last();
+        var row = await rig.Backend.GetChatAsync("hermes:mltest");
+        Check(reply.Id == half.Id && reply.Text == "Hello there" && row.UnreadCount == 1, "the finished reply is unread: " + row.UnreadCount);
+        Check(row.ReadUpTo is null || row.ReadUpTo < reply.Timestamp, "a notification takes the finished reply for one already read");
+        await rig.Backend.MarkReadAsync("hermes:mltest", reply.Id);
+        row = await rig.Backend.GetChatAsync("hermes:mltest");
+        Check(row.UnreadCount == 0 && row.ReadUpTo == reply.Timestamp, "read once it is whole");
     }
 
     private static async Task NewConversationAsync()
@@ -881,6 +907,31 @@ internal static class HermesChecks
         Check(rig.Backend.State.Agents.Single().Title == "Mltest", "a profile is called by its own name, whatever model it reports");
         await rig.Backend.ConfigureAsync("http://hermes.test:8642", [new("nosuch", "key-one")]);
         await Until(() => rig.Backend.State.Agents.Single().Status == "no_profile", "an unknown profile");
+    }
+
+    // Put right in Hermes itself (the profile made, its key set to the one saved here): saving the same settings again
+    // asks once more, with a kept key or the same one typed, and one that is still refused is asked that once.
+    private static async Task SavedAgainAsync()
+    {
+        await using var rig = await Rig.StartAsync(configure: false);
+        string Status(string name) => rig.Backend.State.Agents.Single(a => a.Name == name).Status;
+        await rig.Backend.ConfigureAsync("http://hermes.test:8642", [new("mltest", "key-new"), new("late", "key-late"), new("default", "wrong")]);
+        await Until(() => Status("mltest") == "key_rejected" && Status("late") == "no_profile" && Status("default") == "key_rejected", "each refused");
+        rig.Hermes.Keys["mltest"] = "key-new";
+        rig.Hermes.Keys["late"] = "key-late";
+        var asked = rig.Hermes.Requests.Count;
+        // Fixed: a request that should not be made has no event to wait for, only time for it to arrive.
+        await Task.Delay(100);
+        Check(rig.Hermes.Requests.Count == asked, "nothing is asked again by itself");
+        await rig.Backend.ConfigureAsync("http://hermes.test:8642", [new("mltest", null), new("late", "key-late"), new("default", null)]);
+        await Until(() => Status("mltest") == "connected" && Status("late") == "connected" && Status("default") == "key_rejected", "asked again on Save");
+        Check((await rig.Backend.GetSendPermissionAsync("hermes:mltest")).Allowed && (await rig.Backend.GetSendPermissionAsync("hermes:late")).Allowed, "both take messages again");
+        // One that answers is left as it is by a Save that changes nothing.
+        await rig.Backend.ConfigureAsync("http://hermes.test:8642", [new("mltest", null), new("late", null), new("default", null)]);
+        await Until(() => rig.Hermes.Requests.Count == asked + 4 && Status("default") == "key_rejected", "the refused one asked again");
+        // Fixed: a request that should not be made has no event to wait for, only time for it to arrive.
+        await Task.Delay(100);
+        Check(rig.Hermes.Requests.Count == asked + 4, "each Save asks only the refused ones, once: " + (rig.Hermes.Requests.Count - asked));
     }
 
     // How a run ends that isn't whole, each said once in the thread, with what came kept.

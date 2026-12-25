@@ -688,7 +688,7 @@ Select an account in **Connections** to [sign in](#server-sign-in) or remove it.
 
 - For **Phone unavailable**, **Not paired** or **Google sign-in needs renewing**, see [Common problems](#common-problems). A red warning means you need to make Google Messages your phone's default SMS app.
 - For Messenger **Removed** (Facebook no longer lists the device) or **Keys missing**, follow the card. Message Link never adds a Messenger device automatically. Sign in again if encrypted chats are off.
-- Check each Google Voice number or [Hermes assistant](#service-hermes) separately. For **Can't reach Hermes**, **Wrong API key** or **Not found in Hermes**, check the assistant's connection and settings on the server page under **Change assistants**.
+- Check each Google Voice number or [Hermes assistant](#service-hermes) separately. For **Can't reach Hermes**, **Wrong API key** or **Not found in Hermes**, check the assistant's connection and settings on the server page under **Change assistants**. If you fixed it in Hermes, select **Save** there to check again.
 
 With a remote server, **Contacts** shows the phone and Google account for [saving contacts](#custom-names). If missing, enable **Save contacts from your PC** on the phone.
 
@@ -1026,7 +1026,7 @@ To type Hermes's address and an API key yourself, select **Set up manually inste
 
 #### Chatting with an assistant
 
-Chats use profile names or **Hermes** for the default. Dots mean Hermes is working. Replies appear as it writes. **New conversation** clears the assistant's context but leaves earlier messages visible. **Repeats** send scheduled prompts in server time and notify you of answers.
+Chats use profile names or **Hermes** for the default. Dots mean Hermes is working. Replies appear as it writes. **New conversation** clears the assistant's context but leaves earlier messages visible. **Repeats** send scheduled prompts in the server's time zone and notify you of answers. Each shows its next time in yours. If a Docker or Unraid server runs on UTC, set `TZ` in its settings.
 
 Replies support formatting. Tags and your own text appear as typed. Links open only when clicked. A link that names a different site from the one it opens appears as plain text. **Copy** includes formatting marks.
 
@@ -1042,7 +1042,7 @@ Each assistant can send up to 6 such messages a minute, 30 an hour and 200 a day
 2. Choose the platform and, for this PC's server, where Hermes runs.
 3. Run the one-use command on the Hermes computer within 10 minutes, as when adding an assistant. It installs the Message Link plugin and creates a code kept only by Hermes. Check the page for confirmation.
 
-To put a code in Hermes yourself instead, select **Set up manually instead** under the command.
+To put a code in Hermes yourself instead, select **Set up manually instead** under the command. For Hermes on Tailscale, use the command.
 
 If both run in Docker on one computer, put both containers on the same Docker network. On Unraid, create one with `docker network create messagelink` (use a name starting with a letter). To keep it, stop Docker in Settings → Docker, set **Preserve user defined networks** to **Yes** and restart Docker.
 

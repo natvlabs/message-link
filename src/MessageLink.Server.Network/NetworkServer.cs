@@ -731,6 +731,8 @@ internal sealed partial class NetworkServer : IAsyncDisposable
     /// <summary>Whether a request came through the door's page socket: a browser on the tailnet's own name, with
     /// Tailscale's certificate.</summary>
     internal static bool ThroughPageDoor(HttpContext context) => context.Features.Get<IConnectionItemsFeature>()?.Items.ContainsKey(PageDoorKey) == true;
+    /// <summary>Whether a request came through the tailnet door, by either of its sockets.</summary>
+    internal static bool ThroughDoor(HttpContext context) => Relayed(context) is not null;
     // The tailnet device a request's connection was relayed from, or null for one that came to the port.
     private static RelayedDevice? Relayed(HttpContext context) =>
         context.Features.Get<IConnectionItemsFeature>()?.Items.TryGetValue(RelayKey, out var device) == true ? device as RelayedDevice : null;

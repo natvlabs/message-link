@@ -1251,6 +1251,41 @@ class LiveInboxTest {
     }
 
     /**
+     * A Hermes reply fills in as one message, and is unread once it is whole: read then while its conversation is still on screen, and shown unread at
+     * once when the person left while it was coming.
+     */
+    @Test
+    fun aHermesReplyIsReadOnScreenOnceItIsWholeAndUnreadOnceLeft() = runBlocking {
+        val saved = joined()
+        val inbox = LiveInbox(scope, saved, "0.1-test")
+        inbox.start()
+        val research = "hermes:research"
+        inbox.until("Research") { list -> list.any { it.id == research } }
+        inbox.open(research)
+        val chat = inbox.until("Research opened and read") { list -> list.single { it.id == research }.let { it.loaded && it.unread == 0 } }.single { it.id == research }
+        val connection = saved.connect("0.1-test")
+        try {
+            suspend fun unread() = connection.call(com.natvlabs.messagelink.protocol.Methods.ChatsGet,
+                com.natvlabs.messagelink.protocol.paramsOf(com.natvlabs.messagelink.protocol.ChatIdParams(research)),
+                com.natvlabs.messagelink.protocol.ChatSummary.serializer()).unreadCount
+            // Asks, and waits for the server to have saved the whole reply; [filling] runs once its first words are on screen.
+            suspend fun ask(words: String, filling: suspend () -> Unit = {}) {
+                val from = lines.size
+                inbox.send(research, words, chat.members.first(), null)
+                inbox.until("the reply's first words") { list -> list.single { it.id == research }.messages.any { (it.body as? Body.Text)?.text?.startsWith("You asked: “$words”") == true } }
+                filling()
+                withTimeout(10_000) { while (lines.toList().drop(from).none { " hermes reply outcome=" in it }) delay(20) }
+            }
+            ask("Which tide is highest?")
+            withTimeout(5000) { while (unread() != 0) delay(20) }
+            inbox.until("the whole reply read") { list -> list.single { it.id == research }.unread == 0 }
+            ask("And the lowest?") { inbox.close(research).join() }
+            inbox.until("the reply that ended after it was left") { list -> list.single { it.id == research }.unread == 1 }
+            assertEquals(1, unread())
+        } finally { connection.close(); inbox.close() }
+    }
+
+    /**
      * An answer of a push's read that the screens did not take (they were in front with their own feed) commits nothing of that read, and holds back no
      * later one, even when that read was cut off before its last answer: a read from the same place afterwards commits where it reached.
      */

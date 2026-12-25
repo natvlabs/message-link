@@ -909,6 +909,21 @@ internal static class PushChecks
             pushes = Opened();
             Check(pushes.Length == 4 && pushes.Count(p => p.Kind == "sync") == 1 && pushes.Count(p => p.Kind == "message") == 2, "a typed prompt syncs as a send does, and its answer notifies: "
                 + string.Join(",", pushes.Select(p => p.Kind)));
+            // One read as it fills in, then left: the finished reply notifies once, and nothing withdraws it.
+            fake.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await backend.SendTextAsync(chat, "Read as it fills in");
+            ChatMessage? half = null;
+            await Until(() => (half = backend.GetMessagesAsync(chat).Result.Items.Last()) is { IsOutgoing: false, Text: "Hello" }, "the reply half filled in");
+            await backend.MarkReadAsync(chat, half!.Id);
+            fake.HoldBeforeEnd.SetResult();
+            fake.HoldBeforeEnd = null;
+            await Settled(3);
+            await Until(() => Opened().Count(p => p.Kind == "message") == 3, "the push of the reply read as it filled in");
+            await Judged(events.Head, 0, "that reply");
+            pushes = Opened();
+            Check(pushes.Count(p => p.Kind == "message") == 3 && pushes[^1] is { Kind: "message", Text: "Hello there" }, "a reply read as it filled in notifies once when it ends: "
+                + string.Join(",", pushes.Select(p => p.Kind)));
+            var pushed = pushes.Length;
             // Hermes refusing the key is a line of ours in the thread: it never pushes.
             fake.Keys["mltest"] = "another-key";
             start = events.Head;
@@ -916,8 +931,8 @@ internal static class PushChecks
             Check(backend.GetMessagesAsync(chat).Result.Items.Last() is { Type: "system" } refusal && refusal.Text!.Contains("rejected", StringComparison.Ordinal), "the refusal's line");
             // The refused message taken out, the line and the thread's change.
             await Judged(start, 3, "the refusal");
-            Check(Opened().Length == 4, "a refusal's line never pushes");
-            Console.WriteLine("PASS Hermes's replies notify once, whole, like any message; its filling in, its \"system\" lines and a repeat's prompt never push, and a prompt typed at the PC syncs as a send");
+            Check(Opened().Length == pushed, "a refusal's line never pushes");
+            Console.WriteLine("PASS Hermes's replies notify once, whole, like any message, one read as it filled in too; its filling in, its \"system\" lines and a repeat's prompt never push, and a prompt typed at the PC syncs as a send");
         }
         finally
         {

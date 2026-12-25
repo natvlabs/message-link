@@ -75,7 +75,7 @@ COSIGN_SHA256 = '318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c
 
 
 class InstallerChecks(unittest.TestCase):
-    def run_install(self, *options, bundle=False, failure='', extra=None, saved_template=None, settings=None, writable=None):
+    def run_install(self, *options, bundle=False, failure='', extra=None, saved_template=None, settings=None, writable=None, host_zone=None):
         with tempfile.TemporaryDirectory(prefix='messages-install-check-') as folder:
             root = Path(folder)
             self.root = root
@@ -85,8 +85,12 @@ class InstallerChecks(unittest.TestCase):
             here.chmod(0o755)
             script = SCRIPT.read_text()
             for host in ['/boot/config/plugins/dockerMan', '/var/lib/docker/unraid/images',
-                         '/usr/local/emhttp/state/plugins/dynamix.docker.manager/images']:
+                         '/usr/local/emhttp/state/plugins/dynamix.docker.manager/images', '/usr/local/emhttp/state/var.ini']:
                 script = script.replace(host, str(root / host.lstrip('/')))
+            if host_zone is not None:
+                state = root / 'usr/local/emhttp/state/var.ini'
+                state.parent.mkdir(parents=True)
+                state.write_text('NAME="tower"\ntimeZone="' + host_zone + '"\nUSE_NTP="yes"\n')
             # cosign's stand-in under the checksum the installer pins for the real one.
             fake_cosign = root / 'cosign-download'
             fake_cosign.write_text(COSIGN)
@@ -258,6 +262,61 @@ class InstallerChecks(unittest.TestCase):
         result, calls, template = self.run_install('--ghcr')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual({item.get('Target'): item.text for item in template.findall('Config')}.get('MESSAGES_ADMIN_PASSWORD', 'missing'), None)
+
+    def test_a_new_install_takes_the_hosts_time_zone_and_a_reinstall_keeps_the_servers(self):
+        saved = '<Container><Config Name="Time zone" Target="TZ" Type="Variable" Mask="false">Europe/Paris</Config></Container>'
+        cases = [
+            # What this environment says, whether there is a container (and what it has), a saved template: the server's zone.
+            ('a new install', dict(failure='inspect'), 'America/New_York'),
+            ('a new install, asked for a zone', dict(failure='inspect', extra={'TZ': 'Asia/Tokyo'}), 'Asia/Tokyo'),
+            ('the container is gone and its template is saved', dict(failure='inspect', saved_template=saved), 'Europe/Paris'),
+            ('a reinstall', dict(extra={'INSTALLED_ENV': 'MESSAGES_RESTORE=1\nTZ=Etc/UTC'}), 'Etc/UTC'),
+            ('a reinstall of one with a zone of its own', dict(extra={'INSTALLED_ENV': 'TZ=Europe/Paris'}), 'Europe/Paris'),
+        ]
+        for name, given, zone in cases:
+            with self.subTest(name):
+                given = {**given, 'extra': {'TZ': '', **given.get('extra', {})}}
+                result, calls, template = self.run_install('--ghcr', host_zone='America/New_York', **given)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('TZ=' + zone, next(call for call in calls if call[:2] == ['run', '-d']))
+                self.assertEqual({item.get('Target'): item.text for item in template.findall('Config')}['TZ'], zone)
+        # An image built on the host follows the same rule, without a template to save it in.
+        for name, given, zone in cases[:2] + cases[3:]:
+            with self.subTest(name, built_here=True):
+                given = {**given, 'extra': {'TZ': '', **given.get('extra', {})}}
+                result, calls, template = self.run_install(bundle=True, host_zone='America/New_York', **given)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('TZ=' + zone, next(call for call in calls if call[:2] == ['run', '-d']))
+        # A host that doesn't say its zone as a zone's name leaves the server on UTC.
+        for host_zone in [None, '', '"; echo no']:
+            with self.subTest(host_zone=host_zone):
+                result, calls, template = self.run_install('--ghcr', host_zone=host_zone, failure='inspect', extra={'TZ': ''})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('TZ=Etc/UTC', next(call for call in calls if call[:2] == ['run', '-d']))
+
+    def test_a_server_without_a_time_zone_stays_on_utc_until_asked(self):
+        # An earlier script gave a server built on the host no TZ, so its repeats are kept for times in UTC. A reinstall leaves it with none, so the next
+        # one finds the same, and says how to move it, naming the zone it would take.
+        def install(*options, built_here=True, zone='', host_zone='America/New_York'):
+            result, calls, template = self.run_install(*options, bundle=built_here, host_zone=host_zone, extra={'TZ': zone, 'INSTALLED_ENV': 'MESSAGES_RESTORE=1'})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            given = [arg for arg in next(call for call in calls if call[:2] == ['run', '-d']) if arg.startswith('TZ=')]
+            said = [line for line in result.stdout.splitlines() if 'time zone' in line or 'UTC' in line]
+            return given, said, template
+        def stays(zone):
+            return [f"This server stays on UTC, so Hermes repeats keep their times. To move it to {zone}, run this again with --change-time-zone."]
+        self.assertEqual(install(zone='Asia/Tokyo')[:2], ([], stays('Asia/Tokyo')))
+        self.assertEqual(install()[:2], ([], stays('America/New_York')))
+        self.assertEqual(install('--change-time-zone', zone='Asia/Tokyo')[:2], (['TZ=Asia/Tokyo'], []))
+        self.assertEqual(install('--change-time-zone')[:2], (['TZ=America/New_York'], []))
+        # Nothing to move it to: nothing to say.
+        for zone, host_zone in [('Etc/UTC', 'America/New_York'), ('', 'UTC'), ('', None)]:
+            with self.subTest(zone=zone, host_zone=host_zone):
+                self.assertEqual(install(zone=zone, host_zone=host_zone)[:2], ([], []))
+        # Moved to the published image: Unraid would fill in its own zone for a template without one.
+        given, said, template = install('--ghcr', built_here=False, zone='Asia/Tokyo')
+        self.assertEqual((given, said), ([], stays('Asia/Tokyo')))
+        self.assertEqual({item.get('Target'): item.text for item in template.findall('Config')}['TZ'], 'Etc/UTC')
 
     def test_failed_pull_or_assets_leave_running_server_alone(self):
         for failure in ['pull', 'cp', 'missing', 'port']:

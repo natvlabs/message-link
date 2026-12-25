@@ -33,6 +33,7 @@ internal static partial class HermesReportChecks
         await OriginAndNetworkAsync();
         await RelayedAsync();
         await TiedAsync();
+        await ManualAddressAsync();
         await BodiesAsync();
         await IdempotencyAsync();
         await MinuteLimitAsync();
@@ -42,6 +43,7 @@ internal static partial class HermesReportChecks
         await OrderingAsync();
         await PageAsync();
         await StopLineAsync();
+        await RefusedFormAsync();
         await ConnectPageAsync();
         await AfterReviewAsync();
         await FilesAsync();
@@ -547,6 +549,60 @@ internal static partial class HermesReportChecks
     }
 
     // A door that runs signed in, untagged, as the server's owner: the only kind a report comes through.
+    // A code set up by hand is taken only from the home network, so its form neither starts from nor takes the server's own
+    // tailnet door, by name or address; the container's name and a home computer's own Tailscale address are taken. A report
+    // such a code sends through the door is refused, and the page's line says why.
+    private static async Task ManualAddressAsync()
+    {
+        const string Hermes = "100.101.102.103", DoorName = "messages-server.tail1234.ts.net", DoorAddress = "100.64.0.5";
+        await using var rig = await Rig.StartAsync();
+        var board = Untagged(new TailnetView("Running", Name: "messages-server", DnsName: DoorName + ".", Address: DoorAddress, Devices: [new("hermes-vm", [Hermes])]));
+        await using var door = await Door.StartAsync(rig, relay: true, page: true, tailnet: board);
+        using var throughDoor = door.Relayed(Hermes);
+        door.PageClock.Now += PairingCodes.LongestWait;
+        var (signed, _) = await PostFormAsync(door, "/login", new() { ["password"] = Password }, null);
+        var cookie = CookieOf(signed) ?? throw new Exception("No cookie: " + signed.StatusCode);
+        async Task<string> FormAsync(HttpClient? via = null, string? host = null) => (await door.SendAsync(HttpMethod.Get, ServerPage.ReportCodePath + "?profile=mltest", null, via: via, edit: request =>
+        {
+            request.Headers.Add("Cookie", cookie);
+            request.Headers.Host = host;
+        })).Body;
+        static string? Starts(string page) => Regex.Match(page, "name=\"address\" type=\"text\" value=\"([^\"]*)\"") is { Success: true } m ? m.Groups[1].Value : null;
+        var home = "127.0.0.1:" + door.Host.Port;
+        var asked = await FormAsync();
+        Check(Starts(asked) == home && asked.Contains("href=\"/hermes/reports?profile=mltest\"", StringComparison.Ordinal), "opened at home, with the way to the setup command: " + Starts(asked));
+        Check(Starts(await FormAsync(throughDoor, DoorName + ":8787")) == "", "opened through the door: " + Starts(await FormAsync(throughDoor, DoorName + ":8787")));
+        // Set up in one command through the door: a code by hand can't use that address.
+        var issued = rig.Backend.IssueSetupCode("mltest");
+        var tied = AgentReportRules.NewToken();
+        Check((await HermesSetupChecks.RedeemAsync(door, issued.Code, tied, DoorAddress + ":8787", via: throughDoor)).Status == HttpStatusCode.OK && Starts(await FormAsync()) == home,
+            "after a setup through the door: " + Starts(await FormAsync()));
+
+        var form = Regex.Match(asked, "name=\"form\" value=\"([^\"]+)\"").Groups[1].Value;
+        async Task<(HttpStatusCode Status, string? Code, string Body)> TurnOnAsync(string address)
+        {
+            door.PageClock.Now += PairingCodes.LongestWait;
+            var (response, body) = await PostFormAsync(door, ServerPage.ReportCodePath, new() { ["form"] = form, ["profile"] = "mltest", ["address"] = address, ["password"] = Password }, cookie);
+            return (response.StatusCode, Regex.Match(body, "mlrc1\\.[A-Za-z0-9_-]+") is { Success: true } m ? m.Value : null, body);
+        }
+        foreach (var address in new[] { DoorName + ":8787", DoorName.ToUpperInvariant() + ".:8787", DoorAddress + ":8787" })
+        {
+            var refused = await TurnOnAsync(address);
+            Check(refused.Status == HttpStatusCode.BadRequest && refused.Code is null && refused.Body.Contains("For Hermes on Tailscale, use the setup command.", StringComparison.Ordinal), address + ": " + refused.Status);
+        }
+        Check((await door.PostAsync(tied, Text("still set up"), via: throughDoor)).Delivered, "the setup it had, untouched");
+        Check((await TurnOnAsync("100.70.1.2:8787")).Code is not null, "a home computer's own Tailscale address");
+        var byName = await TurnOnAsync("messages-server:8787");
+        Check(byName.Code is not null, "the container's name: " + byName.Status);
+
+        var token = AgentReportCode.Read(byName.Code)!.Value.Token;
+        Check((await door.PostAsync(token, Text("through the door"), via: throughDoor)).Refused && rig.Backend.ReportsState.Single().LastRefusal == "relay", "a code by hand through the door");
+        var (_, card) = await GetAsync(door, "/manage/hermes", cookie);
+        Check(ReportsUnder(card) is { } line && line.StartsWith("A message was refused ", StringComparison.Ordinal) && line.EndsWith("It came through Tailscale. Set up again to allow that.", StringComparison.Ordinal),
+            "the refusal's line: " + ReportsUnder(card));
+        Console.WriteLine("PASS Hermes reports set up by hand: the form neither starts from nor takes the server's own Tailscale address, and a message refused for coming through Tailscale is said on the page");
+    }
+
     internal static TailnetBoard Untagged(TailnetView? view = null)
     {
         var board = new TailnetBoard(true);

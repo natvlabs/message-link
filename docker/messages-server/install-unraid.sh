@@ -8,6 +8,7 @@
 #   bash /root/messages-server/install-unraid.sh
 #   bash /root/messages-server/install-unraid.sh --ghcr
 #   bash /root/messages-server/install-unraid.sh --ghcr --no-chrome-sandbox   # Chrome without its own sandbox (README, Chrome's sandbox)
+#   bash /root/messages-server/install-unraid.sh --change-time-zone   # a server without a time zone takes one (README, Run it by hand)
 #
 # The one image is Debian with official Google Chrome: always the newest stable at build time, which the server keeps running, signed in by hand, to renew Google's sign-in) and turns Google
 # Messages on. Chrome runs in its own sandbox by default: it opens Google's, Facebook's and Instagram's sign-ins as the
@@ -55,13 +56,15 @@ fi
 
 chrome_sandbox=1
 ghcr=0
+change_time_zone=0
 for arg in "$@"; do
     case "$arg" in
         # Still taken, from the days the sandbox was the choice to make: it is the default now.
         --chrome-sandbox) chrome_sandbox=1 ;;
         --no-chrome-sandbox) chrome_sandbox=0 ;;
         --ghcr) ghcr=1 ;;
-        *) echo "Unknown option: $arg (the options are --ghcr and --no-chrome-sandbox)." >&2; exit 1 ;;
+        --change-time-zone) change_time_zone=1 ;;
+        *) echo "Unknown option: $arg (the options are --ghcr, --no-chrome-sandbox and --change-time-zone)." >&2; exit 1 ;;
     esac
 done
 if [ "$ghcr" = 0 ]; then
@@ -280,6 +283,33 @@ if [ -n "${MESSAGES_TAILNET_AUTHKEY:-}" ]; then
     authkey_env=(-e MESSAGES_TAILNET_AUTHKEY)
 fi
 
+# The server's clock: when Hermes repeats run, and the times in its log and on its page. This environment's TZ when set, else the running container's,
+# else the saved template's; a new install takes this host's. A running container without one (an earlier script gave none to an image built here) is on
+# UTC, and is left without one whatever TZ says: a zone would move every repeat it keeps by hours. --change-time-zone gives it one.
+host_zone=""
+host_state="/usr/local/emhttp/state/var.ini"
+if [ -f "$host_state" ]; then host_zone="$(sed -n 's/^timeZone="\([A-Za-z0-9_+\/-]*\)"$/\1/p' "$host_state" | head -n 1)"; fi
+kept_zone=""
+stays_on_utc=0
+if docker inspect "$name" >/dev/null 2>&1; then
+    kept_zone="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$name" | sed -n 's/^TZ=//p' | head -n 1)"
+    if [ -z "$kept_zone" ] && [ "$change_time_zone" = 0 ]; then stays_on_utc=1; fi
+elif [ -f "$saved_template" ]; then
+    kept_zone="$(sed -n 's/.*Target="TZ"[^>]*>\([^<]*\)<\/Config>.*/\1/p' "$saved_template" | head -n 1)"
+fi
+time_zone="${TZ:-${kept_zone:-${host_zone:-Etc/UTC}}}"
+zone_env=(-e "TZ=$time_zone")
+zone_note=""
+if [ "$stays_on_utc" = 1 ]; then
+    case "$time_zone" in
+        Etc/UTC|UTC) ;;
+        *) zone_note="This server stays on UTC, so Hermes repeats keep their times. To move it to $time_zone, run this again with --change-time-zone." ;;
+    esac
+    # The template still names it: Unraid fills in the host's zone where there is none.
+    time_zone="Etc/UTC"
+    zone_env=()
+fi
+
 # DockerMan recreates updates from a saved user template, not from this script's docker run command. Keep its sandbox profile
 # on the flash drive (no secrets in it), since the source/asset scratch directory is removed when this script exits.
 unraid_args=()
@@ -292,7 +322,7 @@ if [ "$ghcr" = 1 ]; then
         install -m 0644 "$src/docker/messages-server/chrome-seccomp.json" "$sandbox_profile"
         seccomp_args=(--security-opt "seccomp=$sandbox_profile")
     fi
-    unraid_args=(--label net.unraid.docker.managed=dockerman -e "TZ=${TZ:-Etc/UTC}")
+    unraid_args=(--label net.unraid.docker.managed=dockerman)
     template="$unraid_config/templates-user/my-messages-server.xml"
 
     xml_escape() {
@@ -337,7 +367,7 @@ if [ "$ghcr" = 1 ]; then
   <Config Name="Reach from your tailnet" Target="MESSAGES_TAILNET" Default="0" Mode="" Description="1 puts the server on your Tailscale network as a machine of its own; the port stays on the home network. The first start prints a sign-in link in the log. Once the server's page has turned Tailscale on or off, its choice wins over this setting (README, Your tailnet)." Type="Variable" Display="always" Required="false" Mask="false">$MESSAGES_TAILNET</Config>
   <Config Name="Tailnet name" Target="MESSAGES_TAILNET_NAME" Default="" Mode="" Description="The server's name on your tailnet: lowercase letters, digits and dashes." Type="Variable" Display="advanced" Required="false" Mask="false">$MESSAGES_TAILNET_NAME</Config>
   <Config Name="Server names" Target="MESSAGES_HOSTNAMES" Default="" Mode="" Description="Names and addresses devices reach the server by, comma-separated, written into its certificate when it is first made." Type="Variable" Display="advanced" Required="false" Mask="false">$(xml_escape "${MESSAGES_HOSTNAMES:-}")</Config>
-  <Config Name="Time zone" Target="TZ" Default="Etc/UTC" Mode="" Description="" Type="Variable" Display="advanced" Required="false" Mask="false">$(xml_escape "${TZ:-Etc/UTC}")</Config>
+  <Config Name="Time zone" Target="TZ" Default="Etc/UTC" Mode="" Description="The server's time zone, such as America/New_York. Hermes repeats run on it, and the times in the log and on the server's page are in it." Type="Variable" Display="advanced" Required="false" Mask="false">$(xml_escape "$time_zone")</Config>
 EOF
     for ((i=1; i<${#extra_env[@]}; i+=2)); do
         key="${extra_env[i]%%=*}"; value="${extra_env[i]#*=}"
@@ -387,6 +417,7 @@ rm -f "/usr/local/emhttp/state/plugins/dynamix.docker.manager/images/$name-icon.
 echo "Starting $name..."
 docker run -d --name "$name" --restart unless-stopped --init --stop-timeout 60 \
     ${unraid_args[@]+"${unraid_args[@]}"} \
+    ${zone_env[@]+"${zone_env[@]}"} \
     --label "net.unraid.docker.icon=file://$icon_store/icon.png" \
     --label "net.unraid.docker.webui=$webui" \
     --user "$owner" --security-opt no-new-privileges:true --cap-drop ALL ${seccomp_args[@]+"${seccomp_args[@]}"} \
@@ -442,6 +473,7 @@ else
     fi
 fi
 echo
+if [ -n "$zone_note" ]; then echo "$zone_note"; fi
 if [ -z "$bind" ]; then
     echo "WARNING: port $port is published on every interface of this server, a VPN's (Tailscale, WireGuard) included."
     echo "         Set MESSAGES_BIND_IP to this server's LAN address in install.env and run this again to limit it to the home network;"

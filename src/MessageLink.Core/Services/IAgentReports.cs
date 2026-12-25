@@ -51,7 +51,8 @@ public interface IAgentReports
     Task<AgentReportFile?> ReadSentFileAsync(byte[] tokenHash, string fileId, CancellationToken cancellationToken = default);
 
     /// <summary>A request with this token was refused before it reached the thread (<c>address</c>: not from the home
-    /// network; <c>device</c>: not from the tailnet device it is tied to), for the page's line.</summary>
+    /// network; <c>device</c>: not from the tailnet device it is tied to; <c>relay</c>: through the tailnet door with a
+    /// code for the home network), for the page's line.</summary>
     void ReportRefused(byte[] tokenHash, string reason);
 
     /// <summary>A setup code for <paramref name="profile"/> (setup in one command): works once, for
@@ -213,9 +214,10 @@ public abstract record AgentReportPlace
 public sealed record AgentReportResult(AgentReportOutcome Outcome, string? MessageId = null, TimeSpan? RetryAfter = null, string? Tag = null);
 
 /// <summary>One profile's reports: on or off, since when, the last refusal the page should say (<c>address</c>: not
-/// from the home network; <c>device</c>: not from the tailnet device the code is tied to), if any, the address the
-/// current code names, when the last report arrived, for a code set up in one command, the address the setup came from
-/// as the server saw it, and where the code is taken from (<see cref="AgentReportPlace"/>; null while off).</summary>
+/// from the home network; <c>device</c>: not from the tailnet device the code is tied to; <c>relay</c>: through the
+/// tailnet door with a code for the home network), if any, the address the current code names, when the last report
+/// arrived, for a code set up in one command, the address the setup came from as the server saw it, and where the code
+/// is taken from (<see cref="AgentReportPlace"/>; null while off).</summary>
 public sealed record AgentReportsState(string Profile, bool On, DateTimeOffset? Since = null, string? LastRefusal = null, DateTimeOffset? LastRefusalAt = null,
     string? Address = null, DateTimeOffset? LastReportAt = null, string? SetupFrom = null, AgentReportPlace? Place = null);
 

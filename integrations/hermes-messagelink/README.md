@@ -55,7 +55,7 @@ profile's folder and with Hermes's own Python. Then, inside the profile:
 3. It puts `ml-report`, `mlreport_client.py`, `SKILL.md` and the `messagelink` plugin in the profile, sets the code
    in its `.env` under both names, enables the plugin, and adds the two settings below to `config.yaml`, keeping its
    comments. If `config.yaml` is laid out in a way it can't edit with certainty, it changes nothing and prints the
-   lines to add by hand.
+   lines to add by hand. Once they're in, run the command again.
 4. It checks the new code once.
 5. It restarts Hermes, which every profile shares, and ends with "Done.", the profile's name and "can now message you
    first." In Docker the container keeps running. If a chat or job is running in Hermes, Hermes refuses the restart.

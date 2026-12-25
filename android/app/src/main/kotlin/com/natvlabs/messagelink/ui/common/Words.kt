@@ -136,6 +136,19 @@ fun whenWords(at: LocalDateTime, now: LocalDateTime = LocalDateTime.now()): Stri
     }
 }
 
+/**
+ * The line under a Hermes repeat, as the PC's HermesThreads.NextText words it: "Next: Mon 2:00 AM" by this phone's clock, since the days and time over it are
+ * the server's, then what the last time did when it did not send. Null when the server's row has no next time.
+ */
+fun repeatNextWords(repeat: com.natvlabs.messagelink.live.RepeatRow, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String? {
+    val next = LocalDateTime.ofInstant(repeat.nextDue ?: return null, zone)
+    return "Next: " + next.format(shortWeekday) + " " + clockTime(next) + when (repeat.lastOutcome) {
+        "skipped" -> " · Skipped last time"
+        "failed" -> " · Didn't send last time"
+        else -> ""
+    }
+}
+
 /** The words beside a kept message's clock (ScheduledSendRows.Describe). */
 fun scheduledWords(message: Message): String = scheduledWords(message.scheduled, whenWords(message.scheduledFor ?: return ""))
 

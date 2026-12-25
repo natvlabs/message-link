@@ -108,6 +108,11 @@ internal sealed partial class ServerPage
         return [.. found.Where(candidate => CommandSafe.IsMatch(candidate))];
     }
 
+    // Whether an address typed or kept is this server's own tailnet door, by its name or address there. Not any other
+    // Tailscale address: a home computer that runs Tailscale itself still reaches the server from home.
+    private bool IsDoor(string address) => AgentReportCode.Url(address)?.Host.TrimEnd('.') is { } host && tailnet?.Latest is { } view
+        && (host.Equals(view.DnsName?.TrimEnd('.'), StringComparison.OrdinalIgnoreCase) || host == view.Address);
+
     /// <summary>What Hermes runs on, asked on both servers' setup forms: it picks PowerShell or sh.</summary>
     private enum HermesSystem { Windows, Unix }
 

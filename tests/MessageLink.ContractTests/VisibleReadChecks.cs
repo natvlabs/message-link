@@ -21,6 +21,7 @@ internal static class VisibleReadChecks
         await GoogleShownFirstAsync();
         await OthersShownWhenTakenAsync();
         await LostReadToldAgainAsync();
+        await HermesReplyReadOnceWholeAsync();
         await MergedAsync();
     }
 
@@ -281,6 +282,46 @@ internal static class VisibleReadChecks
         Console.WriteLine("PASS A read the service lost is told again once the grace is over, and not within it");
     }
 
+    // A Hermes reply keeps its id and time from its first words to its last, and the server's row counts it unread only once
+    // it is whole. That row alone says what there is to read, so the reply is told once, whole, whenever its row comes, and
+    // one that ends while nobody looks shows unread at once.
+    private static async Task HermesReplyReadOnceWholeAsync()
+    {
+        var chat = Chat("hermes:sal", "Hermes", 5);
+        (string, string) reply = (chat.Id, "sal-newest");
+        static async Task RowAsync(Fixture f, ChatSummary row) { f.Reader.Chats = [row]; await f.Chats.RefreshCommand.ExecuteAsync(null); }
+        // Looked at three times more, with the row still the one from before the read: nothing is told again.
+        static async Task LookAsync(Fixture f) { for (var i = 0; i < 3; i++) await f.Read.ScheduleAsync(); }
+        await using (var f = await Fixture.OpenAsync([chat], chat))
+        {
+            await LookAsync(f);
+            Check(f.Reads.Marks.Count == 0 && f.Reads.Asks == 0, "nothing to read as it fills in");
+            // The row can come after the message was drawn and looked at, with nothing on screen moving since.
+            await RowAsync(f, chat with { UnreadCount = 1 });
+            await Until(() => f.Reads.Marks.Count > 0);
+            await LookAsync(f);
+            Check(f.Reads.Marks.SequenceEqual([reply]), "watched to its end: " + f.Reads.Marks.Count);
+            await RowAsync(f, chat);
+            await LookAsync(f);
+            Check(f.Reads.Marks.Count == 1 && f.Chats.Inbox.UnreadChatCount == 0, "read: " + f.Reads.Marks.Count);
+        }
+        await using (var f = await Fixture.OpenAsync([chat with { UnreadCount = 1 }], chat))
+        {
+            // Something else was unread as it filled in (a message the assistant sent by itself), so the read named the half reply.
+            await LookAsync(f);
+            Check(f.Reads.Marks.SequenceEqual([reply]), "read as it filled in: " + f.Reads.Marks.Count);
+            await RowAsync(f, chat);
+            f.Screen.Active = false;
+            await RowAsync(f, chat with { UnreadCount = 1 });
+            await LookAsync(f);
+            Check(f.Chats.Inbox.UnreadChatCount == 1 && f.Reads.Marks.Count == 1, "ended while nobody looked: " + f.Chats.Inbox.UnreadChatCount + ", " + f.Reads.Marks.Count);
+            f.Screen.Active = true;
+            await LookAsync(f);
+            Check(f.Reads.Marks.SequenceEqual([reply, reply]), "looked at again: " + f.Reads.Marks.Count);
+        }
+        Console.WriteLine("PASS A Hermes reply is told read once, whole, however late its row; one that ends unwatched shows unread at once though it was read as it filled in");
+    }
+
     // A merged conversation: each member through its own service's rule, the unread ones told first, a refusal counted
     // and never shown read, the merge's Mark unread cleared, and leaving stops the members still waiting.
     private static async Task MergedAsync()
@@ -480,6 +521,8 @@ internal static class VisibleReadChecks
                 Present: () => Present(),
                 Log: Logged.Add))
             { Settle = TimeSpan.Zero, PresenceEvery = TimeSpan.FromMilliseconds(20), UncoverWait = TimeSpan.FromMilliseconds(50) };
+            // As the window does.
+            Chats.Inbox.Published += (_, _) => { if (Read.ListChanged()) _ = Read.ScheduleAsync(); };
         }
 
         public static async Task<Fixture> OpenAsync(ChatSummary[] rows, ChatSummary open)
@@ -561,8 +604,8 @@ internal static class VisibleReadChecks
             Said(id, id[(id.IndexOf(':') + 1)..] + "-newest", minutesAgo), [], null, null, ChatCapabilities.Unknown,
             [new("me", "Me", IsSelf: true), new(id + ":person", id, null, false, null)], 2);
 
-    private static void Check(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    private static void Check(bool value, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
     {
-        if (!value) throw new Exception($"Visible read assertion failed at VisibleReadChecks.cs:{line}");
+        if (!value) throw new Exception($"Visible read assertion failed at VisibleReadChecks.cs:{line}{(what is null ? "" : " (" + what + ")")}");
     }
 }

@@ -10,6 +10,7 @@ ends up readable by its owner only, that a linked .env is refused, that one setu
 setup/install.sh parses in every POSIX shell found here (sh, dash, busybox sh). It is not part of either download.
 """
 
+import contextlib
 import importlib.util
 import os
 import shutil
@@ -17,6 +18,8 @@ import socket
 import subprocess
 import sys
 import tempfile
+import textwrap
+import types
 import unittest
 from unittest import mock
 
@@ -99,6 +102,15 @@ class ConfigFile(unittest.TestCase):
         self.assertIn("env_passthrough: [A, 'B', MESSAGE_LINK_REPORTS]  # c", plan("terminal:\n  env_passthrough: [A, 'B']  # c\n")[0])
         self.assertIn("  - A\n  - MESSAGE_LINK_REPORTS\n", plan("terminal:\n  env_passthrough:\n  - A\n  backend: x\n")[0])
 
+    def test_a_top_level_list_at_its_keys_indentation(self):
+        # Hermes's own config.yaml has lists written this way under its top-level keys.
+        text = "toolsets:\n- hermes-cli  # chat\n- name: web\n  limit: 2\nplatforms:\n-\n  a: 1\nterminal:\n  backend: x\n"
+        new, changes = plan(text)
+        self.assertEqual(new, text.replace("terminal:\n", "terminal:\n  env_passthrough:\n    - MESSAGE_LINK_REPORTS\n")
+                         + "\nmessagelink:\n  gateway_restart_notification: false\n")
+        self.assertEqual(changes, ["passthrough", "notices"])
+        self.assertEqual(plan(new)[1], [])
+
     def test_an_earlier_setups_passthrough_name_is_taken_out(self):
         # Hermes refuses MESSAGELINK_CODE in env_passthrough (the plugin's platform secret), so an earlier setup's entry
         # goes, in either kind of list, and the plugin's own name never comes back.
@@ -132,6 +144,10 @@ class ConfigFile(unittest.TestCase):
             ("a top-level value over lines", 'note: "one\nterminal:\n  x"\n'),
             ("a switch that isn't a boolean", "messagelink:\n  gateway_restart_notification: maybe\n"),
             ("a passthrough of something else", "terminal:\n  env_passthrough:\n    - {a: 1}\n"),
+            ("a list where the settings go", "terminal:\n- a\n"),
+            ("a list with no key", "- a\nterminal:\n  backend: x\n"),
+            ("a list under a value", "a: 1\n- b\n"),
+            ("a list item over lines", 'notes:\n- "one\nterminal:\n  x"\n'),
         ]:
             with self.subTest(name):
                 with self.assertRaises(setup.Ambiguous):
@@ -146,6 +162,65 @@ class ConfigFile(unittest.TestCase):
         setup.verify_with_yaml(text, plan(text)[0])
         with self.assertRaises(setup.Ambiguous):
             setup.verify_with_yaml(text, text + "other: 1\n")
+
+    def refused(self, text):
+        """The lines a refusal prints to add by hand; fails when the file isn't refused."""
+        with self.assertRaises(setup.Stop) as stopped:
+            self.edit(text)
+        return textwrap.dedent(str(stopped.exception).split("then run the command again:\n")[1]) + "\n"
+
+    def edit(self, text):
+        folder = tempfile.mkdtemp(prefix="ml-config-")
+        try:
+            path = os.path.join(folder, "config.yaml")
+            with open(path, "w", encoding="utf-8", newline="") as file:
+                file.write(text)
+            return setup.config_edit(path)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_the_lines_it_asks_for_added_by_hand_are_taken(self):
+        # The layout it couldn't edit is still there once they are added, so running it again must not refuse again.
+        text = 'note: "one\n  two"\nmodel: x\n'
+        printed = self.refused(text)
+        read = {"note": "one two", "model": "x", "terminal": {"env_passthrough": ["MESSAGE_LINK_REPORTS"]},
+                "messagelink": {"gateway_restart_notification": False}}
+        with yaml_reading(text + printed, read):
+            self.assertEqual(self.edit(text + printed), (None, [], text + printed))
+        # One of them missing, the plugin's own code still listed, or something PyYAML can't read: refused as before.
+        for name, change in [
+            ("no passthrough", {"terminal": {"backend": "x"}}),
+            ("the code still listed", {"terminal": {"env_passthrough": ["MESSAGE_LINK_REPORTS", "MESSAGELINK_CODE"]}}),
+            ("the notices on", {"messagelink": {"gateway_restart_notification": True}}),
+            ("the notices as text", {"messagelink": {"gateway_restart_notification": "false"}}),
+            ("a list for a mapping", {"messagelink": ["gateway_restart_notification"]}),
+        ]:
+            with self.subTest(name), yaml_reading(text + printed, {**read, **change}):
+                self.refused(text + printed)
+        with yaml_reading(text + printed, None):
+            self.refused(text + printed)
+
+
+@contextlib.contextmanager
+def yaml_reading(text, read):
+    """PyYAML, which must read ``text`` as ``read`` (None: it can't be read), or a stand-in saying so where there is none."""
+    try:
+        import yaml
+        if read is not None and yaml.safe_load(text) == read:
+            yield
+            return
+    except ImportError:
+        yaml = None
+    stand_in = types.ModuleType("yaml")
+    stand_in.YAMLError = type("YAMLError", (Exception,), {})
+
+    def safe_load(given):
+        if given != text or read is None:
+            raise stand_in.YAMLError()
+        return read
+    stand_in.safe_load = safe_load
+    with mock.patch.dict(sys.modules, {"yaml": stand_in}):
+        yield
 
 
 @unittest.skipIf(os.name == "nt", "Unix file modes, links and locks")
