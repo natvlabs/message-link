@@ -17,6 +17,10 @@ namespace MessageLink.App.Services;
 // registers fewer of them (a synthetic provider) leaves a holder out.
 internal sealed class ServerDiagnosticsSource(IServiceProvider services) : IServerDiagnostics
 {
+    // Messenger's kept history over every account, as the server composed it (ServerComposition), which the container
+    // doesn't know. Null on a server that keeps none.
+    internal ProviderAccountKeptHistory? KeptHistory { get; set; }
+
     // Answers at once: nothing here waits, so a caller on the interface thread (Connection health) is not held up.
     public Task<ServerDiagnostics> ReadAsync(CancellationToken cancellationToken = default) => Task.FromResult(Read());
 
@@ -59,7 +63,7 @@ internal sealed class ServerDiagnosticsSource(IServiceProvider services) : IServ
         if (services.GetService<GoogleArchive>() is { } archive) holdings.Add(new("google_archive", archive.MessageCount));
         if (services.GetService<GoogleMediaBackend>() is { } media)
         { var (count, bytes) = media.HeldImages; holdings.Add(new("google_media", count, bytes)); }
-        if (services.GetService<MessengerKeptHistory>() is { } kept) holdings.Add(new("messenger_kept", kept.HeldMessages));
+        if (KeptHistory is { } kept) holdings.Add(new("messenger_kept", kept.HeldMessages));
         return holdings;
     }
 }

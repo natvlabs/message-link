@@ -65,11 +65,12 @@ sealed interface Admission {
 
 /**
  * Why a connection did not open. [Refused] is the server's answer at its door: [status] 401 (the token is not one it knows), 403 (a request to join from
- * outside the home network), 409 (nobody could approve a request to join), 429 (too soon). [WrongCertificate] ended in the TLS handshake, before anything
- * was sent: it is not the pinned server.
+ * outside the home network), 409 (nobody could approve a request to join), 429 (too soon), and [word] what its X-Messages-Refusal header says beside that
+ * (NetworkPairing.RefusalHeader), null when it says nothing. [WrongCertificate] ended in the TLS handshake, before anything was sent: it is not the pinned
+ * server.
  */
 sealed class OpenFailure(message: String, cause: Throwable? = null) : java.io.IOException(message, cause) {
-    class Refused(val status: Int) : OpenFailure("The server refused the connection ($status).")
+    class Refused(val status: Int, val word: String? = null) : OpenFailure("The server refused the connection ($status).")
     class WrongCertificate : OpenFailure("The server's certificate is not the one this phone trusts.")
     class Unreachable(cause: Throwable?) : OpenFailure("The server could not be reached.", cause)
     class TooOld(val error: ProtocolError?) : OpenFailure("The server does not speak this version of the protocol.")
@@ -350,7 +351,7 @@ class Connection internal constructor(
                     val failure = when {
                         wasOpen -> ConnectionLost(cause = t)
                         trust.mismatch -> OpenFailure.WrongCertificate()
-                        response != null && response.code != 101 -> OpenFailure.Refused(response.code)
+                        response != null && response.code != 101 -> OpenFailure.Refused(response.code, response.header("X-Messages-Refusal"))
                         else -> OpenFailure.Unreachable(t)
                     }
                     response?.close()

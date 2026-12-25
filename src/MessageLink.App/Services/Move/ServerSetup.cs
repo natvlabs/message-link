@@ -54,7 +54,7 @@ internal enum AddressOutcome { Changed, BadAddress, Same, OtherServer, Restored,
 
 internal enum JoinOutcome
 {
-    Connected, BadAddress, Declined, Expired, NotOffered, NoApprover, NotHome, Untrusted, Busy, Failed, WrongCertificate, NotReached, TooOld, NotSaved, Cancelled, FinishMismatch,
+    Connected, BadAddress, Declined, Expired, NotOffered, NoApprover, NotHome, Untrusted, Busy, Failed, WrongCertificate, NotReached, TooOld, NotSaved, Cancelled, FinishMismatch, Paused,
 }
 
 /// <summary>What <see cref="ServerSetup.JoinAsync"/> found, and the sentence a person is told.</summary>
@@ -62,19 +62,22 @@ internal sealed record JoinResult(JoinOutcome Outcome, SavedServer? Server = nul
 {
     public bool Connected => Outcome == JoinOutcome.Connected;
 
+    // The server holds a device's address for 5 minutes after a request that didn't end in joining
+    // (JoinRequests.UnansweredSpacing), so each such ending that says to ask again says when.
     public string Sentence => Outcome switch
     {
         JoinOutcome.Connected => "Joined.",
         JoinOutcome.BadAddress => ServerSetup.BadAddressSentence,
         JoinOutcome.Declined => "The server's owner turned the request away.",
-        JoinOutcome.Expired => "Nobody approved the request within 10 minutes. Ask again when someone can approve it.",
+        JoinOutcome.Expired => "Nobody approved the request within 10 minutes. Wait 5 minutes, then ask again when someone can approve it.",
         JoinOutcome.NotOffered => "This server can't take requests to join. Update the server, or use a pairing code instead.",
         JoinOutcome.NoApprover => "Nobody can approve a request on this server yet. Set a password for its page, or use the pairing code it showed when it was installed.",
         JoinOutcome.NotHome => "The server takes requests to join only from its home network or through Tailscale. Ask from there, or use a pairing code instead.",
+        JoinOutcome.Paused => "Requests to join are turned off on this server. Turn them on under Devices on the server's page, or use a pairing code instead.",
         JoinOutcome.Untrusted => "The server answered in a way Message Link didn't expect, so it stopped and saved nothing. Check the address, then ask again or use a pairing code instead.",
-        JoinOutcome.FinishMismatch => "The finish code didn't match the server's, so Message Link kept nothing. Connect again, and enter the code the server's page shows after approving.",
-        JoinOutcome.Busy => "Too many devices are asking to join right now, or this PC just asked. Try again in a minute.",
-        JoinOutcome.Failed => "The server approved this PC but couldn't add it. Ask again, or remove a device the server no longer needs.",
+        JoinOutcome.FinishMismatch => "The finish code didn't match the server's, so Message Link kept nothing. Wait 5 minutes, then connect again and enter the code the server's page shows after approving.",
+        JoinOutcome.Busy => "Too many devices are asking to join, or this PC asked recently. Try again in a minute, or in 5 minutes if its last request was canceled, denied or didn't finish.",
+        JoinOutcome.Failed => "The server approved this PC but couldn't add it. Remove any device the server no longer needs, then ask again in 5 minutes.",
         JoinOutcome.WrongCertificate => "The server answered differently the second time, so Message Link stopped. Ask again.",
         JoinOutcome.NotReached => "Message Link couldn't reach the server. Check the address, and that the server is running.",
         JoinOutcome.TooOld => "This version of Message Link can't talk to that server. Update the server, then try again.",
@@ -223,7 +226,7 @@ internal static class ServerSetup
         catch (JoinDeclinedException) { return Done(JoinOutcome.Declined); }
         catch (JoinExpiredException) { return Done(JoinOutcome.Expired); }
         catch (Exception refused) when (TooOld(refused)) { return Done(JoinOutcome.TooOld); }
-        catch (JoinNotOfferedException refused) { return Done(refused.NoApprover ? JoinOutcome.NoApprover : refused.NotHome ? JoinOutcome.NotHome : JoinOutcome.NotOffered); }
+        catch (JoinNotOfferedException refused) { return Done(refused.NoApprover ? JoinOutcome.NoApprover : refused.NotHome ? JoinOutcome.NotHome : refused.Paused ? JoinOutcome.Paused : JoinOutcome.NotOffered); }
         catch (JoinUntrustedException) { return Done(JoinOutcome.Untrusted); }
         catch (JoinFinishMismatchException) { return Done(JoinOutcome.FinishMismatch); }
         catch (PairingPacedException) { return Done(JoinOutcome.Busy); }

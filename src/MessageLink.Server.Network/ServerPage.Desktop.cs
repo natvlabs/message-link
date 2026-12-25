@@ -67,9 +67,9 @@ internal sealed partial class ServerPage
 
 
     // One desktop sign-in as a form that posts it: a line's Connect button, or an item in an account's menu. `account`
-    // is the slot DesktopAccountSignIn opens.
-    private static string DesktopForm(string token, string service, string? account, string text, string label, bool item) =>
-        "<form method=\"post\" action=\"/signin/desktop\"><input type=\"hidden\" name=\"form\" value=\"" + Html(token) + "\">"
+    // is the slot DesktopAccountSignIn opens; `fromSetup` brings it back to the walkthrough.
+    private static string DesktopForm(string token, string service, string? account, string text, string label, bool item, bool fromSetup = false) =>
+        "<form method=\"post\" action=\"/signin/desktop\"><input type=\"hidden\" name=\"form\" value=\"" + Html(token) + "\">" + (fromSetup ? FromSetupField : "")
         + (account is null ? "" : "<input type=\"hidden\" name=\"account\" value=\"" + Html(account) + "\">")
         + "<button type=\"submit\" name=\"service\" value=\"" + service + "\" class=\"" + (item ? "item" : "quiet") + "\" aria-label=\"" + Html(label) + "\">" + Html(text) + "</button></form>";
 
@@ -77,7 +77,7 @@ internal sealed partial class ServerPage
     // only: the window opens on this PC's desktop, so a browser elsewhere is not offered it. Once an account is
     // connected the rest wait behind one button, and a service connected and well isn't offered again; Google Voice
     // takes more than one number.
-    private void DesktopSignInForms(StringBuilder body, HttpContext context, string token, IReadOnlyList<ServerAccount>? accounts)
+    private void DesktopSignInForms(StringBuilder body, HttpContext context, string token, IReadOnlyList<ServerAccount>? accounts, bool fromSetup = false)
     {
         if (DesktopSignIn is null || !OnThisPc(context)) return;
         var any = accounts is { Count: > 0 };
@@ -88,7 +88,7 @@ internal sealed partial class ServerPage
             var name = offers.Service.Name;
             // This row names each service in its buttons, so they say what they're for ("Add account: Messenger").
             void Action(SignInOffer offer, string? account = null) =>
-                body.Append(DesktopForm(token, offers.Service.Desktop!, offer.Slot, offer.Named(name, account), offer.Named(name, account), item: false));
+                body.Append(DesktopForm(token, offers.Service.Desktop!, offer.Slot, offer.Named(name, account), offer.Named(name, account), item: false, fromSetup));
             if (DesktopAccountSignIn is not null)
             {
                 foreach (var line in offers.Accounts)
@@ -105,7 +105,11 @@ internal sealed partial class ServerPage
         if (any) body.Append("</details>");
     }
 
-    private const string AccountRefusedDone = "account_refused_";
+    private const string AccountRefusedDone = "account_refused_", DesktopSignInDone = "desktop_sign_in", DesktopSignInWatch = "desktop_sign_in_watch";
+
+    // The accounts, with how a sign-in went: the walkthrough's screen when it came from there.
+    private static string AccountsAt(bool fromSetup, string done) =>
+        fromSetup ? Address("/welcome", ("step", "accounts"), ("done", done)) : Address("/", ("done", done)) + "#accounts";
 
     private async Task DesktopSignInPostAsync(HttpContext context, IFormCollection form)
     {
@@ -117,6 +121,7 @@ internal sealed partial class ServerPage
         }
         var cookie = Session(context.Request);
         var account = form["account"].ToString();
+        var fromSetup = FromSetup(context.Request, form);
         // One sign-in at a time: a click while one is open says so, rather than that Message Link couldn't be opened.
         MessageLink.App.Services.NativeAuthenticationStart outcome;
         try
@@ -131,16 +136,16 @@ internal sealed partial class ServerPage
         catch (MessageLink.App.Services.AccountRefusedException refused)
         {
             log($"server page desktop sign_in service={service} outcome=account_refused reason={refused.Word}");
-            Redirect(context.Response, "/?done=" + AccountRefusedDone + refused.Word + "#accounts");
+            Redirect(context.Response, AccountsAt(fromSetup, AccountRefusedDone + refused.Word));
             return;
         }
         var (word, done) = outcome switch
         {
-            MessageLink.App.Services.NativeAuthenticationStart.Started => ("opened", "desktop_sign_in"),
+            MessageLink.App.Services.NativeAuthenticationStart.Started => ("opened", DesktopSignInDone),
             MessageLink.App.Services.NativeAuthenticationStart.Busy => ("busy", "desktop_sign_in_busy"),
             _ => ("failed", "desktop_sign_in_failed"),
         };
         log($"server page desktop sign_in service={service} outcome={word}");
-        Redirect(context.Response, "/?done=" + done + "#accounts");
+        Redirect(context.Response, AccountsAt(fromSetup, done));
     }
 }

@@ -1072,9 +1072,10 @@ internal static class ProtocolNetworkChecks
         Check(joins.Waiting().Count == 0 && six!.Decided.Task.IsCompleted && six.Decided.Task.Result == JoinRequests.Outcome.Expired, "a request outlived its lifetime");
         Check(log.Count("^server join refused reason=paced$") == 1 && log.Count("^server join refused reason=full$") == 1 && !log.All().Any(line => line.Contains("Laptop", StringComparison.Ordinal) || line.Contains(code, StringComparison.Ordinal) || line.Contains("192.168", StringComparison.Ordinal)),
             string.Join(" | ", log.All()));
+        // Turned off, nobody is let in, and the answer says so rather than that this one asked too soon.
         joins.SetPaused(true);
         clock.Now += JoinRequests.UnansweredSpacing;
-        Check(Admit("192.168.9.9", out _) == JoinRequests.Admission.Paced);
+        Check(Admit("192.168.9.9", out var none) == JoinRequests.Admission.Paused && none is null, "a request was let in, or told to wait, with requests turned off");
         joins.SetPaused(false);
         Check(Admit("192.168.9.9", out _) == JoinRequests.Admission.Admitted);
         Console.WriteLine($"PASS The door to join holds {JoinRequests.MaxWaiting} at most, lets two in a second apart, one per source (an IPv6 /64 is one) and a source again only after 10 s; a request is shown only once its code is known, with its name cleaned, until it runs out at 10 minutes; nothing logged names it");
@@ -1165,6 +1166,14 @@ internal static class ProtocolNetworkChecks
         var stranger = await RequestArrivedAsync();
         Check(wire.Host.Joins.Deny(stranger.Id, "page").Denied);
         Check(await Catch(() => declined) is JoinDeclinedException && wire.Host.Devices.Count == 3 && Approve(stranger.Id, strangerCode).Answer == JoinRequests.Answer.Gone, "a declined device was paired");
+
+        // Requests turned off: the device is told that, and nothing is asked of the server's owner. Turned on again, the
+        // one just turned away still waits out its time.
+        wire.Host.Joins.SetPaused(true);
+        Check(await Catch(() => NetworkEndpoint.JoinAsync(wire.Socket, "Later", "0.0.0-test", _ => { })) is JoinNotOfferedException { Paused: true, NoApprover: false, NotHome: false }
+            && (await Waiting()).Count == 0 && wire.Host.Devices.Count == 3, "a device wasn't told that requests to join are turned off");
+        wire.Host.Joins.SetPaused(false);
+        Check(await Catch(() => NetworkEndpoint.JoinAsync(wire.Socket, "Again", "0.0.0-test", _ => { })) is PairingPacedException, "turning requests off and on let a denied device ask again at once");
 
         // Nobody answers: the request runs out at the server's time, and the device is told so.
         wire.Clock.Now += JoinRequests.UnansweredSpacing;

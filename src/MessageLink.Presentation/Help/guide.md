@@ -750,7 +750,7 @@ To approve a device, choose **Review** and enter the code that device shows. Thr
 
 Use **Tailscale** to sign in and check settings. **Fix it for me** can change them. With HTTPS Certificates enabled in Tailscale DNS, **Remote access** offers a **Secure address** without a certificate warning. **The server's Tailscale name appears in public certificate logs.**
 
-Turn off **Requests to join** to cancel pending requests and prevent new ones, even after restarting. Paired devices and pairing codes still work. After a denied or abandoned request, wait five minutes to try again.
+Turn off **Requests to join** to cancel pending requests and prevent new ones, even after restarting. Paired devices and pairing codes still work. After a request is canceled, denied or not finished, wait five minutes to try again.
 
 **Removing an account** signs it out and deletes its server data, including scheduled messages, across devices. Saved messages stay. This doesn't delete the service account or messages on your phone.
 

@@ -50,7 +50,7 @@ internal sealed partial class ServerPage
         // browser on that PC, and nowhere else.
         if (DesktopSignIn is not null)
         {
-            DesktopSignInForms(body, context, token, accounts);
+            DesktopSignInForms(body, context, token, accounts, fromSetup: walkthrough);
             if (!OnThisPc(context)) body.Append(Para(DesktopElsewhere));
             return;
         }

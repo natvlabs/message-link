@@ -33,7 +33,7 @@ internal static class DoorAdmissionChecks
 
     private sealed class Answers : IDoorAnswers
     {
-        public bool Paced, Full;
+        public bool Paced, Full, Paused;
         public int Taken, Admitted, Asked;
         public string? Authenticate(byte[]? token) { Asked++; return token is not null && token.SequenceEqual(Known) ? "device-1" : null; }
         public bool RefusesAsRestored(byte[]? token) => token is not null && token.SequenceEqual(Restored);
@@ -46,8 +46,8 @@ internal static class DoorAdmissionChecks
         public JoinRequests.Admission AdmitJoin(IPAddress? source, out JoinRequests.Request? request)
         {
             Admitted++;
-            request = Full || Paced ? null : new JoinRequests.Request { Id = "j1", SourceKey = "home", Source = "home", Asked = DateTimeOffset.UnixEpoch, Expires = DateTimeOffset.UnixEpoch.AddMinutes(5), ServerNonce = [1] };
-            return Full ? JoinRequests.Admission.Full : Paced ? JoinRequests.Admission.Paced : JoinRequests.Admission.Admitted;
+            request = Full || Paced || Paused ? null : new JoinRequests.Request { Id = "j1", SourceKey = "home", Source = "home", Asked = DateTimeOffset.UnixEpoch, Expires = DateTimeOffset.UnixEpoch.AddMinutes(5), ServerNonce = [1] };
+            return Paused ? JoinRequests.Admission.Paused : Full ? JoinRequests.Admission.Full : Paced ? JoinRequests.Admission.Paced : JoinRequests.Admission.Admitted;
         }
     }
 
@@ -143,6 +143,12 @@ internal static class DoorAdmissionChecks
         Check(Refused(Decide(Upgrade with { Join = ["1"], Trusted = () => false }, answers), 403, "join_not_home") && answers.Admitted == 1);
         Check(Refused(Decide(Upgrade with { Join = ["1"], Approver = () => false }, answers), 409, "join_no_approver") && answers.Admitted == 1);
         Check(Refused(Decide(Upgrade with { Join = ["1"] }, new Answers { Full = true }), 429, "join_paced") && Refused(Decide(Upgrade with { Join = ["1"] }, new Answers { Paced = true }), 429, "join_paced"));
+        // Requests turned off: the same 429 as asking too soon, which an older app reads it as, with a word that says
+        // which. Only a device the door would otherwise let ask is told.
+        var off = new Answers { Paused = true };
+        Check(Refused(Decide(Upgrade with { Join = ["1"] }, off), 429, "join_paused", NetworkPairing.RefusalPaused) && off.Admitted == 1);
+        Check(Refused(Decide(Upgrade with { Join = ["1"], Trusted = () => false }, off), 403, "join_not_home") && Refused(Decide(Upgrade with { Join = ["1"], Approver = () => false }, off), 409, "join_no_approver") && off.Admitted == 1);
+        Check(Decide(Upgrade with { PairingCode = ["right"], Join = ["1"] }, off).Way == DoorWay.Pairing, "a pairing code was refused with requests turned off");
         // Away from home is said before whether the page can answer, and the page isn't asked.
         var askedApprover = 0;
         Check(Refused(Decide(Upgrade with { Join = ["1"], Trusted = () => false, Approver = () => { askedApprover++; return false; } }, answers), 403, "join_not_home") && askedApprover == 0);

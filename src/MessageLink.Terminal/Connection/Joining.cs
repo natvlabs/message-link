@@ -176,23 +176,27 @@ internal static class Joining
         return Result.Joined;
     }
 
+    // The server holds this terminal's address for 5 minutes after a request that didn't end in joining, so each such
+    // ending that says to ask again says when.
     private static (string Sentence, string Word) Refusal(Exception failure, string name) => failure switch
     {
         JoinDeclinedException => ("The server's owner turned the request away.", "declined"),
-        JoinExpiredException => ("Nobody approved the request in time. Ask again when someone can approve it.", "expired"),
+        JoinExpiredException => ("Nobody approved the request in time. Wait 5 minutes, then ask again when someone can approve it.", "expired"),
         JoinNotOfferedException { NoApprover: true } =>
             ("Nobody can approve a request on this server yet. Set a password for its page, or use the join link from the server's page instead.", "no_approver"),
         JoinNotOfferedException { NotHome: true } =>
             ("The server takes requests to join only from its home network. Ask from there, or use the join link from the server's page instead.", "not_home"),
+        JoinNotOfferedException { Paused: true } =>
+            ("Requests to join are turned off on this server. Turn them on under Devices on the server's page, or use the join link from that page instead.", "paused"),
         BackendException { Failure: BackendFailure.InvalidResponse, Message: ProtocolClient.VersionSentence } =>
             ($"This version of Message Link can't talk to {name}. Update Message Link or the server, then ask again.", "version"),
         JoinNotOfferedException => ("This server can't take requests to join. Update the server, or use the join link from its page instead.", "not_offered"),
         JoinUntrustedException => ("The server answered in a way Message Link didn't expect, so it stopped and saved nothing. Check the address, then ask again.", "untrusted"),
         JoinFinishMismatchException =>
-            ("The finish code didn't match the server's, so this terminal kept nothing. Ask again, and enter the code the server's page shows after approving.", "finish_mismatch"),
-        PairingPacedException => ("Too many devices are asking to join right now, or this terminal just asked. Try again in a minute.", "busy"),
+            ("The finish code didn't match the server's, so this terminal kept nothing. Wait 5 minutes, then ask again and enter the code the server's page shows after approving.", "finish_mismatch"),
+        PairingPacedException => ("Too many devices are asking to join, or this terminal asked recently. Try again in a minute, or in 5 minutes if its last request was canceled, denied or didn't finish.", "busy"),
         InvalidOperationException { Message: JoinWords.Failed } =>
-            ("The server approved this terminal but couldn't add it. Ask again, or remove a device the server no longer needs.", "failed"),
+            ("The server approved this terminal but couldn't add it. Remove any device the server no longer needs, then ask again in 5 minutes.", "failed"),
         _ => ($"Message Link couldn't reach {name}. Check the address, and that the server is running.", "unreachable"),
     };
 

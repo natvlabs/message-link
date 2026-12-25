@@ -354,8 +354,8 @@ internal sealed partial class ServerPage
                 var step = context.Request.Query["step"].ToString();
                 if (Array.IndexOf(SetupProgress.Steps, step) < 0) step = SetupProgress.Steps[0];
                 lastStep = step;
-                var (body, waiting) = await StepBodyAsync(step, token, context.Request, context.RequestAborted).ConfigureAwait(false);
-                await PageAsync(context, StatusCodes.Status200OK, StepTitle(step), body, refresh: waiting ? 5 : null, refreshTo: step == "tailscale" ? TailnetAt(TailnetPass(context.Request), walkthrough: true) : "/welcome?step=" + step).ConfigureAwait(false);
+                var (body, again) = await StepBodyAsync(step, token, context.Request, context.RequestAborted).ConfigureAwait(false);
+                await PageAsync(context, StatusCodes.Status200OK, StepTitle(step), body, refresh: again?.Seconds, refreshTo: again?.To ?? "/").ConfigureAwait(false);
                 return;
             default:
                 Redirect(context.Response, "/");
@@ -374,9 +374,9 @@ internal sealed partial class ServerPage
         _ => "Backups",
     };
 
-    // One screen of the walkthrough, and whether it waits on something that happens elsewhere (Tailscale's sign-in), so
-    // it looks again by itself.
-    private async Task<(string Body, bool Waiting)> StepBodyAsync(string step, string token, HttpRequest request, CancellationToken cancellationToken)
+    // One screen of the walkthrough. While it waits on something that happens elsewhere (Tailscale's sign-in, a sign-in
+    // window on this PC, a running backup) it looks again by itself: after how long, and where.
+    private async Task<(string Body, (int Seconds, string To)? Again)> StepBodyAsync(string step, string token, HttpRequest request, CancellationToken cancellationToken)
     {
         // The accounts' screen reads them first, so its Next goes by the accounts it lists.
         IReadOnlyList<ServerAccount>? accounts = null;
@@ -387,7 +387,7 @@ internal sealed partial class ServerPage
         var body = new StringBuilder();
         StepNumber(body, progress, step);
         var done = progress.DoneInWalkthrough(step);
-        var waiting = false;
+        (int Seconds, string To)? again = null;
         switch (step)
         {
             case "start":
@@ -407,13 +407,18 @@ internal sealed partial class ServerPage
                     if (TailnetNotice(request.Query["done"].ToString()) is { } said) body.Append(Notice(said));
                     TailnetCard(body, tailnet, token, request.HttpContext, walkthrough: true);
                     // Looks again while a step is left, so turning key expiry off in Tailscale ticks here by itself.
-                    waiting = TailnetWaiting || tailnet.Latest is { AllDone: false };
+                    if (TailnetWaiting || tailnet.Latest is { AllDone: false }) again = (5, TailnetAt(TailnetPass(request), walkthrough: true));
                 }
                 else body.Append(Para("This server has no Tailscale door, so phones and laptops reach it at home only."));
                 break;
             case "accounts":
                 // Each connected account sits under its own service, by name (ConnectList), rather than in a list of
                 // its own above.
+                var opened = request.Query["done"].ToString();
+                if (DoneWords(opened) is { } answer) body.Append(Notice(answer));
+                // The sign-in is finished in Message Link's own window, so the account shows here once it is, as often
+                // as the front page looks. The notice is said once: the looks after it carry a word that says nothing.
+                if (opened is DesktopSignInDone or DesktopSignInWatch) again = (30, AccountsAt(fromSetup: true, DesktopSignInWatch));
                 body.Append("<section id=\"connect\">").Append(Para("Connect the accounts you use. The server keeps every conversation from them."));
                 ConnectList(body, accounts, walkthrough: true, request.HttpContext, token);
                 var enabled = await VoiceSettingsAsync(accounts, cancellationToken).ConfigureAwait(false);
@@ -451,7 +456,7 @@ internal sealed partial class ServerPage
             default:
                 if (backups is not null)
                 {
-                    await BackupsCardAsync(body, token, request, cancellationToken).ConfigureAwait(false);
+                    if (await BackupsCardAsync(body, token, request, cancellationToken).ConfigureAwait(false) is { } watch) again = (BackupsReload, watch);
                     // Read again after the card, which waits on the server: a backup that finished meanwhile shows on
                     // the card, so its way on says so too.
                     progress = Progress(accounts?.Count);
@@ -461,7 +466,7 @@ internal sealed partial class ServerPage
                 break;
         }
         StepNav(body, step, progress, done, token);
-        return (body.ToString(), waiting && (!done || step == "tailscale"));
+        return (body.ToString(), again);
     }
 
     private static void StepNumber(StringBuilder body, SetupProgress progress, string step)

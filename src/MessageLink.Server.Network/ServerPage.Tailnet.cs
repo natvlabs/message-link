@@ -103,8 +103,12 @@ internal sealed partial class ServerPage
             .Append(Para("Only devices signed in to your Tailscale account can reach the server, and each one still has to be added to the server before it sees your conversations."))
             .Append(Para("Tailscale is built into Message Link, so there's nothing else to install."))
             .Append("<p><a href=\"https://tailscale.com/kb/1151/what-is-tailscale\" target=\"_blank\" rel=\"noopener noreferrer\">Learn more</a></p>")
-            .Append(walkthrough ? "<p><a href=\"/welcome?step=tailscale\">Back to setup</a></p></section>" : "<p><a href=\"/manage/tailscale\">Back to Remote access</a></p></section>");
+            .Append(TailnetBack(walkthrough)).Append("</section>");
     }
+
+    // The way back to the card from a page of its own.
+    private static string TailnetBack(bool walkthrough) =>
+        "<p><a href=\"" + Html(TailnetAt(null, walkthrough)) + "\">" + (walkthrough ? "Back to setup" : "Back to Remote access") + "</a></p>";
 
     private static string TailnetTurnForm(string token, bool on, bool walkthrough) =>
         "<form method=\"post\" action=\"/tailnet/turn\"><input type=\"hidden\" name=\"form\" value=\"" + Html(token) + "\">" + (walkthrough ? FromSetupField : "") + "<button type=\"submit\" name=\"do\" value=\""
@@ -142,7 +146,7 @@ internal sealed partial class ServerPage
         {
             body.Append("<div class=\"box\">").Append(Line(false, "Approve the server", "Your Tailscale network asks for each new machine to be approved. Open it in Tailscale and choose Approve.",
                 Link(MachinePage(view.Address), "Open in Tailscale"))).Append("</div>");
-            FixPart(body, token, view);
+            FixPart(body, token, walkthrough);
             body.Append("</section>");
             return;
         }
@@ -244,7 +248,7 @@ internal sealed partial class ServerPage
         // "Fix it for me" is offered on Remote access and with a phone's code, where it saves a step per device; not in
         // setup's first look at Tailscale. Fix it for me opens 443 too, so the secure address that only the rules keep
         // closed offers it as well.
-        else if (!view.AllDone || view.Https == "on" && view.PageRules == "none") FixPart(body, token, view);
+        else if (!view.AllDone || view.Https == "on" && view.PageRules == "none") FixPart(body, token, walkthrough);
         body.Append("</section>");
     }
 
@@ -287,16 +291,17 @@ internal sealed partial class ServerPage
     }
 
     // "Fix it for me": the OAuth client asked for once, then a button that does every step the API can.
-    private void FixPart(StringBuilder body, string token, TailnetView view)
+    private void FixPart(StringBuilder body, string token, bool walkthrough)
     {
         if (tailscale is null) return;
+        var before = walkthrough ? FromSetupField : "";
         body.Append("<div class=\"sh\"><h2>Fix it for me</h2></div><div class=\"box\">");
         if (!tailscale.Has)
             body.Append(Row("OAuth client", "Give the server one and it does the steps above for you: it keeps itself, your phones and your PCs signed in, approves them if your network asks, and adds the access rule. Signing for Tailnet Lock stays with you.", "Not added", null))
-                .Append("</div><div class=\"btns\"><form method=\"get\" action=\"/tailnet/oauth\"><button type=\"submit\" class=\"quiet\">Add an OAuth client…</button></form></div>");
+                .Append("</div><div class=\"btns\"><form method=\"get\" action=\"/tailnet/oauth\">" + before + "<button type=\"submit\" class=\"quiet\">Add an OAuth client…</button></form></div>");
         else
             body.Append(Row("OAuth client", null, "Saved", null))
-                .Append("</div><div class=\"btns\">").Append(Form("/tailnet/fix", token, "Fix it for me")).Append(Form("/tailnet/oauth/remove", token, "Remove the OAuth client", quiet: true)).Append("</div>");
+                .Append("</div><div class=\"btns\">").Append(Form("/tailnet/fix", token, "Fix it for me", before: before)).Append(Form("/tailnet/oauth/remove", token, "Remove the OAuth client", quiet: true, before: before)).Append("</div>");
     }
 
     private async Task TailnetAsync(Call call)
@@ -375,11 +380,11 @@ internal sealed partial class ServerPage
                         .Append("<ol class=\"steps\"><li><a href=\"").Append(TailscaleAdmin.OAuthPage).Append("\" target=\"_blank\" rel=\"noopener noreferrer\">Open OAuth clients in Tailscale</a> and choose Generate OAuth client.</li>")
                         .Append("<li>Give it two scopes, both with Write: <strong>Devices: Core</strong> (to turn off key expiry and approve machines) and <strong>Policy File</strong> (to add the access rule).</li>")
                         .Append("<li>Choose Generate client, then copy the client ID and the secret. Tailscale shows the secret only once.</li></ol>")
-                        .Append("<form method=\"post\" action=\"/tailnet/oauth\"><input type=\"hidden\" name=\"form\" value=\"").Append(Html(token)).Append("\">")
+                        .Append("<form method=\"post\" action=\"/tailnet/oauth\"><input type=\"hidden\" name=\"form\" value=\"").Append(Html(token)).Append("\">").Append(before)
                         .Append("<label for=\"client\">Client ID</label><input id=\"client\" name=\"client\" type=\"text\" autocomplete=\"off\" spellcheck=\"false\" required>")
                         .Append("<label for=\"secret\">Client secret</label><input id=\"secret\" name=\"secret\" type=\"password\" autocomplete=\"off\" required>")
                         .Append(PasswordAgainField(context, "/tailnet/oauth"))
-                        .Append("<button type=\"submit\">Save</button><a class=\"cancel\" href=\"/\">Cancel</a></form>");
+                        .Append("<button type=\"submit\">Save</button><a class=\"cancel\" href=\"").Append(walkthrough ? Html(TailnetAt(null, walkthrough)) : "/").Append("\">Cancel</a></form>");
                     return page.Append("</section>").ToString();
                 }
                 const string title = "Tailscale OAuth client";
@@ -400,12 +405,12 @@ internal sealed partial class ServerPage
                     await PageAsync(context, StatusCodes.Status500InternalServerError, title, Ask("The server couldn't save it. Try again.")).ConfigureAwait(false);
                     return;
                 }
-                Redirect(context.Response, "/manage/tailscale?done=tailnet_oauth_saved");
+                Redirect(context.Response, TailnetAt(null, walkthrough, "tailnet_oauth_saved"));
                 return;
             }
             case "/tailnet/oauth/remove" when tailscale is not null && post:
                 tailscale.Remove();
-                Redirect(context.Response, "/manage/tailscale?done=tailnet_oauth_removed");
+                Redirect(context.Response, TailnetAt(null, walkthrough, "tailnet_oauth_removed"));
                 return;
             case "/tailnet/fix" when tailscale is not null && post && tailnet?.Latest is { } view:
             {
@@ -421,7 +426,7 @@ internal sealed partial class ServerPage
                 }
                 else if (report.Problem is null) page.Append(Para("There was nothing to change."));
                 page.Append(Para("Tailscale's own settings take a minute to reach the server; the checklist then ticks by itself."))
-                    .Append("<p><a href=\"/manage/tailscale\">Back to Remote access</a></p></section>");
+                    .Append(TailnetBack(walkthrough)).Append("</section>");
                 await PageAsync(context, StatusCodes.Status200OK, "Fix it for me", page.ToString()).ConfigureAwait(false);
                 return;
             }

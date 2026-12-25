@@ -108,16 +108,20 @@ internal static class ServerComposition
         // Each provider's lifecycle lock in front of the ports the page and the clients sign in through, shared with the
         // start's restore and a removal (LockedAccounts).
         var locks = backends.LoginGate;
+        // Every account's kept Messenger history: searched by the clients, and counted in the memory report.
+        var keptHistory = new ProviderAccountKeptHistory(accounts, kept ?? new MessengerKeptHistory(() => messenger.SelfId is { } self ? MessengerKeptAccount.For(self) : null,
+            messenger.KnownChat, log, platform.HelperCells), platform.HelperCells, log);
+        var diagnostics = services.GetRequiredService<ServerDiagnosticsSource>();
+        diagnostics.KeptHistory = keptHistory;
         var ports = new ProtocolServices(Backend: new MultipleAccountBackend(unavailable?.Backend ?? google, accounts, log),
             Contacts: directory, FrequentContacts: directory, Groups: directory, Search: new ProviderAccountSearch(accounts, google), ReadState: new PrivateReadingServerReadState(messaging),
             Settings: messaging, Snoozes: SharedChatSnoozes.Over(shared, platform.Snoozes), Deletion: messaging, GroupManagement: directory, Media: media,
             MessengerAccount: new LockedMessengerAccount(messengerAccount, () => locks(RestoreOnce.Messenger)),
             InstagramAccount: new LockedInstagramAccount(instagramAccount, () => locks(RestoreOnce.Instagram)),
             GoogleAccount: googleAccount, VoiceAccounts: voiceAccounts, Typing: new PrivateReadingServerTyping(typing), ComposerActivity: typing,
-            Diagnostics: services.GetRequiredService<ServerDiagnosticsSource>(),
+            Diagnostics: diagnostics,
             HelperRestarts: LockRestarts(unavailable?.HelperRestarts ?? new ServerHelperRestarter(accounts, log), accounts),
-            KeptHistory: new ProviderAccountKeptHistory(accounts, kept ?? new MessengerKeptHistory(() => messenger.SelfId is { } self ? MessengerKeptAccount.For(self) : null,
-                messenger.KnownChat, log, platform.HelperCells), platform.HelperCells, log),
+            KeptHistory: keptHistory,
             MediaPreparer: media, IncomingCards: incomingCards, ClientState: services.GetRequiredService<ServerClientState>(),
             // A client's restore of a provider the server's own launch restore covers answers the server's.
             Restores: platform.Restores,

@@ -479,6 +479,23 @@ internal static class MlinkConnectionChecks
         Check(await JoinCommand.RunAsync(wrong.Context, name, new JoinOptions("Test terminal") { ConnectTimeout = Waits.Patience }, CancellationToken.None) == 1
             && wrong.Text.Contains("The finish code didn't match the server's, so this terminal kept nothing.", StringComparison.Ordinal) && wrong.Asked.Count == NetworkEndpoint.FinishTries, wrong.Text);
         await approvingAgain;
+        // It says how long the server holds this terminal's address, and so does asking again before then.
+        var held = $"{JoinRequests.UnansweredSpacing.TotalMinutes:0} minutes";
+        Check(wrong.Text.Contains("Wait " + held, StringComparison.Ordinal), wrong.Text);
+        async Task<Terminal> AskAsync()
+        {
+            var asking = new Terminal(terminal.Folder);
+            Check(await JoinCommand.RunAsync(asking.Context, name, new JoinOptions("Test terminal") { ConnectTimeout = Waits.Patience }, CancellationToken.None) == 1, asking.Text);
+            return asking;
+        }
+        var early = await AskAsync();
+        Check(early.Text.Contains("Try again in a minute, or in " + held, StringComparison.Ordinal) && early.Log().Any(line => line.Contains("outcome=busy", StringComparison.Ordinal)), early.Text);
+        // Requests to join turned off on the server's page: said as that, with the way in that still works.
+        host.Joins.SetPaused(true);
+        var off = await AskAsync();
+        Check(off.Text.Contains("Requests to join are turned off on this server.", StringComparison.Ordinal) && off.Text.Contains("join link", StringComparison.Ordinal) && !off.Text.Contains("minute", StringComparison.Ordinal)
+            && off.Log().Any(line => line.Contains("outcome=paused", StringComparison.Ordinal)), off.Text);
+        host.Joins.SetPaused(false);
         Check(File.ReadAllBytes(terminal.Store.BindingPath).SequenceEqual(before), "a join that did not finish replaced the saved server");
         Check(File.Exists(Path.Combine(keptReplica, "replica.db")), "a join that did not finish removed the saved server's replica");
         Console.WriteLine("PASS A finish code that never matches keeps nothing after three tries, and the server the terminal had stays saved with its replica");

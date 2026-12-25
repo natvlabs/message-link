@@ -69,11 +69,14 @@ internal sealed partial class ServerPage
     // A line's picture, in the column its words line up after.
     private static string Gl(string glyph, bool large = false) => "<span class=\"gl" + (large ? " lg" : "") + "\">" + Glyph(glyph, 18) + "</span>";
 
-    private static string BackTo(bool fromSteps) => fromSteps ? "/welcome?step=backups#backups" : "/manage/backups#backups";
+    // The card's own page, with how something went: the walkthrough's screen when it came from there.
+    private static string BackupsAt(bool fromSteps, string? done = null) =>
+        fromSteps ? Address("/welcome", ("step", "backups"), ("done", done)) : Address("/manage/backups", ("done", done));
 
-    // The card again, saying how a choice went (FolderWords): the walkthrough's screen when it came from there.
-    private static string CardWith(bool fromSteps, string? word) =>
-        (fromSteps ? "/welcome?step=backups&done=" : "/manage/backups?done=") + "backup_folder" + (word is null ? "" : "_" + word) + "#backups";
+    private static string BackTo(bool fromSteps) => BackupsAt(fromSteps) + "#backups";
+
+    // The card again, saying how a choice went (FolderWords).
+    private static string CardWith(bool fromSteps, string? word) => BackupsAt(fromSteps, "backup_folder" + (word is null ? "" : "_" + word)) + "#backups";
 
     // An address with its query, leaving out what is empty.
     private static string Address(string path, params (string Name, string? Value)[] query)

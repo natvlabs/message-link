@@ -37,7 +37,9 @@ internal sealed class JoinRequests(TimeProvider time, Action<string> log, string
     public static readonly TimeSpan FinishWait = TimeSpan.FromMinutes(5);
     private const int MaxSources = 1024;
 
-    internal enum Admission { Admitted, Paced, Full }
+    /// <summary>Let in; asked too soon after another; as many waiting as it holds; or the server's owner turned requests
+    /// off (<see cref="SetPaused"/>), which waiting doesn't change.</summary>
+    internal enum Admission { Admitted, Paced, Full, Paused }
 
     internal enum Outcome { Approved, Declined, Expired, Withdrawn }
 
@@ -122,7 +124,7 @@ internal sealed class JoinRequests(TimeProvider time, Action<string> log, string
         lock (gate)
         {
             SweepLocked(now);
-            if (paused) { SampledLocked("paused"); return Admission.Paced; }
+            if (paused) { SampledLocked("paused"); return Admission.Paused; }
             if (open.Count >= MaxWaiting)
             {
                 SampledLocked("full");

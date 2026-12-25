@@ -261,6 +261,7 @@ internal static class ServerSetupChecks
         var sentences = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (thrown, outcome) in new (Exception, JoinOutcome)[] { (new JoinDeclinedException(), JoinOutcome.Declined), (new JoinExpiredException(), JoinOutcome.Expired),
             (new JoinNotOfferedException(), JoinOutcome.NotOffered), (new JoinNotOfferedException(noApprover: true), JoinOutcome.NoApprover), (new JoinNotOfferedException(notHome: true), JoinOutcome.NotHome),
+            (new JoinNotOfferedException(paused: true), JoinOutcome.Paused),
             (new JoinUntrustedException(), JoinOutcome.Untrusted), (new JoinFinishMismatchException(), JoinOutcome.FinishMismatch), (new PairingPacedException(), JoinOutcome.Busy),
             (new InvalidOperationException(JoinWords.Failed), JoinOutcome.Failed), (new MessageLink.Core.Backend.BackendException(MessageLink.Core.Backend.BackendFailure.InvalidResponse, Sentence.Of(ProtocolClient.VersionSentence)), JoinOutcome.TooOld),
             (new IOException("gone"), JoinOutcome.NotReached), (new InvalidDataException("odd"), JoinOutcome.NotReached) })
@@ -269,7 +270,14 @@ internal static class ServerSetupChecks
             Check(result.Outcome == outcome && result.Server is null && await otherStore.ReadAsync() is null && !File.Exists(TokenOf(other, spy).Path), $"{thrown.GetType().Name} became {result.Outcome}");
             sentences.Add(result.Sentence);
         }
-        Check(sentences.Count == 11, "two outcomes share a sentence");
+        Check(sentences.Count == 12, "two outcomes share a sentence");
+        // The server holds this PC's address for five minutes after a request that didn't end in joining, so each such
+        // ending says how long; asking too often says both waits, and requests turned off neither.
+        var held = $"{JoinRequests.UnansweredSpacing.TotalMinutes:0} minutes";
+        foreach (var outcome in new[] { JoinOutcome.Expired, JoinOutcome.FinishMismatch, JoinOutcome.Failed, JoinOutcome.Busy })
+            Check(new JoinResult(outcome).Sentence.Contains(held, StringComparison.Ordinal), outcome + " hides the wait: " + new JoinResult(outcome).Sentence);
+        Check(new JoinResult(JoinOutcome.Busy).Sentence.Contains("Try again in a minute", StringComparison.Ordinal), "the short wait went missing");
+        Check(new JoinResult(JoinOutcome.Paused).Sentence is var off && off.Contains("turned off", StringComparison.Ordinal) && off.Contains("pairing code", StringComparison.Ordinal) && !off.Contains("minute", StringComparison.Ordinal), off);
         // A key this PC cannot keep is never said to be kept: the join stops there (the server then removes the
         // device), and nothing is saved.
         var unkept = await ServerSetup.JoinAsync("127.0.0.1:1", otherStore, TokenOf(other, new Refusing()), BindingOf(other, new Refusing()), "0.0.0-test", "Test PC", log.Add, _ => { },
