@@ -6,6 +6,11 @@ import com.natvlabs.messagelink.model.Message
 import com.natvlabs.messagelink.model.NotSent
 import com.natvlabs.messagelink.model.Person
 import com.natvlabs.messagelink.model.Service
+import com.natvlabs.messagelink.protocol.ChatMessage
+import com.natvlabs.messagelink.protocol.ChatParticipant
+import com.natvlabs.messagelink.protocol.ChatSummary
+import com.natvlabs.messagelink.protocol.MessageAttachment
+import com.natvlabs.messagelink.protocol.WireJson
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -30,7 +35,7 @@ class RowSummaryTest {
         // Gradle runs unit tests from the app module's folder.
         val file = File("../../tests/MessageLink.ContractTests/Fixtures/row-summary-cases.json")
         val cases = Json.parseToJsonElement(file.readText()).jsonObject.getValue("cases").jsonArray.map { it.jsonObject }
-        assertTrue("the table is there", cases.size >= 15)
+        assertTrue("the table is there", cases.size >= 45)
         for (case in cases) {
             val name = case.getValue("name").jsonPrimitive.content
             val group = case.flag("group")
@@ -38,7 +43,7 @@ class RowSummaryTest {
             val members = case["members"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
             // A row's people leave out this account's own, as peopleOf does; its member names keep it, as memberNamesOf does.
             val people = members.filter { it != self }.mapIndexed { i, it -> Person("p$i", it, 0) }
-            val messages = case.getValue("messages").jsonArray.map { messageOf(it.jsonObject) }
+            val messages = case.getValue("messages").jsonArray.flatMap { messagesOf(it.jsonObject, group, members) }
             val typing = case["typing"]?.jsonArray?.mapIndexed { i, it -> Person("typing$i", it.jsonPrimitive.content, 0) }.orEmpty()
             val chat = Chat("google-direct:case", "Sample", people, emptyList(), group = group, messages = messages, memberNames = members,
                 typing = typing, draft = case["draft"]?.jsonPrimitive?.content, lastActivity = case.time("lastActivity"))
@@ -66,8 +71,8 @@ class RowSummaryTest {
 
     @Test
     fun aRowsMemberNamesKeepThisAccountsOwn() {
-        val group = com.natvlabs.messagelink.protocol.ChatSummary(id = "google-direct:group", title = "Group", type = "group", participants = listOf(
-            com.natvlabs.messagelink.protocol.ChatParticipant("me", "Alex Moore", isSelf = true), com.natvlabs.messagelink.protocol.ChatParticipant("c", "Alex Chen")))
+        val group = ChatSummary(id = "google-direct:group", title = "Group", type = "group", participants = listOf(
+            ChatParticipant("me", "Alex Moore", isSelf = true), ChatParticipant("c", "Alex Chen")))
         assertEquals(listOf("Alex Moore", "Alex Chen"), memberNamesOf(group))
         assertEquals(listOf("Alex Chen"), peopleOf(group).map { it.name })
     }
@@ -85,12 +90,18 @@ class RowSummaryTest {
 
     private fun JsonObject.time(name: String) = this[name]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content?.let(Instant::parse)
 
-    private fun messageOf(row: JsonObject): Message {
+    // Each as the thread draws it from the server's record, one with several files as the messages it is drawn as.
+    private fun messagesOf(row: JsonObject, group: Boolean, members: List<String>): List<Message> {
         val id = row.getValue("id").jsonPrimitive.content
-        val sender = row["sender"]?.jsonPrimitive?.content?.let { Person("sender:$id", it, 0) }
-        return Message(id, outgoing = row.flag("outgoing"), sender = sender, service = if (row.flag("hermes")) Service.Hermes else Service.GoogleMessages,
-            route = null, body = Body.Text(row.getValue("text").jsonPrimitive.content), at = Instant.parse(row.getValue("at").jsonPrimitive.content),
-            notSent = if (row.flag("notSent")) NotSent(null, canRetry = true, canEdit = true, sendId = "send:$id") else null,
-            scheduledFor = if (row.flag("scheduled")) LocalDateTime.of(2026, 12, 2, 9, 0) else null)
+        val sender = row["sender"]?.jsonPrimitive?.content
+        val chatId = if (row.flag("hermes")) "hermes:case" else "google-direct:case"
+        val chat = ChatSummary(id = chatId, title = "Sample", type = if (group) "group" else "single", participants = members.mapIndexed { i, it -> ChatParticipant("p$i", it) })
+        val message = ChatMessage(id = id, chatId = chatId, senderId = if (sender.isNullOrBlank()) "" else "sender:$id", senderName = sender,
+            timestamp = Instant.parse(row.getValue("at").jsonPrimitive.content), text = row["text"]?.jsonPrimitive?.content, type = "text", isOutgoing = row.flag("outgoing"),
+            attachments = row["attachments"]?.jsonArray?.map { WireJson.decodeFromJsonElement(MessageAttachment.serializer(), it) }.orEmpty())
+        return albumOf(message, messageOf(message, chat)!!).map {
+            it.copy(notSent = if (row.flag("notSent")) NotSent(null, canRetry = true, canEdit = true, sendId = "send:$id") else null,
+                scheduledFor = if (row.flag("scheduled")) LocalDateTime.of(2026, 12, 2, 9, 0) else null)
+        }
     }
 }

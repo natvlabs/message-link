@@ -177,7 +177,7 @@ internal class ThreadCopy(
         val copy = held[member]
         // A change came in while it was on its way: the copy is newer than this answer, which would drop that arrival or put back an older edit.
         if (copy != null && WholeHistory.ahead(copy.revision, result.revision)) return
-        val messages = WholeHistory.synced(copy?.messages, result, WholeHistory.order)
+        val messages = WholeHistory.synced(copy?.messages, copy?.hasMore == true, result, WholeHistory.order)
         if (copy == null || result.reset) held[member] = Held(messages, null, result.moreOlder, revision = result.revision, gone = gone)
         else {
             copy.messages = messages
@@ -203,7 +203,7 @@ internal class ThreadCopy(
             return false
         }
         if (WholeHistory.follows(copy.revision, change)) {
-            copy.messages = WholeHistory.applied(copy.messages, change.messages, change.removed, WholeHistory.order)
+            copy.messages = WholeHistory.applied(copy.messages, change.messages, change.removed, copy.hasMore, WholeHistory.order)
             copy.revision = WholeHistory.after(copy.revision, change)
             pushedAhead[change.chatId]?.let { ahead -> markAhead(change.chatId, aheadAfter(ahead, change)) }
             keep(change.chatId)
@@ -851,13 +851,13 @@ internal class ThreadCopy(
             if (copy != null && WholeHistory.ahead(copy.revision, result.revision)) return null
             if (result.reset) return KeptConversation(result.messages.sortedWith(WholeHistory.order), null, result.moreOlder, revision = result.revision).capped()
             if (copy == null || since == null || copy.revision != since) return null
-            return copy.copy(messages = WholeHistory.synced(copy.messages, result, WholeHistory.order), revision = result.revision, ahead = emptyList()).capped()
+            return copy.copy(messages = WholeHistory.synced(copy.messages, copy.hasMore, result, WholeHistory.order), revision = result.revision, ahead = emptyList()).capped()
         }
 
         /** [copy] with [change] in it, when it is at the change's start (WholeHistory.follows); null when it is not. */
         fun taking(copy: KeptConversation, change: HistoryChange): KeptConversation? {
             if (!WholeHistory.follows(copy.revision, change)) return null
-            return copy.copy(messages = WholeHistory.applied(copy.messages, change.messages, change.removed, WholeHistory.order),
+            return copy.copy(messages = WholeHistory.applied(copy.messages, change.messages, change.removed, copy.hasMore, WholeHistory.order),
                 revision = WholeHistory.after(copy.revision, change), ahead = aheadAfter(copy.ahead, change)).capped()
         }
 

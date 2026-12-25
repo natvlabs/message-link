@@ -6,6 +6,9 @@ import com.natvlabs.messagelink.protocol.ChatMessage
 import com.natvlabs.messagelink.protocol.MessageAttachment
 import com.natvlabs.messagelink.ui.conversation.deleteQuestion
 import com.natvlabs.messagelink.ui.conversation.pickedAfter
+import com.natvlabs.messagelink.ui.conversation.askedAs
+import com.natvlabs.messagelink.ui.conversation.picksNow
+import com.natvlabs.messagelink.ui.conversation.picksToAsk
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -46,6 +49,43 @@ class DeleteInTurnTest {
         assertEquals("Delete for everyone?" to "The whole message is taken back for everyone in the conversation, with its 5 photos.", deleteQuestion(thread, listOf("album"), true))
         assertEquals("Delete this message?" to "It goes from this conversation on your devices. The others still have it.", deleteQuestion(thread, listOf("alone"), false))
         assertEquals("The whole message is taken back for everyone in the conversation, with its 2 photos and videos.", deleteQuestion(rows("mixed", "img", "video"), listOf("mixed"), true).second)
+    }
+
+    // A message that holds other things than photos goes whole too, and says how much goes with it.
+    @Test fun aMessageOfSeveralKindsSaysHowManyGoWithIt() {
+        val papers = rows("papers", "img", "file", "audio")
+        assertEquals(setOf("papers"), pickedAfter(emptySet(), papers[1]))
+        assertEquals("The whole message goes from this conversation on your devices, with its 3 attachments. The others still have it.", deleteQuestion(papers, listOf("papers"), false).second)
+        assertEquals("They're taken back for everyone in the conversation, with every attachment in them.",
+            deleteQuestion(papers + rows("album", "img", "img"), listOf("papers", "album"), true).second)
+    }
+
+    // While a set is being sent each photo stands alone, as the service may keep each as a message of its own. Once it is one message, a photo picked
+    // meanwhile is that message, checked on every photo of it.
+    @Test fun aPhotoPickedWhileItsSetIsSentIsTheMessageItBecomes() {
+        val going = ChatMessage(id = "local:1", chatId = "messenger:sam", timestamp = Instant.parse("2026-11-26T12:00:00Z"), isOutgoing = true,
+            attachments = listOf("a", "b", "c").map { MessageAttachment(type = "img", id = it) })
+        val sending = albumOf(going, messageOf(going, null)!!, sending = true)
+        val sent = albumOf(going.copy(id = "real"), messageOf(going.copy(id = "real"), null, displayId = "local:1")!!)
+        assertEquals("the same tiles, so the set keeps its place", sending.map { it.id }, sent.map { it.id })
+        val alone = rows("alone", "img")
+        val picked = pickedAfter(pickedAfter(emptySet(), sending[1])!!, sending[2])!! + "alone"
+        assertEquals("still being sent, each is itself", picked, picksNow(picked, sending + alone))
+        assertEquals("one message now, picked once", setOf("local:1", "alone"), picksNow(picked, sent + alone))
+        assertEquals("gone meanwhile", setOf("alone"), picksNow(picked, alone))
+        assertEquals("none left ends picking", null, picksNow(picked, emptyList()))
+        // What it offers is asked once while it is only the phone's, which the server cannot answer, and once more when it is the service's: then Delete shows.
+        val asked = HashMap<String, String>()
+        fun ask(ids: Set<String>, messages: List<com.natvlabs.messagelink.model.Message>) =
+            picksToAsk(ids, messages, asked).onEach { asked[it.wholeId] = askedAs(it) }.map { it.id }
+        assertEquals(listOf(sending[1].id, sending[2].id, "alone"), ask(picked, sending + alone))
+        assertEquals("not again for each change to the thread", emptyList<String>(), ask(picked, sending + alone))
+        assertEquals(listOf("local:1"), ask(picksNow(picked, sent + alone)!!, sent + alone))
+        assertEquals(emptyList<String>(), ask(picksNow(picked, sent + alone)!!, sent + alone))
+        // The first tile's id is the message's all along.
+        asked.clear()
+        assertEquals(listOf("local:1"), ask(setOf("local:1"), sending))
+        assertEquals(listOf("local:1"), ask(picksNow(setOf("local:1"), sent)!!, sent))
     }
 
     // The server forgotten after the first: the rest are not asked (the sample's path would have said each was deleted), and are counted apart.

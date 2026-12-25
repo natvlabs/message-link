@@ -1,3 +1,4 @@
+using MessageLink.App.Services.GoogleMessages;
 using MessageLink.Core.Messaging;
 using MessageLink.Presentation.Services;
 
@@ -43,12 +44,33 @@ internal static class MessageTextChecks
                 Check(MessageText.Parse(typed).All(r => !r.Bold && (r.Link is null || r.Link.OriginalString == r.Text)));
             }
         Console.WriteLine("PASS Tags, entities and comparisons someone typed are shown as typed, never as formatting or a link");
-        // Google's notes come as markup, and only its.
-        const string note = "Link previews are off.<br />Learn more or turn on in <u>Settings</u> &amp; <a href=\"https://example.org/\">help</a>.<script>x</script>";
-        Check(MessageText.PlainText(Message("google-direct:1", note, "system")) == "Link previews are off.\nLearn more or turn on in Settings & help.");
-        Check(MessageText.PlainText(Message("google-direct:1", "<p>One</p><p>Two&#x202E;</p>", "system")) == "One\nTwo");
-        Check(MessageText.PlainText(Message("messenger:1", "Alex named the group <3 &amp; more", "system")) == "Alex named the group <3 &amp; more");
-        Console.WriteLine("PASS A note of Google's is read as its words, without tags or links");
+        GoogleNotes();
+    }
+
+    // Google's notes come as markup, and only its: read as words where the server reads them, and where a row saved before that is shown. The cases are
+    // Fixtures/note-words-cases.json, which the phone's NoteLinesTest reads too.
+    private static void GoogleNotes()
+    {
+        using var file = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot(), "tests", "MessageLink.ContractTests", "Fixtures", "note-words-cases.json")));
+        var notes = file.RootElement.GetProperty("notes").EnumerateArray().ToArray();
+        Check(notes.Length >= 25);
+        var chat = new GoogleChat("g", "Synthetic", [new("p1", "Alex", false, "p1")], "", DateTimeOffset.UnixEpoch, false, false);
+        foreach (var item in notes)
+        {
+            string? Of(string property) => item.TryGetProperty(property, out var value) ? value.GetString() : null;
+            var (name, markup, words) = (Of("case"), Of("markup")!, Of("words")!);
+            var kept = Of("kept") ?? words;
+            void Is(string? got, string expected, string what) { if (got != expected) throw new Exception($"Note \"{name}\", {what}: \"{got}\""); }
+            var saved = Message("google-direct:1", markup, "system");
+            Is(MessageText.PlainText(saved), words, "a row saved as it came");
+            var note = GoogleModels.Map(new GoogleMessage("n", "g", "p1", markup, DateTimeOffset.UnixEpoch, "TOMBSTONE_SHOW_LINK_PREVIEWS"), chat);
+            Check(note.Type == "system");
+            Is(note.Text, kept, "as the server passes it on");
+            Is(MessageText.PlainText(note), words, "read from the server");
+            Is(GoogleModels.Map(new GoogleMessage("n", "g", "p1", markup, DateTimeOffset.UnixEpoch, "INCOMING_COMPLETE"), chat).Text, markup, "typed by a person");
+            Is(MessageText.PlainText(saved with { ChatId = "messenger:1" }), MessageText.PlainText(markup), "a note of another service");
+        }
+        Console.WriteLine($"PASS {notes.Length} notes of Google's are read as their words, without tags or links, and nothing a person wrote is taken for markup");
     }
     private static ChatMessage Message(string chat, string text, string type) => new(chat + ":m", chat, "p", "Alex", DateTimeOffset.UnixEpoch, "1", text, type, false,
         false, false, null, null, [], [], new(null, null, null, null, new Dictionary<string, bool?>()));

@@ -31,6 +31,13 @@ class ShortenedWordsTest {
         assertEquals("Whole\n$cut\nWhole too", both.words)
     }
 
+    // A photo's own words are picked with its message, whichever part of it they are on.
+    @Test fun copiesTheWordsOfEveryPart() {
+        val part = message("a-1", "The boats").copy(partOf = "a", body = Body.Photo(0, "The boats"))
+        val chat = Chat("messenger:1", "Sample", emptyList(), emptyList(), messages = listOf(message("a", "The pier"), part))
+        assertEquals("The pier\nThe boats", pickedAllow(chat, setOf("a"), emptyMap()).words)
+    }
+
     // What is sent again is the message's own words, so those are judged, direction characters and all.
     @Test fun judgesTheWordsThatAreSentAgain() {
         val own = message("a", "ab\n\n[The rest of this message is too long to show.]").copy(ownText = "a\u2067b\u2069\n\n[The rest of this message is too long to show.]")

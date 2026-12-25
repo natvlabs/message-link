@@ -421,18 +421,7 @@ object DraftRows {
     fun replyPreview(message: ChatMessage): String {
         if (message.isDeleted) return "Message deleted"
         if (message.isHidden) return "Message unavailable"
-        val media = message.attachments.firstOrNull()
-        val mediaLabel = media?.let {
-            when {
-                it.isGif -> "GIF"
-                it.isSticker -> "Sticker"
-                it.isVoiceNote -> "Voice message"
-                it.mimeType?.startsWith("image/", ignoreCase = true) == true || it.type == "img" -> "Photo"
-                it.type == "video" -> "Video"
-                it.type == "audio" -> audioLabel(it.name, isVoiceNote = false)
-                else -> "File"
-            }
-        }
+        val mediaLabel = message.attachments.firstOrNull()?.let(AttachmentLabel::of)
         val readable = when {
             metaAiReply(message) -> META_AI_REPLY
             // A reply Hermes wrote is Markdown, read without its marks as the PC reads it (MessageText.IsMarkdown, Readable).
@@ -442,33 +431,6 @@ object DraftRows {
         }
         val text = (if (readable.isNullOrBlank()) mediaLabel ?: message.type ?: "Message" else readable).trimEnd('\n').replace('\r', ' ').replace('\n', ' ')
         return if (text.length > 160) text.substring(0, 160) + "…" else text
-    }
-
-    /**
-     * What a recording alone is called in a preview, a quote and a notification (the PC's RecordingLabel.Preview). Messenger and Instagram hand a voice
-     * message over as plain audio named "Voice message", so a name that reads as words is said as it is; a file's name or a service's identifier (Google
-     * Messages' GUIDs) is "Audio".
-     */
-    fun audioLabel(name: String?, isVoiceNote: Boolean): String {
-        if (isVoiceNote) return "Voice message"
-        val words = name?.trim().orEmpty()
-        return if (words.length in 1..AUDIO_LABEL_MOST && !fileEnding.containsMatchIn(words) && '/' !in words && '\\' !in words && !identifier(words)) words
-        else "Audio"
-    }
-
-    private const val AUDIO_LABEL_MOST = 40
-    private val fileEnding = Regex("\\.[A-Za-z0-9]{1,5}$")
-
-    /** Hexadecimal and separators, long enough that nobody typed it (RecordingLabel.IsIdentifier). */
-    private fun identifier(value: String): Boolean {
-        if (value.length < 16) return false
-        var digits = 0
-        for (character in value) {
-            if (character == '-' || character == '_') continue
-            if (character !in '0'..'9' && character.lowercaseChar() !in 'a'..'f') return false
-            digits++
-        }
-        return digits >= 16
     }
 }
 

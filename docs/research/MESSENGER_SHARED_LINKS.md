@@ -83,4 +83,5 @@ Google Messages carries no link preview either. Both helpers read the page with 
 - The fetcher decodes WebP with `golang.org/x/image` v0.45.0, chosen because it needs no upgrade of either helper's
   `x/sys` or `x/text`, and hands the app JPEG, or PNG when the picture has transparency, under a 16-megapixel cap. The
   request prefers JPEG and accepts WebP last. Animated WebP and AVIF still leave the card without a picture.
-- A service's own note is read as text: Google's "Link previews are off" note arrives as HTML.
+- A service's own note is read as text: Google's "Link previews are off" note arrives as HTML. The server passes on its
+  words, and each app reads the markup out of a note saved before it did (`NoteMarkup`).

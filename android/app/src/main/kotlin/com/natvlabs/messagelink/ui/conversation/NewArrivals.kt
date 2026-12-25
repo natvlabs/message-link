@@ -21,12 +21,12 @@ class NewArrivals {
         for (message in messages) {
             if (message.scheduledFor != null) continue
             val fresh = known.add(message.id)
-            if (fresh && before != null && live && away && message.time.isAfter(before) && !message.outgoing && !message.deleted && !message.note) unseen.add(message.id)
-            if (message.deleted) unseen.remove(message.id)
+            if (fresh && before != null && live && away && message.time.isAfter(before) && !message.outgoing && !message.deleted && !message.note) unseen.add(message.wholeId)
+            if (message.deleted) unseen.remove(message.wholeId)
             if (newest == null || message.time.isAfter(newest)) newest = message.time
         }
         // Every message's id gathered only when there is something to keep: on the main thread, for each change to the open thread.
-        if (unseen.isNotEmpty()) unseen.retainAll(messages.mapTo(HashSet()) { it.id })
+        if (unseen.isNotEmpty()) unseen.retainAll(messages.mapTo(HashSet()) { it.wholeId })
         if (!away) unseen.clear()
         return count
     }

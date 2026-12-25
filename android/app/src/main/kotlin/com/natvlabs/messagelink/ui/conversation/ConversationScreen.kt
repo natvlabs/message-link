@@ -237,8 +237,8 @@ internal fun carryStandIn(messages: List<Message>, standIn: Array<Message?>, car
     val was = standIn[0] ?: return
     if (messages.any { it.id == was.id }) return
     standIn[0] = null
-    if (newest.id in carried || newest.outgoing != was.outgoing) return
-    if (kotlin.math.abs(Duration.between(was.time, newest.time).seconds) <= STAND_IN_WINDOW_SECONDS) carried[newest.id] = was.id
+    if (newest.wholeId in carried || newest.outgoing != was.outgoing) return
+    if (kotlin.math.abs(Duration.between(was.time, newest.time).seconds) <= STAND_IN_WINDOW_SECONDS) carried[newest.wholeId] = was.id
 }
 
 // How far a message's own time may lie from the service's line that stood for it: Google's and Messenger's carry the conversation's last activity.
@@ -301,9 +301,9 @@ internal fun buildRows(chat: Chat): List<ThreadRow> {
         val corners = Corners(m.outgoing, joinAbove, joinBelow)
         val avatar = chat.group && !m.outgoing && !joinBelow
         // The receipt says what its message's status says (the PC's ReceiptRules, live/Mapping.kt); words that ask for attention (not sent, uncertain)
-        // stay on whichever message they belong to. Photos sent together carry their newest photo's, below the block.
+        // stay on whichever message they belong to, below the last part of one drawn as several. Photos sent together carry their newest photo's, below the block.
         val status = when {
-            end.status?.asksAttention() == true -> end.status
+            end.status?.asksAttention() == true -> end.status.takeIf { said.getOrNull(i + 1)?.first()?.wholeId != end.wholeId }
             carries(i) -> end.status
             else -> null
         }
@@ -875,6 +875,8 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     // A Not sent row's Retry, Edit and Remove (NotSent.kt). Edit puts the words in this conversation's draft, which the box then shows.
     val notSentActions = remember(store) { NotSentActions(retry = store::retrySend, edit = store::editNotSent, remove = store::dismissSend) }
     val pickedOptions = remember(chatId) { mutableStateMapOf<String, MessageActionOptions?>() }
+    // What each picked message was when the server was asked for its options (picksToAsk).
+    val pickedAsked = remember(chatId) { HashMap<String, String>() }
     var deletingPicked by remember(chatId) { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
     // The message whose Info sheet is open.
     var info by remember(chatId) { mutableStateOf<String?>(null) }
@@ -884,27 +886,32 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     var reactionsOf by rememberSaveable(chatId) { mutableStateOf<List<String>?>(null) }
     fun startPicking(message: Message, options: MessageActionOptions?) {
         pickedOptions.clear()
-        pickedOptions[message.wholeId] = options
+        pickedAsked.clear()
+        // What the long press was told; asked below when it had no answer yet.
+        if (options != null) { pickedOptions[message.wholeId] = options; pickedAsked[message.wholeId] = askedAs(message) }
         picked = pickedAfter(emptySet(), message)
     }
-    // A tap while picking: picks or unpicks; unpicking the last one leaves selection mode, as Google Messages does. What a newly picked message offers is
-    // asked of the server as the long press asks it, and until it answers the deletes are not offered.
+    // A tap while picking: picks or unpicks; unpicking the last one leaves selection mode, as Google Messages does.
     fun togglePicked(message: Message) {
         val now = picked ?: return
-        if (message.note) return
-        val id = message.wholeId
-        val after = pickedAfter(now, message)
-        picked = after
-        if (after != null && id in after && pickedOptions[id] == null) {
-            pickedOptions.remove(id)
-            scope.launch { pickedOptions[id] = optionsOf(message).await() }
-        }
+        if (!message.note) picked = pickedAfter(now, message)
     }
-    // Messages that went meanwhile (deleted elsewhere, taken back) are no longer picked.
+    // What was picked follows the messages as they change (picksNow). What a newly picked message offers is asked of the server as the long press asks it, and
+    // again once a send picked on its way is the service's; until it answers the deletes are not offered. No answer is asked for again only by picking it anew.
     LaunchedEffect(chat.messages, picked) {
         val now = picked ?: return@LaunchedEffect
-        val kept = now.filterTo(LinkedHashSet()) { id -> chat.messages.any { it.id == id } }
-        if (kept.size != now.size) picked = kept.takeIf { it.isNotEmpty() }
+        val kept = picksNow(now, chat.messages)
+        if (kept != now) { picked = kept; return@LaunchedEffect }
+        pickedAsked.keys.retainAll(now)
+        for (message in picksToAsk(now, chat.messages, pickedAsked)) {
+            val (id, asking) = message.wholeId to askedAs(message)
+            pickedAsked[id] = asking
+            pickedOptions.remove(id)
+            scope.launch {
+                val options = optionsOf(message).await()
+                if (pickedAsked[id] == asking) pickedOptions[id] = options
+            }
+        }
     }
     BackHandler(enabled = picked != null) { picked = null }
     val lift = remember { Animatable(0f) }
@@ -935,7 +942,8 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
         if (options?.canReply == true) add(MessageAction(Symbols.Reply, "Reply", "message.reply") { once { answer(message); closeMenu() } })
         wordsOf(message)?.let { words ->
             val own = ownWordsOf(message) ?: words
-            if (options?.canEdit == true && !isShortened(own)) add(MessageAction(Symbols.Edit, "Edit", "message.edit") { once { closeMenu(); beginEdit(message, own) } })
+            // A later part's words are its own caption, not the message's: an edit made from them would replace the message with them.
+            if (options?.canEdit == true && message.partOf == null && !isShortened(own)) add(MessageAction(Symbols.Edit, "Edit", "message.edit") { once { closeMenu(); beginEdit(message, own) } })
             add(MessageAction(Symbols.ContentCopy, "Copy", "message.copy") { once { copy(words); closeMenu() } })
             if (!isShortened(own)) add(MessageAction(Symbols.Forward, "Forward", "message.forward") { once { closeMenu(); store.receiveShare(own) } })
         }
@@ -1409,15 +1417,14 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     }
 }
 
-/** The words a message shows, for Copy; null for one that has none (a photo alone, a voice message, a call). */
-
+/** The words a message shows, for Copy; null for one that has none (a photo or a recording alone, a call). */
 internal fun wordsOf(message: Message): String? = when (val body = message.body) {
     is Body.Text -> body.text
     is Body.Photo -> body.caption
     is Body.Link -> body.text
     is Body.File -> body.text
-    is Body.Code -> body.text
-    is Body.Call, is Body.VoiceNote -> null
+    is Body.VoiceNote -> body.text
+    is Body.Call -> null
 }?.takeIf { it.isNotBlank() }
 
 /** The same words as they were sent, for what sends them again (Edit, Forward): with the characters its bubble leaves undrawn ([Message.ownText]). */
@@ -1572,7 +1579,7 @@ private fun MessageRow(
     val presence: () -> Float = if (own == null && folding != null) ({ 1f - fold() }) else ({ 1f })
     // The bubble with its reactions: here in the thread, and again (taking no presses, so its words can be selected) in the long-press menu.
     val placed = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    val emojiOnly = m.body is Body.Text && quoted == null && m.replyTo == null && bigEmoji(m.body.text)
+    val emojiOnly = m.body is Body.Text && quoted == null && m.replyTo == null && m.body.shortEmoji
     @Composable
     fun Stack(modifier: Modifier, press: (() -> Unit)?) = Column(horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start, modifier = modifier) {
         // Drawn with none too, so the last one taken away can shrink out. On the far corner of their message and the near

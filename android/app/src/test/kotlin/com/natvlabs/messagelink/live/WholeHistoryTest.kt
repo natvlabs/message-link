@@ -20,8 +20,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-// How a copy follows the server's whole history (protocol 24): changes put in by id, removals taken out, nothing older than the copy's oldest taken in,
-// and a reset replacing the copy.
+// How a copy follows the server's whole history (protocol 24): changes put in by id, removals taken out, nothing older than the copy's oldest taken in
+// while there is more before it, and a reset replacing the copy.
 class WholeHistoryTest {
     // The one rule for whether a copy takes a change, held to the PC's table of cases (tests/MessageLink.ContractTests/Fixtures/thread-copy-cases.json, which the
     // harness's ThreadRevisionChecks holds ThreadRevision to), so the phone and the PC never disagree.
@@ -47,6 +47,25 @@ class WholeHistoryTest {
         }
     }
 
+    // What the messages of a change, or of a sync's answer, do to a copy that takes them, from the same table: ThreadCopies on the PC (ThreadRevisionChecks).
+    @Test
+    fun aCopyWithNothingBeforeItTakesWhatIsOlder() {
+        val table = Json.parseToJsonElement(File("../../tests/MessageLink.ContractTests/Fixtures/thread-copy-cases.json").readText()).jsonObject
+        val cases = table.getValue("applied").jsonArray.map { it.jsonObject }
+        assertTrue("the table is there", cases.size >= 7)
+        for (case in cases) {
+            val name = case.getValue("name").jsonPrimitive.content
+            fun messages(key: String) = case.getValue(key).jsonArray.map { minute -> minute.jsonPrimitive.content.toLong().let { m("m$it", it) } }
+            val copy = KeptConversation(messages("copy"), null, case.getValue("more").jsonPrimitive.boolean, revision = "e1.4")
+            val removed = messages("removed").map { it.id }
+            val now = messages("now").map { it.id }
+            val change = HistoryChange(chatId = "c", from = "e1.4", to = "e1.7", messages = messages("changed"), removed = removed)
+            assertEquals("$name, a change", now, ThreadCopy.taking(copy, change)!!.messages.map { it.id })
+            val answer = HistorySyncResult(revision = "e1.7", messages = messages("changed"), removed = removed)
+            assertEquals("$name, a sync", now, ThreadCopy.syncedKept(copy, "e1.4", answer)!!.messages.map { it.id })
+        }
+    }
+
     private val order = WholeHistory.order
     private fun m(id: String, minute: Long, text: String = id) = ChatMessage(id = id, chatId = "c", timestamp = Instant.ofEpochSecond(minute * 60), text = text)
 
@@ -63,7 +82,7 @@ class WholeHistoryTest {
     fun changesGoInByIdAndRemovalsComeOut() {
         val copy = listOf(m("a", 1), m("b", 2), m("c", 3))
         val reacted = m("b", 2).copy(reactions = listOf(MessageReaction("❤", "p")))
-        val next = WholeHistory.applied(copy, listOf(reacted, m("d", 4)), listOf("a"), order)
+        val next = WholeHistory.applied(copy, listOf(reacted, m("d", 4)), listOf("a"), hasMore = true, order)
         assertEquals(listOf("b", "c", "d"), next.map { it.id })
         assertEquals(1, next.first { it.id == "b" }.reactions.size)
     }
@@ -71,21 +90,21 @@ class WholeHistoryTest {
     @Test
     fun aChangeOlderThanTheCopyIsLeftForItsOlderPage() {
         val copy = listOf(m("c", 3), m("d", 4))
-        assertEquals(listOf("c", "d"), WholeHistory.applied(copy, listOf(m("a", 1)), emptyList(), order).map { it.id })
+        assertEquals(listOf("c", "d"), WholeHistory.applied(copy, listOf(m("a", 1)), emptyList(), hasMore = true, order).map { it.id })
     }
 
     @Test
     fun nothingChangedIsTheSameCopy() {
         val copy = listOf(m("a", 1))
-        assertSame(copy, WholeHistory.applied(copy, emptyList(), emptyList(), order))
+        assertSame(copy, WholeHistory.applied(copy, emptyList(), emptyList(), hasMore = true, order))
     }
 
     @Test
     fun aResetReplacesTheCopy() {
         val copy = listOf(m("a", 1), m("b", 2))
         val result = HistorySyncResult(revision = "e.9", reset = true, messages = listOf(m("x", 9), m("w", 8)))
-        assertEquals(listOf("w", "x"), WholeHistory.synced(copy, result, order).map { it.id })
-        assertEquals(listOf("a", "c"), WholeHistory.synced(listOf(m("a", 1)), HistorySyncResult(revision = "e.2", messages = listOf(m("c", 3))), order).map { it.id })
+        assertEquals(listOf("w", "x"), WholeHistory.synced(copy, true, result, order).map { it.id })
+        assertEquals(listOf("a", "c"), WholeHistory.synced(listOf(m("a", 1)), true, HistorySyncResult(revision = "e.2", messages = listOf(m("c", 3))), order).map { it.id })
     }
 
     @Test

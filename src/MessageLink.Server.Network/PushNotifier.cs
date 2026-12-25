@@ -763,20 +763,8 @@ internal sealed class PushNotifier : IAsyncDisposable
     private static byte[] Json(PushMessage push) => JsonSerializer.SerializeToUtf8Bytes(push, ProtocolJson.Options);
 
     // What the message says, as a notification would: its words, or what it carries.
-    private static string Words(ChatMessage message)
-    {
-        if (!string.IsNullOrWhiteSpace(message.Text)) return message.Text;
-        var attachment = message.Attachments.FirstOrDefault();
-        return attachment switch
-        {
-            null => "",
-            { IsVoiceNote: true } => "Voice message",
-            { Type: "img" } => "Photo",
-            { Type: "video" } => "Video",
-            { Type: "audio" } => MessageLink.Presentation.Services.RecordingLabel.Preview(attachment.Name, false),
-            _ => "File: " + (attachment.Name ?? "file"),
-        };
-    }
+    private static string Words(ChatMessage message) =>
+        string.IsNullOrWhiteSpace(message.Text) ? AttachmentLabel.Of(message) ?? "" : message.Text;
 
     private static string? Cut(string? text, int limit)
     {

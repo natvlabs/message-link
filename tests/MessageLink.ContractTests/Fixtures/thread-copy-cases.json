@@ -1,5 +1,5 @@
 {
-  "about": "What a thread copy at a revision does with one change of the server's whole history, and whether it is already past a sync's answer. A revision is <epoch>.<number>. Held by the PC's ThreadRevision (ThreadRevisionChecks) and the phone's WholeHistory (WholeHistoryTest), so the two never disagree. take is follows (take it, then be at after), holds (already has it) or behind (ask what was missed at the next read).",
+  "about": "What a thread copy at a revision does with one change of the server's whole history, and whether it is already past a sync's answer. A revision is <epoch>.<number>. Held by the PC's ThreadRevision (ThreadRevisionChecks) and the phone's WholeHistory (WholeHistoryTest), so the two never disagree. take is follows (take it, then be at after), holds (already has it) or behind (ask what was missed at the next read). applied: what the messages of a change do to a copy that takes it, each message named by the minute it was sent. more says whether the copy knows of anything older than its oldest: a change older than that is left to the page that holds it, but a copy with nothing older is the whole conversation, and takes it.",
   "changes": [
     { "name": "at the change's start", "copy": "e1.4", "change": { "from": "e1.4", "to": "e1.7" }, "take": "follows", "after": "e1.7" },
     { "name": "inside the change", "copy": "e1.5", "change": { "from": "e1.4", "to": "e1.7" }, "take": "follows", "after": "e1.7" },
@@ -18,6 +18,15 @@
     { "name": "a signed number", "copy": "e1.-5", "change": { "from": "e1.-9", "to": "e1.7" }, "take": "behind" },
     { "name": "a change with no start", "copy": "e1.5", "change": { "from": "", "to": "e1.7" }, "take": "behind" },
     { "name": "an epoch with dots", "copy": "a.b.5", "change": { "from": "a.b.4", "to": "a.b.7" }, "take": "follows", "after": "a.b.7" }
+  ],
+  "applied": [
+    { "name": "older than a copy with more before it", "copy": [3, 4], "more": true, "changed": [1], "removed": [], "now": [3, 4] },
+    { "name": "older than a copy with nothing before it", "copy": [3, 4], "more": false, "changed": [1], "removed": [], "now": [1, 3, 4] },
+    { "name": "older and newer, with nothing before the copy", "copy": [3, 4], "more": false, "changed": [5, 2], "removed": [4], "now": [2, 3, 5] },
+    { "name": "between two held", "copy": [1, 3], "more": true, "changed": [2], "removed": [], "now": [1, 2, 3] },
+    { "name": "older than the oldest, which goes", "copy": [3, 4], "more": true, "changed": [2], "removed": [3], "now": [4] },
+    { "name": "changed and gone", "copy": [3, 4], "more": false, "changed": [1], "removed": [1], "now": [3, 4] },
+    { "name": "into a conversation with nothing in it", "copy": [], "more": false, "changed": [1], "removed": [], "now": [1] }
   ],
   "answers": [
     { "name": "a sync answer older than the copy", "copy": "e1.9", "answer": "e1.7", "ahead": true },

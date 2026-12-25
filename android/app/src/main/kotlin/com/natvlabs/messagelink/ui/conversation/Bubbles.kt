@@ -93,7 +93,6 @@ import com.natvlabs.messagelink.model.Body
 import com.natvlabs.messagelink.model.SharedLinks
 import com.natvlabs.messagelink.model.CallKind
 import com.natvlabs.messagelink.model.Message
-import com.natvlabs.messagelink.ui.common.FILE_DELETED
 import com.natvlabs.messagelink.ui.common.LocalMediaFiles
 import com.natvlabs.messagelink.ui.common.LocalRecordings
 import com.natvlabs.messagelink.ui.common.MovingPicture
@@ -135,23 +134,6 @@ data class Corners(val outgoing: Boolean, val joinAbove: Boolean, val joinBelow:
 
 /** What playing a voicemail tells the inbox, so it stops showing as New. */
 val LocalVoicemailPlayed = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Unit> { {} }
-
-/** One to three emoji alone are drawn large with no bubble, as the PC does. */
-fun bigEmoji(text: String): Boolean {
-    val trimmed = text.trim()
-    if (trimmed.isEmpty() || trimmed.length > 16) return false
-    var count = 0
-    var i = 0
-    while (i < trimmed.length) {
-        val cp = trimmed.codePointAt(i)
-        val type = Character.getType(cp)
-        val symbol = type == Character.OTHER_SYMBOL.toInt()
-        if (!symbol && cp != 0x200D && cp != 0xFE0F && type != Character.NON_SPACING_MARK.toInt() && cp !in 0x1F3FB..0x1F3FF) return false
-        if (symbol) count++
-        i += Character.charCount(cp)
-    }
-    return count in 1..3
-}
 
 @Composable
 fun MessageContent(
@@ -241,7 +223,7 @@ fun MessageContent(
                 Text(body.text, style = MaterialTheme.typography.bodyLarge, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = Grid.bubblePadH, vertical = Grid.bubblePadV))
             }
-        } else if (bigEmoji(body.text) && quoted == null && message.replyTo == null) {
+        } else if (body.shortEmoji && quoted == null && message.replyTo == null) {
             Text(body.text, fontSize = 44.sp, lineHeight = 52.sp, modifier = press.then(tag))
         } else Bubble(corners.whole) {
             Column {
@@ -252,6 +234,7 @@ fun MessageContent(
                 if (message.service == com.natvlabs.messagelink.model.Service.Hermes) HermesWords(message.id, body.text, ink, live = interactive && !message.outgoing)
                 else Words(body.text)
                 AnswerLink(ink, Modifier.padding(start = Grid.bubblePadH, end = Grid.bubblePadH, bottom = Grid.bubblePadV))
+                body.code?.let { CopyCode(it, ink) }
             }
         }
         is Body.Photo -> Column(verticalArrangement = Arrangement.spacedBy(Grid.runGap), horizontalAlignment = if (message.outgoing) Alignment.End else Alignment.Start) {
@@ -294,12 +277,16 @@ fun MessageContent(
             AnswerLink(MaterialTheme.colorScheme.primary, Modifier.widthIn(max = maxWidth).padding(horizontal = Grid.bubblePadH))
         }
         is Body.Call -> CallCard(message.id, body, corners.whole, maxWidth, press.then(tag))
-        is Body.VoiceNote -> Bubble(corners.whole) { VoiceNote(message.id, body, ink) }
-        is Body.Code -> Bubble(corners.whole) { CodeMessage(body, ink) }
+        is Body.VoiceNote -> Column(verticalArrangement = Arrangement.spacedBy(Grid.runGap), horizontalAlignment = if (message.outgoing) Alignment.End else Alignment.Start) {
+            Bubble(if (body.text != null) corners.upper else corners.whole) { VoiceNote(message.id, body, ink) }
+            body.text?.let { words -> Bubble(corners.lower) { Words(words) } }
+            AnswerLink(MaterialTheme.colorScheme.primary, Modifier.widthIn(max = maxWidth).padding(horizontal = Grid.bubblePadH))
+        }
         is Body.File -> Column(verticalArrangement = Arrangement.spacedBy(Grid.runGap), horizontalAlignment = if (message.outgoing) Alignment.End else Alignment.Start) {
             val shape = if (body.text != null) corners.upper else corners.whole
             FileCard(body, fill, message.outgoing, ink, shape, maxWidth, if (interactive) onLongPress else null, tag)
             body.text?.let { words -> Bubble(corners.lower) { Words(words) } }
+            AnswerLink(MaterialTheme.colorScheme.primary, Modifier.widthIn(max = maxWidth).padding(horizontal = Grid.bubblePadH))
         }
     }
 }
@@ -331,30 +318,28 @@ private fun Quote(quoted: Message?, ink: Color, group: Boolean, onQuote: () -> U
     }
 }
 
+/** Copy code under a message's words: the one-time code in them (OneTimeCode), onto the clipboard. */
 @Composable
-private fun CodeMessage(body: Body.Code, ink: Color) {
+private fun CopyCode(code: String, ink: Color) {
     val context = LocalContext.current
-    Column(Modifier.padding(horizontal = Grid.bubblePadH, vertical = Grid.bubblePadV)) {
-        Text(body.text, style = MaterialTheme.typography.bodyLarge, color = ink)
-        Spacer(Modifier.height(8.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .clip(CircleShape)
-                .border(BorderStroke(1.dp, ink.copy(alpha = 0.4f)), CircleShape)
-                .clickable {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    // Kept out of Android's preview of what was copied, and of a keyboard's history that minds the mark (the PC's CodeClipboard).
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Code", body.code).apply {
-                        description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-                    })
-                }
-                .padding(start = 12.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
-        ) {
-            Icon(Symbols.ContentCopy, null, Modifier.size(18.dp), ink)
-            Spacer(Modifier.width(8.dp))
-            Text("Copy code", style = MaterialTheme.typography.labelLarge, color = ink)
-        }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .padding(start = Grid.bubblePadH, end = Grid.bubblePadH, bottom = Grid.bubblePadV)
+            .clip(CircleShape)
+            .border(BorderStroke(1.dp, ink.copy(alpha = 0.4f)), CircleShape)
+            .clickable {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                // Kept out of Android's preview of what was copied, and of a keyboard's history that minds the mark (the PC's CodeClipboard).
+                clipboard.setPrimaryClip(ClipData.newPlainText("Code", code).apply {
+                    description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+                })
+            }
+            .padding(start = 12.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+    ) {
+        Icon(Symbols.ContentCopy, null, Modifier.size(18.dp), ink)
+        Spacer(Modifier.width(8.dp))
+        Text("Copy code", style = MaterialTheme.typography.labelLarge, color = ink)
     }
 }
 
@@ -720,7 +705,7 @@ private fun FileCard(body: Body.File, fill: Color, outgoing: Boolean, ink: Color
                     ?: com.natvlabs.messagelink.live.MediaFiles.shownOf(body.name, null)
                 val placeholder = com.natvlabs.messagelink.live.ReceivedNames.isPlaceholder(body.media?.attachment?.name ?: body.name)
                 Text(if (card) cardName ?: if (placeholder) "Contact" else SharedContact.shownName(body.name) else shown, style = MaterialTheme.typography.bodyLarge, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(if (body.deleted) FILE_DELETED else note ?: if (card) "Contact" else body.size?.let { sizeWords(it) } ?: "File", style = MaterialTheme.typography.labelMedium, color = ink.copy(alpha = 0.75f))
+                Text(if (body.deleted) com.natvlabs.messagelink.live.AttachmentLabel.DELETED else note ?: if (card) "Contact" else body.size?.let { sizeWords(it) } ?: "File", style = MaterialTheme.typography.labelMedium, color = ink.copy(alpha = 0.75f))
             }
         }
     }

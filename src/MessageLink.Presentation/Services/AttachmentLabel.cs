@@ -54,6 +54,17 @@ public static class AttachmentLabel
     // What a file deleted from the server's store is called: the line under its name on its card, and a preview of its message.
     public const string Deleted = "File deleted";
 
+    /// <summary>
+    /// One attachment in a word or two, wherever its message is told in a line: a row, a quote, a notification, a reminder, a search result, a phone's push,
+    /// the console. The phone says the same (its AttachmentLabel, held to Fixtures/row-summary-cases.json).
+    /// </summary>
+    public static string Of(MessageAttachment media) =>
+        AttachmentAvailability.IsDeleted(media) ? Deleted : media.IsGif ? "GIF" : media.IsSticker ? "Sticker" : media.IsVoiceNote ? RecordingLabel.VoiceMessage :
+        PhotoPresentation.IsPhoto(media) ? "Photo" : media.Type == "video" ? "Video" : media.Type == "audio" ? RecordingLabel.Preview(media.Name, false) : "File";
+
+    /// <summary>What a message with no words says: its first attachment, or null when it has none.</summary>
+    public static string? Of(ChatMessage message) => message.Attachments.FirstOrDefault() is { } first ? Of(first) : null;
+
     // The line under a file card's name: its kind and size, with Unavailable when it can't be saved now, or that it was deleted
     // (nothing is left to name a kind or size for). saved is the name a save would suggest (ReceivedFiles.SaveName).
     public static string CardStatus(MessageAttachment attachment, string saved, bool canSave) =>

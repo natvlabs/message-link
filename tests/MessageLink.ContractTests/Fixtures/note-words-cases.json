@@ -1,0 +1,30 @@
+{
+  "about": "What Google's own notes in a conversation say, for Windows and the server (NoteMarkup.cs, MessageTextChecks) and Android (NoteMarkup.kt, NoteLinesTest). Google writes them with a little HTML. markup: a note as Google sent it, words: what it reads as. A tag is one of HTML's styling by its name, with nothing after it but attributes. Anything else in angle brackets is a name someone wrote and stays. The server passes on the words, or kept where given: a note whose words would be read again as markup, by these readers or by an older app that takes any < before a letter for a tag, goes as it came, so every reader reads it once. The same markup in a message from a person is shown as it is.",
+  "notes": [
+    { "case": "a break and an underline", "markup": "Link previews are off.<br />Learn more or turn on in <u>Settings</u>.", "words": "Link previews are off.\nLearn more or turn on in Settings." },
+    { "case": "a link, a character by its name and a script", "markup": "Turn on in <u>Settings</u> &amp; <a href=\"https://example.org/\">help</a>.<script>x</script>", "words": "Turn on in Settings & help." },
+    { "case": "paragraphs", "markup": "<p>One</p><p>Two&#x202E;</p>", "words": "One\nTwo" },
+    { "case": "a list", "markup": "<ul><li>One</li><li>Two</li></ul>", "words": "One\nTwo" },
+    { "case": "capitals and nested styles", "markup": "<B>RCS <I>chat</I></B><BR>with Sam", "words": "RCS chat\nwith Sam" },
+    { "case": "no markup", "markup": "RCS chat with Sam Rivera", "words": "RCS chat with Sam Rivera" },
+    { "case": "a character by its name, with no tag", "markup": "RCS chat with Sam &amp; Jo", "words": "RCS chat with Sam & Jo" },
+    { "case": "a character by its number", "markup": "RCS chat with Sam&#39;s phone", "words": "RCS chat with Sam's phone" },
+    { "case": "a heart someone named a group with", "markup": "Alex named the group <3 Family", "words": "Alex named the group <3 Family" },
+    { "case": "a comparison", "markup": "Alex named the group 2 < 3 and 5 > 4", "words": "Alex named the group 2 < 3 and 5 > 4" },
+    { "case": "a name in angle brackets", "markup": "Alex named the group <Family>", "words": "Alex named the group <Family>" },
+    { "case": "an address in angle brackets", "markup": "Alex named the group Sam <sam@example.com>", "words": "Alex named the group Sam <sam@example.com>" },
+    { "case": "a plain ampersand", "markup": "Alex named the group Sam & Jo; friends", "words": "Alex named the group Sam & Jo; friends" },
+    { "case": "no character has this name", "markup": "Alex named the group R&D;", "words": "Alex named the group R&D;" },
+    { "case": "a tag someone wrote", "markup": "Alex named the group &lt;b&gt;", "words": "Alex named the group <b>", "kept": "Alex named the group &lt;b&gt;" },
+    { "case": "a character's name someone wrote", "markup": "Alex named the group Q&amp;amp;A", "words": "Alex named the group Q&amp;A", "kept": "Alex named the group Q&amp;amp;A" },
+    { "case": "a script that never ends", "markup": "One <script>two", "words": "One two" },
+    { "case": "a name that begins as italics do", "markup": "Alex named the group <i love you>", "words": "Alex named the group <i love you>" },
+    { "case": "a name that begins as a link does", "markup": "Alex named the group <a team>", "words": "Alex named the group <a team>" },
+    { "case": "a name that begins as bold does, ended alike", "markup": "Alex named the group <b sides></b sides>", "words": "Alex named the group <b sides></b sides>" },
+    { "case": "a name that is an attribute and more", "markup": "Alex named the group <p hidden gems>", "words": "Alex named the group <p hidden gems>" },
+    { "case": "a name that begins as a tag, among styling", "markup": "<b>Alex</b> named the group <b sides>", "words": "Alex named the group <b sides>", "kept": "<b>Alex</b> named the group <b sides>" },
+    { "case": "a name in angle brackets, written as characters", "markup": "Alex named the group &lt;Family&gt;", "words": "Alex named the group <Family>", "kept": "Alex named the group &lt;Family&gt;" },
+    { "case": "a heart, among styling", "markup": "<b>Alex</b> named the group &lt;3 Family", "words": "Alex named the group <3 Family" },
+    { "case": "attributes of every form", "markup": "<font color=gray size='2'>RCS</font> chat<br clear = \"all\" />with <a\n hidden href=\"https://example.org/?a>b\">Sam</a><script async src=\"x.js\">x</script>", "words": "RCS chat\nwith Sam" }
+  ]
+}

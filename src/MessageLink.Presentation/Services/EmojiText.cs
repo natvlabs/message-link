@@ -6,7 +6,7 @@ public static class EmojiText
 {
     private static readonly Lazy<HashSet<string>> Sequences = new(() =>
     {
-        using var stream = typeof(EmojiText).Assembly.GetManifestResourceStream("MessageLink.Presentation.Services.EmojiSequences.txt")!;
+        using var stream = typeof(EmojiText).Assembly.GetManifestResourceStream("MessageLink.Presentation.EmojiSequences.txt")!;
         using var reader = new StreamReader(stream);
         var values = new HashSet<string>(StringComparer.Ordinal);
         while (reader.ReadLine() is { } line)

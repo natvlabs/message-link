@@ -245,7 +245,6 @@ Every package in `src/MessageLink.App/packages.lock.json`, which includes those 
 | Package | Version | Licence | Copyright |
 | --- | --- | --- | --- |
 | CommunityToolkit.Mvvm | 8.4.2 | MIT | (c) .NET Foundation and Contributors. All rights reserved. |
-| HtmlAgilityPack | 1.13.1 | MIT | Copyright © ZZZ Projects Inc. |
 | Konscious.Security.Cryptography.Argon2 | 1.3.1 | MIT | (c) 2024 Keef Aragon |
 | Konscious.Security.Cryptography.Blake2 | 1.1.1 | MIT | (c) 2024 Keef Aragon |
 | Microsoft.Data.Sqlite | 10.0.16 | MIT | © Microsoft Corporation. All rights reserved. |
@@ -1572,7 +1571,6 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
 Each of these packages is licensed under the MIT terms below, with the copyright notice given for it:
 
-- HtmlAgilityPack 1.13.1: Copyright © ZZZ Projects Inc.
 - Konscious.Security.Cryptography.Argon2 1.3.1: (c) 2024 Keef Aragon
 - Konscious.Security.Cryptography.Blake2 1.1.1: (c) 2024 Keef Aragon
 - Microsoft.Data.Sqlite 10.0.16: © Microsoft Corporation. All rights reserved.

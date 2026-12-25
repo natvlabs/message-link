@@ -22,11 +22,14 @@ internal object WholeHistory {
         return messages.filter { order.compare(it, newest) > 0 }
     }
 
-    /** [messages] with [changed] put in by id (a new one in order) and [removed] taken out; a changed message older than the oldest held is left out. */
-    fun applied(messages: List<ChatMessage>, changed: List<ChatMessage>, removed: List<String>, order: Comparator<ChatMessage>): List<ChatMessage> {
+    /**
+     * [messages] with [changed] put in by id (a new one in order) and [removed] taken out. While the copy has more before it ([hasMore]), a changed message
+     * older than the oldest held is left out; one with nothing before it has no older page to bring it, and takes it.
+     */
+    fun applied(messages: List<ChatMessage>, changed: List<ChatMessage>, removed: List<String>, hasMore: Boolean, order: Comparator<ChatMessage>): List<ChatMessage> {
         if (changed.isEmpty() && removed.isEmpty()) return messages
         val gone = removed.toHashSet()
-        val oldest = messages.firstOrNull()
+        val oldest = messages.firstOrNull().takeIf { hasMore }
         val byId = LinkedHashMap<String, ChatMessage>(messages.size + changed.size)
         for (message in messages) if (message.id !in gone) byId[message.id] = message
         for (message in changed) {
@@ -39,8 +42,8 @@ internal object WholeHistory {
     }
 
     /** A copy after a sync: the server's newest when it said reset (or there was no copy), otherwise the copy with what changed. */
-    fun synced(messages: List<ChatMessage>?, result: HistorySyncResult, order: Comparator<ChatMessage>): List<ChatMessage> =
-        if (messages == null || result.reset) result.messages.sortedWith(order) else applied(messages, result.messages, result.removed, order)
+    fun synced(messages: List<ChatMessage>?, hasMore: Boolean, result: HistorySyncResult, order: Comparator<ChatMessage>): List<ChatMessage> =
+        if (messages == null || result.reset) result.messages.sortedWith(order) else applied(messages, result.messages, result.removed, hasMore, order)
 
 
     /**

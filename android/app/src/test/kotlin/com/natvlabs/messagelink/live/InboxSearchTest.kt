@@ -25,10 +25,23 @@ class InboxSearchTest {
 
     @Test fun searchesAllWrittenBodyTypesAndRespectsServiceInsideMerge() = runBlocking {
         val bodies = listOf(Body.Text("reservation"), Body.Photo(0, caption = "reservation"), Body.Link("", "reservation", "example", 0),
-            Body.File("reservation.pdf", 1), Body.Code("reservation", "1234"), Body.Call(CallKind.Voicemail, "", "reservation"))
+            Body.File("reservation.pdf", 1), Body.VoiceNote(4, text = "reservation"), Body.Call(CallKind.Voicemail, "", "reservation"))
         val rows = bodies.mapIndexed { i, body -> message("m$i", body) } + message("instagram", Body.Text("reservation"), Service.Instagram)
         val merge = chat("merged:a", rows).copy(members = listOf(Member(Service.Messenger), Member(Service.Instagram)))
         assertEquals(6, InboxSearch.messages(listOf(merge), "res", InboxView.All, Service.Messenger, emptyList()).size)
+    }
+
+    // Words sent with a recording are words: read, copied and found like any other's.
+    @Test fun wordsSentWithARecordingAreReadCopiedAndFound() = runBlocking {
+        val sent = ChatMessage(id = "voice", chatId = "messenger:a", timestamp = Instant.parse("2026-10-18T10:00:00Z"), text = "Café reservation",
+            attachments = listOf(MessageAttachment(type = "audio", id = "messenger-media:voice", isVoiceNote = true)))
+        val shown = messageOf(sent, null)!!
+        assertEquals("Café reservation", com.natvlabs.messagelink.ui.common.messageWords(shown))
+        assertEquals("Café reservation", com.natvlabs.messagelink.ui.conversation.wordsOf(shown))
+        assertEquals(listOf("voice"), InboxSearch.messages(listOf(chat(messages = listOf(shown))), "caf res", InboxView.All, null, emptyList()).map { it.message.id })
+        val alone = messageOf(sent.copy(text = null), null)!!
+        assertEquals("Voice message", com.natvlabs.messagelink.ui.common.messageWords(alone))
+        assertNull(com.natvlabs.messagelink.ui.conversation.wordsOf(alone))
     }
 
     @Test fun archivedIsSearchableFromAllButSpamRequiresItsOwnView() = runBlocking {

@@ -1,5 +1,5 @@
 {
-  "about": "What a conversation row's second line says, and the time beside it. Held by the PC's RowSummary (RowSummaryChecks) and the phone's (RowSummaryTest), so the two never word or time a row differently. Someone typing comes before a draft, and a draft before the newest message. The newest message is the newest by time, whatever order the list holds them in; a send that did not go and a message kept to send later never count, as the PC's history never holds them (they are the server's outbox). The time is the conversation list's last activity, whatever the line shows: the server reads the list and each conversation's messages separately, so the list can name newer activity before its message is read. A case's group says whether the conversation is a group, members the names of its members (self is this account's own among them), lastActivity the time the conversation list gives it (none when absent), typing the names of who is typing, draft the unsent words. A message's sender is who wrote it, hermes that it is a Hermes reply (Markdown), notSent a send that did not go, scheduled one kept to send later. expect gives the line's kind (typing, draft or message), its words, and the time the row shows, or null when it shows none. wordings: how the words of a message from the other person are read for a reaction, whole, as mlink and the phone read them (the PC's row cuts them first); {spaces} stands for 4,000 spaces, which are read as quickly as any other words.",
+  "about": "What a conversation row's second line says, and the time beside it. Held by the PC's RowSummary (RowSummaryChecks) and the phone's (RowSummaryTest), so the two never word or time a row differently. Someone typing comes before a draft, and a draft before the newest message. The newest message is the newest by time, whatever order the list holds them in; a send that did not go and a message kept to send later never count, as the PC's history never holds them (they are the server's outbox). The time is the conversation list's last activity, whatever the line shows: the server reads the list and each conversation's messages separately, so the list can name newer activity before its message is read. A case's group says whether the conversation is a group, members the names of its members (self is this account's own among them), lastActivity the time the conversation list gives it (none when absent), typing the names of who is typing, draft the unsent words. A message's text is absent when it has no words, attachments are what it carries, as the protocol writes them (with no words the row says the first one's kind), sender is who wrote it, hermes that it is a Hermes reply (Markdown), notSent a send that did not go, scheduled one kept to send later. expect gives the line's kind (typing, draft or message), its words, and the time the row shows, or null when it shows none. wordings: how the words of a message from the other person are read for a reaction, whole, as mlink and the phone read them (the PC's row cuts them first); {spaces} stands for 4,000 spaces, which are read as quickly as any other words.",
   "wordings": [
     { "text": "See you soon", "words": "See you soon" },
     { "text": "😂 to \" Unfortunate looking \"", "words": "Reacted 😂 to “Unfortunate looking”" },
@@ -272,6 +272,243 @@
         { "id": "a", "text": "Thanks!", "at": "2026-12-01T10:00:00Z", "sender": "Sam Rivera" }
       ],
       "expect": { "kind": "typing", "words": "Alex is typing…", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a photo with no words",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "img", "mimeType": "image/jpeg", "name": "IMG_2041.jpg", "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "Photo", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a photo sent from here",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z", "outgoing": true,
+          "attachments": [
+            { "type": "img", "mimeType": "image/jpeg", "name": "IMG_2041.jpg", "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "You: Photo", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a photo with words says the words",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "text": "At the lake", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "img", "mimeType": "image/jpeg", "name": "IMG_2041.jpg", "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "At the lake", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a picture known by its type alone",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "file", "mimeType": "image/png", "name": "scan.png", "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "Photo", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a video",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "video", "mimeType": "video/mp4", "name": "VID_1.mp4", "id": "m:2" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "Video", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a GIF that came as a picture",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "img", "mimeType": "image/gif", "isGif": true, "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "GIF", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a GIF that came as a clip",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "file", "mimeType": "video/mp4", "isGif": true, "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "GIF", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a sticker",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "img", "mimeType": "image/webp", "isSticker": true, "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "Sticker", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a voice message",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "audio", "mimeType": "audio/ogg", "isVoiceNote": true, "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "Voice message", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a recording its service named in words",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "audio", "mimeType": "audio/mp4", "name": "Voice message", "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "Voice message", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a recording named by an identifier",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "audio", "mimeType": "audio/amr", "name": "3f2504e0-4f89-11d3-9a0c-0305e82c3301", "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "Audio", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a recording named as a file",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "audio", "mimeType": "audio/mp4", "name": "memo.m4a", "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "Audio", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a recording with words says the words",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "text": "Listen to this", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "audio", "mimeType": "audio/mp4", "name": "memo.m4a", "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "Listen to this", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a file",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "file", "mimeType": "application/pdf", "name": "report.pdf", "size": 1024, "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "File", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a file with words says the words",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "text": "Here it is", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "file", "mimeType": "application/pdf", "name": "report.pdf", "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "Here it is", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a file deleted from the server",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "file", "mimeType": "application/pdf", "name": "report.pdf", "availability": "deleted" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "File deleted", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "several photos",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "img", "mimeType": "image/jpeg", "name": "IMG_2041.jpg", "id": "m:1" },
+            { "type": "img", "mimeType": "image/jpeg", "name": "IMG_2041.jpg", "id": "m:3" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "Photo", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "several photos with words say the words",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "text": "From the trip", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "img", "mimeType": "image/jpeg", "name": "IMG_2041.jpg", "id": "m:1" },
+            { "type": "img", "mimeType": "image/jpeg", "name": "IMG_2041.jpg", "id": "m:3" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "From the trip", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a file and a photo together say the first",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "file", "mimeType": "application/pdf", "name": "report.pdf", "id": "m:4" },
+            { "type": "img", "mimeType": "image/jpeg", "name": "IMG_2041.jpg", "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "File", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a video and a photo with no id say the first",
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z",
+          "attachments": [
+            { "type": "video", "mimeType": "video/mp4", "name": "VID_1.mp4", "id": "m:2" },
+            { "type": "img", "mimeType": "image/jpeg" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "Video", "time": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "a photo in a group names who sent it",
+      "group": true,
+      "members": ["Sam Rivera", "Alex Moore"],
+      "lastActivity": "2026-12-01T10:00:00Z",
+      "messages": [
+        { "id": "a", "at": "2026-12-01T10:00:00Z", "sender": "Sam Rivera",
+          "attachments": [
+            { "type": "img", "mimeType": "image/jpeg", "id": "m:1" }
+          ] }
+      ],
+      "expect": { "kind": "message", "words": "Sam: Photo", "time": "2026-12-01T10:00:00Z" }
     }
   ]
 }

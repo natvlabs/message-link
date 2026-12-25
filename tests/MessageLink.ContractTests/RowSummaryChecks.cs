@@ -2,6 +2,7 @@ using System.Text.Json;
 using MessageLink.Core.Messaging;
 using MessageLink.Presentation.Services;
 using MessageLink.Presentation.ViewModels;
+using MessageLink.Protocol;
 
 // What a conversation row's second line says and which time it shows: the table of cases in Fixtures/row-summary-cases.json, which the phone's
 // RowSummaryTest holds its own rule to, and the window's row asking the rule.
@@ -14,7 +15,7 @@ internal static class RowSummaryChecks
         var path = Path.Combine(RepositoryRoot(), "tests", "MessageLink.ContractTests", "Fixtures", "row-summary-cases.json");
         using var file = JsonDocument.Parse(File.ReadAllText(path));
         var cases = file.RootElement.GetProperty("cases").EnumerateArray().ToArray();
-        Check(cases.Length >= 15, "the table is there");
+        Check(cases.Length >= 45, "the table is there");
         foreach (var item in cases)
         {
             var name = item.GetProperty("name").GetString()!;
@@ -83,7 +84,8 @@ internal static class RowSummaryChecks
         var chatId = Flag(item, "hermes") ? MessageLink.Core.Services.HermesIds.Chat("case") : "google-direct:case";
         var sender = item.TryGetProperty("sender", out var s) ? s.GetString() : null;
         return new(id, chatId, sender is null ? "" : "sender:" + id, sender, DateTimeOffset.Parse(item.GetProperty("at").GetString()!, System.Globalization.CultureInfo.InvariantCulture),
-            id, item.GetProperty("text").GetString(), "text", Flag(item, "outgoing"), false, false, null, null, [], [], NoDelivery);
+            id, item.TryGetProperty("text", out var text) ? text.GetString() : null, "text", Flag(item, "outgoing"), false, false, null, null,
+            item.TryGetProperty("attachments", out var files) ? ProtocolJson.FromElement<MessageAttachment[]>(files)! : [], [], NoDelivery);
     }
 
     private static void Check(bool value, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)

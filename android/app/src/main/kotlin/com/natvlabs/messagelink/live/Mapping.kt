@@ -32,7 +32,10 @@ fun serviceOf(chatId: String): Service? = when {
 const val HERMES = "hermes:"
 
 /** A message's words as a bubble, a preview and a notification draw them; [ChatMessage.text] stays what the server sent, which a send is matched by and an edit starts from. */
-val ChatMessage.words: String? get() = text?.let(LinkWords::spoken)
+val ChatMessage.words: String? get() = text?.let { if (isGoogleNote) NoteMarkup.words(it) else LinkWords.spoken(it) }
+
+/** A note Google writes into a conversation. The server passes on its words; a row it saved before that still holds the markup (NoteMarkup). */
+private val ChatMessage.isGoogleNote get() = type == "system" && serviceOf(chatId) == Service.GoogleMessages
 
 fun isHermes(chatId: String?) = chatId?.startsWith(HERMES) == true
 
@@ -135,8 +138,6 @@ fun faceOf(chatId: String, personId: String, sources: List<String?>): Face? =
         Face("$chatId\n$personId", source, Picture("avatar:$source", attachment), next)
     }
 
-private val codePattern = Regex("""(?<![\d-])(\d{4,8})(?![\d-])""")
-
 /**
  * What the person writing it is shown as: the server's words, the participant's name, or the conversation's title for a one-to-one. A group's message that
  * names nobody (the list's snippet, which Google and Messenger give without its sender) has no sender rather than the title's first name: "Alex Kim,
@@ -168,36 +169,9 @@ fun messageOf(message: ChatMessage, chat: ChatSummary?, displayId: String = mess
         message.callKind == "missed" -> Body.Call(CallKind.Missed, "Missed call")
         message.callKind == "voicemail" -> Body.Call(CallKind.Voicemail, duration(attachment?.durationSeconds), text,
             media = attachment?.takeIf { it.id != null }?.let { Picture(it.id!!, it) })
-        attachment?.link != null -> (attachment.name?.takeIf { it.isNotBlank() } ?: attachment.link).let { title ->
-            Body.Link(
-                text ?: attachment.link, title, SharedLinks.hostOf(attachment.link), 0,
-                // A reel shared from Messenger comes as a clip whose still is its picture, drawn as a photo's is.
-                picture = attachment.takeIf { (it.type == "img" || it.type == "video") && it.id != null }?.let { Picture(it.id!!, it) },
-                url = attachment.link,
-                description = SharedLinks.description(title, attachment.description, SharedLinks.hostOf(attachment.link)),
-                aspect = if ((attachment.width ?: 0.0) > 0 && (attachment.height ?: 0.0) > 0) (attachment.width!! / attachment.height!!).toFloat() else null,
-                video = attachment.play || attachment.type == "video" || SharedLinks.plays(attachment.link),
-                action = attachment.actionTitle?.takeIf { it.isNotBlank() },
-            )
-        }
-        // A GIF is a picture whatever type it came as: an encrypted Messenger chat's arrives as a clip marked GifPlayback, which the server lists as a
-        // "file" of video/mp4 (MessengerModels.Map); taken as a file it would draw as a file card rather than looping.
-        attachment != null && (attachment.type == "img" || attachment.type == "video" || attachment.mimeType?.startsWith("video/") == true || attachment.isGif && attachment.id != null) -> Body.Photo(
-            0, attachment.caption?.let(LinkWords::spoken) ?: text,
-            aspect = if ((attachment.width ?: 0.0) > 0 && (attachment.height ?: 0.0) > 0) (attachment.width!! / attachment.height!!).toFloat() else 4f / 3f,
-            picture = attachment.id?.let { Picture(it, attachment) },
-            // A shared reel or video plays (the PC's Play): the picture is its still. A GIF clip plays in the viewer too, and loops in place.
-            video = attachment.type == "video" || attachment.play || attachment.mimeType?.startsWith("video/", ignoreCase = true) == true,
-        )
-        attachment != null && attachment.type == "audio" ->
-            Body.VoiceNote((attachment.durationSeconds ?: 0.0).toInt(), media = attachment.id?.let { Picture(it, attachment) },
-                label = DraftRows.audioLabel(attachment.name, attachment.isVoiceNote))
-        attachment != null -> Body.File(attachment.name ?: "File", attachment.size, text,
-            media = attachment.id?.takeUnless { attachment.isDeleted }?.let { Picture(it, attachment) }, deleted = attachment.isDeleted)
-        // Not Hermes: its replies talk about code, and a number in one is no sign-in code.
-        service != Service.Hermes && text != null && text.contains("code", ignoreCase = true) && codePattern.containsMatchIn(text) ->
-            Body.Code(text, codePattern.find(text)!!.groupValues[1])
-        else -> Body.Text(text ?: "")
+        attachment != null -> bodyOf(attachment, captioned(attachment, text)?.let(LinkWords::spoken))
+        // Not one sent from here, a note or Hermes, whose replies talk about code: a number in one is no sign-in code.
+        else -> Body.Text(text ?: "", code = text?.takeIf { !message.isOutgoing && message.type != "system" && service != Service.Hermes }?.let(OneTimeCode::find))
     }
     return Message(
         id = displayId,
@@ -223,38 +197,76 @@ fun messageOf(message: ChatMessage, chat: ChatSummary?, displayId: String = mess
         answer = message.action?.takeIf { message.type != "system" && !message.isDeleted && it.title.isNotBlank() && it.url.startsWith("https://") }?.let { it.title to it.url },
         chatId = message.chatId,
         delivery = message.delivery.takeIf { message.isOutgoing && !message.isDeleted },
-        // The words the body shows, a photo's caption before the message's text.
-        ownText = ((body as? Body.Photo)?.let { attachment?.caption } ?: message.text).takeUnless { message.isDeleted || hermesLine != null },
+        ownText = (if (message.isGoogleNote) message.words else attachment?.let { captioned(it, message.text) } ?: message.text).takeUnless { message.isDeleted || hermesLine != null },
         approval = message.approval?.takeIf { message.type == "approval" && isHermes(message.chatId) && !message.isOutgoing },
     )
 }
 
-/** Joins an item's place in its album to the album's id: the second and later photos and videos of one message are drawn under ids of their own. */
+/** The words shown with a message's first [attachment]: a photo's own caption before the message's [text], and any other file's only where there is no text. */
+private fun captioned(attachment: MessageAttachment, text: String?): String? {
+    val caption = attachment.caption?.takeIf { it.isNotBlank() }
+    return if (attachment.link == null && drawnAsPhoto(attachment)) caption ?: text else text?.takeIf { it.isNotBlank() } ?: caption
+}
+
+// A GIF is a picture whatever type it came as: an encrypted Messenger chat's arrives as a clip marked GifPlayback, which the server lists as a
+// "file" of video/mp4 (MessengerModels.Map); taken as a file it would draw as a file card rather than looping.
+private fun drawnAsPhoto(attachment: MessageAttachment) =
+    attachment.type == "img" || attachment.type == "video" || attachment.mimeType?.startsWith("video/") == true || attachment.isGif && attachment.id != null
+
+/** What [attachment] is drawn as, with [words] said beside it. */
+private fun bodyOf(attachment: MessageAttachment, words: String?): Body {
+    val picture = attachment.id?.let { Picture(it, attachment) }
+    val label = AttachmentLabel.of(attachment)
+    return when {
+        attachment.link != null -> (attachment.name?.takeIf { it.isNotBlank() } ?: attachment.link).let { title ->
+            Body.Link(
+                words ?: attachment.link, title, SharedLinks.hostOf(attachment.link), 0,
+                // A reel shared from Messenger comes as a clip whose still is its picture, drawn as a photo's is.
+                picture = picture?.takeIf { attachment.type == "img" || attachment.type == "video" },
+                url = attachment.link,
+                description = SharedLinks.description(title, attachment.description, SharedLinks.hostOf(attachment.link)),
+                aspect = aspectOf(attachment),
+                video = attachment.play || attachment.type == "video" || SharedLinks.plays(attachment.link),
+                action = attachment.actionTitle?.takeIf { it.isNotBlank() },
+            )
+        }
+        drawnAsPhoto(attachment) -> Body.Photo(
+            0, words, aspect = aspectOf(attachment) ?: (4f / 3f), picture = picture,
+            // A shared reel or video plays (the PC's Play): the picture is its still. A GIF clip plays in the viewer too, and loops in place.
+            video = attachment.type == "video" || attachment.play || attachment.mimeType?.startsWith("video/", ignoreCase = true) == true,
+            label = label,
+        )
+        attachment.type == "audio" -> Body.VoiceNote((attachment.durationSeconds ?: 0.0).toInt(), picture, label, words)
+        else -> Body.File(attachment.name ?: "File", attachment.size, words, picture.takeUnless { attachment.isDeleted }, attachment.isDeleted, label)
+    }
+}
+
+/** Joins an item's place in its message to the message's id: the second and later photos, files and cards of one message are drawn under ids of their own. */
 const val ALBUM_PART = "\u001Fphoto"
 
 /**
- * A message carrying several photos and videos (a Messenger album, Instagram's photos and videos sent together) as one message per item, in order. The
- * thread draws photos side by side as one collage and a video on its own (photoRuns), as the PC's bubble does: drawn whole, it would show its first item
- * alone. The words, anything it answers and its reactions stay with the first item, under the message's own id, and who has read it goes with the last,
- * where the message ends. Anything else comes back as it is. [sending]: drawn from the phone while it goes, when the service may keep each photo as a message
- * of its own (Messenger), so its tiles are not said to be parts of one ([Message.partOf]).
+ * A message carrying several things (an album of photos and videos, a photo with a file, a link's card beside one) as one message per item, in order, whatever
+ * they are: drawn whole, it would show its first alone. The thread draws photos side by side as one collage and anything else on its own (photoRuns), as the
+ * PC's bubble does. The words, anything it answers, its reactions and its answer link stay with the first item, under the message's own id, and who has read it
+ * goes with the last, where the message ends; a later item keeps words of its own, but for the very ones said before it. Anything else comes back as it is.
+ * [sending]: drawn from the phone while it goes, when the service may keep each photo as a message of its own (Messenger), so its tiles are not said to be
+ * parts of one ([Message.partOf]).
  */
 fun albumOf(message: ChatMessage, shown: Message, sending: Boolean = false): List<Message> {
-    val first = shown.body as? Body.Photo ?: return listOf(shown)
     val items = message.attachments
-    if (items.size < 2 || message.isDeleted || items.any { it.type != "img" && it.type != "video" || it.id == null || it.link != null }) return listOf(shown)
-    return items.mapIndexed { i, item ->
-        if (i == 0) shown.copy(readBy = emptyList())
-        else shown.copy(
-            id = shown.id + ALBUM_PART + i, partOf = shown.id.takeUnless { sending },
-            body = Body.Photo(0, null, aspect = aspectOf(item), picture = Picture(item.id!!, item), video = item.type == "video"), ownText = null,
-            reactions = emptyList(), replyTo = null, readBy = if (i == items.lastIndex) shown.readBy else emptyList(),
+    if (items.size < 2 || message.isDeleted || shown.line || shown.body is Body.Call) return listOf(shown)
+    val said = hashSetOf(shown.ownText?.let(LinkWords::spoken)?.trim())
+    return listOf(shown.copy(readBy = emptyList())) + items.drop(1).mapIndexed { i, item ->
+        val own = item.caption?.takeIf { caption -> LinkWords.spoken(caption).trim().let { it.isNotEmpty() && said.add(it) } }
+        shown.copy(
+            id = shown.id + ALBUM_PART + (i + 1), partOf = shown.id.takeUnless { sending }, body = bodyOf(item, own?.let(LinkWords::spoken)), ownText = own,
+            reactions = emptyList(), reactedBy = emptyList(), replyTo = null, answer = null, readBy = if (i + 2 == items.size) shown.readBy else emptyList(),
         )
     }
 }
 
-private fun aspectOf(attachment: MessageAttachment) =
-    if ((attachment.width ?: 0.0) > 0 && (attachment.height ?: 0.0) > 0) (attachment.width!! / attachment.height!!).toFloat() else 4f / 3f
+private fun aspectOf(attachment: MessageAttachment): Float? =
+    if ((attachment.width ?: 0.0) > 0 && (attachment.height ?: 0.0) > 0) (attachment.width!! / attachment.height!!).toFloat() else null
 
 private fun com.natvlabs.messagelink.protocol.MessageReaction.isOwn(chat: ChatSummary?) =
     participantId == chat?.accountId || chat?.participants?.any { it.id == participantId && it.isSelf == true } == true
