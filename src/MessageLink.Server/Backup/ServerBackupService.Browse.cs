@@ -99,22 +99,12 @@ internal sealed partial class ServerBackupService
         catch (ArgumentException) { return (root, root.TrimEnd('\\')); }
     }
 
-    // The backup files right in a folder (not its folders'), as Restore lists them: by their extension, never through a
-    // link.
+    // The backup files right in a folder (not its folders'), as Restore lists them.
     private static BackupsFound BackupsIn(string folder)
     {
         try
         {
-            var count = 0;
-            DateTimeOffset? newest = null;
-            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*" + BackupFile.Extension, BackupFiles))
-            {
-                if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || !file.Name.EndsWith(BackupFile.Extension, StringComparison.OrdinalIgnoreCase)) continue;
-                count++;
-                var written = new DateTimeOffset(file.LastWriteTimeUtc);
-                if (newest is null || written > newest) newest = written;
-            }
-            return new(count, newest);
+            return BackupsFound.Of(LocalBackupLocation.Among(new DirectoryInfo(folder).EnumerateFiles("*" + BackupFile.Extension, BackupFiles)));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new(0, null); }
     }

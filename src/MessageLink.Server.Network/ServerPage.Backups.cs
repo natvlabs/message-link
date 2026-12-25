@@ -15,7 +15,31 @@ namespace MessageLink.Server.Network;
 /// <paramref name="Restart"/> answers false when the server cannot start itself again.
 /// </summary>
 internal sealed record ServerPageBackups(ServerBackupService Service, Func<CancellationToken, Task<int>> SignedIn,
-    Func<CancellationToken, Task<(int SignedOut, int Left, bool Failed)>> SignOutAll, Func<string, bool> Restart);
+    Func<Task<(int SignedOut, int Left, bool Failed)>> SignOutAll, Func<string, bool> Restart)
+{
+    /// <summary>Over a server's own accounts, as both servers give the page its backups.</summary>
+    public static ServerPageBackups Over(ServerBackupService service, IServerAdmin admin, Action<string> log, Func<string, bool>? restart) =>
+        new(service, async ct => (await admin.AccountsAsync(ct).ConfigureAwait(false)).Count, () => SignOutAllAsync(admin, log), restart ?? (_ => false));
+
+    // Every account the server can remove is removed, as the page removes one (each through its own sign-out; Google
+    // Messages asking the phone to unpair when it can), and like that one never tied to the browser staying open: a
+    // reset stopped here would leave accounts gone and the server not reset. A removal that fails stops the reset.
+    private static async Task<(int SignedOut, int Left, bool Failed)> SignOutAllAsync(IServerAdmin admin, Action<string> log)
+    {
+        int signedOut = 0, left = 0;
+        foreach (var account in await admin.AccountsAsync(CancellationToken.None).ConfigureAwait(false))
+        {
+            if (!account.Removable) { left++; continue; }
+            try { if ((await admin.RemoveAccountAsync(account.Provider, account.Key, CancellationToken.None).ConfigureAwait(false)).Removed) signedOut++; }
+            catch (Exception failure)
+            {
+                log($"server reset sign_out failed provider={account.Provider} type={failure.GetType().Name}");
+                return (signedOut, left, true);
+            }
+        }
+        return (signedOut, left, false);
+    }
+}
 
 // The Backups card, the restore from a backup with its review of the devices, and Reset server. A backup holds every
 // conversation, so where backups go, their password, a restore and a reset ask for the page's password every time
@@ -588,7 +612,7 @@ internal sealed partial class ServerPage
             return;
         }
         if (await PasswordAgainAsync(context, form, title, problem => Ask(problem, "password")).ConfigureAwait(false) is null) return;
-        var (signedOut, left, failed) = await backups!.SignOutAll(context.RequestAborted).ConfigureAwait(false);
+        var (signedOut, left, failed) = await backups!.SignOutAll().ConfigureAwait(false);
         log($"server page reset signed_out={signedOut} left={left} failed={failed}");
         if (failed)
         {

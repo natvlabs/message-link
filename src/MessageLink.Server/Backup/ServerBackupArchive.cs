@@ -1,6 +1,11 @@
+using System.Buffers;
+using System.Buffers.Text;
 using System.IO.Compression;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using MessageLink.App.Services.Backup;
+using MessageLink.Protocol;
+using MessageLink.Storage;
 
 namespace MessageLink.Server.Backup;
 
@@ -96,9 +101,16 @@ internal static class ServerBackupArchive
     }
 
     internal const long MaxSmall = 4 << 20, MaxPage = 32 << 20;
-    // A page is cut once its rows reach this, so a reader never holds more than about this much of one part at a time.
+    /// <summary>The longest page of saved photos: the largest photo the store keeps, after the just under
+    /// <see cref="PageBytes"/> of others that servers up to 0.1.538 put before it, as base64, and room for their
+    /// keys.</summary>
+    internal const long MaxPhotoPage = (SavedPhotoStore.ItemLimit + (long)PageBytes) / 3 * 4 + (8 << 20);
+    /// <summary>The longest page of a part a reader takes, and so the longest a writer makes.</summary>
+    internal static long MaxPageOf(string part) => part == Parts.Photos ? MaxPhotoPage : MaxPage;
+    // A page holds at most this much of its rows, or one larger row by itself, so a reader never holds more than about
+    // this much of one part at a time.
     internal const int PageBytes = 4 << 20;
-    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new LargeBytes() } };
 
     internal static string AccountPart(string key) => "accounts/" + key + "/archive";
     internal static string AccountMessengerPage(string key, int number) => "accounts/" + key + "/" + BackupArchive.PageEntry(number);
@@ -106,12 +118,67 @@ internal static class ServerBackupArchive
 
     public static void Put(ZipArchive zip, string name, byte[] content)
     {
+        using var stream = Create(zip, name);
+        stream.Write(content);
+    }
+
+    /// <summary>Writes <paramref name="value"/> as one entry, and says how long it is.</summary>
+    public static long PutJson<T>(ZipArchive zip, string name, T value)
+    {
+        using var stream = Create(zip, name);
+        using var writer = new Utf8JsonWriter(stream);
+        JsonSerializer.Serialize(writer, value, Json);
+        writer.Flush();
+        return writer.BytesCommitted;
+    }
+
+    private static Stream Create(ZipArchive zip, string name)
+    {
         var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
         // A fixed time, as a PC backup's: the ZIP says nothing about when each part was written beyond what the
         // manifest says.
         entry.LastWriteTime = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
-        using var stream = entry.Open();
-        stream.Write(content);
+        return entry.Open();
+    }
+
+    /// <summary>An entry of <paramref name="length"/> bytes, as <see cref="PutJson"/> wrote it. One with a row too large
+    /// to share its page is read whole first: read a buffer at a time, the serializer would double that buffer up to the
+    /// row and decode it through another as long, several times the memory.</summary>
+    public static T? ReadJson<T>(Stream entry, long length)
+    {
+        if (length <= 2 * PageBytes) return JsonSerializer.Deserialize<T>(entry, Json);
+        var text = GC.AllocateUninitializedArray<byte>(checked((int)length));
+        entry.ReadExactly(text);
+        return JsonSerializer.Deserialize<T>(text, Json);
+    }
+
+    /// <summary>
+    /// Bytes as the serializer itself writes them (base64), but without a copy of all of them beside the row: a saved
+    /// photo can be 50 MiB, on a server with 1 GB of memory.
+    /// </summary>
+    private sealed class LargeBytes : JsonConverter<byte[]>
+    {
+        // Divisible by three, so each piece but the last is base64 of its own.
+        private const int Piece = 48 << 10;
+
+        public override byte[]? Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            if (reader.TokenType != JsonTokenType.String || reader.HasValueSequence || reader.ValueIsEscaped || reader.ValueSpan is not { Length: > Piece } text)
+                return reader.GetBytesFromBase64();
+            var bytes = GC.AllocateUninitializedArray<byte>(Base64.GetMaxDecodedFromUtf8Length(text.Length) - (text[^1] != '=' ? 0 : text[^2] != '=' ? 1 : 2));
+            return Base64.DecodeFromUtf8(text, bytes, out _, out var written) == OperationStatus.Done && written == bytes.Length ? bytes : throw new JsonException();
+        }
+
+        public override void Write(Utf8JsonWriter writer, byte[] value, JsonSerializerOptions options)
+        {
+            for (var offset = 0; ; offset += Piece)
+            {
+                var last = value.Length - offset <= Piece;
+                writer.WriteBase64StringSegment(value.AsSpan(offset, last ? value.Length - offset : Piece), last);
+                if (writer.BytesPending >= Piece) writer.Flush();
+                if (last) return;
+            }
+        }
     }
 
     /// <summary>The names of every entry a backup with <paramref name="manifest"/> is written with, and nothing
@@ -132,9 +199,10 @@ internal static class ServerBackupArchive
     }
 }
 
-/// <summary>Writes one paged part: rows go into a page until it reaches <see cref="ServerBackupArchive.PageBytes"/>,
-/// then the page is one entry. <see cref="Complete"/> writes the last page and records the part's count and pages for
-/// the manifest.</summary>
+/// <summary>Writes one paged part: rows go into a page until the next would pass
+/// <see cref="ServerBackupArchive.PageBytes"/>, then the page is one entry; a larger row is a page by itself. A page no
+/// reader would take fails the backup (<see cref="ServerBackupFailures.TooLarge"/>). <see cref="Complete"/> writes the
+/// last page and records the part's count and pages for the manifest.</summary>
 internal sealed class PartWriter<T>(BackupWriting writing, string part)
 {
     private readonly List<T> rows = [];
@@ -143,9 +211,12 @@ internal sealed class PartWriter<T>(BackupWriting writing, string part)
 
     public void Add(T row, long size)
     {
+        size += 64;
+        if (bytes + size > ServerBackupArchive.PageBytes) Flush();
         rows.Add(row);
-        bytes += size + 64;
+        bytes += size;
         count++;
+        // Written now rather than with the next row, which would be read while this one is still held.
         if (bytes >= ServerBackupArchive.PageBytes) Flush();
     }
 
@@ -159,7 +230,7 @@ internal sealed class PartWriter<T>(BackupWriting writing, string part)
     private void Flush()
     {
         if (rows.Count == 0) return;
-        writing.PutJson(ServerBackupArchive.PageEntry(part, pages++), rows);
+        if (writing.PutJson(ServerBackupArchive.PageEntry(part, pages++), rows) > ServerBackupArchive.MaxPageOf(part)) throw new BackupFailedException(ServerBackupFailures.TooLarge);
         rows.Clear();
         bytes = 0;
     }
@@ -229,7 +300,7 @@ internal sealed class ServerBackupContents : IDisposable
     public IEnumerable<T> ReadPart<T>(string part)
     {
         for (var number = 0; number < Manifest.PagesOf(part); number++)
-            foreach (var row in Read<List<T>>(zip, ServerBackupArchive.PageEntry(part, number), ServerBackupArchive.MaxPage) ?? throw Unreadable())
+            foreach (var row in Read<List<T>>(zip, ServerBackupArchive.PageEntry(part, number), ServerBackupArchive.MaxPageOf(part)) ?? throw Unreadable())
                 yield return row ?? throw Unreadable();
     }
 
@@ -303,10 +374,9 @@ internal sealed class ServerBackupContents : IDisposable
         try
         {
             using var stream = entry.Open();
-            return JsonSerializer.Deserialize<T>(stream, ServerBackupArchive.Json);
+            return ServerBackupArchive.ReadJson<T>(stream, entry.Length);
         }
-        catch (JsonException) { throw Unreadable(); }
-        catch (InvalidDataException) { throw Unreadable(); }
+        catch (Exception damaged) when (damaged is JsonException or InvalidDataException or EndOfStreamException) { throw Unreadable(); }
     }
 
     public void Dispose() => zip.Dispose();

@@ -64,7 +64,7 @@ internal sealed partial class ServerBackupService : IServerBackup
         LoadDestination(folder);
         settings = (File.Exists(paths.BackupSettings) ? BackupSettings.TryLoad(paths.BackupSettings) ?? Unreadable(paths.BackupSettings, log) : new BackupSettings(Enabled: true))
             with { Folder = Folder };
-        if (location?.Saved.Id is { } id && settings.DestinationId != id) settings = ForDestination(settings, id);
+        if (location?.Saved.Id is { } id && settings.DestinationId != id) settings = ForDestination(settings, id, new(File.GetLastWriteTimeUtc(DestinationFile)));
         // The password and its change time are one protected file. Recover the time if a settings save was interrupted.
         if (HasPassword)
             try { if (ReadPasswordRecordAsync().GetAwaiter().GetResult().At is { } at) settings = settings with { PasswordSetAt = at }; }
@@ -203,10 +203,9 @@ internal sealed partial class ServerBackupService : IServerBackup
             IsStale(current, now, hasFolder, hasPassword), kept);
     }
 
-    // On, with somewhere to write and a password, and nothing good for two days: since the last good backup, or since
-    // the password was set when there has been none.
+    // On, with somewhere to write and a password, and nothing good for two days.
     private static bool IsStale(BackupSettings current, DateTimeOffset now, bool hasFolder, bool hasPassword) =>
-        current.Enabled && hasFolder && hasPassword && (current.LastSuccess ?? current.PasswordSetAt) is { } since && now - since > StaleAfter;
+        current.Enabled && hasFolder && hasPassword && current.NoneGoodSince is { } since && now - since > StaleAfter;
 
     public Task<ServerBackupStarted> RunAsync(CancellationToken cancellationToken = default)
     {
@@ -361,9 +360,9 @@ internal sealed partial class ServerBackupService : IServerBackup
     {
         var current = Settings;
         if (!IsStale(current, time.GetUtcNow(), location is not null, HasPassword) || StaleNotice is not { } notice) return;
-        // Once per stretch without a good backup: the mark names the last good one (or none), and a good one ends the
-        // stretch.
-        var stretch = current.LastSuccess?.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none";
+        // Once per stretch without a good backup: the mark names the last good one, or the choice of the location when
+        // there has been none there (or none), and a good one or another location ends the stretch.
+        var stretch = (current.LastSuccess ?? current.DestinationChosenAt)?.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none";
         var markPath = Path.Combine(paths.Backup, "stale.told");
         try { if (File.Exists(markPath) && File.ReadAllText(markPath) == stretch) return; }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { return; }

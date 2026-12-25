@@ -187,7 +187,7 @@ internal static class ServerFirstRunChecks
                     DesktopTrust = desktop, PushFolder = push ? Path.Combine(root, "push") : null,
                     Backups = withBackups ? new ServerPageBackups(new ServerBackupService(new ServerBackupPaths(Path.Combine(root, "data"), site.Keys),
                         new XorProtector(), null, null, "9.9.9", site.Lines.Add), _ => Task.FromResult(accounts),
-                        _ => throw new InvalidOperationException("not_in_test"), _ => false) : null,
+                        () => throw new InvalidOperationException("not_in_test"), _ => false) : null,
                     // 127.0.0.2 stands for an address outside the home network.
                     HomeCheck = address => address is not null && !address.Equals(IPAddress.Parse("127.0.0.2")) && ServerPage.FromHome(address, []),
                 });

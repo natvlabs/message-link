@@ -122,15 +122,17 @@ internal static partial class ServerBackupChecks
         var downloads = share.Downloads;
         Check(await service.CheckNowAsync() == "online_only" && share.Downloads == downloads, "a share's backup kept online only was downloaded, or not said as online only");
         share.OnlineOnly = null;
-        // The SMB listing: a placeholder flagged a reparse point as well as online only is listed as online only, not
-        // dropped (the check would read an older backup in its place); a plain link and a folder are still never
-        // listed.
-        SMBLibrary.FileDirectoryInformation Entry(SMBLibrary.FileAttributes attributes) =>
-            new() { FileName = latest, FileAttributes = attributes, EndOfFile = 10, LastWriteTime = DateTime.UtcNow };
-        Check(SmbBackupDestination.Listed(Entry(SMBLibrary.FileAttributes.ReparsePoint | (SMBLibrary.FileAttributes)0x400000)) is { OnlineOnly: true }
+        // The SMB listing: a file a cloud service manages is a reparse point, and is listed whether it is online only or
+        // downloaded, not dropped (the check would read an older backup in its place); a link and a folder are still
+        // never listed.
+        const uint cloudFile = 0x9000701A, symbolicLink = 0xA000000C;
+        SMBLibrary.FileFullDirectoryInformation Entry(SMBLibrary.FileAttributes attributes, uint tag = 0) =>
+            new() { FileName = latest, FileAttributes = attributes, EaSize = tag, EndOfFile = 10, LastWriteTime = DateTime.UtcNow };
+        Check(SmbBackupDestination.Listed(Entry(SMBLibrary.FileAttributes.ReparsePoint | (SMBLibrary.FileAttributes)0x400000, cloudFile)) is { OnlineOnly: true }
+            && SmbBackupDestination.Listed(Entry(SMBLibrary.FileAttributes.ReparsePoint, cloudFile)) is { OnlineOnly: false }
             && SmbBackupDestination.Listed(Entry(SMBLibrary.FileAttributes.Offline)) is { OnlineOnly: true } && SmbBackupDestination.Listed(Entry(SMBLibrary.FileAttributes.Archive)) is { OnlineOnly: false }
-            && SmbBackupDestination.Listed(Entry(SMBLibrary.FileAttributes.ReparsePoint)) is null && SmbBackupDestination.Listed(Entry(SMBLibrary.FileAttributes.Directory | SMBLibrary.FileAttributes.Offline)) is null,
-            "the share's listing dropped an online-only placeholder, or listed a link or a folder");
+            && SmbBackupDestination.Listed(Entry(SMBLibrary.FileAttributes.ReparsePoint, symbolicLink)) is null && SmbBackupDestination.Listed(Entry(SMBLibrary.FileAttributes.Directory | SMBLibrary.FileAttributes.Offline)) is null,
+            "the share's listing dropped a cloud service's file, or listed a link or a folder");
 
         // The saved sign-in refused: the backup fails and backups pause, never signing in again by themselves; Test
         // with the share's password back resumes them.

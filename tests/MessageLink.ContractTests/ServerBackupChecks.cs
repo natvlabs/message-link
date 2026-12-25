@@ -52,6 +52,9 @@ internal static partial class ServerBackupChecks
             await DevicesAsync(root, made, written);
             await UnreadableAsync(root, made, written);
             await HalfFinishedAsync(root, made, written);
+            await LargePhotosAsync(root);
+            await PhotosForEarlierServersAsync(root);
+            await PhotoTooLargeAsync(root);
             await EmptyStoreAsync(root);
             await InUseAsync(root, made, written);
             await CheckInUseAsync(made, written);
@@ -73,6 +76,8 @@ internal static partial class ServerBackupChecks
             await StatusAndScheduleAsync(root);
             await PartialScheduleAsync(root);
             await DestinationChecksAsync(root);
+            await NewLocationIsNotStaleAsync(root);
+            await CloudFilesAsync(root);
             await BrowseChecksAsync(root);
             await RestoredRefusalAsync();
             await RestoredPagesAsync(root);
@@ -944,6 +949,9 @@ internal static partial class ServerBackupChecks
         Directory.CreateDirectory(Path.Combine(paths.Keys, "Messenger", "accounts"));
         Directory.CreateDirectory(Path.Combine(paths.Keys, "Tailnet"));
         File.WriteAllText(Path.Combine(paths.Keys, TailscaleAdmin.FileName), "a credential that can change the owner's machines");
+        // What the owner answered during setup: no phone, and the list hidden.
+        string[] answers = [Path.Combine(paths.Keys, MessageLink.Server.Network.ServerPage.NoPhoneFile), Path.Combine(paths.Keys, MessageLink.Server.Network.ServerPage.ChecklistFile)];
+        foreach (var answer in answers) File.WriteAllText(answer, "answered");
         await ServerRestore.StageResetAsync(paths);
         var log = new StateImportChecks.Lines();
         Check(Opened(await ServerRestore.StartAsync(paths, made.Protector, made.Folder, () => true, log.Add, keep: new HashSet<string> { "server.log" }))?.Outcome == RestoreOutcomes.Reset);
@@ -951,11 +959,12 @@ internal static partial class ServerBackupChecks
         Check(File.Exists(Path.Combine(paths.Keys, "state.key")) && File.Exists(paths.DevicesGeneration) && Directory.Exists(Path.Combine(paths.Keys, "Tailnet"))
             && !Directory.Exists(Path.Combine(paths.Keys, "Messenger")) && !Directory.Exists(paths.Tls) && !File.Exists(paths.JoinPause) && !Directory.Exists(paths.PushProject));
         Check(!File.Exists(Path.Combine(paths.Keys, TailscaleAdmin.FileName)), "reset left the Tailscale admin credential on the hardware");
+        Check(!answers.Any(File.Exists) && File.Exists(paths.PagePassword), "the new setup would skip steps the old owner answered, or the page lost its password");
         Check(ServerRestore.LastOutcome(paths)?.Outcome == RestoreOutcomes.Reset && log.Count("^server reset applied removed=\\d+$") == 1);
         // The devices' generation survives, so the old list put back is still refused, and a restore after it numbers
         // past it.
         Check((await DeviceRegistry.LoadAsync(paths.Data, made.Protector, TimeProvider.System, _ => { }, paths.Keys)).Count == 0);
-        Console.WriteLine("PASS Reset server keeps nothing it held (stores, sign-ins, devices, certificate, Messenger's helper store, Firebase files) but the keys, their id, the devices' generation, the tailnet door and the log");
+        Console.WriteLine("PASS Reset server keeps nothing it held (stores, sign-ins, devices, certificate, Messenger's helper store, Firebase files, setup answers) but the keys, their id, the devices' generation, the tailnet door and the log");
     }
 
     // A PC's own server shares its root with the window, its keys inside it (Server\Keys): a reset there is a fresh

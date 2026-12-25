@@ -5,10 +5,8 @@ using MessageLink.Core.Services;
 
 namespace MessageLink.Server.Backup;
 
-/// <summary>A backup file in the backups folder, as the restore lists it: its name, size and when it was
-/// written.</summary>
-/// <summary>A backup file at a location. OnlineOnly: its host keeps it online only (BackupReadBack.IsOnlineOnly), so
-/// reading it would download it first.</summary>
+/// <summary>A backup file at a location, as the restore lists it: its name, size and when it was written. OnlineOnly:
+/// its host keeps it online only (BackupReadBack.IsOnlineOnly), so reading it would download it first.</summary>
 internal sealed record BackupListing(string Name, long Bytes, DateTimeOffset Written, bool OnlineOnly = false);
 
 /// <summary>
@@ -121,20 +119,6 @@ internal static class ServerRestore
 {
     private const string PlanFile = "plan.protected", CommitFile = "commit.json", OutcomeFile = "outcome.json", RerunFile = "rerun";
     public const string PendingFolder = "pending";
-
-    /// <summary>The backup files in <paramref name="folder"/>, newest first; none when it cannot be read.</summary>
-    public static IReadOnlyList<BackupListing> List(string? folder)
-    {
-        if (folder is null) return [];
-        try
-        {
-            return [.. new DirectoryInfo(folder).EnumerateFiles("*" + BackupFile.Extension, SearchOption.TopDirectoryOnly)
-                .Where(file => file.Name.EndsWith(BackupFile.Extension, StringComparison.OrdinalIgnoreCase))
-                .Select(file => new BackupListing(file.Name, file.Length, new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero)))
-                .OrderByDescending(file => file.Written)];
-        }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return []; }
-    }
 
     /// <summary>
     /// The path of <paramref name="name"/> in <paramref name="folder"/>, or null when it is not a plain name of a
@@ -507,14 +491,15 @@ internal static class ServerRestore
     /// <summary>
     /// Resets the server, keeping nothing of what it held: every store, sign-in and paired device in the data folder,
     /// and in the keys folder Messenger's helper store, Google's browser profiles, the certificate, the Firebase files,
-    /// the join pause and the Tailscale admin credential (it can change the server's owner's machines and access rules,
-    /// and must not stay on hardware reset to be given away). Kept: the keys themselves and their id (a master key is
-    /// never replaced), the devices' generation (a list from before the reset must never be taken back), the page's own
-    /// key, the tailnet door's identity, and whatever <paramref name="keep"/> names in the data folder (the log, the
-    /// lease, the run marker). A plan to restore waiting beside it is dropped: a reset is a fresh start.
+    /// the join pause, what the server's owner answered during setup (the list hidden, no phone) and the Tailscale admin
+    /// credential (it can change the server's owner's machines and access rules, and must not stay on hardware reset to
+    /// be given away). Kept: the keys themselves and their id (a master key is never replaced), the devices' generation
+    /// (a list from before the reset must never be taken back), the page's own key and password, the tailnet door's
+    /// identity, and whatever <paramref name="keep"/> names in the data folder (the log, the lease, the run marker). A
+    /// plan to restore waiting beside it is dropped: a reset is a fresh start.
     /// </summary>
-    // TailscaleAdmin.FileName, in the project above this one.
-    private const string TailscaleAdminFile = "tailscale-oauth.protected";
+    // TailscaleAdmin.FileName, ServerPage.ChecklistFile and ServerPage.NoPhoneFile, in the project above this one.
+    private const string TailscaleAdminFile = "tailscale-oauth.protected", ChecklistFile = "server-page.checklist", NoPhoneFile = "server-page.no-phone";
     private static RestoreOutcome Reset(ServerBackupPaths paths, IReadOnlySet<string> keep, TimeProvider time, Action<string> log)
     {
         // Cleared inside by name below, so never through a link into some other folder: refused before anything is
@@ -524,7 +509,7 @@ internal static class ServerRestore
         if (keysInside && IsLink(paths.Keys) || IsLink(paths.Restore)) throw new IOException("A reset would follow a link out of the server's folders.");
         var removed = Clear(paths.Data, "", keep, Path.GetFileName(paths.Restore));
         if (!string.Equals(Path.GetFullPath(paths.Keys), Path.GetFullPath(paths.Data), StringComparison.Ordinal))
-            foreach (var entry in new[] { "Messenger", "Google", "tls", "push", "join-requests-paused", TailscaleAdminFile }.Select(name => Path.Combine(paths.Keys, name)))
+            foreach (var entry in new[] { "Messenger", "Google", "tls", "push", "join-requests-paused", TailscaleAdminFile, ChecklistFile, NoPhoneFile }.Select(name => Path.Combine(paths.Keys, name)))
             {
                 if (Directory.Exists(entry)) { Directory.Delete(entry, recursive: true); removed++; }
                 else if (File.Exists(entry)) { File.Delete(entry); removed++; }

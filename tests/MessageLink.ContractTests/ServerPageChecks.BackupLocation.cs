@@ -24,7 +24,7 @@ internal static partial class ServerPageChecks
         var service = new ServerBackupService(paths, new StateImportChecks.Protector(), null, null, "9.9.9", _ => { }, serviceClock) { FileServer = fileServer };
         var asked = fileServer.Asked;
         var madeOnShare = fileServer.Made;
-        var backups = new ServerPageBackups(service, _ => Task.FromResult(0), _ => Task.FromResult((0, 0, false)), _ => false);
+        var backups = new ServerPageBackups(service, _ => Task.FromResult(0), () => Task.FromResult((0, 0, false)), _ => false);
         try
         {
             // As on the PC's own server, whose browser isn't asked for the password again: CopiedCookieAsync has the asking.
@@ -240,7 +240,7 @@ internal static partial class ServerPageChecks
         var service = new ServerBackupService(paths, protector, null, null, "9.9.9", _ => { }) { FileServer = fileServer, FreeSpace = _ => 0 };
         Check(service.SavedShare is { User: "saved-user", Password: "saved secret", Id: null }, "the saved share wasn't read");
         var asked = fileServer.Asked;
-        var backups = new ServerPageBackups(service, _ => Task.FromResult(0), _ => Task.FromResult((0, 0, false)), _ => false);
+        var backups = new ServerPageBackups(service, _ => Task.FromResult(0), () => Task.FromResult((0, 0, false)), _ => false);
         try
         {
             // As on the PC's own server, whose browser isn't asked for the password again: CopiedCookieAsync has the asking.

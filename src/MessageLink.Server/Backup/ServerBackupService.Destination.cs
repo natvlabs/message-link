@@ -138,7 +138,7 @@ internal sealed partial class ServerBackupService
             destinationUnreadable = false;
             // A different destination has not received a good backup yet. Retain the per-account retention anchors.
             BackupSettings Selected(BackupSettings current) => same ? current with { DestinationId = chosen.Id,
-                LastFailure = ServerBackupStanding.SignInRefused(current.LastFailure) ? null : current.LastFailure, LastFailureAt = ServerBackupStanding.SignInRefused(current.LastFailure) ? null : current.LastFailureAt } : ForDestination(current, chosen.Id);
+                LastFailure = ServerBackupStanding.SignInRefused(current.LastFailure) ? null : current.LastFailure, LastFailureAt = ServerBackupStanding.SignInRefused(current.LastFailure) ? null : current.LastFailureAt } : ForDestination(current, chosen.Id, time.GetUtcNow());
             try { Update(Selected); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -209,10 +209,10 @@ internal sealed partial class ServerBackupService
 
     // The protected destination is the commit point. If its settings save was interrupted, a new process must not
     // attribute the previous location's successful backup to this one.
-    private static BackupSettings ForDestination(BackupSettings current, string? id) => current with
+    private static BackupSettings ForDestination(BackupSettings current, string? id, DateTimeOffset chosenAt) => current with
     {
         // Keep history anchors if the person switches back; absent names protect nothing at the new destination.
-        DestinationId = id, LastSuccess = null, LastWrittenAt = null, LastName = null, LastBytes = 0, LastFailure = null, LastFailureAt = null,
+        DestinationId = id, DestinationChosenAt = chosenAt, LastSuccess = null, LastWrittenAt = null, LastName = null, LastBytes = 0, LastFailure = null, LastFailureAt = null,
         LastVerifiedAt = null, LastVerifyResult = null, MessengerLeftOut = null,
     };
 

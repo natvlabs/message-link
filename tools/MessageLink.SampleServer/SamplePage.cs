@@ -47,7 +47,7 @@ internal static class SamplePage
         var folder = Path.Combine(data, "backups");
         Directory.CreateDirectory(folder);
         return new ServerPageBackups(new ServerBackupService(new ServerBackupPaths(data, data), protector, folder, null, Version, log),
-            _ => Task.FromResult(4), _ => Task.FromResult((0, 0, false)), _ => false);
+            _ => Task.FromResult(4), () => Task.FromResult((0, 0, false)), _ => false);
     }
 
     /// <summary>On a new data folder: a phone signed up for notifications and a PC, both connected, and one good backup.</summary>

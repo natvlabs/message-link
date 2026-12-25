@@ -112,13 +112,11 @@ internal sealed class SmbBackupDestination : IShareSession
     {
         var all = Entries().Where(e => BackupDestination.Segment(e.FileName)).ToArray();
         var folders = all.Where(e => (e.FileAttributes & FileAttributes.Directory) != 0 &&
-                (e.FileAttributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint)) == 0)
+                (e.FileAttributes & (FileAttributes.Hidden | FileAttributes.System)) == 0 && !IsLink(e))
             .Select(e => e.FileName).Order(StringComparer.OrdinalIgnoreCase).Take(BackupFolderBrowser.Most + 1).ToArray();
-        // As Restore lists a share's backups (List): files by their extension, never a link.
-        var backups = all.Where(e => (e.FileAttributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 &&
-            e.FileName.EndsWith(BackupFile.Extension, StringComparison.OrdinalIgnoreCase)).ToArray();
-        return new("ok", folders.Take(BackupFolderBrowser.Most).ToArray(), new(backups.Length, backups.Length == 0 ? null : backups.Max(e => new DateTimeOffset(e.LastWriteTime.ToUniversalTime()))),
-            folders.Length > BackupFolderBrowser.Most);
+        // As Restore lists a share's backups (ShareBackupLocation.Backups).
+        var backups = all.Select(Listed).OfType<BackupListing>().Where(f => f.Name.EndsWith(BackupFile.Extension, StringComparison.OrdinalIgnoreCase));
+        return new("ok", folders.Take(BackupFolderBrowser.Most).ToArray(), BackupsFound.Of(backups), folders.Length > BackupFolderBrowser.Most);
     }
 
     private string PathOf(string name)
@@ -161,16 +159,17 @@ internal sealed class SmbBackupDestination : IShareSession
 
     private void Close(object handle) => session.Check(session.Ask(files => files.CloseFile(handle)));
 
-    private IEnumerable<FileDirectoryInformation> Entries()
+    // The full listing says what kind of reparse point an entry is, which the plain one leaves out (IsLink).
+    private IEnumerable<FileFullDirectoryInformation> Entries()
     {
         session.Begin();
         var handle = Open("", AccessMask.GENERIC_READ, directory: true);
         try
         {
             List<QueryDirectoryFileInformation>? entries = null;
-            var status = session.Ask(files => files.QueryDirectory(out entries, handle, "*", FileInformationClass.FileDirectoryInformation));
+            var status = session.Ask(files => files.QueryDirectory(out entries, handle, "*", FileInformationClass.FileFullDirectoryInformation));
             if (status != NTStatus.STATUS_NO_MORE_FILES) session.Check(status);
-            return entries?.OfType<FileDirectoryInformation>() ?? [];
+            return entries?.OfType<FileFullDirectoryInformation>() ?? [];
         }
         finally { Close(handle); }
     }
@@ -178,17 +177,17 @@ internal sealed class SmbBackupDestination : IShareSession
     public IReadOnlyList<BackupListing> List() => [.. Entries().Select(Listed).OfType<BackupListing>()];
 
     /// <summary>
-    /// A file in the share's listing, or null for a folder, a name or size no backup has, or a link. A placeholder the share's
-    /// host keeps online only can carry the reparse-point flag too (a cloud file is one); it is listed as online only
-    /// rather than dropped, or the check would read an older backup in its place.
+    /// A file in the share's listing, or null for a folder, a name or size no backup has, or a link. A file a cloud
+    /// service manages on the share's host is a reparse point too, downloaded or not; dropped, the check would read an
+    /// older backup in its place.
     /// </summary>
-    internal static BackupListing? Listed(FileDirectoryInformation e)
-    {
-        var onlineOnly = BackupReadBack.IsOnlineOnly((System.IO.FileAttributes)e.FileAttributes);
-        if ((e.FileAttributes & FileAttributes.Directory) != 0 || (e.FileAttributes & FileAttributes.ReparsePoint) != 0 && !onlineOnly || !BackupDestination.Segment(e.FileName) || e.EndOfFile < 0)
-            return null;
-        return new(e.FileName, e.EndOfFile, new DateTimeOffset(e.LastWriteTime.ToUniversalTime()), onlineOnly);
-    }
+    internal static BackupListing? Listed(FileFullDirectoryInformation e) =>
+        (e.FileAttributes & FileAttributes.Directory) != 0 || IsLink(e) || !BackupDestination.Segment(e.FileName) || e.EndOfFile < 0 ? null
+            : new(e.FileName, e.EndOfFile, new DateTimeOffset(e.LastWriteTime.ToUniversalTime()), BackupReadBack.IsOnlineOnly((System.IO.FileAttributes)e.FileAttributes));
+
+    // For a reparse point the listing gives its tag in place of the extended attributes' size (MS-FSCC 2.4.14), and the
+    // tag of one that names another file or folder (a symbolic link, a junction) has this bit.
+    private static bool IsLink(FileFullDirectoryInformation e) => (e.FileAttributes & FileAttributes.ReparsePoint) != 0 && (e.EaSize & 0x20000000) != 0;
 
     public void Download(BackupListing file, Stream output)
     {

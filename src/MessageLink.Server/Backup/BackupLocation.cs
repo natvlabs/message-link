@@ -137,10 +137,14 @@ internal sealed class LocalBackupLocation(BackupDestination saved) : BackupLocat
     public override BackupCheckResult Check(BackupSettings current, string password, CancellationToken token) =>
         BackupReadBack.Run(Folder, current.Install!, current.LastName, password, token, current.PasswordSetAt);
 
-    public override IReadOnlyList<BackupListing> Backups(CancellationToken token) =>
-        new DirectoryInfo(Folder).EnumerateFiles().Where(f => f.Name.EndsWith(BackupFile.Extension, StringComparison.OrdinalIgnoreCase) &&
-            (f.Attributes & FileAttributes.ReparsePoint) == 0).Select(f => new BackupListing(f.Name, f.Length, new DateTimeOffset(f.LastWriteTimeUtc)))
-            .OrderByDescending(f => f.Written).ToArray();
+    public override IReadOnlyList<BackupListing> Backups(CancellationToken token) => [.. Among(new DirectoryInfo(Folder).EnumerateFiles()).OrderByDescending(f => f.Written)];
+
+    /// <summary>The backups among a folder's files, as Restore lists them and the folder browser counts them: by their
+    /// extension, and never a link. A file a cloud service manages (OneDrive) carries a link's attribute whether or not
+    /// it is downloaded, so what tells a link is that it names another file.</summary>
+    internal static IEnumerable<BackupListing> Among(IEnumerable<FileInfo> files) =>
+        files.Where(f => f.Name.EndsWith(BackupFile.Extension, StringComparison.OrdinalIgnoreCase) && !((f.Attributes & FileAttributes.ReparsePoint) != 0 && f.LinkTarget is not null))
+            .Select(f => new BackupListing(f.Name, f.Length, new DateTimeOffset(f.LastWriteTimeUtc), BackupReadBack.IsOnlineOnly(f.Attributes)));
 
     public override void Download(string name, FileStream output, CancellationToken token)
     {
