@@ -932,6 +932,54 @@ class LiveInboxTest {
         inbox.close()
     }
 
+    /**
+     * Removing a person's Google Voice texts from a merge takes their calls out with them, each listed on its own with the merge's labels; when fewer
+     * than two would stay the person is told, and nothing changes.
+     */
+    @Test
+    fun removingAVoiceConversationTakesThePersonsOthersOutOfTheMerge() = runBlocking {
+        val saved = joined()
+        // The kept list alone: nothing here can tell a service anything.
+        server!!.destroy()
+        server!!.waitFor(5, TimeUnit.SECONDS)
+        val at = java.time.Instant.parse("2026-12-24T12:00:00Z")
+        val voice = "gvoice:0123456789abcdef"
+        fun row(id: String, account: String, network: String, person: String, call: Boolean = false) = com.natvlabs.messagelink.protocol.ChatSummary(
+            id = id, accountId = account, title = "Synthetic person", network = network, type = "single", lastActivity = at, isCallHistory = call,
+            participants = listOf(com.natvlabs.messagelink.protocol.ChatParticipant(person, "Synthetic person", isSelf = false)), participantCount = 1,
+            preview = com.natvlabs.messagelink.protocol.ChatMessage(id = "message:$id", chatId = id, senderId = person, timestamp = at, text = "Synthetic",
+                type = if (call) "system" else "text", callKind = if (call) "missed" else null),
+        )
+        val google = row("google-direct:synthetic", "google-direct:sample", "Google Messages", "google-person")
+        val messenger = row("messenger:synthetic", "messenger:sample", "Messenger", "messenger-person")
+        val texts = row("$voice:t.+12025550110", voice, "Google Voice", "$voice:person:+12025550110")
+        val calls = row("$voice:c.1", voice, "Google Voice", "$voice:person:+12025550110", call = true)
+        val id = "merged:synthetic-remove"
+        val profile = com.natvlabs.messagelink.protocol.SharedKeys.profileOf("synthetic-remove-space")!!
+        fun memory(vararg members: com.natvlabs.messagelink.protocol.ChatSummary) = Kept().apply { kept = Remembered(members.toList(), profile = profile, shared = mapOf(
+            com.natvlabs.messagelink.protocol.SharedKeys.Merges.keyOf(profile) to MergeEdits.create(null, id, "Synthetic merged", members.map(MergeEdits::snapshot)),
+            com.natvlabs.messagelink.protocol.SharedKeys.Labels.keyOf(profile) to LabelEdits.create(null, "family", "Family", "blue", id),
+        )) }
+
+        val four = LiveInbox(scope, saved, "0.1-test", memory(google, messenger, texts, calls))
+        four.start()
+        four.until("four merged") { list -> list.singleOrNull()?.chosen?.size == 4 }
+        four.removeFromMerge(id, texts.id).join()
+        val after = four.until("both Voice conversations on their own") { list -> list.map { it.id }.toSet() == setOf(id, texts.id, calls.id) }
+        assertEquals(setOf(google.id, messenger.id), after.single { it.id == id }.sourceChatIds.toSet())
+        for (chat in after) assertEquals("${chat.id} wears the merge's label", listOf("Family"), chat.labels.map { it.name })
+        four.close()
+
+        val three = LiveInbox(scope, saved, "0.1-test", memory(google, texts, calls))
+        three.start()
+        three.until("three merged") { list -> list.singleOrNull()?.chosen?.size == 3 }
+        val said = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { withTimeout(10_000) { three.notices.first() } }
+        three.removeFromMerge(id, texts.id).join()
+        assertEquals("A merged conversation keeps at least two conversations. Unmerge it instead.", said.await())
+        assertEquals(listOf(google.id, texts.id, calls.id), three.chats.value.single().chosen.map { it.chatId })
+        three.close()
+    }
+
     /** Reading a conversation with linked Google Voice calls takes off its own mark as unread, and one a call had before it was linked. */
     @Test
     fun readingAConversationWithLinkedCallsTakesOffEveryMark() = runBlocking {

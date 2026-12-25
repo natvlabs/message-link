@@ -51,10 +51,11 @@ object MergeEdits {
     fun canMerge(chat: ChatSummary) = !isHermes(chat.id) && chat.memberChatIds.isEmpty() && chat.type == "single" && !chat.isSpam &&
         chat.participants.any { it.isSelf != true } && !chat.id.startsWith("merged:")
 
-    // The PC's words for a merge it refuses (MergedConversations.Conflict, AddMembersAsync).
+    // The PC's words for a merge it refuses (MergedConversations.Conflict, AddMembersAsync; MainWindow.RemoveFromMergeAsync).
     const val ALREADY_MERGED = "A selected conversation is already merged."
     const val VOICE_MERGED = "That Google Voice history is already merged."
     const val FULL = "A merged conversation holds up to eight conversations."
+    const val KEEPS_TWO = "A merged conversation keeps at least two conversations. Unmerge it instead."
 
     /**
      * Whether [candidate] is the same Google Voice person as [member] (MergedConversations.SameVoicePerson): one account, one to one, the same people
@@ -175,16 +176,47 @@ object MergeEdits {
         JsonObject(group + ("Members" to JsonArray(have + added)) + ("SendingRoute" to (bumped ?: JsonNull)))
     }
 
-    /** One conversation out of merge [mergeId]; two must stay ("Unmerge instead"), and a route that named it is cleared. */
-    fun remove(row: JsonElement?, mergeId: String, memberId: String): JsonElement = edit(row, mergeId) { group, _ ->
+    /**
+     * One conversation out of merge [mergeId], with every other that leaves with it ([leaving]); two must stay, and a route that named one that left is
+     * cleared (MergedConversations.RemoveMemberAsync). [chats]: the rows this phone holds, by id.
+     */
+    fun remove(row: JsonElement?, mergeId: String, memberId: String, chats: Map<String, ChatSummary>): JsonElement = edit(row, mergeId) { group, _ ->
         val have = members(group)
         if (have.none { memberId(it) == memberId }) throw EditRefused(SharedWriter.CHANGED_ELSEWHERE)
-        if (have.size - 1 < 2) throw EditRefused("Unmerge instead")
-        fun named(field: String) = ((group[field] as? JsonObject)?.get("ChatId") as? JsonPrimitive)?.contentOrNull == memberId
-        var next = JsonObject(group + ("Members" to JsonArray(have.filter { memberId(it) != memberId })))
-        if (named("SendingRoute")) next = JsonObject(next + ("SendingRoute" to JsonNull))
-        if (named("PinnedRoute")) next = JsonObject(next + ("PinnedRoute" to JsonNull))
-        next
+        val stay = without(have, memberId, chats)
+        if (stay.size < 2) throw EditRefused(KEEPS_TWO)
+        val left = leaving(row, mergeId, memberId, chats)
+        val ended = listOf("SendingRoute", "PinnedRoute").filter { ((group[it] as? JsonObject)?.get("ChatId") as? JsonPrimitive)?.contentOrNull in left }
+        JsonObject(group + ("Members" to JsonArray(stay)) + ended.associateWith { JsonNull })
+    }
+
+    /**
+     * Every conversation that leaves merge [mergeId] when [memberId] is taken out, itself included: the same Google Voice person's others, chosen or
+     * folded in, any of which would take it straight back in, and the text conversation their calls are answered through, held here or not.
+     */
+    fun leaving(row: JsonElement?, mergeId: String, memberId: String, chats: Map<String, ChatSummary>): Set<String> {
+        val have = groups(row).firstOrNull { idOf(it) == mergeId }?.let(::members) ?: return emptySet()
+        return shownBy(have, chats) - shownBy(without(have, memberId, chats), chats)
+    }
+
+    // The members that stay when [memberId] is taken out: none of its own Google Voice person.
+    private fun without(have: List<JsonObject>, memberId: String, chats: Map<String, ChatSummary>): List<JsonObject> {
+        fun current(member: JsonObject) = chats[memberId(member)] ?: summaryOf(member)
+        val chosen = have.firstOrNull { memberId(it) == memberId }?.let(::current)
+        return have.filterNot { member ->
+            memberId(member) == memberId || chosen != null && current(member)?.let { sameVoicePerson(it, chosen) || sameVoicePerson(chosen, it) } == true
+        }
+    }
+
+    // The ids of what a merge of [members] shows, and of the text conversation each call record is answered through.
+    private fun shownBy(members: List<JsonObject>, chats: Map<String, ChatSummary>): Set<String> =
+        MergedConversation.of(MergeRow(members = members.mapNotNull(::summaryOf)), chats).members.flatMap { listOfNotNull(it.id, textRouteOf(it)) }.toSet()
+
+    // The caller's own text conversation (the PC's GoogleVoiceIds.TextRouteForCall), which the PC offers in Send using before Voice has made one.
+    private fun textRouteOf(call: ChatSummary): String? {
+        if (!isCall(call) || call.type != "single" || call.isSpam) return null
+        val number = call.participants.singleOrNull { it.isSelf != true }?.id?.substringAfter("${call.accountId}:person:", "")
+        return number?.takeIf { it.startsWith("+") }?.let { "${call.accountId}:t.$it" }
     }
 
     fun excludeCaller(row: JsonElement?, caller: String): JsonElement {

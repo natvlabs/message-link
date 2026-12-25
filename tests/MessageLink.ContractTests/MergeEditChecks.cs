@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.Text.Json;
 using MessageLink.App.Services.GoogleVoice;
 using MessageLink.Core.Backend;
 using MessageLink.Core.Messaging;
@@ -18,6 +19,7 @@ internal static class MergeEditChecks
         await RemoveSendingRouteAsync();
         await RemoveVoiceMemberAsync();
         await RemoveSameVoicePersonAsync();
+        await RemoveCasesAsync();
         await RemoveRefusalsAsync();
         await DropMembersAsync();
         await WithoutMembersCursorAsync();
@@ -125,6 +127,64 @@ internal static class MergeEditChecks
         await Throws(() => f.Merges.RemoveMemberAsync(three, older.Id), "Unmerge instead");
         Check(f.Store.Writes == writes && f.Merges.Find(three)?.Members.Length == 3);
         Console.WriteLine("PASS Removing one of two chosen members of the same Voice person takes both out, and is refused when fewer than two would stay");
+    }
+
+    // The table of cases in Fixtures/merge-remove-cases.json, which the phone's MergeRemoveTest holds its own rule to: what leaves with the
+    // conversation taken out, what stays, and which sending choices end.
+    private static async Task RemoveCasesAsync()
+    {
+        using var file = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot(), "tests", "MessageLink.ContractTests", "Fixtures", "merge-remove-cases.json")));
+        var chats = file.RootElement.GetProperty("chats").EnumerateObject().ToDictionary(c => c.Name, c => Listed(TestKit.Only(c.Value, "id person")));
+        var cases = file.RootElement.GetProperty("cases").EnumerateArray().ToArray();
+        Check(cases.Length >= 20, "the table is there");
+        foreach (var item in cases)
+        {
+            var name = TestKit.Only(item, "name members listed sendUsing alwaysSendWith remove expect refused").GetProperty("name").GetString()!;
+            string[] Ids(JsonElement of, string key) => [.. of.GetProperty(key).EnumerateArray().Select(c => chats[c.GetString()!].Id)];
+            string? Id(JsonElement of, string key) => of.TryGetProperty(key, out var named) ? chats[named.GetString()!].Id : null;
+            var f = new Fixture();
+            var members = Ids(item, "members");
+            var id = await f.Merges.MergeAsync("Synthetic", [.. members.Select(member => chats.Values.Single(c => c.Id == member))]);
+            var (sending, always) = (Id(item, "sendUsing"), Id(item, "alwaysSendWith"));
+            await f.Merges.SetAsync(id, g => g with { SendingRoute = sending is null ? null : new(sending, At), PinnedRoute = always is null ? null : new(always, At) });
+            // Read back from the saved row, so a member the case does not list is its saved copy.
+            var merges = new MergedConversations(f.State, GoogleVoiceModels.TextRouteForCall, f.Clock);
+            await merges.EnsureLoadedAsync();
+            var listed = item.TryGetProperty("listed", out _) ? Ids(item, "listed") : members;
+            merges.Observe(chats.Values.Where(c => listed.Contains(c.Id)));
+            var (writes, before) = (f.Store.Writes, merges.Find(id));
+            var remove = Id(item, "remove")!;
+            if (item.TryGetProperty("refused", out _))
+            {
+                await Throws(() => merges.RemoveMemberAsync(id, remove), "Unmerge instead");
+                Check(f.Store.Writes == writes && merges.Find(id) == before, $"\"{name}\" changes nothing");
+                continue;
+            }
+            var expect = TestKit.Only(item.GetProperty("expect"), "members left sendUsing alwaysSendWith");
+            var left = await merges.RemoveMemberAsync(id, remove);
+            Check(left.ToHashSet().SetEquals(Ids(expect, "left")) && left.Count == Ids(expect, "left").Length, $"\"{name}\" took out {string.Join(", ", left)}");
+            var after = merges.Find(id)!;
+            Check(after.Members.Select(m => m.Id).SequenceEqual(Ids(expect, "members")), $"\"{name}\" keeps {string.Join(", ", after.Members.Select(m => m.Id))}");
+            Check(!merges.Members(id).Any(m => left.Contains(m.Id)), $"\"{name}\" still shows what left");
+            Check(after.SendingRoute?.ChatId == Id(expect, "sendUsing"), $"\"{name}\" sends using {after.SendingRoute?.ChatId}");
+            Check(after.PinnedRoute?.ChatId == Id(expect, "alwaysSendWith"), $"\"{name}\" always sends with {after.PinnedRoute?.ChatId}");
+        }
+        Console.WriteLine($"PASS Merge remove: {cases.Length} cases, what leaves a merged conversation with the one taken out, and the sending choices that end (the phone holds the same table)");
+
+        // A Google Voice row as the server files it: every id under its account, a person by number, and a thread named t. a text conversation.
+        static ChatSummary Listed(JsonElement source)
+        {
+            var id = source.GetProperty("id").GetString()!;
+            if (GoogleVoiceIds.Parse(id) is not var (key, own)) return Chat(id, id.StartsWith("google-direct:", StringComparison.Ordinal) ? "Google Messages"
+                : id.StartsWith("messenger:", StringComparison.Ordinal) ? "Messenger" : "Instagram");
+            var number = source.TryGetProperty("person", out var person) ? person.GetString()! : "+12025550110";
+            var call = !own.StartsWith("t.", StringComparison.Ordinal);
+            return Chat(id, GoogleVoiceIds.Network) with
+            {
+                AccountId = GoogleVoiceIds.Account(key), IsCallHistory = call, Participants = [new(GoogleVoiceIds.Qualify(key, "person:" + number), "Synthetic person", Phone: number)],
+                Preview = call ? Message(id, own, 0) with { CallKind = "missed", Type = "system" } : Message(id, own, 0)
+            };
+        }
     }
 
     private static async Task RemoveRefusalsAsync()
@@ -412,7 +472,7 @@ internal static class MergeEditChecks
     private sealed record OldGroup(string Id, string Title, ChatSummary[] Members, bool Archived, bool Pinned, bool Muted, bool MarkedUnread,
         DateTimeOffset? SnoozedUntil, ManualSendingRoute? SendingRoute);
 
-    private static void Check(bool condition) { if (!condition) throw new Exception("Merge edit assertion failed"); }
+    private static void Check(bool condition, string? what = null) { if (!condition) throw new Exception("Merge edit assertion failed" + (what is null ? "" : ": " + what)); }
     private static async Task Throws(Func<Task> action, string? message = null)
     {
         try { await action(); }
