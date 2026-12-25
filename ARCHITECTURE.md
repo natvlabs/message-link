@@ -442,9 +442,9 @@ owner, chosen in this order:
    `shown-unread-cases.json`, `inbox-order-cases.json`, `inbox-view-cases.json`, `row-summary-cases.json`,
    `contact-card-cases.json`, `hermes-table-cases.json`, `link-end-cases.json`,
    `merge-suggestion-cases.json`, `settlement-cases.json`, `conversation-preferences-cases.json`,
-   `merged-row-cases.json`, `merge-read-cases.json`, `merged-route-cases.json`, `voice-link-cases.json`,
-   `receipt-cases.json`, `conversation-offers-cases.json`, `photo-preview-cases.json`, `link-words-cases.json`,
-   `approval-command-cases.json`, `report-table-cases.json`.
+   `merged-row-cases.json`, `merge-read-cases.json`, `merge-remove-cases.json`, `merged-route-cases.json`,
+   `voice-link-cases.json`, `receipt-cases.json`, `conversation-offers-cases.json`, `photo-preview-cases.json`,
+   `link-words-cases.json`, `approval-command-cases.json`, `report-table-cases.json`.
 3. One client, when only that client shows it.
 
 A comment saying a rule works "as the PC does" is not an owner.

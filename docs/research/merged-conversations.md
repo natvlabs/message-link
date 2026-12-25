@@ -23,6 +23,9 @@ device, phones included, shows the same ones.
 - When Voice was linked through a call record, its sending choice resolves locally to the same account and person's
   `t.<number>` text destination. No request creates a conversation or sends a message to do it. An invalid or
   ambiguous identity produces no text route, and overlapping links to the same Voice person are refused.
+- Removing one of a person's Google Voice conversations takes out their texts and calls together, since any one left
+  would bring the others back. Two conversations must stay; otherwise the removal is refused and the person is told to
+  unmerge instead.
 - Archive, mute and pin on the combined row are local. Unmerge restores the source rows with their existing settings.
 - Reaching the bottom of the timeline acknowledges the displayed history on each linked service.
 - The timeline shows one status receipt and at most one lock, under the newest message of the whole timeline, in that

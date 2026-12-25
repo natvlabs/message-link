@@ -2611,13 +2611,17 @@ class LiveInbox(
         publish("merge")
     }
 
-    /** Takes [memberId] out of merge [mergeId] (two must stay); it keeps copies of the merge's labels. */
+    /**
+     * Takes [memberId] out of merge [mergeId] (two must stay), a Google Voice person's texts and calls together; each that leaves keeps copies of the
+     * merge's labels.
+     */
     fun removeFromMerge(mergeId: String, memberId: String) = scope.launch {
         // Its draft filed first, while the merge it was typed in still names a member for it.
         drafts.keep(mergeId)
+        val left = MergeEdits.leaving(mergesKey()?.let { replica[it] }, mergeId, memberId, summaries)
         writeShared {
-            writer.change(mergesKey()!!) { MergeEdits.remove(it, mergeId, memberId) }
-            writer.change(labelsKey()!!) { LabelEdits.copy(it, mergeId, memberId) }
+            writer.change(mergesKey()!!) { MergeEdits.remove(it, mergeId, memberId, summaries) }
+            writer.change(labelsKey()!!) { left.fold(it) { book, id -> LabelEdits.copy(book, mergeId, id) } }
         }
     }
 

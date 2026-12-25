@@ -1,0 +1,58 @@
+{
+  "about": "Taking one conversation out of a merged conversation, and what leaves with it. Held by the PC's MergedConversations (MergeEditChecks) and the phone's MergeEdits (MergeRemoveTest), so the same tap takes the same conversations out on each. Google Voice keeps a person's texts and each call record as conversations of their own, and a merge that holds one shows them all, so they leave together. chats is every conversation the cases name: a Google Voice one is from the caller +12025550110 unless person says otherwise, and is a call record unless its Voice id starts t.. A case's members are the conversations the person merged, in order, and listed the rows the device holds, its members unless it says otherwise; a member not listed is the merge's saved copy. sendUsing and alwaysSendWith are the choices the merge holds, by conversation. remove is the member taken out. expect has the members that stay, in order, every conversation that left (the text conversation a call record is answered through too, listed or not), and the choices still held. refused instead means nothing changes, because fewer than two would stay.",
+  "chats": {
+    "google": { "id": "google-direct:sam" },
+    "messenger": { "id": "messenger:sam" },
+    "instagram": { "id": "instagram:sam" },
+    "texts": { "id": "gvoice:0123456789abcdef:t.+12025550110" },
+    "calls": { "id": "gvoice:0123456789abcdef:c.1" },
+    "earlierCalls": { "id": "gvoice:0123456789abcdef:c.2" },
+    "otherPersonTexts": { "id": "gvoice:0123456789abcdef:t.+12025550111", "person": "+12025550111" },
+    "otherPersonCalls": { "id": "gvoice:0123456789abcdef:c.3", "person": "+12025550111" },
+    "otherAccountTexts": { "id": "gvoice:fedcba9876543210:t.+12025550110" },
+    "otherAccountCalls": { "id": "gvoice:fedcba9876543210:c.4" }
+  },
+  "cases": [
+    { "name": "the Voice texts, with the calls merged too", "members": [ "google", "messenger", "texts", "calls" ], "remove": "texts",
+      "expect": { "members": [ "google", "messenger" ], "left": [ "texts", "calls" ] } },
+    { "name": "the Voice calls, with the texts merged too", "members": [ "google", "messenger", "texts", "calls" ], "remove": "calls",
+      "expect": { "members": [ "google", "messenger" ], "left": [ "texts", "calls" ] } },
+    { "name": "one of two call records", "members": [ "google", "calls", "messenger", "earlierCalls" ], "remove": "earlierCalls",
+      "expect": { "members": [ "google", "messenger" ], "left": [ "texts", "calls", "earlierCalls" ] } },
+    { "name": "judged by the merge's saved copies, no row held", "members": [ "google", "messenger", "texts", "calls" ], "listed": [], "remove": "texts",
+      "expect": { "members": [ "google", "messenger" ], "left": [ "texts", "calls" ] } },
+    { "name": "call records that followed the texts in", "members": [ "google", "messenger", "texts" ], "listed": [ "google", "messenger", "texts", "calls", "earlierCalls" ], "remove": "texts",
+      "expect": { "members": [ "google", "messenger" ], "left": [ "texts", "calls", "earlierCalls" ] } },
+    { "name": "the calls, after the texts alone were taken out and followed them back in", "members": [ "google", "messenger", "calls" ], "listed": [ "google", "messenger", "texts", "calls" ], "remove": "calls",
+      "expect": { "members": [ "google", "messenger" ], "left": [ "texts", "calls" ] } },
+
+    { "name": "three merged, the Voice texts", "members": [ "google", "texts", "calls" ], "sendUsing": "texts", "alwaysSendWith": "texts", "remove": "texts", "refused": true },
+    { "name": "three merged, the Voice calls", "members": [ "google", "texts", "calls" ], "remove": "calls", "refused": true },
+    { "name": "three merged, all one Voice person's", "members": [ "texts", "calls", "earlierCalls" ], "remove": "texts", "refused": true },
+    { "name": "two merged", "members": [ "google", "messenger" ], "remove": "google", "refused": true },
+
+    { "name": "another person's Voice texts and calls stay", "members": [ "google", "texts", "calls", "otherPersonTexts", "otherPersonCalls" ], "remove": "texts",
+      "expect": { "members": [ "google", "otherPersonTexts", "otherPersonCalls" ], "left": [ "texts", "calls" ] } },
+    { "name": "the same person's texts and calls on another Voice account stay", "members": [ "google", "texts", "calls", "otherAccountTexts", "otherAccountCalls" ], "remove": "calls",
+      "expect": { "members": [ "google", "otherAccountTexts", "otherAccountCalls" ], "left": [ "texts", "calls" ] } },
+    { "name": "a conversation on another service leaves alone", "members": [ "google", "messenger", "texts", "calls" ], "remove": "messenger",
+      "expect": { "members": [ "google", "texts", "calls" ], "left": [ "messenger" ] } },
+    { "name": "one of three on different services", "members": [ "google", "messenger", "instagram" ], "remove": "google",
+      "expect": { "members": [ "messenger", "instagram" ], "left": [ "google" ] } },
+
+    { "name": "choices of the texts end when the texts are removed", "members": [ "google", "messenger", "texts", "calls" ], "sendUsing": "texts", "alwaysSendWith": "texts", "remove": "texts",
+      "expect": { "members": [ "google", "messenger" ], "left": [ "texts", "calls" ] } },
+    { "name": "choices of the texts end when the calls are removed", "members": [ "google", "messenger", "texts", "calls" ], "sendUsing": "texts", "alwaysSendWith": "texts", "remove": "calls",
+      "expect": { "members": [ "google", "messenger" ], "left": [ "texts", "calls" ] } },
+    { "name": "choices of texts that followed the calls in end with them", "members": [ "google", "messenger", "calls" ], "listed": [ "google", "messenger", "calls", "texts" ], "sendUsing": "texts", "alwaysSendWith": "texts", "remove": "calls",
+      "expect": { "members": [ "google", "messenger" ], "left": [ "texts", "calls" ] } },
+    { "name": "choices of texts the list does not hold end with the calls they answer", "members": [ "google", "messenger", "calls" ], "sendUsing": "texts", "alwaysSendWith": "texts", "remove": "calls",
+      "expect": { "members": [ "google", "messenger" ], "left": [ "texts", "calls" ] } },
+    { "name": "choices of a conversation that stays are kept", "members": [ "google", "messenger", "texts", "calls" ], "sendUsing": "messenger", "alwaysSendWith": "google", "remove": "texts",
+      "expect": { "members": [ "google", "messenger" ], "left": [ "texts", "calls" ], "sendUsing": "messenger", "alwaysSendWith": "google" } },
+    { "name": "choices of the texts are kept when another service leaves", "members": [ "google", "messenger", "calls" ], "sendUsing": "texts", "alwaysSendWith": "texts", "remove": "messenger",
+      "expect": { "members": [ "google", "calls" ], "left": [ "messenger" ], "sendUsing": "texts", "alwaysSendWith": "texts" } },
+    { "name": "only the choice that named what left ends", "members": [ "google", "messenger", "texts" ], "sendUsing": "messenger", "alwaysSendWith": "google", "remove": "messenger",
+      "expect": { "members": [ "google", "texts" ], "left": [ "messenger" ], "alwaysSendWith": "google" } }
+  ]
+}
