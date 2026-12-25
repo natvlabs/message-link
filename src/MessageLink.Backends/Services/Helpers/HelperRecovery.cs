@@ -133,10 +133,10 @@ internal abstract record HelperResumed
     public sealed record Closed : HelperResumed;
     /// <summary>Failed with a fixed code, which the slot's reading (<see cref="HelperSlot.Refusals"/>) says is final or
     /// not. <paramref name="Final"/>: final whatever the code, for a failure no code names (a close somebody asked for, a
-    /// helper missing or out of date). <paramref name="Then"/>: what the service does next, while a recovery is still its
-    /// own, or once a restart has let the account go. <paramref name="Cause"/>: the failure itself, for a restore's caller
-    /// to say or throw; never logged.</summary>
-    public sealed record Failed(string Code, bool Final = false, Func<Task>? Then = null, Exception? Cause = null) : HelperResumed;
+    /// helper missing or out of date). <paramref name="Then"/>: a restart's, what the service does next once it has let the
+    /// account go. <paramref name="Cause"/>: the failure itself, for a restore's caller to say or throw; never
+    /// logged.</summary>
+    public sealed record Failed(string Code, bool Final = false, Action? Then = null, Exception? Cause = null) : HelperResumed;
 
     public static readonly HelperResumed StoodAside = new InPlace();
     public static readonly HelperResumed Gone = new Closed();
@@ -518,7 +518,7 @@ internal sealed class HelperRecovery
         if (RestartRefusal() is { } refused) return refused;
         if (rules.OneAtATime && !TryOwn()) return HelperSlot.Reconnecting;
         var run = new HelperRecoveryRun(reason, HelperResumeKind.Restart) { Forced = force };
-        Func<Task>? then = null;
+        Action? then = null;
         long? holder = null;
         string? code;
         try
@@ -529,7 +529,7 @@ internal sealed class HelperRecovery
         }
         finally { if (rules.OneAtATime) Disown(); }
         // What a failure hands on (a recovery begun) takes the expectation over before this restart's ends.
-        if (then is { } handOn) await handOn();
+        then?.Invoke();
         if (holder is { } held) Unexpect(held);
         heard.Heard(new HelperRecoveryNote.Restarted(run, code));
         if (code is null) heard.Reconnected();
@@ -537,7 +537,7 @@ internal sealed class HelperRecovery
     }
 
     private async Task<string?> ReplaceForRestartAsync(IHelperRecoverable heard, HelperRecoveryPolicy rules, HelperRecoveryRun run, string? through,
-        HelperConnection? of, Action? leaveStart, Action<Func<Task>> handOn, Action expect)
+        HelperConnection? of, Action? leaveStart, Action<Action> handOn, Action expect)
     {
         if (RestartRefusal(self: true) is { } refused) return refused;
         // The helper this restart is for: what the service probes is for it alone. A helper put in place or stopped since
@@ -700,7 +700,6 @@ internal sealed class HelperRecovery
                         // A helper this attempt put in place and let go again is its own, not a newer start's.
                         baseline = slot.Adoptions;
                         heard.Heard(new HelperRecoveryNote.Failed(run, attempt, failed.Code));
-                        if (failed.Then is { } then) await then();
                         if (rules.Tries == HelperRecoveryTries.OncePerStop) return;
                         last = failed.Code;
                         if (IsFinal(failed)) { heard.Heard(new HelperRecoveryNote.GaveUp(run, Used, last)); return; }

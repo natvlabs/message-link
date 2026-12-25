@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 // Checks that are programs of their own, started here so that a full run includes them:
 // - tools/MessageLink.WindowsChecks, the app code that needs Windows' own APIs (the protected notification records
-//   behind a reply sent from a notification, the user-bound protection, the pasted-photo encoder);
+//   behind a reply sent from a notification, the user-bound protection, the pasted-photo encoder, the photo re-encoder);
 // - the tests of tools/hooks, which hold the guard that keeps an agent's commands off real data and private words out
 //   of public text. A guard that throws lets everything through, so nothing else would show it broken.
 // Each passing line of theirs is a check here. All invented data, in a folder of this run's.

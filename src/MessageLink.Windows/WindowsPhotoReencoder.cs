@@ -22,8 +22,9 @@ public sealed class WindowsPhotoReencoder : IPhotoReencoder
             var decoder = await BitmapDecoder.CreateAsync(source).AsTask(cancellationToken);
             if (decoder.PixelWidth == 0 || decoder.PixelHeight == 0 || (ulong)decoder.PixelWidth * decoder.PixelHeight > maxPixels)
             { source.Dispose(); return null; }
-            var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, new BitmapTransform(),
+            var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, new BitmapTransform(),
                 ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb).AsTask(cancellationToken);
+            WhiteBackground.Apply(bitmap);
             return new Decoded(source, bitmap);
         }
         catch (Exception) { source.Dispose(); throw; }

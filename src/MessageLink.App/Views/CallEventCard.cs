@@ -185,7 +185,7 @@ public sealed class CallEventCard : UserControl
         transcriptCard.Visibility = spoken is null ? Visibility.Collapsed : Visibility.Visible;
 
         var recording = message?.Attachments.FirstOrDefault(a => a.Type == "audio");
-        player.Content = recording is null ? null : new AudioAttachment(recording, stretch: true);
+        player.Content = recording is null ? null : new AudioAttachment(recording, message, stretch: true);
         player.Visibility = recording is null ? Visibility.Collapsed : Visibility.Visible;
 
         // The first name only: the header above already carries the full one, and the button is not the place to

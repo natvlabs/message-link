@@ -27,6 +27,7 @@ internal static class VoiceSignOutChecks
     private static async Task RefusedAtRestoreAsync()
     {
         await using var rig = new VoiceAccountsRig(_ => throw new InvalidOperationException("auth_required"));
+        rig.Browser.Refresh = () => new(null, "sign_in_needed");
         var profileId = rig.Profile();
         var (first, second) = (await rig.SaveAsync("+15550191", profileId), await rig.SaveAsync("+15550192", profileId));
         var failures = await rig.Accounts.RestoreAsync();
@@ -117,7 +118,7 @@ internal static class VoiceSignOutChecks
         await using var rig = new VoiceAccountsRig(number => down ? throw new InvalidOperationException("network_unavailable") : Task.FromResult(number));
         var (old, fresh) = (rig.Profile(), rig.Profile());
         var key = await rig.SaveAsync("+15550196", old);
-        Check((await rig.Accounts.RestoreAsync()).Count == 1 && rig.Accounts.Accounts.Count == 0);
+        Check((await rig.Accounts.RestoreAsync()).Count == 1 && rig.Accounts.Accounts.Single() is { IsConnected: false });
         down = false;
         var account = await rig.Accounts.AddAsync(new() { ["SID"] = "+15550196" }, fresh);
         Check(account.Key == key && rig.Browser.Deleted.SequenceEqual([old]), "the profile the replaced session named was left behind");

@@ -23,6 +23,7 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
     public FakeHelper Helpers { get; }
     public VoiceBrowser Browser { get; } = new();
     public GoogleVoiceAccounts Accounts { get; }
+    public GoogleVoiceBackend Backend { get; }
     public IGoogleVoiceAccounts Port { get; }
     public MessageLink.Server.ServerAdmin Admin { get; }
     // What the host forgot of each number (GoogleVoiceAccounts.Forget), and anything the administration told it
@@ -34,18 +35,24 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
     public ConcurrentQueue<(string Method, Dictionary<string, string> Cookies)> Given { get; } = new();
     /// <summary>How the helper answers a hand-over; it takes it by default.</summary>
     public Func<Dictionary<string, string>, Task> Replace { get; set; } = _ => Task.CompletedTask;
+    /// <summary>The protocol the helper answers hello with; the backend speaks 1.</summary>
+    public int Protocol { get; set; } = 1;
     /// <summary>The conversations the helper lists.</summary>
     public VoiceChat[] Chats { get; set; } = [];
+    /// <summary>The messages the helper has in every conversation.</summary>
+    public VoiceMessage[] Messages { get; set; } = [];
+    /// <summary>How the helper answers an archive or Not spam; it takes it by default.</summary>
+    public Func<Task> Update { get; set; } = () => Task.CompletedTask;
     /// <summary>How the helper answers a read of media.</summary>
     public Func<JsonElement, Task<object?>>? Media { get; set; }
 
-    public VoiceAccountsRig(Func<string, Task<string>> login, MessageLink.Storage.MediaDiskCache? disk = null)
+    public VoiceAccountsRig(Func<string, Task<string>> login, MessageLink.Storage.MediaDiskCache? disk = null, TimeProvider? time = null)
     {
         Helpers = new FakeHelper(async (method, data, _) =>
         {
             switch (method)
             {
-                case "hello": return new { protocol = 1 };
+                case "hello": return new { protocol = Protocol };
                 case "login":
                     var cookies = Cookies(data);
                     Given.Enqueue((method, cookies));
@@ -60,14 +67,18 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
                     return new { replaced = true };
                 case "session": return new { cookies = held };
                 case "ui.chats": return Chats;
+                case "ui.chat": return Chats.FirstOrDefault(chat => chat.Id == data.GetProperty("chatId").GetString());
+                case "ui.messages": return new VoicePage(Messages, null);
+                case "ui.updateChat": await Update(); return new { };
                 case "ui.mediaRead" when Media is { } media: return await media(data);
                 default: return new { };
             }
         });
-        Accounts = new(Browser, Protector, disk) { Launcher = Helpers };
+        Accounts = new(Browser, Protector, disk) { Launcher = Helpers, Time = time ?? TimeProvider.System };
         Accounts.Forget = key => async () => { if (Forgetting is { } held) await held(key); lock (Ended) Ended.Add("voice:" + key); };
         Port = new GoogleVoiceAccountsPort(Accounts);
-        feed = new GoogleVoiceBackend(Accounts, null!).RunAsync((change, _) => { heard.Enqueue(change); return Task.CompletedTask; }, stop.Token);
+        Backend = new GoogleVoiceBackend(Accounts, null!);
+        feed = Backend.RunAsync((change, _) => { heard.Enqueue(change); return Task.CompletedTask; }, stop.Token);
         Admin = new(new(App: "1.2.3", Host: MessageLink.Server.ServerAdminHost.Windows(DateTimeOffset.UnixEpoch), Messenger: null!, Instagram: null!, Voice: Port,
             VoiceRuns: true, GoogleRuns: true, GooglePaired: () => false, LoginGate: _ => throw new InvalidOperationException("no lifecycle lock for Voice"),
             Health: _ => AccountHealth.NotSetUp, Log: _ => { })) { Ended = (account, key) => { lock (Ended) Ended.Add("admin:" + account + ":" + key); } };
@@ -77,6 +88,8 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
 
     public string Folder(string key) => AppPaths.Combine("GoogleVoice", key);
 
+    /// <summary>The changes the backend announced so far, in order.</summary>
+    public IReadOnlyList<RealtimeEvent> Announced => [.. heard];
     public bool Heard(RealtimeKind kind, string key) => heard.Any(change => change.Kind == kind && change.Scope == $"gvoice:{key}:");
 
     // A kept profile where one is looked for (GoogleSignInProfile.Root): the server's chosen folder when one was, else
@@ -90,6 +103,14 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
         profiles.Add(folder);
         if (!GoogleSignInProfile.TryOpen(id, out _)) throw new InvalidOperationException("the kept profile is not where it is looked for");
         return id;
+    }
+
+    /// <summary>A new kept profile holding that sign-in, as the browser makes one for a number that has none.</summary>
+    public GoogleSignInResult NewProfile(IReadOnlyDictionary<string, string> cookies)
+    {
+        var profile = GoogleSignInProfile.CreateAttempt();
+        profiles.Add(profile.Path);
+        return new(new(cookies), profile);
     }
 
     /// <summary>Saves a session for the number, as a sign-in made then would have; the SID cookie names the number the
@@ -150,8 +171,9 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
         }
     }
 
-    // A browser whose renewal answers as Refresh says, failing outright by default (WebView2 could not start), and
-    // which notes the profiles it is told to delete. No check signs in through it.
+    // A browser whose renewal answers as Refresh says, failing outright by default (WebView2 could not start), which
+    // makes a number its kept profile as Create says, and which notes the profiles it is told to delete. No check signs
+    // in through it.
     internal sealed class VoiceBrowser : IGoogleBrowser
     {
         public int Refreshes => Asked.Count;
@@ -159,14 +181,22 @@ internal sealed class VoiceAccountsRig : IAsyncDisposable
         public ConcurrentQueue<(string Service, string ProfileId)> Asked { get; } = new();
         public ConcurrentQueue<string> Deleted { get; } = new();
         public Func<GoogleRefreshResult> Refresh { get; set; } = () => throw new InvalidOperationException("webview_unavailable");
+        public int Created => Volatile.Read(ref created);
+        private int created;
+        public Func<IReadOnlyDictionary<string, string>, GoogleSignInResult?> Create { get; set; } = _ => throw new Exception("A check attempted sign-in.");
 
         public Task<GoogleRefreshResult> RefreshAsync(string service, string profileId, CancellationToken cancellationToken)
         {
             Asked.Enqueue((service, profileId));
-            return Task.FromResult(Refresh());
+            // Never on the caller's thread, which may be the one that hears the helper.
+            return Task.Run(Refresh, cancellationToken);
         }
 
-        public Task<GoogleSignInResult?> CreateProfileAsync(IReadOnlyDictionary<string, string> cookies, CancellationToken cancellationToken) => throw new Exception("A check attempted sign-in.");
+        public Task<GoogleSignInResult?> CreateProfileAsync(IReadOnlyDictionary<string, string> cookies, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref created);
+            return Task.FromResult(Create(cookies));
+        }
         public bool HasProfile(string profileId, string service = GoogleSignInProfile.VoiceService) => true;
         public Task DeleteProfileAsync(string profileId, string service = GoogleSignInProfile.VoiceService) { Deleted.Enqueue(profileId); return Task.CompletedTask; }
     }

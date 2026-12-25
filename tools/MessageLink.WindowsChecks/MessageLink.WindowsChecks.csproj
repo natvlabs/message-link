@@ -7,6 +7,8 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../../src/MessageLink.Windows/WindowsStateProtector.cs" Link="WindowsStateProtector.cs" />
+    <Compile Include="../../src/MessageLink.Windows/WindowsPhotoReencoder.cs" Link="WindowsPhotoReencoder.cs" />
+    <Compile Include="../../src/MessageLink.Windows/WhiteBackground.cs" Link="WhiteBackground.cs" />
     <Compile Include="../../src/MessageLink.App/Services/ClipboardPhotoEncoder.cs" Link="ClipboardPhotoEncoder.cs" />
     <Compile Include="../../src/MessageLink.App/Services/ProtectedNotificationStore.cs" Link="ProtectedNotificationStore.cs" />
     <Compile Include="../../src/MessageLink.App/Services/NotificationRecordSweep.cs" Link="NotificationRecordSweep.cs" />

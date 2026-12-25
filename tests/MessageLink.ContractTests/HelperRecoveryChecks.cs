@@ -160,8 +160,7 @@ internal static class HelperRecoveryChecks
     }
 
     // Held, paced 15 s to 5 minutes without limit, numbered by the run, until it connects. One recovery at a time: a
-    // second asked for meanwhile is declined. A failure only the browser renewal can answer ends the run, the renewal
-    // running while the recovery still owns the account.
+    // second asked for meanwhile is declined. A refusal ends the run.
     private static async Task GoogleVoiceAsync()
     {
         await using var rig = new Rig(HelperRecoveryPolicy.GoogleVoice);
@@ -186,10 +185,8 @@ internal static class HelperRecoveryChecks
         await Until(() => !rig.Slot.Recovery.IsRunning);
         Check(!rig.Slot.Recovery.IsOwned && rig.Slot.IsReady);
 
-        // Begun by the service (its realtime channel gave up), and ended by a refusal the renewal takes over.
-        var owned = false;
-        rig.Recorded.Resume = _ => Task.FromResult<HelperResumed>(new HelperResumed.Failed("auth_required", Final: true,
-            Then: () => { owned = rig.Slot.Recovery.IsOwned; return Task.CompletedTask; }));
+        // Begun by the service (its realtime channel gave up), and ended by a refusal.
+        rig.Recorded.Resume = _ => Task.FromResult<HelperResumed>(new HelperResumed.Failed("auth_required", Final: true));
         rig.Slot.MarkDown();
         Check(rig.Slot.Recovery.Begin("realtime_final"));
         var next = await rig.NoteAsync<Note.Waiting>(7);
@@ -197,8 +194,8 @@ internal static class HelperRecoveryChecks
         rig.Clock.Advance(next.Pause);
         Check((await rig.NoteAsync<Note.GaveUp>()).Code == "auth_required");
         await Until(() => !rig.Slot.Recovery.IsRunning);
-        Check(owned && !rig.Slot.Recovery.IsOwned);
-        Console.WriteLine("PASS Google Voice's recovery: held, 15 s to 5 min without limit until connected, one at a time, a refusal handed to the renewal it still owns");
+        Check(!rig.Slot.Recovery.IsOwned);
+        Console.WriteLine("PASS Google Voice's recovery: held, 15 s to 5 min without limit until connected, one at a time, ended by a refusal");
     }
 
     // A Voice account whose browser renewal failed waits on a sign-in, yet a later renewal its still-running helper asks
@@ -212,16 +209,19 @@ internal static class HelperRecoveryChecks
         var account = rig.Accounts.Accounts.Single();
         var helper = rig.Helpers.Started[^1];
         var signIn = AccountHealth.WaitsOnSignIn(AccountHealthReasons.SignedOut);
-        rig.Browser.Refresh = () => new(null, "unavailable");
+        rig.Browser.Refresh = () => new(null, "sign_in_needed");
         helper.Emit("auth", null);
         await Until(() => account.NeedsSignIn && account.Health == signIn, "the first renewal failed");
-        using var held = new ManualResetEventSlim();
-        rig.Browser.Refresh = () => { held.Wait(Waits.Patience); return new(null, "unavailable"); };
-        helper.Emit("auth", null);
-        await Until(() => rig.Browser.Refreshes == 2, "the second renewal");
-        Check(account.Health == AccountHealth.Reconnecting, "while the second renewal runs: " + account.Health);
-        held.Set();
-        await Until(() => !account.Helper.Recovery.IsOwned && account.Health == signIn, "the second renewal failed");
+        // Whether the later one is refused too or only fails: nothing has answered the refusal.
+        foreach (var (reason, renewals) in new[] { ("sign_in_needed", 2), ("load_failed", 3) })
+        {
+            using var held = new ManualResetEventSlim();
+            rig.Browser.Refresh = () => { held.Wait(Waits.Patience); return new(null, reason); };
+            helper.Emit("auth", null);
+            await Until(() => rig.Browser.Refreshes == renewals && account.Health == AccountHealth.Reconnecting, "a later renewal runs");
+            held.Set();
+            await Until(() => !account.Helper.Recovery.IsOwned && account.Health == signIn, "a later renewal failed: " + reason);
+        }
         Console.WriteLine("PASS A Voice account waiting on a sign-in says reconnecting while a later browser renewal runs, and waits on the sign-in again once it fails");
     }
 

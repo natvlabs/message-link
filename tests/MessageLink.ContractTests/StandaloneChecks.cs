@@ -758,7 +758,7 @@ internal static class StandaloneChecks
             Check(MessageLink.App.Services.GoogleVoice.GoogleVoiceModels.Map(key, withSelf).Title == "Synthetic Person, Me");
 
             var call = MessageLink.App.Services.GoogleVoice.GoogleVoiceModels.Map(key, incoming with { Kind = "call", CallKind = "missed", Text = "Missed call", Attachments = null });
-            Check(call.Type == "system" && call.CallKind == "missed" && call.Text == "Missed call" && call.ChatId == summary.Id && call.SenderName == "+15550000001");
+            Check(call.Type == "system" && call.CallKind == "missed" && call.Text == "Missed call" && call.ChatId == summary.Id && call.SenderName == "(555) 000-0001");
             var unsupported = MessageLink.App.Services.GoogleVoice.GoogleVoiceModels.Map(key, incoming with { Kind = "unsupported", Text = null, Attachments = [new("a3", "audio/amr", 0, 0, true)] });
             Check(unsupported.Type == "text" && unsupported.Text == "This Google Voice item can't be shown here." && unsupported.Attachments.Count == 0);
             // A picture message whose part Google marks not supported (the shape a voice message texted to a Voice number
@@ -788,7 +788,7 @@ internal static class StandaloneChecks
             Check(voicemailRow.IsVoicemail && !voicemailRow.IsMissedCall && !voicemailRow.IsOtherPhoneCall && voicemailRow.CallIndicatorLabel == "Voicemail");
             Check(missedCallRow.IsMissedCall && !missedCallRow.IsVoicemail && !missedCallRow.IsOtherPhoneCall && missedCallRow.CallIndicatorLabel == "Missed call");
             Check(voicemail.Attachments[0] is { Type: "audio", IsVoiceNote: true, MimeType: "audio/mpeg", DurationSeconds: 23 } recording &&
-                recording.Name == MessageLink.App.Services.GoogleVoice.GoogleVoiceModels.VoicemailFileName("+15550000001", 2_000, "audio/mpeg") && recording.Name.StartsWith("+15550000001 voicemail ", StringComparison.Ordinal) && recording.Name.EndsWith(".mp3", StringComparison.Ordinal) &&
+                recording.Name == MessageLink.App.Services.GoogleVoice.GoogleVoiceModels.VoicemailFileName("(555) 000-0001", "audio/mpeg") && recording.Name == "(555) 000-0001 voicemail.mp3" &&
                 MessageLink.App.Services.GoogleVoice.GoogleVoiceModels.ParseMedia(recording.Id) == (key, "voicemail:vm1"));
             var callHistory = summary with { Id = MessageLink.App.Services.GoogleVoice.GoogleVoiceModels.Qualify(key, "call-1") };
             Check(MessageLink.App.Services.GoogleVoice.GoogleVoiceModels.CallHistoryOnly(callHistory));

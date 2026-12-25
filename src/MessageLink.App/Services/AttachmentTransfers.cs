@@ -242,14 +242,15 @@ public sealed partial class AttachmentTransfers : ObservableObject, MessageLink.
         protected override void Dispose(bool disposing) { if (disposing) bytes.Dispose(); base.Dispose(disposing); }
     }
 
-    public async Task SaveAsync(MessageAttachment attachment)
+    // message: the one it came in, which names a saved voicemail.
+    public async Task SaveAsync(MessageAttachment attachment, ChatMessage? message = null)
     {
         if (IsBusy || owner is null || !CanSave(attachment)) return;
         using var hold = holds.Begin(); string? temporary = null;
         Advisory("");
         try
         {
-            var name = ReceivedFiles.SaveName(attachment.Name, attachment.MimeType, ReceivedFiles.Unnamed);
+            var name = ReceivedFiles.SaveName(attachment, message, TimeZoneInfo.Local);
             var picker = new FileSavePicker(owner.AppWindow.Id) { SuggestedFileName = name };
             // The file keeps the ending it has. With none (an unknown type, application/octet-stream) the dialog offers all
             // files ("*"), which adds nothing to the name, where a made-up .bin ending would leave a zip that nothing opens.

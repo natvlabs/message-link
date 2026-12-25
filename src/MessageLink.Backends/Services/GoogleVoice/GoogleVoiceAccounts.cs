@@ -71,6 +71,9 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
         ageTimer = new(_ => _ = CheckSignInAgesAsync(), null, AgeCheck, AgeCheck);
     }
 
+    /// <summary>What the waits between a number's attempts to reconnect are measured by.</summary>
+    internal TimeProvider Time { get; init; } = TimeProvider.System;
+
     // Whether any Voice account is saved on this PC, known before any of them has reconnected.
     public static bool HasSavedSessions => Directory.Exists(Root) && Directory.EnumerateFiles(Root, "session.protected", SearchOption.AllDirectories).Any();
 
@@ -132,6 +135,9 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
             var tag = GoogleVoiceLog.Tag(expectedKey);
             // Read before the session is: a sign-out from here on wins over this restore (signOuts).
             var signOutsSeen = signOuts.Seen(expectedKey);
+            var refusal = new GoogleVoiceRefusal();
+            // The number its session was read for: until then there is nothing to try again with.
+            (string Number, string? ProfileId)? known = null;
             try
             {
                 var saved = await ReadAsync(path);
@@ -139,6 +145,7 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
                 if (saved.Number is not { Length: > 0 } || KeyFor(saved.Number) != expectedKey)
                     throw new InvalidOperationException("account_mismatch");
                 saved = WithLiveProfile(saved);
+                known = (saved.Number, saved.ProfileId);
                 GoogleVoiceLog.Write($"restore account={tag} cookies={saved.Cookies?.Count ?? 0}");
                 // A sign-in near or past Google's two hours is refreshed from the kept profile first, so the helper
                 // does not start with one Google refuses now or within minutes. If the profile cannot, the saved one is
@@ -154,19 +161,7 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
                     if (renewed is not null) saved = saved with { Cookies = renewed };
                 }
                 GoogleVoiceAccount account;
-                try
-                {
-                    try { account = await StartAsync(saved, expectedKey, null, cancellationToken, signOutsSeen); }
-                    catch (InvalidOperationException failure) when (failure.Message == "auth_required" && saved.ProfileId is { Length: > 0 } profileId)
-                    {
-                        GoogleVoiceLog.Write($"restore account={tag} browser=recovering");
-                        var refreshed = (await RenewAtRestoreAsync(profileId, cancellationToken)).Cookies;
-                        // Not renewed: the refusal stands, and the number waits on a sign-in (RefusedAtRestore).
-                        if (refreshed is null) throw;
-                        try { account = await StartAsync(saved with { Cookies = refreshed }, expectedKey, null, cancellationToken, signOutsSeen); }
-                        finally { refreshed.Clear(); }
-                    }
-                }
+                try { account = await StartSavedAsync(saved, expectedKey, null, refusal, cancellationToken, signOutsSeen); }
                 finally { renewed?.Clear(); }
                 if (account.ProfileId is null) account = await AttachProfileAsync(account, cancellationToken);
                 GoogleVoiceLog.Write($"restore account={tag} connected match=true conversations={account.ConversationCount?.ToString() ?? "unknown"}");
@@ -176,21 +171,82 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
             catch (Exception failure)
             {
                 var reason = HelperFailure.Reason(failure);
+                var verdict = Refusals.Read(reason);
                 // Signed out while it restored: nothing failed, and nothing of it stays. Google refused the saved
-                // sign-in and the kept profile could not renew it: only signing in again helps. Marked only when no
+                // sign-in and the kept profile needs signing in too: only signing in again helps. Marked only when no
                 // sign-out came meanwhile, so a sign-out either keeps it from being made or, coming after, takes it
                 // away.
-                if (!signOuts.UnlessSince(expectedKey, signOutsSeen, () => { if (reason == "auth_required") lock (refusedAtRestore) refusedAtRestore.Add(expectedKey); }))
+                if (!signOuts.UnlessSince(expectedKey, signOutsSeen, () => { if (verdict.WaitsOnSignIn) lock (refusedAtRestore) refusedAtRestore.Add(expectedKey); }))
                 {
                     GoogleVoiceLog.Write($"restore account={tag} skipped: signed out meanwhile reason={reason}");
                     continue;
                 }
                 GoogleVoiceLog.Write($"restore account={tag} failed reason={reason}");
                 failures.Add(reason);
-                if (reason == "auth_required") NotifyChanged();
+                if (verdict.WaitsOnSignIn) NotifyChanged();
+                else if (!verdict.Final && known is { } number)
+                    await KeepTryingAsync(new(this, number.ProfileId, expectedKey, number.Number, refusal), signOutsSeen);
             }
         }
         return failures;
+    }
+
+    // A saved number whose restore failed for a reason that may pass: listed with no helper, as one whose helper ended,
+    // so it stands as reconnecting and the recovery that one gets starts it again. Not when it was signed out or listed
+    // meanwhile, or the accounts are shutting down.
+    private async Task KeepTryingAsync(GoogleVoiceAccount account, int signOutsSeen)
+    {
+        bool listed;
+        await gate.WaitAsync();
+        try
+        {
+            listed = !closing && !signOuts.Since(account.Key, signOutsSeen) && Accounts.All(current => current.Key != account.Key);
+            if (listed) lock (accounts) accounts.Add(account);
+        }
+        finally { gate.Release(); }
+        if (listed) account.Helper.Recovery.Begin("restore_failed");
+        else await account.DisposeAsync();
+    }
+
+    // A saved number started again, by the launch's restore or by a stopped helper's recovery: with its saved sign-in,
+    // or, once Google has refused that one, with a new one from its kept browser profile, at the refusal's pace. Fails
+    // with a code Refusals reads.
+    private async Task<GoogleVoiceAccount> StartSavedAsync(SavedSession saved, string key, GoogleVoiceAccount? recoveryOf, GoogleVoiceRefusal refusal,
+        CancellationToken cancellationToken, int? signOutsSeen = null)
+    {
+        if (!refusal.Stands)
+        {
+            try { return await StartAsync(saved, key, recoveryOf, cancellationToken, signOutsSeen); }
+            catch (InvalidOperationException failure) when (failure.Message == RestartSignInRefused) { refusal.Hear(); }
+        }
+        if (!refusal.TakeRenewal(Time.GetUtcNow())) throw new InvalidOperationException("renewal_waits");
+        return await RenewAndStartAsync(saved, key, recoveryOf, refusal, cancellationToken, signOutsSeen);
+    }
+
+    // A saved number started with a new sign-in from its kept browser profile, whose own is not used, by the renewal
+    // noted on its refusal. Fails as refused only when the profile itself needs signing in or is gone. A browser that was
+    // busy, slow or failed outright says nothing of the sign-in, and fails in its own word.
+    private async Task<GoogleVoiceAccount> RenewAndStartAsync(SavedSession saved, string key, GoogleVoiceAccount? recoveryOf, GoogleVoiceRefusal refusal,
+        CancellationToken cancellationToken, int? signOutsSeen = null)
+    {
+        var tag = GoogleVoiceLog.Tag(key);
+        if (saved.ProfileId is not { Length: > 0 } profileId) throw new InvalidOperationException("profile_missing");
+        GoogleVoiceLog.Write($"browser account={tag} recovery=starting");
+        var result = await RefreshFromBrowserAsync(profileId, cancellationToken);
+        if (result.Cookies is not { } renewed)
+        {
+            GoogleVoiceLog.Write($"browser account={tag} recovery=unavailable reason={result.Reason}");
+            // Another renewal had the browser throughout, so this one asked Google nothing.
+            if (result.Reason == "gate_timeout") refusal.GiveBackRenewal();
+            throw new InvalidOperationException(result.SignInNeeded ? RestartSignInRefused : result.Reason == "no_profile" ? "profile_missing" : result.Reason);
+        }
+        try
+        {
+            var account = await StartAsync(saved with { Cookies = renewed }, key, recoveryOf, cancellationToken, signOutsSeen);
+            GoogleVoiceLog.Write($"browser account={tag} recovery=connected");
+            return account;
+        }
+        finally { renewed.Clear(); }
     }
 
     // The saved session without its profile id when that profile's folder is gone, so a new profile is attached.
@@ -465,41 +521,34 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
         _ = RecoverAsync(account);
     }
 
+    // The renewal a running helper's 'auth' event asks for. One that fails for a passing reason leaves the account
+    // reconnecting with nothing tried here: that helper reads again every 15 minutes, and says so each time Google
+    // still refuses it. So does one whose new helper can't start, which a new sign-in wouldn't start either. A recovery
+    // that takes over once that helper ends goes on from the refusal and the renewal noted here.
     private async Task RecoverAsync(GoogleVoiceAccount account)
     {
-        try { await RecoverOwnedAsync(account); }
-        finally { account.Helper.Recovery.Disown(); }
-    }
-
-    // The browser refresh, run by whoever owns the account's recovery: an 'auth' event, or the paced restart after a
-    // stop whose saved cookies Google refused (never Connection health's Restart, which stops at Sign in again). Ending
-    // the ownership is the owner's job, so that restart can run it without letting a second recovery in.
-    private async Task RecoverOwnedAsync(GoogleVoiceAccount account)
-    {
-        Dictionary<string, string>? refreshed = null;
+        var recovery = account.Helper.Recovery;
         // Expected until the renewal ends: it brings the account back by itself, beside any run.
-        var holder = account.Helper.Recovery.Expect();
+        var holder = recovery.Expect();
         try
         {
-            if (account.ProfileId is not { Length: > 0 } profileId || account.Number is not { Length: > 0 } number)
-                throw new InvalidOperationException("profile_missing");
             account.ShowRecovering();
-            GoogleVoiceLog.Write($"browser account={GoogleVoiceLog.Tag(account.Key)} recovery=starting");
-            refreshed = await RefreshFromBrowserAsync(profileId, account.RecoveryToken);
-            if (refreshed is null) throw new InvalidOperationException("auth_required");
-            await StartAsync(new SavedSession(number, refreshed, profileId), account.Key, account, account.RecoveryToken);
-            GoogleVoiceLog.Write($"browser account={GoogleVoiceLog.Tag(account.Key)} recovery=connected");
+            account.Refusal.HearAndRenew(Time.GetUtcNow());
+            await RenewAndStartAsync(new(account.Number!, [], account.ProfileId), account.Key, account, account.Refusal, account.RecoveryToken);
         }
         catch (OperationCanceledException) { }
         catch (Exception failure)
         {
-            GoogleVoiceLog.Write($"browser account={GoogleVoiceLog.Tag(account.Key)} recovery=failed reason={HelperFailure.Reason(failure)}");
-            account.RequireSignIn();
+            var reason = HelperFailure.Reason(failure);
+            GoogleVoiceLog.Write($"browser account={GoogleVoiceLog.Tag(account.Key)} recovery=failed reason={reason}");
+            if (Refusals.Read(reason).Final && !CannotStart(reason)) account.RequireSignIn();
         }
         finally
         {
-            refreshed?.Clear();
-            account.Helper.Recovery.Unexpect(holder);
+            recovery.Disown();
+            // A helper that ended meanwhile found the recovery owned, and there is none left to ask again.
+            if (Accounts.Contains(account) && !account.Helper.Running && !account.NeedsSignIn) recovery.Begin("renewal_failed");
+            recovery.Unexpect(holder);
         }
     }
 
@@ -507,9 +556,10 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
     // channel gave up (paced as HelperRecoveryPolicy.GoogleVoice says), or a restart somebody asked for. The saved
     // session started again, as launch does (hello, login, connect and a list read); nothing sent is ever repeated. The
     // run owns the account throughout, so an 'auth' event meanwhile cannot start a second replacement. When Google
-    // refuses the saved cookies, a recovery runs the browser refresh itself, and a restart stops at Sign in again:
-    // renewing from the kept profile is Voice's own recovery, never a restart's. A restart that fails otherwise hands
-    // the account to the recovery a stopped helper gets, exactly as after a crash.
+    // refuses the saved cookies, a recovery renews them from the kept profile (StartSavedAsync), and a restart stops at
+    // Sign in again: renewing is Voice's own recovery, never a restart's. A failure another attempt may change is tried
+    // again: a restart that ends in one hands the account to the recovery a stopped helper gets, exactly as after a
+    // crash. A helper that can't start stops there, without asking for a sign-in.
     internal async Task<HelperResumed> ResumeAsync(GoogleVoiceAccount account, HelperRecoveryAttempt attempt)
     {
         var restart = attempt.Run.Kind == HelperResumeKind.Restart;
@@ -525,38 +575,34 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
             if (restart && attempt.Sealed is { } sealedHelper) await account.LetGoForRestartAsync(sealedHelper);
             var saved = await ReadAsync(Path.Combine(Root, account.Key, "session.protected"));
             if (saved?.Cookies is not { Count: > 0 }) throw new InvalidOperationException("unreadable");
-            await StartAsync(saved with { ProfileId = account.ProfileId }, account.Key, account, token);
+            saved = saved with { ProfileId = account.ProfileId };
+            if (restart) await StartAsync(saved, account.Key, account, token);
+            else
+            {
+                var started = await StartSavedAsync(saved, account.Key, account, account.Refusal, token);
+                // The step a restore ends with, for the one that couldn't connect the number. By its own token: the
+                // account it replaced has ended.
+                if (account.RestoreFailed && started.ProfileId is null) await AttachProfileAsync(started, started.RecoveryToken);
+            }
             return new HelperResumed.Connected("");
-        }
-        // Google's two hours ran out on the saved sign-in: final, as the slot reads its code (Refusals).
-        catch (InvalidOperationException failure) when (failure.Message == RestartSignInRefused)
-        {
-            if (!restart) return new HelperResumed.Failed(RestartSignInRefused, Then: () => RecoverOwnedAsync(account));
-            account.RequireSignIn();
-            return new HelperResumed.Failed(RestartSignInRefused);
         }
         catch (Exception failure) when (token.IsCancellationRequested || restart && failure is OperationCanceledException) { return HelperResumed.Gone; }
         catch (Exception failure)
         {
-            if (!restart) return new HelperResumed.Failed(HelperFailure.Reason(failure));
-            return new HelperResumed.Failed(HelperFailure.Reason(failure), Then: () =>
-            {
-                account.Helper.Recovery.Begin("user_restart_failed");
-                return Task.CompletedTask;
-            });
+            var code = HelperFailure.Reason(failure);
+            if (!Refusals.Read(code).Final)
+                return new HelperResumed.Failed(code, Then: restart ? () => account.Helper.Recovery.Begin("user_restart_failed") : null);
+            if (!CannotStart(code)) account.RequireSignIn();
+            return new HelperResumed.Failed(code);
         }
     }
 
-    private async Task<Dictionary<string, string>?> RefreshFromBrowserAsync(string profileId, CancellationToken cancellationToken) =>
-        (await RefreshWithReasonFromBrowserAsync(profileId, cancellationToken)).Cookies;
-
-    // A restore's renewal from the kept profile. A browser that fails outright (WebView2 could not start, its process
-    // ended) renews nothing, said by its reason as one that came back empty: before the start that is no reason to skip
-    // a saved sign-in Google may still accept, and after a refusal the refusal stands. Early renewal keeps its own
-    // words for a browser's failure.
+    // The renewal before a restore's start. A browser that fails outright (WebView2 could not start, its process ended)
+    // renews nothing, said by its reason as one that came back empty: that is no reason to skip a saved sign-in Google
+    // may still accept.
     private async Task<GoogleRefreshResult> RenewAtRestoreAsync(string profileId, CancellationToken cancellationToken)
     {
-        try { return await RefreshWithReasonFromBrowserAsync(profileId, cancellationToken); }
+        try { return await RefreshFromBrowserAsync(profileId, cancellationToken); }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
             GoogleVoiceLog.Write($"restore browser=failed reason={HelperFailure.Reason(failure)}");
@@ -564,7 +610,7 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
         }
     }
 
-    private Task<GoogleRefreshResult> RefreshWithReasonFromBrowserAsync(string profileId, CancellationToken cancellationToken) =>
+    private Task<GoogleRefreshResult> RefreshFromBrowserAsync(string profileId, CancellationToken cancellationToken) =>
         browser.RefreshAsync(GoogleSignInProfile.VoiceService, profileId, cancellationToken);
 
     // Every AgeCheck: an account whose sign-in has reached 110 minutes has it renewed before Google's two hours.
@@ -608,7 +654,7 @@ internal sealed partial class GoogleVoiceAccounts : IAsyncDisposable, IDisposabl
             if (account.Helper.Recovery.IsOwned) outcome = "busy";
             else
             {
-                var result = await RefreshWithReasonFromBrowserAsync(profileId, token);
+                var result = await RefreshFromBrowserAsync(profileId, token);
                 refreshed = result.Cookies;
                 if (refreshed is null) outcome = result.Reason;
                 else if (!account.IsConnected || account.Helper.Recovery.IsOwned || !Accounts.Contains(account)) outcome = "busy";
@@ -756,8 +802,13 @@ internal sealed class GoogleVoiceAccount : IAsyncDisposable
     public DateTimeOffset? SignInMadeAt { get { lock (madeSync) return signInMadeAt; } internal set { lock (madeSync) signInMadeAt = value; } }
     internal CancellationToken RecoveryToken => lifetime.Token;
     internal bool IsDisposed => Helper.IsClosed;
-    // Its helper ended by itself (not by a sign-out, a replacement or shutdown).
+    // It has no helper of its own running: that one ended by itself (not by a sign-out, a replacement or shutdown), or
+    // its restore failed.
     internal bool HelperStopped { get; private set; }
+    /// <summary>Listed because its restore failed, and never connected since.</summary>
+    internal bool RestoreFailed { get; }
+    /// <summary>Google refusing the saved sign-in, as heard from this account's helper or its recovery.</summary>
+    internal GoogleVoiceRefusal Refusal { get; } = new();
 
     public GoogleVoiceAccount(GoogleVoiceAccounts owner, string? profileId)
     {
@@ -771,9 +822,15 @@ internal sealed class GoogleVoiceAccount : IAsyncDisposable
             GoogleVoiceLog.Write($"helper start failed {fields}");
             return new InvalidOperationException(code);
         }) { Launcher = owner.Launcher, Refusals = GoogleVoiceAccounts.Refusals };
+        Helper.Recovery.Clock = owner.Time;
         Helper.Recovery.Serve(HelperRecoveryPolicy.GoogleVoice, new Recoverable(owner, this));
         cookieWriter = new(SaveRenewedAsync, cookies => cookies.Clear());
     }
+
+    /// <summary>A saved number whose restore failed, with no helper: <paramref name="refusal"/> is what that restore
+    /// heard of its sign-in.</summary>
+    public GoogleVoiceAccount(GoogleVoiceAccounts owner, string? profileId, string key, string number, GoogleVoiceRefusal refusal) : this(owner, profileId) =>
+        (Key, Number, Refusal, HelperStopped, RestoreFailed) = (key, number, refusal, true, true);
 
     // One attempt (HelperSlot.AttemptAsync) with Voice's sign-in steps. Its slot takes no account gate
     // (HelperSlot.MayStart): a Voice number is no row of the server's added accounts (ProviderAccounts), and a new
@@ -883,6 +940,7 @@ internal sealed class GoogleVoiceAccount : IAsyncDisposable
                 break;
             case "connected":
                 GoogleVoiceLog.Write($"event connected account={GoogleVoiceLog.Tag(Key)}");
+                Refusal.Clear();
                 Helper.MarkReady(from); owner.NotifyChanged();
                 break;
             case "changed":
@@ -905,7 +963,7 @@ internal sealed class GoogleVoiceAccount : IAsyncDisposable
         if (!owner.Accounts.Contains(this)) return;
         NeedsSignIn = true; Helper.MarkDown(); owner.NotifyChanged();
     }
-    // Google refused the session and the browser could not renew it: only signing in again helps.
+    // Google refused the session and the kept profile couldn't renew it either: only signing in again helps.
     internal bool NeedsSignIn { get; private set; }
 
     /// <summary>This account's helper: the one running for it now, whether it is connected, and whether the account is

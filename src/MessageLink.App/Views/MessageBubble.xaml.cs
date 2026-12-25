@@ -554,7 +554,7 @@ public sealed partial class MessageBubble : UserControl
         }
         // A recording (a Google Voice voicemail) plays in place, under its transcript.
         foreach (var attachment in BubbleMedia.Recordings(item.Message.Attachments))
-            AttachmentActions.Children.Add(new AudioAttachment(attachment));
+            AttachmentActions.Children.Add(new AudioAttachment(attachment, item.Message));
         foreach (var attachment in BubbleMedia.Files(item.Message.Attachments))
         {
             AttachmentActions.Children.Add(new AttachmentCard(attachment, contact: true));

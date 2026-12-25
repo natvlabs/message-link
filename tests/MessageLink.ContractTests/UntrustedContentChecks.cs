@@ -92,8 +92,8 @@ internal static class UntrustedContentChecks
             // helper.
             var root = RepositoryRoot();
             var transfers = File.ReadAllText(Path.Combine(root, "src", "MessageLink.App", "Services", "AttachmentTransfers.cs"));
-            var save = transfers[transfers.IndexOf("public async Task SaveAsync(MessageAttachment attachment)", StringComparison.Ordinal)..];
-            Check(save.Contains("ReceivedFiles.SaveName(attachment.Name, attachment.MimeType, ReceivedFiles.Unnamed)", StringComparison.Ordinal), "the save does not suggest the cleaned name");
+            var save = transfers[transfers.IndexOf("public async Task SaveAsync(MessageAttachment attachment, ChatMessage? message = null)", StringComparison.Ordinal)..];
+            Check(save.Contains("ReceivedFiles.SaveName(attachment, message, TimeZoneInfo.Local)", StringComparison.Ordinal), "the save does not suggest the cleaned name");
             Check(!save.Contains("\".bin\"", StringComparison.Ordinal) && save.Contains("new List<string> { \"*\" }", StringComparison.Ordinal),
                 "the save offers a made-up ending rather than all files for a name with none");
             var mark = save.IndexOf("ReceivedFiles.MarkFromInternet(temporary)", StringComparison.Ordinal);
