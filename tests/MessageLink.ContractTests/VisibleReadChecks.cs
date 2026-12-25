@@ -455,7 +455,6 @@ internal static class VisibleReadChecks
                 ScopeOf: ProviderScopes.OfChat,
                 GoogleScope: ProviderScopes.Google,
                 Merges: () => Merges,
-                Snoozes: () => new Snoozes(),
                 PrivateReading: () => null,
                 Present: () => Present(),
                 Log: Logged.Add))
@@ -529,13 +528,6 @@ internal static class VisibleReadChecks
             Task.FromResult(Chats.Single(c => c.Id == chatId));
         public Task<Page<ChatMessage>> GetMessagesAsync(string chatId, string? olderThan = null, CancellationToken cancellationToken = default) =>
             Task.FromResult(new Page<ChatMessage>(Chats.Where(c => c.Id == chatId).Select(c => c.Preview!).ToArray(), false, null, null));
-    }
-
-    private sealed class Snoozes : IChatSnoozes
-    {
-        public Task<DateTimeOffset?> GetAsync(string profile, string chatId, CancellationToken cancellationToken = default) => Task.FromResult<DateTimeOffset?>(null);
-        public Task SetAsync(string profile, string chatId, DateTimeOffset? until, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task<IReadOnlyList<ChatSnooze>> ListAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<ChatSnooze>>([]);
     }
 
     private static ChatMessage Said(string chatId, string id, int minutesAgo) =>

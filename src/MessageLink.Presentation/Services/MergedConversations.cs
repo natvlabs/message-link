@@ -441,6 +441,11 @@ public sealed partial class MergedConversations
     public static string? UnmergeTarget(string? sendChatId, IEnumerable<ChatSummary> members, IReadOnlySet<string> loaded) =>
         sendChatId is not null && loaded.Contains(sendChatId) ? sendChatId : members.FirstOrDefault(m => loaded.Contains(m.Id))?.Id;
     public ChatSummary? Source(string id) => known.GetValueOrDefault(id) ?? Current().Sources.GetValueOrDefault(id);
+    /// <summary>
+    /// The copy kept of a conversation the list has shown this run, or null: one saved with its merge says nothing of what is unread now
+    /// (<see cref="Saved"/>).
+    /// </summary>
+    public ChatSummary? LastListed(string id) => known.GetValueOrDefault(id);
     // A person filter follows only the links the user explicitly made, including differently named
     // service accounts and Voice call records. It never guesses that matching names are one person.
     public IReadOnlyList<string> SearchMemberIds(string person) => groups.Where(g => MessageSearch.WordsMatch(g.Title, person) ||
@@ -580,12 +585,13 @@ public sealed partial class MergedConversations
     }
     private static bool HoldsCalls(MergedConversation group, IReadOnlyList<ChatSummary> members) =>
         group.VoiceCalls is null && members.Any(m => m.IsCallHistory);
-    // Only a call on this page: one a refresh left out has no row here to announce (it is told when a page holds it again).
+    // Only a call on this page: one a refresh left out has no row here to announce (it is told when a page holds it again). Never spam, which a read
+    // leaves alone rather than puts behind.
     private ChatSummary[] SettledCalls(IReadOnlyList<ChatSummary> members, IReadOnlyDictionary<string, ChatSummary> page)
     {
         var listed = members.Select(m => page.GetValueOrDefault(m.Id) ?? m).ToArray();
         var through = ReadThrough(listed, page);
-        return [.. listed.Where(m => m.IsCallHistory && m.UnreadCount > 0 && page.ContainsKey(m.Id) && LeftByRead(m, through))];
+        return [.. listed.Where(m => m.IsCallHistory && !m.IsSpam && m.UnreadCount > 0 && page.ContainsKey(m.Id) && LeftByRead(m, through))];
     }
     // Voice is told only once the merges shown are saved: a merge still on its way is undone if its write fails, and Voice would keep the call read.
     // The rebuild that follows the save (the window's, after the change's task) tells it then. A save that failed meanwhile completes too, but the merge it

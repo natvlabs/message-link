@@ -63,6 +63,16 @@ public readonly record struct ShownUnread(int Count, bool Marked, bool Counted, 
         return count == chat.UnreadCount && readUpTo == chat.ReadUpTo ? chat : chat with { UnreadCount = count, ReadUpTo = readUpTo };
     }
 
+    /// <summary>
+    /// How far reading <paramref name="message"/> reaches: through the message itself when the row has yet to name it (history can show a message before
+    /// the list does, and the row must not turn unread as it catches up), or null when the row holds newer activity, which waits.
+    /// </summary>
+    /// <param name="row">The row as it was when the message was picked, so one that arrives meanwhile, unseen, is not covered; null for one not listed.</param>
+    /// <param name="newerToo">Take the row's newer activity too, where nothing later would settle it: a reaction, an edit or a hidden line has no message
+    /// to be read through.</param>
+    public static DateTimeOffset? Reach(ChatMessage message, ChatSummary? row, bool newerToo = false) =>
+        row is null || row.LastActivity <= message.Timestamp ? message.Timestamp : newerToo ? row.LastActivity : null;
+
     /// <summary>Whether a read made at <paramref name="through"/> covers a conversation whose newest activity is <paramref name="activity"/>.</summary>
     public static bool Covers(DateTimeOffset? activity, DateTimeOffset? through) => activity is { } last && through is { } at && last <= at;
 

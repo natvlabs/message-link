@@ -138,6 +138,31 @@ public sealed partial class InboxState
         using var held = PublishOnce();
         ClearMarkedUnread(chatId);
         ClearSnooze(chatId);
+        // A merged conversation's member that has dropped off the list is shown from the merges' copy of it. Its count stays: one can be the mark alone
+        // or a message, and the copy does not say which, so it is unread until its service, or a read kept here, says otherwise.
+        if (merges?.LastListed(chatId) is not { } copy || !copy.IsMarkedUnread && copy.SnoozedUntil is null || loaded.Exists(c => c.Id == chatId)) return;
+        merges.Observe([copy with { IsMarkedUnread = false, SnoozedUntil = null }]);
+        if (copy.IsMarkedUnread) MarkedUnreadCleared?.Invoke(this, chatId);
+        if (copy.SnoozedUntil is not null) SnoozeCleared?.Invoke(this, chatId);
+        Publish();
+    }
+
+    /// <summary>
+    /// What seeing a merged conversation answers: its own Mark unread and reminder and, unless <paramref name="members"/> is false, each member's
+    /// (<see cref="ApplySeen"/>), which are shown at once. Completes once the merge's own are saved, and fails if they could not be.
+    /// </summary>
+    public async Task ApplyMergeSeenAsync(string id, bool members = true)
+    {
+        if (merges is null) return;
+        if (members)
+        {
+            using var held = PublishOnce();
+            foreach (var member in merges.Members(id)) ApplySeen(member.Id);
+        }
+        if (merges.Find(id) is not { } group || !group.MarkedUnread && group.SnoozedUntil is null) return;
+        await merges.SetAsync(id, g => g with { MarkedUnread = false, SnoozedUntil = null });
+        // Not over a reminder set while that was being saved.
+        if (merges.Find(id)?.SnoozedUntil is null) SnoozeCleared?.Invoke(this, id);
     }
 
     /// <summary>
@@ -146,12 +171,9 @@ public sealed partial class InboxState
     /// </summary>
     public long ApplyPendingRead(string chatId, DateTimeOffset? activityAtRead)
     {
-        // Up to three changes below, published once on the way out rather than three times over.
+        // Several changes below, published once on the way out rather than once each.
         using var held = PublishOnce();
-        // Reading the conversation is what undoes Mark unread.
-        ClearMarkedUnread(chatId);
-        // Reading it is also the answer a snooze was waiting to give, so the reminder is no longer owed.
-        ClearSnooze(chatId);
+        ApplySeen(chatId);
         var index = loaded.FindIndex(c => c.Id == chatId);
         // History can already show the message the list is still catching up to.
         if (index < 0 || !ShownUnread.Covers(loaded[index].LastActivity, activityAtRead)) return 0;
@@ -178,22 +200,29 @@ public sealed partial class InboxState
         if (shared) PublishBatch(); else Publish();
     }
 
-    public void ApplyAcknowledgedRead(string chatId, DateTimeOffset? activityAtRead, long attempt = 0, bool linkedCall = false)
+    /// <summary>
+    /// The read made through <paramref name="through"/> (<see cref="ShownUnread.Reach"/>) was taken. A conversation the list has no row for is only marked
+    /// read here, where its service was not told: that is what its row is shown by when one comes, and a merged conversation's copy of it until then.
+    /// </summary>
+    public void ApplyAcknowledgedRead(string chatId, DateTimeOffset? through, long attempt = 0)
     {
+        if (through is not { } at) return;
         var index = loaded.FindIndex(c => c.Id == chatId);
-        if (index < 0 && linkedCall && activityAtRead is { } through && readHere?.Wants(chatId) == true)
+        // A read its service was not told of is kept past this run: the service will go on saying it is unread.
+        var keep = readHere?.Wants(chatId) == true;
+        if (index < 0)
         {
-            readHere.Mark(chatId, through);
+            if (!keep || ShownUnread.Covers(at, readHere!.Through(chatId))) return;
+            readHere.Mark(chatId, at);
             Publish();
             return;
         }
         // A newer activity event may have arrived while the bounded read marker was submitted.
-        if (index < 0 || activityAtRead is null || !ShownUnread.Covers(loaded[index].LastActivity, activityAtRead)) return;
+        if (!ShownUnread.Covers(loaded[index].LastActivity, at)) return;
         if (attempt != 0 && (!localReads.TryGetValue(chatId, out var pending) || pending.Attempt != attempt)) return;
         var kept = ++localReadAttempt;
-        localReads[chatId] = new(activityAtRead, kept, true);
-        // A read its service was not told of is kept past this run: the service will go on saying it is unread.
-        if (readHere?.Wants(chatId) == true) readHere.Mark(chatId, activityAtRead.Value);
+        localReads[chatId] = new(at, kept, true);
+        if (keep) readHere!.Mark(chatId, at);
         PublishRead(chatId);
         _ = TrustServiceAfterGraceAsync(chatId, kept);
     }
@@ -265,19 +294,15 @@ public sealed partial class InboxState
     }
 
     /// <summary>
-    /// The conversations behind a row (itself, or a merged row's members) that were read here without their service
-    /// being told and that the service still has unread: what the conversation menu's Send read receipt would tell.
+    /// The conversations behind a row (itself, or a merged row's members) that were read here through their newest activity without their
+    /// service being told, and that the service still has unread: what the conversation menu's Send read receipt would tell. Not one with
+    /// something newer waiting, which the receipt would say was read too.
     /// </summary>
     public IReadOnlyList<string> ReadHereOnly(ChatSummary row)
     {
         if (readHere is null) return [];
-        if (row.DefaultMemberChatId == row.Id && merges is not null)
-        {
-            var idsInRow = merges.Members(row.Id).Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
-            return [.. loaded.Where(m => idsInRow.Contains(m.Id) && m.UnreadCount > 0 && readHere.Through(m.Id) >= m.LastActivity).Select(m => m.Id),
-                .. merges.UnlistedCalls(row.Id).Where(p => readHere.Through(p.Chat) >= p.At).Select(p => p.Chat)];
-        }
-        IEnumerable<string> ids = row.MemberChatIds.Count > 0 ? row.MemberChatIds : [row.Id];
-        return [.. ids.Where(id => readHere.Through(id) is not null && loaded.Any(chat => chat.Id == id && chat.UnreadCount > 0))];
+        var ids = (merges?.SourceIds(row) ?? (row.MemberChatIds.Count > 0 ? row.MemberChatIds : [row.Id])).ToHashSet(StringComparer.Ordinal);
+        return [.. loaded.Where(c => ids.Contains(c.Id) && c.UnreadCount > 0 && ShownUnread.Covers(c.LastActivity, readHere.Through(c.Id))).Select(c => c.Id),
+            .. (merges?.UnlistedCalls(row.Id) ?? []).Where(p => ShownUnread.Covers(p.At, readHere.Through(p.Chat))).Select(p => p.Chat)];
     }
 }

@@ -19,11 +19,24 @@ public sealed record ReadCounts(int Complete, int NothingUnread, int Unavailable
 /// </summary>
 /// <remarks>Runs on the interface thread: the list's read bookkeeping is interface state, and every await here
 /// resumes on the context it started on.</remarks>
-/// <param name="mergedSnoozeCleared">Told a merged conversation's id when reading it ends its snooze, so the saved
-/// reminder can be cleared as reading it in its window does. Optional; the merge's own snooze is cleared either way.</param>
-public sealed class ExplicitRead(IReadStateWriter reads, InboxState chats, MergedConversations merges,
-    Func<string, Task>? mergedSnoozeCleared = null)
+public sealed class ExplicitRead(IReadStateWriter reads, InboxState chats, MergedConversations merges)
 {
+    /// <summary>
+    /// Send read receipt from a row's menu: tells the services of what was read here without them. <paramref name="offered"/> is what
+    /// <see cref="InboxState.ReadHereOnly"/> gave as the menu opened, asked again now: one with a newer message since is left out, as the receipt
+    /// would say that was read too.
+    /// </summary>
+    public async Task<ReadOutcome> SendReceiptAsync(ChatSummary row, IReadOnlyList<string> offered, CancellationToken ct = default)
+    {
+        var ids = chats.ReadHereOnly(row).Intersect(offered, StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+        if (ids.Count == 0) return ReadOutcome.Unavailable;
+        // Only the conversations read here privately: a merged row's other members are not read by this.
+        ChatSummary[] members = [.. chats.AllLoadedChats.Where(c => ids.Contains(c.Id)),
+            .. merges.UnlistedCalls(row.Id).Where(p => ids.Contains(p.Chat)).Select(p => p.Summary())];
+        return await MarkAsync(new ChatTarget(row.Id, row.Title, row.Title, row.Type == "group", members,
+            [.. members.Select(m => m.Network).Distinct()], row.LastActivity, false), _ => null, ct);
+    }
+
     public async Task<ReadOutcome> MarkAsync(ChatTarget target, Func<string, ChatMessage?> newestIncoming, CancellationToken ct = default)
     {
         var current = new Dictionary<string, ChatSummary>(StringComparer.Ordinal);
@@ -48,7 +61,7 @@ public sealed class ExplicitRead(IReadStateWriter reads, InboxState chats, Merge
                 continue;
             }
             // The row is shown read only up to the activity this marker covers; anything newer stays unread.
-            var boundary = member.LastActivity <= message.Timestamp ? member.LastActivity : null;
+            var boundary = ShownUnread.Reach(message, member);
             long attempt = 0;
             var confirmed = false;
             try
@@ -56,7 +69,7 @@ public sealed class ExplicitRead(IReadStateWriter reads, InboxState chats, Merge
                 if (!await reads.CanMarkReadAsync(member.Id, ct)) { unavailable++; continue; }
                 attempt = chats.ApplyPendingRead(member.Id, boundary);
                 await reads.MarkReadAsync(member.Id, message.Id, ct);
-                chats.ApplyAcknowledgedRead(member.Id, boundary, attempt, linkedCall: member.IsCallHistory && target.DisplayId != member.Id);
+                chats.ApplyAcknowledgedRead(member.Id, boundary, attempt);
                 confirmed = true; done++;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -75,8 +88,7 @@ public sealed class ExplicitRead(IReadStateWriter reads, InboxState chats, Merge
         {
             try
             {
-                await merges.SetAsync(group.Id, g => g with { MarkedUnread = false, SnoozedUntil = null });
-                if (mergedSnoozeCleared is not null) await mergedSnoozeCleared(group.Id);
+                await chats.ApplyMergeSeenAsync(group.Id, members: false);
                 if (unread.Length == 0) done++;
             }
             catch (Exception) when (!ct.IsCancellationRequested) { failed = true; }

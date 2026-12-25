@@ -44,7 +44,6 @@ public sealed partial class ConversationView : IVisibleReadScreen
         ScopeOf: MessageLink.Protocol.ProviderScopes.OfChat,
         GoogleScope: MessageLink.Protocol.ProviderScopes.Google,
         Merges: () => App.Ports.Merges,
-        Snoozes: () => App.Ports.ChatSnoozes,
         PrivateReading: () => App.Ports.PrivateReading,
         // Invented data has nobody to wait for: the native probes read unattended for many minutes.
         Present: Program.NoServer ? static () => true : MessageLink.App.Services.UserPresence.Here,
