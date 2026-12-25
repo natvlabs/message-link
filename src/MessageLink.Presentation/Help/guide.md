@@ -504,7 +504,7 @@ On Android, message notifications have **Reply**. Missed calls and voicemail don
 ### When notifications appear {#when-notifications-appear}
 
 - No alerts while the main window is in front. You also won't get alerts for muted, archived or spam chats, disabled services, your own messages, edits or messages over 10 minutes old at reconnect.
-- Alerts go straight to Notification Center without sound or banners while paused, locked, using a screen saver or idle for 15 minutes. This also applies to missed messages after sleep or time offline.
+- Alerts go straight to Notification Center without sound or banners while paused, locked, using a screen saver or idle for 15 minutes. This also applies to messages and reminders missed during sleep or time offline.
 - **Remind me later** silences a chat until one reminder is due.
 - **Remind me about unread messages** (off by default) repeats every 15 minutes for up to a day until you read, mute or snooze. It stays quiet while you're using Message Link or away. Linked Voice calls and voicemail don't prolong text reminders.
 

@@ -660,6 +660,24 @@ internal static class NotificationChecks
             // A second snooze of the conversation is reminded a second time.
             Check(await Started().RemindAsync(fixture.Backend.Chat, until.AddHours(1)) == ReminderOutcome.Shown && fixture.Presenter.Shown == 2);
         });
+        // Several can come due while the PC sleeps, and none may bring up a banner on return. By the snoozes' own clock, set apart from this PC's here.
+        await Test("A snooze reminder more than 2 minutes late goes to Notification Center without a banner, and one on time has one", async () =>
+        {
+            foreach (var (minutesLate, silent) in new[] { (0, false), (1, false), (3, true), (600, true) })
+            {
+                var fixture = await Fixture.CreateAsync(); fixture.Store.Record = null;
+                fixture.Backend.Chat = fixture.Backend.Chat with { UnreadCount = 1, Preview = fixture.Backend.Message };
+                var clock = new ManualClock(DateTimeOffset.UtcNow.AddDays(-30));
+                var profile = (await NotificationIdentity.ProfileAsync(fixture.Tokens))!;
+                await fixture.Snoozes.SetAsync(profile, "c", clock.GetUtcNow().AddMinutes(-minutesLate));
+                var observer = new NotificationObserver(fixture.Backend, fixture.Backend, fixture.Backend, fixture.Tokens, fixture.Store, fixture.Presenter, new());
+                await new NotificationSnoozeService(fixture.Snoozes, fixture.Backend, observer, fixture.Tokens, clock: clock).DeliverDueAsync();
+                if (fixture.Presenter.Shown != 1 || fixture.Presenter.Last!.Silent != silent)
+                    throw new Exception($"{minutesLate} min late: {fixture.Presenter.Shown} shown, silent {fixture.Presenter.Last?.Silent}");
+                Check(observer.DeliverySummary.Contains(silent ? $"reminder silent (caught up {minutesLate} min late)" : "reminder banner"));
+                Check(await fixture.Snoozes.GetAsync(profile, "c") is null);
+            }
+        });
         await Test("A conversation read before its moment is never reminded", async () =>
         {
             var fixture = await Fixture.CreateAsync(); fixture.Store.Record = null;

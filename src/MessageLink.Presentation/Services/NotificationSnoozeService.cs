@@ -154,7 +154,7 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
             try
             {
                 var chat = await chats.GetChatAsync(snooze.ChatId, cancellationToken);
-                switch (await observer.RemindAsync(chat, snooze.Until, cancellationToken))
+                switch (await observer.RemindAsync(chat, snooze.Until, cancellationToken, time.GetUtcNow()))
                 {
                     case ReminderOutcome.Shown:
                         delivered++;

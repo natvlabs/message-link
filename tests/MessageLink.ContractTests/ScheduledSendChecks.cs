@@ -530,7 +530,7 @@ internal static class ScheduledSendChecks
         }
 
         // Due while Message Link was closed: delivered once at the next start, after the quiet period, and said to be
-        // late.
+        // late. It goes to Notification Center without a banner, so several don't pop up together.
         var lateAt = clock.GetUtcNow().AddMinutes(20);
         await saved.SetReminderAsync("scope-a", chat, message, lateAt);
         clock.Advance(TimeSpan.FromHours(3));
@@ -541,7 +541,7 @@ internal static class ScheduledSendChecks
             clock.Advance(TimeSpan.FromSeconds(5)); await next.Idle;
             Check(fixture.Presenter.Shown.Count == 1);
             clock.Advance(TimeSpan.FromSeconds(6)); await next.Idle;
-            Check(fixture.Presenter.Shown.Count == 2 && fixture.Presenter.Shown[1].Attribution!.StartsWith("Reminder for ", StringComparison.Ordinal));
+            Check(fixture.Presenter.Shown.Count == 2 && fixture.Presenter.Shown[1].Attribution!.StartsWith("Reminder for ", StringComparison.Ordinal) && fixture.Presenter.Shown[1].Silent);
         }
         using (var third = new MessageReminders(saved, _ => Task.FromResult<IReadOnlyDictionary<string, string>>(accounts), fixture.Observer, clock))
         {
@@ -549,7 +549,7 @@ internal static class ScheduledSendChecks
             clock.Advance(TimeSpan.FromMinutes(2)); await third.Idle;
             Check(fixture.Presenter.Shown.Count == 2);
         }
-        Console.WriteLine("PASS Remind me: a reminder due while Message Link was closed is delivered once at the next start, after the quiet period");
+        Console.WriteLine("PASS Remind me: a reminder due while Message Link was closed is delivered once at the next start, after the quiet period, without a banner");
 
         // Raised once already (a run that ended before it could mark it): not raised again, only marked.
         var crashAt = clock.GetUtcNow().AddMinutes(-1);
@@ -586,7 +586,7 @@ internal static class ScheduledSendChecks
             signedIn[chat.AccountId] = "scope-a";
             clock.Advance(TimeSpan.FromMinutes(11)); await check.Idle;
             clock.Advance(TimeSpan.FromSeconds(1)); await check.Idle;
-            Check(fixture.Presenter.Shown.Count == 4 && fixture.Presenter.Shown[3].Record.MessageId == away.Id);
+            Check(fixture.Presenter.Shown.Count == 4 && fixture.Presenter.Shown[3].Record.MessageId == away.Id && fixture.Presenter.Shown[3].Silent);
         }
         lock (log)
             foreach (var line in log)
