@@ -997,8 +997,10 @@ in chunks with `media.read`. Uploads and reads are not mutations: an upload send
 | `attachments.send` | 1 | mutation | AttachmentSendParams | [SendReceipt](#sendreceipt) |
 | `attachments.sendBatch` | 1 | mutation | AttachmentBatchParams | [SendReceipt](#sendreceipt) |
 
-Each chunk's `offset` MUST follow the last; a repeated or skipped chunk is refused by its offset. `media.uploadEnd`
-checks that what arrived is the declared length. An upload no send claims expires after an hour idle.
+Each chunk's `offset` MUST follow the last. The last chunk asked again (the same bytes at the same offset, after a
+connection that ended before the answer) is answered with what the server holds and adds nothing. An older server
+refuses it. Any other repeated, overlapping or skipped chunk is refused by its offset. `media.uploadEnd` checks that what
+arrived is the declared length. An upload no send claims expires after an hour idle.
 `media.uploadAbort` is best effort. A send that names an upload the server doesn't hold finished is answered
 `invalid_request` before any service is asked.
 

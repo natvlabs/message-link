@@ -39,7 +39,8 @@ internal sealed interface SendPiece {
  * the service takes a caption that long and the file is not a recording; several photos go as one album where the service makes one, else every
  * file goes one by one; words no file carried follow as their own message, never on the first of several files nor on a recording, which in
  * Messenger has nowhere to keep them. The phone sends no files with a reply, so the window's reply case has no counterpart, and a caption too long
- * goes as its own message, as the server's Send later does, where the window's composer refuses it.
+ * goes as its own message, as the server's Send later does, where the window's composer refuses it. Whether the pieces after one still go is in the same
+ * file (goesOn): none after one certainly not sent (Sends.sendFiles). After one of unknown outcome the phone goes on, where the window stops.
  */
 internal data class SendPlan(val pieces: List<SendPiece>) {
     val wordsApart get() = SendPiece.Words in pieces

@@ -112,7 +112,9 @@ internal static class SendPlanChecks
         {
             about = "The window's SendPlan cases the phone's SendPlan (OutgoingFiles.kt) plans alike, written by the harness's SendPlanChecks and read by the phone's " +
                 "OutgoingFilesTest. files: kinds (photo, gif, video, document, recording); words: repeated repeat times; caption: the service's answer, null " +
-                "where not asked or not answered; album: the service's answer; pieces: album:<files>, one:<file> with +caption when it carries the words, words.",
+                "where not asked or not answered; album: the service's answer; pieces: album:<files>, one:<file> with +caption when it carries the words, words. " +
+                "goesOn (its SendsTest): whether the pieces after one still go, by what became of it. One of unknown outcome is left out: the window stops there, the phone goes on.",
+            goesOn = new { accepted = AttachmentBatchRules.ContinueBatch(OutgoingState.Pending), refused = AttachmentBatchRules.ContinueBatch(OutgoingState.Rejected) },
             cases = Cases.Select(item => new
             {
                 files = item.Files, words = item.Words, repeat = item.Repeat,

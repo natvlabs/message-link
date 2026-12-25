@@ -164,6 +164,7 @@ data class KeptSend(
     /**
      * Words certainly not sent, with why (empty: nothing to say beyond Not sent): kept as their Not sent row, so a phone that ends the app keeps them rather
      * than losing them with the row. [refusedOnServer]: the server holds a record of the refusal (a refused: row), which Retry, Edit and Remove take away.
+     * On a record of [files], the caption of one refused while its row was still there: why, for words its draft can't take back.
      * [sendLater]: words of a Send later, whose row has no Retry. [notSentFile]: instead of words, one photo or file of a Send later that will not go,
      * its bytes kept apart under its operation (readNotSentFiles), and its [fileName], [fileType], [fileSize], [fileWidth], [fileHeight] and
      * [fileSeconds], so its row is drawn from the record alone and the bytes are read only when it is drawn or opened, or said unreadable then.

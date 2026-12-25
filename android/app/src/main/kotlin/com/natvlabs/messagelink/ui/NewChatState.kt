@@ -33,6 +33,15 @@ internal class NewChatState(typed: String = "") {
         firstContact = contact
     }
 
+    /**
+     * Whether Send may be tapped: words within [limit] (0 where the service takes no first message), and no attempt that may have gone. One certainly not
+     * sent may be tapped again as it is written, with its reason still shown.
+     */
+    fun canSendFirst(limit: Int) = !firstAttempted && firstText.isNotBlank() && limit > 0 && !firstTooLong(limit)
+
+    /** In UTF-8 bytes, as the server and Instagram's helper count it (TextLimit), and trimmed, as it is sent. */
+    fun firstTooLong(limit: Int) = limit > 0 && firstText.trim().encodeToByteArray().size > limit
+
     fun beginFirstMessage() {
         firstAttempted = true
         firstProblem = "This message may have been sent. Check the conversation before sending again."

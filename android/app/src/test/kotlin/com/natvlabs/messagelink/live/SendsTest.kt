@@ -15,6 +15,10 @@ import com.natvlabs.messagelink.protocol.SendReceipt
 import com.natvlabs.messagelink.protocol.ServerRefused
 import com.natvlabs.messagelink.protocol.WireJson
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -64,10 +68,13 @@ class SendsTest {
         override fun write(remembered: Remembered) {}
         override fun forget() {}
         override fun readSends() = sends
+        /** Each record as it is written: where an app ended just after would start again from. */
+        @Volatile var wrote: (List<KeptSend>) -> Unit = {}
         override fun writeSends(kept: List<KeptSend>) {
             gate?.await()
             check(!fails) { "disk" }
             sends = kept
+            wrote(kept)
             order?.add("written")
         }
         /** A Send later's Not sent files, by operation. */
@@ -535,6 +542,203 @@ class SendsTest {
         assertEquals(1, w.server.asked.size)
         assertTrue(sent.all { it.answered && (it.status == Status.Sending || it.status == Status.Unconfirmed) })
         until("the kept batch goes") { w.store.sends.isEmpty() }
+        w.sends.pending.clear()
+    }
+
+    private val refusal = ServerRefused(ProtocolError(ErrorCodes.Forbidden, "Blocked."))
+
+    /** The first file of a set: "accepted", "refused" by the service, or "unknown" (its answer lost). */
+    private fun World.firstFile(outcome: String) {
+        files.answer = { operation ->
+            when {
+                files.asked.size > 1 || outcome == "accepted" -> SendReceipt(chat, "r-$operation")
+                outcome == "refused" -> throw refusal
+                else -> throw OutcomeUnknown(operation)
+            }
+        }
+    }
+
+    /** Whether the pieces after one still go is the window's rule (goesOn in Fixtures/send-plan.json): the next file and the words are asked, or neither. */
+    @Test
+    fun whatFollowsAPieceIsAsTheWindowHasIt() = runBlocking {
+        val goesOn = Json.parseToJsonElement(java.io.File("../../tests/MessageLink.ContractTests/Fixtures/send-plan.json").readText()).jsonObject["goesOn"]!!.jsonObject
+        assertEquals(setOf("accepted", "refused"), goesOn.keys)
+        for ((outcome, goes) in goesOn) for (count in 1..3) {
+            val w = World(this)
+            w.sends.recallSends()
+            w.firstFile(outcome)
+            val photos = List(count) { photo(it) }
+            w.pressedFiles(photos, "Look at these", SendPlan.make(photos, "Look at these", null, album = false))
+            val after = goes.jsonPrimitive.boolean
+            assertEquals("$outcome, files asked of $count", if (after) count else 1, w.files.asked.size)
+            assertEquals("$outcome, words asked after $count", if (after) 1 else 0, w.server.asked.size)
+            assertEquals("$outcome, words back after $count", if (after) emptyList() else listOf(chat to "Look at these"), w.drafts.given)
+            w.sends.pending.clear()
+        }
+    }
+
+    /**
+     * A file refused partway stops its set: those after it are Not sent on their rows with Retry, asked of nobody (not even whether they may go), and the
+     * words come back to the draft with nothing said beyond the rows. The ones before it went, and Retry sends only the row tapped.
+     */
+    @Test
+    fun aRefusedFileStopsTheOnesAfterItAndTheWords() = runBlocking {
+        val w = World(this)
+        w.sends.recallSends()
+        val checked = ArrayList<String>()
+        w.files.allowed = { checked += it.fileName; if (it.fileName == "photo-1.jpg") SendPermission(false, "Too big here.") else SendPermission(true) }
+        val photos = List(4) { photo(it) }
+        val rows = w.pressedFiles(photos, "Look at these", SendPlan.make(photos, "Look at these", null, album = false))
+        assertEquals(listOf("photo-0.jpg", "photo-1.jpg"), checked)
+        assertEquals(listOf("file:photo-0.jpg"), w.files.asked)
+        assertTrue(rows[0].answered && !rows[0].refused)
+        assertEquals(listOf("Too big here.", LiveInbox.AFTER_ONE_NOT_SENT, LiveInbox.AFTER_ONE_NOT_SENT), rows.drop(1).map { w.sends.notSentOf(it)!!.also { row -> assertTrue(row.canRetry) }.reason })
+        assertEquals("the words' row is gone", 4, w.sends.pending.size)
+        assertEquals(listOf(chat to "Look at these"), w.drafts.given)
+        assertEquals(emptyList<String>(), w.server.asked)
+        assertEquals(emptyList<String>(), w.inbox.notices)
+        w.files.allowed = { SendPermission(true) }
+        w.sends.retrySend(rows[2].localId).join()
+        assertEquals(listOf("file:photo-0.jpg", "file:photo-2.jpg"), w.files.asked)
+        w.sends.pending.clear()
+    }
+
+    /** A file, or an album, whose outcome is unknown may have reached the person: it is never asked again and offers no Retry, and what follows it still goes. */
+    @Test
+    fun anUncertainPieceIsNeverSentAgainAndTheRestFollow() = runBlocking {
+        for (album in listOf(false, true)) {
+            val w = World(this)
+            w.sends.recallSends()
+            w.firstFile("unknown")
+            val photos = listOf(photo(0), photo(1))
+            val rows = w.pressedFiles(photos, "Look at these", SendPlan.make(photos, "Look at these", null, album))
+            assertEquals(if (album) listOf("album:photo-0.jpg,photo-1.jpg") else listOf("file:photo-0.jpg", "file:photo-1.jpg"), w.files.asked)
+            assertEquals(Status.Unknown, rows[0].status)
+            assertEquals(null, w.sends.notSentOf(rows[0]))
+            assertEquals("the words went once", 1, w.server.asked.size)
+            assertEquals(emptyList<Pair<String, String>>(), w.drafts.given)
+            repeat(20) { yield() }
+            w.sends.retrySend(rows[0].localId).join()
+            assertEquals("nothing sent again", if (album) 1 else 2, w.files.asked.size)
+            w.sends.pending.clear()
+        }
+    }
+
+    /** A file whose lost answer turns out to be a refusal while the next one is going stops the set there. */
+    @Test
+    fun aFileFoundRefusedWhileTheNextGoesStopsTheRest() = runBlocking {
+        val w = World(this)
+        w.sends.recallSends()
+        w.server.journal = { OpStatus(OpState.Failed, error = ProtocolError(ErrorCodes.Forbidden, "Blocked.")) }
+        w.files.answer = { operation ->
+            if (w.files.asked.size == 1) throw OutcomeUnknown(operation)
+            SendReceipt(chat, "r-$operation")
+        }
+        w.files.before = { if (w.files.asked.size == 1) until("the first settled") { w.sends.pending.first().refused } }
+        val photos = List(3) { photo(it) }
+        val rows = w.pressedFiles(photos, "Look at these", SendPlan.make(photos, "Look at these", null, album = false))
+        assertEquals(listOf("file:photo-0.jpg", "file:photo-1.jpg"), w.files.asked)
+        assertEquals(listOf("Blocked.", null, LiveInbox.AFTER_ONE_NOT_SENT), rows.map { it.reason })
+        assertEquals(emptyList<String>(), w.server.asked)
+        assertEquals(listOf(chat to "Look at these"), w.drafts.given)
+        w.sends.pending.clear()
+    }
+
+    /**
+     * The app ended just after any record is written, for a set stopped by a refusal, a set with an uncertain piece, and a refused captioned photo: the next
+     * start sends nothing, and the words are in the draft, on a row, or were answered for.
+     */
+    @Test
+    fun anAppEndedAtAnyPointSendsNothingAgainAndKeepsTheWords() = runBlocking {
+        for ((outcome, count, captioned) in listOf(Triple("refused", 3, false), Triple("unknown", 3, false), Triple("refused", 1, false), Triple("refused", 1, true))) {
+            val w = World(this)
+            w.sends.recallSends()
+            w.firstFile(outcome)
+            // Each record, with whether the words were back in the draft and what had been asked by then.
+            val points = java.util.Collections.synchronizedList(ArrayList<Triple<List<KeptSend>, Boolean, Boolean>>())
+            w.store.wrote = { kept -> points += Triple(kept, w.drafts.given.isNotEmpty(), w.server.asked.isNotEmpty()) }
+            val photos = List(count) { photo(it) }
+            w.pressedFiles(photos, "Look at these", SendPlan.make(photos, "Look at these", AttachmentCaptionSupport(captioned, null), album = false))
+            repeat(20) { yield() }
+            assertTrue("$outcome $count records", points.size >= 2)
+            for ((i, point) in points.toList().withIndex()) {
+                val (kept, back, wordsAsked) = point
+                val next = World(this, kept)
+                // The service's word for each operation, as the first run had it: the first file's outcome, and anything after it unheard of.
+                next.server.journal = { if (outcome == "refused") OpStatus(OpState.Failed, error = refusal.error) else OpStatus(OpState.Unknown) }
+                next.sends.recallSends()
+                if (kept.isNotEmpty()) until("$outcome $count point $i settled") { next.inbox.notices.isNotEmpty() || next.sends.pending.isNotEmpty() }
+                repeat(20) { yield() }
+                val found = next.drafts.given.count { it.second == "Look at these" } + next.sends.pending.count { it.text == "Look at these" }
+                assertTrue("$outcome $count captioned=$captioned point $i: the words are somewhere", found == 1 || found == 0 && (back || wordsAsked))
+                assertEquals("nothing sent again", emptyList<String>(), next.server.asked + next.files.asked)
+                next.sends.pending.clear()
+            }
+            w.sends.pending.clear()
+        }
+    }
+
+    /**
+     * A refused photo's caption is kept until its row goes: an app closed with the row still there gives the words back to the draft at the next start and
+     * says the photo didn't go, asking the server nothing (it is certain). Kept nowhere else, the caption went with the row.
+     */
+    @Test
+    fun aRefusedPhotosCaptionOutlivesTheApp() = runBlocking {
+        for (byServer in listOf(false, true)) {
+            val w = World(this)
+            w.sends.recallSends()
+            if (byServer) w.firstFile("refused") else w.files.allowed = { SendPermission(false, "Too big here.") }
+            val one = listOf(photo(0))
+            val row = w.pressedFiles(one, "From the garden", SendPlan.make(one, "From the garden", AttachmentCaptionSupport(true, null), album = false)).single()
+            assertTrue(row.refused)
+            assertEquals("still on its row, not in the draft", emptyList<Pair<String, String>>(), w.drafts.given)
+            val next = World(this, w.store.sends)
+            next.server.journal = { throw AssertionError("asked about a send that certainly did not go") }
+            next.sends.recallSends()
+            until("the caption is back") { next.drafts.given == listOf(chat to "From the garden") }
+            until("its record gone") { next.store.sends.isEmpty() }
+            assertEquals(listOf(LiveInbox.FILES_NOT_SENT), next.inbox.notices)
+            assertTrue(next.sends.pending.isEmpty())
+            // Dealt with: the server's record of the refusal goes for every device. One the phone refused has none.
+            if (byServer) until("the refusal's record dismissed") { next.server.dismissed == listOf(row.operationId) }
+            repeat(20) { yield() }
+            assertEquals(if (byServer) listOf(row.operationId) else emptyList(), next.server.dismissed)
+            // A draft that can't be filed: the words are Not sent on a row of their own, for the photo's reason.
+            val unfiled = World(this, w.store.sends)
+            unfiled.drafts.files = false
+            unfiled.sends.recallSends()
+            until("Not sent on its row") { unfiled.sends.pending.singleOrNull()?.refused == true }
+            assertEquals(if (byServer) "Blocked." else "Too big here.", unfiled.sends.pending.single().reason)
+            assertEquals(byServer, unfiled.sends.pending.single().refusedOnServer)
+            assertEquals("its record stays with its row", emptyList<String>(), unfiled.server.dismissed)
+            assertEquals("nothing sent", emptyList<String>(), next.server.asked + next.files.asked + unfiled.server.asked + unfiled.files.asked)
+            unfiled.sends.pending.clear()
+            // Removed, the caption goes with the row.
+            w.sends.dismissSend(row.localId).join()
+            assertEquals(emptyList<KeptSend>(), w.store.sends)
+        }
+    }
+
+    /** Retry takes a refused photo's caption with it: once it went nothing is left to give back; a Retry that can't be written down leaves it kept as it was. */
+    @Test
+    fun aRetriedPhotosCaptionIsKeptOnlyWhileItsRowIsNotSent() = runBlocking {
+        val w = World(this)
+        w.sends.recallSends()
+        w.files.allowed = { SendPermission(false, "Not now.") }
+        val one = listOf(photo(0))
+        val row = w.pressedFiles(one, "From the garden", SendPlan.make(one, "From the garden", AttachmentCaptionSupport(true, null), album = false)).single()
+        val kept = w.store.sends
+        assertEquals(listOf("From the garden"), kept.map { it.text })
+        w.files.allowed = { SendPermission(true) }
+        w.store.fails = true
+        w.sends.retrySend(row.localId).join()
+        assertEquals("not sent unwritten", emptyList<String>(), w.files.asked)
+        w.store.fails = false
+        w.sends.keepSends()
+        assertEquals(kept, w.store.sends)
+        w.sends.retrySend(row.localId).join()
+        assertEquals(listOf("file:photo-0.jpg+From the garden"), w.files.asked)
+        until("nothing left to give back") { w.store.sends.isEmpty() }
         w.sends.pending.clear()
     }
 

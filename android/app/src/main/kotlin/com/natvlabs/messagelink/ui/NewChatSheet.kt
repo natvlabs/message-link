@@ -195,8 +195,7 @@ private fun FirstMessage(store: InboxStore, state: NewChatState, contact: Contac
     val settled = state.firstAttempted
     val scope = rememberCoroutineScope()
     val limit = store.firstMessageLimit
-    // In UTF-8 bytes, as the server and Instagram's helper count it (TextLimit), and trimmed, as it is sent.
-    val tooLong = limit > 0 && text.trim().encodeToByteArray().size > limit
+    val tooLong = state.firstTooLong(limit)
     Column(Modifier.padding(horizontal = Grid.margin + 8.dp, vertical = 8.dp).imePadding()) {
         Text("Instagram opens a conversation with its first message. Write it to ${contact.name}:", style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(12.dp))
@@ -221,7 +220,7 @@ private fun FirstMessage(store: InboxStore, state: NewChatState, contact: Contac
                         sending = false
                     }
                 },
-                enabled = !sending && !settled && text.isNotBlank() && limit > 0 && !tooLong && problem == null,
+                enabled = !sending && state.canSendFirst(limit),
             ) { Text("Send") }
         }
     }

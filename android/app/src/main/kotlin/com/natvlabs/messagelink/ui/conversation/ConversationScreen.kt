@@ -882,22 +882,20 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     var reactionsOf by rememberSaveable(chatId) { mutableStateOf<List<String>?>(null) }
     fun startPicking(message: Message, options: MessageActionOptions?) {
         pickedOptions.clear()
-        pickedOptions[message.id] = options
-        picked = setOf(message.id)
+        pickedOptions[message.wholeId] = options
+        picked = pickedAfter(emptySet(), message)
     }
     // A tap while picking: picks or unpicks; unpicking the last one leaves selection mode, as Google Messages does. What a newly picked message offers is
     // asked of the server as the long press asks it, and until it answers the deletes are not offered.
     fun togglePicked(message: Message) {
         val now = picked ?: return
         if (message.note) return
-        if (message.id in now) {
-            picked = (now - message.id).takeIf { it.isNotEmpty() }
-            return
-        }
-        picked = now + message.id
-        if (pickedOptions[message.id] == null) {
-            pickedOptions.remove(message.id)
-            scope.launch { pickedOptions[message.id] = optionsOf(message).await() }
+        val id = message.wholeId
+        val after = pickedAfter(now, message)
+        picked = after
+        if (after != null && id in after && pickedOptions[id] == null) {
+            pickedOptions.remove(id)
+            scope.launch { pickedOptions[id] = optionsOf(message).await() }
         }
     }
     // Messages that went meanwhile (deleted elsewhere, taken back) are no longer picked.
@@ -1375,10 +1373,11 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     }
     // A delete is asked once more: for everyone it cannot be taken back, and the service tells the others.
     deleting?.let { (message, everyone) ->
+        val (title, text) = deleteQuestion(chat.messages, listOf(message.wholeId), everyone)
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text(if (everyone) "Delete for everyone?" else "Delete this message?") },
-            text = { Text(if (everyone) "It's taken back for everyone in the conversation." else "It goes from this conversation on your devices. The others still have it.") },
+            title = { Text(title) },
+            text = { Text(text) },
             confirmButton = { TextButton(onClick = { deleting = null; store.deleteMessages(chatId, listOf(message.id), everyone, counted = false) }, Modifier.testTag("message.delete.confirm")) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
@@ -1386,17 +1385,11 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     // The picked messages' delete, asked once for the lot. Each goes under its own operation, one after another; one whose outcome is not known is never
     // asked again by itself (the service's words for it come as a notice), and the ones that did not go are counted plainly at the end.
     deletingPicked?.let { (ids, everyone) ->
-        val n = ids.size
+        val (title, text) = deleteQuestion(chat.messages, ids, everyone)
         AlertDialog(
             onDismissRequest = { deletingPicked = null },
-            title = { Text(if (n == 1) (if (everyone) "Delete for everyone?" else "Delete this message?") else if (everyone) "Delete $n messages for everyone?" else "Delete $n messages?") },
-            text = {
-                Text(
-                    if (everyone) (if (n == 1) "It's taken back for everyone in the conversation." else "They're taken back for everyone in the conversation.")
-                    else if (n == 1) "It goes from this conversation on your devices. The others still have it."
-                    else "They go from this conversation on your devices. The others still have them.",
-                )
-            },
+            title = { Text(title) },
+            text = { Text(text) },
             confirmButton = {
                 TextButton(onClick = {
                     deletingPicked = null
@@ -1650,7 +1643,7 @@ private fun MessageRow(
         Box(Modifier.fillMaxWidth(), contentAlignment = if (m.outgoing) Alignment.BottomEnd else Alignment.BottomStart) {
             // A picked message's check sits beside it on its open side, in the room every bubble leaves there (Grid.bubbleFarGap); a group's photos carry
             // theirs on their own tiles.
-            val mark = photos == null && picked?.contains(m.id) == true
+            val mark = photos == null && picked?.contains(m.wholeId) == true
             Row(verticalAlignment = Alignment.Bottom, modifier = shift) {
                 if (mark && m.outgoing) {
                     PickMark(Modifier.align(Alignment.CenterVertically), thread)

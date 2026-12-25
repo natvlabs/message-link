@@ -349,7 +349,7 @@ internal class RowDrawing {
                 val one = messageOf(message, chat, status = steps.shown(send.localId, send.status))?.let {
                     it.copy(route = send.route ?: it.route, replyTo = send.replyTo?.let { real -> aliases[real] ?: real }, notSent = parts.notSent(send))
                 } ?: return@flatMap emptyList()
-                val parts = albumOf(message, one)
+                val parts = albumOf(message, one, sending = true)
                 if (send.status != Status.Unconfirmed || send.receiptIds == null) parts
                 else albumWaiting(parts, albumCopies(send.chatId, send.receiptIds!!, server, emptySet()), unconfirmed = true)
             }

@@ -1741,7 +1741,7 @@ class LiveInbox(
         val message = ChatMessage(local, chatId, "", null, at, "", text.ifEmpty { null }, "text", isOutgoing = true, replyToId = replyTo,
             attachments = files.map { (key, f) -> outgoingOf(f, key) })
         val one = messageOf(message, null, status = Status.Sending)?.let { if (via.route != null) it.copy(route = via.route) else it } ?: return emptyList()
-        return albumOf(message, one)
+        return albumOf(message, one, sending = true)
     }
 
     /** Sends [text] to the conversation behind [via] (or what the list shows as [id]); its row is shown under the one id it returns. */
@@ -3121,6 +3121,8 @@ class LiveInbox(
         const val NOT_SENT_BEFORE = "A message you were sending didn't go. Your words are back in its draft."
         /** Why a send the app ended on before it left the phone is Not sent, where its draft can't take its words. */
         const val NOT_SENT_CLOSED = "Message Link closed before it was sent."
+        /** Why a file after one certainly not sent didn't go either: it was never asked. */
+        const val AFTER_ONE_NOT_SENT = "A file before it wasn't sent."
         const val FILES_NOT_SENT = "A photo or file you were sending didn't go. Send it again from its conversation."
         const val FILES_UNSURE = "A photo or file you were sending may not have gone through. Check its conversation."
         /** How long a send waits for a connection: as long as a scheduled message may run late before it is held instead (ScheduledSendEngine). */
