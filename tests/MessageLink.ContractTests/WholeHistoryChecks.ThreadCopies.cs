@@ -233,8 +233,10 @@ internal static partial class WholeHistoryChecks
         history.Timed += (_, line) => lines.Add(line);
         rig.Whole.HoldSync = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var opening = history.OpenAsync(chat);
-        await Until(() => history.Messages.Count == 12 && history.IsShowingSavedHistory, "the saved copy drawn while the read is out");
-        Check(!opening.IsCompleted && history.Status == "Cached history · checking for updates…", "said to be checking");
+        // The status is set just after the rows are drawn, on whatever thread the open is on.
+        await Until(() => history.Messages.Count == 12 && history.IsShowingSavedHistory && history.Status == "Cached history · checking for updates…",
+            "the saved copy drawn, and said to be checking");
+        Check(!opening.IsCompleted, "the read is still out");
         rig.Whole.ReleaseSync();
         await opening;
         Check(history.Messages.Select(row => row.Message.Id).SequenceEqual(Ids("a", 13)) && !history.HasMore,
