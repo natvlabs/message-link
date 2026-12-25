@@ -14,7 +14,7 @@ using MessageLink.Storage;
 namespace MessageLink.App;
 
 // Settings → Storage and backup › Storage: what Message Link keeps on this PC, by kind, with the things that can safely be done
-// about it while the app runs: compacting its own three databases, clearing the pictures kept for quick display, and
+// about it while the app runs: compacting the window's own state and picture cache, clearing the pictures kept for quick display, and
 // clearing the originals kept for saved messages (which Clear pictures leaves alone). Messenger's history is
 // sized and never touched: it is the only copy there is.
 public sealed partial class MainWindow
@@ -27,7 +27,7 @@ public sealed partial class MainWindow
         if (button is not null) button.IsEnabled = false;
         try
         {
-            var sizes = await StorageView.MeasureAsync();
+            var sizes = await StorageView.MeasureAsync(App.Ports.LocalStateStore, App.Ports.MediaCache);
             var savedPhotos = await StorageView.CountSavedPhotosAsync(App.Ports.SavedPhotos);
             if (closed || settingsView is null) return;
             var view = new StorageView(sizes, App.Ports.LocalStateStore, App.Ports.MediaCache, App.Ports.SavedPhotos, savedPhotos, App.Ports.VideoStillsCache, UsesRemoteServer, AskFromScreenAsync);
@@ -62,8 +62,9 @@ internal sealed class StorageView
     private const string PicturesWarning = "Pictures and videos are downloaded again when they're next shown. Some older ones may no longer be available from the service.";
     private const string SavedWarning = "Your saved messages stay saved. Their photos are downloaded again when they're next opened, and any the service no longer has can't be shown.";
 
-    // What a PC that uses a server elsewhere keeps there: the server's page lists it (Storage), and these rows would only read 0 here.
-    private static readonly HashSet<string> OnServer = [StorageUsage.Archive, StorageUsage.Messenger, StorageUsage.Profiles];
+    // What a PC that uses a server elsewhere keeps there: the server's page lists it (Storage). A row for one shows here only where this PC still holds some, from
+    // when it was its own server.
+    private static readonly HashSet<string> OnServer = [StorageUsage.History, StorageUsage.Archive, StorageUsage.Messenger, StorageUsage.Profiles];
 
     private readonly Func<ContentDialog, Task<ContentDialogResult>> ask;
     private readonly bool remote;
@@ -101,10 +102,10 @@ internal sealed class StorageView
     public void Leave() => closed = true;
 
     /// <summary>Measures the data root off the interface thread, and logs what it found.</summary>
-    public static async Task<StorageSizes> MeasureAsync()
+    public static async Task<StorageSizes> MeasureAsync(ICompactableStore? state, ICompactableStore? media)
     {
         var watch = Stopwatch.StartNew();
-        var measured = await Task.Run(() => StorageUsage.Measure(AppPaths.DataRoot));
+        var measured = await Task.Run(() => StorageUsage.Measure(AppPaths.DataRoot, state, media));
         AppLog.Write(measured.LogLine(watch.ElapsedMilliseconds));
         return measured;
     }
@@ -123,7 +124,7 @@ internal sealed class StorageView
         table.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         table.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         var row = 0;
-        foreach (var (key, name) in StorageUsage.Order.Where(kind => !remote || !OnServer.Contains(kind.Key)))
+        foreach (var (key, name) in StorageUsage.Order.Where(kind => !remote || !OnServer.Contains(kind.Key) || sizes[kind.Key] > 0))
         {
             table.RowDefinitions.Add(new() { Height = GridLength.Auto });
             // Smaller and quieter than the name it follows, so the longest name and its note still fit on the one line.
@@ -184,7 +185,7 @@ internal sealed class StorageView
         {
             if (!rows.TryGetValue(bucket.Key, out var row)) continue;
             row.Size.Text = BackupSettings.Size(bucket.Bytes);
-            row.Freeable.Text = StorageUsage.Compactable.Contains(bucket.Key) && bucket.Reclaimable >= OneMegabyte
+            row.Freeable.Text = bucket.Reclaimable >= OneMegabyte
                 ? $" · {BackupSettings.Size(bucket.Reclaimable)} can be freed" : "";
         }
         total.Text = BackupSettings.Size(measured.Buckets.Where(bucket => rows.ContainsKey(bucket.Key)).Sum(bucket => bucket.Bytes));
@@ -209,7 +210,7 @@ internal sealed class StorageView
         AppLog.Write($"storage compact result={outcome} state_before_kb={Kb(stateResult.Before)} state_after_kb={Kb(stateResult.After)} " +
             $"media_before_kb={Kb(mediaResult.Before)} media_after_kb={Kb(mediaResult.After)} ms={watch.ElapsedMilliseconds}");
         var freed = results.Sum(result => Math.Max(0, result.Before - result.After));
-        var measured = await MeasureAsync();
+        var measured = await MeasureAsync(state, media);
         working = false;
         if (closed) return;
         Apply(measured, outcome switch
@@ -233,7 +234,7 @@ internal sealed class StorageView
         AppLog.Write(cleared.LogLine(watch.ElapsedMilliseconds));
         // The picture cache is what the button promises; stills it could not reach are said beside what was freed, not in place of it.
         if (cleared.MediaFailure is not null) message = "The pictures couldn't be cleared. Try again later.";
-        var measured = await MeasureAsync();
+        var measured = await MeasureAsync(state, media);
         working = false;
         if (closed) return;
         var freed = $"Freed {BackupSettings.Size(Math.Max(0, before - measured[StorageUsage.Media]))}.";
@@ -259,7 +260,7 @@ internal sealed class StorageView
             AppLog.Write($"storage saved photos clear failed reason={e.GetType().Name} ms={watch.ElapsedMilliseconds}");
             message = "The saved photos couldn't be cleared. Try again later.";
         }
-        var measured = await MeasureAsync();
+        var measured = await MeasureAsync(state, media);
         savedCount = await CountSavedPhotosAsync(savedPhotos);
         working = false;
         if (closed) return;

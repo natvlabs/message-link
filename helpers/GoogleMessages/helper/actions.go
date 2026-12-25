@@ -12,6 +12,9 @@ import (
 // The phone's own row of six. Its smile+ picker sends any other emoji too, so any one emoji is taken (oneEmoji).
 var commonReactions = []string{"👍", "❤️", "😂", "😮", "😢", "👎"}
 
+// The emoji Unicode files under punctuation, math signs or letters rather than symbols.
+const emojiByName = "\u203C\u2049\u2139\u2194\u25FB\u25FC\u25FD\u25FE\u2934\u2935\u3030\u303D"
+
 // oneEmoji reports whether key is an emoji and nothing that reads as words: no letter, space or control, a digit, # or * only as a keycap's
 // base, and at least one emoji symbol. A reaction that were words would reach the other person as a text. The app checks it is a single
 // grapheme as well; this is the helper's own bound.
@@ -22,6 +25,10 @@ func oneEmoji(key string) bool {
 	keycap := strings.ContainsRune(key, '\u20E3')
 	symbol := keycap
 	for _, r := range key {
+		if strings.ContainsRune(emojiByName, r) {
+			symbol = true
+			continue
+		}
 		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.IsLetter(r) || (unicode.IsDigit(r) && !keycap) {
 			return false
 		}

@@ -279,4 +279,5 @@ public sealed class SqlitePrivateStateStore(string path, IStateProtector protect
         try { return await Task.Run(() => StoreCompaction.Run(path, Open, "VACUUM"), CancellationToken.None); }
         finally { gate.Release(); }
     }
+    public long Reclaimable() => SqliteFileHeader.Reclaimable(path);
 }

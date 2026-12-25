@@ -11,23 +11,21 @@ namespace MessageLink.App.Views;
 // Choosing one is the whole gesture.
 internal sealed class ReactionEmojiPicker
 {
-    private readonly PrivateState? state;
+    private readonly EmojiPreferences preferences;
     private readonly Action<string> choose;
     private readonly TextBox search = ComposerPicker.SearchBox("Search emoji");
     private readonly GridView grid;
     private readonly TextBlock status = ComposerPicker.Status();
     private readonly StackPanel categories = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
     private readonly List<ToggleButton> tabs = [];
-    private string[] recents = [];
-    private string? profile;
-    private int tone, category = 1;
+    private int category = 1;
     private bool settingCategory;
 
     internal FrameworkElement Content { get; }
 
     internal ReactionEmojiPicker(PrivateState? state, Action<string> choose)
     {
-        this.state = state;
+        preferences = new(state);
         this.choose = choose;
         grid = ComposerPicker.Tiles(240, """
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
@@ -62,16 +60,8 @@ internal sealed class ReactionEmojiPicker
     // Recents and tone from the composer's picker; the panel shows Smileys until they are read, and Recent after when there are any.
     internal async Task LoadAsync()
     {
-        if (state is null) return;
-        try
-        {
-            profile = await state.ProfileAsync();
-            if (profile is null) return;
-            recents = EmojiRecents.Clean(await state.ReadAsync<string[]>(profile, "preferences", "emoji-recents"));
-            tone = Math.Clamp(await state.ReadAsync<int>(profile, "preferences", "emoji-tone"), 0, EmojiCatalog.ToneCount - 1);
-        }
-        catch (Exception) { recents = []; tone = 0; }
-        if (recents.Length > 0 && (search.Text ?? "").Trim().Length == 0) category = 0;
+        if (!await preferences.LoadAsync()) return;
+        if (preferences.Recents.Count > 0 && (search.Text ?? "").Trim().Length == 0) category = 0;
         Refresh();
     }
 
@@ -111,7 +101,7 @@ internal sealed class ReactionEmojiPicker
         }
         else if (category == 0)
         {
-            foreach (var glyph in recents) choices.Add(new EmojiChoice(glyph, EmojiCatalog.Find(glyph)?.Name ?? "Recent emoji"));
+            foreach (var glyph in preferences.Recents) choices.Add(new EmojiChoice(glyph, EmojiCatalog.Find(glyph)?.Name ?? "Recent emoji"));
             if (choices.Count == 0) note = "Emoji you use will show up here.";
         }
         else foreach (var emoji in EmojiCatalog.Groups[category - 1].Emoji) choices.Add(Present(emoji));
@@ -123,17 +113,11 @@ internal sealed class ReactionEmojiPicker
         settingCategory = false;
     }
 
-    private EmojiChoice Present(CatalogEmoji emoji) => new(EmojiCatalog.WithTone(emoji, tone), emoji.Name);
+    private EmojiChoice Present(CatalogEmoji emoji) => new(EmojiCatalog.WithTone(emoji, preferences.Tone), emoji.Name);
 
     private void Choose(string glyph)
     {
-        recents = EmojiRecents.Add(recents, glyph);
-        if (state is not null && profile is not null) _ = SaveRecentsAsync(state, profile, recents);
+        _ = preferences.UseAsync(glyph);
         choose(glyph);
-    }
-
-    private static async Task SaveRecentsAsync(PrivateState state, string profile, string[] recents)
-    {
-        try { await state.WriteAsync(profile, "preferences", "emoji-recents", recents); } catch { }
     }
 }

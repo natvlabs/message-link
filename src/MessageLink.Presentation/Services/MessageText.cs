@@ -89,7 +89,7 @@ public static class MessageText
         if (position < value.Length) runs.Add(new(value[position..], null, bold, italic, code, strike));
     }
     // An address written in [text] from [from] on, and where it ends: the punctuation after one, and the brackets closed after it that it never opened, belong to
-    // the sentence around it. Asked again further on, it counts only the brackets since, so a line of many pieces is read in one pass.
+    // the sentence around it, in whichever order they come. Asked again further on, it counts only the brackets since, so a line of many pieces is read in one pass.
     internal sealed class WrittenAddress(string text, int from)
     {
         private readonly int from = from;
@@ -100,9 +100,14 @@ public static class MessageText
         {
             for (; read < to; read++)
                 switch (text[read]) { case ')': round++; break; case '(': round--; break; case ']': square++; break; case '[': square--; break; }
-            while (to > from && text[to - 1] is '.' or ',' or ';' or ':' or '!' or '?') to--;
-            for (var extra = round; extra > 0 && to > from && text[to - 1] == ')'; extra--) to--;
-            for (var extra = square; extra > 0 && to > from && text[to - 1] == ']'; extra--) to--;
+            for (var (rounds, squares) = (round, square); to > from; to--)
+                switch (text[to - 1])
+                {
+                    case '.' or ',' or ';' or ':' or '!' or '?': break;
+                    case ')' when rounds > 0: rounds--; break;
+                    case ']' when squares > 0: squares--; break;
+                    default: return to;
+                }
             return to;
         }
     }

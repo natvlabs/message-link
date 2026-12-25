@@ -30,7 +30,7 @@ public static class AppShortcuts
         ("Enter / Shift+Enter", "Send / new line"),
         ("Up", "Edit your last message, when the message box is empty"),
         ("Alt+Down", "Change service, while writing in a linked conversation"),
-        ("Ctrl+V", "Paste a photo"),
+        ("Ctrl+V", "Paste a photo or files"),
         ("Ctrl+Shift+R", "Record a voice message, or stop recording"),
         ("Win+.", "Windows emoji panel"),
         ("Ctrl+Shift+Enter", "Send later"),

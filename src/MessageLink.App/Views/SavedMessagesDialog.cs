@@ -4,7 +4,6 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Markup;
 using MessageLink.Presentation.Services;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace MessageLink.App.Views;
 
@@ -197,8 +196,7 @@ internal sealed class SavedMessagesView : Grid
         copy.Click += (_, _) =>
         {
             if (Selected?.Message is not { Text: not null } message) return;
-            try { var data = new DataPackage(); data.SetText(MessageText.PlainText(message)); Clipboard.SetContent(data); }
-            catch { status.Text = "Could not copy this message. Try again."; }
+            if (!Services.ClipboardText.Copy(MessageText.PlainText(message))) status.Text = "Could not copy this message. Try again.";
         };
         remove.Click += async (_, _) => { if (Selected is { } selected) await RemoveAsync(selected); };
         Refresh();

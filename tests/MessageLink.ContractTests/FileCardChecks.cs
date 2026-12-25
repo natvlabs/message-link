@@ -55,6 +55,8 @@ internal static class FileCardChecks
 
         SharedContactCards();
         ReusedBubbleMedia();
+        CallCardRecording();
+        SavesAgain();
     }
 
     // Fixtures/contact-card-cases.json, which the phone's SharedContactTest reads too; and what only the PC shows, a card's numbers and addresses.
@@ -136,5 +138,41 @@ internal static class FileCardChecks
         Console.WriteLine("PASS A reused bubble's videos, files and recordings take their refreshed attachments in the rebuild's order; only the current player's failure stops playback");
     }
 
-    private static void Check(bool value) { if (!value) throw new Exception("File card assertion failed"); }
+    // The card of a call that is its whole conversation is drawn again at every change to that conversation: read here or
+    // on a phone, a transcript come in, a reconnect. The recording in it goes on playing through those.
+    private static void CallCardRecording()
+    {
+        var recording = new MessageAttachment("voicemail", "audio", "audio/mpeg", 10, false, false, true, Id: "gvoice-voicemail:one");
+        var unread = new ChatMessage("one", "gvoice:test:call", "caller", null, DateTimeOffset.UtcNow, "1", "Voicemail:", "text", false, false, false,
+            null, null, [recording], [], new(null, null, null, null, new Dictionary<string, bool?>())) { CallKind = "voicemail" };
+        Check(BubbleMedia.SameRecording(unread, unread));
+        Check(BubbleMedia.SameRecording(unread, unread with { Text = "Voicemail: hello", Attachments = [recording with { Name = "Voicemail.mp3", Size = 20 }] }));
+        // Another call, another conversation, another recording, or none to go on with.
+        Check(!BubbleMedia.SameRecording(unread, unread with { Id = "two" }) && !BubbleMedia.SameRecording(unread, unread with { ChatId = "gvoice:test:other" }));
+        Check(!BubbleMedia.SameRecording(unread, unread with { Attachments = [recording with { Id = "gvoice-voicemail:two" }] }));
+        Check(!BubbleMedia.SameRecording(unread, unread with { Attachments = [] }) && !BubbleMedia.SameRecording(unread with { Attachments = [] }, unread));
+        Check(!BubbleMedia.SameRecording(null, unread) && !BubbleMedia.SameRecording(unread, null) && !BubbleMedia.SameRecording(null, null));
+        Console.WriteLine("PASS A voicemail's card keeps its player while its conversation refreshes, and takes a new one for another recording");
+    }
+
+    // A file or recording drawn while its service was away offers its save once the service is back.
+    private static void SavesAgain()
+    {
+        var file = new MessageAttachment("lease.pdf", "file", "application/pdf", 10, false, false, false, Id: "file");
+        var (connected, asked) = (false, 0);
+        var offer = new SaveOffer(file, _ => { asked++; return connected; });
+        Check(!offer.CanSave && !offer.Update(file) && !offer.CanSave);
+        connected = true;
+        Check(offer.Update(file) && offer.CanSave);
+        // Offered, it stays so through a disconnect and is not asked again for the same file.
+        connected = false;
+        asked = 0;
+        Check(!offer.Update(file) && offer.CanSave && asked == 0);
+        // A refreshed file is the one saved from then on.
+        connected = true;
+        Check(offer.Update(file with { Name = "Lease 2027.pdf" }) && offer.Attachment.Name == "Lease 2027.pdf" && offer.CanSave && asked == 1);
+        Console.WriteLine("PASS A file drawn while its service was away offers its save again when its row next refreshes");
+    }
+
+    private static void Check(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) { if (!value) throw new Exception($"File card assertion failed at line {line}"); }
 }

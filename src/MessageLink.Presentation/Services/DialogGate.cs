@@ -28,6 +28,13 @@ public sealed class DialogGate
         return lease;
     }
 
+    /// <summary>Shows one dialog, holding the lease only while it is open. Null, with nothing shown, while another dialog is.</summary>
+    public async Task<TResult?> ShowAsync<TResult>(object owner, Func<Task<TResult>> show) where TResult : struct
+    {
+        using var lease = TryTake(owner);
+        return lease is null ? null : await show();
+    }
+
     private void Release(Lease lease)
     {
         // A lease disposed twice, or after the gate moved on, releases nothing it does not hold.

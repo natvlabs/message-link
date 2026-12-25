@@ -370,7 +370,14 @@ public sealed class MediaTile<TPicture> : IMediaNewsListener where TPicture : cl
         {
             if (!operation.IsCancellationRequested)
             {
-                if (PendingState() is { } phone) { ShowPending(phone); return; }
+                if (PendingState() is { } phone)
+                {
+                    // Its service was still connecting, or the server link was lost: the read never reached what would have fetched the photo, so the
+                    // recovery asks again (ProviderRecovered). Any other answer would be the same again.
+                    needsLoad = MediaAnswers.WaitReason(ex) is not null || ex.Failure == BackendFailure.Unavailable;
+                    ShowPending(phone);
+                    return;
+                }
                 if (MediaAnswers.WaitReason(ex) is { } reason && waitingTries < WaitingRetryDelays.Length)
                 {
                     // The provider is still connecting, or renewing its sign-in. Wait and try again a bounded number of
@@ -400,9 +407,17 @@ public sealed class MediaTile<TPicture> : IMediaNewsListener where TPicture : cl
         }
         catch (InvalidOperationException unavailable) when (MediaAnswers.IsUnavailable(unavailable) && !operation.IsCancellationRequested)
         {
-            // The phone's own state first, as for every other failure: a photo it is still downloading is not gone.
-            if (PendingState() is { } phone) { ShowPending(phone); return; }
-            if (MediaAnswers.Judge(unavailable, attachment.Id, HandedOut()) == MediaAnswers.Verdict.NotYet) ShowNotYet(began);
+            var early = MediaAnswers.Judge(unavailable, attachment.Id, HandedOut()) == MediaAnswers.Verdict.NotYet;
+            // The phone's own state first, as for every other failure: a photo it is still downloading is not gone. One whose message
+            // wasn't handed out yet asks again when it is.
+            if (PendingState() is { } phone)
+            {
+                notYet = needsLoad = early;
+                if (early) Watch();
+                ShowPending(phone);
+                if (!early) return;
+            }
+            else if (early) ShowNotYet(began);
             else { NoteFailure("media_unavailable", began); ShowGone(); }
             // Its message was handed out while this read was under way: ask again rather than wait for news that has come.
             if (heardDuringLoad) _ = RetryWhenReadyAsync(NewsSettle);

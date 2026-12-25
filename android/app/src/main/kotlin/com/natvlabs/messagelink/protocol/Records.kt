@@ -397,13 +397,17 @@ fun isReactionEmoji(key: String): Boolean {
     var i = 0
     while (i < key.length) {
         val c = key.codePointAt(i)
+        i += Character.charCount(c)
+        if (c in EmojiByName) { symbol = true; continue }
         if (Character.isWhitespace(c) || Character.isSpaceChar(c) || Character.isISOControl(c) || Character.isLetter(c)) return false
         if (Character.isDigit(c) && !keycap) return false
         if (Character.getType(c) == Character.OTHER_SYMBOL.toInt()) symbol = true
-        i += Character.charCount(c)
     }
     return symbol
 }
+
+/** The emoji Unicode files under punctuation, math signs or letters rather than symbols: ‼ ⁉ ℹ ↔ ◻ ◼ ◽ ◾ ⤴ ⤵ 〰 〽. */
+private val EmojiByName = setOf(0x203C, 0x2049, 0x2139, 0x2194, 0x25FB, 0x25FC, 0x25FD, 0x25FE, 0x2934, 0x2935, 0x3030, 0x303D)
 @Serializable data class ReplyParams(val clientOpId: String, val chatId: String, val messageId: String, val text: String)
 @Serializable data class DeleteParams(val clientOpId: String, val chatId: String, val messageId: String, val forEveryone: Boolean)
 @Serializable data class EditParams(val clientOpId: String, val chatId: String, val messageId: String, val originalText: String?, val text: String)

@@ -9,13 +9,13 @@ internal static class LeaveChecks
     private static readonly TimeSpan Hidden = TimeSpan.FromMinutes(10);
     private static LeaveFacts Idle => LeaveFacts.Quiet(TimeSpan.FromMinutes(30));
 
-    public static Task RunAsync()
+    public static async Task RunAsync()
     {
         Table();
         Answered();
         Gate();
+        await ShownAsync();
         Source();
-        return Task.CompletedTask;
     }
 
     private static void Table()
@@ -105,6 +105,28 @@ internal static class LeaveChecks
         try { using var lease = gate.TryTake(main); throw new InvalidOperationException(); } catch (InvalidOperationException) { }
         Check(!gate.IsHeld && changes.SequenceEqual([true, false, true, false, true, false]));
         Console.WriteLine("PASS Dialogs: one at a time across every window, released by its lease whatever happens");
+    }
+
+    // One dialog of several, with work between them: the lease is held while one is on screen and not otherwise.
+    private static async Task ShownAsync()
+    {
+        var gate = new DialogGate();
+        var changes = new List<bool>();
+        gate.Changed += changes.Add;
+        var open = new TaskCompletionSource<int>();
+        var showing = gate.ShowAsync("export", () => open.Task);
+        Check(gate.IsHeldBy("export") && !showing.IsCompleted, "a dialog on screen held nothing");
+        // Another meanwhile is not shown, and is told so rather than failing.
+        var shown = 0;
+        Check(await gate.ShowAsync("other", () => { shown++; return Task.FromResult(2); }) is null && shown == 0 && gate.IsHeldBy("export"));
+        open.SetResult(1);
+        Check(await showing == 1 && !gate.IsHeld, "the dialog closed and still held");
+        // What runs between two dialogs leaves the others free.
+        using (var between = gate.TryTake("other")) Check(between is not null);
+        // One that cannot be shown lets the next one open.
+        try { await gate.ShowAsync<int>("export", () => throw new InvalidOperationException()); Check(false); } catch (InvalidOperationException) { }
+        Check(await gate.ShowAsync("export", () => Task.FromResult(3)) == 3 && !gate.IsHeld && changes.Count(held => held) == changes.Count(held => !held));
+        Console.WriteLine("PASS Dialogs: a run of them holds the lease only while each is on screen, and shows none over another");
     }
 
     // The Windows half: every way of leaving asks the rule, the facts are read in one place, and every dialog takes the

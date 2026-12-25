@@ -392,6 +392,11 @@ internal static class StandaloneChecks
             Check(MessageLink.Presentation.Services.PhotoPresentation.Captions(message) == "");
             Check(MessageLink.Presentation.Services.PhotoPresentation.Captions(message with { Text = "", Attachments = [message.Attachments[0], message.Attachments[0]] }) == "At the lake");
             Check(MessageLink.Presentation.Services.PhotoPresentation.Captions(message with { Text = "", IsDeleted = true }) == "");
+            // Only the very words already shown are left out, never a caption that is a piece of them.
+            const string Said = "Dinner with the kids at the pier";
+            MessageLink.Core.Messaging.MessageAttachment Captioned(string caption) => message.Attachments[0] with { Caption = caption };
+            Check(MessageLink.Presentation.Services.PhotoPresentation.Captions(message with { Text = Said, Attachments = [Captioned(Said), Captioned("kids"), Captioned($" {Said} "), Captioned("kids"), Captioned("the pier")] }) == "kids\nthe pier");
+            Check(MessageLink.Presentation.Services.PhotoPresentation.Captions(message with { Text = "", Attachments = [Captioned(Said), Captioned("kids")] }) == Said + "\nkids");
             Check(MessageLink.Presentation.Services.PhotoPresentation.Captions(message with { Text = "", IsHidden = true }) == "");
             Check(MessageLink.Presentation.Services.PhotoPresentation.Captions(message with { Text = "", Attachments = [message.Attachments[0] with { Caption = null, Description = "Link description" }] }) == "");
             var chat = new MessageLink.App.Services.GoogleMessages.GoogleChat("2", "Synthetic", [], "", DateTimeOffset.UtcNow, false, false);

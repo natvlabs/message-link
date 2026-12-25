@@ -4,8 +4,9 @@ using MessageLink.Presentation.Services;
 
 internal static class SharedContentChecks
 {
-    public static Task RunAsync()
+    public static async Task RunAsync()
     {
+        await NotYetAsync();
         var photo = new MessageAttachment("photo", "img", "image/jpeg", null, false, false, false, "photo-id");
         var link = photo with { Link = "https://example.com/share", Name = "Shared post" };
         var audio = photo with { Type = "audio", MimeType = "audio/mpeg", IsVoiceNote = true };
@@ -51,7 +52,53 @@ internal static class SharedContentChecks
         foreach (var scope in new[] { "gvoice:", "messenger:account:bad:", null }) several.Observe(new(RealtimeKind.Connected, Scope: scope));
         Check(connected.Count == 4);
         Console.WriteLine("PASS Connection health isolates accounts and reports only confirmed outgoing sends");
-        return Task.CompletedTask;
+    }
+    // A service that answers "not yet" while the dialog reads back: earlier items stay on offer from the same place, and
+    // only the person's own press asks again.
+    private static async Task NotYetAsync()
+    {
+        var row = new ChatMessage("m", "messenger:test", "sender", null, DateTimeOffset.UtcNow, "1", null, "text", false, false, false,
+            null, null, [], [], new(null, null, null, null, new Dictionary<string, bool?>()));
+        Page<ChatMessage> notYet = new([], true, null, null), last = new([row], false, null, null);
+        Page<ChatMessage> Good(string cursor) => new([row], true, cursor, null);
+        var answers = new Queue<Page<ChatMessage>>([Good("c1"), notYet, notYet, Good("c2"), last]);
+        var asked = new List<string?>();
+        var pages = new SharedContentPages();
+        // As the dialog reads: false when nothing was asked.
+        async Task<bool?> ReadAsync(bool byItself)
+        {
+            if (!pages.MayRead(byItself)) return null;
+            asked.Add(pages.Cursor);
+            await Task.Yield();
+            return pages.Take(answers.Dequeue());
+        }
+        Check(!pages.MayRead(false) && pages.Take(answers.Dequeue()) && pages is { HasMore: true, Cursor: "c1" });
+        Check(await ReadAsync(byItself: true) == false && pages is { HasMore: true, Cursor: "c1" });
+        // The grid still has room and the person still scrolls: neither asks the service again.
+        for (var fill = 0; fill < 5; fill++) Check(await ReadAsync(byItself: true) is null);
+        Check(asked.SequenceEqual(["c1"]));
+        // One press, one request, from the same place; then what came lets the dialog read on.
+        Check(await ReadAsync(byItself: false) == false && await ReadAsync(byItself: true) is null);
+        Check(await ReadAsync(byItself: false) == true && pages is { HasMore: true, Cursor: "c2" });
+        Check(await ReadAsync(byItself: true) == true && pages.HasMore == false && await ReadAsync(byItself: false) is null);
+        Check(asked.SequenceEqual(["c1", "c1", "c1", "c2"]));
+        // The newest page itself can be "not yet".
+        var opened = new SharedContentPages();
+        Check(!opened.Take(notYet) && opened is { HasMore: true, Cursor: null } && !opened.MayRead(true) && opened.MayRead(false));
+        // An end is an end: nothing more, the same place again, or rows with no way further back.
+        foreach (var end in new Page<ChatMessage>[] { new([], false, null, null), new([row], true, null, null) })
+        {
+            var ended = new SharedContentPages();
+            Check(ended.Take(end) && !ended.HasMore);
+        }
+        var repeated = new SharedContentPages();
+        Check(repeated.Take(Good("c1")) && repeated.Take(Good("c1")) && !repeated.HasMore);
+        // The open conversation's window keeps the place itself.
+        opened.Follow(true);
+        Check(opened.MayRead(true));
+        opened.Follow(false);
+        Check(!opened.MayRead(false));
+        Console.WriteLine("PASS Shared content keeps offering earlier items after a \"not yet\", and asks again only when pressed");
     }
     // What the Media tab shows: each picture once, newest first, under its day's heading, whatever messages carry it.
     private static void Gallery(ChatMessage message)
@@ -126,5 +173,5 @@ internal static class SharedContentChecks
         public override bool Equals(object? other) => other is Counted counted && Equals(counted);
         public override int GetHashCode() => Id;
     }
-    private static void Check(bool value) { if (!value) throw new InvalidOperationException("Shared content contract failed."); }
+    private static void Check(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) { if (!value) throw new InvalidOperationException($"Shared content contract failed at line {line}."); }
 }

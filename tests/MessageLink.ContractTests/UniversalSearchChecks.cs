@@ -59,6 +59,21 @@ internal static class UniversalSearchChecks
         Check(catalog.Search(new("birthday", SearchKind.Messages), default).Count == 0);
         Pass("account reconnect rejects late old reads and profile changes discard the session index");
 
+        // Every service the search window offers as a filter finds its own messages and no other's.
+        var everyone = new LocalSearchCatalog();
+        var mine = new FakeTokens("test");
+        var all = everyone.SetProfile(await ProfileEpochs.ReadAsync(mine));
+        foreach (var service in ServiceTags.All.Where(service => service != ServiceTags.GoogleMessages))
+        {
+            var own = Chat(service.Prefix + "a", service.Name, "Friend");
+            everyone.Observe([own], all);
+            everyone.Observe([Message(own.Id, "said", 0)], all);
+        }
+        var filtered = new UniversalSearchBackend(new Archive([]), everyone, mine);
+        foreach (var service in ServiceTags.All.Where(service => service != ServiceTags.GoogleMessages))
+            Check((await filtered.SearchAsync(new("hello", SearchKind.Messages, Filters: new(Service: service.Name)))).Items.Single().Chat.Network == service.Name);
+        Pass("each service's filter, Hermes included, finds its own messages loaded this session");
+
         tokens.Value = "test"; generation = catalog.SetProfile(await ProfileEpochs.ReadAsync(tokens));
         var messenger = Chat("messenger:b", "Messenger", "Friend");
         catalog.Observe([messenger], generation);

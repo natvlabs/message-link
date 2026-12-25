@@ -74,7 +74,7 @@ class SharedLinksTest {
         }
         val fixture = File("../../tests/MessageLink.ContractTests/Fixtures/link-end-cases.json")
         val cases = Json.parseToJsonElement(fixture.readText()).jsonObject.getValue("cases").jsonArray.map { it.jsonObject }
-        assertTrue(cases.size >= 14)
+        assertTrue(cases.size >= 21)
         for (case in cases) {
             val name = case.getValue("case").jsonPrimitive.content
             val words = text(case.getValue("words"))

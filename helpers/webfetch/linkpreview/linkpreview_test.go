@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"messagelink.local/webfetch"
 )
@@ -24,6 +25,44 @@ func testResponse(req *http.Request, status int, mime, body string) *http.Respon
 	return &http.Response{
 		StatusCode: status, Header: http.Header{"Content-Type": {mime}},
 		Body: io.NopCloser(strings.NewReader(body)), Request: req,
+	}
+}
+
+// The app draws the same ends (Fixtures/link-end-cases.json in the contract harness).
+func TestFirstAddress(t *testing.T) {
+	for _, tc := range []struct{ text, want string }{
+		{"look at https://example.test/article?ref=share&item=5", "https://example.test/article?ref=share&item=5"},
+		{"See https://example.test/a. and https://example.test/b", "https://example.test/a"},
+		{"ends in a question https://example.test/x?", "https://example.test/x"},
+		{"No address in this synthetic message", ""},
+		{"mailto:synthetic@example.test", ""},
+		{"ftp://example.test/file", ""},
+		{"file:///synthetic/local.jpg", ""},
+		{"https://user:pass@example.test/x", ""},
+		{"https://user:pass@example.test/x https://example.test/y", "https://example.test/y"},
+		// Brackets that close the sentence rather than the address, before its punctuation or after it.
+		{"(see https://example.test/a)", "https://example.test/a"},
+		{"A shared link: (https://example.test/a).", "https://example.test/a"},
+		{"(https://example.test/wiki/Thing_(disambiguation))", "https://example.test/wiki/Thing_(disambiguation)"},
+		{"(See https://example.test/a.)", "https://example.test/a"},
+		{"(Is it https://example.test/a?)", "https://example.test/a"},
+		{"[(https://example.test/a)]", "https://example.test/a"},
+		{"([https://example.test/a])", "https://example.test/a"},
+		{"{See https://example.test/a.}", "https://example.test/a"},
+		{"(See https://example.test/a(b).)", "https://example.test/a(b)"},
+		{"https://example.test/a((b)", "https://example.test/a((b)"},
+		{"[See https://[::1].]", "https://[::1]"},
+	} {
+		if got := FirstAddress(tc.text); got != tc.want {
+			t.Errorf("%q gave %q, wanted %q", tc.text, got, tc.want)
+		}
+	}
+	started := time.Now()
+	if got := FirstAddress("https://example.test/a" + strings.Repeat(".)", 200_000)); got != "https://example.test/a" {
+		t.Errorf("a long ending gave %d characters", len(got))
+	}
+	if took := time.Since(started); took > time.Second {
+		t.Errorf("a long ending took %v", took)
 	}
 }
 

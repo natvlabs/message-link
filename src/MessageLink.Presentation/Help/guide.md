@@ -93,7 +93,7 @@ Press <kbd>Ctrl+/</kbd> to see the shortcuts in Message Link. Main window shortc
 | <kbd>Up</kbd> | Edit your last message, when the message box is empty |
 | <kbd>Esc</kbd> | Cancel a reply, an edit or a recording |
 | <kbd>Alt+Down</kbd> | Change service, while writing in a merged conversation |
-| <kbd>Ctrl+V</kbd> | Paste a photo |
+| <kbd>Ctrl+V</kbd> | Paste a photo or files |
 | <kbd>Ctrl+Shift+R</kbd> | Record a voice message, or stop recording |
 | <kbd>Win+.</kbd> | Windows emoji panel |
 
@@ -473,6 +473,7 @@ Match word beginnings in any order, ignoring case and accents. “rest caf” fi
 - For **Google Messages**, your server downloads older texts into an encrypted search archive in the background. Search works even with the phone offline.
 - For **Messenger**, search covers all history Message Link keeps. If a search matches more than fits, it shows the newest matches and says so. Narrow it to find older ones.
 - For **Google Voice and Instagram**, search covers loaded messages, recent conversations Message Link keeps and Voice call records. You can't jump beyond a chat's newest 1,000 messages.
+- For **Hermes**, search covers only messages loaded since Message Link started.
 
 Opening results never marks conversations read.
 

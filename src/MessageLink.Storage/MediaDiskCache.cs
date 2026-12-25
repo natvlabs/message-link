@@ -6,7 +6,7 @@ using MessageLink.Core.Services;
 namespace MessageLink.Storage;
 
 // Separate, expendable database: media eviction cannot remove drafts or account state.
-public sealed class MediaDiskCache(string path, IStateProtector protector, long capacity = 512L * 1024 * 1024)
+public sealed class MediaDiskCache(string path, IStateProtector protector, long capacity = 512L * 1024 * 1024) : ICompactableStore
 {
     public VideoDiskCache Videos { get; } = new(path + ".videos.db", protector);
 
@@ -335,6 +335,8 @@ public sealed class MediaDiskCache(string path, IStateProtector protector, long 
         }
         finally { writes.Release(); }
     }
+
+    public long Reclaimable() => SqliteFileHeader.Reclaimable(path);
 
     /// <summary>Gives the cache's free pages back to the disk (incremental vacuum), as one change. A cache made
     /// before it could vacuum incrementally is rewritten once so that it can.</summary>

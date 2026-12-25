@@ -15,13 +15,14 @@ public static class PhotoPresentation
         // aspect ratio, rather than centering a short screenshot in a 140px-tall gray box.
         return aspect <= 280d / 220 ? (220, 220 * aspect) : (280 / aspect, 280);
     }
-    // Provider message text remains authoritative. Filenames and link descriptions are not captions.
+    // Provider message text remains authoritative: a caption is left out where it is the very words already shown, as on the phone
+    // (albumOf), and not where it is only a piece of them. Filenames and link descriptions are not captions.
     public static string Captions(ChatMessage message)
     {
         if (message.IsDeleted || message.IsHidden) return "";
         var body = MessageText.PlainText(message).Trim();
         return string.Join("\n", message.Attachments.Select(a => MessageText.PlainText(a.Caption ?? "").Trim())
-            .Where(c => c.Length > 0 && !body.Contains(c, StringComparison.Ordinal))
+            .Where(c => c.Length > 0 && c != body)
             .Distinct(StringComparer.Ordinal));
     }
 

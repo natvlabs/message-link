@@ -92,7 +92,7 @@ internal static class AttachmentHoldsChecks
         var preparing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var staging = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var staged = new List<string>();
-        var paste = AttachmentPaste.StageAsync(holds.Begin, () => reading.Task, file => file.EndsWith(".gif"), async files =>
+        var paste = AttachmentPaste.StageAsync(holds.Begin, () => reading.Task, TypeOf, false, async files =>
         {
             staging.SetResult();
             await preparing.Task;
@@ -108,17 +108,20 @@ internal static class AttachmentHoldsChecks
         Console.WriteLine("PASS A paste holds its composer from the paste until what it copied is staged, so its window cannot close while it is read");
     }
 
-    // What a paste stages, and that its hold ends however it ends: several files or one GIF as they are, anything else
-    // as the copied picture (a single photo, a folder alone, no files copied, a read that failed); a folder among
-    // several refused; staging that fails said, by what was being prepared.
+    private static string TypeOf(string file) => Path.GetExtension(file) switch
+    { ".gif" => "image/gif", ".jpg" => "image/jpeg", ".png" => "image/png", ".mp4" => "video/mp4", ".pdf" => "application/pdf", _ => "application/octet-stream" };
+
+    // What a paste stages, and that its hold ends however it ends: several files, one GIF or one file that is no picture as
+    // they are, and the copied picture for a single photo, no files copied, a read that failed, or a file that came with a
+    // picture; a folder refused; staging that fails said, by what was being prepared.
     private static async Task PasteEndsReleaseTheHold()
     {
         static async Task Ends(string what, Func<Task<IReadOnlyList<string?>>>? read, string? expected, string? stages,
-            Func<Task>? failFiles = null, Func<Task>? failPicture = null)
+            Func<Task>? failFiles = null, Func<Task>? failPicture = null, bool picture = false)
         {
             var holds = new AttachmentHolds();
             string? staged = null;
-            var said = await AttachmentPaste.StageAsync(holds.Begin, read, file => file.EndsWith(".gif"),
+            var said = await AttachmentPaste.StageAsync(holds.Begin, read, TypeOf, picture,
                 files => { staged = "files:" + string.Join(",", files); return failFiles?.Invoke() ?? Task.CompletedTask; },
                 () => { staged = "picture"; return failPicture?.Invoke() ?? Task.CompletedTask; });
             Check(said == expected && staged == stages && !holds.IsBusy, $"{what}: said {said ?? "nothing"}, staged {staged ?? "nothing"}, busy {holds.IsBusy}");
@@ -128,14 +131,20 @@ internal static class AttachmentHoldsChecks
         await Ends("one GIF", Copied("wave.gif"), null, "files:wave.gif");
         await Ends("one photo", Copied("a.jpg"), null, "picture");
         await Ends("a picture only", null, null, "picture");
-        await Ends("a folder alone", Copied([null]), null, "picture");
+        await Ends("one document", Copied("bill.pdf"), null, "files:bill.pdf");
+        await Ends("one video", Copied("clip.mp4"), null, "files:clip.mp4");
+        await Ends("one file of a type nobody knows", Copied("notes.xyz"), null, "files:notes.xyz");
+        await Ends("a photo that came with its picture", Copied("a.jpg"), null, "picture", picture: true);
+        await Ends("a picture that came with a file", Copied("clipboard.tmp"), null, "picture", picture: true);
+        await Ends("a folder alone", Copied([null]), AttachmentPaste.NotFiles, null);
         await Ends("a folder among photos", Copied("a.jpg", null), AttachmentPaste.NotFiles, null);
         await Ends("the read failed", () => Task.FromException<IReadOnlyList<string?>>(new IOException()), null, "picture");
         await Ends("the read threw before it began", () => throw new InvalidOperationException(), null, "picture");
         await Ends("photos failed", Copied("a.jpg", "b.jpg"), AttachmentPaste.PhotosUnprepared, "files:a.jpg,b.jpg", failFiles: () => throw new IOException());
         await Ends("a GIF failed", Copied("wave.gif"), AttachmentPaste.GifUnprepared, "files:wave.gif", failFiles: () => Task.FromException(new IOException()));
+        await Ends("a document failed", Copied("bill.pdf"), AttachmentPaste.FileUnprepared, "files:bill.pdf", failFiles: () => Task.FromException(new IOException()));
         await Ends("the picture failed", null, AttachmentPaste.PictureUnprepared, "picture", failPicture: () => throw new NotSupportedException());
-        Console.WriteLine("PASS A paste stages several files or a GIF as they are and anything else as the copied picture, and its hold ends however it ends");
+        Console.WriteLine("PASS A paste stages several files, a GIF or a document as they are and a photo as the copied picture, refuses a folder, and its hold ends however it ends");
     }
 
     private static void Check(bool value, string what, [CallerLineNumber] int line = 0)

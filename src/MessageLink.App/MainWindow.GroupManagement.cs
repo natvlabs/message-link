@@ -131,14 +131,13 @@ public sealed partial class MainWindow
             {
                 searchDelay?.Cancel();
                 if (string.IsNullOrWhiteSpace(args.QueryText) || !lookupOpen) return;
-                await model.SearchLocalAsync(args.QueryText);
-                if (lookupOpen) await model.SearchRemoteAsync(args.QueryText);
+                await model.SearchNowAsync(args.QueryText);
                 if (lookupOpen) Update();
             };
             await model.SelectAccountAsync(chat.AccountId);
             Update();
             var choice = await dialog.ShowAsync();
-            lookupOpen = false; searchDelay?.Cancel();
+            lookupOpen = false; searchDelay?.Cancel(); model.ClearLookup();
             if (choice != ContentDialogResult.Primary || closed) return;
             chosen = [.. model.Participants.Where(person => !GroupManagement.IsMember(chat, person))];
             if (chosen.Count == 0) return;

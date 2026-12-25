@@ -254,15 +254,4 @@ public sealed partial class MessageArchive(string path, IStateProtector protecto
         }
         finally { gate.Release(); }
     }
-
-    /// <summary>
-    /// Rewrites the archive without its free pages (VACUUM), inside the archive's own gate, so indexing and search wait
-    /// for it rather than meeting it. Every record is kept exactly as it was.
-    /// </summary>
-    public async Task<StoreCompaction> CompactAsync(CancellationToken token = default)
-    {
-        await gate.WaitAsync(token);
-        try { return await Task.Run(() => StoreCompaction.Run(path, Open, "VACUUM"), CancellationToken.None); }
-        finally { gate.Release(); }
-    }
 }

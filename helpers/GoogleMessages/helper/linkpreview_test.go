@@ -17,25 +17,6 @@ func textMessage(id, text string) *gmproto.Message {
 		MessageInfo: []*gmproto.MessageInfo{{Data: &gmproto.MessageInfo_MessageContent{MessageContent: &gmproto.MessageContent{Content: text}}}}}
 }
 
-func TestFirstPreviewURLTakesOneRealAddress(t *testing.T) {
-	for text, want := range map[string]string{
-		"look at https://example.com/article":            "https://example.com/article",
-		"(see https://example.com/a)":                    "https://example.com/a",
-		"https://example.com/a. and https://example.com/b": "https://example.com/a",
-		"ends in a question https://example.com/x?":      "https://example.com/x",
-		"no link here at all":                            "",
-		"ftp://example.com/file":                         "",
-		// Credentials in an address would be sent to the website; such a link is never fetched.
-		"https://user:pass@example.com/x": "",
-		// A bracket that closes the sentence rather than the address.
-		"(https://example.com/wiki/Thing_(disambiguation))": "https://example.com/wiki/Thing_(disambiguation)",
-	} {
-		if got := firstPreviewURL(text); got != want {
-			t.Fatalf("%q gave %q, wanted %q", text, got, want)
-		}
-	}
-}
-
 func TestPlayableLinkOnlyForThingsThatPlay(t *testing.T) {
 	for link, want := range map[string]bool{
 		"https://www.youtube.com/watch?v=x":        true,

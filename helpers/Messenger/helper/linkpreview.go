@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,28 +18,9 @@ import (
 
 const linkPreviewPrefix = "link-preview:"
 
-// Asks websites without the account's session. Tests replace it.
+// Asks websites without the account's session. Tests replace it. One preview per message, for an actual link already
+// present in its text (linkpreview.FirstAddress). Only that URL is requested; accompanying message text stays local.
 var previews = linkpreview.New(nil)
-
-var previewLinks = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `]+`)
-
-// One preview per message, using an actual link already present in its text. Only that URL is requested; accompanying
-// message text stays local. Requests use a separate HTTP client without the Messenger session.
-func firstPreviewURL(text string) string {
-	for _, match := range previewLinks.FindAllString(text, -1) {
-		match = strings.TrimRight(match, ".,;:!?")
-		for _, pair := range []string{"()", "[]", "{}"} {
-			for strings.HasSuffix(match, pair[1:]) && strings.Count(match, pair[1:]) > strings.Count(match, pair[:1]) {
-				match = strings.TrimSuffix(match, pair[1:])
-			}
-		}
-		parsed, err := url.Parse(match)
-		if err == nil && parsed.User == nil && shareWebLink(match) != "" {
-			return match
-		}
-	}
-	return ""
-}
 
 // A Facebook reel or video, or an Instagram page, by its own address. It is fetched as the message arrives, whoever sent
 // it, so this alone says which links that covers. The services' click redirects are left out: they lead anywhere.
@@ -168,7 +148,7 @@ func (a *adapter) loadLinkPreviews(key int64, ids []string, arrived bool) {
 		if !ok || current.Deleted {
 			continue
 		}
-		link := firstPreviewURL(current.Text)
+		link := linkpreview.FirstAddress(current.Text)
 		if link == "" || arrived && !metaShare(link) {
 			continue
 		}
@@ -312,7 +292,7 @@ func (s *store) attachLinkPreview(key int64, id, originalText string, result *li
 	if current == nil || current.unsent || hostpipe.Text(current.text) != originalText || result == nil || result.ImageURL == "" {
 		return nil
 	}
-	link := firstPreviewURL(originalText)
+	link := linkpreview.FirstAddress(originalText)
 	if link == "" {
 		return nil
 	}
@@ -388,7 +368,7 @@ func (a *adapter) retryLinkPreview(id string) {
 				}
 				a.chats.attached[messageID] = append(list[:index], list[index+1:]...)
 				delete(a.chats.media, id)
-				if text := hostpipe.Text(current.text); !current.unsent && firstPreviewURL(text) == item.link {
+				if text := hostpipe.Text(current.text); !current.unsent && linkpreview.FirstAddress(text) == item.link {
 					target = &linkPreviewTarget{thread: key, id: messageID, text: text, link: item.link}
 				}
 				break

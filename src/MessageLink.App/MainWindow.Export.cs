@@ -125,7 +125,7 @@ public sealed partial class MainWindow
 
     private enum ExportChoice { Cancel, Held, ReadOlder }
 
-    private static async Task<ExportChoice> AskExportAsync(XamlRoot root, string title, IReadOnlyList<ChatSummary> members, List<ExportPart>? parts,
+    private async Task<ExportChoice> AskExportAsync(XamlRoot root, string title, IReadOnlyList<ChatSummary> members, List<ExportPart>? parts,
         IReadOnlyList<ChatMessage> loaded)
     {
         var body = new StackPanel { Spacing = 12, MinWidth = 320, MaxWidth = 460 };
@@ -163,7 +163,7 @@ public sealed partial class MainWindow
             XamlRoot = root, Title = "Export conversation", Content = body,
             PrimaryButtonText = "Export…", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Primary,
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return ExportChoice.Cancel;
+        if (await ShowExportStepAsync(() => dialog.ShowAsync().AsTask()) != ContentDialogResult.Primary) return ExportChoice.Cancel;
         return options?.SelectedIndex == 1 ? ExportChoice.ReadOlder : ExportChoice.Held;
 
         static FrameworkElement Option(string heading, string detail)
@@ -210,9 +210,16 @@ public sealed partial class MainWindow
             }
             return before;
         }
-        var reading = ReadAll();
-        _ = reading.ContinueWith(_ => DispatcherQueue.TryEnqueue(() => { finished = true; dialog.Hide(); }), TaskScheduler.Default);
-        var answer = await dialog.ShowAsync();
+        Task<int>? reading = null;
+        var answer = await ShowExportStepAsync(() =>
+        {
+            var shown = dialog.ShowAsync().AsTask();
+            reading = ReadAll();
+            _ = reading.ContinueWith(_ => DispatcherQueue.TryEnqueue(() => { finished = true; dialog.Hide(); }), TaskScheduler.Default);
+            return shown;
+        });
+        // Not shown, so nothing older was read: there would have been no way to stop it. What the server holds is written.
+        if (reading is null) return 0;
         if (!finished && answer != ContentDialogResult.Primary)
         {
             cancel.Cancel();
@@ -244,11 +251,20 @@ public sealed partial class MainWindow
         catch (Exception failure) { AppLog.Write($"export open failed reason={failure.GetType().Name}"); }
     }
 
-    private static async Task<ContentDialogResult> ShowExportDialogAsync(XamlRoot root, string title, string text, string? primary)
+    // Each dialog holds the lease only while it is on screen: the file picker, the reads and the writing between them leave
+    // the app's other dialogs free. Null when one of those was open instead.
+    private async Task<ContentDialogResult?> ShowExportStepAsync(Func<Task<ContentDialogResult>> show)
+    {
+        var answer = await Dialogs.ShowAsync(this, show);
+        if (answer is null) AppLog.Write("export dialog skipped reason=dialog-open");
+        return answer;
+    }
+
+    private async Task<ContentDialogResult> ShowExportDialogAsync(XamlRoot root, string title, string text, string? primary)
     {
         var dialog = new ContentDialog { XamlRoot = root, Title = title, Content = Wrapped(text), CloseButtonText = "Close", DefaultButton = ContentDialogButton.Close };
         if (primary is not null) { dialog.PrimaryButtonText = primary; dialog.DefaultButton = ContentDialogButton.Primary; }
-        try { return await dialog.ShowAsync(); }
+        try { return await ShowExportStepAsync(() => dialog.ShowAsync().AsTask()) ?? ContentDialogResult.None; }
         catch (Exception) { return ContentDialogResult.None; }
     }
 

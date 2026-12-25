@@ -20,11 +20,10 @@ internal static class StorageUsageChecks
         {
             await HeaderAsync(root);
             await StateCompactAsync(root);
-            await ArchiveCompactAsync(root);
             await MediaClearAsync(root);
             await PicturesClearAsync(root);
             ClearWiring();
-            Measure(root);
+            await MeasureAsync(root);
         }
         finally { try { Directory.Delete(root, recursive: true); } catch (Exception) { } }
     }
@@ -85,22 +84,6 @@ internal static class StorageUsageChecks
         var never = Path.Combine(root, "compact", "never.db");
         Check(await new SqlitePrivateStateStore(never, new UnmarkedXorProtector()).CompactAsync() == StoreCompaction.Nothing && !File.Exists(never));
         Console.WriteLine("PASS Compacting local state keeps every row byte for byte, leaves no free pages, and a draft saved meanwhile lands after it");
-    }
-
-    // The search archive after it has been cleared shrinks when compacted, and takes records again afterwards.
-    private static async Task ArchiveCompactAsync(string root)
-    {
-        var path = Path.Combine(root, "archive", "archive.db");
-        var archive = new MessageArchive(path, new UnmarkedXorProtector());
-        var entries = Enumerable.Range(0, 400).Select(index => new MessageArchive.Entry(MessageArchive.Kind.Message, "m" + index, RandomNumberGenerator.GetBytes(16 << 10))).ToArray();
-        await archive.UpsertAsync(Profile, entries);
-        await archive.ClearAsync(Profile);
-        var result = await archive.CompactAsync();
-        Check(result.Outcome == "ok" && result.Before - result.After >= 4 << 20 && SqliteFileHeader.Reclaimable(path) == 0);
-        await archive.UpsertAsync(Profile, [new(MessageArchive.Kind.Message, "after", "kept"u8.ToArray())]);
-        Check((await archive.ReadAsync(Profile, MessageArchive.Kind.Message, "after"))?.SequenceEqual("kept"u8.ToArray()) == true);
-        Check((await archive.ReadAllAsync(Profile, MessageArchive.Kind.Message)).Count == 1);
-        Console.WriteLine("PASS Compacting the search archive after a clear shrinks it, and it takes records again afterwards");
     }
 
     // Clearing the picture cache empties it and its running total; it works as before afterwards, eviction included.
@@ -190,7 +173,7 @@ internal static class StorageUsageChecks
 
     // Everything under the data root sized by kind, the kinds summing to the whole, with free space read from the
     // databases' headers; nothing is changed or created, and a Messenger database held open elsewhere is still sized.
-    private static void Measure(string root)
+    private static async Task MeasureAsync(string root)
     {
         var data = Path.Combine(root, "data");
         var expected = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -216,9 +199,29 @@ internal static class StorageUsageChecks
             return SqliteFileHeader.Reclaimable(path);
         }
 
-        var stateFree = Database("state.db", StorageUsage.State);
+        // The PC's own server's stores, in the same folder: its whole history and shared rows, and its state.db.
+        Database(Path.Combine("Server", "history.db"), StorageUsage.History);
+        Put(Path.Combine("Server", "history.db-wal"), 1300, StorageUsage.History);
+        Put(Path.Combine("Server", "shared.db"), 1400, StorageUsage.State);
+        Put(Path.Combine("Server", "journal.protected"), 50, StorageUsage.Other);
+        Put("history.db", 70, StorageUsage.Other);
+        Database("state.db", StorageUsage.State);
         Put("state.db-journal", 512, StorageUsage.State);
+        // The window's own rows, and what it kept of a server it no longer uses.
+        var replica = Path.Combine("Replica", "this-server", "state.db");
+        var stateFree = Database(replica, StorageUsage.State);
+        Database(Path.Combine("Replica", "old-server", "state.db"), StorageUsage.State);
         var mediaFree = Database("media.db", StorageUsage.Media);
+        // An added account keeps its own archive, history and browser profiles in a folder of its own.
+        var added = Path.Combine("ProviderAccounts", "0123456789abcdef");
+        Database(Path.Combine(added, "archive.db"), StorageUsage.Archive);
+        Put(Path.Combine(added, "Messenger", "accounts", "fedcba9876543210", "messages.db-shm"), 800, StorageUsage.Messenger);
+        Put(Path.Combine(added, "GoogleMessages", "WebViewProfiles", "2d2d", "Local State"), 1500, StorageUsage.Profiles);
+        Put(Path.Combine(added, "GoogleMessages", "browser-profile"), 32, StorageUsage.Profiles);
+        Put(Path.Combine(added, "Instagram", "session.protected"), 60, StorageUsage.Other);
+        Put(Path.Combine(added, "Instagram", "app.log"), 55, StorageUsage.Logs);
+        Put(Path.Combine("ProviderAccounts", "registry.protected"), 40, StorageUsage.Other);
+        Put(Path.Combine("ProviderAccounts", "archive.db"), 45, StorageUsage.Other);
         Put("media.db-wal", 700, StorageUsage.Media);
         // A client of a Message Link Server keeps the stills it made from videos beside the server's settings:
         // pictures, cleared with media.db.
@@ -252,23 +255,39 @@ internal static class StorageUsageChecks
         Check(messengerFree > 0 && stateFree > 0 && mediaFree > 0 && archiveFree > 0);
 
         var before = Listing(data);
-        var sizes = StorageUsage.Measure(data);
+        var rows = new SqlitePrivateStateStore(Path.Combine(data, replica), new UnmarkedXorProtector());
+        var pictures = new MediaDiskCache(Path.Combine(data, "media.db"), new UnmarkedXorProtector());
+        var sizes = StorageUsage.Measure(data, rows, pictures);
         Check(sizes.Buckets.Select(bucket => bucket.Key).SequenceEqual(StorageUsage.Order.Select(bucket => bucket.Key)));
         Check(sizes.Buckets.Select(bucket => bucket.Name).SequenceEqual([
-            "Settings, drafts and saved history", "Pictures and videos kept for quick display", "Saved photos", "Google Messages search archive",
+            "Conversations", "Settings, drafts and saved history", "Pictures and videos kept for quick display", "Saved photos", "Google Messages search archive",
             "Messenger history", "Sign-in browser profiles", "Logs", "Everything else"]));
-        foreach (var bucket in sizes.Buckets) Check(bucket.Bytes == expected.GetValueOrDefault(bucket.Key));
+        foreach (var bucket in sizes.Buckets)
+            if (bucket.Bytes != expected.GetValueOrDefault(bucket.Key)) throw new Exception($"{bucket.Name} was sized {bucket.Bytes}, not {expected.GetValueOrDefault(bucket.Key)}");
         Check(sizes.Total == before.Sum(entry => entry.Length) && sizes.Total == expected.Values.Sum());
         Check(sizes.Buckets.Single(bucket => bucket.Key == StorageUsage.State).Reclaimable == stateFree &&
-            sizes.Buckets.Single(bucket => bucket.Key == StorageUsage.Media).Reclaimable == mediaFree &&
-            sizes.Buckets.Single(bucket => bucket.Key == StorageUsage.Archive).Reclaimable == archiveFree);
-        // Messenger's free space is for the log only: it is never counted as something Message Link can give back.
-        Check(sizes.Reclaimable == stateFree + mediaFree + archiveFree && sizes.MessengerReclaimable == messengerFree);
-        Check(sizes.LogLine(7) == $"storage sizes total_kb={sizes.Total / 1024} state_kb={expected[StorageUsage.State] / 1024} " +
+            sizes.Buckets.Single(bucket => bucket.Key == StorageUsage.Media).Reclaimable == mediaFree);
+        // Only what Free up space compacts is offered: never the server's stores, another server's rows, an archive or
+        // Messenger's history, whose free space is for the log alone.
+        Check(sizes.Reclaimable == stateFree + mediaFree && sizes.MessengerReclaimable == messengerFree);
+        Check(StorageUsage.Measure(data).Reclaimable == 0);
+        Check(sizes.LogLine(7) == $"storage sizes total_kb={sizes.Total / 1024} history_kb={expected[StorageUsage.History] / 1024} state_kb={expected[StorageUsage.State] / 1024} " +
             $"media_kb={expected[StorageUsage.Media] / 1024} saved_photos_kb={expected[StorageUsage.SavedPhotos] / 1024} archive_kb={expected[StorageUsage.Archive] / 1024} messenger_kb={expected[StorageUsage.Messenger] / 1024} " +
             $"profiles_kb={expected[StorageUsage.Profiles] / 1024} logs_kb={expected[StorageUsage.Logs] / 1024} other_kb={expected[StorageUsage.Other] / 1024} " +
-            $"reclaimable_kb={(stateFree + mediaFree + archiveFree) / 1024} messenger_free_kb={messengerFree / 1024} ms=7");
+            $"reclaimable_kb={(stateFree + mediaFree) / 1024} messenger_free_kb={messengerFree / 1024} ms=7");
         Check(Listing(data).SequenceEqual(before));
+
+        // Freed, it is offered no more, however much the others hold.
+        var copy = Path.Combine(root, "freed");
+        foreach (var name in new[] { replica, "media.db", "archive.db", "state.db" })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(copy, name))!);
+            File.Copy(Path.Combine(data, name), Path.Combine(copy, name));
+        }
+        var (keptRows, keptPictures) = (new SqlitePrivateStateStore(Path.Combine(copy, replica), new UnmarkedXorProtector()), new MediaDiskCache(Path.Combine(copy, "media.db"), new UnmarkedXorProtector()));
+        Check(StorageUsage.Measure(copy, keptRows, keptPictures).Reclaimable == stateFree + mediaFree);
+        Check((await keptRows.CompactAsync()).Outcome == "ok" && (await keptPictures.CompactAsync()).Outcome == "ok");
+        Check(StorageUsage.Measure(copy, keptRows, keptPictures).Reclaimable == 0 && SqliteFileHeader.Reclaimable(Path.Combine(copy, "archive.db")) == archiveFree);
 
         // Messenger's database held open by its helper, here with nothing shared at all: still sized, its free space
         // simply not read, and nothing thrown.
@@ -279,7 +298,7 @@ internal static class StorageUsageChecks
         }
         Check(Listing(data).SequenceEqual(before));
         Check(StorageUsage.Measure(Path.Combine(root, "no such root")) is { Total: 0, Reclaimable: 0, MessengerReclaimable: 0 });
-        Console.WriteLine("PASS Storage is sized by kind from the listing and the databases' headers, sums to the whole, changes nothing, and sizes a locked Messenger database");
+        Console.WriteLine("PASS Storage is sized by kind, the server's and added accounts' files included, sums to the whole, changes nothing, and offers to free only what it can");
     }
 
     private static long Usage(string path) => Scalar(path, "SELECT bytes FROM media_usage WHERE id=1");

@@ -76,7 +76,7 @@ internal static class SearchLayoutProbeChecks
 
                 var status = (TextBlock)panel.FindName("StatusText");
                 Check(status.Inlines.Count == 2 && status.Inlines[0] is Run { Text: "3 results" } count && count.FontWeight.Weight == FontWeights.SemiBold.Weight &&
-                    status.Inlines[1] is Run { Text: var rest } && rest == " · Google Voice and Instagram: recent messages only.",
+                    status.Inlines[1] is Run { Text: var rest } && rest == " · Google Voice, Instagram and Hermes: recent messages only.",
                     $"The result count did not lead the status in semibold. Model: \"{model.Status}\". Drawn: " +
                     string.Join(" | ", status.Inlines.Select(inline => inline is Run run ? $"\"{run.Text}\"@{run.FontWeight.Weight}" : inline.GetType().Name)));
                 var list = (ListView)panel.FindName("ResultsList");
@@ -102,7 +102,7 @@ internal static class SearchLayoutProbeChecks
     private sealed class SyntheticSearch : ISearchBackend, ISearchScopeInfo
     {
         public string SearchScopeDescription =>
-            "Google Voice and Instagram: recent messages only.";
+            "Google Voice, Instagram and Hermes: recent messages only.";
         public Task<Page<SearchHit>> SearchAsync(SearchRequest request, string? cursor = null, CancellationToken cancellationToken = default)
         {
             var at = new DateTimeOffset(2026, 8, 15, 12, 0, 0, TimeSpan.Zero);

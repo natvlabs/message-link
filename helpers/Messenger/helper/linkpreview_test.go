@@ -72,21 +72,6 @@ func fixturePreview() *linkpreview.Preview {
 	return &linkpreview.Preview{Title: "Synthetic reel", ImageURL: "https://example.test/cover.jpg", Width: 180, Height: 320}
 }
 
-func TestLinkPreviewURLExtraction(t *testing.T) {
-	for _, tc := range []struct{ text, want string }{
-		{"https://example.test/reel?ref=share&item=5", "https://example.test/reel?ref=share&item=5"},
-		{"See https://example.test/reel then https://example.test/other", "https://example.test/reel"},
-		{"A shared link: (https://example.test/reel).", "https://example.test/reel"},
-		{"No address in this synthetic message", ""},
-		{"mailto:synthetic@example.test", ""},
-		{"file:///synthetic/local.jpg", ""},
-	} {
-		if got := firstPreviewURL(tc.text); got != tc.want {
-			t.Errorf("URL extraction: got %q, want %q", got, tc.want)
-		}
-	}
-}
-
 func TestLinkPreviewExplicitRequestReturnsBeforeFetchAndDeduplicates(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32

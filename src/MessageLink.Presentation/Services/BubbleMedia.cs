@@ -32,6 +32,13 @@ public static class BubbleMedia
     }
 
     public static MessageAttachment[] Recordings(IEnumerable<MessageAttachment> attachments) => attachments.Where(a => a.Type == "audio").ToArray();
+
+    // Whether a call's card, drawn for one message and now asked for another, has the same recording to play: the same
+    // message, however it was refreshed since. Its player then stays as it is, playing or not.
+    public static bool SameRecording(ChatMessage? drawn, ChatMessage? now) => drawn is not null && now is not null &&
+        MessageIdentity.Key(drawn) == MessageIdentity.Key(now) &&
+        Recordings(drawn.Attachments) is [var before, ..] && Recordings(now.Attachments) is [var after, ..] && AttachmentIdentity.SameMedia(before, after);
+
     public static MessageAttachment[] Files(IEnumerable<MessageAttachment> attachments) =>
         attachments.Where(a => a.Type != "audio" && !PhotoPresentation.IsPhoto(a) && !IsVideo(a)).ToArray();
 }

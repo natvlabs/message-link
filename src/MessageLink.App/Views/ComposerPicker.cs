@@ -25,7 +25,7 @@ internal sealed class ComposerPicker
     private readonly Func<string?> gifKey;
     private readonly Action gifKeyMissing;
     private readonly IGifCatalog catalog;
-    private readonly PrivateState? state;
+    private readonly EmojiPreferences emojiPreferences;
 
     private readonly Flyout flyout;
     private readonly SelectorBar bar;
@@ -43,8 +43,7 @@ internal sealed class ComposerPicker
     private Grid? emojiHost;
     private GridView? warmer;
     private readonly List<ToggleButton> categoryTabs = [];
-    private string[] recents = [];
-    private int tone, category, warmedItems;
+    private int category, warmedItems;
     // Categories still to be drawn ahead, nearest need first, and when the picker was last touched.
     private readonly List<int> warmQueue = [];
     private long lastPickerUse;
@@ -52,7 +51,6 @@ internal sealed class ComposerPicker
     private const int PickerQuietMs = 150;
     // Small enough that drawing this many emoji for the first time still fits inside a frame.
     private const int WarmSliceSize = 6;
-    private string? profile;
     private bool loaded, settingCategory;
 
     // GIF tab.
@@ -82,7 +80,7 @@ internal sealed class ComposerPicker
         QuickReplyBook? quickReplies, Action manageQuickReplies)
     {
         this.insertText = insertText; this.chooseGif = chooseGif; this.gifKey = gifKey;
-        this.gifKeyMissing = gifKeyMissing; this.catalog = catalog; this.state = state;
+        this.gifKeyMissing = gifKeyMissing; this.catalog = catalog; emojiPreferences = new(state);
         this.quickReplies = quickReplies; this.manageQuickReplies = manageQuickReplies;
 
         emojiSearch = SearchBox("Search emoji");
@@ -345,11 +343,13 @@ internal sealed class ComposerPicker
         if (!loaded)
         {
             loaded = true;
-            await LoadPreferencesAsync();
+            await emojiPreferences.LoadAsync();
+            UpdateToneButton();
             // Nothing sent yet: Smileys is a better first view than an empty Recent.
-            if (recents.Length == 0 && category == 0) category = 1;
+            if (emojiPreferences.Recents.Count == 0 && category == 0) category = 1;
             QueueWarming();
         }
+        else _ = ReloadPreferencesAsync();
         // Opened again with categories still to draw: warming picks up where it left off.
         WarmNextCategory();
         emojiSearch.Text = "";
@@ -446,30 +446,24 @@ internal sealed class ComposerPicker
         WarmNextCategory();
     }
 
-    private async Task LoadPreferencesAsync()
+    // Opened again: a reaction or another window may have used other emoji since. Drawn again only where it did.
+    private async Task ReloadPreferencesAsync()
     {
-        if (state is null) return;
-        try
-        {
-            profile = await state.ProfileAsync();
-            if (profile is null) return;
-            recents = EmojiRecents.Clean(await state.ReadAsync<string[]>(profile, "preferences", "emoji-recents"));
-            tone = Math.Clamp(await state.ReadAsync<int>(profile, "preferences", "emoji-tone"), 0, EmojiCatalog.ToneCount - 1);
-            UpdateToneButton();
-        }
-        catch (Exception) { recents = []; tone = 0; }
+        if (!await emojiPreferences.LoadAsync()) return;
+        UpdateToneButton();
+        RefreshEmoji();
     }
 
     private void UpdateToneButton()
     {
-        toneButton.Content = new TextBlock { Text = EmojiCatalog.ToneSample(tone), FontSize = 18 };
+        toneButton.Content = new TextBlock { Text = EmojiCatalog.ToneSample(emojiPreferences.Tone), FontSize = 18 };
         var menu = new MenuFlyout();
         for (var index = 0; index < EmojiCatalog.ToneCount; index++)
         {
             var choice = index;
             var item = new MenuFlyoutItem { Text = EmojiCatalog.ToneSample(index) + (index == 0 ? "   Default" : "") };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, index == 0 ? "Default skin tone" : $"Skin tone {index}");
-            item.Click += async (_, _) => { tone = choice; UpdateToneButton(); RefreshEmoji(); await SaveToneAsync(); };
+            item.Click += (_, _) => { _ = emojiPreferences.ChooseToneAsync(choice); UpdateToneButton(); RefreshEmoji(); };
             menu.Items.Add(item);
         }
         toneButton.Flyout = menu;
@@ -486,7 +480,7 @@ internal sealed class ComposerPicker
         }
         else if (category == 0)
         {
-            foreach (var glyph in recents) choices.Add(new EmojiChoice(glyph, EmojiCatalog.Find(glyph)?.Name ?? "Recent emoji"));
+            foreach (var glyph in emojiPreferences.Recents) choices.Add(new EmojiChoice(glyph, EmojiCatalog.Find(glyph)?.Name ?? "Recent emoji"));
             Show(emojiStatus, choices.Count == 0 ? "Emoji you use will show up here." : "");
         }
         else
@@ -506,26 +500,13 @@ internal sealed class ComposerPicker
         status.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private EmojiChoice Present(CatalogEmoji emoji) => new(EmojiCatalog.WithTone(emoji, tone), emoji.Name);
+    private EmojiChoice Present(CatalogEmoji emoji) => new(EmojiCatalog.WithTone(emoji, emojiPreferences.Tone), emoji.Name);
 
     private void Insert(string glyph)
     {
         insertText(glyph);
-        recents = EmojiRecents.Add(recents, glyph);
+        _ = emojiPreferences.UseAsync(glyph);
         if (category == 0 && (emojiSearch.Text ?? "").Trim().Length == 0) RefreshEmoji();
-        _ = SaveRecentsAsync();
-    }
-
-    private async Task SaveRecentsAsync()
-    {
-        if (state is null || profile is null) return;
-        try { await state.WriteAsync(profile, "preferences", "emoji-recents", recents); } catch { }
-    }
-
-    private async Task SaveToneAsync()
-    {
-        if (state is null || profile is null) return;
-        try { await state.WriteAsync(profile, "preferences", "emoji-tone", tone); } catch { }
     }
 
     private enum Tab { Emoji, Gif, Replies }

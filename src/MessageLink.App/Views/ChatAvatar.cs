@@ -78,7 +78,8 @@ public sealed partial class ChatAvatar : UserControl
             SubscribeStores(true);
             TryDrawCached();
             // A row that was away when its service connected asks now, the once it would have then (RetryAfterConnect).
-            QueueRefresh(retry: retryOnShow);
+            // One whose picture changed while it was away, which it could not hear, reads it again.
+            QueueRefresh(force: Photos.Since(readAt, OwnIds()), retry: retryOnShow);
             retryOnShow = false;
             WarmUpSoon();
         };
@@ -128,6 +129,14 @@ public sealed partial class ChatAvatar : UserControl
         if (queue.HasThreadAccess) action();
         else queue.TryEnqueue(() => action());
     }
+    // Every id a change of this avatar's picture can be announced under, as the two handlers above match them.
+    private IEnumerable<string?> OwnIds()
+    {
+        yield return ChatId; yield return OverrideId; yield return SourceUrl;
+        foreach (var face in FacesOf(Members).Split('\n')) yield return face;
+        if (Members is not IEnumerable<MessageLink.Core.Messaging.ChatParticipant> people) yield break;
+        foreach (var person in people) yield return MemberKey(person.Id);
+    }
     private static string MemberKey(string participantId) => "member:" + participantId;
     private static string FacesOf(object? members) =>
         members is IEnumerable<MessageLink.Core.Messaging.ChatParticipant> people
@@ -141,6 +150,8 @@ public sealed partial class ChatAvatar : UserControl
     // Waiting for a service that connected while this row was away: asked when it is shown again (RetryAfterConnect).
     private bool retryOnShow;
     private int revision;
+    // Where Photos stood when this avatar's picture was last asked for or drawn from the decoded ones.
+    private long readAt;
     private static void Changed(DependencyObject sender, DependencyPropertyChangedEventArgs args)
     {
         var avatar = (ChatAvatar)sender;
@@ -178,6 +189,7 @@ public sealed partial class ChatAvatar : UserControl
                 ClearPhoto();
             }
             attempted = true;
+            readAt = Photos.Now;
             _ = RefreshAsync();
         });
     }
@@ -366,6 +378,7 @@ public sealed partial class ChatAvatar : UserControl
         incomplete = false;
         ownPending = false;
         attempted = true;
+        readAt = Photos.Now;
     }
     // Hermes Agent's own app icon (THIRD_PARTY_NOTICES.md), the picture a Hermes thread shows until one is set here.
     // Hermes has no picture to ask for, so it sits where the initials would, under any picture set on this PC.
@@ -489,8 +502,11 @@ public sealed partial class ChatAvatar : UserControl
         // thread, so only handed to the interface thread here.
         App.Ports.ConnectionHealth.Connected += scope => OnInterfaceThread(photoCacheQueue, () => _ = RetryWaitingAsync(scope));
     }
+    // Every photo change of this run, for the avatars that were not on screen to hear it.
+    private static readonly MessageLink.Presentation.Services.PhotoChanges Photos = new();
     private static void DropPhotos(Func<CachedPhoto, bool> stale, string changed)
     {
+        Photos.Note(changed);
         // The picture that changed may be one now kept where none was. A key is the ids it was read by run together
         // (PhotoKey), so any key holding the one announced goes.
         NoKeptOwn.RemoveWhere(key => key.Contains(changed, StringComparison.Ordinal));

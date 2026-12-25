@@ -97,13 +97,13 @@ public sealed partial class AttachmentTransfers
         if (IsBusy || currentChat is null || RefusedWhileRecording()) return;
         if (!staged.HasRoom(currentChat)) { Status = StagedAttachments<Photo>.NoRoom; return; }
         var place = staged.PlaceFor(currentChat);
-        // A GIF copied as a file (for example from the Windows emoji panel) is staged as is, so it stays animated (AttachmentPaste).
+        // A GIF copied as a file (for example from the Windows emoji panel) is staged as is, so it stays animated, and a document as attaching it would (AttachmentPaste).
         Func<Task<IReadOnlyList<StorageFile?>>>? read = clipboard.Contains(StandardDataFormats.StorageItems)
             ? async () => (await clipboard.GetStorageItemsAsync()).Select(item => item as StorageFile).ToArray() : null;
-        var said = await AttachmentPaste.StageAsync(holds.Begin, read, file => file.ContentType == "image/gif",
+        var said = await AttachmentPaste.StageAsync(holds.Begin, read, TypeOf, clipboard.Contains(StandardDataFormats.Bitmap),
             async files =>
             {
-                Advisory(files.Count > 1 ? "Preparing photos..." : "Preparing GIF...");
+                Advisory(files.Count > 1 ? "Preparing photos..." : TypeOf(files[0]) == "image/gif" ? "Preparing GIF..." : "Preparing file...");
                 await StageFilesAsync(place, files, await ProfileEpochs.ReadAsync(tokens));
             },
             () => StagePastedPictureAsync(place, clipboard));

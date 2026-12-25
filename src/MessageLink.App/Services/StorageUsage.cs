@@ -6,12 +6,12 @@ namespace MessageLink.App.Services;
 /// how much of that compacting would give back.</summary>
 internal sealed record StorageBucket(string Key, string Name, long Bytes, long Reclaimable);
 
-/// <summary>What Message Link keeps on this PC, by kind. Reclaimable counts only the app's own three databases; Messenger's
+/// <summary>What Message Link keeps on this PC, by kind. Reclaimable counts only the stores Free up space compacts; Messenger's
 /// free space is measured for the log alone, because Message Link never changes that database.</summary>
 internal sealed record StorageSizes(IReadOnlyList<StorageBucket> Buckets, long MessengerReclaimable)
 {
     public long Total => Buckets.Sum(bucket => bucket.Bytes);
-    public long Reclaimable => Buckets.Where(bucket => StorageUsage.Compactable.Contains(bucket.Key)).Sum(bucket => bucket.Reclaimable);
+    public long Reclaimable => Buckets.Sum(bucket => bucket.Reclaimable);
     public long this[string key] => Buckets.FirstOrDefault(bucket => bucket.Key == key)?.Bytes ?? 0;
 
     /// <summary>The line app.log gets: sizes in kilobytes, by key, and how long measuring took. No names or paths.</summary>
@@ -24,18 +24,18 @@ internal sealed record StorageSizes(IReadOnlyList<StorageBucket> Buckets, long M
 
 /// <summary>
 /// Measures everything under the data root by kind, from the sizes the folder listing already carries. Nothing is
-/// opened but the first 100 bytes of the app's own databases and Messenger's, to count their free pages; nothing is
+/// opened but the first 100 bytes of the databases Free up space compacts and Messenger's, to count their free pages; nothing is
 /// written, and a file another process holds, Messenger's history included, is still sized.
 /// </summary>
 internal static class StorageUsage
 {
-    public const string State = "state", Media = "media", SavedPhotos = "saved_photos", Archive = "archive", Messenger = "messenger",
+    public const string History = "history", State = "state", Media = "media", SavedPhotos = "saved_photos", Archive = "archive", Messenger = "messenger",
         Profiles = "profiles", Logs = "logs", Other = "other";
-    public static readonly IReadOnlySet<string> Compactable = new HashSet<string>(StringComparer.Ordinal) { State, Media, Archive };
 
     /// <summary>The buckets in the order the dialog lists them, with their names on screen.</summary>
     public static readonly IReadOnlyList<(string Key, string Name)> Order =
     [
+        (History, "Conversations"),
         (State, "Settings, drafts and saved history"),
         (Media, "Pictures and videos kept for quick display"),
         // Saved messages' original photos (SavedPhotos): a line of its own, because Clear pictures never touches them.
@@ -47,10 +47,12 @@ internal static class StorageUsage
         (Other, "Everything else"),
     ];
 
-    public static StorageSizes Measure(string root)
+    /// <summary>Everything under <paramref name="root"/>. What can be freed is what Free up space compacts, <paramref name="state"/> and
+    /// <paramref name="media"/>: the server's own stores, and what is left of a server no longer used, are only sized.</summary>
+    public static StorageSizes Measure(string root, ICompactableStore? state = null, ICompactableStore? media = null)
     {
         var bytes = Order.ToDictionary(bucket => bucket.Key, _ => 0L, StringComparer.Ordinal);
-        long messengerFree = 0, replicaFree = 0;
+        long messengerFree = 0;
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         if (Directory.Exists(full))
         {
@@ -67,21 +69,17 @@ internal static class StorageUsage
                     long length;
                     try { length = file.Length; }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
-                    var relative = Path.GetRelativePath(full, file.FullName);
-                    var key = Classify(relative);
+                    var key = Classify(Path.GetRelativePath(full, file.FullName));
                     bytes[key] += length;
                     if (key == Messenger && Is(file.Name, "messages.db")) messengerFree += SqliteFileHeader.Reclaimable(file.FullName);
-                    // The client modes' replica of a server's shared state is this PC's protected state there (ReplicatedStateStore), and compacts as state.db does.
-                    if (key == State && Is(file.Name, "state.db") && !Is(relative, "state.db")) replicaFree += SqliteFileHeader.Reclaimable(file.FullName);
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* What was listed before the folder went away still counts. */ }
         }
         var reclaimable = new Dictionary<string, long>(StringComparer.Ordinal)
         {
-            [State] = SqliteFileHeader.Reclaimable(Path.Combine(full, "state.db")) + replicaFree,
-            [Media] = SqliteFileHeader.Reclaimable(Path.Combine(full, "media.db")),
-            [Archive] = SqliteFileHeader.Reclaimable(Path.Combine(full, "archive.db")),
+            [State] = state?.Reclaimable() ?? 0,
+            [Media] = media?.Reclaimable() ?? 0,
         };
         return new(Order.Select(bucket => new StorageBucket(bucket.Key, bucket.Name, bytes[bucket.Key], reclaimable.GetValueOrDefault(bucket.Key))).ToArray(),
             messengerFree);
@@ -98,13 +96,26 @@ internal static class StorageUsage
             if (IsDatabaseFile(name, "state.db")) return State;
             if (IsDatabaseFile(name, "media.db")) return Media;
             if (IsDatabaseFile(name, "saved-photos.db")) return SavedPhotos;
-            if (IsDatabaseFile(name, "archive.db")) return Archive;
         }
+        // What this PC's own server keeps (ServerLayout.Windows): its whole history, and the settings its devices share.
+        if (parts.Length == 2 && Is(parts[0], "Server") && IsDatabaseFile(name, "history.db")) return History;
+        if (parts.Length == 2 && Is(parts[0], "Server") && IsDatabaseFile(name, "shared.db")) return State;
         // The stills a client of a Message Link Server makes from videos (Server\video-stills.db, ClientVideoStills): pictures kept for quick display, as media.db's are, and
         // cleared with them.
         if (parts.Length == 2 && Is(parts[0], "Server") && IsDatabaseFile(name, ClientVideoStills.FileName)) return Media;
         // The client modes' replica of each server's shared state (Replica\<server id>\state.db) holds what state.db holds without a server.
         if (parts.Length == 3 && Is(parts[0], "Replica") && IsDatabaseFile(name, "state.db")) return State;
+        // An added account's folder (ProviderAccounts\<key>) holds what the first account's services keep at the root.
+        if (AccountFile(parts.Length > 2 && Is(parts[0], "ProviderAccounts") ? parts[2..] : parts) is { } key) return key;
+        if (name.EndsWith(".log", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".log.previous", StringComparison.OrdinalIgnoreCase)) return Logs;
+        return Other;
+    }
+
+    // One account's own files, by their path under its root; null for anything else.
+    private static string? AccountFile(string[] parts)
+    {
+        var name = parts[^1];
+        if (parts.Length == 1 && IsDatabaseFile(name, "archive.db")) return Archive;
         // Messenger's helper keeps each account's history in its own folder; an older build kept one beside them.
         if (Is(parts[0], "Messenger") && IsDatabaseFile(name, "messages.db") &&
             ((parts.Length == 4 && Is(parts[1], "accounts")) || parts.Length == 2))
@@ -113,8 +124,7 @@ internal static class StorageUsage
         // Google Messages' current one.
         if (parts.Length >= 3 && (Is(parts[0], "GoogleMessages") || Is(parts[0], "GoogleVoice")) && Is(parts[1], "WebViewProfiles")) return Profiles;
         if (parts.Length == 2 && Is(parts[0], "GoogleMessages") && Is(name, "browser-profile")) return Profiles;
-        if (name.EndsWith(".log", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".log.previous", StringComparison.OrdinalIgnoreCase)) return Logs;
-        return Other;
+        return null;
     }
 
     /// <summary>

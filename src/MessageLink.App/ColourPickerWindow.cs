@@ -2,7 +2,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.UI;
 
 namespace MessageLink.App;
@@ -104,12 +103,7 @@ internal sealed partial class ColourPickerWindow : Window
         }
 
         var copy = new Button { Content = "Copy values", Margin = new Thickness(0, 12, 0, 0) };
-        copy.Click += (_, _) =>
-        {
-            var package = new DataPackage();
-            package.SetText(string.Join(Environment.NewLine, Roles.Select(role => $"{role.Key} #{Hex(Brush(role.Key).Color)}")));
-            Clipboard.SetContent(package);
-        };
+        copy.Click += (_, _) => Services.ClipboardText.Copy(string.Join(Environment.NewLine, Roles.Select(role => $"{role.Key} #{Hex(Brush(role.Key).Color)}")));
         panel.Children.Add(copy);
         panel.Children.Add(new TextBlock { Text = "Dark theme only. Nothing is saved; relaunching resets.", FontSize = 12, Opacity = .6, TextWrapping = TextWrapping.Wrap });
 
