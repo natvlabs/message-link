@@ -3,8 +3,9 @@ using MessageLink.Presentation.Services;
 
 namespace MessageLink.App.Services.GoogleMessages;
 
-// Notices the phone renumbering its conversations (GoogleRenumbering) and refuses Google sends until this PC's Google
-// data is reset: a merged or labelled conversation that still points at the old number would send to someone else.
+// Notices the phone renumbering its conversations (GoogleRenumbering) and refuses Google sends, and archiving, blocking
+// or deleting, until this PC's Google data is reset: a merged or labelled conversation, or a row not read again since,
+// that still points at the old number would reach someone else.
 // Kept per profile in the protected store: each conversation number with a one-way fingerprint of who is in it, and
 // whether a renumbering was seen. No number or name is stored.
 internal sealed partial class GoogleMessagesBackend
@@ -88,13 +89,18 @@ internal sealed partial class GoogleMessagesBackend
         catch (Exception) { /* A fingerprint not kept only delays noticing. */ }
     }
 
-    // Definite and never retried: nothing was sent. Read for the current profile every time, so a flag seen under
-    // another pairing never blocks this one.
+    // Definite and never retried: nothing was sent or changed. Read for the current profile every time, so a flag seen
+    // under another pairing never blocks this one. The reset covers the first account alone, so an added one is told to
+    // remove it and add it again, which forgets the numbers (RemoveAsync).
     internal async Task ThrowIfRenumberedAsync()
     {
         if (await NotificationIdentity.ProfileAsync(tokens) is not { } profile) return;
         await identityGate.WaitAsync();
-        try { if ((await IdentityBookAsync(profile)).Renumbered) throw new SendException(false, Sentence.Of(RenumberedNotice)); }
+        try
+        {
+            if ((await IdentityBookAsync(profile)).Renumbered)
+                throw new SendException(false, Slot.Key is null ? Sentence.Of(RenumberedNotice) : Sentence.Of(IGoogleMessagesAccount.AddedRenumberedNotice));
+        }
         finally { identityGate.Release(); }
     }
 

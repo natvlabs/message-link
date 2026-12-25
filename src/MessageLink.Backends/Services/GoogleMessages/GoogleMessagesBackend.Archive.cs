@@ -60,7 +60,7 @@ internal sealed partial class GoogleMessagesBackend
         // and recheck activity between bounded batches instead of rebuilding the whole archive in one burst.
         await Task.Delay(25);
         var paused = false;
-        while (RecentlyActive(IndexQuietPeriod))
+        while (RecentlyActive(IndexPace.QuietPeriod))
         {
             if (stopping) throw new OperationCanceledException();
             if (!paused) { GoogleMessagesLog.Write("archive warmup paused reason=activity"); paused = true; }

@@ -93,6 +93,7 @@ internal sealed partial class GoogleMessagesBackend
     {
         if(forEveryone) throw new SendException(false,$"Google Messages cannot remove a message from the other person's phone. It can only be deleted from your own conversation.");
         if(!connected||helper is null) throw new SendException(false,$"Reconnect Google Messages to delete this message.");
+        await ThrowIfRenumberedAsync();
         try
         {
             await MediaCallAsync("ui.deleteMessage",new {chatId=Models.Native(chatId),messageId=Models.Native(messageId),everyone=false},cancellationToken);
@@ -104,7 +105,6 @@ internal sealed partial class GoogleMessagesBackend
             throw HelperFailure.Failed(failure, code => code switch
             {
                 "delete_rejected" => Sentence.Of("Google Messages refused to delete that message."),
-                "message_unavailable" => Sentence.Of("That message is no longer loaded."),
                 "delete_everyone_unsupported" => Sentence.Of("Google Messages can only delete a message from your own conversation."),
                 _ => GoogleReadFailure.Map(code).Sentence,
             }, _ => Sentence.Of("The delete outcome is unknown. Check the conversation before trying again."));

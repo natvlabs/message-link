@@ -57,6 +57,8 @@ internal sealed partial class GoogleMessagesBackend : IChatSettingsBackend, ICha
 
     private async Task<string> UpdateChatAsync(string nativeChat, string action, CancellationToken cancellationToken)
     {
+        // The helper finds the conversation by its number alone, so it cannot tell that the number has moved on.
+        await ThrowIfRenumberedAsync();
         try
         {
             var result = await MediaCallAsync("ui.updateChat", new { chatId = nativeChat, action }, cancellationToken);

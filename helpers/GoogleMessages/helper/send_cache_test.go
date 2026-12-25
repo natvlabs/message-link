@@ -19,8 +19,8 @@ func (c *handClock) now() time.Time           { return c.at }
 func (c *handClock) advance(by time.Duration) { c.at = c.at.Add(by) }
 
 // A phone that answers through the library's own path for an answer (HandleRPCMsg): a conversation lookup with what it
-// holds for that conversation, a list with everything it holds, and a send or a reaction as accepted. Nothing else is
-// answered.
+// holds for that conversation, a list with everything it holds, and a send, a reaction or a delete as accepted. Nothing
+// else is answered.
 type answeringPhone struct {
 	mu    sync.Mutex
 	chats map[string]*gmproto.Conversation
@@ -70,6 +70,8 @@ func (p *answeringPhone) answer(t *testing.T, client *libgm.Client) func(relayPo
 			answer = &gmproto.SendMessageResponse{Status: gmproto.SendMessageResponse_SUCCESS}
 		case gmproto.ActionType_SEND_REACTION:
 			answer = &gmproto.SendReactionResponse{Success: true}
+		case gmproto.ActionType_DELETE_MESSAGE:
+			answer = &gmproto.DeleteMessageResponse{Success: true}
 		default:
 			return
 		}

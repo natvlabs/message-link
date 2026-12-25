@@ -28,6 +28,7 @@ internal sealed class GoogleAccountRig : IAsyncDisposable
 
     public string Root { get; } = Path.Combine(Path.GetTempPath(), "messages-google-account-" + Guid.NewGuid().ToString("N"));
     public GoogleMessagesBackend Google { get; }
+    public GoogleArchive Archive { get; }
     public FakeHelper Helpers { get; }
     public StandInBrowser Browser { get; } = new();
     public StandInHost Host { get; } = new();
@@ -42,7 +43,8 @@ internal sealed class GoogleAccountRig : IAsyncDisposable
         var slot = new ProviderAccountSlot(firstAccount ? null : new string('e', 32), Root);
         var tokens = new GoogleSessionProfile(protector, slot);
         var state = new MessageLink.Storage.SqlitePrivateStateStore(Path.Combine(Root, "state.db"), protector);
-        Google = new GoogleMessagesBackend(new GoogleArchive(new MessageLink.Storage.MessageArchive(Path.Combine(Root, "archive.db"), protector)), tokens,
+        Archive = new GoogleArchive(new MessageLink.Storage.MessageArchive(Path.Combine(Root, "archive.db"), protector));
+        Google = new GoogleMessagesBackend(Archive, tokens,
             new MessageLink.Presentation.Services.PrivateState(state, tokens), protector, slot)
         { HistoryIndexingEnabled = false, ReconnectPause = Quick.Resync };
         Helpers = new FakeHelper((method, parameters, _) => answers.TryGetValue(method, out var answer) ? answer(parameters) : Task.FromResult(Default(method)));

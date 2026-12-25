@@ -119,6 +119,8 @@ internal static class SuiteCatalogue
         Of(MessengerFixChecks.RunAsync, 0.1),
         Of(GoogleFixChecks.RunAsync, 2.2),
         Of(GoogleListReadChecks.RunAsync, 0.1),
+        Of(GoogleCrawlChecks.RunAsync, 1.0),
+        Of(GoogleRefusalChecks.RunAsync, 0.3),
         Of(GoogleStartupSignInChecks.RunAsync, 1.1),
         Of(GoogleSignInLifetimeChecks.RunAsync, 2.1),
         Of(GoogleRepairChecks.RunAsync, 0.1),

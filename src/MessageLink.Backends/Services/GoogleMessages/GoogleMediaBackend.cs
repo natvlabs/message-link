@@ -172,7 +172,8 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
                 // The helper call itself is logged as ok whatever Google answered (operation=send_media): this line says
                 // what the answer was.
                 if(outcome!="pending") GoogleMessagesLog.Write($"send media chat={GoogleMessagesLog.Tag(chatId)} outcome={(outcome is "rejected" or "unknown" ? outcome : "other")}{GoogleMessagesBackend.RefusalStatus(result)}{GoogleMessagesBackend.SendErrorClass(result)}");
-                if(outcome=="rejected") throw new SendException(false,backend.NotDefaultSmsRefusal(result) ?? Sentence.Of("Google Messages couldn't send this attachment. Carrier size or format limits may apply."));
+                if(outcome=="rejected") throw new SendException(false,backend.NotDefaultSmsRefusal(result) ?? GoogleSendRefusal.Known(result.TryGetProperty("reason",out var why) ? why.GetString() : null)
+                    ?? Sentence.Of("Google Messages couldn't send this attachment. Carrier size or format limits may apply."));
                 if(outcome=="unknown") throw new SendException(true,$"Attachment outcome is unknown. Check the conversation before sending again.");
                 var txn=result.GetProperty("pendingId").GetString();
                 if(string.IsNullOrWhiteSpace(txn)) throw new IOException("Missing attachment transaction.");

@@ -143,18 +143,24 @@ internal static class ArchiveChecks
             Pass("protected archive finds attachment-only photos and captions with date/type metadata and excludes removed media");
             google.SaveContacts("account-1", [new("+12025550100", "Alex Smith", "+12025550100")]);
             google.SetCrawlState("account-1", new("c1", "{\"lastItemID\":\"m1\"}", true, 2, 2, now));
+            var stopped = new GoogleCrawlState("c2", null, true, 2, 2, now, "m2", "{\"lastItemID\":\"m9\"}", "m10", now.AddMinutes(5));
+            google.SetCrawlState("account-1", stopped);
             google.RememberMessages("account-2", [new("x", "c1", "p", "lunch other account", now, "INCOMING_COMPLETE")]);
             await google.FlushAsync();
             var reopened = new GoogleArchive(new MessageArchive(googlePath, protector));
             Check(await reopened.LoadAsync("account-1"));
             Check(reopened.Search("lunch").Select(h => h.MessageId).SequenceEqual(["m2", "m1"]) && reopened.MessageCount == 2);
             Check(reopened.Chat("c2")?.Title == "Sam" && reopened.Contacts?.Contacts.Single().Name == "Alex Smith");
-            Check(reopened.CrawlState("c1") is { Done: true, Fetched: 2 } && reopened.Contains("m3") && !reopened.Contains("x"));
+            Check(reopened.CrawlState("c1") is { Done: true, Fetched: 2 } && reopened.CrawlState("c2") == stopped && reopened.Contains("m3") && !reopened.Contains("x"));
             var crawl = new GoogleCrawlState("c", "oldest", true, 10, 10, now, NewestBoundary: "old-head");
             var partial = GoogleCrawlProgress.CatchUp(crawl, now.AddMinutes(5), ["new-head", "foreground-cached"], null, "page-2");
             Check(!partial.Complete && partial.State.CatchUpCursor == "page-2" && partial.State.UpdatedAt == now);
-            var complete = GoogleCrawlProgress.CatchUp(partial.State, now.AddMinutes(5), ["missing-middle", "old-head"], "page-2", "page-3");
+            // Finished in a later run, after more activity, it is as recent as the page it began on and no more.
+            var complete = GoogleCrawlProgress.CatchUp(partial.State, now.AddMinutes(30), ["missing-middle", "old-head"], "page-2", "page-3");
             Check(complete.Complete && complete.State.NewestBoundary == "new-head" && complete.State.CatchUpCursor is null && complete.State.UpdatedAt == now.AddMinutes(5));
+            // One an earlier version began does not say when, so it counts as no more recent than the last finished one.
+            var undated = GoogleCrawlProgress.CatchUp(partial.State with { CatchUpActivity = null }, now.AddMinutes(30), ["old-head"], "page-2", "page-3");
+            Check(undated.Complete && undated.State.NewestBoundary == "new-head" && undated.State.UpdatedAt == now);
             var legacy = new GoogleCrawlState("legacy", "oldest", true, 10, 10, now);
             var legacyPartial = GoogleCrawlProgress.CatchUp(legacy, now.AddMinutes(5), ["new-head", "uncached"], null, "page-2");
             Check(!legacyPartial.Complete && legacyPartial.State.CatchUpHead == "new-head");
