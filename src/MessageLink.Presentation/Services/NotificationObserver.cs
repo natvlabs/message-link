@@ -37,11 +37,16 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
     /// <summary>
     /// How long ago the server can have received a message and still have it shown here. What a resumed feed replays is judged by that time
     /// (RealtimeEvent.ReceivedAt), never by how long the link looked down: a laptop that slept notices its lost link only on waking and is back
-    /// seconds later, however long it slept. Older is backlog, shown nowhere; older than <see cref="LiveWindow"/> is caught up, not live, and
-    /// goes to Notification Center without a banner.
+    /// seconds later, however long it slept. Older is backlog, shown nowhere; older than <see cref="LiveWindow"/> is caught up, not live.
     /// </summary>
     public TimeSpan ReplayWindow { get; init; } = TimeSpan.FromMinutes(10);
+    /// <summary>
+    /// How late a message or a reminder can be and still have a banner. Later, it goes to Notification Center without one, so whatever a PC missed
+    /// while it slept or Message Link was closed doesn't pop up all at once on return. A reminder is never too late to be shown at all.
+    /// </summary>
     public TimeSpan LiveWindow { get; init; } = TimeSpan.FromMinutes(2);
+    // Why something this late goes without a banner, as being away from the PC does; null when it is on time.
+    private string? CaughtUp(TimeSpan late) => late > LiveWindow ? $"caught up {(int)late.TotalMinutes} min late" : null;
     private readonly Dictionary<string, DateTimeOffset> connectedScopes = new(StringComparer.Ordinal);
     private readonly object delayLock = new();
     private readonly Queue<(double Arrival, double App)> delays = new();
@@ -130,7 +135,7 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         if (preferences.WindowFocused) return;
         var late = change.ReceivedAt is { } receivedAt ? now - receivedAt : TimeSpan.Zero;
         if (late > ReplayWindow) { RecordDelivery($"not shown (arrived {(int)late.TotalMinutes} min ago)"); return; }
-        var caughtUp = late > LiveWindow ? $"caught up {(int)late.TotalMinutes} min late" : null;
+        var caughtUp = CaughtUp(late);
         // A reconnect suppresses backfill only on that connection. Voice account scopes override the provider scope.
         var newsFrom = connectedScopes.Where(pair => ConnectionScope.Covers(pair.Key, chat.Id))
             .OrderByDescending(pair => pair.Key.Length).Select(pair => pair.Value).FirstOrDefault(connectedAt);
@@ -170,7 +175,7 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
     /// conversation cannot be read, or its account is not known yet): the snooze tries again for a while. Off says only that
     /// this PC cannot show it; the snooze is every device's, so another may (<see cref="NotificationSnoozeService"/>).
     /// </remarks>
-    public async Task<ReminderOutcome> RemindAsync(ChatSummary chat, DateTimeOffset until, CancellationToken token = default)
+    public async Task<ReminderOutcome> RemindAsync(ChatSummary chat, DateTimeOffset until, CancellationToken token = default, DateTimeOffset? now = null)
     {
         var unread = ShownUnread.WithMark(chat);
         if (unread == 0 || chat.IsArchived || chat.IsSpam) return ReminderOutcome.Nothing;
@@ -197,14 +202,15 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         // not ended finds it claimed though a newer message, perhaps another member's, is the one it would show now.
         var id = NotificationIdentity.Hash(profile + "\n" + chat.Id + "\nreminder\n" + until.ToUnixTimeSeconds());
         var attribution = unread > 1 ? $"Snoozed reminder · {unread} unread" : "Snoozed reminder";
-        return await PublishAsync(chat, message, at, id, attribution, sourceScope, serviceKey, token) ? ReminderOutcome.Shown : ReminderOutcome.AlreadyShown;
+        var caughtUp = CaughtUp((now ?? DateTimeOffset.UtcNow) - until);
+        return await PublishAsync(chat, message, at, id, attribution, sourceScope, serviceKey, token, caughtUp: caughtUp) ? ReminderOutcome.Shown : ReminderOutcome.AlreadyShown;
     }
 
     /// <summary>"Remind me about this message": one notification for a saved message whose time has come.</summary>
     /// <remarks>
     /// Built from the saved copy alone, so raising it asks no service anything and marks nothing read. It was asked for by
     /// name, so it is raised while the window has focus and when that service's own notifications are off; what it shows
-    /// follows "Show in notifications", and Pause (or being away) sends it to Notification Center without a banner. Its
+    /// follows "Show in notifications", and Pause, being away or being late sends it to Notification Center without a banner. Its
     /// identity is claimed before it is shown, so a reminder is never raised twice, even across a crash.
     /// </remarks>
     public async Task<ReminderOutcome> RemindAboutMessageAsync(ChatSummary chat, ChatMessage message, string sourceScope, DateTimeOffset remindAt,
@@ -229,11 +235,11 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
             NotificationDetail.None => ("Message Link", "Reminder"),
             _ => ("Reminder · " + chat.Title, text),
         };
-        var away = preferences.AwayReason();
-        var late = (now ?? DateTimeOffset.UtcNow) - remindAt > TimeSpan.FromMinutes(2);
+        var caughtUp = CaughtUp((now ?? DateTimeOffset.UtcNow) - remindAt);
+        var away = preferences.AwayReason() ?? caughtUp;
         var photo = await PhotoAsync(id, chat, null, token);
         var content = new NotificationContent(record, Clip(title, 100), Clip(preview, 240), chat.Network, Silent: away is not null,
-            Attribution: late ? $"Reminder for {remindAt.ToLocalTime():t}" : "Reminder", Sound: options.SoundFor(serviceKey), Photo: photo, CustomSound: options.CustomSoundFor(serviceKey));
+            Attribution: caughtUp is not null ? $"Reminder for {remindAt.ToLocalTime():t}" : "Reminder", Sound: options.SoundFor(serviceKey), Photo: photo, CustomSound: options.CustomSoundFor(serviceKey));
         // Windows refusing it (notifications unavailable in this process) is the same as notifications being off: the
         // identity is claimed, and raising it again later would be a second reminder rather than a late first one.
         try { await presenter.ShowMessageAsync(content); }
@@ -401,7 +407,7 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
     // Shared by a message as it arrives and by a snooze reminder: claim the identity once, learn what the
     // conversation allows, and decide between a banner and a silent Notification Center entry.
     /// <param name="refusals">Given, Windows refusing to show it is added here and it counts as not shown, instead of being thrown.</param>
-    /// <param name="caughtUp">Why a message replayed after the fact goes without a banner, as being away from the PC does.</param>
+    /// <param name="caughtUp">Why one that comes late goes without a banner (<see cref="CaughtUp"/>).</param>
     private async Task<bool> PublishAsync(ChatSummary chat, ChatMessage message, ProfileEpoch at, string id, string? attribution, string? sourceScope, string serviceKey, CancellationToken token,
         List<Exception>? refusals = null, string? caughtUp = null, ReactionNotice? reaction = null)
     {
