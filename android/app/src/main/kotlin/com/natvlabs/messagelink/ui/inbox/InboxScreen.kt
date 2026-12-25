@@ -456,7 +456,7 @@ private fun ListHeader(store: InboxStore, onPanel: () -> Unit) {
             if (store.view == InboxView.Unread) {
                 val unread = store.visible().filter { it.unread > 0 }
                 if (unread.isNotEmpty()) TextButton(
-                    onClick = { unread.forEach { store.markRead(it.id, explicit = true) } },
+                    onClick = { store.markAllRead(unread.map { it.id }) },
                     contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.padding(end = Grid.margin - 12.dp).testTag("unread.markAll"),
                 ) { Text("Mark all read", style = MaterialTheme.typography.labelLarge) }
             }

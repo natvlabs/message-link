@@ -19,6 +19,8 @@ internal class ConversationFiles(private val directory: File, private val name: 
         for (id in ids) file(id).takeIf { it.isFile }?.setLastModified(now)
     }
 
+    fun delete(id: String) { file(id).delete() }
+
     fun write(id: String, seal: (File) -> Unit) {
         val target = file(id)
         val previous = target.lastModified()

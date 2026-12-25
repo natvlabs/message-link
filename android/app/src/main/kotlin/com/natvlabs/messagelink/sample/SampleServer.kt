@@ -136,6 +136,8 @@ import java.util.UUID
 @OptIn(ExperimentalCoroutinesApi::class)
 class SampleServer(
     parent: CoroutineScope, private val pace: Pace = Pace.HUMAN, private val clock: () -> Instant = Instant::now, private val log: (String) -> Unit = {},
+    /** Told each call as it is asked, for the checks that count them. */
+    private val asked: (method: String, params: JsonObject?) -> Unit = { _, _ -> },
 ) : InboxServer {
     /** How long the other side takes to receive a message, read it, and answer. */
     data class Pace(val deliveredMs: Long, val readMs: Long, val replyMs: Long) {
@@ -196,6 +198,7 @@ class SampleServer(
                 val id = (frame["id"] as? JsonPrimitive)?.contentOrNull ?: return
                 val method = (frame["method"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                 val params = frame["params"] as? JsonObject
+                asked(method, params)
                 if (method == Methods.EventsSubscribe) return subscribe(client, id, decode(EventsSubscribeParams.serializer(), params))
                 val answer = try {
                     Result.success(journaled(method, params))
@@ -521,6 +524,9 @@ class SampleServer(
         val from = chat.people.first()
         changed(chat, listOf(add(chat) { id, at -> world.message(chat, from, at, text, id = id) }), new = true)
     }
+
+    /** One of [chatId]'s people says [text] now, for the checks. */
+    internal fun says(chatId: String, text: String) = scope.launch { arrive(chat(chatId), text) }
 
     private fun types(chat: SampleWorld.Chat, on: Boolean) {
         val person = chat.people.firstOrNull() ?: return

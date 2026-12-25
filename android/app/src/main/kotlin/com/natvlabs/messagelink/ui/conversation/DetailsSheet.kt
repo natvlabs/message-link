@@ -27,12 +27,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import com.natvlabs.messagelink.ui.common.rememberWholeSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -40,8 +42,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.CircularProgressIndicator
 import com.natvlabs.messagelink.ui.common.MovingPicture
 import com.natvlabs.messagelink.ui.common.moves
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -55,6 +57,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.natvlabs.messagelink.InboxStore
+import com.natvlabs.messagelink.live.OlderEnd
+import com.natvlabs.messagelink.live.OlderFor
+import com.natvlabs.messagelink.live.OlderRoom
 import com.natvlabs.messagelink.model.Body
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.Service
@@ -72,8 +77,9 @@ import com.natvlabs.messagelink.ui.theme.Grid
  * A conversation's details, from a tap on its name: who it is with and on which services (with each one's number or handle), Call, Video call, Mute and
  * the rest of its actions, and the photos, clips and files shared in it, newest first. A photo opens in the viewer.
  *
- * Earlier pages of the conversation are read while the grid is short of a screen or scrolled near its end, as the PC's gallery reads them
- * (PhotoGalleryDialog.LoadEarlierAsync): drawn from what the thread has read alone, a conversation would show only its last few photos.
+ * Earlier pages of the conversation are read while the grid is short of a screen or scrolled near its end, a few at a time ([OlderFor.Filling]), as the PC's
+ * gallery reads them (PhotoGalleryDialog.LoadEarlierAsync): drawn from what the thread has read alone, a conversation would show only its last few photos.
+ * Past those, and from the start where Instagram is part of the conversation, Load earlier photos asks for them.
  */
 @Composable
 fun DetailsSheet(
@@ -90,22 +96,24 @@ fun DetailsSheet(
     val grid = rememberLazyGridState()
     val latest by rememberUpdatedState(chat)
     val viewingNow by rememberUpdatedState(viewing)
+    val shared by rememberUpdatedState(photos.size + files.size)
+    val scope = rememberCoroutineScope()
     var reading by remember { mutableStateOf(false) }
+    // The grid is short and nothing more is read into it by itself: the button is there to ask. [missed] says what the last look came to.
+    var resting by remember { mutableStateOf(false) }
+    var missed by remember { mutableStateOf<String?>(null) }
+    fun room(): OlderRoom {
+        // A photo open over the grid: the grid is not being looked at then.
+        if (viewingNow != null) return OlderRoom.Covered
+        val info = grid.layoutInfo
+        val last = info.visibleItemsInfo.lastOrNull()?.index
+        return if (latest.olderAvailable && last != null && last >= info.totalItemsCount - EARLIER_AHEAD) OlderRoom.Short else OlderRoom.Filled
+    }
     LaunchedEffect(chat.id) {
-        // At most this many pages a look, so a long history of words alone is not read to its start for want of a photo.
-        repeat(EARLIER_PAGES) {
-            snapshotFlow {
-                val info = grid.layoutInfo
-                // Not while a photo is open over the grid: the grid is not being looked at then.
-                viewingNow == null && latest.olderAvailable && (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - EARLIER_AHEAD
-            }.first { it }
-            val before = latest.messages.size
-            reading = true
-            store.loadOlder(chat.id)
-            // A page that did not come (the read failed) ends the reading rather than asking again and again.
-            val came = withTimeoutOrNull(15_000) { snapshotFlow { latest.messages.size != before || !latest.olderAvailable }.first { it } }
-            reading = false
-            if (came == null) return@LaunchedEffect
+        store.fillBack(chat.id, snapshotFlow { room() }.stateIn(this)) { end ->
+            reading = end == null
+            resting = end != null && end != OlderEnd.Found
+            missed = if (end == OlderEnd.Failed) EarlierFailed else null
         }
     }
     val sheet = MaterialTheme.colorScheme.surfaceContainerLow
@@ -224,14 +232,32 @@ fun DetailsSheet(
                     }
                 }
             }
-            if (reading) item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }
+            // One item whatever it holds, so what it shows never changes how near its end the grid is.
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+                    if (reading) CircularProgressIndicator(Modifier.padding(vertical = 16.dp).size(24.dp), strokeWidth = 2.dp)
+                    else if (resting && chat.olderAvailable) {
+                        missed?.let {
+                            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp))
+                        }
+                        TextButton(onClick = {
+                            scope.launch {
+                                val had = shared
+                                reading = true
+                                val end = try { store.lookBack(chat.id, OlderFor.Photo) { shared > had } } finally { reading = false }
+                                missed = when (end) {
+                                    OlderEnd.Limit -> "No earlier photos found yet."
+                                    OlderEnd.Failed -> EarlierFailed
+                                    OlderEnd.Found, OlderEnd.Start -> null
+                                }
+                            }
+                        }, modifier = Modifier.padding(vertical = 8.dp).testTag("details.earlier")) { Text("Load earlier photos") }
+                    } else if (photos.isEmpty() && files.isEmpty() && !chat.olderAvailable) {
+                        Text("Photos and files shared here show up here.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp))
+                    }
+                }
             }
-            if (photos.isEmpty() && files.isEmpty() && !reading && !chat.olderAvailable) item(span = { GridItemSpan(maxLineSpan) }) {
-                Text("Photos and files shared here show up here.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 16.dp))
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(24.dp)) }
         }
     }
 }
@@ -271,6 +297,5 @@ internal fun addToContacts(context: android.content.Context, number: String, nam
     }
 }
 
-// Pages of earlier history read at most for one look at the details, and how many tiles before the grid's end the next is asked for.
-private const val EARLIER_PAGES = 40
+// How many tiles before the grid's end the next earlier page is asked for.
 private const val EARLIER_AHEAD = 9

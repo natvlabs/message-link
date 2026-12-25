@@ -128,7 +128,7 @@ class SharedWritesTest {
         phone.until("read before") { it.of(dad).unread == 0 }
         phone.setMarkedUnread(dad, true)
         other.until("marked unread there") { it.of(dad).unread == 1 }
-        phone.markRead(dad)
+        phone.markAllRead(listOf(dad))
         other.until("the mark taken off there") { it.of(dad).unread == 0 }
         // Archive a merged conversation: a row of its own, apart from its members'.
         val becca = phone.chats.value.first { it.merged && it.title == "Becca" }.id

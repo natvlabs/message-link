@@ -104,6 +104,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.flow.map
 import com.natvlabs.messagelink.live.AheadPictures
+import com.natvlabs.messagelink.live.OlderEnd
+import com.natvlabs.messagelink.live.OlderFor
 import com.natvlabs.messagelink.model.Picture
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -770,7 +772,7 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     }
     OpenAtSaved(store, chat, listState, indexOf = { indexOf(it) },
         light = { id -> spotlight = null; spotlight = latestRows.firstNotNullOfOrNull { it.holding(id) }?.id ?: id },
-        onTooFar = { scope.launch { snackbars.showSnackbar("That message is further back. Keep scrolling up to reach it.") } })
+        say = { words -> scope.launch { snackbars.showSnackbar(words) } })
     // Near the top of what is read (the list runs bottom up), the next older page is asked for.
     val older = chat.olderAvailable
     LaunchedEffect(chatId, listState, older) {
@@ -1219,20 +1221,11 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                                             listState.animateScrollToItem(index)
                                             spotlight = null; spotlight = id
                                         } else if (!quoting) scope.launch {
-                                            // Not loaded: looked for in a few older pages, as the PC does, only because it was tapped, and never where
-                                            // Instagram is a member, whose every read is made on a real account with limits of its own.
+                                            // Not loaded: looked for in a few older pages, as the PC does, only because it was tapped.
                                             quoting = true
                                             try {
-                                                var at = -1
-                                                val pages = if (readsInstagram(latestChat)) 0 else QUOTE_PAGES
-                                                for (page in 1..pages) {
-                                                    if (!latestChat.olderAvailable) break
-                                                    store.loadOlderAndWait(chatId)
-                                                    at = withTimeoutOrNull(QUOTE_ROWS_MS) { snapshotFlow { indexOfQuote() }.first { it >= 0 } } ?: -1
-                                                    if (at >= 0) break
-                                                }
-                                                if (at >= 0) {
-                                                    listState.animateScrollToItem(at)
+                                                if (store.lookBack(chatId, OlderFor.Quote) { indexOfQuote() >= 0 } == OlderEnd.Found) {
+                                                    listState.animateScrollToItem(indexOfQuote())
                                                     spotlight = null; spotlight = id
                                                 } else snackbars.showSnackbar(QUOTE_NOT_LOADED)
                                             } finally {
@@ -2063,16 +2056,6 @@ internal fun likeOf(service: Service, options: MessageActionOptions): String? {
     return options.addReactions.firstOrNull { bare(it) == bare(preferred) } ?: options.addReactions.firstOrNull { it !in options.removeReactions }
 }
 
-/**
- * Whether reading [chat]'s older pages could ask Instagram: one of its conversations is Instagram's, read-only ones included (a merge sends through
- * its others but pages them all). Instagram's every read is made on a real account with limits of its own.
- */
-private fun readsInstagram(chat: Chat) =
-    (chat.sourceChatIds + chat.id).any { com.natvlabs.messagelink.live.serviceOf(it) == Service.Instagram } || chat.members.any { it.service == Service.Instagram }
-
-/** Older pages a tapped quote's original is looked for in, and how long each page's rows are waited for. */
-private const val QUOTE_PAGES = 3
-private const val QUOTE_ROWS_MS = 1_500L
 const val QUOTE_NOT_LOADED = "The original message isn't loaded. Scroll up to load earlier messages."
 
 /** The quick reactions, in the order the menu shows them; a server may offer others after them. */

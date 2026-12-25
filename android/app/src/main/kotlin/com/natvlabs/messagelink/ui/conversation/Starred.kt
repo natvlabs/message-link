@@ -7,10 +7,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import com.natvlabs.messagelink.InboxStore
+import com.natvlabs.messagelink.live.OlderEnd
+import com.natvlabs.messagelink.live.OlderFor
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.Message
 import com.natvlabs.messagelink.model.Status
@@ -26,19 +27,16 @@ internal fun starAction(store: InboxStore, chatId: String, message: Message, act
     else MessageAction(Symbols.StarOutline, "Star", "message.star") { act { store.setSaved(chatId, message, true) } }
 }
 
-private const val OPEN_AT_PAGES = 10
-private const val OPEN_AT_PAGES_INSTAGRAM = 3
-
 /** How long the rows of a window opened around a message may take to be drawn. */
 private const val WINDOW_ROWS_MS = 2_000L
 
 /**
  * A message asked for from Saved Messages or a search result: once its row is in the thread it is scrolled to and lit, as a tapped quote is. One
  * older than what is loaded opens in a window of the history the server keeps around it, however far back it is (HistoryWindow). Where the server keeps
- * none there, it is read back to, at most [OPEN_AT_PAGES] tries. Further back than that it says so, and the conversation stays as it opens.
+ * none there, it is read back to, as far as [OlderFor.Message] goes. Further back than that it says so, and the conversation stays as it opens.
  */
 @Composable
-internal fun OpenAtSaved(store: InboxStore, chat: Chat, listState: LazyListState, indexOf: (String) -> Int, light: (String) -> Unit, onTooFar: () -> Unit = {}) {
+internal fun OpenAtSaved(store: InboxStore, chat: Chat, listState: LazyListState, indexOf: (String) -> Int, light: (String) -> Unit, say: (String) -> Unit = {}) {
     val asked = store.openAt?.takeIf { it.listId == chat.id }
     val latest by rememberUpdatedState(chat)
     val find by rememberUpdatedState(indexOf)
@@ -48,27 +46,16 @@ internal fun OpenAtSaved(store: InboxStore, chat: Chat, listState: LazyListState
         val id = asked?.messageId ?: run { store.placed(chat.id); return@LaunchedEffect }
         snapshotFlow { latest.loaded && latest.fresh }.first { it }
         if (find(id) < 0 && store.openWindow(asked) && withTimeoutOrNull(WINDOW_ROWS_MS) { snapshotFlow { find(id) }.first { it >= 0 } } == null) store.leaveWindow()
-        // Instagram's reads are kept few on purpose, and each of its pages can be a request. A person asked for this, but not for all of them.
-        val limit = if (latest.members.any { it.service == com.natvlabs.messagelink.model.Service.Instagram }) OPEN_AT_PAGES_INSTAGRAM else OPEN_AT_PAGES
-        var pages = 0
-        while (true) {
-            snapshotFlow { latest.loaded && latest.fresh }.first { it }
-            val index = find(id)
-            if (index >= 0) {
-                store.openAt = null
-                list.scrollToItem(index)
-                light(id)
-                return@LaunchedEffect
-            }
-            if (!latest.olderAvailable || pages >= limit) {
-                store.openAt = null
-                if (latest.olderAvailable) onTooFar()
-                return@LaunchedEffect
-            }
-            pages++
-            store.loadOlderAndWait(latest.id)
-            // The rows are drawn from what that read, a frame or so after it answers.
-            delay(100)
-        }
+        snapshotFlow { latest.loaded && latest.fresh }.first { it }
+        val end = store.lookBack(latest.id, OlderFor.Message) { find(id) >= 0 }
+        store.openAt = null
+        if (end == OlderEnd.Found) { list.scrollToItem(find(id)); light(id) } else notReached(end)?.let(say)
     }
+}
+
+/** What a look for a message that ended [end] says; null when it was reached, or is nowhere in the conversation, which opens as it is. */
+internal fun notReached(end: OlderEnd): String? = when (end) {
+    OlderEnd.Found, OlderEnd.Start -> null
+    OlderEnd.Limit -> "That message is further back. Keep scrolling up to reach it."
+    OlderEnd.Failed -> "That message couldn't be loaded. Try again."
 }

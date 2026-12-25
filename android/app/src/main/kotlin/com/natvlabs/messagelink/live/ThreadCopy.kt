@@ -54,7 +54,12 @@ internal class ThreadCopy(
          * is read again only for what changed since. Null for a copy kept without one: read again when opened.
          */
         var revision: String? = null,
+        /** Its conversation left the list while on screen ([unlisted]): drawn until it is left, and not kept on the phone unless the server answers for it again. */
+        var gone: Boolean = false,
     )
+
+    /** What the one writer does next for a conversation's cached copy: writes [copy], or with none deletes the one there. */
+    private class Keeping(val copy: KeptConversation?)
 
     private val held = HashMap<String, Held>()
     /** Copies held but not read since the last connection began, or since they were drawn from their cached copy: read again when next opened. */
@@ -92,9 +97,13 @@ internal class ThreadCopy(
     private val written = HashMap<String, List<ChatMessage>>()
     private val writtenRevision = HashMap<String, String?>()
 
-    private val keptLatest = java.util.concurrent.ConcurrentHashMap<String, KeptConversation>()
+    private val keptLatest = java.util.concurrent.ConcurrentHashMap<String, Keeping>()
     private val keptQueue = Channel<String>(Channel.UNLIMITED)
     private var keptWriter: Job? = null
+    /** How often each conversation has left the list ([unlisted]): what was asked for before it last did, of the server or the phone, is not kept here after. */
+    private val departures = HashMap<String, Int>()
+    /** [departures] as a read ahead of each was asked for ([aheadSince], [notKept]), whose answer comes to [readAhead]. */
+    private val askedAhead = HashMap<String, Int?>()
     // In-flight disk recalls by member id, so a pre-warm and an opening arriving mid-read share one disk read instead of decrypting twice.
     private val recalling = HashMap<String, Deferred<KeptConversation?>>()
 
@@ -114,7 +123,7 @@ internal class ThreadCopy(
 
     /** The revision of the copy of [member] held, or waiting to be kept, for a push's catch-up to sync from (PushCatchUp). */
     fun revisionOf(member: String): String? =
-        if (member in held) syncRevision(member) else keptLatest[member]?.takeIf { it.messages.isNotEmpty() }?.revision
+        if (member in held) syncRevision(member) else keptLatest[member]?.copy?.takeIf { it.messages.isNotEmpty() }?.revision
 
     /** A change made here to what is held of [member] (a send's copy, an edit, a deletion): drawn, and kept with the next change from the server. */
     fun edit(member: String, change: (List<ChatMessage>) -> List<ChatMessage>) { held[member]?.let { it.messages = change(it.messages) } }
@@ -132,19 +141,24 @@ internal class ThreadCopy(
         copy.messages = Pages.with(copy.messages, message, WholeHistory.order)
     }
 
-    /** [member] goes from memory (deleted, or left the list); with [stale], whether it was read since goes too. */
-    fun forget(member: String, stale: Boolean = true) {
+    /** [member] goes from memory; its cached copy stays. */
+    fun forget(member: String) {
         held.remove(member)
         failed.remove(member)
         pushedAhead.remove(member)
         drawnAway.remove(member)
-        if (stale) this.stale.remove(member)
+        stale.remove(member)
     }
 
-    /** [member] left the list: it goes from memory too, unless it is [onScreen], where it stays drawn until left. */
+    /** [member] was deleted, or left the list: its cached copy goes, and it goes from memory too, unless it is [onScreen], where it stays drawn until left. */
     fun unlisted(member: String, onScreen: Boolean) {
         stale.remove(member)
-        if (!onScreen) forget(member, stale = false)
+        if (onScreen) held[member]?.gone = true else forget(member)
+        written.remove(member)
+        writtenRevision.remove(member)
+        departures.merge(member, 1, Int::plus)
+        recalling.remove(member)
+        queue(member, null)
     }
 
     // ---- Events ----
@@ -157,17 +171,18 @@ internal class ThreadCopy(
         return true
     }
 
-    // A sync's answer into what is held of [member], and kept on the phone.
-    private fun take(member: String, result: HistorySyncResult) {
+    // A sync's answer into what is held of [member], and kept on the phone unless it is [gone]: left the list since that was asked for.
+    private fun take(member: String, result: HistorySyncResult, gone: Boolean = false) {
         failed -= member
         val copy = held[member]
         // A change came in while it was on its way: the copy is newer than this answer, which would drop that arrival or put back an older edit.
         if (copy != null && WholeHistory.ahead(copy.revision, result.revision)) return
         val messages = WholeHistory.synced(copy?.messages, result, WholeHistory.order)
-        if (copy == null || result.reset) held[member] = Held(messages, null, result.moreOlder, revision = result.revision)
+        if (copy == null || result.reset) held[member] = Held(messages, null, result.moreOlder, revision = result.revision, gone = gone)
         else {
             copy.messages = messages
             copy.revision = result.revision
+            copy.gone = gone
         }
         stale -= member
         // The server's copy now: what a push put in ahead of it is in its place, or the gap before it is filled.
@@ -182,7 +197,11 @@ internal class ThreadCopy(
      */
     suspend fun changed(change: HistoryChange): Boolean {
         val copy = held[change.chatId]
-        if (copy == null) { changeKept(change); return false }
+        if (copy == null) {
+            // Its cached copy takes it when it is at the change's start, so opening it draws it whole with nothing to read.
+            rewrite(change.chatId) { kept -> kept?.let { taking(it, change) } }
+            return false
+        }
         if (WholeHistory.follows(copy.revision, change)) {
             copy.messages = WholeHistory.applied(copy.messages, change.messages, change.removed, WholeHistory.order)
             copy.revision = WholeHistory.after(copy.revision, change)
@@ -207,8 +226,7 @@ internal class ThreadCopy(
             copy.messages = Pages.with(copy.messages, message, WholeHistory.order)
             return
         }
-        val store = store ?: return
-        withContext(io) { runCatching { store.readConversation(member)?.let { store.writeConversation(member, withMessage(it, message)) } } }
+        rewrite(member) { kept -> kept?.let { withMessage(it, message) } }
     }
 
     /**
@@ -233,7 +251,7 @@ internal class ThreadCopy(
     // ---- Older pages ----
 
     // Merges and conversations whose older page the person's scroll is reading, each completed as it ends: a look-back waits for one (lookBack).
-    private val loadingOlder = HashMap<String, CompletableDeferred<Unit>>()
+    private val loadingOlder = HashMap<String, CompletableDeferred<Boolean>>()
     // Members whose older page did not come, so loadOlder can tell one that failed from one with nothing more to read.
     private val olderFailed = HashSet<String>()
     /**
@@ -248,20 +266,21 @@ internal class ThreadCopy(
      * (or the next one behind) until [MERGE_OLDER_ROWS] more rows show or [MERGE_OLDER_READS] reads are made: reading every member at once brings each its
      * own stretch (Instagram's a request each time) while the rows that show stay few. One load at a time per conversation, as the screen asks again for
      * each scroll near the top. [drew]: after each page of a merge, and at the end. [call]: a member that is a call record (never paged); [line]: the list's
-     * newest message of a member.
+     * newest message of a member. False when a page did not come, or [onlyIf] said no; one asked for while another loads answers as that one does.
      */
     suspend fun loadOlder(
         listId: String, merge: Boolean, members: () -> List<String>, call: (String) -> Boolean, line: (String) -> ChatMessage?,
         read: suspend (member: String, oldest: ChatMessage) -> HistoryOlderResult, drew: () -> Unit, onlyIf: () -> Boolean = { true },
-    ) {
+    ): Boolean {
         // Behind a look-back (lookBack) rather than dropped: the screen asks again only when its scroll position changes, which at the top it cannot.
         while (true) lookingBack[listId]?.await() ?: break
-        if (!onlyIf() || listId in loadingOlder) return
-        val loading = CompletableDeferred<Unit>()
+        if (!onlyIf()) return false
+        loadingOlder[listId]?.let { return it.await() }
+        val loading = CompletableDeferred<Boolean>()
         loadingOlder[listId] = loading
         members().forEach { olderFailed.remove(it) }
         try {
-            if (!merge) { for (member in members()) olderPage(member, read); return }
+            if (!merge) { for (member in members()) olderPage(member, read); return members().none { it in olderFailed } }
             val paged = members().filter { !call(it) }
             val before = shownSince(paged, readBackTo(paged, call, line))
             var reads = 0
@@ -271,10 +290,12 @@ internal class ThreadCopy(
                 drew()
                 if (shownSince(paged, readBackTo(paged, call, line)) - before >= MERGE_OLDER_ROWS) break
             }
+            return members().none { it in olderFailed }
         } finally {
             loadingOlder.remove(listId)
-            loading.complete(Unit)
-            if (members().any { olderFailed.remove(it) }) olderRetry.failed(listId) else olderRetry.succeeded(listId)
+            val failed = members().any { olderFailed.remove(it) }
+            loading.complete(!failed)
+            if (failed) olderRetry.failed(listId) else olderRetry.succeeded(listId)
             drew()
         }
     }
@@ -473,7 +494,10 @@ internal class ThreadCopy(
      * [member], on screen, is read from its copy's revision, its thread drawing as it is meanwhile; null when its page did not come. Asked on this thread, so
      * the answer is in its copy before a change that follows it is looked at, which would else find the copy behind and ask again.
      */
-    suspend fun readAgain(member: String): HistorySyncResult? = took(listOf(member to sync(member, syncRevision(member)))).single()
+    suspend fun readAgain(member: String): HistorySyncResult? {
+        val left = departures[member]
+        return took(listOf(Page(member, sync(member, syncRevision(member)), left))).single()
+    }
 
     /** What a [reconnect] changed: the list ids to draw again ([redraw]), and whether it [brought] the open thread a page it waited for, or something new. */
     class Reconnected(val redraw: List<String>, val brought: Boolean)
@@ -531,24 +555,27 @@ internal class ThreadCopy(
         try { return read() } finally { opening -= members.toSet() }
     }
 
+    // A page asked for: null for one that did not come. [left]: [departures] of its member as it was asked.
+    private data class Page(val member: String, val result: HistorySyncResult?, val left: Int?)
+
     // [members]' pages asked for together off this thread, each from the revision held here, taken first on this thread, which alone touches the copies.
-    private suspend fun ask(members: List<String>): List<Pair<String, HistorySyncResult?>> {
-        val since = members.map { it to syncRevision(it) }
-        return withContext(io) { since.map { (member, revision) -> async { member to sync(member, revision) } }.awaitAll() }
+    private suspend fun ask(members: List<String>): List<Page> {
+        val since = members.map { Triple(it, syncRevision(it), departures[it]) }
+        return withContext(io) { since.map { (member, revision, left) -> async { Page(member, sync(member, revision), left) } }.awaitAll() }
     }
 
     // Pages asked for ([ask]) into their copies. One that did not come with the phone connected is a failed page, which its thread says so of with Try again,
     // rather than waiting for the next change or connection; only while its copy is not the server's (none held, or stale): a read that failed after another
     // brought the page changes nothing.
-    private fun took(answers: List<Pair<String, HistorySyncResult?>>): List<HistorySyncResult?> {
-        for ((member, result) in answers) {
+    private fun took(answers: List<Page>): List<HistorySyncResult?> {
+        for ((member, result, left) in answers) {
             if (result != null) {
                 drawnAway -= member
-                take(member, result)
+                take(member, result, gone = departures[member] != left)
                 if (connected()) readSinceConnected += member
             } else if (connected() && (member !in held || member in stale)) failed += member
         }
-        return answers.map { it.second }
+        return answers.map { it.result }
     }
 
     /**
@@ -582,15 +609,16 @@ internal class ThreadCopy(
     private suspend fun recall(members: List<String>): List<KeptConversation>? {
         if (store == null) return null
         if (members.isEmpty()) return emptyList()
+        val left = members.associateWith { departures[it] }
         val reads = members.map { member ->
             member to recalling.getOrPut(member) {
                 scope.async(io) {
-                    keptLatest[member] ?: runCatching { store.readConversation(member) }.getOrNull()
+                    cached(store, member)
                 }
             }
         }
         val kept = try {
-            reads.mapNotNull { (member, deferred) -> deferred.await()?.let { member to it } }
+            reads.mapNotNull { (member, deferred) -> deferred.await()?.let { member to it } }.filter { (member, _) -> departures[member] == left[member] }
         } finally {
             for ((member, deferred) in reads) {
                 if (recalling[member] === deferred) recalling.remove(member)
@@ -706,6 +734,7 @@ internal class ThreadCopy(
     private fun keep(member: String) {
         if (store == null) return
         val copy = held[member] ?: return
+        if (copy.gone) return
         if (written[member] === copy.messages && writtenRevision[member] == copy.revision) return
         written[member] = copy.messages
         writtenRevision[member] = copy.revision
@@ -714,14 +743,18 @@ internal class ThreadCopy(
     }
 
     /** What a push's catch-up asks [member] from (PushCatchUp's read ahead): the revision of the copy held or kept, as opening it would; null for its newest. */
-    suspend fun aheadSince(member: String): String? =
-        if (member in held) syncRevision(member) else readKept(member)?.takeIf { it.messages.isNotEmpty() }?.revision
+    suspend fun aheadSince(member: String): String? {
+        askedAhead[member] = departures[member]
+        return if (member in held) syncRevision(member) else readKept(member)?.takeIf { it.messages.isNotEmpty() }?.revision
+    }
 
     /**
      * A push's read of [member] from [since], so opening it draws it whole at once: into what is held when that is still at [since] (or the answer starts
-     * over), else into the cached copy (syncedKept), made by it when none is kept. True when it was taken.
+     * over), else into the cached copy (syncedKept), made by it when none is kept. True when it was taken: not for one that left the list since it was asked.
      */
     suspend fun readAhead(member: String, since: String?, result: HistorySyncResult): Boolean {
+        val left = if (member in askedAhead) askedAhead.remove(member) else departures[member]
+        if (departures[member] != left) return false
         if (member in held) {
             // Only what changed since the copy held: a newest page asked before it was held would drop the older pages read into it since.
             if (since == null || syncRevision(member) != since) return false
@@ -729,38 +762,49 @@ internal class ThreadCopy(
             take(member, result)
             return true
         }
-        queue(member, syncedKept(readKept(member), since, result) ?: return false)
-        return true
+        return rewrite(member) { kept -> syncedKept(kept, since, result) }
     }
 
     /** Of [members], those with no copy held here, on its way to the phone or kept there: what the list's walk ahead reads (LiveInbox.keepAhead). */
     suspend fun notKept(members: List<String>): List<String> {
         val store = store ?: return emptyList()
+        val left = members.associateWith { departures[it] }
         val missing = withContext(io) { store.missingConversations(members) }
-        return missing.filter { it !in held && !keptLatest.containsKey(it) }
+        return missing.filter { it !in held && keptLatest[it]?.copy == null }.onEach { askedAhead[it] = left[it] }
     }
 
     /** The newest cached copy of [member]: the one on its way to the phone, else the one there; null without one. */
     private suspend fun readKept(member: String): KeptConversation? {
         val store = store ?: return null
         // Looked up after the hop to the writer's thread, as always: a change taken meanwhile is in it.
-        return withContext(io) { keptLatest[member] ?: runCatching { store.readConversation(member) }.getOrNull() }
+        return withContext(io) { cached(store, member) }
     }
 
-    // A change to a conversation not held: its cached copy takes it when it is at the change's start, so opening it draws it whole with nothing to read.
-    private suspend fun changeKept(change: HistoryChange) {
-        val copy = readKept(change.chatId) ?: return
-        queue(change.chatId, taking(copy, change) ?: return)
+    // What waits for the writer counts before what is on the phone: one to be deleted is no copy.
+    private fun cached(store: InboxMemory, member: String): KeptConversation? {
+        keptLatest[member]?.let { return it.copy }
+        return runCatching { store.readConversation(member) }.getOrNull()
     }
 
-    // A copy to write, the newest of each conversation only, through the one writer.
-    private fun queue(member: String, copy: KeptConversation) {
+    // The cached copy of [member], one not held, as [change] makes it (from null when none is kept); null leaves it as it is. True when it is changed.
+    private suspend fun rewrite(member: String, change: (KeptConversation?) -> KeptConversation?): Boolean {
+        val left = departures[member]
+        val next = change(readKept(member)) ?: return false
+        if (departures[member] != left) return false
+        queue(member, next)
+        return true
+    }
+
+    // A copy to write, or none to delete the one there: the newest of each conversation only, through the one writer. It counts as waiting until it is done.
+    private fun queue(member: String, copy: KeptConversation?) {
         val store = store ?: return
-        keptLatest[member] = copy
+        keptLatest[member] = Keeping(copy)
         if (keptWriter == null) keptWriter = scope.launch(io) {
             for (id in keptQueue) {
-                val next = keptLatest.remove(id) ?: continue
-                runCatching { store.writeConversation(id, next) }.onFailure { log("live conversation keep failed type=${it.javaClass.simpleName}") }
+                val next = keptLatest[id] ?: continue
+                runCatching { if (next.copy != null) store.writeConversation(id, next.copy) else store.deleteConversation(id) }
+                    .onFailure { log("live conversation keep failed type=${it.javaClass.simpleName}") }
+                keptLatest.remove(id, next)
             }
         }
         keptQueue.trySend(member)

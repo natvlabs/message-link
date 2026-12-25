@@ -130,6 +130,7 @@ class ThreadCopyTest {
         val conversations = HashMap<String, KeptConversation>()
         override fun readConversation(chatId: String) = conversations[chatId]
         override fun writeConversation(chatId: String, kept: KeptConversation) { conversations[chatId] = kept }
+        override fun deleteConversation(chatId: String) { conversations -= chatId }
         override fun missingConversations(ids: List<String>) = ids.filterNot { it in conversations }
     }
 
@@ -656,6 +657,117 @@ class ThreadCopyTest {
         assertFalse(copies.holds("c") || copies.isStale("c"))
     }
 
+    /** What the phone kept of a conversation goes with it: one that comes back under the same id begins with nothing of the old one. */
+    @Test
+    fun aConversationThatLeftTheListLeavesThePhoneToo() = runBlocking {
+        val memory = Memory()
+        val copies = copies(memory)
+        copies.synced("held", HistorySyncResult("e.1", messages = listOf(m("a", 1, "held"))))
+        memory.conversations["closed"] = KeptConversation(listOf(m("b", 1, "closed")), revision = "e.1")
+        assertEquals(setOf("held", "closed"), memory.conversations.keys.toSet())
+        copies.unlisted("held", onScreen = false)
+        copies.unlisted("closed", onScreen = false)
+        assertEquals(emptySet<String>(), memory.conversations.keys.toSet())
+        for (id in listOf("held", "closed")) copies.pushed(id, m("new", 9, id))
+        assertEquals("no old copy to add to", emptySet<String>(), memory.conversations.keys.toSet())
+    }
+
+    /** A copy still waiting for the phone's storage when its conversation goes is not written after it. */
+    @Test
+    fun aCopyWaitingToBeKeptGoesWithItsConversation() = runBlocking {
+        val memory = Memory().apply { conversations["c"] = KeptConversation(listOf(m("a", 1)), revision = "e.1") }
+        val waiting = ArrayDeque<Runnable>()
+        val storage = object : CoroutineDispatcher() { override fun dispatch(context: CoroutineContext, block: Runnable) { waiting += block } }
+        val copies = ThreadCopy(memory, CoroutineScope(storage), {}, { true }, { _, _ -> HistorySyncResult("e.2", reset = true, messages = listOf(m("b", 2))) }, storage)
+        copies.readAgain("c")
+        copies.unlisted("c", onScreen = false)
+        while (waiting.isNotEmpty()) waiting.removeFirst().run()
+        assertEquals(emptySet<String>(), memory.conversations.keys.toSet())
+    }
+
+    /** One that goes while its cached copy is being read for a message to go into it is not put back by that message. */
+    @Test
+    fun aCopyBeingReadWhenItsConversationGoesIsNotPutBack() = runBlocking {
+        val memory = Memory().apply { conversations["c"] = KeptConversation(listOf(m("a", 1)), revision = "e.1") }
+        lateinit var copies: ThreadCopy
+        copies = copies(object : InboxMemory by memory {
+            override fun readConversation(chatId: String) = memory.readConversation(chatId).also { copies.unlisted(chatId, onScreen = false) }
+        })
+        copies.pushed("c", m("b", 2))
+        assertEquals(emptySet<String>(), memory.conversations.keys.toSet())
+    }
+
+    /** The server's answer for a conversation that went after it was asked is of the one that went: neither a push's read ahead nor the list's walk keeps it. */
+    @Test
+    fun aReadAheadAskedBeforeItsConversationWentIsNotKept() = runBlocking {
+        val memory = Memory()
+        val copies = copies(memory)
+        fun page(id: String) = HistorySyncResult("e.1", reset = true, messages = listOf(m("a", 1, id)))
+        val since = copies.aheadSince("push")
+        copies.unlisted("push", onScreen = false)
+        assertFalse(copies.readAhead("push", since, page("push")))
+        assertEquals(listOf("walk", "other"), copies.notKept(listOf("walk", "other")))
+        copies.unlisted("walk", onScreen = false)
+        assertFalse(copies.readAhead("walk", null, page("walk")))
+        assertTrue("one still listed is", copies.readAhead("other", null, page("other")))
+        assertEquals(setOf("other"), memory.conversations.keys.toSet())
+        assertTrue("and one that came back, asked for since", copies.readAhead("push", copies.aheadSince("push"), page("push")))
+        assertEquals(setOf("other", "push"), memory.conversations.keys.toSet())
+    }
+
+    /** Nor is the page of one on screen as it goes, which its thread still draws: nothing more is asked for it, and what is read with it is kept. */
+    @Test
+    fun aPageOnItsWayAsItsConversationGoesIsNotKept() = runBlocking {
+        val memory = Memory()
+        val copies = copies(memory)
+        for (id in listOf("goes", "stays")) answer(id, HistorySyncResult("e.1", reset = true, messages = listOf(m("a", 1, id))))
+        val gate = CompletableDeferred<Unit>().also { holding = it }
+        val opening = launch(Dispatchers.Unconfined) { copies.opened(shown("goes", "stays")) }
+        assertEquals(listOf("goes", "stays"), asked)
+        copies.unlisted("goes", onScreen = false)
+        gate.complete(Unit)
+        opening.join()
+        copies.keepAll()
+        assertEquals(setOf("stays"), memory.conversations.keys.toSet())
+        copies.reconnect(shown("goes", "stays"))
+        assertEquals("nothing asked again", listOf("goes", "stays"), asked)
+        val again = CompletableDeferred<Unit>().also { holding = it }
+        answer("stays", HistorySyncResult("e.2", messages = listOf(m("b", 2, "stays"))))
+        val read = launch(Dispatchers.Unconfined) { copies.readAgain("stays") }
+        copies.unlisted("stays", onScreen = false)
+        again.complete(Unit)
+        read.join()
+        copies.keepAll()
+        assertEquals(emptySet<String>(), memory.conversations.keys.toSet())
+    }
+
+    /** Nor its copy, on its way back from the phone for an opening. */
+    @Test
+    fun aCopyBeingReadBackAsItsConversationGoesIsNotHeld() = runBlocking {
+        val memory = Memory().apply { conversations["c"] = KeptConversation(listOf(m("a", 1)), revision = "e.1") }
+        lateinit var copies: ThreadCopy
+        copies = copies(object : InboxMemory by memory {
+            override fun readConversation(chatId: String) = memory.readConversation(chatId).also { copies.unlisted(chatId, onScreen = false) }
+        })
+        assertEquals(emptyList<KeptConversation>(), copies.warm(shown("c")))
+        assertFalse(copies.holds("c"))
+    }
+
+    /** Deleted while it is on screen it stays drawn, but is not put back on the phone as the app leaves; one the server still has is kept again. */
+    @Test
+    fun aConversationThatLeftTheListOnScreenIsNotKeptAgain() {
+        val memory = Memory()
+        val copies = copies(memory)
+        copies.synced("c", HistorySyncResult("e.1", messages = listOf(m("a", 1))))
+        copies.unlisted("c", onScreen = true)
+        assertTrue(copies.holds("c"))
+        copies.edit("c") { it + m("b", 2) }
+        copies.keepAll()
+        assertEquals(emptySet<String>(), memory.conversations.keys.toSet())
+        copies.synced("c", HistorySyncResult("e.2", messages = listOf(m("d", 3))))
+        assertEquals(listOf("a", "b", "d"), memory.conversations["c"]!!.messages.map { it.id })
+    }
+
     /** A merge draws a call record from its preview, loaded without a read; a member not held draws the list's line and is not loaded. */
     @Test
     fun aMergeDrawsEachMemberAsItIsHeld() {
@@ -834,10 +946,15 @@ class ThreadCopyTest {
         val first = launch(Dispatchers.Unconfined) {
             copies.loadOlder("c", false, { listOf("c") }, { false }, { null }, { _, _ -> reads++; gate.await(); HistoryOlderResult(listOf(m("b", 2)), more = true) }, {})
         }
-        copies.loadOlder("c", false, { listOf("c") }, { false }, { null }, { _, _ -> reads++; HistoryOlderResult() }, {})
-        assertEquals(1, reads)
+        // Asked meanwhile, it reads nothing of its own and answers as the one under way does.
+        val second = async(Dispatchers.Unconfined) {
+            copies.loadOlder("c", false, { listOf("c") }, { false }, { null }, { _, _ -> reads++; HistoryOlderResult() }, {})
+        }
+        assertFalse(second.isCompleted)
         gate.complete(Unit)
         first.join()
+        assertTrue(second.await())
+        assertEquals(1, reads)
         assertEquals(listOf("b", "c"), copies.messagesOf("c")!!.map { it.id })
     }
 

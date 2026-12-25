@@ -343,7 +343,7 @@ Play one recording at a time and adjust playback speed. Instagram plays received
 
 Right-click a message or hover and choose **More actions** (⋯). Point at the time for the date and service.
 
-- **Copy code** appears for an incoming message with a clear one-time code. It skips phone numbers, amounts and dates. Copied codes stay out of Windows clipboard history.
+- **Copy code** appears for an incoming message with a clear one-time code. It skips phone numbers, amounts and dates. Copied codes stay out of Windows clipboard history and Android's clipboard preview.
 - **Forward…** puts text and photos in another chat's message box for you to send.
 - [Save a copy](#saved-messages) or [set a reminder](#message-reminders) to return to a message.
 - **Message details** shows time, status, route, encryption and who read it. For an uncertain send, see [Safety nets](#safety-nets).
@@ -401,7 +401,7 @@ Message Link marks a chat read after half a second at the bottom with the window
 
 It waits while the PC is locked, the screen saver is on or you've been idle for three minutes. After a notification or share brings the window forward, click, type or scroll first.
 
-On Android, a chat opened by a share or a text link from another app stays unread until you touch it or type.
+On Android, a chat opened by a share or a text link from another app stays unread until you touch it or type. **Mark all read** skips Instagram unless [private reading](#private-reading) is on for it. Open an Instagram chat to mark it read.
 
 [Private reading](#private-reading), on by default, keeps read marks in Message Link. **Mark as unread** also applies only here.
 
@@ -414,6 +414,8 @@ Voicemail shows Google's transcript and downloads audio when the card comes into
 ### Details {#details-panel}
 
 Click the title for **Details**. Gallery counts cover loaded messages only. Merged chats may suggest another service for the same person.
+
+On Android, Details loads some earlier photos by itself, except in chats that include Instagram. Choose **Load earlier photos** to look further back.
 
 - **Unmute notifications in Message Link** leaves a Messenger mute in place on your phone.
 - In ordinary Messenger groups, rename the group or add people. Admins can also remove people. Everyone sees these changes, so Message Link asks first. You can't change encrypted groups here.

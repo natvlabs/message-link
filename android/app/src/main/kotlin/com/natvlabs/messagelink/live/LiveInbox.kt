@@ -866,7 +866,7 @@ class LiveInbox(
             RealtimeKind.Disconnected, RealtimeKind.AuthenticationRequired -> visible?.let { permissions(it) }
             RealtimeKind.ChatChanged -> return (change.ids ?: listOfNotNull(change.chatId)).distinct().onEach { catchUp.changed(it) }
             RealtimeKind.ChatDeleted -> (change.ids ?: listOfNotNull(change.chatId)).forEach {
-                summaries.changedHere(it, null); threadCopy.forget(it, stale = false); catchUp.forget(it)
+                summaries.changedHere(it, null); threadCopy.unlisted(it, onScreen = false); catchUp.forget(it)
                 forgetSaved(it)
             }
             RealtimeKind.MessageChanged -> {
@@ -1207,7 +1207,7 @@ class LiveInbox(
         val chatId = change.chatId
         val before = summaries[chatId]?.preview
         summaries.changedHere(chatId, change.row)
-        if (change.row == null) { threadCopy.forget(chatId); readOnRow.remove(chatId); return }
+        if (change.row == null) { threadCopy.unlisted(chatId, onScreen = false); readOnRow.remove(chatId); return }
         val line = change.row.preview
         if (line != before && serviceOf(chatId) != Service.Instagram && !line?.attachments.isNullOrEmpty()) photosDue = true
         if (!catchUp.replaying && line != null && (before == null || WholeHistory.order.compare(line, before) > 0)) typingNotes.landed(chatId, listOf(line))
@@ -1548,17 +1548,23 @@ class LiveInbox(
         windowState.value = ShownWindow(here.serial, here.listId, messages, rows, here.moreOlder, newer, atNewest)
     }
 
-    /** The next older page of what the list shows as [id]: of the window over it, else from the server's whole copy (ThreadCopy.loadOlder). */
-    fun loadOlder(id: String, onlyIf: () -> Boolean = { true }) = scope.launch {
+    /**
+     * The next older page of what the list shows as [id]: of the window over it, else from the server's whole copy (ThreadCopy.loadOlder). [came] hears
+     * whether it did, before the job ends.
+     */
+    fun loadOlder(id: String, onlyIf: () -> Boolean = { true }, came: (Boolean) -> Unit = {}) = scope.launch {
         window?.takeIf { it.listId == id }?.let { here ->
-            if (here.older() && window === here) publish(listOf(id), "window_older")
+            val read = here.older()
+            if (read && window === here) publish(listOf(id), "window_older")
+            came(read)
             return@launch
         }
-        threadCopy.loadOlder(id, isMerge(id) || merged(id) != null, { membersOf(id) }, { callPreview(it) != null }, { summaries[it]?.preview },
+        val read = threadCopy.loadOlder(id, isMerge(id) || merged(id) != null, { membersOf(id) }, { callPreview(it) != null }, { summaries[it]?.preview },
             read = { member, oldest ->
                 session.read(Methods.HistoryOlder, paramsOf(HistoryOlderParams(member, oldest.timestamp, oldest.sortKey, oldest.id)), HistoryOlderResult.serializer())
             },
             drew = { publish(listOf(id), "older") }, onlyIf = { onlyIf() && !missingPages(id) })
+        came(read)
     }
 
     // At a new subscription: the conversation on screen whose older page failed is read again, once for this connection.
@@ -1626,12 +1632,35 @@ class LiveInbox(
 
     // ---- Changes ----
 
+    // A Mark all read is still going through the list.
+    private var readingAll = false
+
     /**
-     * Marks what the list shows as [id] read up to its newest message, member by member for a merge, unread members first. A service read privately is
-     * told nothing (the PC's gate, PrivateReadingGate): the phone shows it read itself instead. [explicit] is a read the person asked for by name (a
-     * notification's Mark read); nothing on the phone is one yet, and a bulk read never is, so the server applies its own private reading as well.
+     * Mark all read: each of [ids], as the list shows them, asked for by name and read up to its newest message, one after another with a pause wherever a
+     * service is told, as a burst of read markers is what they watch for. Instagram's conversations stay as they are, in a merge too, unless it is read
+     * privately and so told nothing: it has no account-wide pace for markers, so a backlog would go to it back to back (the PC's ConsoleReadAll). The
+     * person is told when that left something unread. One with something new since it was asked for stays unread too.
      */
-    fun markRead(id: String, explicit: Boolean = false) = scope.launch { markReadNow(id, explicit) }
+    fun markAllRead(ids: List<String>) = scope.launch {
+        if (readingAll) return@launch
+        readingAll = true
+        try {
+            fun leaves(chatId: String) = serviceOf(chatId) == Service.Instagram && !readsPrivately(Service.Instagram)
+            fun newest(id: String) = membersOf(id).mapNotNull { summaries[it]?.lastActivity }.maxOrNull()
+            if (ids.any { id -> stillUnread(membersOf(id).filter(::leaves)) }) noticeFlow.tryEmit(INSTAGRAM_LEFT_OUT)
+            val asked = ids.map { it to newest(it) }
+            for ((id, at) in asked) {
+                val members = membersOf(id).filterNot(::leaves)
+                if (members.isEmpty() || newest(id) != at) continue
+                markReadNow(id, explicit = true, leaves = ::leaves)
+                if (members.any { member -> serviceOf(member)?.let { !readsPrivately(it) } == true }) delay(READ_PACE_MS)
+            }
+        } finally {
+            readingAll = false
+        }
+    }
+
+    private fun stillUnread(members: List<String>) = shared().let { view -> members.any { id -> summaries[id]?.let { reads.unread(it, view) > 0 } == true } }
 
     /**
      * Google Voice's call records and voicemails (a thread each) it still lists unread, last active before [before], newest first. The phone reads the
@@ -1650,7 +1679,7 @@ class LiveInbox(
         ids.forEachIndexed { i, id ->
             markReadNow(id, explicit = true)
             progress(i + 1)
-            delay(CALL_READ_PACE_MS)
+            delay(READ_PACE_MS)
         }
         val taken = ids.count { effectiveUnread(summaries[it]) == 0 }
         log("live old calls read asked=${ids.size} taken=$taken")
@@ -1691,7 +1720,8 @@ class LiveInbox(
         readIfInFront(id)
     }
 
-    private suspend fun markReadNow(id: String, explicit: Boolean, wanted: () -> Boolean = { true }) {
+    // [leaves]: a member not read with the rest (markAllRead).
+    private suspend fun markReadNow(id: String, explicit: Boolean, wanted: () -> Boolean = { true }, leaves: (String) -> Boolean = { false }) {
         // An automatic read waits for the page of each member whose copy has not reached the server's newest (ReadGate.waiting, ReadState.begin).
         val waiting = gate.waiting(id, explicit, threadCopy::isStale) { missing(id) }
         if (gate.heldBack(id, explicit)) {
@@ -1700,17 +1730,20 @@ class LiveInbox(
             if (waiting == 0) gate.owe(id)
             return
         }
-        if (!reads.begin(membersOf(id), explicit, waiting)) return
-        gate.readMade(id)
+        val (left, asked) = membersOf(id).partition(leaves)
+        if (!reads.begin(asked, explicit, waiting)) return
+        // With something left unread in it, it is not read as a whole: its marks, its reminder and the read it owes on screen stay.
+        val whole = !stillUnread(left)
+        if (whole) gate.readMade(id)
         val view = shared()
         // Only this conversation's row is drawn again, and only for what changed: the whole list two or three times a read, and once per conversation
         // in Mark all read, would be most of a read's cost.
-        val cleared = clearOnRead(id, view)
+        val cleared = whole && clearOnRead(id, view)
         // Asked for by name, the list's own newest line counts: one not read since the last connection is read up to it (ReadState.begin).
         val reader = if (explicit) MergedConversation.Reader.MarkAsRead else MergedConversation.Reader.Opening
         val reached = merged(id)?.reads(reader, threadCopy::messagesOf)
             ?: listOfNotNull(summaries[id]).map { MergedConversation.Read(it, MergedConversation.upTo(it, threadCopy.messagesOf(it.id), reader)) }
-        val members = reached.mapNotNull { read ->
+        val members = reached.filterNot { leaves(it.chat.id) }.mapNotNull { read ->
             val service = serviceOf(read.chat.id) ?: return@mapNotNull null
             ReadState.Member(read.chat, service, read.upTo?.id, read.upTo?.timestamp, threadCopy.holds(read.chat.id))
         }
@@ -1723,7 +1756,8 @@ class LiveInbox(
         if (cleared || told.redraw) publish(listOf(id), "read")
         // Read in front of the person, so its notification is done with. The server tells a phone in front nothing of a read (it reads the change
         // itself): without this, one shown while away would stay after coming back to the conversation already open.
-        readOnPhone(id, com.natvlabs.messagelink.push.Merges(mapOf(id to membersOf(id))))
+        if (whole) readOnPhone(id, com.natvlabs.messagelink.push.Merges(mapOf(id to membersOf(id))))
+        else asked.forEach { readOnPhone(it, com.natvlabs.messagelink.push.Merges.none) }
     }
 
     /**
@@ -2406,7 +2440,7 @@ class LiveInbox(
         if (outcome !is ActionOutcome.Done) return@withContext false
         summaries.changedHere(id, null)
         forgetSaved(id)
-        threadCopy.forget(id, stale = false)
+        threadCopy.unlisted(id, onScreen = false)
         labelsKey()?.let { key -> if (LabelEdits.book(replica[key]).assignments.containsKey(id)) writer.change(key) { LabelEdits.forget(it, id) } }
         publish("delete")
         scope.launch { writer.flush() }
@@ -3090,8 +3124,9 @@ class LiveInbox(
     }
 
     companion object {
-        /** Between one old call record's read and the next (markCallRecordsRead): a few hundred go over a minute or so, not in a burst at Voice. */
-        const val CALL_READ_PACE_MS = 200L
+        /** Between one read and the next where many are asked for at once (markAllRead, markCallRecordsRead): a few hundred go over a minute or so, not in a burst. */
+        const val READ_PACE_MS = 200L
+        const val INSTAGRAM_LEFT_OUT = "Instagram was left out. Open an Instagram chat to mark it read."
         /** A send that went with no receipt and whose copy has not been seen by then says Not confirmed yet (the PC's last lookup, at 120 s). */
         const val UNCONFIRMED_AFTER_MS = 120_000L
         /** How many copies held are compared with the server's at most ([compareCopies]); CatchUp says how often. */
