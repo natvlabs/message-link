@@ -148,7 +148,7 @@ public partial class App : Application
         collection.AddSingleton(sp => new NotificationSnoozeService(sp.GetRequiredService<IChatSnoozes>(), sp.GetRequiredService<IChatReader>(),
             sp.GetRequiredService<NotificationObserver>(), sp.GetRequiredService<IAccessTokenStore>(), sp.GetRequiredService<MergedConversations>(),
             sp.GetService<ReminderSchedule>(), localChat: LocalChat(sp.GetRequiredService<LocalSearchCatalog>(), sp.GetRequiredService<MergedConversations>()),
-            gone: GoneFromServer));
+            gone: GoneFromServer, connected: ServiceConnected));
         collection.AddSingleton<NotificationRepeatService>();
         collection.AddSingleton<IUiDispatcher, UiDispatcher>();
         // A still made from a video a server on the network sent (ClientVideoStills).

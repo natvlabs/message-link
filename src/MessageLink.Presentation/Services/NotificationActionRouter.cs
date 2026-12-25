@@ -18,7 +18,8 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
     public async Task<NotificationRecord?> OpenAsync(string id)
     {
         if (!NotificationIdentity.IsValidId(id)) return null;
-        var record = await store.UpdateAsync(id, item => (item, item));
+        // Saved before anything below can refuse it: a reminder Windows showed was seen, whatever its click comes to.
+        var record = await store.UpdateAsync(id, item => { var clicked = ReminderSchedule.Clicked(item); return (clicked, clicked); });
         if (record is null || record.Version != 1) return null;
         if (!await AccountCurrentAsync(record)) return null;
         var recheckAccount = false;

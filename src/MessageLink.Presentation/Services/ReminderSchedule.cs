@@ -2,14 +2,16 @@ using MessageLink.Core.Services;
 
 namespace MessageLink.Presentation.Services;
 
-// Who raises a reminder whose moment has come. App: Message Link raises it now (or at its moment, which is near). DeliveredByWindows:
-// Windows showed it while Message Link was closed, so nothing more is raised and the reminder is simply ended. LeftToWindows:
-// Windows still holds it and Message Link cannot take it back (notifications were not registered this run), so Windows shows it.
-public enum ReminderHandOff { App, DeliveredByWindows, LeftToWindows }
+// Who raises a reminder whose moment has come. App: Message Link raises it now (or at its moment, which is near). AlreadyShown: it was
+// shown, so it is only ended. LeftToWindows: Message Link can neither take it back nor show it (notifications were not registered this
+// run), so it is left as it is, for Windows or a later run. NotSure: Windows may have shown it or dropped it, so it is left as it is and
+// asked about again at the next pass.
+public enum ReminderHandOff { App, AlreadyShown, LeftToWindows, NotSure }
 
 /// <summary>
 /// Reminders ("Remind me" on a message, and the reminder a snoozed conversation is owed) handed to Windows for their time,
-/// so they come on time while Message Link is closed. Exactly one notification comes for each.
+/// so they come on time while Message Link is closed. One Windows may have dropped is raised late by the app, and a second
+/// notification for one is silent.
 /// </summary>
 /// <remarks>
 /// <para>The rule. While a reminder is more than <see cref="Lead"/> away, Windows holds it, scheduled under the reminder's
@@ -17,8 +19,15 @@ public enum ReminderHandOff { App, DeliveredByWindows, LeftToWindows }
 /// every notification already has, so while Windows holds it the app's own delivery finds it claimed and stands down.
 /// Within <see cref="Lead"/> of the moment a running Message Link takes it back — removes it from Windows' schedule, marks the
 /// record TakenBack — and raises it itself at the moment, with everything the running app knows (the words when they may be
-/// shown, Pause, whether a snoozed conversation still has anything unread). A reminder Windows no longer holds once its
-/// moment has passed was shown by Windows, and is only ended.</para>
+/// shown, Pause, whether a snoozed conversation still has anything unread).</para>
+/// <para>A moment that passed while Windows held it. Windows shows a reminder up to <see cref="DeliveryWindow"/> late and drops it
+/// after that, as when the PC was off or asleep, and tells nobody which. So Windows is believed to have shown one only on evidence:
+/// it is no later than that, it is still in Notification Center, it was clicked (<see cref="Clicked"/>), or another device raised
+/// it. Without any, <see cref="TakeBackAsync"/> says NotSure until this PC has been awake for <see cref="Settle"/>, long enough
+/// for a click to be saved or another device's word to arrive, and then the app raises it, without a banner as for anything that late
+/// (<see cref="NotificationObserver.LiveWindow"/>). One that Windows showed and that was dismissed, or has expired, before Message
+/// Link opened more than <see cref="DeliveryWindow"/> late is therefore shown again, silently: a second one is the safer
+/// mistake.</para>
 /// <para>What that means around a restart. Closed at the moment: Windows shows it; the next start ends it. Started just
 /// before it: the first pass takes it back. Started just after: Windows has shown it. Quit inside the last
 /// <see cref="Lead"/>, after the app took it back: it comes at the next start, late —
@@ -30,8 +39,8 @@ public enum ReminderHandOff { App, DeliveredByWindows, LeftToWindows }
 /// being on, or a service being off) builds them again (<see cref="ReconcileAsync"/> with rebuild).</para>
 /// <para>Accounts. Signing out of a service removes that service's reminders from Windows; signing back in schedules them
 /// again. An account that is merely not known yet (a service still connecting at a start) keeps its reminders with Windows,
-/// so a quick restart loses none; if one comes while that account is still unknown, Windows shows it and the app ends it
-/// once the account is back. Clicking one whose account has changed (signed out while Message Link was closed) goes through the
+/// so a quick restart loses none; if one comes while that account is still unknown, Windows shows it and the app settles it
+/// once the account is back, as any other. Clicking one whose account has changed (signed out while Message Link was closed) goes through the
 /// same record checks as every notification, which refuse another connection's record and open nothing of it.</para>
 /// </remarks>
 public sealed class ReminderSchedule(IScheduledNotifications windows, INotificationStore store, NotificationPreferences preferences,
@@ -40,9 +49,15 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
     /// <summary>How long before its moment a running Message Link takes a reminder back from Windows.</summary>
     /// <remarks>Longer than the snooze service's 30-second pass, so a pass always lands inside it.</remarks>
     public static readonly TimeSpan Lead = TimeSpan.FromSeconds(45);
+    /// <summary>How late Windows still shows a scheduled notification, as its documentation has it. Later than this it drops it.</summary>
+    public static readonly TimeSpan DeliveryWindow = TimeSpan.FromMinutes(5);
+    /// <summary>How long this PC has to be awake before what it knows is believed, after being off or asleep.</summary>
+    public static readonly TimeSpan Settle = TimeSpan.FromSeconds(90);
     private readonly TimeProvider clock = clock ?? TimeProvider.System;
     // Message reminders and snooze reminders reconcile and take back from their own timers; one at a time here.
     private readonly SemaphoreSlim gate = new(1, 1);
+    // The reminders NotSure is said of, by id, inside the gate.
+    private readonly Dictionary<string, AwakeTime> unsure = new(StringComparer.Ordinal);
 
     public bool IsAvailable => Available();
 
@@ -150,39 +165,54 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
     /// Called by the running app within <see cref="Lead"/> of a reminder's moment, or once it has passed: who raises it.
     /// App means the app does, once, at the moment (its claim-once record now lets it); otherwise it is ended or left.
     /// </summary>
-    public async Task<ReminderHandOff> TakeBackAsync(string id, DateTimeOffset at, bool messageReminder, CancellationToken token = default)
+    /// <param name="raisedElsewhere">Another device says it raised this reminder.</param>
+    public async Task<ReminderHandOff> TakeBackAsync(string id, DateTimeOffset at, bool messageReminder, bool raisedElsewhere = false, CancellationToken token = default)
     {
         await gate.WaitAsync(token);
         try
         {
             if (!NotificationIdentity.IsValidId(id)) return ReminderHandOff.App;
             var record = await ReadAsync(id, token);
-            if (record is not { ScheduledFor: not null, TakenBack: false }) return ReminderHandOff.App;
+            if (Unclaimed(record)) return ReminderHandOff.App;
+            if (record is { ScheduledFor: null }) return ReminderHandOff.AlreadyShown;
+            // Raising it now would spend its one claim with nothing shown.
+            if (!Available()) return ReminderHandOff.LeftToWindows;
             var now = clock.GetUtcNow();
-            if (Available())
+            var late = now - at;
+            var held = windows.Remove(id);
+            // Still held on time: nobody has shown it, and now only the app will. Gone before its moment: Windows' schedule was cleared.
+            var reason = held ? "app_running" : "missing";
+            if (late > DeliveryWindow || !held && late >= TimeSpan.Zero)
             {
-                // Removed while still waiting: nobody has shown it, and now only the app will.
-                if (windows.Remove(id))
+                if ((late <= DeliveryWindow ? "in_time" : Listed(id) ? "notification_center" : raisedElsewhere ? "other_device" : null) is { } evidence)
                 {
-                    await ReleaseAsync(id, token);
-                    log?.Invoke($"reminder unscheduled kind={Kind(messageReminder)} id={Tag(id)} reason=app_running");
-                    return ReminderHandOff.App;
+                    log?.Invoke($"reminder delivered_by=windows kind={Kind(messageReminder)} id={Tag(id)} late_min={(long)late.TotalMinutes} evidence={evidence}");
+                    return Decided(ReminderHandOff.AlreadyShown);
                 }
-                // Still to come, yet Windows no longer holds it (its schedule was cleared): the app raises it.
-                if (at > now)
+                if (!unsure.TryGetValue(id, out var awake))
                 {
-                    await ReleaseAsync(id, token);
-                    log?.Invoke($"reminder unscheduled kind={Kind(messageReminder)} id={Tag(id)} reason=missing");
-                    return ReminderHandOff.App;
+                    unsure[id] = awake = new();
+                    log?.Invoke($"reminder unconfirmed kind={Kind(messageReminder)} id={Tag(id)} late_min={(long)late.TotalMinutes}");
                 }
+                if (awake.Look(now) < Settle) return ReminderHandOff.NotSure;
+                reason = "not_shown";
             }
-            else if (at > now) return ReminderHandOff.LeftToWindows;
-            // Windows held it and its moment has passed: Windows showed it.
-            log?.Invoke($"reminder delivered_by=windows kind={Kind(messageReminder)} id={Tag(id)} late_min={(long)Math.Max(0, (now - at).TotalMinutes)}");
-            return ReminderHandOff.DeliveredByWindows;
+            // A click saved since the record was read: it was shown after all.
+            if (!await ReleaseAsync(id, token)) return Decided(ReminderHandOff.AlreadyShown);
+            log?.Invoke($"reminder unscheduled kind={Kind(messageReminder)} id={Tag(id)} reason={reason}");
+            return Decided(ReminderHandOff.App);
         }
         finally { gate.Release(); }
+
+        ReminderHandOff Decided(ReminderHandOff answer) { unsure.Remove(id); return answer; }
     }
+
+    /// <summary>Whether the app may raise the reminder this record is for: nobody has claimed it, or it was taken back from Windows.</summary>
+    internal static bool Unclaimed(NotificationRecord? record) => record is null or { ScheduledFor: not null, TakenBack: true };
+
+    /// <summary>The record after its notification was clicked: one Windows held was shown, so nobody raises it again.</summary>
+    internal static NotificationRecord? Clicked(NotificationRecord? record) =>
+        record is { ScheduledFor: not null } ? record with { ScheduledFor = null, TakenBack = false } : record;
 
     public void Delivered(string id, bool messageReminder) =>
         log?.Invoke($"reminder delivered_by=app kind={Kind(messageReminder)} id={Tag(id)}");
@@ -192,6 +222,13 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
     private bool Available()
     {
         try { return windows.IsAvailable; }
+        catch (Exception) { return false; }
+    }
+
+    // Not being told is no evidence that Windows showed it.
+    private bool Listed(string id)
+    {
+        try { return windows.IsListed(id); }
         catch (Exception) { return false; }
     }
 
@@ -208,7 +245,8 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
             _ => (prior with { ScheduledFor = at, TakenBack = false, CreatedAt = at }, true),
         }, token);
 
-    // The claim goes back to the app: it raises this reminder itself, once, if its moment comes while it is wanted.
-    private Task ReleaseAsync(string id, CancellationToken token) =>
+    // The claim goes back to the app: it raises this reminder itself, once, if its moment comes while it is wanted. False when it was
+    // no longer Windows' to give back.
+    private Task<bool> ReleaseAsync(string id, CancellationToken token) =>
         store.UpdateAsync(id, prior => prior is { ScheduledFor: not null, TakenBack: false } ? (prior with { TakenBack = true }, true) : (prior, false), token);
 }

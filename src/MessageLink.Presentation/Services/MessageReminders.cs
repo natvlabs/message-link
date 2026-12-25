@@ -5,9 +5,9 @@ namespace MessageLink.Presentation.Services;
 /// <para>A reminder is kept in Saved Messages with its time (<see cref="SavedMessage.RemindAt"/>), so it survives a restart
 /// and is seen, and cancelled, in the Saved Messages list. Each one still to come is also handed to Windows for its time
 /// (<see cref="ReminderSchedule"/>), so it comes on time while Message Link is closed; a running Message Link takes it back just
-/// before its moment and raises it itself. When Windows cannot hold it (a development copy, notifications not registered), a
-/// time that passed while Message Link was closed is delivered once at the next start, after the start-up quiet period; nothing
-/// is dropped for being late.</para>
+/// before its moment and raises it itself. When Windows could not hold it (a development copy, notifications not registered) or
+/// dropped it (the PC was off or asleep), it is delivered at the next start, after the start-up quiet period, or once the PC is
+/// awake again; nothing is dropped for being late.</para>
 /// <para>Nothing here contacts a service or marks anything read: the notification is built from the saved copy. A reminder
 /// whose account is not signed in now is left as it is, to be delivered when that account is back, as a snooze is; Windows
 /// stops holding it when the server no longer has that account, and keeps it while the account is only not known yet.</para>
@@ -139,22 +139,19 @@ public sealed class MessageReminders : IDisposable
             }
             var tag = ScheduledSends.Tag(entry.Chat.Id + "\n" + entry.Message.Id);
             string? id = null;
+            var shown = false;
             if (windows is not null)
             {
                 id = await observer.MessageReminderIdAsync(item.Scope, item.Message.ChatId, item.Message.Id, at);
                 if (id is null) continue;
-                var handOff = await windows.TakeBackAsync(id, at, messageReminder: true);
-                if (handOff == ReminderHandOff.LeftToWindows) continue;
-                if (handOff == ReminderHandOff.DeliveredByWindows)
-                {
-                    await RaisedAsync(entry, at, owedNow);
-                    log?.Invoke($"message-reminder delivered id={tag} by=windows late_min={(long)Math.Max(0, (now - at).TotalMinutes)}{(owedNow ? " via=other_device" : "")}");
-                    continue;
-                }
+                var handOff = await windows.TakeBackAsync(id, at, messageReminder: true, raisedElsewhere: owedNow);
+                if (handOff is ReminderHandOff.LeftToWindows or ReminderHandOff.NotSure) continue;
+                shown = handOff == ReminderHandOff.AlreadyShown;
                 // Taken back: raised here at its moment.
-                if (at > now) continue;
+                if (!shown && at > now) continue;
             }
-            var outcome = await observer.RemindAboutMessageAsync(item.Chat, item.Message, item.Scope, at, now: clock.GetUtcNow());
+            var outcome = shown ? ReminderOutcome.AlreadyShown
+                : await observer.RemindAboutMessageAsync(item.Chat, item.Message, item.Scope, at, now: clock.GetUtcNow());
             if (outcome == ReminderOutcome.NotYet) continue;
             await RaisedAsync(entry, at, owedNow);
             log?.Invoke($"message-reminder {(outcome == ReminderOutcome.Off ? "not_shown" : "delivered")} id={tag} " +

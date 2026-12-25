@@ -15,5 +15,6 @@ await ClipboardPhotoCheck.RunAsync();
 await PhotoBackgroundCheck.RunAsync();
 await NotificationStoreCheck.RunAsync();
 NotificationTagCheck.Run();
+ScheduledToastCheck.Run();
 InstallHelpersCheck.Run();
 return 0;

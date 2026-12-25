@@ -42,7 +42,8 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
     public TimeSpan ReplayWindow { get; init; } = TimeSpan.FromMinutes(10);
     /// <summary>
     /// How late a message or a reminder can be and still have a banner. Later, it goes to Notification Center without one, so whatever a PC missed
-    /// while it slept or Message Link was closed doesn't pop up all at once on return. A reminder is never too late to be shown at all.
+    /// while it slept or Message Link was closed doesn't pop up all at once on return. A reminder is never too late to be shown at all. One Windows
+    /// shows while Message Link is closed (<see cref="ReminderSchedule"/>) has its banner whenever Windows shows it.
     /// </summary>
     public TimeSpan LiveWindow { get; init; } = TimeSpan.FromMinutes(2);
     // Why something this late goes without a banner, as being away from the PC does; null when it is on time.
@@ -170,17 +171,30 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
     /// <summary>The moment a snooze ends: one notification for whatever is unread then.</summary>
     /// <remarks>
     /// Not for the message that was newest when the conversation was snoozed. A conversation read in the meantime,
-    /// here or on the phone, has nothing left to say and stays quiet. A muted conversation is reminded even so: the
-    /// snooze was asked for by name, while mute is only a standing preference. Throws when it cannot tell yet (the
+    /// here or on the phone, privately or not, has nothing left to say and stays quiet. A muted conversation is reminded even
+    /// so: the snooze was asked for by name, while mute is only a standing preference. Throws when it cannot tell yet (the
     /// conversation cannot be read, or its account is not known yet): the snooze tries again for a while. Off says only that
     /// this PC cannot show it; the snooze is every device's, so another may (<see cref="NotificationSnoozeService"/>).
     /// </remarks>
-    public async Task<ReminderOutcome> RemindAsync(ChatSummary chat, DateTimeOffset until, CancellationToken token = default, DateTimeOffset? now = null)
+    /// <param name="mayAsk">Whether the conversation's history may be read for the message it is about. If not and it has to be, it can't tell yet.</param>
+    public async Task<ReminderOutcome> RemindAsync(ChatSummary chat, DateTimeOffset until, CancellationToken token = default, DateTimeOffset? now = null, bool mayAsk = true)
     {
+        IReadOnlyList<ChatSummary> sources = merges?.Sources(chat) ?? [chat];
+        if (readHere is not null)
+        {
+            await readHere.EnsureLoadedAsync();
+            // Read privately, a conversation has nothing unread though its service still says so (ShownUnread).
+            var read = sources.Where(source => ShownUnread.Covers(source.LastActivity, readHere.Through(source.Id))).Select(source => source with { UnreadCount = 0 }).ToArray();
+            if (read.Length > 0)
+            {
+                sources = [.. sources.Where(source => read.All(other => other.Id != source.Id)), .. read];
+                chat = chat with { UnreadCount = merges?.Combined(chat.Id) == true ? merges.Summary(chat.Id, read).UnreadCount : 0 };
+            }
+        }
         var unread = ShownUnread.WithMark(chat);
         if (unread == 0 || chat.IsArchived || chat.IsSpam) return ReminderOutcome.Nothing;
         if (!preferences.Enabled) return ReminderOutcome.Off;
-        if (await LatestIncomingAsync(chat, token) is not { } message) return ReminderOutcome.Nothing;
+        if (await LatestIncomingAsync(chat, sources, mayAsk, token) is not { } message) return ReminderOutcome.Nothing;
         var at = await ProfileEpochs.ReadAsync(tokens, token);
         if (at.Profile is not { } profile) return ReminderOutcome.NotYet;
         var source = chat.Id == message.ChatId ? chat : merges?.Members(chat.Id).FirstOrDefault(member => member.Id == message.ChatId);
@@ -199,8 +213,9 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         // Its own identity, so a reminder is never mistaken for the notification already shown for a message, and a
         // conversation snoozed a second time is reminded a second time. One per snooze, the conversation as the list shows
         // it and its moment, never by the message or the member it came from: a start after a reminder shown but its snooze
-        // not ended finds it claimed though a newer message, perhaps another member's, is the one it would show now.
-        var id = NotificationIdentity.Hash(profile + "\n" + chat.Id + "\nreminder\n" + until.ToUnixTimeSeconds());
+        // not ended finds it claimed though a newer message, perhaps another member's, is the one it would show now. The same
+        // as Windows' copy, so a click on that one ends this, and this one takes its place in Notification Center.
+        var id = SnoozeReminderId(profile, chat.Id, until);
         var attribution = unread > 1 ? $"Snoozed reminder · {unread} unread" : "Snoozed reminder";
         var caughtUp = CaughtUp((now ?? DateTimeOffset.UtcNow) - until);
         return await PublishAsync(chat, message, at, id, attribution, sourceScope, serviceKey, token, caughtUp: caughtUp) ? ReminderOutcome.Shown : ReminderOutcome.AlreadyShown;
@@ -223,8 +238,8 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         var groupId = NotificationIdentity.Hash(profile + "\n" + (merges?.DisplayId(message.ChatId) ?? message.ChatId));
         var record = new NotificationRecord(id, profile, message.ChatId, message.Id, DateTimeOffset.UtcNow, false, false,
             GroupId: groupId, SourceScope: sourceScope, IsReminder: true);
-        // Unclaimed, or taken back from Windows (ReminderSchedule): a record Windows still holds is Windows' to show.
-        if (!await store.UpdateAsync(id, prior => prior is null || prior is { ScheduledFor: not null, TakenBack: true } ? (record, true) : (prior, false), token))
+        // A record Windows still holds is Windows' to show.
+        if (!await store.UpdateAsync(id, prior => ReminderSchedule.Unclaimed(prior) ? (record, true) : (prior, false), token))
             return ReminderOutcome.AlreadyShown;
         var options = preferences.Options;
         var serviceKey = NotificationOptions.ServiceKey(chat);
@@ -286,8 +301,8 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
     public async Task<string?> MessageReminderIdAsync(string sourceScope, string chatId, string messageId, DateTimeOffset remindAt, CancellationToken token = default) =>
         await NotificationIdentity.ProfileAsync(tokens, token) is { } profile ? MessageReminderId(profile, sourceScope, chatId, messageId, remindAt) : null;
 
-    // The identity of the reminder Windows holds for a snoozed conversation (the conversation as the list shows it, merged
-    // or not). The app's own snooze reminder has an identity of its own (RemindAsync); ReminderSchedule decides between them.
+    // The identity of a snoozed conversation's reminder (the conversation as the list shows it, merged or not), the same
+    // whoever shows it: the app, or Windows while Message Link is closed.
     public static string SnoozeReminderId(string profile, string chatId, DateTimeOffset until) =>
         NotificationIdentity.Hash(profile + "\n" + chatId + "\nsnooze-reminder\n" + until.ToUnixTimeSeconds());
 
@@ -317,8 +332,8 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
     /// <summary>A snoozed conversation's reminder as Windows holds it for its moment, to show if Message Link is closed then.</summary>
     /// <remarks>
     /// Shown by Windows only while Message Link is closed, when nothing can say whether the conversation was read meanwhile, so
-    /// it comes whatever is unread: the conversation's name (or only "Message Link") and "Snoozed reminder", never a message's
-    /// words. It opens the conversation and offers "Remind me in 1 hour" and Mute, as the app's own does. Null when it could
+    /// it comes whether or not anything is unread: the conversation's name (or only "Message Link") and "Snoozed reminder",
+    /// never a message's words. It opens the conversation and offers "Remind me in 1 hour" and Mute, as the app's own does. Null when it could
     /// not be raised by the app either: notifications or that service off, archived or spam. Unknown when the account the
     /// conversation belongs to is not known right now (a service still connecting): neither shown nor refused.
     /// </remarks>
@@ -394,11 +409,17 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
     // What a reminder is about. Most conversation summaries already carry their latest message, but not every
     // provider fills one in, and a reminder that quietly never came would look exactly like a snooze that worked. A read
     // that fails is thrown, not taken for nothing to remind of: the snooze waits it out (RemindAsync).
-    private async Task<ChatMessage?> LatestIncomingAsync(ChatSummary chat, CancellationToken token)
+    /// <param name="sources">The conversations behind it, one or a merged conversation's members.</param>
+    private async Task<ChatMessage?> LatestIncomingAsync(ChatSummary chat, IReadOnlyList<ChatSummary> sources, bool mayAsk, CancellationToken token)
     {
         if (chat.Preview is { } preview && Eligible(preview)) return preview;
+        // A merged conversation's newest line can be this account's own on one service while another is unread: that one's own line is what it
+        // is about, without reading every member's history.
+        if (sources.Where(source => source.UnreadCount > 0).Select(source => source.Preview).OfType<ChatMessage>().Where(Eligible).MaxBy(message => message.Timestamp) is { } unread)
+            return unread;
         // Only marked unread, below a message of this account's own: Instagram is not read for a mark made here.
         if (chat.UnreadCount == 0 && chat.MemberChatIds.Append(chat.Id).Any(LocalPreferenceChatReader.ArchivesHere)) return null;
+        if (!mayAsk) throw new InvalidOperationException("Its history was asked for already.");
         var page = await chats.GetMessagesAsync(chat.Id, cancellationToken: token);
         return page.Items.Where(Eligible).OrderByDescending(message => message.Timestamp).FirstOrDefault();
         static bool Eligible(ChatMessage message) => !message.IsOutgoing && !message.IsHidden && !message.IsDeleted && message.Type != "system";
@@ -411,7 +432,7 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
     private async Task<bool> PublishAsync(ChatSummary chat, ChatMessage message, ProfileEpoch at, string id, string? attribution, string? sourceScope, string serviceKey, CancellationToken token,
         List<Exception>? refusals = null, string? caughtUp = null, ReactionNotice? reaction = null)
     {
-        if (at.Profile is not { } profile || await store.UpdateAsync(id, prior => (prior, prior is not null), token)) return false;
+        if (at.Profile is not { } profile || !await store.UpdateAsync(id, prior => (prior, ReminderSchedule.Unclaimed(prior)), token)) return false;
         var reply = false; var read = false;
         if (reaction is null)
         {
@@ -437,13 +458,14 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         var groupId = NotificationIdentity.Hash(profile + "\n" + (merges?.DisplayId(message.ChatId) ?? message.ChatId));
         var record = new NotificationRecord(id, profile, message.ChatId, message.Id, DateTimeOffset.UtcNow, reply, read, GroupId: groupId, SourceScope: sourceScope,
             MessageAt: reaction is null && attribution is null ? message.Timestamp : null);
-        if (!await store.UpdateAsync(id, prior => prior is null ? (record, true) : (prior, false), token)) return false;
+        if (!await store.UpdateAsync(id, prior => ReminderSchedule.Unclaimed(prior) ? (record, true) : (prior, false), token)) return false;
         var title = chat.Type == "group" ? $"{reaction?.Actor.DisplayName ?? message.SenderName ?? "New message"} · {chat.Title}" : chat.Title;
         var preview = reaction?.Preview ?? (string.IsNullOrWhiteSpace(message.Text) ? AttachmentLabel.Of(message) ?? "New message" : MessageText.Readable(message));
         // A reminder says so on the notification itself, so it is never read as a message that just arrived.
         var kind = attribution is null ? "" : "reminder ";
-        // Focus can return while the message and actions resolve.
-        if (preferences.WindowFocused) { RecordDelivery($"{kind}not shown (app window focused)"); return false; }
+        // Focus can return while the message and actions resolve. A reminder that comes late is shown all the same: it has no banner to hold
+        // back, and the window in front is often how the person came back to a PC that was off.
+        if (preferences.WindowFocused && (attribution is null || caughtUp is null)) { RecordDelivery($"{kind}not shown (app window focused)"); return false; }
         // Away from the PC, the notification lands in Notification Center without a banner, so nothing floods in on return.
         var away = preferences.AwayReason() ?? caughtUp;
         var photo = await PhotoAsync(id, chat, chat.Type == "group" ? reaction?.Actor.Id ?? message.SenderId : null, token);

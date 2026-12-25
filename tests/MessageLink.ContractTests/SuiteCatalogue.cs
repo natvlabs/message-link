@@ -420,7 +420,7 @@ internal static class SuiteCatalogue
         Of(ServerPageThemeChecks.RunAsync, 0.1),
         Of(ServerPageCertificateChecks.RunAsync, 0.1),
         Of(ServerSetupChecks.RunAsync, 4.7),
-        Of(ReminderScheduleChecks.RunAsync, 0.1),
+        Of(ReminderScheduleChecks.RunAsync, 0.4),
         Of(VoiceNoteChecks.RunAsync, 0.1),
         Of(VoiceTextRouteChecks.RunAsync, 0.1),
         Of(QuietCallChecks.RunAsync, 0.1),

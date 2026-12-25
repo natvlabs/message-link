@@ -27,6 +27,7 @@ internal static class ProtocolSharedSavedChecks
         await CreateOnlyAsync();
         await RemindersAsync();
         await OwedAsync();
+        await SleptThroughAsync();
         await ChangedMeanwhileAsync();
         await StaleMarkAsync();
         await MarkLostAsync();
@@ -101,8 +102,9 @@ internal static class ProtocolSharedSavedChecks
     {
         public readonly NotificationPreferences Preferences = new() { RequireUnreadSnapshot = false };
         public readonly Presenter Presenter = new();
+        public readonly Records Records = new();
         public readonly NotificationObserver Observer;
-        public Notifications() => Observer = new NotificationObserver(null!, null!, null!, new FakeTokens(LocalKey), new Records(), Presenter, Preferences);
+        public Notifications() => Observer = new NotificationObserver(null!, null!, null!, new FakeTokens(LocalKey), Records, Presenter, Preferences);
     }
 
     private sealed class Presenter : INotificationPresenter
@@ -290,11 +292,14 @@ internal static class ProtocolSharedSavedChecks
         private readonly List<string> log = [];
         public readonly MessageReminders Reminders;
 
-        public Remind(SavedMessages saved, ManualClock clock)
+        public Remind(SavedMessages saved, ManualClock clock, ReminderScheduleChecks.FakeWindows? windows = null)
         {
             this.clock = clock;
-            Reminders = new MessageReminders(saved, _ => Task.FromResult(Accounts), Notifications.Observer, clock, log: line => { lock (log) log.Add(line); });
+            Reminders = new MessageReminders(saved, _ => Task.FromResult(Accounts), Notifications.Observer, clock, log: Log,
+                windows: windows is null ? null : new ReminderSchedule(windows, Notifications.Records, Notifications.Preferences, clock, Log));
         }
+
+        private void Log(string line) { lock (log) log.Add(line); }
 
         public int Shown => Notifications.Presenter.Count;
         public IReadOnlyList<string> AllLog { get { lock (log) return [.. log]; } }
@@ -388,6 +393,50 @@ internal static class ProtocolSharedSavedChecks
         for (var pass = 0; pass < 3; pass++) { await a.TickAsync(TimeSpan.FromMinutes(5)); await b.TickAsync(TimeSpan.FromMinutes(5)); }
         Check(a.Shown == 1 && b.Shown == 1);
         Console.WriteLine("PASS A reminder another device raised first still fires on a device that has not reached its time yet, once, and writes nothing");
+    }
+
+    // A PC that slept through the moment, with the reminder held by its Windows, which dropped it. The other device raised it, and its mark
+    // arrives either while this one still looks for a sign that Windows showed it, or before it first looks. Nothing comes here.
+    private static async Task SleptThroughAsync()
+    {
+        foreach (var markedFirst in new[] { false, true })
+        {
+            var clockA = new ManualClock(Start);
+            var clockB = new ManualClock(Start);
+            using var pair = new Pair(clockA);
+            await pair.ReadyAsync();
+            var chat = SavedChat();
+            var message = SavedMessage(chat.Id, "m1", "remind me");
+            var at = Start.AddHours(1);
+            await pair.SavedA.SaveAsync(Scope, chat, message);
+            await pair.SavedA.SetReminderAsync(Scope, chat, message, at);
+            await Until(async () => (await HeldAsync(pair.SavedB, chat, message)) is { RemindAt: { } due } && due == at, "the reminder time reaching B");
+            var windows = new ReminderScheduleChecks.FakeWindows(clockB);
+            using var a = new Remind(pair.SavedA, clockA);
+            using var b = new Remind(pair.SavedB, clockB, windows);
+            a.Reminders.Start(TimeSpan.Zero);
+            b.Reminders.Start(TimeSpan.Zero);
+            await a.TickAsync(); await b.TickAsync();
+            Check(windows.Held.Count == 1, "B's Windows holds nothing");
+            async Task RaiseOnAAsync()
+            {
+                var changedB = Volatile.Read(ref pair.ChangedB);
+                clockA.Advance(TimeSpan.FromHours(1));
+                await a.Reminders.Idle;
+                Check(a.Shown == 1);
+                await Until(async () => (await HeldAsync(pair.SavedB, chat, message)) is { RemindAt: null, RemindedAt: { } done } && done == at && Volatile.Read(ref pair.ChangedB) > changedB, "A's mark reaching B");
+            }
+            if (markedFirst) await RaiseOnAAsync();
+            clockB.Now += TimeSpan.FromMinutes(67);
+            windows.DropDue();
+            await b.TickAsync();
+            await b.TickAsync(TimeSpan.FromMinutes(1));
+            Check(b.Shown == 0, "B raised it at once");
+            if (!markedFirst) await RaiseOnAAsync();
+            for (var pass = 0; pass < 5; pass++) await b.TickAsync(TimeSpan.FromMinutes(1));
+            Check(b.Shown == 0 && b.AllLog.Count(line => line.Contains("evidence=other_device", StringComparison.Ordinal)) == 1, $"marked first {markedFirst}: B showed {b.Shown}");
+        }
+        Console.WriteLine("PASS A reminder another device raised isn't raised again by a PC that slept through it, whether its mark arrives before that PC looks or while it waits");
     }
 
     // The owed time is only owed while the row says what it said: set again, cancelled or unsaved, a device raises

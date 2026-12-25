@@ -47,8 +47,7 @@ public interface INotificationPresenter
     Task ShowResultAsync(NotificationRecord record, string status);
     Task RemoveAsync(string id);
 }
-// A notification Windows holds and shows at its own time, whether or not Message Link is running. Id is the record's
-// id, which is also the notification's tag once it is shown.
+// A notification Windows holds to show at its own time, whether or not Message Link is running. Id is the record's id.
 public sealed record ScheduledNotification(string Id, DateTimeOffset At);
 // The Windows side of reminders that come on time while Message Link is closed. Synchronous: each is one call into
 // Windows.
@@ -59,7 +58,10 @@ public interface IScheduledNotifications
     bool IsAvailable { get; }
     IReadOnlyList<ScheduledNotification> Pending();
     void Add(NotificationContent content, DateTimeOffset at);
-    // True when it was still waiting and is now gone; false when Windows did not hold it any more (shown already, or
-    // lost).
+    // True when it was still waiting and is now gone; false when Windows did not hold it any more (shown already, dropped
+    // because the PC was off or asleep at its time, or lost).
     bool Remove(string id);
+    // True while it is in Notification Center, so Windows showed it. False says nothing: it may have been dismissed or have expired.
+    // Throws when Windows can't say.
+    bool IsListed(string id);
 }

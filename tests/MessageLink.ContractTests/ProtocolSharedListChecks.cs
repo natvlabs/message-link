@@ -584,6 +584,7 @@ internal static class ProtocolSharedListChecks
         public IReadOnlyList<ScheduledNotification> Pending() { lock (Held) return [.. Held.Select(pair => new ScheduledNotification(pair.Key, pair.Value))]; }
         public void Add(NotificationContent content, DateTimeOffset at) { lock (Held) Held[content.Record.Id] = at; }
         public bool Remove(string id) { lock (Held) return Held.Remove(id); }
+        public bool IsListed(string id) => false;
         public int Count { get { lock (Held) return Held.Count; } }
     }
 
