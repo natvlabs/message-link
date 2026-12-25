@@ -157,6 +157,7 @@ public sealed partial class ConversationView : UserControl
         History.WindowLeaving += History_WindowLeaving;
         History.ActiveChatChanged += ActiveChat_Changed;
         History.SendChatChanged += SendChat_Changed;
+        History.RouteSettled += Route_Settled;
         History.CanChangeAutomaticRoute = () => ConversationViewModel.AutomaticRouteMayMove(Composer.IsReady, Composer.Text.Length > 0 || Composer.IsEditing,
             Composer.HasReply, Transfers.HasStaged, IsHoldingRecording);
         // A message from this composer through a service a merged conversation's filter hides shows every service again.
@@ -175,6 +176,7 @@ public sealed partial class ConversationView : UserControl
             History.WindowLeaving -= History_WindowLeaving;
             History.ActiveChatChanged -= ActiveChat_Changed;
             History.SendChatChanged -= SendChat_Changed;
+            History.RouteSettled -= Route_Settled;
             History.CanChangeAutomaticRoute = null;
             Composer.PrepareReplyRouteAsync = null;
             visibleRead.Cancel();
@@ -239,6 +241,11 @@ public sealed partial class ConversationView : UserControl
             phoneLink.Refresh();
         }
         catch (Exception failure) { MessageLink.App.Services.AppLog.Write($"conversation route change failed type={failure.GetType().Name}"); }
+    }
+    private async void Route_Settled(object? sender, EventArgs e)
+    {
+        try { await History.ShowWaitingDraftAsync(Composer, () => sendSelection); }
+        catch (Exception failure) { MessageLink.App.Services.AppLog.Write($"conversation waiting draft failed type={failure.GetType().Name}"); }
     }
 
     private readonly PhoneLinkStatus phoneLink;

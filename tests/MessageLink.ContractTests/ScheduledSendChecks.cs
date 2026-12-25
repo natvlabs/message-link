@@ -17,6 +17,7 @@ internal static class ScheduledSendChecks
     public static async Task RunAsync()
     {
         await ScheduleEditCancelAsync();
+        await EditJoinsTheSavedDraftAsync();
         await ScheduleInFlightAsync();
         await DueSendsOnceAsync();
         await OverdueAtLaunchAsync();
@@ -76,6 +77,31 @@ internal static class ScheduledSendChecks
         Check(rig.Logged("scheduled-send scheduled") == 2 && rig.Logged("cancelled", "by=edit") == 1 && rig.Logged("cancelled", "by=user") == 1);
         CheckLogPrivate(rig, Words, "cancel me", "typed meanwhile");
         Console.WriteLine("PASS Send later: Edit returns the words and reply to the composer and Cancel removes it; neither sends, and the log names neither");
+    }
+
+    // Edit on a scheduled message of a conversation this run has not opened (another service of a merged conversation): its saved draft, typed in an earlier
+    // run or on another device, keeps its words and its reply, and the message's words follow them.
+    private static async Task EditJoinsTheSavedDraftAsync()
+    {
+        using var rig = await Rig.CreateAsync();
+        ComposerViewModel Composer() => new(rig.Sender, rig.Outbox, rig.Sender, rig.State, rig.Interrupted, null, rig.Scheduled) { IsLive = true };
+        using (var before = Composer())
+        {
+            await before.SelectAsync(Chat);
+            before.Text = Words;
+            Check(before.SelectReply(Chat, "scheduled-reply", "Scheduled reply") && await before.ScheduleAsync(rig.Clock.GetUtcNow().AddHours(1)));
+            before.Text = "saved before";
+            Check(before.SelectReply(Chat, "saved-reply", "Saved reply") && await before.FlushDraftsAsync());
+        }
+        using var composer = Composer();
+        await composer.SelectAsync(Other);
+        composer.Text = "typed elsewhere";
+        Check(await composer.EditScheduledAsync(rig.Scheduled.ForChat(Chat).Single().Id) == 0 && composer.Text == "typed elsewhere" && !composer.HasReply);
+        await composer.FlushDraftsAsync();
+        using var after = Composer();
+        await after.SelectAsync(Chat);
+        Check(after.Text == "saved before" + Environment.NewLine + Words && after.ReplyPreview == "Saved reply" && rig.Sender.Sends == 0);
+        Console.WriteLine("PASS Send later: Edit joins a conversation's saved draft that has not been opened, and never replaces it or its reply");
     }
 
     private static async Task ScheduleInFlightAsync()

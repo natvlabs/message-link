@@ -7,8 +7,12 @@ namespace MessageLink.Presentation.ViewModels;
 public sealed partial class ConversationViewModel
 {
     private Outbox? outbox;
-    // Confirmed local sends survive a history request which began before the send finished.
-    private readonly Dictionary<string, ChatMessage> confirmations = [];
+    // Confirmed local sends survive a history request which began before the send finished: each fills the gap while the history does not hold the message,
+    // until a read that began since the confirmation is in (ReadSince), since only the history follows what becomes of it.
+    private readonly Dictionary<string, ConfirmedSend> confirmations = [];
+    /// <param name="At">When it was confirmed (Stopwatch ticks).</param>
+    /// <param name="Held">Whether the history has held it: from then on it is kept as the history last had it, and a later read without it says it is gone.</param>
+    private sealed record ConfirmedSend(ChatMessage Message, long At, bool Held);
     private readonly Dictionary<string, string> exactPhotoBatches = [];
     // The sends not settled, drawn as rows, and what is made here before its service makes it (PendingRows).
     private readonly PendingRows pendingRows = new();
@@ -41,7 +45,7 @@ public sealed partial class ConversationViewModel
     public void AttachOutbox(Outbox value)
     {
         if (outbox is not null) throw new InvalidOperationException("Outbox is already attached.");
-        outbox = value; value.Changed += OutboxChanged; value.Resolved += OutboxResolved; value.BatchResolved += OutboxBatchResolved;
+        outbox = value; value.Changed += OutboxChanged; value.Resolved += OutboxResolved; value.BatchResolved += OutboxBatchResolved; value.Ended += OutboxEnded;
     }
     // A refused send's row (PendingRows: LocalSendState.Rejected): sent again from the row, or let go. A send not confirmed yet is
     // looked up again, never sent again.
@@ -132,9 +136,47 @@ public sealed partial class ConversationViewModel
             row.ConfirmFrom(MessageRow.Derive(message, index > 0 ? Messages[index - 1].Message : null, chat, lookup,
                 CarriesReceipt(Messages.Skip(index + 1), message, chat), newest, IsMerged, quotes, mediaReloadVersion: mediaReloadVersion));
         }
-        confirmations[message.ChatId + "\n" + message.Id] = message;
-        Keep(confirmations, confirmationOrder, message.ChatId + "\n" + message.Id, 1000);
+        KeepConfirmed(message);
         if (ContainsChat(message.ChatId)) RenderLive();
+    }
+
+    // A send settled by its own copy rather than by looking it up (Outbox.TakeCopies): raised inside a draw, whose history holds that copy already.
+    private void OutboxEnded(object? sender, SendEnded ended) { if (ended.Copy is { } copy) KeepSend(copy, held: false); }
+
+    // The confirmation's copy of a send was read just now. A history that holds the message already takes it in place of its own, which may be from before
+    // it (photos sent as one message arrive in stages). Kept either way: a read from before it can still replace that history.
+    private void KeepConfirmed(ChatMessage message)
+    {
+        var held = false;
+        if (current is { } snapshot && ContainsChat(message.ChatId))
+        {
+            ChatMessage[] rows = [.. snapshot.Messages];
+            if (Array.FindIndex(rows, held => held.Id == message.Id && held.ChatId == message.ChatId) is var index and >= 0)
+            {
+                rows[index] = WithCard(rows[index], message);
+                current = snapshot with { Messages = rows };
+                Hold(current);
+                held = true;
+            }
+        }
+        KeepSend(message, held);
+    }
+    private void KeepSend(ChatMessage message, bool held)
+    {
+        var key = message.ChatId + "\n" + message.Id;
+        confirmations[key] = new(message, System.Diagnostics.Stopwatch.GetTimestamp(), held);
+        Keep(confirmations, confirmationOrder, key, 1000);
+    }
+
+    // The newest messages of the open conversation (of one member, when named) are in, from a read that began then. What it says of a send confirmed before it
+    // began is newer than what is kept: the message as it is now, or, once the history has held it, that it is gone. A partial page says nothing certain.
+    private void ReadSince(long began, Page<ChatMessage> page, string? member = null)
+    {
+        if (confirmations.Count == 0 || page is not { IsRefreshing: false, Warning: null, UnavailableScopes: not { Count: > 0 } }) return;
+        var read = page.Items.Select(m => m.ChatId + "\n" + m.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var (key, kept) in confirmations.ToArray())
+            if (kept.At < began && (member is null ? ContainsChat(kept.Message.ChatId) : kept.Message.ChatId == member) && (kept.Held || read.Contains(key)))
+                confirmations.Remove(key);
     }
 
     // Whether a sent message just confirmed carries the receipt, as RenderCore decides it: no later message of yours, and no
@@ -149,8 +191,7 @@ public sealed partial class ConversationViewModel
     {
         foreach (var message in batch.Messages)
         {
-            confirmations[message.ChatId + "\n" + message.Id] = message;
-            Keep(confirmations, confirmationOrder, message.ChatId + "\n" + message.Id, 1000);
+            KeepConfirmed(message);
             exactPhotoBatches[MessageIdentity.Key(message)] = batch.Outgoing.LocalId;
             Keep(exactPhotoBatches, photoBatchOrder, MessageIdentity.Key(message), 1000);
             NoteSentAt(message, batch.Outgoing.CreatedAt);
@@ -214,10 +255,12 @@ public sealed partial class ConversationViewModel
                     // rest keep their rows, and their own events bring them up to date.
                     if (RecoveryWaiting(current) is { } waiting && !await AnswersAsync(waiting, retry.Token)) continue;
                     var read = Details.BeginRead();
+                    var began = System.Diagnostics.Stopwatch.GetTimestamp();
                     var detail = await reader.GetChatAsync(id, retry.Token);
                     var page = await reader.GetMessagesAsync(id, cancellationToken: retry.Token);
                     retry.Token.ThrowIfCancellationRequested();
                     if (version != generation || ActiveChatId != id || !needsRecovery) return;
+                    ReadSince(began, page);
                     current = Took(WithCards(current, FromRead(detail, page)), read);
                     if (IsMerged && page.IsRefreshing)
                     {
@@ -263,7 +306,21 @@ public sealed partial class ConversationViewModel
         takingCopies = true;
         try { outbox?.TakeCopies(history); }
         finally { takingCopies = false; }
-        return pendingRows.Project(history, confirmations.Values.Where(m => ContainsChat(m.ChatId)), targets.SelectMany(id => outbox?.ForChat(id) ?? []),
+        var confirmed = confirmations.Values.Select(kept => kept.Message).Where(m => ContainsChat(m.ChatId)).ToList();
+        if (confirmed.Count > 0)
+        {
+            var sent = confirmed.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var message in history.Where(m => sent.Contains(m.Id)))
+            {
+                var key = message.ChatId + "\n" + message.Id;
+                if (!confirmations.TryGetValue(key, out var kept)) continue;
+                // A thread copy never goes back to before what it holds, so nothing is kept beside one.
+                if (copies?.Copy(message.ChatId) is not null) confirmations.Remove(key);
+                else confirmations[key] = kept with { Message = message, Held = true };
+                confirmed.RemoveAll(m => m.Id == message.Id && m.ChatId == message.ChatId);
+            }
+        }
+        return pendingRows.Project(history, confirmed, targets.SelectMany(id => outbox?.ForChat(id) ?? []),
             scheduled is null ? [] : targets.SelectMany(scheduled.ForChat).Where(item => outbox?.Find(item.Id) is null), Family,
             item => outbox?.CanRetry(item.LocalId) == true);
     }
@@ -293,6 +350,16 @@ public sealed partial class ConversationViewModel
         NoteWaiting(events, full);
         ForgetOpenCopy(events, full);
         ForgetQuotes(events);
+        ForgetDeletedSends(events);
+    }
+    // A message its service deleted is not drawn from its send confirmation again, whichever conversation is open. Returns the ones that were kept.
+    private HashSet<string> ForgetDeletedSends(IReadOnlyList<RealtimeEvent> events)
+    {
+        var forgotten = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var change in events.Where(e => e.Kind == RealtimeKind.MessageDeleted))
+            foreach (var messageId in change.Ids ?? [])
+                if (confirmations.Remove(change.ChatId + "\n" + messageId)) forgotten.Add(change.ChatId + "\n" + messageId);
+        return forgotten;
     }
     // Counts only: whether a message its service said was deleted is still drawn in the open conversation. One still drawn
     // is this view's doing, not the service's (an Instagram unsend left drawn until the conversation is reopened).
@@ -344,10 +411,7 @@ public sealed partial class ConversationViewModel
         ForgetQuotes(events);
         // A conversation drawing a deleted message only from its send confirmation has changed too, though no row of its
         // history went: the open one below redraws for these. Otherwise it finds nothing removed and leaves the message drawn.
-        var unconfirmed = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var change in events.Where(e => e.Kind == RealtimeKind.MessageDeleted))
-            foreach (var messageId in change.Ids ?? [])
-                if (confirmations.Remove(change.ChatId + "\n" + messageId)) unconfirmed.Add(change.ChatId + "\n" + messageId);
+        var unconfirmed = ForgetDeletedSends(events);
         if (ActiveChatId is null) return;
         // Drawn from its thread copies, an ordinary batch asks only what changed in the conversations it names; a resync, a
         // cold or recovering history reads as an opening does, below.
@@ -429,6 +493,7 @@ public sealed partial class ConversationViewModel
             {
                 var page = await reader.GetMessagesAsync(id, cancellationToken: token);
                 if (version != generation) return;
+                ReadSince(refreshStarted, page);
                 current = Took(WithCards(prior, FromRead(detail, page)), read);
             }
             // Thread copies already hold what the batch names; without them its messages are asked of each service.
@@ -441,7 +506,6 @@ public sealed partial class ConversationViewModel
             }
             await PeekQuotesAsync(current.Messages, lookup as IMessagePeek, version, token);
             if (version != generation) return;
-            foreach (var message in current.Messages) confirmations.Remove(message.ChatId + "\n" + message.Id);
             UpdateMergedRecoveryState();
             var manualRoute = spliced.Snapshot is null ? null : merges!.Find(current.Chat.Id)?.SendingRoute;
             Hold(current); RenderLive();
@@ -466,7 +530,7 @@ public sealed partial class ConversationViewModel
         {
             var recovering = needsRecovery;
             var waitingQuietly = awaitingProviderRefresh && !needsRecovery;
-            var priorConfirmations = confirmations.Keys.ToArray();
+            var began = System.Diagnostics.Stopwatch.GetTimestamp();
             var read = Details.BeginRead();
             ChatSummary detail; Page<ChatMessage> page;
             try
@@ -497,7 +561,7 @@ public sealed partial class ConversationViewModel
             awaitingProviderRefresh = page.IsRefreshing;
             needsRecovery = page.IsRefreshing && !recovering && !waitingQuietly;
             if (!needsRecovery) current = current with { IsRefreshing = false };
-            if (!page.IsRefreshing) foreach (var key in priorConfirmations) confirmations.Remove(key);
+            if (!page.IsRefreshing) foreach (var (key, kept) in confirmations.ToArray()) if (kept.At < began) confirmations.Remove(key);
             // Media controls whose load failed while the provider was unavailable try again; the view leaves loaded
             // pictures and downloads in progress alone.
             if (recovering) mediaReloadVersion++;
@@ -523,7 +587,7 @@ public sealed partial class ConversationViewModel
                 {
                     var message = await lookup.ResolveMessageAsync(id, messageId, token);
                     if (version != generation) return;
-                    changes.Add((message.Id, message)); confirmations.Remove(id + "\n" + message.Id);
+                    changes.Add((message.Id, message));
                 }
             }
         if (version != generation) return;
@@ -599,8 +663,6 @@ public sealed partial class ConversationViewModel
         await PeekQuotesAsync(arrived, lookup as IMessagePeek, version, token);
         if (version != generation) return true;
         current = current with { Messages = ReferenceEquals(current.Messages, basis) ? arrived : OrderMerged(Rebased(before, rows, current.Messages)) };
-        foreach (var change in events.Where(e => e.Kind is RealtimeKind.MessageChanged or RealtimeKind.MessageDeleted))
-            foreach (var messageId in change.Ids!) confirmations.Remove(change.ChatId + "\n" + messageId);
         var manualRoute = merges!.Find(current.Chat.Id)?.SendingRoute;
         Hold(current); RenderLive();
         Timed?.Invoke(this, $"history merged delta events={events.Count} rows={current.Messages.Count} render_ms={(long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds}");
@@ -710,6 +772,7 @@ public sealed partial class ConversationViewModel
     private async Task<(HistorySnapshot? Snapshot, string? Why)> SpliceMembersAsync(HistorySnapshot prior, IReadOnlySet<string> named,
         long version, CancellationToken token)
     {
+        var began = System.Diagnostics.Stopwatch.GetTimestamp();
         var reads = await Task.WhenAll(named.Select(async member =>
         {
             try { return (Member: member, Page: (Page<ChatMessage>?)await reader.GetMessagesAsync(member, cancellationToken: token)); }
@@ -736,6 +799,7 @@ public sealed partial class ConversationViewModel
             foreach (var message in prior.Messages.Where(m => m.ChatId == member && m.Timestamp >= start)) rows.Remove(MessageIdentity.Key(message));
             foreach (var message in items.Where(m => floor is not { } oldest || m.Timestamp >= oldest)) rows[MessageIdentity.Key(message)] = message;
         }
+        foreach (var (member, page) in reads) ReadSince(began, page!, member);
         var messages = OrderMerged(rows.Values);
         var atLimit = messages.Length >= ConversationCache.MaxMessages || prior.AtLimit;
         return (WithCards(prior, prior with { Messages = messages, AtLimit = atLimit, HasMore = prior.HasMore && !atLimit }), null);

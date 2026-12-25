@@ -58,6 +58,7 @@ public sealed partial class ComposerDrafts
     internal WordsLeaving? Leave(IDraftBox by, string id)
     {
         if (AreLeaving(id)) return null;
+        TakeOver(by);
         var words = new WordsLeaving(this, by, id, WordsOf(id), AccountOf(id));
         if (words.Text.Length == 0) return words;
         leaving[id] = words;

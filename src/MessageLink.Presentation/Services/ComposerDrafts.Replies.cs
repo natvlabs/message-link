@@ -51,12 +51,31 @@ public sealed partial class ComposerDrafts
         if (reply is not null && !replies.ContainsKey(id)) SetReply(id, reply);
     }
 
+    // Conversations whose held reply came back with words before their saved draft was read. Nobody chose it over the saved draft's own.
+    private readonly HashSet<string> cameBack = [];
+
+    // The reply given back with a message's words. It never replaces one the draft has, the saved draft's own included, which may be read only later (JoinSavedReply).
+    private void GiveBackReply(string id, DraftReply? reply)
+    {
+        if (reply is null || replies.ContainsKey(id)) return;
+        SetReply(id, reply);
+        if (!loadedDrafts.Contains(id) || FiledUnder(id) is null) cameBack.Add(id);
+    }
+
+    // The saved draft read now is joined to what is held: its reply takes the place of one that only came back, and never of one chosen since.
+    private void JoinSavedReply(string id, SavedDraft? saved)
+    {
+        var reply = DraftReply.Of(saved?.ReplyId, saved?.ReplyPreview);
+        if (cameBack.Remove(id) && reply is not null) SetReply(id, reply); else PutBackReply(id, reply);
+    }
+
     // The stored draft's reply is the held one now: another device's. The box hears it with the words that came, changed or not.
     private void TakeStoredReply(string id, SavedDraft? stored) => SetReply(id, DraftReply.Of(stored?.ReplyId, stored?.ReplyPreview), always: true);
 
     private void SetReply(string id, DraftReply? reply, bool always = false)
     {
         if (reply == ReplyOf(id) && !always) return;
+        cameBack.Remove(id);
         if (reply is null) replies.Remove(id); else replies[id] = reply;
         foreach (var box in BoxesOf(id)) box.RepliesChanged();
     }

@@ -286,7 +286,7 @@ public sealed partial class ComposerViewModel : ObservableObject, INoticeSource,
         if (!saved)
         {
             // Kept: the box shows the words again, with any that came back to the draft while it was saved.
-            SetBoxQuietly(book.WordsOf(id));
+            SetBoxQuietly(book.ShownIn(this, id));
             // A reply that came back while it was let go did not tell this box.
             NotifyReply();
             IsReady = true;
@@ -425,8 +425,8 @@ public sealed partial class ComposerViewModel : ObservableObject, INoticeSource,
     {
         if (IsSavingEdit || outbox.TakeRejectedText(localId) is not { } restored) return false;
         if (restored.ChatId == chatId) EndEdit();
-        book.PutBackReply(restored.ChatId, DraftReply.Of(restored.ReplyToId));
-        RestoreSubmittedText(restored.ChatId, restored.Text);
+        // In the box at once when it is this conversation's; one not opened here yet has its saved draft read first.
+        _ = book.GiveBackAsync(this, restored.ChatId, restored.Text, DraftReply.Of(restored.ReplyToId));
         return restored.ChatId == chatId;
     }
     public void Clear()

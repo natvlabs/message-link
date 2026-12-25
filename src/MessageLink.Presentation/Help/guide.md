@@ -440,6 +440,8 @@ Use **Show one service** to filter on this PC only. Android may show recent mess
 
 Message Link uses the service where the person last wrote or asks if unclear. **Replies always use the original service without asking.** Switch with **Send using** (<kbd>Alt+Down</kbd>). Check the number and route before choosing **Always use**.
 
+If a draft is saved under another linked service, it appears in the message box and goes through the service shown in **Send using**. A drafted reply keeps its original service. On this PC, each service you pick shows its own draft.
+
 If you're switching services since your last send, Message Link asks for confirmation. Check both services. <kbd>Enter</kbd> confirms and <kbd>Esc</kbd> leaves the text unsent. With **Always use**, expect one prompt if the person replies elsewhere.
 
 Pins, mutes, labels and reminders cover the whole chat. You can archive it only here and can't delete it. **Merged conversations** lets you add or remove chats or unmerge. Removed chats keep messages and drafts.

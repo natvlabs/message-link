@@ -90,6 +90,21 @@ public sealed partial class ComposerViewModel : IDraftBox
         if (reopen && chatId is { } id) await SelectAsync(id);
     }
 
+    /// <summary>
+    /// An empty box in a merged conversation shows the draft waiting under the first of its <paramref name="members"/> that has words, still to go by the service the box
+    /// is on. Words that answer a message take the box to that message's service instead, as choosing Reply on it does. Nothing is written until the person does
+    /// something with them (<see cref="ComposerDrafts"/>).
+    /// </summary>
+    public async Task ShowWaitingDraftAsync(IReadOnlyList<string> members)
+    {
+        if (chatId is not { } id || !IsBlank) return;
+        var selection = draftSelection;
+        if (await book.WaitingInAsync(id, members) is not { } from || selection != draftSelection || !IsBlank) return;
+        if (book.ReplyOf(from) is null) book.Borrow(this, from);
+        else if (PrepareReplyRouteAsync is { } prepare) await prepare(from);
+    }
+    private bool IsBlank => IsReady && editing is null && Text.Length == 0 && !HasReply;
+
     /// <summary>Whether this composer and that one keep their drafts in the same place, so words one holds the other holds too.</summary>
     public bool SharesDraftsWith(ComposerViewModel other) => ReferenceEquals(book, other.book);
 

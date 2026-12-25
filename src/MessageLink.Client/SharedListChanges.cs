@@ -110,8 +110,9 @@ internal sealed class SharedListChanges : IDisposable
     /// <summary>
     /// The merges and labels the list draws, whose changes another device's left out are told
     /// (<see cref="ChangedElsewhereNotice"/>). A merge left out had taken the labels of its conversations
-    /// (LabelStore.Follow, as every merge does): they are handed back to them, so none is left on a merge that was
-    /// never made. The read-here marks are re-read here too when the replica could not bring them to the server's row;
+    /// (LabelStore.Follow, as every merge does), and so had one that did not take what was added to it: they are handed
+    /// back, so no conversation loses a label to a merge it is not in, and none is left on a merge that does not
+    /// exist. The read-here marks are re-read here too when the replica could not bring them to the server's row;
     /// the redraw applies them. <paramref name="mergedReads"/>: the reader that applies a merged row's own settings
     /// over the merges (the list's), which the open headers' copy of a changed merge is applied through, as a read of
     /// it is.
@@ -124,6 +125,13 @@ internal sealed class SharedListChanges : IDisposable
         this.mergedReads = mergedReads;
         merges.ChangedElsewhere += (_, dropped) =>
         {
+            // A merge that is gone hands them to everything it would have held, as unmerging does: moving them to it here took the labels another
+            // device's unmerge had just handed back. One that is still there keeps them, and what it did not take wears copies.
+            foreach (var (id, left) in dropped.NotAdded)
+            {
+                if (merges.Find(id) is null) labels.Follow(id, MembershipMove.Ended, left.Members);
+                else labels.Follow(id, MembershipMove.Left, left.Ids.Where(added => merges.DisplayId(added) != id));
+            }
             // Only a merge that does not exist: one this device's change made again turned out to hold already keeps
             // its labels.
             foreach (var (id, members) in dropped.Unmade)

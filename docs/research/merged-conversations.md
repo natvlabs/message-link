@@ -13,6 +13,11 @@ device, phones included, shows the same ones.
 - A choice the person makes by hand is protected local state. It survives navigation and restarts until a newer
   incoming message arrives. Outgoing echoes, edits, receipts and paging through older messages do not reset it. While
   a draft or reply is pending, the route does not switch automatically until it is sent or cleared.
+- Each linked conversation can hold a saved draft of its own. When the one the composer sends to has none, the composer
+  shows the first member's draft that has words, the one the list's draft line names. The route stays as it was and the
+  words go through it. A draft answering a message opens on that message's service instead. Reading a draft writes
+  nothing. Editing, sending or scheduling it files it under the service on show and removes the row it came from, unless
+  another device has changed that row since. On Windows a service picked by hand shows its own draft.
 - Google Voice calls and voicemail are included. Call records for the exact same Voice account and participant
   identity join the selected person's history. A name alone never establishes identity or merges people.
 - When Voice was linked through a call record, its sending choice resolves locally to the same account and person's

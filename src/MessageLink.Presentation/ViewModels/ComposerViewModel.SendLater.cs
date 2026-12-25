@@ -68,8 +68,7 @@ public sealed partial class ComposerViewModel
         if (taken is not { } item) return null;
         // Its words are what was asked to come back to the box, so an edit of a sent message there ends first.
         if (Holds(item.ChatId) && !IsSavingEdit) EndEdit();
-        book.PutBackReply(item.ChatId, DraftReply.Of(item.ReplyToId, item.ReplyPreview));
-        RestoreSubmittedText(item.ChatId, item.Text);
+        await book.GiveBackAsync(this, item.ChatId, item.Text, DraftReply.Of(item.ReplyToId, item.ReplyPreview));
         // Said where the words went: in every box that shows the conversation now, this one or not (its window may have closed).
         if (unresolved is not null) book.Notice(item.ChatId, unresolved);
         return filesBack ? item.Files?.Count ?? 0 : 0;

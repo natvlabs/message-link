@@ -385,6 +385,7 @@ public sealed partial class ConversationViewModel(IChatReader reader, Conversati
             catch (OperationCanceledException) { }
             catch (Exception ex) { if (version == generation) ReportLoadError(ex, version); }
             finally { if (version == generation) IsBusy = false; }
+            if (version == generation && IsMerged) RouteSettled?.Invoke(this, EventArgs.Empty);
         }
         finally { MarkDrawn(); }
     }
@@ -512,6 +513,7 @@ public sealed partial class ConversationViewModel(IChatReader reader, Conversati
             var (detail, page) = await reading;
             if (version != generation) return;
             readDone = System.Diagnostics.Stopwatch.GetTimestamp();
+            ReadSince(readStarted, page);
             // Over what is drawn now (a refresh's events taken during its read included), for the cards it carries.
             snapshot = WithCards(current, FromRead(detail, page));
             Hold(snapshot);
@@ -1138,5 +1140,5 @@ public sealed partial class ConversationViewModel(IChatReader reader, Conversati
     }
     // There is deliberately no Clear: the history cache is shared with every other window's conversation, so leaving
     // one only deselects it, and a deleted conversation forgets just its own sends (ForgetSends).
-    public void Dispose() { StopListening(); if (outbox is not null) { outbox.Changed -= OutboxChanged; outbox.Resolved -= OutboxResolved; outbox.BatchResolved -= OutboxBatchResolved; } if (scheduled is not null) scheduled.Changed -= ScheduledChanged; Deselect(); selection?.Dispose(); }
+    public void Dispose() { StopListening(); if (outbox is not null) { outbox.Changed -= OutboxChanged; outbox.Resolved -= OutboxResolved; outbox.BatchResolved -= OutboxBatchResolved; outbox.Ended -= OutboxEnded; } if (scheduled is not null) scheduled.Changed -= ScheduledChanged; Deselect(); selection?.Dispose(); }
 }
