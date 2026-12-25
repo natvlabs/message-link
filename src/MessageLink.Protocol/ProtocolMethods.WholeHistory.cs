@@ -116,10 +116,11 @@ public sealed record HistorySyncParams(string ChatId, string? Since = null, int?
 /// <paramref name="Reset"/>: <paramref name="Messages"/> are the conversation's newest, oldest first, and replace the
 /// client's copy; otherwise they are the messages changed after the revision asked for (new, edited, reacted to,
 /// receipts), oldest change first, and <paramref name="Removed"/> names those that went. A changed message older than
-/// the oldest the client holds is one the client has not read yet: it leaves it. <paramref name="MoreOlder"/> says
-/// something lies before the oldest message of a reset (held, or still to read from the service);
-/// <paramref name="Complete"/> that the service has nothing older at all. Commit <paramref name="Revision"/> with what
-/// was applied.
+/// the oldest the client holds is one the client has not read yet: it leaves it, unless nothing lies before its copy.
+/// <paramref name="MoreOlder"/> says something lies before the oldest message of a reset (held, or still to read from the
+/// service); <paramref name="Complete"/> that the service has nothing older at all, as far as the server knows. Once it
+/// is false again, a copy with nothing before it has more to read. Commit <paramref name="Revision"/> with what was
+/// applied.
 /// </summary>
 public sealed record HistorySyncResult(string Revision, bool Reset, IReadOnlyList<ChatMessage> Messages, IReadOnlyList<string> Removed, bool MoreOlder, bool Complete);
 

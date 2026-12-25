@@ -205,6 +205,7 @@ func (a *adapter) handle(ctx context.Context, evt any) {
 		a.ordinaryTyping(tbl)
 		a.record("table", summarize(tbl))
 		logRows("socket", tbl, touched)
+		a.logRanges("socket", tbl)
 		a.logArrivalAge(tbl, arrivals)
 		// Handed on rather than taken here: this is the socket's own goroutine, and it also delivers the reply to a
 		// request that may be holding the request lock. A table that cannot be handed on straight away is worth a
@@ -248,6 +249,7 @@ func (a *adapter) handle(ctx context.Context, evt any) {
 		// reconnect. The app restarts the helper on this event, so the line marks why the next one began.
 		// Down for good until the app restarts the helper: a refusal meanwhile is not one to count (refusalAnswer).
 		a.socketLive.Store(false)
+		a.historyConnectionInterrupted()
 		logf("socket failed permanently")
 		a.record("failed", summary{})
 	}
@@ -477,60 +479,63 @@ func (a *adapter) history(ctx context.Context, key int64, count int, before int6
 	if stale {
 		a.refreshBehind(key, before, count)
 	}
-	{
-		for round := 0; round < rounds; round++ {
-			if a.chats.countBefore(key, before) >= count {
-				break
-			}
-			reference, referenceID := before, ""
-			group := int64(1)
-			if timestamp, id := a.chats.oldestBefore(key, before); timestamp > 0 {
-				reference, referenceID = timestamp, id
-			} else if before != 0 {
-				// Nothing older than the cursor is held, which is the normal case when paging back: the cursor is the
-				// oldest message there is. Facebook needs a real message to page from and ignores a bare timestamp, so
-				// the message at the cursor itself is the one to ask from.
-				if at, id := a.chats.oldestBefore(key, before+1); id != "" {
-					reference, referenceID = at, id
-				}
-			} else if reference == 0 {
-				// Nothing of this conversation has arrived, so there is nothing to page back from. Facebook answers
-				// such a request with an empty table on every sync group it has, and answers the contact group with
-				// rows that carry no text; there is no request left that brings this conversation's messages. The one
-				// message Facebook has named for it, if it named one, is the only way in.
-				at, id := a.chats.anchor(key)
-				if id == "" {
-					logf("history chat=%s has no message to ask from", tag(key))
-					break
-				}
-				reference, referenceID = at, id
-			}
-			logf("history chat=%s round=%d group=%d reference=%d anchored=%v known=%d", tag(key), round, group, reference, referenceID != "", a.chats.countBefore(key, before))
-			tbl, err := a.request(ctx, func() []socket.Task {
-				return []socket.Task{&socket.FetchMessagesTask{
-					ThreadKey:            key,
-					Direction:            0,
-					ReferenceTimestampMs: reference,
-					ReferenceMessageId:   referenceID,
-					SyncGroup:            group,
-					Cursor:               a.client.GetCursor(group),
-				}}
-			})
-			if err != nil {
-				logf("history chat=%s round=%d failed", tag(key), round)
-				if round == 0 {
-					return nil, "history_failed"
-				}
-				break
-			}
-			reached = true
-			applied := a.applyTable(ctx, tbl)
-			logRows("history reply", tbl, applied)
-			if !a.waitForMessages(ctx, key, before, count) {
-				// Nothing more arrived, so this is the whole conversation.
-				break
-			}
+	for round := 0; round < rounds; round++ {
+		known, enough := a.chats.pageHeld(key, before, count)
+		if enough {
+			break
 		}
+		// Facebook answers with the messages before the one it is named, so paging goes on from the oldest there is,
+		// wherever the cursor lies. A cursor whose message is not held (the server kept more than this helper has) is
+		// reached from there too: named by its time alone, Facebook ignored it.
+		oldest := a.chats.oldestKnown(key)
+		if oldest.id == "" {
+			// Nothing of this conversation has arrived, so there is nothing to page back from. Facebook answers
+			// such a request with an empty table on every sync group it has, and answers the contact group with
+			// rows that carry no text; there is no request left that brings this conversation's messages. The one
+			// message Facebook has named for it, if it named one, is the only way in.
+			logf("history chat=%s has no message to ask from", tag(key))
+			break
+		}
+		held, troubles := a.chats.countUpTo(key, oldest.at), a.historyTroubles()
+		logf("history chat=%s round=%d reference=%d known=%d", tag(key), round, oldest.at, known)
+		tbl, err := a.request(ctx, func() []socket.Task {
+			return []socket.Task{&socket.FetchMessagesTask{
+				ThreadKey:            key,
+				Direction:            0,
+				ReferenceTimestampMs: oldest.at,
+				ReferenceMessageId:   oldest.id,
+				SyncGroup:            1,
+				Cursor:               a.client.GetCursor(1),
+			}}
+		})
+		if err != nil {
+			logf("history chat=%s round=%d outcome=failed", tag(key), round)
+			if round == 0 {
+				return nil, "history_failed"
+			}
+			break
+		}
+		reached = true
+		applied := a.applyTable(ctx, tbl)
+		logRows("history reply", tbl, applied)
+		a.logRanges("history reply", tbl)
+		if a.waitForOlder(ctx, key, before, count, oldest.at, held) {
+			logf("history chat=%s round=%d outcome=older", tag(key), round)
+			continue
+		}
+		// Only an ask Facebook took on a connection that held, and answered with nothing, says anything about the
+		// conversation. One cut off, refused or dropped leaves it as it was, to be asked again.
+		outcome := "quiet"
+		switch {
+		case ctx.Err() != nil:
+			outcome = "cancelled"
+		case historyFailure(tbl) || a.historyTroubles() != troubles:
+			outcome = "dropped"
+		default:
+			a.chats.noteQuiet(key, oldest.at)
+		}
+		logf("history chat=%s round=%d outcome=%s", tag(key), round, outcome)
+		break
 	}
 	finished = ctx.Err() == nil
 	page := a.chats.historyBefore(key, before, count)
@@ -588,11 +593,6 @@ func (a *adapter) threadCursor(syncGroup int64) (int64, bool) {
 	return keys.MinLastActivityTimestampMs, keys.HasMoreBefore
 }
 
-// Waits for a requested page to arrive over the socket. False when nothing new came.
-//
-// The app speaks to the helper one call at a time, so whatever this waits for, everything else waits for too — the
-// pictures in the conversation being opened included. It is deliberately brief: rows that arrive after it gives up
-// are announced as a change, which brings the conversation up to date anyway.
 // About how many messages Facebook answers a single fetch with, which decides how far apart the anchors are when a
 // page has to be walked.
 const refreshStep = 20
@@ -769,29 +769,32 @@ func (a *adapter) waitForAnswer(ctx context.Context, key int64, revision int) bo
 	}
 }
 
-func (a *adapter) waitForMessages(ctx context.Context, key, before int64, count int) bool {
+// Waits for messages before the one an ask named, whose time is oldest, when [held] were held up to it, until the page
+// asked for has enough. They come in the reply itself or over the socket a moment later, so what is counted from is taken
+// before the ask. False when nothing came: rows that arrive after it gives up are announced as a change, which brings the
+// conversation up to date anyway.
+func (a *adapter) waitForOlder(ctx context.Context, key, before int64, count int, oldest int64, held int) bool {
 	deadline := time.After(1200 * time.Millisecond)
-	start := a.chats.countBefore(key, before)
-	known, settled := start, 0
-	for known < count && settled < 3 {
+	known, settled := held, 0
+	for settled < 3 {
+		if _, enough := a.chats.pageHeld(key, before, count); enough {
+			return true
+		}
 		select {
 		case <-ctx.Done():
 			return false
 		case <-deadline:
 			settled = 3
 		case <-time.After(100 * time.Millisecond):
-			updated := a.chats.countBefore(key, before)
-			if updated != known {
-				known, settled = updated, 0
-				continue
-			}
 			// Settle only once the page has started arriving; before that, wait for it.
-			if updated > start {
+			if updated := a.chats.countUpTo(key, oldest); updated != known {
+				known, settled = updated, 0
+			} else if known > held {
 				settled++
 			}
 		}
 	}
-	return known > start
+	return a.chats.countUpTo(key, oldest) > held
 }
 
 // The conversation a request names, as Facebook's own thread key.
@@ -892,7 +895,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 		if !a.mediaCheck {
 			go a.deepen(a.lifetime, listDepth)
 			// And the history of everything not yet encrypted, while Facebook will still serve it.
-			go a.archive(a.lifetime)
+			go a.archive(a.lifetime, wait)
 		}
 		return map[string]bool{"connected": true}, ""
 	case "ui.encrypted":
@@ -1078,9 +1081,16 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 		if code != "" {
 			return nil, code
 		}
-		fitting, more := fitNewest(page)
+		fitting := fitNewest(page)
 		if r.Method == "ui.messages" {
 			return fitting, ""
+		}
+		more := a.chats.moreBefore(key, before, fitting)
+		// An older page with nothing on it and more before it was not read, and is said to have failed as one refused
+		// at once is: the server asks again when the person next scrolls there. So is one before a moment this helper is
+		// still reading back to (a restored server holds more than it does), since the apps show both alike.
+		if more && len(fitting) == 0 {
+			return nil, "history_failed"
 		}
 		// The app can draw a restored page immediately and keep its recovery affordance until the first background
 		// refresh of that page has finished. ui.messages stays as the array-only compatibility API.

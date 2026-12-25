@@ -38,6 +38,9 @@ type thread struct {
 	// back from, and for a conversation no message has arrived for, this is the only one given.
 	anchorAt int64
 	anchorID string
+	// The time of the oldest message known when Facebook, asked for what lies before it, brought nothing (noteQuiet).
+	// 0 when it never did. Not saved: an older message, or the next run, asks again.
+	quietAt int64
 	// Deletion removes history, not identity. The cutoff also rejects delayed/replayed pre-deletion messages.
 	deletedAt int64
 	deleted   bool
@@ -1287,35 +1290,109 @@ func (s *store) messageCount(key int64) int {
 	return len(s.messages[key])
 }
 
-// How many messages are known older than a cursor (0 means the whole conversation).
-func (s *store) countBefore(key int64, before int64) int {
+// Whether enough is held older than a cursor (0 for the newest page) to answer a page of so many without asking for more,
+// and how many messages that is. Rows with nothing to draw count, as they have been fetched; but an older page made of
+// them alone would have nothing for the app to go on from.
+func (s *store) pageHeld(key int64, before int64, count int) (held int, enough bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if before == 0 {
-		return len(s.messages[key])
+	for _, current := range s.messages[key] {
+		if before == 0 || current.timestamp < before {
+			held++
+		}
 	}
+	return held, held >= count && (before == 0 || len(s.drawableLocked(key, before)) > 0)
+}
+
+// How many messages are held up to and at a moment, drawable or not, so an ask made from the oldest can tell that
+// something before it landed.
+func (s *store) countUpTo(key int64, at int64) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	total := 0
 	for _, current := range s.messages[key] {
-		if current.timestamp < before {
+		if current.timestamp <= at {
 			total++
 		}
 	}
 	return total
 }
 
-// Where to start asking for a conversation's history when none of its messages are known: the oldest message Facebook
-// has named, and failing that its last activity, which is at least a real moment in the conversation.
-func (s *store) anchor(key int64) (int64, string) {
+// Where asking for a conversation's earlier messages starts: its oldest message held, or, with none held, the oldest
+// Facebook has named. No id when there is neither: Facebook pages only from a message and ignores a bare time.
+func (s *store) oldestKnown(key int64) pageAnchor {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, ok := s.threads[key]
-	if !ok {
-		return 0, ""
+	return s.oldestKnownLocked(key)
+}
+
+// Call with the lock held.
+func (s *store) oldestKnownLocked(key int64) pageAnchor {
+	var oldest pageAnchor
+	for _, current := range s.messages[key] {
+		if oldest.id == "" || current.timestamp < oldest.at || current.timestamp == oldest.at && current.id < oldest.id {
+			oldest = pageAnchor{at: current.timestamp, id: current.id}
+		}
 	}
-	if current.anchorID != "" {
-		return current.anchorAt, current.anchorID
+	if current := s.threads[key]; oldest.id == "" && current != nil {
+		oldest = pageAnchor{at: current.anchorAt, id: current.anchorID}
 	}
-	return current.lastActivity, ""
+	return oldest
+}
+
+// The oldest message held that has something to draw; no id when none does.
+func (s *store) oldestDrawable(key int64) pageAnchor {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if drawable := s.drawableLocked(key, 0); len(drawable) > 0 {
+		return pageAnchor{at: drawable[0].timestamp, id: drawable[0].id}
+	}
+	return pageAnchor{}
+}
+
+// Notes that Facebook took an ask for what lies before the oldest message known, and brought nothing. That is as near
+// as it comes to saying a conversation has nothing older, so it stands only while that message is still the oldest: an
+// older one arriving undoes it.
+func (s *store) noteQuiet(key int64, at int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if current := s.threads[key]; current != nil {
+		current.quietAt = at
+	}
+}
+
+// Whether the oldest message known is one Facebook brought nothing before.
+func (s *store) quiet(key int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.quietLocked(key)
+}
+
+// Call with the lock held.
+func (s *store) quietLocked(key int64) bool {
+	current := s.threads[key]
+	return current != nil && current.quietAt != 0 && current.quietAt == s.oldestKnownLocked(key).at
+}
+
+// Whether a conversation may have messages before a page read before a cursor (0 for the newest page). The one place
+// that says a conversation has nothing older: a page's length never does. True unless there is nothing at all to page
+// back from, Facebook brought nothing before its oldest message, or it is encrypted, whose messages are all held.
+func (s *store) moreBefore(key int64, before int64, page []viewMessage) bool {
+	if len(page) > 0 {
+		before = page[0].At.UnixMilli()
+	}
+	if before == 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.drawableLocked(key, before)) > 0 {
+		return true
+	}
+	if current := s.threads[key]; current != nil && current.encrypted() {
+		return false
+	}
+	return !s.quietLocked(key)
 }
 
 // When a conversation was last active, which is all Facebook gives for one it has sent no messages for.
@@ -1334,23 +1411,6 @@ func (s *store) retryPictures() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tried = map[int64]bool{}
-}
-
-// The oldest message known at or before a cursor, which is where paging further back starts from.
-func (s *store) oldestBefore(key int64, before int64) (int64, string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var timestamp int64
-	var id string
-	for _, current := range s.messages[key] {
-		if before != 0 && current.timestamp >= before {
-			continue
-		}
-		if timestamp == 0 || current.timestamp < timestamp {
-			timestamp, id = current.timestamp, current.id
-		}
-	}
-	return timestamp, id
 }
 
 // Oldest first, like the app expects. count <= 0 returns everything known.

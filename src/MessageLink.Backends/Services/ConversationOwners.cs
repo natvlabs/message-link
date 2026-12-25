@@ -43,6 +43,8 @@ internal sealed class ConversationOwners
         {
             SendsTyping = true,
             Plan = MessengerBackend.PlanOf,
+            // Facebook never says where a conversation starts: it only brings nothing.
+            HistoryFacts = new(PagesFromTime: true),
         };
         // Every Voice id carries its account, and the one backend serves every account.
         var voiceService = new ConversationService(ServiceTags.GoogleVoice, _ => voice, _ => voice, () => [voice], GoogleVoiceModels.OwnsMedia)

@@ -5,6 +5,7 @@ using Microsoft.Data.Sqlite;
 using MessageLink.Core.Backend;
 using MessageLink.Core.Messaging;
 using MessageLink.App.Services;
+using MessageLink.App.Services.Helpers;
 using MessageLink.Core.Services;
 using MessageLink.Server;
 using MessageLink.Protocol;
@@ -1687,6 +1688,24 @@ internal static partial class WholeHistoryChecks
                 Check(none.Count == 0, "a stopped read reads nothing more");
             }
 
+            // The service refuses partway back: what was read is kept and the export says that it isn't the whole
+            // conversation. Refused from the start, there is nothing to keep, and the read says that it failed.
+            foreach (var chat in new[] { "svc:g", "messenger:g" })
+            {
+                service.Thread(chat, 100);
+                var g = (await reader.ReadHeldAsync(chat)).Messages;
+                var answers = 12;
+                service.Answer = (asked, before) => asked == chat && before is not null && --answers < 0 ? throw new HelperErrorException("history_failed", HelperOutcome.Refused) : null;
+                var (kept, keptComplete) = await reader.ReadOlderAsync(chat, g[0], null, CancellationToken.None);
+                Check(kept.Count is >= 40 and < 95 && !keptComplete && Ids([.. kept, .. g]) == string.Join(' ', Enumerable.Range(101 - g.Count - kept.Count, kept.Count + g.Count).Select(n => "g" + n)),
+                    $"{chat}: a refusal partway kept {kept.Count}, complete {keptComplete}");
+                await ThrowsAsync<BackendException>(() => reader.ReadOlderAsync(chat, kept[0], null, CancellationToken.None), chat + ": a read refused from the start");
+                using var cancel = new CancellationTokenSource();
+                answers = 100;
+                await ThrowsAsync<OperationCanceledException>(() => reader.ReadOlderAsync(chat, kept[0], new CancelProgress(cancel), CancellationToken.None, cancel.Token), chat + ": a canceled read");
+                service.Answer = null;
+            }
+
             var instagram = await reader.ReadHeldAsync(I);
             var instagramReads = service.ReadsOf(I);
             var (instagramOlder, _) = await reader.ReadOlderAsync(I, instagram.Messages[0], null, CancellationToken.None);
@@ -1777,6 +1796,12 @@ internal static partial class WholeHistoryChecks
         {
             try { Directory.Delete(folder, recursive: true); } catch (Exception) { }
         }
+    }
+
+    // Cancels as soon as something was read.
+    private sealed class CancelProgress(CancellationTokenSource cancel) : IProgress<int>
+    {
+        public void Report(int value) => cancel.Cancel();
     }
 
     private sealed class SyncProgress(List<int> counts) : IProgress<int>
@@ -1982,15 +2007,16 @@ internal static partial class WholeHistoryChecks
             false, false, false, null, null, [], [], new(null, null, null, null, new Dictionary<string, bool?>()));
 
     // What the fake services say of themselves (HistoryFacts): an instagram: conversation as Instagram does, a hermes:
-    // one as the server keeps it, a gvoice: one as Google Voice does, every other as a plain service. The budget is each
-    // check's own, over every conversation.
+    // one as the server keeps it, a gvoice: one as Google Voice does, a messenger: one as Messenger does, every other as a
+    // plain service. The budget is each check's own, over every conversation.
     private sealed class Facts(Func<string, bool> budget) : IHistoryFacts
     {
         private static readonly HistoryFacts Instagram = new(ReadsCostBudget: true, EchoesOwnSends: false, EventsNameEveryArrival: false, AnnouncesRemovals: false);
         private static readonly HistoryFacts Voice = new(AnnouncesRemovals: false);
         private static readonly HistoryFacts Hermes = new(KeptOnServer: true);
+        private static readonly HistoryFacts Messenger = new(PagesFromTime: true);
         public HistoryFacts FactsOf(string chatId) => ServiceTags.Instagram.Owns(chatId) ? Instagram : ServiceTags.Hermes.Owns(chatId) ? Hermes
-            : ServiceTags.GoogleVoice.Owns(chatId) ? Voice : HistoryFacts.Plain;
+            : ServiceTags.GoogleVoice.Owns(chatId) ? Voice : ServiceTags.Messenger.Owns(chatId) ? Messenger : HistoryFacts.Plain;
         public bool TryTakeUnaskedRead(string chatId) => budget(chatId);
     }
 
@@ -2012,6 +2038,8 @@ internal static partial class WholeHistoryChecks
         /// <summary>The list newest first, as Google Voice's and Instagram's are; otherwise in the order the threads
         /// were made.</summary>
         public bool NewestFirst;
+        /// <summary>A check's own answer to a page read, counted as one; null for the thread's.</summary>
+        public Func<string, string?, Page<ChatMessage>?>? Answer;
         /// <summary>Conversations the list says are in spam.</summary>
         public readonly HashSet<string> Spam = new(StringComparer.Ordinal);
         public bool RejectReads;
@@ -2033,6 +2061,12 @@ internal static partial class WholeHistoryChecks
         public void Add(string chat, params string[] ids)
         {
             lock (threads) foreach (var id in ids) threads[chat].Add(Message(chat, id, ++minute));
+        }
+
+        /// <summary>A message in its place by time.</summary>
+        public void Put(ChatMessage message)
+        {
+            lock (threads) threads[message.ChatId] = [.. threads[message.ChatId].Append(message).OrderBy(m => m.Timestamp)];
         }
 
         public void Remove(string chat, string id) { lock (threads) threads[chat].RemoveAll(m => m.Id == id); }
@@ -2084,6 +2118,7 @@ internal static partial class WholeHistoryChecks
                 Interlocked.Increment(ref PageReads);
                 reads[chatId] = reads.GetValueOrDefault(chatId) + 1;
                 readAt[chatId] = Environment.TickCount64;
+                if (Answer?.Invoke(chatId, olderThan) is { } answer) return Task.FromResult(answer);
                 var list = threads[chatId];
                 var end = olderThan is null ? list.Count : list.FindIndex(m => m.Id == olderThan);
                 if (end < 0) throw new InvalidOperationException("Unknown position.");

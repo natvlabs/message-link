@@ -2,10 +2,10 @@ package main
 
 import "messagelink.local/hostpipe"
 
-// The newest messages of a page that fit one reply, and whether older ones were left out. Only whole moments are,
+// The newest messages of a page that fit one reply. Older ones are left out by whole moments only,
 // because the app asks for the next page by the time this one starts at. The newest always stays: if its messages alone
 // are too much, their long texts are shortened.
-func fitNewest(page []viewMessage) (kept []viewMessage, more bool) {
+func fitNewest(page []viewMessage) []viewMessage {
 	start, room := len(page), hostpipe.Room
 	for start > 0 {
 		from := start - 1
@@ -19,9 +19,9 @@ func fitNewest(page []viewMessage) (kept []viewMessage, more bool) {
 		room -= size
 		start = from
 	}
-	kept = page[start:]
+	kept := page[start:]
 	squeeze(kept)
-	return kept, start > 0
+	return kept
 }
 
 func squeeze(page []viewMessage) {

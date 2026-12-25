@@ -790,11 +790,11 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
         var read = messages.Count(message => message.SeenBy is { Length: > 0 });
         var delivered = messages.Count(message => message.Delivered > 0);
         MessengerLog.Write($"history chat={MessengerLog.Tag(chatId)} before={olderThan ?? "none"} returned={messages.Length} withReaders={read} withDelivered={delivered}");
-        // The cursor is the oldest message in this page, in milliseconds. A full page means Facebook may have more,
-        // and so does one the helper cut to fit its reply.
+        // The cursor is the oldest message in this page, in milliseconds. Whether more lies before it is the helper's word:
+        // a page's length says nothing of it.
         var oldest = messages.Length > 0
             ? messages[0].At.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture) : null;
-        return new(messages.Select(Models.Map).ToArray(), messages.Length >= PageSize || providerPage.More, oldest, null,
+        return new(messages.Select(Models.Map).ToArray(), providerPage.More, oldest, null,
             refreshing);
     }
 

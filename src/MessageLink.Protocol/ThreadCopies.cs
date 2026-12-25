@@ -520,17 +520,12 @@ public sealed class ThreadCopies : IThreadCopies
     {
         // Past the answer already: it took a change read after the answer was made.
         if (ThreadRevision.Ahead(copy.Revision, result.Revision)) return true;
-        if (result.Reset || since is null)
+        if (!result.Reset && since is not null)
         {
-            copy.Messages = Sorted(result.Messages);
-            copy.MoreOlder = result.MoreOlder;
-        }
-        else if (copy.Revision == since)
-        {
+            if (copy.Revision != since) return false;
             Note(copy, result.Messages, result.Removed);
-            copy.Messages = Applied(copy.Messages, result.Messages, result.Removed, copy.MoreOlder);
         }
-        else return false;
+        (copy.Messages, _, copy.MoreOlder) = Synced(new(copy.Messages, copy.Revision, copy.MoreOlder), since is null ? result with { Reset = true } : result);
         Trim(copy);
         copy.Revision = result.Revision;
         Owe(chatId).Writing(copy);
@@ -589,6 +584,14 @@ public sealed class ThreadCopies : IThreadCopies
                 return false;
         }
     }
+
+    /// <summary>
+    /// A copy after a sync's answer that is for it: the server's newest when it started over, otherwise the copy with what
+    /// changed. One that had nothing before it has again once the server no longer calls the conversation whole.
+    /// </summary>
+    public static ThreadState Synced(ThreadState copy, HistorySyncResult answer) => answer.Reset
+        ? new(Sorted(answer.Messages), answer.Revision, answer.MoreOlder)
+        : new(Applied(copy.Messages, answer.Messages, answer.Removed, copy.MoreOlder), answer.Revision, copy.MoreOlder || !answer.Complete);
 
     /// <summary>
     /// The one way a copy takes a change, held in memory, waiting to be written, or saved alike: what

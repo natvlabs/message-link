@@ -69,8 +69,8 @@ func TestLongPageIsCutAndTheNextOneGoesOnFromThere(t *testing.T) {
 	if last := older.Messages[len(older.Messages)-1].ID; last != fmt.Sprintf("m%03d", 129-len(newest.Messages)) {
 		t.Fatalf("the next page ends at %s after a page of %d", last, len(newest.Messages))
 	}
-	if askPage(t, a, "ui.messagePage", `{"chatId":"7","count":5}`).More {
-		t.Fatal("a page that fits isn't cut")
+	if page := askPage(t, a, "ui.messagePage", `{"chatId":"7","count":5}`); len(page.Messages) != 5 || !page.More {
+		t.Fatalf("a page of 5 of 130: %d messages, more=%v", len(page.Messages), page.More)
 	}
 }
 

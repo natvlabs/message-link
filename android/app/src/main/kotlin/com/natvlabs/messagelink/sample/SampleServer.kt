@@ -419,7 +419,8 @@ class SampleServer(
             val changed = chat.messages.filter { (messageAt[chat.id + "\n" + it.id] ?: 0) > since }
             val present = chat.messages.map { it.id }.toSet()
             val removed = removedAt[chat.id].orEmpty().filter { (id, at) -> at > since && id !in present }.keys.toList()
-            return HistorySyncResult(current, messages = changed, removed = removed)
+            // Everything it has of a conversation is here: nothing lies before what a copy read to its start holds.
+            return HistorySyncResult(current, messages = changed, removed = removed, complete = true)
         }
         val newest = chat.messages.takeLast(params.limit ?: PAGE)
         val more = chat.messages.size > newest.size

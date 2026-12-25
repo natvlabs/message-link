@@ -45,6 +45,8 @@ internal object WholeHistory {
     fun synced(messages: List<ChatMessage>?, hasMore: Boolean, result: HistorySyncResult, order: Comparator<ChatMessage>): List<ChatMessage> =
         if (messages == null || result.reset) result.messages.sortedWith(order) else applied(messages, result.messages, result.removed, hasMore, order)
 
+    /** Whether something lies before a copy after a sync, when it [had] or not: one read to its start has again once the server doesn't call the conversation whole. */
+    fun hasMore(had: Boolean, result: HistorySyncResult): Boolean = if (result.reset) result.moreOlder else had || !result.complete
 
     /**
      * Whether a copy at [revision] takes a change of the one feed or the history event: in the same run of the server's store, at or past the change's start

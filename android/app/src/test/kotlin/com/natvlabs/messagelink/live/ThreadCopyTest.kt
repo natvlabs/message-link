@@ -924,6 +924,34 @@ class ThreadCopyTest {
         assertEquals(1, older.asked.size)
     }
 
+    /** A copy read to its start, held or kept, reads on once the server says there is more after all, and says so on the phone's copy too. */
+    @Test
+    fun aWholeCopyReadsOnOnceTheServerKnowsOfMore() = runBlocking {
+        val memory = Memory()
+        val copies = copies(memory)
+        copies.synced("c", HistorySyncResult("e.1", reset = true, messages = listOf(m("c", 3), m("d", 4)), complete = true))
+        assertFalse(copies.draw(listOf(row("c", null)), merge = null, connected = true) { null }.olderAvailable)
+        copies.synced("c", HistorySyncResult("e.1", complete = false))
+        assertTrue(copies.draw(listOf(row("c", null)), merge = null, connected = true) { null }.olderAvailable)
+        assertTrue("the flag alone is kept", memory.conversations["c"]!!.hasMore)
+        assertEquals(listOf("c", "d"), copies.messagesOf("c")!!.map { it.id })
+        val older = Older(mapOf("c" to listOf(HistoryOlderResult(listOf(m("a", 1), m("b", 2)), more = false, complete = true))))
+        copies.older("c", listOf("c"), older)
+        assertEquals(listOf("a", "b", "c", "d"), copies.messagesOf("c")!!.map { it.id })
+        assertFalse(memory.conversations["c"]!!.hasMore)
+    }
+
+    /** With nothing before the copy, older messages another device read belong in it: the phone would never ask for them. Held or kept alike. */
+    @Test
+    fun olderMessagesAnotherDeviceReadGoIntoAWholeCopy() = runBlocking {
+        val memory = Memory().apply { conversations["kept"] = KeptConversation(listOf(m("c", 3, "kept")), hasMore = false, revision = "e.1") }
+        val copies = copies(memory)
+        copies.synced("c", HistorySyncResult("e.1", reset = true, messages = listOf(m("c", 3)), complete = true))
+        for (chat in listOf("c", "kept")) copies.changed(HistoryChange(chat, from = "e.1", to = "e.2", messages = listOf(m("a", 1, chat), m("b", 2, chat))))
+        assertEquals(listOf("a", "b", "c"), copies.messagesOf("c")!!.map { it.id })
+        assertEquals(listOf("a", "b", "c"), memory.conversations["kept"]!!.messages.map { it.id })
+    }
+
     /** One that did not come is asked again once, at the next subscription, if it is still on screen; then it waits for the one after. */
     @Test
     fun aFailedOlderPageIsAskedAgainAtTheNextSubscription() = runBlocking {
@@ -1235,7 +1263,7 @@ class ThreadCopyTest {
         copies.notKept(listOf("quiet", "other"))
         assertTrue(memory.visits.isEmpty())
         copies.open(shown("quiet", "active"))
-        copies.synced("quiet", HistorySyncResult("e.1"))
+        copies.synced("quiet", HistorySyncResult("e.1", complete = true))
         assertTrue(memory.conversations["quiet"] === saved)
         assertEquals(listOf(listOf("quiet", "active")), memory.visits)
         copies.open(shown("quiet", "active"))

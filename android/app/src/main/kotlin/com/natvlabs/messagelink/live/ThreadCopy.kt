@@ -180,6 +180,10 @@ internal class ThreadCopy(
         val messages = WholeHistory.synced(copy?.messages, copy?.hasMore == true, result, WholeHistory.order)
         if (copy == null || result.reset) held[member] = Held(messages, null, result.moreOlder, revision = result.revision, gone = gone)
         else {
+            val more = WholeHistory.hasMore(copy.hasMore, result)
+            // A change of the flag alone is kept too, as an older page's is.
+            if (copy.hasMore != more) written.remove(member)
+            copy.hasMore = more
             copy.messages = messages
             copy.revision = result.revision
             copy.gone = gone
@@ -851,7 +855,8 @@ internal class ThreadCopy(
             if (copy != null && WholeHistory.ahead(copy.revision, result.revision)) return null
             if (result.reset) return KeptConversation(result.messages.sortedWith(WholeHistory.order), null, result.moreOlder, revision = result.revision).capped()
             if (copy == null || since == null || copy.revision != since) return null
-            return copy.copy(messages = WholeHistory.synced(copy.messages, copy.hasMore, result, WholeHistory.order), revision = result.revision, ahead = emptyList()).capped()
+            return copy.copy(messages = WholeHistory.synced(copy.messages, copy.hasMore, result, WholeHistory.order), hasMore = WholeHistory.hasMore(copy.hasMore, result),
+                revision = result.revision, ahead = emptyList()).capped()
         }
 
         /** [copy] with [change] in it, when it is at the change's start (WholeHistory.follows); null when it is not. */

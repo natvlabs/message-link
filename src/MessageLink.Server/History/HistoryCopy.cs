@@ -27,9 +27,10 @@ namespace MessageLink.Server;
 /// over, which tells every copy of it to replace itself. A held message missing from inside a page that spans it went
 /// on the service (an Instagram unsend made elsewhere shows only so), and so did one newer than the page that a second
 /// read, some minutes later, lacks too. A conversation kept on this server (<see cref="HistoryFacts.KeptOnServer"/>)
-/// neither starts over nor loses a message by absence: what its thread lacks may be a restored backup's only copy. Each
-/// conversation's reads and writes run in order on a chain of its own, and a resolve asked meanwhile waits for the same
-/// read.
+/// neither starts over nor loses a message by absence: what its thread lacks may be a restored backup's only copy. One
+/// whose service never says where it starts (<see cref="HistoryFacts.PagesFromTime"/>) does not start over for a newest
+/// page with nothing before it, and is called whole only until an older message turns up. Each conversation's reads and
+/// writes run in order on a chain of its own, and a resolve asked meanwhile waits for the same read.
 /// </remarks>
 internal sealed class HistoryCopy
 {
@@ -38,6 +39,9 @@ internal sealed class HistoryCopy
     public const int MaxCatchUpPages = 10;
     /// <summary>The most pages a read further back than the floor takes from the service for one answer.</summary>
     public const int MaxOlderPages = 8;
+    // The same where a page can be short with more before it (HistoryFacts.PagesFromTime), once there is something to
+    // answer: as many as full pages take.
+    private const int MaxShortOlderPages = 2;
     /// <summary>The most messages one event is read for; an event naming more makes the conversation read again
     /// whole.</summary>
     public const int MaxEventIds = 64;
@@ -528,7 +532,12 @@ internal sealed class HistoryCopy
             // Never one kept on this server: it was read to its oldest, so what is held from before that is in no thread
             // here any more (a restored backup's, its assistant added again with an empty thread), and this is its only
             // copy. It stays, and what the thread has joins it.
-            if (!whole && !Meets(state, gathered))
+            var meets = whole || Meets(state, gathered);
+            // Nor one whose service only stopped bringing messages (Messenger's helper, started again with little of the
+            // conversation): that is no word that what is held is gone. The page joins it, and what may be missing
+            // between them is left: read again the page would say the same, and a suspicion would read it at every event.
+            // Verified stays before the gap, so until an arrival moves it a page with more before it reads back to there.
+            if (!meets && (more || !facts.FactsOf(chat.ChatId).PagesFromTime))
             {
                 // What the service has now does not reach what is known whole: start the conversation over from this,
                 // and every copy of it does the same.
@@ -559,8 +568,8 @@ internal sealed class HistoryCopy
                 // suspect until a read reaches them, or finds that they all went.
                 var seen = Position.Of(gathered[^1]);
                 var top = Max(state.Newest, seen);
-                var verified = gone.Count > 0 && left == 0 ? top : Max(state.Verified, seen);
-                reached = verified.Equals(top);
+                var verified = !meets ? state.Verified : gone.Count > 0 && left == 0 ? top : Max(state.Verified, seen);
+                reached = !meets || verified.Equals(top);
                 joined = joined with { Newest = top, Verified = verified };
                 // Read further back than the floor while finding where the two meet: the floor moves down with it. One
                 // filled while it held nothing (a Messenger encrypted conversation this device has no messages of)
@@ -570,7 +579,7 @@ internal sealed class HistoryCopy
             }
             var written = await WriteAsync(chat, gathered, [.. absent, .. gone], joined, found: true).ConfigureAwait(false);
             if (reached) Settle(chat, suspicions);
-            log($"history fill chat={Tag(chat.ChatId)} reason={Name(reason)} outcome=joined rows={gathered.Count} put={written.Put.Count} absent={written.Removed.Count} pages={pages} reached={(reached ? 1 : 0)} ms={Ms(clock)}");
+            log($"history fill chat={Tag(chat.ChatId)} reason={Name(reason)} outcome=joined rows={gathered.Count} put={written.Put.Count} absent={written.Removed.Count} pages={pages} reached={(reached ? 1 : 0)} gap={(meets ? 0 : 1)} ms={Ms(clock)}");
             return (page, reached);
         }
         finally { chat.Gate.Release(); }
@@ -653,18 +662,27 @@ internal sealed class HistoryCopy
     public async Task<(IReadOnlyList<ChatMessage> Messages, bool More, bool Complete)> OlderPageAsync(HeldChat chat, Position before, int limit, CancellationToken cancellationToken)
     {
         var pages = 0;
+        var shortPages = facts.FactsOf(chat.ChatId).PagesFromTime;
         while (true)
         {
             var state = chat.State;
             var rows = await HeldBeforeAsync(chat.ChatId, state, before, limit + 1, cancellationToken).ConfigureAwait(false);
             var page = HistoryBudget.Newest(rows.TakeLast(limit).ToArray());
             if (page.Count < rows.Count) return (page, true, state.Complete);
-            if (state.Complete || pages >= MaxOlderPages) return (page, !state.Complete, state.Complete);
+            if (state.Complete || pages >= (shortPages && page.Count > 0 ? MaxShortOlderPages : MaxOlderPages)) return (page, !state.Complete, state.Complete);
             // A read that had the conversation's turn first (a whole read, another page's) may have moved the floor
             // while this one waited for it: what is held is read again then. Answered from the read before it, a page
             // asked during a whole read would come back empty and say there was nothing older. Only what bounds what is
             // held below: a newer message arriving meanwhile is no reason to ask the service again.
-            if (!await ExtendAsync(chat, cancellationToken).ConfigureAwait(false))
+            bool extended;
+            try { extended = await ExtendAsync(chat, cancellationToken).ConfigureAwait(false); }
+            // One that failed further back takes nothing from what came before it.
+            catch (Exception failure) when (shortPages && page.Count > 0 && failure is not (OperationCanceledException or MessageLink.Core.Backend.NoSuchChatException))
+            {
+                log($"history older stopped chat={Tag(chat.ChatId)} rows={page.Count} error={failure.GetType().Name}");
+                return (page, true, false);
+            }
+            if (!extended)
             {
                 // Forgotten while it waited (deleted on the service, its account signed out): what it read before is
                 // gone from the store, and none of it is served.
@@ -694,10 +712,10 @@ internal sealed class HistoryCopy
                 page = state.Cursor is { } cursor ? await chats.GetMessagesAsync(chat.ChatId, cursor, cancellationToken).ConfigureAwait(false)
                     : await RecoverOlderAsync(chat.ChatId, state, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception failure) when (failure is not OperationCanceledException && state.Cursor is not null)
+            catch (Exception failure) when (failure is not OperationCanceledException && state.Cursor is not null && !facts.FactsOf(chat.ChatId).PagesFromTime)
             {
                 // The service's position from an earlier run may mean nothing to it now: find the floor again from its
-                // newest page.
+                // newest page. A time always means something, and the read that failed is not made twice.
                 log($"history older cursor failed chat={Tag(chat.ChatId)} error={failure.GetType().Name}");
                 page = await RecoverOlderAsync(chat.ChatId, state, cancellationToken).ConfigureAwait(false);
             }
@@ -857,6 +875,15 @@ internal sealed class HistoryCopy
             var state = chat.State;
             if (!state.Filled) return;
             var kept = messages.Where(message => AboveFloor(state, message)).ToArray();
+            // One from before the oldest held shows that a service that only stopped bringing messages had more. It is not
+            // kept, as what lies between is not held: the next scroll there reads on from the oldest held, whose own
+            // moment may have more messages.
+            if (kept.Length < messages.Count && state is { Complete: true, Floor: { } floor } && facts.FactsOf(chat.ChatId).PagesFromTime)
+            {
+                state = state with { Complete = false, Cursor = (new DateTimeOffset(floor.Ticks, TimeSpan.Zero).ToUnixTimeMilliseconds() + 1).ToString(CultureInfo.InvariantCulture) };
+                log($"history reopened chat={Tag(chat.ChatId)}");
+                if (kept.Length == 0) await WriteAsync(chat, [], [], state).ConfigureAwait(false);
+            }
             if (kept.Length == 0) return;
             var top = Max(state.Newest, kept.Select(Position.Of).Max());
             var verified = whole && !chat.Suspect ? Max(state.Verified, top) : state.Verified;

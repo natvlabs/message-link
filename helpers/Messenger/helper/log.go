@@ -134,6 +134,30 @@ func logRows(source string, tbl *table.LSTable, touched *changes) {
 	logMessageShape(source, tbl)
 }
 
+// What Facebook says of the stretch of messages a conversation holds, beside a history answer: which row, its flags,
+// whether it names the oldest message known, and how many messages came with it. Written down to learn whether these
+// rows can be trusted to say where a conversation starts; nothing is decided from them (docs/PROVIDERS.md). A flag the
+// decoder could not read is false with its column in unread.
+func (a *adapter) logRanges(source string, tbl *table.LSTable) {
+	if tbl == nil || len(tbl.LSInsertNewMessageRange)+len(tbl.LSUpdateExistingMessageRange) == 0 {
+		return
+	}
+	beside := map[int64]int{}
+	for _, row := range tbl.LSUpsertMessage {
+		beside[row.ThreadKey]++
+	}
+	for _, row := range tbl.LSInsertNewMessageRange {
+		_, before := row.Unrecognized[7]
+		_, after := row.Unrecognized[8]
+		logf("%s range chat=%s row=insert moreBefore=%v moreAfter=%v unread7=%v unread8=%v atOldest=%v messages=%d", source, tag(row.ThreadKey),
+			row.HasMoreBefore, row.HasMoreAfter, before, after, row.MinTimestampMs == a.chats.oldestKnown(row.ThreadKey).at, beside[row.ThreadKey])
+	}
+	for _, row := range tbl.LSUpdateExistingMessageRange {
+		logf("%s range chat=%s row=update flag2=%v flag3=%v atOldest=%v messages=%d", source, tag(row.ThreadKey),
+			row.UnknownBool2, row.UnknownBool3, row.TimestampMS == a.chats.oldestKnown(row.ThreadKey).at, beside[row.ThreadKey])
+	}
+}
+
 // What the message rows in a batch look like, without any of what they say: how many carry text, how many name a
 // sender, and what authority levels Facebook marked them with. A conversation answered with bare rows looks quite
 // different here from one answered properly, which is the difference worth seeing.
