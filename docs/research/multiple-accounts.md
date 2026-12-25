@@ -77,3 +77,9 @@ refused duplicate may leave an unused device listed on the phone. Message Link d
 When a sign-in is abandoned, its registration is removed but its slot folder stays. A failed helper may already have
 created an encrypted-device store there, and an automatic cleanup must never delete that identity. Folders with no
 registration are never routed to and never go into backups.
+
+## Removed accounts
+
+The registry records a removal before the account's sign-in is deleted, so a server that stops between the two
+finishes the removal at its next start. It deletes only the sign-in, and only for an account the registry marks
+removed. Everything else in the slot stays, any encrypted-device store included.

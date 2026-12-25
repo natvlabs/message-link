@@ -12,9 +12,8 @@ using MessageLink.Server.Linux;
 using static RemoteSignInFakes;
 
 // Google Messages on the Linux server around its Chrome: whether the server runs it at all, what it does with no Chrome
-// to run, where a sign-in may be offered, what the start deletes of old profiles, what is scrubbed from a kept one and
-// the display's key. Chrome itself is ChromeServerChecks'. Nothing is started and nothing reaches a network; every value
-// is synthetic.
+// to run, where a sign-in may be offered, what is scrubbed from a kept profile and the display's key. Chrome itself is
+// ChromeServerChecks'. Nothing is started and nothing reaches a network; every value is synthetic.
 internal static class LinuxGoogleChecks
 {
     public static async Task RunAsync()
@@ -24,8 +23,6 @@ internal static class LinuxGoogleChecks
         NetworkProof();
         KeeperLines();
         await SignInQueueAsync();
-        await SweepAsync();
-        await SweepMessagesAsync();
         DisplayKey();
         Scrub();
     }
@@ -243,98 +240,6 @@ internal static class LinuxGoogleChecks
         Console.WriteLine("PASS The Linux sign-in keeper's queue runs work in order on one thread, brings awaits back to it, survives a failing item with its type logged, refuses work once closed; and the Google helper ends with the server");
     }
 
-    // At start, every profile nothing names is deleted, and only what is shaped as a profile; counts only.
-    private static async Task SweepAsync()
-    {
-        var service = GoogleSignInProfile.VoiceService;
-        var before = Profiles(service);
-        var keep = GoogleSignInProfile.CreateAttempt(service);
-        var stale = new[] { GoogleSignInProfile.CreateAttempt(service), GoogleSignInProfile.CreateAttempt(service) };
-        var stray = Path.Combine(AppPaths.Combine(service, "WebViewProfiles"), "not-a-profile.txt");
-        File.WriteAllText(stray, "synthetic");
-        try
-        {
-            var lines = new List<string>();
-            GoogleProfileSweep.Sweep(service, keep.Id, lines.Add);
-            Check(GoogleSignInProfile.TryOpen(keep.Id, out _, service) && stale.All(profile => !GoogleSignInProfile.TryOpen(profile.Id, out _, service)) && File.Exists(stray));
-            Check(lines.SequenceEqual([$"server google profiles service={service} kept=1 removed={2 + before.Count} left=0 other=1"]), string.Join(" | ", lines));
-        }
-        finally
-        {
-            await keep.DeleteAsync();
-            File.Delete(stray);
-        }
-        Console.WriteLine("PASS At start the Linux host deletes every Google profile nothing names, leaves anything not shaped as a profile, and logs counts only");
-    }
-
-    // Google Messages' sweep deletes only what it positively knows nothing names: a pointer (or pairing) it cannot read
-    // deletes nothing.
-    private static async Task SweepMessagesAsync()
-    {
-        var service = GoogleSignInProfile.MessagesService;
-        var folder = Temporary();
-        var session = Path.Combine(folder, "session.protected");
-        var pointer = Path.Combine(folder, "browser-profile");
-        File.WriteAllText(session, "synthetic");
-        var before = Profiles(service);
-        var kept = GoogleSignInProfile.CreateAttempt(service);
-        var other = GoogleSignInProfile.CreateAttempt(service);
-        bool Alive(GoogleSignInProfile profile) => GoogleSignInProfile.TryOpen(profile.Id, out _, service);
-        try
-        {
-            var lines = new List<string>();
-            File.WriteAllText(pointer, kept.Id + "\n");
-            // A pointer that is there but cannot be read (held open by another without sharing, as a permission or disk
-            // fault would refuse it).
-            using (new FileStream(pointer, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-            {
-                Check(!LinuxGoogle.ReadPointer(pointer, out _));
-                LinuxGoogle.SweepMessages(session, pointer, lines.Add);
-            }
-            Check(Alive(kept) && Alive(other) && lines.SequenceEqual([$"browser sweep skipped reason=pointer_unreadable service={service}"]), string.Join(" | ", lines));
-            // Off Windows, the fault as it is reported: a pointer its owner may not read.
-            if (!OperatingSystem.IsWindows())
-            {
-                lines.Clear();
-                File.SetUnixFileMode(pointer, UnixFileMode.None);
-                try { LinuxGoogle.SweepMessages(session, pointer, lines.Add); }
-                finally { File.SetUnixFileMode(pointer, UnixFileMode.UserRead | UnixFileMode.UserWrite); }
-                // Root reads it anyway; then the sweep may go on, and keeps the profile it names.
-                Check(Alive(kept) && (Alive(other) || Environment.UserName == "root"), string.Join(" | ", lines));
-                if (!Alive(other)) other = GoogleSignInProfile.CreateAttempt(service);
-            }
-            // A pointer that does not hold an id cannot say which profile it meant: nothing is deleted either.
-            lines.Clear();
-            File.WriteAllText(pointer, "not an id");
-            LinuxGoogle.SweepMessages(session, pointer, lines.Add);
-            Check(Alive(kept) && Alive(other) && lines.Single().StartsWith("browser sweep skipped reason=pointer_unreadable", StringComparison.Ordinal));
-            // A pairing whose presence cannot be told (its folder stands where a file is expected to be listed from)
-            // deletes nothing.
-            lines.Clear();
-            File.WriteAllText(pointer, kept.Id);
-            Check(LinuxGoogle.Presence(Path.Combine(session, "inside")) is null);
-            LinuxGoogle.SweepMessages(Path.Combine(session, "inside"), pointer, lines.Add);
-            Check(Alive(kept) && Alive(other) && lines.SequenceEqual([$"browser sweep skipped reason=session_unreadable service={service}"]), string.Join(" | ", lines));
-            // Read, with the pairing there: only what it does not name goes.
-            lines.Clear();
-            LinuxGoogle.SweepMessages(session, pointer, lines.Add);
-            Check(Alive(kept) && !Alive(other) && lines.SequenceEqual([$"server google profiles service={service} kept=1 removed={1 + before.Count} left=0 other=0"]), string.Join(" | ", lines));
-            // No pointer at all, or no pairing: positively nothing kept.
-            File.Delete(pointer);
-            Check(LinuxGoogle.ReadPointer(pointer, out var none) && none is null && LinuxGoogle.Presence(pointer) == false);
-            lines.Clear();
-            LinuxGoogle.SweepMessages(session, pointer, lines.Add);
-            Check(!Alive(kept) && lines.SequenceEqual([$"server google profiles service={service} kept=0 removed=1 left=0 other=0"]), string.Join(" | ", lines));
-        }
-        finally
-        {
-            await kept.DeleteAsync();
-            await other.DeleteAsync();
-            Directory.Delete(folder, true);
-        }
-        Console.WriteLine("PASS Google Messages' start-time sweep deletes nothing when its pointer or pairing exists but cannot be read, and with them read deletes only the profiles the pointer does not name");
-    }
-
     // The sign-in's display is closed to every client without its key.
     private static void DisplayKey()
     {
@@ -412,12 +317,6 @@ internal static class LinuxGoogleChecks
         }
         finally { Directory.Delete(folder, true); }
         Console.WriteLine("PASS A kept profile loses the browser's saved session and history stores and keeps its cookies, one that can't be looked at or holds a link is not clean, and nothing is deleted through a link");
-    }
-
-    private static HashSet<string> Profiles(string service)
-    {
-        var root = AppPaths.Combine(service, "WebViewProfiles");
-        return Directory.Exists(root) ? [.. Directory.EnumerateDirectories(root).Select(folder => Path.GetFileName(folder))] : [];
     }
 
     private sealed class CountingRestarts : IHelperRestarter

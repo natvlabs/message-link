@@ -37,10 +37,15 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     // An event put in the feed as the helper's own announcement would be, for checks of what hears this account.
     internal void Announce(RealtimeEvent change) => realtime.Writer.TryWrite(change);
 
-    internal string SessionFile => Slot.PathFor("Messenger", "session.protected");
+    internal string SessionFile => SessionFileIn(Slot);
     // The last known conversations, so the list keeps them at launch instead of dropping them until Messenger
     // reconnects.
-    private string ChatsPath => Path.Combine(Path.GetDirectoryName(SessionFile)!, "chats.protected");
+    private string ChatsPath => ChatsPathIn(Slot);
+    private static string SessionFileIn(ProviderAccountSlot slot) => slot.PathFor("Messenger", "session.protected");
+    private static string ChatsPathIn(ProviderAccountSlot slot) => slot.PathFor("Messenger", "chats.protected");
+    /// <summary>What a sign-out deletes of the account saved in <paramref name="slot"/>, those that are there. The
+    /// helper's own stores outlive it.</summary>
+    internal static string[] SavedFiles(ProviderAccountSlot slot) => [.. new[] { SessionFileIn(slot), ChatsPathIn(slot) }.Where(File.Exists)];
     internal Func<string?, CancellationToken, Task>? ValidateAccount { get; set; }
     internal static string? CookieIdentity(IReadOnlyDictionary<string,string> cookies) => cookies.TryGetValue("c_user", out var id) && id is { Length: > 0 } && id.All(char.IsAsciiDigit) ? ProviderAccounts.Identity("messenger", id) : null;
     // Whose the saved session is, for a sign-in into this slot (ProviderAccounts.BindAsync); null when nothing is saved
@@ -426,8 +431,9 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
             await MediaDownloads.ForgetVideosAsync(mediaCache, VideoAccount);
             list.Forget();
             deviceMissing = false;
-            try { if (File.Exists(SessionFile)) File.Delete(SessionFile); } catch (Exception) { }
-            try { if (File.Exists(ChatsPath)) File.Delete(ChatsPath); } catch (Exception) { }
+            // One that can't be deleted now, in an added account's slot, goes at the next start
+            // (ProviderAccounts.LoadAsync).
+            foreach (var file in SavedFiles(Slot)) try { File.Delete(file); } catch (Exception) { }
         }
         finally { Helper.Leave(); }
         ChatsChanged?.Invoke(this, EventArgs.Empty);

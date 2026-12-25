@@ -62,6 +62,12 @@ internal sealed class MessengerKind(IStateProtector protector, MessengerBackend 
         await close();
     }
 
+    public override Task ForgetRemovedAsync(ProviderAccountSlot slot)
+    {
+        foreach (var file in MessengerBackend.SavedFiles(slot)) File.Delete(file);
+        return Task.CompletedTask;
+    }
+
     public override ValueTask CloseAsync(ProviderAccounts.Account account) => Of(account).DisposeAsync();
 
     public override Task<IEnumerable<ChatAccount>> CatalogAsync(ProviderAccounts.Account account, CancellationToken token)

@@ -74,6 +74,12 @@ internal sealed class InstagramKind(IStateProtector protector, IAppPresence pres
         await close();
     }
 
+    public override Task ForgetRemovedAsync(ProviderAccountSlot slot)
+    {
+        InstagramSessionStore.ForgetEvery(slot.PathFor("Instagram"));
+        return Task.CompletedTask;
+    }
+
     public override ValueTask CloseAsync(ProviderAccounts.Account account) => Of(account).DisposeAsync();
 
     public override async Task<IEnumerable<ChatAccount>> CatalogAsync(ProviderAccounts.Account account, CancellationToken token)

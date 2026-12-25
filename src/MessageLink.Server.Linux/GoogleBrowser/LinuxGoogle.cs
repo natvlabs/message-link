@@ -1,7 +1,5 @@
 using MessageLink.App;
 using MessageLink.App.Services;
-using MessageLink.App.Services.GoogleMessages;
-using MessageLink.App.Services.GoogleVoice;
 using MessageLink.App.Services.Helpers;
 using MessageLink.Core.Services;
 
@@ -134,99 +132,12 @@ internal sealed record LinuxGoogle(string ProfilesRoot, ChromeGoogle? Chrome = n
     public string SignInProfilesRoot => Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(ProfilesRoot))!, ThrowawayChromeProfile.FolderName);
 
     /// <summary>
-    /// At start, before anything can open a profile: every profile on the keys volume that nothing names any more is
-    /// deleted. Each is a full Google sign-in, and they are left behind by a sign-in the server stopped in the middle
-    /// of, or by a sign-in replaced while a delete could not finish. Those an earlier data folder left stay (its keys
-    /// volume given to a new, empty one): that folder may still name them. Google Messages keeps only the profile its
-    /// pointer names, and only while a pairing is saved. Google Voice keeps the profiles its saved accounts name, read
-    /// with <paramref name="protector"/> (the server's key), and loses only the others; a list that cannot be read
-    /// deletes nothing. Both are asked the same way when the server's Chrome cannot run: a start without it says
-    /// nothing about which sign-ins the next one needs. Counts only.
-    /// <para>
-    /// Only what is positively known to be unreferenced is deleted. A pointer or a pairing that exists but cannot be
-    /// read (a permission, a disk error, a pointer that does not hold an id) is not "nothing kept": deleting on it
-    /// would destroy the one profile that can renew a pairing that still exists. The sweep of that service is then
-    /// skipped whole, and said once (<c>browser sweep skipped reason=pointer_unreadable</c>).
-    /// </para>
-    /// <para>
-    /// What stays is then cleared of typed text (<see cref="GoogleProfileSweep.Clear"/>).
-    /// </para>
+    /// At start, before anything can open a profile: the tidying both servers make (<see cref="GoogleProfileSweep"/>),
+    /// whether or not the server's Chrome can run, since a start without it says nothing about which sign-ins the next
+    /// one needs. Here the profiles are on the keys volume, which can be given to a new, empty data folder: those an
+    /// earlier data folder left stay, as that folder may still name them.
     /// </summary>
-    public static void SweepProfiles(IStateProtector protector, Action<string> log)
-    {
+    public static void SweepProfiles(IStateProtector protector, Action<string> log) =>
         // Written once, when this data folder first met these keys. A folder without it says nothing.
-        var since = File.GetLastWriteTimeUtc(Path.Combine(AppPaths.DataRoot, LinuxServerKeys.MarkerFile));
-        var roots = Path.Combine(AppPaths.DataRoot, "ProviderAccounts");
-        if (!Directory.Exists(roots)) SweepMessages(GoogleSessionProfile.SessionPath, GoogleMessagesBrowserProfile.PointerPath, log, since);
-        else
-        {
-            try
-            {
-                var kept = new HashSet<string>(StringComparer.Ordinal);
-                var pointers = Directory.EnumerateDirectories(roots).Where(path => MessageLink.Core.Messaging.AccountNamespace.ValidKey(Path.GetFileName(path)))
-                    .Select(path => new GoogleAccountBrowserProfile(path).PointerPath).Prepend(GoogleMessagesBrowserProfile.PointerPath);
-                var readable = true;
-                foreach (var pointer in pointers) { if (!ReadPointer(pointer, out var id)) { readable = false; break; } if (id is not null) kept.Add(id); }
-                if (readable) GoogleProfileSweep.Sweep(GoogleSignInProfile.MessagesService, kept, log, since);
-                else log("browser sweep skipped reason=pointer_unreadable");
-            }
-            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { log("browser sweep skipped reason=pointer_unreadable"); }
-        }
-        GoogleProfileSweep.SweepVoiceAsync(protector, log, since).GetAwaiter().GetResult();
-        foreach (var service in new[] { GoogleSignInProfile.MessagesService, GoogleSignInProfile.VoiceService }) GoogleProfileSweep.Clear(service, log);
-    }
-
-    /// <summary>Google Messages' half of <see cref="SweepProfiles"/>, given where the pairing and the pointer
-    /// are.</summary>
-    internal static void SweepMessages(string sessionPath, string pointerPath, Action<string> log, DateTime since = default)
-    {
-        var service = GoogleSignInProfile.MessagesService;
-        if (Presence(sessionPath) is not { } paired) { log($"browser sweep skipped reason=session_unreadable service={service}"); return; }
-        if (!ReadPointer(pointerPath, out var named)) { log($"browser sweep skipped reason=pointer_unreadable service={service}"); return; }
-        GoogleProfileSweep.Sweep(service, paired ? named : null, log, since);
-    }
-
-    // Whether the file is there: true, false, or null when that cannot be told. File.Exists says false for a file it is
-    // not allowed to see, which is not the same as absent, so the folder is listed instead, and a folder that cannot be
-    // listed (or whose own presence cannot be told) is unknown.
-    internal static bool? Presence(string path)
-    {
-        try
-        {
-            var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-            if (!Directory.Exists(folder))
-            {
-                var parent = Path.GetDirectoryName(folder);
-                if (parent is null) return null;
-                var name = Path.GetFileName(folder);
-                // The parent lists without it: really absent. The parent lists it, yet it did not show as a folder:
-                // something stands in the way.
-                return Directory.EnumerateFileSystemEntries(parent).Any(entry => Path.GetFileName(entry) == name) ? null : false;
-            }
-            var file = Path.GetFileName(path);
-            return Directory.EnumerateFileSystemEntries(folder).Any(entry => Path.GetFileName(entry) == file);
-        }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
-    }
-
-    // The pointer's id: true with null when there is no pointer, true with the id when it holds one, false when it
-    // exists and cannot be read or does not hold an id (the profile it meant cannot be told from the others). The id is
-    // a profile's opaque name, not a secret.
-    internal static bool ReadPointer(string path, out string? id)
-    {
-        id = null;
-        switch (Presence(path))
-        {
-            case null: return false;
-            case false: return true;
-        }
-        try
-        {
-            var text = File.ReadAllText(path).Trim();
-            if (!Guid.TryParseExact(text, "N", out var parsed) || parsed.ToString("N") != text) return false;
-            id = text;
-            return true;
-        }
-        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
-    }
+        GoogleProfileSweep.AtStartAsync(protector, log, since: File.GetLastWriteTimeUtc(Path.Combine(AppPaths.DataRoot, LinuxServerKeys.MarkerFile))).GetAwaiter().GetResult();
 }

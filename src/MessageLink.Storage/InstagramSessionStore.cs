@@ -217,6 +217,19 @@ public sealed class InstagramSessionStore(string root, IStateProtector protector
         catch (Exception) { /* A file held open elsewhere is reported by the next read failing, not by throwing here. */ }
     }
 
+    /// <summary>
+    /// Forgets every account saved under <paramref name="root"/>, for a slot nothing uses again: the pointer, whether
+    /// or not it can be read, and each account's folder, one an earlier sign-out couldn't delete too. The limits' file
+    /// stays, as after a sign-out. Throws when something can't be deleted.
+    /// </summary>
+    public static void ForgetEvery(string root)
+    {
+        if (!Directory.Exists(root)) return;
+        File.Delete(Path.Combine(root, "active.protected"));
+        var accounts = Path.Combine(root, "accounts");
+        if (Directory.Exists(accounts)) Directory.Delete(accounts, true);
+    }
+
     private static void RequireAccountKey(string accountKey)
     {
         if (!IsAccountKey(accountKey)) throw new ArgumentException("That is not a verified account key.", nameof(accountKey));
