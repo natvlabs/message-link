@@ -19,10 +19,19 @@ internal static class NewChatGroupChecks
             => Task.FromResult(new ContactOptions(true, true, "Search.", RemoteSearch: accountId == Messenger));
         // Asks of the service that searches over the network.
         public int Searches;
-        public Task<IReadOnlyList<ContactPerson>> FindContactsAsync(string accountId, string query, CancellationToken cancellationToken = default)
+        // When set, that service answers once it is completed.
+        public TaskCompletionSource? Answering;
+        // When set, the services with their people on this PC answer once it is completed.
+        public TaskCompletionSource? AnsweringHere;
+        public async Task<IReadOnlyList<ContactPerson>> FindContactsAsync(string accountId, string query, CancellationToken cancellationToken = default)
         {
-            if (accountId == Messenger) Searches++;
-            return Task.FromResult<IReadOnlyList<ContactPerson>>([.. People.Where(person => person.AccountId == accountId)]);
+            if (accountId == Messenger)
+            {
+                Searches++;
+                if (Answering is { } answering) await answering.Task.WaitAsync(cancellationToken);
+            }
+            else if (AnsweringHere is { } here) await here.Task;
+            return [.. People.Where(person => person.AccountId == accountId)];
         }
         public Task<ChatSummary> StartDirectAsync(ContactPerson contact, bool allowInvite, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
@@ -247,6 +256,58 @@ internal static class NewChatGroupChecks
         await searching.SearchRemoteAsync(Query);
         Check(searching.Rows.Count > 0 && searching.Status == $"{searching.Rows.Count} found.");
         Pass("the footer stops saying it is still searching once the remote pass ends");
+
+        // Enter while the search for the same words is still out waits for its answer: one request, and what it found.
+        var (entered, enteredBackend) = await AllServicesAsync();
+        enteredBackend.People.Clear();
+        enteredBackend.People.Add(Person(Messenger, "m9", "Annika"));
+        enteredBackend.Answering = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await entered.SearchLocalAsync(Query);
+        var automatic = entered.SearchRemoteAsync(Query);
+        Check(enteredBackend.Searches == 1 && entered.IsSearchingRemote);
+        var enter = entered.SearchNowAsync(" " + Query);
+        Check(!enter.IsCompleted && entered.IsSearchingRemote && !entered.Status.StartsWith("No results", StringComparison.Ordinal));
+        enteredBackend.Answering.SetResult();
+        await automatic;
+        Check(await enter && enteredBackend.Searches == 1 && entered.Rows.Single().Destination?.Name == "Annika" && entered.Status == "1 found.");
+        // Pressed again: the answer is remembered. Pressed with no search out: it asks at once, once.
+        Check(await entered.SearchNowAsync(Query) && enteredBackend.Searches == 1 && entered.Rows.Count == 1);
+        var (straight, straightBackend) = await AllServicesAsync();
+        straightBackend.People.Add(Person(Messenger, "m9", "Annika"));
+        Check(await straight.SearchNowAsync(Query) && straightBackend.Searches == 1 && straight.Rows.Any(row => row.Destination?.Name == "Annika"));
+        Pass("Enter while the same search is out waits for its answer instead of asking again or saying there are no results");
+
+        // Words typed after Enter, and a pane closed while it waits, take the list over: Enter's caller is told not to act on it.
+        foreach (var moveOn in new Func<NewChatViewModel, Task>[] { model => model.SearchLocalAsync("annika"), model => { model.ResetToDefaults(); return Task.CompletedTask; },
+            model => { model.Dispose(); return Task.CompletedTask; } })
+        {
+            var (left, leftBackend) = await AllServicesAsync();
+            leftBackend.Answering = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await left.SearchLocalAsync(Query);
+            var running = left.SearchRemoteAsync(Query);
+            var waiting = left.SearchNowAsync(Query);
+            await moveOn(left);
+            await running;
+            Check(!await waiting && leftBackend.Searches == 1);
+        }
+        Pass("Enter's answer is not acted on once other words, a pick or closing took the list over");
+
+        // Enter, then the pane closed while the people on this PC are still being matched: no service is asked for a pane that is
+        // gone, and one that closes with people listed keeps them for its fade.
+        var (closing, closingBackend) = await AllServicesAsync();
+        closingBackend.People.Add(Person(Google, "g9", "Annika"));
+        closingBackend.AnsweringHere = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var last = closing.SearchNowAsync(Query);
+        closing.StopLookup();
+        closingBackend.AnsweringHere.SetResult();
+        Check(!await last && closingBackend.Searches == 0);
+        closingBackend.AnsweringHere = null;
+        await closing.SearchLocalAsync(Query);
+        closing.StopLookup();
+        Check(closing.Rows.Any(row => row.Destination?.Name == "Annika"));
+        await closing.SearchRemoteAsync(Query);
+        Check(closingBackend.Searches == 0);
+        Pass("a pane closed right after Enter asks no service, and keeps its list while it fades");
 
         // Words the local pass refused are neither asked of a service nor answered for with the last query's rows.
         var asked = searchingBackend.Searches;

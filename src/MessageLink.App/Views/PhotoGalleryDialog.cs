@@ -53,7 +53,7 @@ internal sealed partial class PhotoGalleryDialog
     private readonly ProgressRing progress = new() { Width = 16, Height = 16, IsActive = false, Visibility = Visibility.Collapsed };
     private readonly CancellationTokenSource lifetime = new();
     private readonly string targetChatId;
-    private string? cursor;
+    private readonly SharedContentPages pages = new();
     // Pictures this conversation still lists and the provider no longer holds. A wall of pictures with a hole in it
     // says nothing useful, so the tile goes and the count says how many are gone. Kept by identity rather than by
     // position, because loading earlier photos renumbers everything after them.
@@ -64,7 +64,7 @@ internal sealed partial class PhotoGalleryDialog
     // One tile and the space after it. The dialog's width is a whole number of these, so the grid fills the
     // panel instead of wrapping early and leaving a column of nothing down the right-hand side.
     private const double TileSize = 152, Gap = 6;
-    private bool hasMore, busy, oldestFirst;
+    private bool busy, oldestFirst;
     // What the grid is showing. The filter is offered only when the conversation holds both kinds, because two
     // buttons that cannot change anything are furniture.
     private enum MediaKind { Everything, Photos, Videos }
@@ -302,12 +302,12 @@ internal sealed partial class PhotoGalleryDialog
 #endif
         var closed = dialog.ShowAsync();
         string? failure = null;
-        try { await InitializeAsync(); }
+        try { if (!await InitializeAsync()) failure = Failed; }
         catch (OperationCanceledException) { await closed; return goTo; }
-        catch { failure = "Shared content could not be loaded. Try again."; }
+        catch { failure = Failed; }
         Rebuild(failure);
         SetBusy(false);
-        MessageLink.App.Services.AppLog.Write($"shared content opened from={(visibleHistory is null ? "list" : "conversation")} held={messages.Count} more={hasMore} failed={failure is not null}");
+        MessageLink.App.Services.AppLog.Write($"shared content opened from={(visibleHistory is null ? "list" : "conversation")} held={messages.Count} more={pages.HasMore} failed={failure is not null}");
         // The grid's first fill runs while the first page is still loading (busy), and nothing after it changes the
         // grid's size: opened from a list row, a conversation whose recent messages hold no photos would stay empty
         // with nothing to scroll.
@@ -388,15 +388,13 @@ internal sealed partial class PhotoGalleryDialog
     }
 #endif
 
-    private async Task InitializeAsync()
+    // False when the service had nothing to show yet.
+    private async Task<bool> InitializeAsync()
     {
-        if (visibleHistory is not null)
-        {
-            fills = Math.Min(AutomaticFills, visibleHistory.Held.UndrawnPages);
-            CopyVisibleHistory();
-            return;
-        }
-        await LoadPageAsync(null);
+        if (visibleHistory is null) return await LoadPageAsync();
+        fills = Math.Min(AutomaticFills, visibleHistory.Held.UndrawnPages);
+        CopyVisibleHistory();
+        return true;
     }
 
     // Everything the conversation holds, drawn behind this dialog or not, so nothing is drawn there for the gallery's sake.
@@ -405,12 +403,12 @@ internal sealed partial class PhotoGalleryDialog
     // else meanwhile (a notification was clicked) has nothing more for this gallery.
     private void CopyVisibleHistory()
     {
-        if (visibleHistory!.ActiveChatId != targetChatId) { hasMore = false; return; }
+        if (visibleHistory!.ActiveChatId != targetChatId) { pages.Follow(false); return; }
         var held = visibleHistory.Held;
         if (!held.LetsGo) messages.Clear();
         foreach (var message in held.Messages) messages[MessageIdentity.Key(message)] = message;
         foreach (var row in visibleHistory.Messages) sources.TryAdd(row.Message.ChatId, row.SourceChat);
-        hasMore = held.HasMore;
+        pages.Follow(held.HasMore);
     }
 
     private ScrollViewer? scroller;
@@ -424,9 +422,9 @@ internal sealed partial class PhotoGalleryDialog
             // against there being nothing more, so a burst of scroll events costs one load at most, and the next
             // page needs another scroll rather than chaining to the end of the conversation on its own.
             // Oldest first, the end is the newest photo and earlier ones belong above it, so there Load earlier asks.
-            if (busy || !hasMore || oldestFirst || found.ScrollableHeight <= 0) return;
+            if (oldestFirst || found.ScrollableHeight <= 0) return;
             if (found.VerticalOffset < found.ScrollableHeight - 200) return;
-            await LoadEarlierAsync();
+            await LoadEarlierAsync(byItself: true);
         };
         found.SizeChanged += async (_, _) => await FillAsync();
         _ = FillAsync();
@@ -441,11 +439,11 @@ internal sealed partial class PhotoGalleryDialog
     private int fills;
     private async Task FillAsync()
     {
-        while (section == SharedContentKind.Media && hasMore && !busy && fills < AutomaticFills && scroller is { ScrollableHeight: <= 0 } &&
+        while (section == SharedContentKind.Media && pages.MayRead(byItself: true) && !busy && fills < AutomaticFills && scroller is { ScrollableHeight: <= 0 } &&
             !lifetime.IsCancellationRequested)
         {
             fills++;
-            await LoadEarlierAsync();
+            await LoadEarlierAsync(byItself: true);
             // Whether there is something to scroll is known only once what came is laid out.
             photos.UpdateLayout();
         }
@@ -463,9 +461,10 @@ internal sealed partial class PhotoGalleryDialog
         return null;
     }
 
-    private async Task LoadEarlierAsync()
+    // byItself: for room in the grid or a scroll to its end, rather than Load earlier (SharedContentPages).
+    private async Task LoadEarlierAsync(bool byItself = false)
     {
-        if (busy || !hasMore || lifetime.IsCancellationRequested) return;
+        if (busy || !pages.MayRead(byItself) || lifetime.IsCancellationRequested) return;
         SetBusy(true);
         string? failure = null;
         try
@@ -475,27 +474,26 @@ internal sealed partial class PhotoGalleryDialog
                 if (visibleHistory.ActiveChatId == targetChatId) await visibleHistory.ReadEarlierAsync();
                 lifetime.Token.ThrowIfCancellationRequested();
                 CopyVisibleHistory();
-                if (hasMore && visibleHistory.OlderLoadFailed) failure = EarlierFailed;
+                if (pages.HasMore && visibleHistory.OlderLoadFailed) failure = EarlierFailed;
             }
-            else await LoadPageAsync(cursor);
+            else if (!await LoadPageAsync()) failure = EarlierFailed;
             Rebuild(failure);
         }
         catch (OperationCanceledException) { }
         catch { status.Text = EarlierFailed; }
         finally { SetBusy(false); }
     }
-    private const string EarlierFailed = "Earlier content could not be loaded. Try again.";
+    private const string Failed = "Shared content could not be loaded. Try again.", EarlierFailed = "Earlier content could not be loaded. Try again.";
 
-    private async Task LoadPageAsync(string? olderThan)
+    // The next page back; false when the service had none to give yet.
+    private async Task<bool> LoadPageAsync()
     {
-        var page = await reader.GetMessagesAsync(targetChatId, olderThan, lifetime.Token);
+        var page = await reader.GetMessagesAsync(targetChatId, pages.Cursor, lifetime.Token);
         // A page names nothing as handed out (MediaNews): Messenger's "unavailable" can be an expired address being
         // fetched again, which a page read proves nothing about, and named here such pictures would be called gone and
         // taken off the wall. Its tiles wait as not yet until their messages are announced.
         foreach (var message in page.Items) messages[MessageIdentity.Key(message)] = message;
-        var next = page.OldestCursor;
-        hasMore = page.HasMore && next is not null && next != cursor;
-        cursor = next;
+        return pages.Take(page);
     }
 
     // A photo's control lives as long as its cell shows it. Scrolled back to, it is made again and draws its decoded picture
@@ -559,7 +557,7 @@ internal sealed partial class PhotoGalleryDialog
             CollectionReordering.Match(groups[index], sections[index].Items, item => item.Drawn, wants => wants.Drawn, wants => wants);
 
         kinds.Visibility = holdsVideo ? Visibility.Visible : Visibility.Collapsed;
-        earlier.Visibility = hasMore ? Visibility.Visible : Visibility.Collapsed;
+        earlier.Visibility = pages.HasMore ? Visibility.Visible : Visibility.Collapsed;
         WriteStatus(failure);
     }
 
@@ -569,7 +567,7 @@ internal sealed partial class PhotoGalleryDialog
         // belongs to pictures, and say nothing the line above the grid has not already said.
         // Named for what is actually on screen: photographs, or items once a video is among them, or videos
         // while it is filtered to those.
-        status.Text = failure ?? PhotoGalleryStatus.Describe(shown.Count, lost.Count, hasMore,
+        status.Text = failure ?? PhotoGalleryStatus.Describe(shown.Count, lost.Count, pages.HasMore,
             showing == MediaKind.Videos ? "video" : holdsVideo ? "item" : "photo", scrolls: !oldestFirst);
     }
 

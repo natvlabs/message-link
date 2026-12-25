@@ -17,7 +17,7 @@ internal static class MediaTileChecks
         // a tighter one here would measure how busy the PC is.
         foreach (var check in new Func<Task>[] { LoadsAsync, RecentScopeAsync, StaleShowAsync, SlowPathAsync, HeldRecoveredAsync, ConnectingAsync,
             LaunchQuietAsync, FailuresAsync, NotYetAsync, GoneAsync, FinalGoneAsync, LinkCardsAsync, LinkThumbnailAsync, NewsDuringLoadAsync, KnownMissingDecodedAsync, NewsAsync, NewsWhileListeningAsync, RecoveryAsync,
-            PendingAsync, PreviewUpgradeAndStage1SkipAsync, OwnPixelsAsync, HiddenAsync, SpinnerAfterHiddenAsync, GalleryOriginAsync, LaidOutEmptyAsync, UpdatesAsync })
+            PendingAsync, PendingAsksAgainAsync, PreviewUpgradeAndStage1SkipAsync, OwnPixelsAsync, HiddenAsync, SpinnerAfterHiddenAsync, GalleryOriginAsync, LaidOutEmptyAsync, UpdatesAsync })
             await ui.InvokeAsync(check);
         await ListenersWeakAsync(ui);
     }
@@ -658,6 +658,77 @@ internal static class MediaTileChecks
         await rig.Until(failed, s => s is { Kind: MediaTileKind.Pending, Glyph: MediaTileGlyph.Warning, StatusText: "Your phone couldn't download this photo." });
         Check(rig.GoneRaised == 0 && rig.Log.Count == 1, "the phone's state wins over Forbidden and unavailable, with no line");
         Console.WriteLine("PASS Media tile: the phone's states ring over an empty tile or show their glyph, never ring over a drawn picture, win over failures, and its download reloads in place");
+    }
+
+    // A photo in one of the phone's states whose read never got through (its service still connecting, the server link lost,
+    // its message not handed out yet) looks the same throughout, and asks once more when that is over: never by a timer, and
+    // not at all for an answer that would be the same again.
+    private static async Task PendingAsksAgainAsync()
+    {
+        foreach (var (availability, failure) in new[] { ("preview", Connecting()), ("preview", SignIn()), ("manual", Connecting()), ("failed", Connecting()),
+            ("preview", new BackendException(BackendFailure.Unavailable, $"synthetic")) })
+        {
+            var rig = new TileRig();
+            var tile = rig.Tile(Photo("google-media:w") with { Availability = availability });
+            tile.Shown();
+            var first = await rig.Source.StartAsync(1);
+            var looks = tile.State;
+            first.Fail(failure);
+            await Settle();
+            rig.Clock.Advance(TimeSpan.FromMinutes(5));
+            tile.LaidOutEmpty();
+            await Settle();
+            Check(rig.Source.Starts == 1 && tile.State == looks, $"{availability} asks nothing by itself and looks the same");
+            tile.ProviderRecovered();
+            var second = await rig.Source.StartAsync(2);
+            tile.ProviderRecovered();
+            await Settle();
+            Check(rig.Source.Starts == 2 && tile.State == looks, $"{availability} asks once when its service recovers");
+            second.Answer(new Pic("w"));
+            await rig.Until(tile, s => s.Kind == MediaTileKind.Picture);
+            tile.ProviderRecovered();
+            await Settle();
+            Check(rig.Source.Starts == 2 && rig.Log.Count == 0, "nothing more once drawn");
+        }
+
+        var refused = new TileRig();
+        foreach (var failure in new Exception[] { new BackendException(BackendFailure.Forbidden, $"synthetic"), new FormatException("synthetic") })
+        {
+            var tile = refused.Tile(Photo("google-media:x") with { Availability = "preview" });
+            tile.Shown();
+            var start = refused.Source.Starts;
+            refused.Source.Loads[start - 1].Fail(failure);
+            await Settle();
+            tile.ProviderRecovered();
+            await Settle();
+            Check(refused.Source.Starts == start && tile.State.Kind == MediaTileKind.Pending, "a refused or broken preview is not asked for again");
+        }
+
+        var early = new TileRig();
+        var unseen = early.Tile(Photo("google-media:u") with { Availability = "preview" });
+        unseen.Shown();
+        var asked = await early.Source.StartAsync(1);
+        var ring = unseen.State;
+        asked.Fail(Unavailable());
+        await Settle();
+        early.Clock.Advance(TimeSpan.FromMinutes(5));
+        await Settle();
+        Check(early.Source.Starts == 1 && unseen.State == ring, "a message not handed out yet: nothing by itself, the same ring");
+        early.News.Read(early.Chat, ["another"]);
+        await Settle();
+        early.Clock.Advance(Second);
+        await Settle();
+        Check(early.Source.Starts == 1, "another message's news is not its own");
+        early.News.Read(early.Chat, [early.Message]);
+        await Settle();
+        early.Clock.Advance(Second);
+        (await early.Source.StartAsync(2)).Fail(Unavailable());
+        await Settle();
+        early.Clock.Advance(TimeSpan.FromMinutes(5));
+        unseen.ProviderRecovered();
+        await Settle();
+        Check(early.Source.Starts == 2 && unseen.State == ring && early.GoneRaised == 0, "unavailable with its message handed out is not asked for again");
+        Console.WriteLine("PASS Media tile: a photo in the phone's own state looks the same after a failed read, and asks once more when its service recovers or its message comes");
     }
 
     // Stage 1 ("downloading" without a preview URL) skips the futile read and shows the phone's pending ring; a

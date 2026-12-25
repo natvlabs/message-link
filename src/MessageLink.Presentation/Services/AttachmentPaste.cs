@@ -8,19 +8,21 @@ namespace MessageLink.Presentation.Services;
 /// </summary>
 public static class AttachmentPaste
 {
-    public const string NotFiles = "Paste photos rather than folders.";
+    public const string NotFiles = "Paste files rather than folders.";
     public const string PhotosUnprepared = "Could not prepare these photos. Copy them again and retry.";
     public const string GifUnprepared = "Could not prepare this GIF. Copy it again and retry.";
+    public const string FileUnprepared = "Could not prepare this file. Copy it again and retry.";
     public const string PictureUnprepared = "Could not prepare this clipboard photo. Copy the image again and retry.";
 
     /// <summary>
     /// One paste, held by <paramref name="hold"/> from before <paramref name="readFiles"/> starts until staging ends, however it ends.
     /// <paramref name="readFiles"/> gives the copied files, null for an item that is not a file (a folder); it is null itself when nothing was copied as
-    /// files, and a read that fails falls back to the picture, as a copy can carry both. Several files, or one GIF (kept as it is so it stays animated:
-    /// re-encoding sends a still PNG), go to <paramref name="stageFiles"/>; anything else is the copied picture (<paramref name="stagePicture"/>).
+    /// files, and a read that fails falls back to the picture. Several files, one GIF (kept as it is so it stays animated: re-encoding sends a still
+    /// PNG) or one file that is no picture (<paramref name="typeOf"/>) go to <paramref name="stageFiles"/>, under every rule attaching one has; a photo,
+    /// or a picture the copy itself carries (<paramref name="hasPicture"/>), to <paramref name="stagePicture"/>. Folders are refused.
     /// Returns what to tell the person, or null when there is nothing to say (staged, or staging said its own refusal).
     /// </summary>
-    public static async Task<string?> StageAsync<TFile>(Func<IDisposable> hold, Func<Task<IReadOnlyList<TFile?>>>? readFiles, Func<TFile, bool> isGif,
+    public static async Task<string?> StageAsync<TFile>(Func<IDisposable> hold, Func<Task<IReadOnlyList<TFile?>>>? readFiles, Func<TFile, string> typeOf, bool hasPicture,
         Func<IReadOnlyList<TFile>, Task> stageFiles, Func<Task> stagePicture) where TFile : class
     {
         using var held = hold();
@@ -29,12 +31,14 @@ public static class AttachmentPaste
             IReadOnlyList<TFile?>? items = null;
             try { items = await readFiles(); }
             catch (Exception) { }
-            if (items is { Count: > 1 } && items.Any(item => item is null)) return NotFiles;
+            if (items is not null && items.Any(item => item is null) && (items.Count > 1 || !hasPicture)) return NotFiles;
             var files = items?.OfType<TFile>().ToArray() ?? [];
-            if (files.Length > 1 || files is [var one] && isGif(one))
+            var type = files is [var one] ? typeOf(one) : null;
+            var gif = type == "image/gif";
+            if (files.Length > 1 || gif || type is not null && !hasPicture && !type.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
             {
                 try { await stageFiles(files); return null; }
-                catch (Exception) { return files.Length > 1 ? PhotosUnprepared : GifUnprepared; }
+                catch (Exception) { return files.Length > 1 ? PhotosUnprepared : gif ? GifUnprepared : FileUnprepared; }
             }
         }
         try { await stagePicture(); return null; }

@@ -1,0 +1,7 @@
+{
+  "about": "What can be a reaction: any one emoji, never words, which would reach the other person as a text. For Windows (ReactionKey.IsEmoji, MessageActionChecks) and Android (isReactionEmoji, ReactionEmojiTest). The Google Messages helper keeps the same rule (oneEmoji) with cases of its own.",
+  "emoji": ["👍", "❤️", "❤", "🖕", "🖕🏽", "👩‍👩‍👧‍👦", "🏳️‍🌈", "🇺🇸", "1️⃣", "#️⃣", "©️", "🫠",
+    "‼️", "‼", "⁉️", "ℹ️", "ℹ", "↔️", "◻️", "◼️", "◽", "◾", "⤴️", "⤵️", "〰️", "〽️"],
+  "words": ["", " ", "a", "ok", "1", "#", "*", "👍👍", "👍 ", "lol 😂", "\n", "\u200B", "😀x",
+    "!", "!!", "?", "‽", "i", "ℹ️ℹ️", "ℹ️x", "+", "≠", "→", "…", "~", "🏽", "\uFE0F", "\u200D"]
+}

@@ -5,7 +5,6 @@ using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
 using MessageLink.Presentation.ViewModels;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace MessageLink.App.Views;
 
@@ -80,14 +79,7 @@ internal sealed partial class PhotoGalleryDialog
 #if DEBUG
         if (ProbeClipboard is { } capture) return capture(text);
 #endif
-        try
-        {
-            var package = new DataPackage();
-            package.SetText(text);
-            Clipboard.SetContent(package);
-            return true;
-        }
-        catch (Exception) { return false; }
+        return Services.ClipboardText.Copy(text);
     }
 
     // The service a message came through, from its own conversation rather than its id wherever that can be found.

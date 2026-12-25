@@ -2,7 +2,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MessageLink.Presentation.ViewModels;
 using MessageLink.Presentation.Services;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace MessageLink.App.Views;
 
@@ -56,11 +55,6 @@ public sealed partial class MessageBubble
         }
         return null;
     }
-    private static void CopyText(string value)
-    {
-        try { var content = new DataPackage(); content.SetText(value); Clipboard.SetContent(content); }
-        catch { /* Clipboard may be held briefly by another application. */ }
-    }
     private async void MessageActions_Click(object sender, RoutedEventArgs e)
     {
         if (DataContext is not MessageItemViewModel item || sender is not Button button) return;
@@ -89,13 +83,13 @@ public sealed partial class MessageBubble
         {
             var copyLink = new MenuFlyoutItem { Text = "Copy link", Icon = new FontIcon { Glyph = ((char)0xE71B).ToString() } };
             ToolTipService.SetToolTip(copyLink, link.AbsoluteUri);
-            copyLink.Click += (_, _) => CopyText(link.AbsoluteUri);
+            copyLink.Click += (_, _) => MessageLink.App.Services.ClipboardText.Copy(link.AbsoluteUri);
             menu.Items.Add(copyLink);
         }
         if (selection is not null)
         {
             var copySelection = new MenuFlyoutItem { Text = "Copy selection", Icon = new SymbolIcon(Symbol.Copy) };
-            copySelection.Click += (_, _) => CopyText(selection);
+            copySelection.Click += (_, _) => MessageLink.App.Services.ClipboardText.Copy(selection);
             menu.Items.Add(copySelection);
         }
         // A sign-in code in a message someone sent, first so it is the one click away. Found locally from the text, and
@@ -110,7 +104,7 @@ public sealed partial class MessageBubble
         if (!string.IsNullOrWhiteSpace(message.Text) && !message.IsDeleted && !message.IsHidden)
         {
             var copy = new MenuFlyoutItem { Text = "Copy", Icon = new SymbolIcon(Symbol.Copy) };
-            copy.Click += (_, _) => CopyText(MessageText.PlainText(message));
+            copy.Click += (_, _) => MessageLink.App.Services.ClipboardText.Copy(MessageText.PlainText(message));
             menu.Items.Add(copy);
         }
         // The message's words, and its photos, go into another conversation's composer, and the user presses

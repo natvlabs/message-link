@@ -1,7 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MessageLink.App.Services;
-using Windows.ApplicationModel.DataTransfer;
 using Microsoft.Windows.Storage.Pickers;
 
 namespace MessageLink.App;
@@ -218,14 +217,8 @@ public sealed partial class MainWindow
 
         copy.Click += (_, _) =>
         {
-            try
-            {
-                var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
-                package.SetText(body.Text);
-                Clipboard.SetContent(package);
-                status.Text = previousRun.IsChecked == true ? $"{Selected().Name} log from the previous run copied." : $"{Selected().Name} log copied.";
-            }
-            catch (Exception) { status.Text = "The clipboard couldn't accept the log."; }
+            status.Text = !ClipboardText.Copy(body.Text) ? "The clipboard couldn't accept the log."
+                : previousRun.IsChecked == true ? $"{Selected().Name} log from the previous run copied." : $"{Selected().Name} log copied.";
         };
         save.Click += async (_, _) =>
         {

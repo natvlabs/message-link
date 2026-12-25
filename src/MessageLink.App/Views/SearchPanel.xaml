@@ -24,7 +24,7 @@
      <StackPanel Spacing="10">
       <TextBox x:Name="PersonBox" Header="Person" PlaceholderText="Name or conversation" TextChanged="FilterText_Changed" KeyDown="PersonBox_KeyDown" HorizontalAlignment="Stretch"/>
       <ComboBox x:Name="ServiceBox" Header="Service" SelectedIndex="0" HorizontalAlignment="Stretch" SelectionChanged="Filter_Changed">
-       <ComboBoxItem Content="All services"/><ComboBoxItem Content="Google Messages"/><ComboBoxItem Content="Messenger"/><ComboBoxItem Content="Google Voice"/><ComboBoxItem Content="Instagram"/>
+       <ComboBoxItem Content="All services"/>
       </ComboBox>
       <ComboBox x:Name="ContentBox" Header="Content" SelectedIndex="0" HorizontalAlignment="Stretch" SelectionChanged="Filter_Changed">
        <ComboBoxItem Content="Everything"/><ComboBoxItem Content="Photos"/><ComboBoxItem Content="Videos"/><ComboBoxItem Content="Links"/><ComboBoxItem Content="Files"/><ComboBoxItem Content="Audio"/><ComboBoxItem Content="Calls"/><ComboBoxItem Content="Voicemail"/>
@@ -37,7 +37,7 @@
        <Button Grid.Column="1" Content="Clear" HorizontalAlignment="Stretch" Click="ClearFilters_Click"/>
       </Grid>
       <!-- About the filters, so it folds away with them and leaves the results its room. -->
-      <TextBlock Text="Dates use your local time. Linked conversations follow your saved person links. Leave words empty to browse a filter." FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+      <TextBlock Text="Dates use your local time. Person also covers conversations merged with that person. Leave words empty to browse a filter." FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
      </StackPanel>
     </Expander>
    </StackPanel>

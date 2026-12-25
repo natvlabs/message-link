@@ -20,6 +20,7 @@ public sealed partial class SearchPanel : UserControl
     {
         Model = model; this.chatId = chatId;
         InitializeComponent();
+        foreach (var service in ServiceTags.All) ServiceBox.Items.Add(new ComboBoxItem { Content = service.Name });
         CurrentChatOption.IsEnabled = chatId is not null;
         ScopeBox.SelectedIndex = inConversation && chatId is not null ? 3 : 2;
         var initialized = false;

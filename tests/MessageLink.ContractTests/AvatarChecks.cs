@@ -1,5 +1,6 @@
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
+using MessageLink.Presentation.Services;
 using MessageLink.Presentation.ViewModels;
 
 internal static class AvatarChecks
@@ -213,9 +214,25 @@ internal static class AvatarChecks
         var composite = MessageLink.Presentation.Services.AvatarComposite.Members(candidateMembers, true);
         Check(composite.Count == 2 && composite[0].DisplayName == "Lauren" && composite[1].DisplayName == "Jim" && composite[1].AvatarUrl is null);
         Console.WriteLine("PASS Only group avatars retain generic members and deduplicate repeated identities");
+
+        // An avatar off the screen: what changed since it was last read, of its own ids alone.
+        var changes = new PhotoChanges();
+        changes.Note("messenger:mine");
+        var mark = changes.Now;
+        string?[] own = ["messenger:mine", null, "member:9"];
+        Check(!changes.Since(mark, own));
+        changes.Note("messenger:other");
+        Check(!changes.Since(mark, own) && changes.Since(mark, ["messenger:other"]));
+        changes.Note("member:9");
+        Check(changes.Since(mark, own));
+        mark = changes.Now;
+        Check(!changes.Since(mark, own));
+        changes.Note("messenger:mine");
+        Check(changes.Since(mark, own));
+        Console.WriteLine("PASS An avatar back on screen reads its picture again only when one of its own changed meanwhile");
         try { File.Delete(cachePath); } catch { }
     }
-    private static void Check(bool value) { if (!value) throw new Exception("Avatar assertion failed"); }
+    private static void Check(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) { if (!value) throw new Exception($"Avatar assertion failed at line {line}"); }
     // The log drains in the background, so the line is waited for rather than expected at once. Read sharing writes: an
     // append that finds the file held gives up on the log for the rest of the run (AppLog).
     private static Task UntilLogContainsAsync(string line) => Until(async () =>

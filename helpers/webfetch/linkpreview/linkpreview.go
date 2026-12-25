@@ -14,6 +14,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -46,6 +47,41 @@ type Preview struct {
 	Description   string
 	ImageURL      string
 	Width, Height int64
+}
+
+var addresses = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `]+`)
+
+// FirstAddress is the one link a message gets a card for: the first real web address in its text. The punctuation after
+// one, and the brackets closed after it that it never opened, belong to the sentence around it, as the app reads them
+// (MessageText.WrittenAddress).
+func FirstAddress(text string) string {
+	for _, match := range addresses.FindAllString(text, -1) {
+		match = match[:addressEnd(match)]
+		// Credentials in an address would be sent to the website; such a link is never fetched.
+		if parsed, err := url.Parse(match); err == nil && parsed.User == nil && parsed.Host != "" {
+			return match
+		}
+	}
+	return ""
+}
+
+func addressEnd(address string) int {
+	unopened := map[byte]int{}
+	for _, pair := range []string{"()", "[]", "{}"} {
+		unopened[pair[1]] = strings.Count(address, pair[1:]) - strings.Count(address, pair[:1])
+	}
+	end := len(address)
+	for ; end > 0; end-- {
+		last := address[end-1]
+		if strings.IndexByte(".,;:!?", last) >= 0 {
+			continue
+		}
+		if unopened[last] <= 0 {
+			break
+		}
+		unopened[last]--
+	}
+	return end
 }
 
 // Fetcher asks for pages and pictures, never through a Google or Messenger session.

@@ -2,7 +2,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MessageLink.Core.Messaging;
 using MessageLink.Presentation.Services;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace MessageLink.App;
 
@@ -111,17 +110,9 @@ public sealed partial class ConversationView
     private void CopyIdentityValue(string value)
     {
         if (string.IsNullOrWhiteSpace(value)) return;
-        try
-        {
-            var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
-            package.SetText(value);
-            Clipboard.SetContent(package);
-        }
-        catch (Exception)
-        {
-            ComposerNotice.Severity = InfoBarSeverity.Informational;
-            ComposerNotice.Message = "The clipboard could not accept the value.";
-            ComposerNotice.IsOpen = true;
-        }
+        if (Services.ClipboardText.Copy(value)) return;
+        ComposerNotice.Severity = InfoBarSeverity.Informational;
+        ComposerNotice.Message = "The clipboard could not accept the value.";
+        ComposerNotice.IsOpen = true;
     }
 }

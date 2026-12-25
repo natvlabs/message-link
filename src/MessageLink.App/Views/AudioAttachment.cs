@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using MessageLink.App.Services;
 using MessageLink.Core.Messaging;
+using MessageLink.Presentation.Services;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Storage.Streams;
@@ -21,8 +22,9 @@ public sealed class AudioAttachment : UserControl
     // a full card would scatter them.
     private readonly int barCount;
     private static WeakReference<AudioAttachment>? current;
-    private MessageAttachment attachment;
-    private readonly Button toggle, speed;
+    private readonly SaveOffer offer;
+    private readonly Button toggle, speed, save;
+    private bool saving;
     private const string PlayGlyph = "\uE768", PauseGlyph = "\uE769", SaveGlyph = "\uE896";
     private readonly FontIcon glyph = new() { Glyph = PlayGlyph, FontSize = 17 };
     private readonly ProgressRing busy = new() { IsActive = false, Width = 19, Height = 19, Visibility = Visibility.Collapsed };
@@ -50,7 +52,7 @@ public sealed class AudioAttachment : UserControl
     // bubble-sized default, for the call and voicemail card.
     public AudioAttachment(MessageAttachment attachment, ChatMessage? message = null, bool stretch = false)
     {
-        this.attachment = attachment;
+        offer = new(attachment, App.Ports.Attachments.CanSave);
         barCount = stretch ? 96 : DefaultBarCount;
         bars = new Border[barCount];
         levels = Enumerable.Repeat(0.18, barCount).ToArray();
@@ -107,16 +109,17 @@ public sealed class AudioAttachment : UserControl
         Grid.SetColumn(speed, 2);
         layout.Children.Add(speed);
 
-        var save = new Button { Content = new FontIcon { Glyph = SaveGlyph, FontSize = 14 }, Width = 32, Height = 32, Padding = new Thickness(0), BorderThickness = new Thickness(0),
+        save = new Button { Content = new FontIcon { Glyph = SaveGlyph, FontSize = 14 }, Width = 32, Height = 32, Padding = new Thickness(0), BorderThickness = new Thickness(0),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(save, "Save " + label.ToLowerInvariant());
         ToolTipService.SetToolTip(save, "Save");
-        save.IsEnabled = App.Ports.Attachments.CanSave(attachment);
+        save.IsEnabled = offer.CanSave;
         save.Click += async (_, _) =>
         {
             save.IsEnabled = false;
-            try { await App.Ports.AttachmentsFor(XamlRoot).SaveAsync(attachment, message); }
-            finally { save.IsEnabled = true; }
+            saving = true;
+            try { await App.Ports.AttachmentsFor(XamlRoot).SaveAsync(offer.Attachment, message); }
+            finally { saving = false; save.IsEnabled = offer.CanSave; }
         };
         Grid.SetColumn(save, 3);
         layout.Children.Add(save);
@@ -140,7 +143,7 @@ public sealed class AudioAttachment : UserControl
         SetBusy(true);
         try
         {
-            var bytes = await App.Ports.MediaReader.ReadImageAsync(attachment, operation.Token);
+            var bytes = await App.Ports.MediaReader.ReadImageAsync(offer.Attachment, operation.Token);
             operation.Token.ThrowIfCancellationRequested();
             var stream = await StreamOf(bytes, operation.Token);
             if (operation.IsCancellationRequested)
@@ -149,7 +152,7 @@ public sealed class AudioAttachment : UserControl
                 operation.Token.ThrowIfCancellationRequested();
             }
             audio = stream;
-            var source = playing = MediaSource.CreateFromStream(stream, MessageLink.Presentation.Services.RecordingFormat.MimeType(bytes, attachment.MimeType));
+            var source = playing = MediaSource.CreateFromStream(stream, MessageLink.Presentation.Services.RecordingFormat.MimeType(bytes, offer.Attachment.MimeType));
             var started = new MediaPlayer { Source = source, AudioCategory = MediaPlayerAudioCategory.Media };
             started.PlaybackSession.PlaybackStateChanged += (session, _) => DispatcherQueue.TryEnqueue(() => ShowState(session));
             started.PlaybackSession.PositionChanged += (session, _) => DispatcherQueue.TryEnqueue(() => ShowPosition(session));
@@ -185,16 +188,16 @@ public sealed class AudioAttachment : UserControl
     private static readonly SemaphoreSlim voicemailFetches = new(1, 1);
     private Task PrepareAsync()
     {
-        if (MessageLink.Presentation.Services.ProviderMedia.RecordingWaitsForPlay(attachment.Id) || player is not null || loading is not null) return Task.CompletedTask;
+        if (MessageLink.Presentation.Services.ProviderMedia.RecordingWaitsForPlay(offer.Attachment.Id) || player is not null || loading is not null) return Task.CompletedTask;
         // Where it fails, the flat waveform and the name remain; Play says anything there is to say.
         return waveformRead.StartAsync(async token =>
         {
             byte[] bytes;
-            if (!attachment.IsVoiceNote) bytes = await App.Ports.MediaReader.ReadImageAsync(attachment, token);
+            if (!offer.Attachment.IsVoiceNote) bytes = await App.Ports.MediaReader.ReadImageAsync(offer.Attachment, token);
             else
             {
                 await voicemailFetches.WaitAsync(token);
-                try { bytes = await App.Ports.MediaReader.ReadImageAsync(attachment, token); }
+                try { bytes = await App.Ports.MediaReader.ReadImageAsync(offer.Attachment, token); }
                 finally { voicemailFetches.Release(); }
             }
             token.ThrowIfCancellationRequested();
@@ -238,7 +241,11 @@ public sealed class AudioAttachment : UserControl
         catch { stream.Dispose(); throw; }
     }
 
-    public void UpdateAttachment(MessageAttachment updated) => attachment = updated;
+    // The same recording refreshed in place, playing or not: a save takes it as it is now.
+    public void UpdateAttachment(MessageAttachment updated)
+    {
+        if (offer.Update(updated) && !saving) save.IsEnabled = offer.CanSave;
+    }
 
     private void PauseOthers()
     {

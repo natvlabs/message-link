@@ -81,7 +81,7 @@ internal static class MessageTextChecks
     {
         using var file = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot(), "tests", "MessageLink.ContractTests", "Fixtures", "link-end-cases.json")));
         var cases = file.RootElement.GetProperty("cases").EnumerateArray().ToArray();
-        Check(cases.Length >= 14);
+        Check(cases.Length >= 21);
         foreach (var item in cases)
         {
             string Text(string property) => item.GetProperty(property) is { ValueKind: System.Text.Json.JsonValueKind.Array } parts

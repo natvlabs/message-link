@@ -64,11 +64,7 @@ public sealed partial class MessageBubble
         cancel.Click += (_, _) => ScheduledCancel_Click(this, new RoutedEventArgs());
         var copy = new MenuFlyoutItem { Text = "Copy", Icon = new SymbolIcon(Symbol.Copy) };
         var text = MessageText.PlainText(row.Message);
-        copy.Click += (_, _) =>
-        {
-            try { var content = new Windows.ApplicationModel.DataTransfer.DataPackage(); content.SetText(text); Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(content); }
-            catch { /* Clipboard may be held briefly by another application. */ }
-        };
+        copy.Click += (_, _) => MessageLink.App.Services.ClipboardText.Copy(text);
         menu.Items.Add(now); menu.Items.Add(edit); menu.Items.Add(cancel);
         menu.Items.Add(new MenuFlyoutSeparator()); menu.Items.Add(copy);
         menu.Opened += (_, _) => { flyoutOpen = true; SetToolbarVisibility(); };

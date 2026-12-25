@@ -84,6 +84,7 @@ public sealed partial class MainWindow
         var model = newChatModel; var layout = NewChatHost.Child;
         var fading = NewChatHost.Visibility == Visibility.Visible && !closed && Motion.Enabled;
         newChatModel = null; refreshNewChatServices = null;
+        model?.StopLookup();
         NewChatHost.Visibility = Visibility.Collapsed; Chats.EndNewChat();
         notificationPreferences.ActiveChatId = History.ActiveChatId;
         ReleaseNewChatPane(model, layout, fading);
@@ -522,12 +523,10 @@ public sealed partial class MainWindow
             // Enter with nothing typed starts the chat or group; a lookup with one match picks that person.
             if (string.IsNullOrWhiteSpace(args.QueryText)) { if (start.IsEnabled) await StartChatAsync(); return; }
             // Enter is an explicit ask, so the remote providers are worth it now rather than after the idle wait.
-            await model.SearchLocalAsync(args.QueryText);
-            if (!ReferenceEquals(newChatModel, model)) return;
-            await model.SearchRemoteAsync(args.QueryText);
+            var answered = await model.SearchNowAsync(args.QueryText);
             if (!ReferenceEquals(newChatModel, model)) return;
             Update();
-            if (model.Rows.Count(row => !row.IsHeader) == 1 &&
+            if (answered && model.Rows.Count(row => !row.IsHeader) == 1 &&
                 model.Rows.FirstOrDefault(row => !row.IsHeader)?.Destination is { } only) ChooseDestination(only);
         };
         // Backspace in an empty box removes the last pill (checked before the text box handles the key).

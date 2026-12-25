@@ -84,10 +84,17 @@ internal static class MessageActionChecks
     // text.
     private static void AnyReaction()
     {
-        foreach (var emoji in new[] { "👍", "❤️", "❤", "🖕", "🖕🏽", "👩‍👩‍👧‍👦", "🏳️‍🌈", "🇺🇸", "1️⃣", "#️⃣", "©️", "🫠" })
-            Check(ReactionKey.IsEmoji(emoji));
-        foreach (var text in new[] { "", " ", "a", "ok", "1", "#", "👍👍", "👍 ", "lol 😂", "\n", "\u200B", "😀x" })
-            Check(!ReactionKey.IsEmoji(text));
+        using (var file = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot(), "tests", "MessageLink.ContractTests", "Fixtures", "reaction-emoji-cases.json"))))
+        {
+            foreach (var emoji in file.RootElement.GetProperty("emoji").EnumerateArray().Select(value => value.GetString()!))
+                if (!ReactionKey.IsEmoji(emoji)) throw new Exception($"{emoji} was refused as a reaction");
+            foreach (var text in file.RootElement.GetProperty("words").EnumerateArray().Select(value => value.GetString()!))
+                if (ReactionKey.IsEmoji(text)) throw new Exception($"\"{text}\" was taken as a reaction");
+        }
+        // Whatever the emoji picker offers can be a reaction, in every skin tone it draws.
+        foreach (var emoji in EmojiCatalog.All)
+            for (var tone = 0; tone < EmojiCatalog.ToneCount; tone++)
+                if (!ReactionKey.IsEmoji(EmojiCatalog.WithTone(emoji, tone))) throw new Exception($"{emoji.Name} was refused as a reaction");
         Check(!ReactionKey.IsEmoji(null) && !ReactionKey.IsEmoji(new string('\u2764', ReactionKey.MaxLength + 1)));
         var any = new MessageActionOptions(true, ["👍", "❤️"], ["😂"], AnyReaction: true);
         Check(any.CanAdd("👍") && any.CanAdd("🖕") && !any.CanAdd("😂") && !any.CanAdd("hello"));

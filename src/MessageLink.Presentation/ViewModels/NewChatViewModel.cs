@@ -47,6 +47,7 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
     // The local pass for lastQuery drew its list. Until it has, the remote pass neither asks nor settles the footer: a local
     // pass that refused the words or failed left its reason there, beside the previous query's rows.
     private bool published;
+    private Task remotePass = Task.CompletedTask;
 
     public GroupOptions GroupOptions { get; private set; } = new(false, $"Choose a service.");
     public ObservableCollection<ContactPerson> Participants { get; } = [];
@@ -381,11 +382,21 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
         return scope.Count == 0 ? [] : [.. chats.Where(chat => scope.Contains(chat.AccountId))];
     }
 
-    public void ClearLookup()
+    public void ClearLookup() => EndLookup(keepRows: false);
+
+    /// <summary>The pane is closing: no service is asked for it any more, and its people stay listed while it fades.</summary>
+    public void StopLookup() => EndLookup(keepRows: true);
+
+    private void EndLookup(bool keepRows)
     {
         if (IsStarting) return;
-        generation++; request?.Cancel(); request?.Dispose(); request = null; Contacts.Clear(); IsBusy = false; published = false;
+        var ended = request;
+        generation++; request = null;
+        if (!keepRows) Contacts.Clear();
+        IsBusy = false; published = false;
         IsSearchingRemote = false;
+        // Last: whoever waits for the search goes on inside Cancel (SearchNowAsync), and must find the lookup over.
+        ended?.Cancel(); ended?.Dispose();
     }
 
     /// <summary>
@@ -454,7 +465,9 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
     /// Asks Messenger and Instagram, which search over the network. Called only once typing has stopped and only for
     /// a query worth spending a call on; a query already answered is served from memory without asking again.
     /// </summary>
-    public async Task SearchRemoteAsync(string query)
+    public Task SearchRemoteAsync(string query) => remotePass = AskRemoteAsync(query);
+
+    private async Task AskRemoteAsync(string query)
     {
         if (IsStarting || !CanSearch) return;
         var text = query.Trim();
@@ -504,6 +517,24 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
         // Remote results are an addition; failing to get them leaves the local ones standing.
         catch (Exception) { if (version == generation && text == lastQuery) SettleStatus(); }
         finally { if (version == generation) IsSearchingRemote = false; }
+    }
+
+    /// <summary>
+    /// Enter: everything on this PC, and the services over the network at once rather than after the idle wait. The same words already
+    /// being asked for are waited for: starting over would drop that answer, and the service may not be asked again so soon
+    /// (<see cref="RemoteSearchRules.PerProvider"/>). True while the list still answers these words: false once other words, a pick or
+    /// closing took it over, so the caller doesn't act on it.
+    /// </summary>
+    public async Task<bool> SearchNowAsync(string query)
+    {
+        var text = query.Trim();
+        if (IsSearchingRemote && text == lastQuery) await remotePass;
+        else
+        {
+            await SearchLocalAsync(query);
+            await SearchRemoteAsync(query);
+        }
+        return published && text == lastQuery;
     }
 
     private void SettleStatus() => Status = Rows.Count == 0 ? $"No results for “{lastQuery}”." : $"{Rows.Count} found.";

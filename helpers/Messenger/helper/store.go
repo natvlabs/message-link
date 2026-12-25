@@ -10,6 +10,7 @@ import (
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
 	"messagelink.local/hostpipe"
+	"messagelink.local/webfetch/linkpreview"
 )
 
 // Messenger sends state as incremental table rows rather than a conversation list, so the helper keeps the current
@@ -1448,7 +1449,7 @@ func (s *store) viewMarked(key int64, current *message, readMark []string) viewM
 	visible := media[:0]
 	generated := false
 	for _, item := range media {
-		if generatedLinkPreview(item.ID) && (current.unsent || item.Link != firstPreviewURL(hostpipe.Text(current.text))) {
+		if generatedLinkPreview(item.ID) && (current.unsent || item.Link != linkpreview.FirstAddress(hostpipe.Text(current.text))) {
 			continue
 		}
 		generated = generated || generatedLinkPreview(item.ID)

@@ -1,9 +1,10 @@
 using System.Globalization;
+using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
 
 internal static class EmojiCatalogChecks
 {
-    public static Task RunAsync()
+    public static async Task RunAsync()
     {
         Check(EmojiCatalog.Groups.Count == 8 && EmojiCatalog.Groups.All(group => group.Emoji.Count > 0));
         Check(EmojiCatalog.All.Count > 600);
@@ -76,7 +77,66 @@ internal static class EmojiCatalogChecks
         Check(capped.Length == EmojiRecents.Limit && capped[0] == "newest" && capped[1] == "0");
         Check(EmojiRecents.Clean(["a", "a", null!, "  ", "b"]).SequenceEqual(["a", "b"]));
         Console.WriteLine("PASS Recent emoji stay newest-first, distinct and bounded");
-        return Task.CompletedTask;
+        await SharedAsync();
     }
-    private static void Check(bool value) { if (!value) throw new Exception("Emoji catalog check failed"); }
+    // The composer's picker in each window and the reactions' one keep one list between them.
+    private static async Task SharedAsync()
+    {
+        const string profile = "emoji-profile";
+        var store = new HeldState();
+        var state = new PrivateState(store, () => Task.FromResult<string?>(profile));
+        Task<string[]?> SavedAsync() => state.ReadAsync<string[]>(profile, "preferences", "emoji-recents");
+        await state.WriteAsync(profile, "preferences", "emoji-recents", new[] { "a" });
+        EmojiPreferences composer = new(state), reactions = new(state), window = new(state);
+        foreach (var picker in new[] { composer, reactions, window }) Check(await picker.LoadAsync() && picker.Recents.SequenceEqual(["a"]));
+        await reactions.UseAsync("b");
+        await composer.UseAsync("c");
+        Check((await SavedAsync())!.SequenceEqual(["c", "b", "a"]) && composer.Recents.SequenceEqual(["c", "b", "a"]));
+        // Opened again, a picker has what the others used and the tone they chose, and says whether anything is new.
+        await composer.ChooseToneAsync(3);
+        Check(await window.LoadAsync() && window.Recents.SequenceEqual(["c", "b", "a"]) && window.Tone == 3);
+        Check(!await window.LoadAsync());
+        // Used one straight after another, in two windows at once, before any is saved: all are kept, and each picker has
+        // its own at once.
+        store.HoldReads = new();
+        var together = new[] { composer.UseAsync("d"), window.UseAsync("e"), composer.UseAsync("f") };
+        Check(composer.Recents.Take(2).SequenceEqual(["f", "d"]) && window.Recents[0] == "e" && !together.Any(use => use.IsCompleted));
+        store.HoldReads.SetResult();
+        await Task.WhenAll(together);
+        Check((await SavedAsync())!.Order(StringComparer.Ordinal).SequenceEqual(["a", "b", "c", "d", "e", "f"]));
+        // A list that cannot be read is replaced by what is held, as one that was never there; a failed read when opening keeps it.
+        var row = PrivateState.KeyOf(profile, "preferences", "emoji-recents");
+        await composer.LoadAsync();
+        store.Rows.Unreadable.Add(row);
+        Check(!await composer.LoadAsync() && composer.Recents.Count == 6 && composer.Tone == 3);
+        await composer.UseAsync("g");
+        store.Rows.Unreadable.Clear();
+        Check((await SavedAsync())!.Length == 7 && composer.Recents[0] == "g");
+        // A save that failed is made with the next one.
+        store.Rows.FailWrites.Add(row);
+        await composer.UseAsync("h");
+        store.Rows.FailWrites.Clear();
+        await composer.UseAsync("i");
+        Check((await SavedAsync())!.Take(3).SequenceEqual(["i", "h", "g"]));
+        // Nothing to save to: the picker still has what was used in it.
+        var alone = new EmojiPreferences(null);
+        await alone.UseAsync("z");
+        Check(!await alone.LoadAsync() && alone.Recents.SequenceEqual(["z"]));
+        Console.WriteLine("PASS Every emoji picker adds to one saved list, whatever another one saved since it was read");
+    }
+    // Reads wait here until the check lets them go.
+    private sealed class HeldState : IPrivateStateStore
+    {
+        public MemoryState Rows { get; } = new();
+        public TaskCompletionSource? HoldReads { get; set; }
+        public async Task<byte[]?> ReadAsync(string key, CancellationToken cancellationToken = default)
+        {
+            if (HoldReads is { } held) await held.Task;
+            return await Rows.ReadAsync(key, cancellationToken);
+        }
+        public Task WriteAsync(string key, byte[] value, CancellationToken cancellationToken = default) => Rows.WriteAsync(key, value, cancellationToken);
+        public Task DeleteAsync(string key, CancellationToken cancellationToken = default) => Rows.DeleteAsync(key, cancellationToken);
+        public Task<IReadOnlyList<string>> KeysAsync(string prefix, CancellationToken cancellationToken = default) => Rows.KeysAsync(prefix, cancellationToken);
+    }
+    private static void Check(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) { if (!value) throw new Exception($"Emoji catalog check failed at line {line}"); }
 }

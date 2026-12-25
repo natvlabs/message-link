@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -27,29 +26,6 @@ const linkPreviewPrefix = "link-preview:"
 
 // Asks websites without the account's session.
 var previews = linkpreview.New(nil)
-
-var previewLinks = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `]+`)
-
-// The one link a message gets a card for: the first real web address in it. Trailing punctuation and a closing
-// bracket that belongs to the sentence rather than the address are trimmed off.
-func firstPreviewURL(text string) string {
-	for _, match := range previewLinks.FindAllString(text, -1) {
-		match = strings.TrimRight(match, ".,;:!?")
-		for _, pair := range []string{"()", "[]", "{}"} {
-			for strings.HasSuffix(match, pair[1:]) && strings.Count(match, pair[1:]) > strings.Count(match, pair[:1]) {
-				match = strings.TrimSuffix(match, pair[1:])
-			}
-		}
-		parsed, err := url.Parse(match)
-		if err != nil || parsed.User != nil || parsed.Host == "" {
-			continue
-		}
-		if parsed.Scheme == "http" || parsed.Scheme == "https" {
-			return match
-		}
-	}
-	return ""
-}
 
 func generatedLinkPreview(id string) bool { return strings.HasPrefix(id, linkPreviewPrefix) }
 
@@ -123,7 +99,7 @@ func (a *adapter) loadLinkPreviews(r request) (any, string) {
 			continue
 		}
 		text := mapMessage(known).Text
-		link := firstPreviewURL(text)
+		link := linkpreview.FirstAddress(text)
 		if link == "" {
 			continue
 		}

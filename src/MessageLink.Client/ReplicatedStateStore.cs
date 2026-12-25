@@ -692,6 +692,8 @@ internal sealed class ReplicatedStateStore : IPrivateStateStore, ICompactableSto
         finally { ReleaseGate(); }
     }
 
+    public long Reclaimable() => SqliteFileHeader.Reclaimable(path);
+
     /// <summary>Rewrites the replica without its free pages, inside the store's own gate (Settings > Troubleshooting >
     /// Storage), as state.db compacts.</summary>
     public async Task<StoreCompaction> CompactAsync(CancellationToken cancellationToken = default)

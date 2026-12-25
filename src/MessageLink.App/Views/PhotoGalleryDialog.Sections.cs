@@ -82,8 +82,8 @@ internal sealed partial class PhotoGalleryDialog
         CollectionReordering.Match(listed, items, row => row.Drawn, wants => wants.Drawn, wants => wants);
         LetFileRowsGo();
         kinds.Visibility = Visibility.Collapsed;
-        earlier.Visibility = hasMore ? Visibility.Visible : Visibility.Collapsed;
-        status.Text = failure ?? PhotoGalleryStatus.Describe(items.Count, 0, hasMore,
+        earlier.Visibility = pages.HasMore ? Visibility.Visible : Visibility.Collapsed;
+        status.Text = failure ?? PhotoGalleryStatus.Describe(items.Count, 0, pages.HasMore,
             section switch { SharedContentKind.Links => "link", SharedContentKind.Audio => "audio file", _ => "file" }, scrolls: false);
     }
 

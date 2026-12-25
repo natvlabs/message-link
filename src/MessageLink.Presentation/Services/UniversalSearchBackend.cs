@@ -17,9 +17,9 @@ public sealed class UniversalSearchBackend(ISearchBackend archive, LocalSearchCa
     // would show twice or never.
     private sealed record Place(DateTimeOffset? Time, string ChatId, string? MessageId);
     private sealed record Cursor(string Request, int Generation, string? ArchiveNext, bool ArchiveDone, SearchHit[] Buffer, Place? LastLocal);
-    // Only what a search can miss. Google Messages and Messenger answer from a history kept for them; these two from what the
-    // catalogue holds: messages loaded since the app started and saved copies of recent conversations (SavedSearchSeeding).
-    public string SearchScopeDescription => "Google Voice and Instagram: recent messages only.";
+    // Only what a search can miss. Google Messages and Messenger answer from a history kept for them; the rest from what the
+    // catalogue holds: messages loaded since the app started and, for Google Voice and Instagram, saved copies of recent conversations (SavedSearchSeeding).
+    public string SearchScopeDescription => "Google Voice, Instagram and Hermes: recent messages only.";
     private const int PageSize = 30;
     // The phone's words for the same (HistorySearch.kt), held to one table by kept-search-cases.json.
     private const string OlderLeftOut = "Showing only the newest matches from Messenger. Narrow your search to find older ones.";

@@ -32,12 +32,12 @@ func TestReactionOwnershipAndActions(t *testing.T) {
 		t.Fatal("reaction mapping")
 	}
 	// Any one emoji, as the phone's smile+ picker sends it; never words, which would reach the other person as a text.
-	for _, emoji := range []string{"🖕", "🖕🏽", "👩‍👩‍👧‍👦", "🏳️‍🌈", "1️⃣"} {
+	for _, emoji := range []string{"🖕", "🖕🏽", "👩‍👩‍👧‍👦", "🏳️‍🌈", "1️⃣", "‼️", "⁉️", "ℹ️", "↔️", "◻️", "◼️", "◽", "◾", "⤴️", "⤵️", "〰️", "〽️"} {
 		if r := reactionRequest(c, m, sim, emoji, false); r == nil || r.ReactionData.GetUnicode() != emoji {
 			t.Fatalf("any emoji %q", emoji)
 		}
 	}
-	for _, text := range []string{"", "a", "ok", "1", "#", "lol 😂", "👍 ", "\n", strings.Repeat("😀", 40)} {
+	for _, text := range []string{"", "a", "ok", "1", "#", "lol 😂", "👍 ", "\n", "!!", "i", "+", "ℹ️x", strings.Repeat("😀", 40)} {
 		if reactionRequest(c, m, sim, text, false) != nil {
 			t.Fatalf("words as a reaction %q", text)
 		}

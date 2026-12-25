@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Ellipse = Microsoft.UI.Xaml.Shapes.Ellipse;
 using MessageLink.Core.Messaging;
+using MessageLink.Presentation.Services;
 using Windows.UI;
 
 namespace MessageLink.App.Views;
@@ -50,6 +51,9 @@ public sealed class CallEventCard : UserControl
     private readonly StackPanel content = new() { Spacing = 14, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly ScrollViewer scroll;
     private bool compact;
+    // The message the card last drew, and the theme it drew its player in.
+    private ChatMessage? shown;
+    private ElementTheme playerTheme;
 
     // The person is only ever addressed by the title the conversation already shows; this control never formats a
     // number or a name of its own.
@@ -125,14 +129,15 @@ public sealed class CallEventCard : UserControl
         => new SolidColorBrush(MessageLink.Presentation.Services.CardTinting.PrefersDarkInk(Rgba(background)) ? Color.FromArgb(255, 16, 16, 16) : Colors.White);
 
 #if DEBUG
-    // The message the card last drew, for the history probe: it must be the render's newest, not the one before it.
-    internal ChatMessage? ProbeShown { get; private set; }
+    // For the history probe: it must be the render's newest, not the one before it.
+    internal ChatMessage? ProbeShown => shown;
 #endif
+    // Called when the conversation opens and again at every change to it (read here or on a phone, a transcript come in, a
+    // reconnect), so what the person is listening to or reading stays as it is while the message is the same one.
     public void Show(ChatMessage? message, string personName)
     {
-#if DEBUG
-        ProbeShown = message;
-#endif
+        var drawn = shown;
+        shown = message;
         var kind = message?.CallKind;
         var voicemail = kind == "voicemail";
         var missed = kind is "missed" or "unanswered";
@@ -169,8 +174,8 @@ public sealed class CallEventCard : UserControl
         transcript.Foreground = Theme("TextFillColorPrimaryBrush");
 
         title.Text = Headline(kind, message);
-        // Written out rather than "Today at" or "Yesterday at": this card is built when the conversation opens and
-        // never again, so a relative day would quietly go stale on a window left open overnight. The conversation list
+        // Written out rather than "Today at" or "Yesterday at": nothing draws this card again just because the day
+        // changed, so a relative day would quietly go stale on a window left open overnight. The conversation list
         // beside it already carries the relative age.
         // The date in Windows' long date format and the time in its short time format, as everywhere else in the app (a
         // day-first date or a 24-hour clock stays one; a fixed "dddd, MMMM d, yyyy" would be US-ordered for everybody).
@@ -184,8 +189,15 @@ public sealed class CallEventCard : UserControl
         transcript.Text = spoken ?? "";
         transcriptCard.Visibility = spoken is null ? Visibility.Collapsed : Visibility.Visible;
 
-        var recording = message?.Attachments.FirstOrDefault(a => a.Type == "audio");
-        player.Content = recording is null ? null : new AudioAttachment(recording, message, stretch: true);
+        var recording = message is null ? null : BubbleMedia.Recordings(message.Attachments).FirstOrDefault();
+        // The player's colours are its theme's from when it was made, so another theme takes another player.
+        if (recording is not null && player.Content is AudioAttachment kept && playerTheme == ActualTheme && BubbleMedia.SameRecording(drawn, message))
+            kept.UpdateAttachment(recording);
+        else
+        {
+            player.Content = recording is null ? null : new AudioAttachment(recording, message, stretch: true);
+            playerTheme = ActualTheme;
+        }
         player.Visibility = recording is null ? Visibility.Collapsed : Visibility.Visible;
 
         // The first name only: the header above already carries the full one, and the button is not the place to
@@ -195,7 +207,7 @@ public sealed class CallEventCard : UserControl
 
         AutomationProperties.SetName(this, string.Join(". ", new[] { title.Text, when.Text, spoken }.Where(s => !string.IsNullOrEmpty(s))));
         Relayout(ActualWidth);
-        scroll.ChangeView(null, 0, null, true);
+        if (drawn is null || message is null || MessageIdentity.Key(drawn) != MessageIdentity.Key(message)) scroll.ChangeView(null, 0, null, true);
     }
 
     // A conversation with nobody saved is titled by its number, and "Text +1732…" reads like a command with an

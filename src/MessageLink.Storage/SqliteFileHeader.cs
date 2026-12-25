@@ -86,10 +86,13 @@ public sealed record StoreCompaction(string Outcome, long Before, long After)
 }
 
 /// <summary>
-/// A store Settings > Troubleshooting > Storage can compact inside its own gate: the protected state, whichever file
-/// holds it (<c>state.db</c> on a server and in the sample, the replica of a server's shared state in the client modes).
+/// A store Settings > Storage and backup > Storage can compact inside its own gate: the protected state, whichever file
+/// holds it (<c>state.db</c> on a server and in the sample, the replica of a server's shared state in the client modes),
+/// and the picture cache.
 /// </summary>
 public interface ICompactableStore
 {
     Task<StoreCompaction> CompactAsync(CancellationToken cancellationToken = default);
+    /// <summary>What compacting would give back now, in bytes, from the file's header alone.</summary>
+    long Reclaimable();
 }

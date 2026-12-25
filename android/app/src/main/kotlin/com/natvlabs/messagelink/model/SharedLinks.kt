@@ -41,7 +41,7 @@ object SharedLinks {
 
     /**
      * An address written in [text] from [from] on, and where it ends: the punctuation after one, and the brackets closed after it that it never opened, belong to
-     * the sentence around it. Asked again further on, it counts only the brackets since, so a line of many pieces is read in one pass.
+     * the sentence around it, in whichever order they come. Asked again further on, it counts only the brackets since, so a line of many pieces is read in one pass.
      */
     class WrittenAddress(private val text: String, private val from: Int) {
         private var read = from
@@ -52,11 +52,17 @@ object SharedLinks {
         fun end(to: Int): Int {
             while (read < to) when (text[read++]) { ')' -> round++; '(' -> round--; ']' -> square++; '[' -> square-- }
             var end = to
-            while (end > from && text[end - 1] in ".,;:!?") end--
-            var extra = round
-            while (extra-- > 0 && end > from && text[end - 1] == ')') end--
-            extra = square
-            while (extra-- > 0 && end > from && text[end - 1] == ']') end--
+            var rounds = round
+            var squares = square
+            while (end > from) {
+                when (text[end - 1]) {
+                    '.', ',', ';', ':', '!', '?' -> Unit
+                    ')' -> if (rounds-- <= 0) return end
+                    ']' -> if (squares-- <= 0) return end
+                    else -> return end
+                }
+                end--
+            }
             return end
         }
     }

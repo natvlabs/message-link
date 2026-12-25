@@ -6,7 +6,6 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using MessageLink.Core.Messaging;
 using MessageLink.Presentation.Services;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Streams;
 
 namespace MessageLink.App.Views;
@@ -19,23 +18,24 @@ public sealed class AttachmentCard : UserControl
 {
     // contact: draw a .vcf as the person in it. Only a conversation asks for this; a list of files keeps them as files.
     private readonly bool contact;
-    private MessageAttachment attachment;
+    private readonly SaveOffer offer;
     private bool saving;
 
     public AttachmentCard(MessageAttachment attachment, bool contact = false)
     {
-        this.attachment = attachment; this.contact = contact;
+        this.contact = contact;
+        // A file deleted from the server's store keeps its name and says it was deleted, with nothing to download.
+        offer = new(attachment, file => !AttachmentAvailability.IsDeleted(file) && App.Ports.Attachments.CanSave(file));
         Show(attachment);
     }
 
     // The same file refreshed in a reused row (its name, size or type from the service): the card is drawn again from it,
-    // and its download saves that one. An unchanged file keeps the card it has.
+    // and its download saves that one. An unchanged file keeps the card it has, unless that was drawn while its service was
+    // away and could not offer the download it can now (SaveOffer).
     public void UpdateAttachment(MessageAttachment updated)
     {
-        if (updated == attachment) return;
-        attachment = updated;
         // A save under way keeps its busy button; the card is drawn from the refreshed file when it ends.
-        if (!saving) Show(updated);
+        if (offer.Update(updated) && !saving) Show(updated);
     }
 
     private void Show(MessageAttachment attachment)
@@ -46,10 +46,8 @@ public sealed class AttachmentCard : UserControl
         var name = ReceivedFiles.Shown(attachment.Name, attachment.MimeType);
         var saved = ReceivedFiles.SaveName(attachment.Name, attachment.MimeType, ReceivedFiles.Unnamed);
         var category = AttachmentLabel.Category(saved, attachment.MimeType);
-        // A file deleted from the server's store keeps its name and says it was deleted, with nothing to download.
-        var deleted = AttachmentAvailability.IsDeleted(attachment);
-        var canSave = !deleted && App.Ports.Attachments.CanSave(attachment);
-        var download = deleted ? null : DownloadButton(attachment, name, canSave);
+        var canSave = offer.CanSave;
+        var download = AttachmentAvailability.IsDeleted(attachment) ? null : DownloadButton(attachment, name, canSave);
         var layout = download is not null && contact && category == FileCategory.Contact
             ? ContactLayout(attachment, ReceivedFiles.IsPlaceholder(attachment.Name) ? "" : name, download, canSave)
             : FileLayout(attachment, name, saved, category, download, canSave);
@@ -129,7 +127,7 @@ public sealed class AttachmentCard : UserControl
             finally
             {
                 download.Content = normal; download.IsEnabled = true; saving = false;
-                if (this.attachment != attachment) Show(this.attachment);
+                if (offer.Attachment != attachment) Show(offer.Attachment);
             }
         };
         return download;
@@ -188,8 +186,8 @@ public sealed class AttachmentCard : UserControl
         var copies = 0;
         copy.Click += async (_, _) =>
         {
-            if (number.Text.Length == 0) return;
-            var package = new DataPackage(); package.SetText(number.Text); Clipboard.SetContent(package);
+            // Not copied, the button goes on saying what it copies.
+            if (number.Text.Length == 0 || !Services.ClipboardText.Copy(number.Text)) return;
             resting ??= copyLabel.Text;
             var mine = ++copies;
             copyLabel.Text = "Copied";
