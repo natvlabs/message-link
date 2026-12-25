@@ -900,7 +900,10 @@ Hermes's Docker image (v0.23.1) has `python3` 3.14.9 on the PATH, which `ml-repo
 - The server seals Hermes keys and threads in `<data root>\Hermes`.
 - The server checks a profile at `/v1/models` when it is set. It checks again every 15 minutes while the profile
   answers, and at 1, 2, 5, 10 and 30 minutes while it doesn't. After a refused key or a missing profile, the server
-  doesn't ask again until the profile's settings change.
+  doesn't ask again until the assistants are saved on its page or the setup command adds one. Either asks once more
+  even when nothing changed for it: the fix is often made in Hermes.
+- A reply has its first words' time while it streams. A read taken then is not a read of the finished reply, which
+  counts as unread and notifies unless someone still has it on screen.
 - When Hermes is unreachable, refuses the key or cuts off a reply, the thread shows a plain line. A refused turn is
   never resent.
 
@@ -929,7 +932,8 @@ Reports let Hermes post to its thread outside a turn.
 - `GET /v1/reports/check` answers 204 or 404.
 - Reports are accepted from the home network only, except from a token set up in one command through the tailnet door.
   That token is tied to that tailnet device and accepted only from it, through the door. From another device or from
-  the home network it gets the 404, logged as `reason=device`.
+  the home network it gets the 404, logged as `reason=device`. A code set up manually is refused at the door, logged as
+  `reason=relay`, so manual setup doesn't take the door's own address.
 - A peer behind Docker's published port shows up as the bridge gateway and is refused. So Hermes reaches the server on
   a shared Docker network, for example a network both containers join, with the server at `messages-server:8787`.
 - The Windows server listens only on its own PC. A Hermes on another computer comes in through the Windows server's
@@ -1165,7 +1169,8 @@ has no way to send through the other services. For privacy, Hermes is not a gate
 #### Repeats
 
 Repeats exist in Hermes threads only. They follow the server's local time zone and keep wall-clock time across
-daylight saving. After downtime, the latest missed time is sent if it is under 15 minutes late and skipped otherwise,
+daylight saving. In a container that zone is `TZ`, or UTC without it, so each client also shows the next time by its
+own clock. After downtime, the latest missed time is sent if it is under 15 minutes late and skipped otherwise,
 so there is never a backlog.
 
 Repeats are built beside the one-shot schedule, not in it. That engine retires an id once it is sent, holds a missed

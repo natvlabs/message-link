@@ -725,10 +725,16 @@ def _one_line(rest, where):
         raise Ambiguous("a value under %s runs over several lines" % where)
 
 
+def _is_item(line):
+    """Whether a line starts an item of a block list. A list may sit at its key's own indentation ("key:" then "- item")."""
+    return line.strip() == "-" or line.lstrip().startswith("- ")
+
+
 def _top_level(lines):
     """{key: line index} of the top-level mapping, refusing what a text edit can't read with certainty."""
     keys = {}
     seen_content = False
+    empty_value = False
     for index, line in enumerate(lines):
         indentation = line[:len(line) - len(line.lstrip(" \t"))]
         if "\t" in indentation and _content(line):
@@ -745,6 +751,11 @@ def _top_level(lines):
             continue
         seen_content = True
         if _indent(line) == 0:
+            if _is_item(line) and empty_value:
+                item = stripped[1:].strip()
+                match = _KEY.fullmatch(item)
+                _one_line(match.group(2) if match else item, "the top level")
+                continue
             match = _KEY.fullmatch(stripped)
             if not match:
                 raise Ambiguous("a top-level line isn't a plain key (line %d)" % (index + 1))
@@ -752,6 +763,7 @@ def _top_level(lines):
                 raise Ambiguous("the key %s appears twice at the top level" % match.group(1))
             _one_line(match.group(2), "the top level")
             keys[match.group(1)] = index
+            empty_value = not _value_and_comment(match.group(2))[0]
     return keys
 
 
@@ -760,7 +772,7 @@ def _block_end(lines, start):
     end = start + 1
     for index in range(start + 1, len(lines)):
         if _content(lines[index]):
-            if _indent(lines[index]) == 0:
+            if _indent(lines[index]) == 0 and not _is_item(lines[index]):
                 break
             end = index + 1
     return end
@@ -780,8 +792,7 @@ def _children(lines, start, end, parent):
         if _indent(line) < indent:
             raise Ambiguous("%s's lines aren't evenly indented" % parent)
         if _indent(line) == indent:
-            # A list may sit at its key's own indentation ("key:" then "- item"): its items belong to that key.
-            if line.lstrip().startswith("- ") and empty_value:
+            if _is_item(line) and empty_value:
                 continue
             match = _KEY.fullmatch(line.strip())
             if not match:
@@ -937,6 +948,24 @@ def verify_with_yaml(before, after):
         raise Ambiguous("a text edit would change more than the two settings")
 
 
+def settings_in_place(text):
+    """Whether PyYAML (Hermes's own) reads both settings as this setup leaves them, however the file is laid out: added by
+    hand, as a refusal asks."""
+    try:
+        import yaml
+    except ImportError:
+        return False
+    try:
+        held = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return False
+    terminal = held.get("terminal") if isinstance(held, dict) else None
+    messagelink = held.get("messagelink") if isinstance(held, dict) else None
+    names = terminal.get("env_passthrough") if isinstance(terminal, dict) else None
+    return (isinstance(names, list) and COMMAND_ENV in names and CODE_ENV not in names
+            and isinstance(messagelink, dict) and messagelink.get("gateway_restart_notification") is False)
+
+
 def config_edit(path):
     """(new text or None when nothing changes, what changed, the old text); Stop when it can't be done safely."""
     text = read_text(path)
@@ -946,6 +975,8 @@ def config_edit(path):
         if changes:
             verify_with_yaml(text or "", new)
     except Ambiguous as reason:
+        if settings_in_place(text or ""):
+            return None, [], text
         raise Stop("config.yaml wasn't changed: %s. Add these to it by hand (and take %s out of env_passthrough), "
                    "then run the command again:\n"
                    "  terminal:\n    env_passthrough:\n      - %s\n"

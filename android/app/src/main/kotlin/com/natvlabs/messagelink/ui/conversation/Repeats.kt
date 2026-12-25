@@ -43,12 +43,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.natvlabs.messagelink.InboxStore
 import com.natvlabs.messagelink.live.RepeatDays
-import com.natvlabs.messagelink.live.RepeatRow
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.protocol.RepeatStatus
 import com.natvlabs.messagelink.ui.common.SheetRowColours
 import com.natvlabs.messagelink.ui.common.clockTime
 import com.natvlabs.messagelink.ui.common.rememberWholeSheetState
+import com.natvlabs.messagelink.ui.common.repeatNextWords
 import com.natvlabs.messagelink.ui.theme.Symbols
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -93,7 +93,7 @@ fun RepeatsSheet(store: InboxStore, chat: Chat, prompt: String? = null, onMade: 
                 ListItem(
                     onClick = {},
                     leadingContent = { Icon(Symbols.Schedule, null) },
-                    supportingContent = outcomeWords(repeat)?.let { { Text(it) } },
+                    supportingContent = repeatNextWords(repeat)?.let { { Text(it) } },
                     trailingContent = {
                         TextButton(
                             onClick = {
@@ -117,13 +117,6 @@ fun RepeatsSheet(store: InboxStore, chat: Chat, prompt: String? = null, onMade: 
             ) { Text("Add a repeat") }
         }
     }
-}
-
-// What the last time did, when it did not simply send.
-private fun outcomeWords(repeat: RepeatRow): String? = when (repeat.lastOutcome) {
-    "skipped" -> "Last time was skipped."
-    "failed" -> "Last time didn't send."
-    else -> null
 }
 
 /** The new repeat's form: the prompt, the days and the time, then Repeat. [onBack] null: there is no list to go back to. */

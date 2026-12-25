@@ -59,6 +59,19 @@ internal static class ReadReachChecks
             await f.Read.ScheduleAsync();
             await f.Read.ScheduleAsync();
         });
+        // Hermes is told nothing: its marker is this server's own, so private reading, which names four services, holds nothing back.
+        var hermes = Chat("hermes:pat", "Hermes", 5, unread: 1);
+        foreach (var hidden in new[] { false, true })
+        {
+            await Counts("open, Hermes, looked at three times", 1, 1, [hermes], hidden, async f =>
+            {
+                await f.OpenAndReadAsync(hermes);
+                await f.Read.ScheduleAsync();
+                await f.Read.ScheduleAsync();
+                Check(f.Marks.Through(hermes.Id) is null, "a Hermes read is kept by its server");
+            });
+            await Counts("open, Hermes, nothing unread", 0, 0, [hermes with { UnreadCount = 0 }], hidden, f => f.OpenAndReadAsync(hermes));
+        }
         await Counts("open, merged, looked at three times", 3, 3, [google, messenger, instagram], false, async f =>
         {
             await f.MergeAndReadAsync();

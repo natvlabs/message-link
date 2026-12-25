@@ -106,6 +106,15 @@ class ReadState(
         return true
     }
 
+    /**
+     * [row] came from the server. A Hermes conversation's read state is the server's own, so with nothing unread the row says the read made here was
+     * taken, and its mark goes: a reply keeps its first words' time to its end, and the mark would hide one that was read as it filled in and ends later.
+     * The other services' rows can lag a read they took, so their marks stay their time ([trustServiceAfterGrace]).
+     */
+    fun rowCame(row: ChatSummary, service: Service) {
+        if (service == Service.Hermes && row.unreadCount == 0) readHere.remove(row.id)
+    }
+
     /** One member a read may tell: its row, its service, and its newest message as the phone holds it (null for none). */
     class Member(val chat: ChatSummary, val service: Service, val newestId: String?, val newestAt: Instant?, val held: Boolean)
 
@@ -140,14 +149,19 @@ class ReadState(
             // say read while the service still says unread (Messenger's web can keep a conversation unread that the server shows
             // read), and only a read the service takes clears it there. A conversation never opened has nothing on screen to be
             // read through.
-            val alreadyRead = isRead(chat, unread(chat, view))
-            if (alreadyRead && !member.held) continue
+            // A Hermes reply keeps its id and time from its first words to its last, and its read state is the server's own: its row alone says whether
+            // there is anything to read. A mark made here while it fills in would hide the finished reply, and its id was told before it was whole.
+            // Told already while the mark of that read is still here: the row is the one from before it ([rowCame]).
+            val hermes = member.service == Service.Hermes
+            val alreadyRead = isRead(chat, if (hermes) chat.unreadCount else unread(chat, view))
+            if (alreadyRead && (hermes || !member.held)) continue
             val newest = member.newestId ?: continue
             val told = chat.id + "\n" + newest
             if (alreadyRead && told in toldRead) continue
             if (!wanted()) return Told(redraw, left = true)
             // The later of the two: a row can lag the thread, and marked short of the newest message shown, it would be unread again once it comes.
             val at = listOfNotNull(chat.lastActivity, member.newestAt).maxOrNull() ?: continue
+            if (hermes && readHere[chat.id]?.isBefore(at) == false) continue
             val before = readHere[chat.id]
             readHere[chat.id] = at
             host.redraw(listOf(chat.id))

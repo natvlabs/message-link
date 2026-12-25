@@ -150,6 +150,9 @@ public sealed partial class ConversationView : UserControl
         });
         health.Connected += ServiceConnected;
         OnClose(() => health.Connected -= ServiceConnected);
+        void ListPublished(object? sender, InboxSnapshot snapshot) { if (!closed && visibleRead.ListChanged()) ScheduleVisibleRead(); }
+        chats.Inbox.Published += ListPublished;
+        OnClose(() => chats.Inbox.Published -= ListPublished);
         // A window opened while the connection is already live starts with sending enabled.
         Transfers.SetLive(Composer.IsLive);
         History.HistoryChanged += History_Changed;

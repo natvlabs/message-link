@@ -72,6 +72,7 @@ internal sealed partial class ServerPage
         var refused = state.LastRefusalAt is { } at ? "A message was refused " + Ago(at) + "." : "A message was refused.";
         var under = state.LastRefusal == "address" ? refused + " It didn't come from your home network."
             : state.LastRefusal == "device" ? refused + " It came from a different device."
+            : state.LastRefusal == "relay" ? refused + " It came through Tailscale. Set up again to allow that."
             : state.LastReportAt is { } last && last >= (state.Since ?? DateTimeOffset.MinValue) ? "Last message " + Ago(last) + "." + (device is null ? "" : " From " + device + ".")
             : state.SetupFrom is { Length: > 0 } from && state.Since is { } since ? "Turned on " + Ago(since) + " from " + (device ?? from) + ". " + name + " hasn't messaged you yet."
             : name + " hasn't messaged you yet.";
@@ -124,15 +125,17 @@ internal sealed partial class ServerPage
             return;
         }
         var title = "Set up manually";
-        // The Windows server listens on this PC only (ServerNetwork) and reports never come through Tailscale, so its
-        // code always names 127.0.0.1 and the listener's own port, whatever address the page was opened by (a tailnet
-        // name would make a code every report to is refused). Elsewhere a new code starts from the address the current
-        // one names: the page's own address is how a browser reaches the server, which for Hermes in a container beside
+        // A code made here is taken only from the home network (AgentReportPlace), never through this server's tailnet
+        // door, so the form neither starts from the door's address nor takes it. The Windows server listens on this PC
+        // only (ServerNetwork): its code names 127.0.0.1 and the listener's own port, whatever address the page was
+        // opened by. Elsewhere a new code starts from the address the current one names, unless that was set up through
+        // the door: the page's own address is how a browser reaches the server, which for Hermes in a container beside
         // it is the published port, refused as Docker's gateway (a new code made that way is refused until the address
         // is typed again).
         var typed = form is not null ? form["address"].ToString().Trim()
             : DesktopTrust && ListenPort?.Invoke() is { } port and > 0 ? "127.0.0.1:" + port
-            : state.Address is { Length: > 0 } kept ? kept : Address(context.Request);
+            : state is { Address: { Length: > 0 } kept, Place: not AgentReportPlace.TailnetDevice } && !IsDoor(kept) ? kept
+            : NetworkServer.ThroughDoor(context) ? "" : Address(context.Request);
         string Ask(string? problem)
         {
             var intro = "A connection code for " + HermesNames(agent).Name + ", to put in Hermes yourself. " + ReportsIntro + (state.On ? " The current code stops working." : "");
@@ -140,7 +143,7 @@ internal sealed partial class ServerPage
                 + "\" autocomplete=\"off\" spellcheck=\"false\"><p class=\"hint\">" + (DesktopTrust
                 ? "This PC's server takes reports only from Hermes running on this PC."
                 : "Such as 192.168.1.20:8787. With Hermes in a Docker container on the same machine, use this server's container name on a shared Docker network, "
-                    + "such as messages-server:8787, not a published port.") + "</p>"
+                    + "such as messages-server:8787, not a published port. For Hermes on Tailscale, <a href=\"/hermes/reports?profile=" + Html(Uri.EscapeDataString(profile)) + "\">use the setup command</a>.") + "</p>"
                 + "<input type=\"hidden\" name=\"profile\" value=\"" + Html(profile) + "\">";
             return AskBody(context, ReportCodePath, token, intro, "Show the code", problem, before: field);
         }
@@ -152,6 +155,11 @@ internal sealed partial class ServerPage
         if (AgentReportCode.Url(typed) is not { } url)
         {
             await PageAsync(context, StatusCodes.Status400BadRequest, title, Ask("Enter the address as a name or IP address and a port, such as 192.168.1.20:8787.")).ConfigureAwait(false);
+            return;
+        }
+        if (IsDoor(typed))
+        {
+            await PageAsync(context, StatusCodes.Status400BadRequest, title, Ask("That's this server's Tailscale address, which this code can't use. For Hermes on Tailscale, use the setup command.")).ConfigureAwait(false);
             return;
         }
         if (await PasswordAgainAsync(context, form, title, Ask).ConfigureAwait(false) is null) return;

@@ -219,6 +219,34 @@ class ReadStateTest {
     }
 
     /**
+     * A Hermes reply keeps its id and time from its first words to its last, and the server counts it unread only once it is whole: a read while the row
+     * has nothing unread leaves no mark that would hide the finished reply, and the finished one is told once, though its id was told before.
+     */
+    @Test
+    fun aHermesReplyIsReadOnceItIsWhole() = runBlocking {
+        val w = World(this)
+        val filling = row("hermes:sam", unread = 0)
+        w.reads.read(listOf(member(filling, Service.Hermes)), view(), me, explicit = false)
+        assertEquals("nothing to read yet", emptyList<Any>(), w.calls.told)
+        val whole = filling.copy(unreadCount = 1)
+        assertEquals("unread as soon as it is whole", 1, w.reads.unread(whole, view()))
+        w.reads.read(listOf(member(whole, Service.Hermes)), view(), me, explicit = false)
+        assertEquals(1, w.calls.told.size)
+        assertEquals(0, w.reads.unread(whole, view()))
+        // Looked at again before the server's row has come: told already.
+        w.reads.read(listOf(member(whole, Service.Hermes)), view(), me, explicit = false)
+        assertEquals("told once", 1, w.calls.told.size)
+        // The server's row has nothing unread, then is unread again under the same id: a reply read as it filled in (a report was unread with it) ended.
+        w.reads.rowCame(whole.copy(unreadCount = 0), Service.Hermes)
+        assertEquals("unread as soon as it ends, with no wait", 1, w.reads.unread(whole, view()))
+        w.reads.read(listOf(member(whole, Service.Hermes)), view(), me, explicit = false)
+        w.reads.read(listOf(member(whole, Service.Hermes)), view(), me, explicit = false)
+        assertEquals(2, w.calls.told.size)
+        w.clock.pass()
+        w.clock.pass()
+    }
+
+    /**
      * A row that lagged the message read catches up, still unread: something is newer than the row that was read, so the read is not told again by itself.
      * For Instagram each is a request.
      */

@@ -72,8 +72,9 @@ internal sealed partial class NetworkServer
         // (AgentReportPlace).
         if (!tied.Takes(from))
         {
-            if (tied is AgentReportPlace.TailnetDevice) reports.ReportRefused(hash, "device");
-            await ReportAnswerAsync(context, StatusCodes.Status404NotFound, "refused", tied is AgentReportPlace.TailnetDevice ? "device" : "relay", tag).ConfigureAwait(false);
+            var reason = tied is AgentReportPlace.TailnetDevice ? "device" : "relay";
+            reports.ReportRefused(hash, reason);
+            await ReportAnswerAsync(context, StatusCodes.Status404NotFound, "refused", reason, tag).ConfigureAwait(false);
             return;
         }
         // Only a known token from the home network learns the server is stopping; anyone else gets the same 404 as

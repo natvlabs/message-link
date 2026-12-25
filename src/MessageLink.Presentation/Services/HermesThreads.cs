@@ -82,13 +82,21 @@ public static class HermesThreads
     public static string TimeText(int minute, CultureInfo? culture = null) =>
         DateTime.MinValue.Date.AddMinutes(Math.Clamp(minute, 0, 24 * 60 - 1)).ToString("t", culture ?? CultureInfo.CurrentCulture);
 
-    /// <summary>What the last time did, when it did not send: a line under the repeat, or null.</summary>
-    public static string? LastText(RepeatingSend repeat) => repeat.LastOutcome switch
+    /// <summary>
+    /// The line under a repeat: "Next: Mon 2:00 AM", in the reader's own time zone, since the days and time over it are the server's, then what the last
+    /// time did when it did not send. Always with its day: one is due within a week, and a line drawn yesterday still reads right.
+    /// </summary>
+    public static string NextText(RepeatingSend repeat, TimeZoneInfo? zone = null, CultureInfo? culture = null)
     {
-        "skipped" => "Skipped last time",
-        "failed" => "Didn't send last time",
-        _ => null,
-    };
+        culture ??= CultureInfo.CurrentCulture;
+        var next = TimeZoneInfo.ConvertTime(repeat.NextDue, zone ?? TimeZoneInfo.Local);
+        return $"Next: {next.ToString("ddd", culture)} {next.ToString("t", culture)}" + repeat.LastOutcome switch
+        {
+            "skipped" => " · Skipped last time",
+            "failed" => " · Didn't send last time",
+            _ => "",
+        };
+    }
 
     /// <summary>What stops a new repeat, as a sentence, or null when it can be asked for.</summary>
     public static string? Problem(string? text, int days, int existing)

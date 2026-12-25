@@ -1211,10 +1211,12 @@ class LiveInbox(
         val before = summaries[chatId]?.preview
         summaries.changedHere(chatId, change.row)
         if (change.row == null) { threadCopy.unlisted(chatId, onScreen = false); readOnRow.remove(chatId); return }
+        serviceOf(chatId)?.let { reads.rowCame(change.row, it) }
         val line = change.row.preview
         if (line != before && serviceOf(chatId) != Service.Instagram && !line?.attachments.isNullOrEmpty()) photosDue = true
         if (!catchUp.replaying && line != null && (before == null || WholeHistory.order.compare(line, before) > 0)) typingNotes.landed(chatId, listOf(line))
-        val wanted = readOnRow.remove(chatId) ?: return
+        // A Hermes reply that ends keeps its id and time, so nothing arrives with its end: its row, unread once the reply is whole, says so.
+        val wanted = readOnRow.remove(chatId) ?: visible?.takeIf { isHermes(chatId) && change.row.unreadCount > 0 }?.let(gate::stillLooking) ?: return
         if (gate.onScreen(chatId)) gate.inFrontWhile(wanted)?.let { open -> markReadNow(open, explicit = false, wanted) }
     }
 

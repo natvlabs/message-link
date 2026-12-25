@@ -8,8 +8,8 @@
 #   MESSAGES_BIND_IP  the host address to publish the port on, such as the server's LAN address. Without it the port is
 #                     published on every interface, a VPN's (Tailscale, WireGuard) included
 #   MESSAGES_PORT     host port (default 8787)
-#   TZ                time zone for log timestamps and repeating Hermes messages, and for the days an older app searches by
-#                     (default UTC)
+#   TZ                the server's time zone, such as America/New_York: Hermes repeats run on it, log times are in it,
+#                     and an older app searches by its days (default UTC)
 #   MESSAGES_BACKUPS_DIR  host folder for /backups, where the server writes its own backups. Owned by 2787:2787, mode 700
 #                     (default: /mnt/user/backups/messages, Unraid's backups share)
 #   MESSAGES_TAILNET  1 to start with the server on your tailnet too (README, "Your tailnet"); then MESSAGES_BIND_IP can stay the LAN address.

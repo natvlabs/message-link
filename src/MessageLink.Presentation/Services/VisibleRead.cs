@@ -197,6 +197,24 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
         ports.ScopeOf(chatId) is { } scope && serviceConnectedAt.TryGetValue(scope, out var at) && at > historySettledAt
         && clock.GetElapsedTime(at) < ReloadWait;
 
+    // The open Hermes conversation, while its row has something unread.
+    private string? hermesUnread;
+
+    /// <summary>
+    /// The list was published. True when the open conversation is Hermes's and its row has turned unread, so a read should be considered. A Hermes reply
+    /// keeps its id and time from its first words to its last, and the server's row counts it unread only once it is whole: the row is what says a reply
+    /// ended, and can come after its last words were drawn and looked at. Once the row has nothing unread, what was told is done with, so the same reply
+    /// is told again if it was read as it filled in.
+    /// </summary>
+    public bool ListChanged()
+    {
+        if (history.ActiveChatId is not { } chatId || !HermesThreads.Is(chatId)) { hermesUnread = null; return false; }
+        if (chats.FindLoaded(chatId) is not { UnreadCount: > 0 }) { hermesUnread = null; acknowledged = null; return false; }
+        if (hermesUnread == chatId) return false;
+        hermesUnread = chatId;
+        return true;
+    }
+
     /// <summary>Considers reading the open conversation. Completes once that read has ended or was not made.</summary>
     public async Task ScheduleAsync()
     {
@@ -250,7 +268,8 @@ public sealed class VisibleRead(ConversationViewModel history, InboxState chats,
             if (!shownFirst)
             {
                 bool allowed;
-                try { allowed = await ports.Reads().CanMarkReadAsync(chatId, request.Token); }
+                // Hermes's row is asked as it is now: with nothing unread there is nothing to tell, and a reply still filling in is not read yet.
+                try { allowed = !(HermesThreads.Is(chatId) && chats.FindLoaded(chatId) is { UnreadCount: 0 }) && await ports.Reads().CanMarkReadAsync(chatId, request.Token); }
                 catch (Exception failure) when (failure is not OperationCanceledException) { allowed = false; }
                 if (history.ActiveChatId != chatId) return;
                 // Seeing it still undoes Mark unread and answers a snooze, as on the merged path, whatever the service says. The row itself shows read only

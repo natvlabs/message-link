@@ -70,6 +70,59 @@ internal static partial class HermesReportChecks
         Console.WriteLine("PASS Hermes page: Working on a reply with Stop only while a run is open; Stop sends exactly that run, Stopping… until Hermes ends it, then the thread says the person stopped it; a stale run or no form token stops nothing; Hermes unreachable is said");
     }
 
+    // What a browser sends from the page's form: each field as it is drawn, a checkbox only when it is ticked.
+    private static Dictionary<string, string> Drawn(string page)
+    {
+        static string Attribute(string tag, string name) => WebUtility.HtmlDecode(Regex.Match(tag, " " + name + "=\"([^\"]*)\"").Groups[1].Value);
+        var form = Regex.Match(page, "<form class=\"hermes\".*?</form>", RegexOptions.Singleline).Value;
+        return Regex.Matches(form, "<input [^>]*>").Select(input => input.Value).Where(tag => Attribute(tag, "type") != "checkbox" || tag.Contains(" checked", StringComparison.Ordinal))
+            .ToDictionary(tag => Attribute(tag, "name"), tag => Attribute(tag, "value"));
+    }
+
+    // Change assistants refused (a wrong password, a name Hermes couldn't have): the form comes back as it was sent, with
+    // Remove still ticked and an assistant added since still named, so saving it again does what was asked.
+    private static async Task RefusedFormAsync()
+    {
+        await using var rig = await Rig.StartAsync();
+        await using var door = await Door.StartAsync(rig, page: true);
+        rig.Hermes.Keys["fresh"] = "fresh-key";
+        await rig.Backend.ConfigureAsync("http://hermes.test:8642", [new("mltest", null), new("fresh", "fresh-key", "Research")]);
+        door.PageClock.Now += PairingCodes.LongestWait;
+        var (signed, _) = await PostFormAsync(door, "/login", new() { ["password"] = Password }, null);
+        var cookie = CookieOf(signed) ?? throw new Exception("No cookie: " + signed.StatusCode);
+        var (_, page) = await GetAsync(door, "/hermes", cookie);
+        var sent = Drawn(page);
+        Check(sent["name-0"] == "mltest" && sent["name-1"] == "fresh" && sent["title-1"] == "Research" && !sent.ContainsKey("remove-0"), "nothing ticked to begin with");
+        sent["remove-0"] = "yes";
+        sent["title-1"] = "Library";
+        sent["password"] = "not the password";
+        door.PageClock.Now += PairingCodes.LongestWait;
+        (var refused, page) = await PostFormAsync(door, "/hermes", sent, cookie);
+        Check(refused.StatusCode != HttpStatusCode.SeeOther && rig.Backend.State.Agents.Count == 2, "a wrong password saves nothing: " + refused.StatusCode);
+        sent = Drawn(page);
+        Check(sent["name-0"] == "mltest" && sent.GetValueOrDefault("remove-0") == "yes" && sent["name-1"] == "fresh" && sent["title-1"] == "Library" && !sent.ContainsKey("remove-1"),
+            "the form as it was sent: " + string.Join(", ", sent.Keys));
+
+        // Refused by the backend this time, after another assistant was added in one command.
+        rig.Hermes.Keys["late"] = "late-key";
+        await rig.Backend.ConfigureAsync("http://hermes.test:8642", [new("mltest", null), new("fresh", null), new("late", "late-key", "Night shift")]);
+        sent["password"] = Password;
+        sent["name-2"] = "Not A Profile";
+        sent["key-2"] = "some-key";
+        door.PageClock.Now += PairingCodes.LongestWait;
+        (refused, page) = await PostFormAsync(door, "/hermes", sent, cookie);
+        Check(refused.StatusCode == HttpStatusCode.BadRequest && rig.Backend.State.Agents.Count == 3, "a name Hermes couldn't have saves nothing: " + refused.StatusCode);
+        sent = Drawn(page);
+        Check(sent.GetValueOrDefault("remove-0") == "yes" && sent["name-2"] == "Not A Profile" && sent["name-3"] == "late" && sent["title-3"] == "Night shift", "the form as it was sent, and the one added since: " + string.Join(", ", sent));
+        sent["remove-2"] = "yes";
+        sent["password"] = Password;
+        door.PageClock.Now += PairingCodes.LongestWait;
+        (var saved, page) = await PostFormAsync(door, "/hermes", sent, cookie);
+        Check(saved.StatusCode == HttpStatusCode.SeeOther && rig.Backend.State.Agents.Select(a => a.Name + "=" + a.Title).SequenceEqual(["fresh=Library", "late=Night shift"]),
+            "saved as asked: " + saved.StatusCode + " " + string.Join(", ", rig.Backend.State.Agents.Select(a => a.Name + "=" + a.Title)));
+        Console.WriteLine("PASS Hermes page: a refused Change assistants comes back as it was sent, Remove still ticked and an assistant added since still named, and saving it again does what was asked");
+    }
+
     private static async Task ConnectPageAsync()
     {
         foreach (var desktop in new[] { false, true })
