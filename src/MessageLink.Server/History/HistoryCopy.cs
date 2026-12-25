@@ -200,7 +200,7 @@ internal sealed class HistoryCopy
     public Task AllSettled() => Task.WhenAll(held.Values.Select(chat => chat.Tail));
 
     public IEnumerable<HeldChat> InScope(string? scope) =>
-        held.Values.Where(chat => chat.State.Filled && chat.ChatId.StartsWith(scope ?? "", StringComparison.Ordinal));
+        held.Values.Where(chat => chat.State.Filled && ConnectionScope.Covers(scope, chat.ChatId));
 
     public void Enqueue(string chatId, HistoryWork work) => Queue.Add(chatId, work);
 
@@ -424,7 +424,7 @@ internal sealed class HistoryCopy
     public bool Stale(HeldChat chat)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var scope = scopeResyncs.Where(pair => chat.ChatId.StartsWith(pair.Key, StringComparison.Ordinal)).Select(pair => pair.Value).DefaultIfEmpty(0).Max();
+        var scope = scopeResyncs.Where(pair => ConnectionScope.Covers(pair.Key, chat.ChatId)).Select(pair => pair.Value).DefaultIfEmpty(0).Max();
         return chat.Suspect || chat.RefreshedAt < scope || now - chat.RefreshedAt > (long)timings.OpenRefreshAfter.TotalMilliseconds;
     }
 

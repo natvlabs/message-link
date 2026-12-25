@@ -43,7 +43,7 @@ public sealed record RealtimeEvent(RealtimeKind Kind, string? ChatId = null, IRe
     public bool Affects(string chatId) => ChatId == chatId ||
         Kind is RealtimeKind.ChatChanged or RealtimeKind.ChatDeleted && Ids?.Contains(chatId) == true ||
         Kind is RealtimeKind.Connected or RealtimeKind.Disconnected or RealtimeKind.AuthenticationRequired or RealtimeKind.ResyncRequired &&
-        (Scope is null || chatId.StartsWith(Scope, StringComparison.Ordinal));
+        ConnectionScope.Covers(Scope, chatId);
 }
 
 // Availability is authoritative per conversation; one provider's outage must not gate another provider's composer.

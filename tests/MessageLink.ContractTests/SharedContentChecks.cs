@@ -36,6 +36,20 @@ internal static class SharedContentChecks
         Check(health.LastConfirmedSend("messenger:") is null);
         health.Confirmed(message with { IsOutgoing = true, Delivery = message.Delivery with { SendState = "SUCCESS" } });
         Check(health.LastConfirmedSend("messenger:") is not null && health.LastConfirmedSend("instagram:") is null);
+        // An added account's activity, sends and connections are its own, by the scope its card reads (ConnectionHealthCards), never the first account's.
+        const string added = "messenger:account:0123456789abcdef0123456789abcdef:";
+        var several = new ConnectionHealth();
+        var connected = new List<string>();
+        several.Connected += connected.Add;
+        several.Observe(new(RealtimeKind.MessageChanged, added + "thread", Scope: added));
+        several.Confirmed(message with { ChatId = added + "thread", IsOutgoing = true, Delivery = message.Delivery with { SendState = "SENT" } });
+        Check(several.LastEvent(added) is not null && several.LastEvent("messenger:") is null);
+        Check(several.LastConfirmedSend(added) is not null && several.LastConfirmedSend("messenger:") is null);
+        foreach (var scope in new[] { added, "messenger:", "gvoice:0123456789abcdef:", "hermes:" }) several.Observe(new(RealtimeKind.Connected, Scope: scope));
+        Check(connected.SequenceEqual([added, "messenger:", "gvoice:0123456789abcdef:", "hermes:"]) && several.LastEvent("messenger:") is not null);
+        // What names no one account is nobody's: every Voice number at once, a malformed account, an event for everything.
+        foreach (var scope in new[] { "gvoice:", "messenger:account:bad:", null }) several.Observe(new(RealtimeKind.Connected, Scope: scope));
+        Check(connected.Count == 4);
         Console.WriteLine("PASS Connection health isolates accounts and reports only confirmed outgoing sends");
         return Task.CompletedTask;
     }

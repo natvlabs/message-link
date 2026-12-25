@@ -144,9 +144,8 @@ public sealed partial class ConversationView : UserControl
             {
                 reloadWaitTimer ??= OwnTimer((_, _) => ScheduleVisibleRead(), VisibleRead.ReloadWait);
                 reloadWaitTimer.Stop(); reloadWaitTimer.Start();
-                // The service only, never the account: a Voice scope carries its account key.
-                var service = scope.StartsWith(MessageLink.Protocol.ProviderScopes.VoicePrefix, StringComparison.Ordinal) ? "voice" : scope.TrimEnd(':');
-                MessageLink.App.Services.AppLog.Write($"read waits for reload service={service}");
+                // The service only, never the account: every scope but a first account's carries its account key.
+                MessageLink.App.Services.AppLog.Write($"read waits for reload service={AvatarConnectRetry.Diagnostic(AvatarConnectRetry.ServiceOf(scope))}");
             }
         });
         health.Connected += ServiceConnected;

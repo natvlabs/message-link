@@ -58,14 +58,14 @@ public sealed class IncomingMessageUnarchiver(IChatSettingsBackend settings, IMe
         if (change.Kind is RealtimeKind.Connected or RealtimeKind.Disconnected or RealtimeKind.AuthenticationRequired or RealtimeKind.ResyncRequired)
         {
             var scope = change.Scope ?? "";
-            // Reset this provider/account only. An account scope takes precedence over its provider scope.
-            foreach (var key in connections.Keys.Where(key => key.StartsWith(scope, StringComparison.Ordinal)).ToArray()) connections.Remove(key);
+            // Reset what this scope covers only: one account's connection says nothing about another's, and Google Voice's own covers every number.
+            foreach (var key in connections.Keys.Where(key => ConnectionScope.Covers(scope, key)).ToArray()) connections.Remove(key);
             connections[scope] = change.Kind is RealtimeKind.Disconnected or RealtimeKind.AuthenticationRequired
                 ? DateTimeOffset.MaxValue : change.ReceivedAt ?? time.GetUtcNow();
             return default;
         }
         if (change.Kind != RealtimeKind.MessageChanged || change.IsNewMessage != true || change.ChatId is not { } chatId || change.Ids is not { Count: > 0 }) return default;
-        var since = connections.Where(pair => chatId.StartsWith(pair.Key, StringComparison.Ordinal))
+        var since = connections.Where(pair => ConnectionScope.Covers(pair.Key, chatId))
             .OrderByDescending(pair => pair.Key.Length).Select(pair => pair.Value).FirstOrDefault(DateTimeOffset.MaxValue);
         if (since == DateTimeOffset.MaxValue) return default;
         var chatSettings = await settings.GetSettingsAsync(chatId, token);

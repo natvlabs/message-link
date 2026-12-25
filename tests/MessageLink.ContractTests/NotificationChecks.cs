@@ -547,6 +547,25 @@ internal static class NotificationChecks
             await observer.ObserveAsync(new(RealtimeKind.MessageChanged, "gvoice:one:c", ["m"], Scope: "gvoice:"), default);
             Check(fixture.Presenter.Shown == 1);
         });
+        await Test("The first account's reconnect hides none of an added account's news", async () =>
+        {
+            const string added = "messenger:account:0123456789abcdef0123456789abcdef:";
+            var fixture = await Fixture.CreateAsync(); fixture.Store.Record = null;
+            fixture.Backend.Chat = fixture.Backend.Chat with { Id = added + "c" };
+            var observer = new NotificationObserver(fixture.Backend, fixture.Backend, fixture.Backend, fixture.Tokens, fixture.Store, fixture.Presenter, new());
+            // The feed's own start, and nothing of the added account's connection since.
+            await observer.ObserveAsync(new(RealtimeKind.ResyncRequired), default);
+            fixture.Backend.Message = fixture.Backend.Message with { ChatId = added + "c", Timestamp = DateTimeOffset.UtcNow };
+            // Fixed: the next connect must fall after the message's stamp on the real clock, so time has to pass.
+            await Task.Delay(10);
+            await observer.ObserveAsync(new(RealtimeKind.Connected, Scope: "messenger:"), default);
+            await observer.ObserveAsync(new(RealtimeKind.MessageChanged, added + "c", ["m"], Scope: added), default);
+            Check(fixture.Presenter.Shown == 1);
+            fixture.Store.Record = null;
+            await observer.ObserveAsync(new(RealtimeKind.Connected, Scope: added), default);
+            await observer.ObserveAsync(new(RealtimeKind.MessageChanged, added + "c", ["m"], Scope: added), default);
+            Check(fixture.Presenter.Shown == 1);
+        });
         await Test("Away from the PC, a notification goes to Notification Center without a banner", async () =>
         {
             var fixture = await Fixture.CreateAsync(); fixture.Store.Record = null;

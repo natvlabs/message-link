@@ -216,15 +216,17 @@ public sealed class LocalSearchCatalog
                 change.Kind == RealtimeKind.ResyncRequired && change.Scope is null)
             {
                 generation++;
+                // Worked out once: every message held is asked about below.
+                var covers = ConnectionScope.Covering(change.Scope);
                 // Only the summaries here: the messages go in one pass below. RemoveChat would walk every message once per
                 // conversation, which is millions of checks under this lock on each reconnect, holding up the
                 // Connected event itself and every search meanwhile.
-                foreach (var id in chats.Keys.Where(id => change.Scope is null || id.StartsWith(change.Scope, StringComparison.Ordinal)).ToArray()) chats.Remove(id);
+                foreach (var id in chats.Keys.Where(covers).ToArray()) chats.Remove(id);
                 // A message read can finish before its conversation summary, so this removes those unbound rows as well.
-                foreach (var key in messages.Where(pair => change.Scope is null || pair.Value.ChatId.StartsWith(change.Scope, StringComparison.Ordinal))
+                foreach (var key in messages.Where(pair => covers(pair.Value.ChatId))
                              .Select(pair => pair.Key).ToArray()) RemoveMessage(key);
                 // Their saved copies went with them, and go in again once the list shows them after this.
-                foreach (var id in seeded.Keys.Where(id => change.Scope is null || id.StartsWith(change.Scope, StringComparison.Ordinal)).ToArray()) seeded.Remove(id);
+                foreach (var id in seeded.Keys.Where(covers).ToArray()) seeded.Remove(id);
             }
             else if (change.Kind == RealtimeKind.ChatDeleted)
             {

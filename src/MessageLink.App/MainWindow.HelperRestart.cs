@@ -94,9 +94,9 @@ public sealed partial class MainWindow
         UpdateAccountFilters();
     }
 
-    // One of this app's own sends to that service still in flight.
+    // One of this app's own sends through that connection still in flight: another account's has its own helper and is not cut off.
     private bool SendingTo(string scope) =>
-        App.Ports.Outbox.Unsettled.Any(message => message.State == OutgoingState.Sending && message.ChatId.StartsWith(scope, StringComparison.Ordinal));
+        App.Ports.Outbox.Unsettled.Any(message => message.State == OutgoingState.Sending && ConnectionScope.Covers(scope, message.ChatId));
 
     // The question under a service's line. With nobody to answer, since the dialog is closed, the answer is no: going on regardless
     // is exactly what asking is there to prevent. Retracted when the sends it is about were answered.

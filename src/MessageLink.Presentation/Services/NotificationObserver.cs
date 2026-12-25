@@ -132,7 +132,7 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         if (late > ReplayWindow) { RecordDelivery($"not shown (arrived {(int)late.TotalMinutes} min ago)"); return; }
         var caughtUp = late > LiveWindow ? $"caught up {(int)late.TotalMinutes} min late" : null;
         // A reconnect suppresses backfill only on that connection. Voice account scopes override the provider scope.
-        var newsFrom = connectedScopes.Where(pair => chat.Id.StartsWith(pair.Key, StringComparison.Ordinal))
+        var newsFrom = connectedScopes.Where(pair => ConnectionScope.Covers(pair.Key, chat.Id))
             .OrderByDescending(pair => pair.Key.Length).Select(pair => pair.Value).FirstOrDefault(connectedAt);
         // A notification Windows refuses does not cost the rest of its batch theirs: each is shown, and the first refusal is
         // thrown once the batch is done, for the feed to log.

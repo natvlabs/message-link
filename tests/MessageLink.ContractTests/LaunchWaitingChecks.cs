@@ -121,6 +121,10 @@ internal static class LaunchWaitingChecks
         Check(!waits.Wait(row, AvatarConnectRetry.Instagram, waits.Stamp, 4) && waits.Connected("instagram:").Count == 1);
         // Every Google Voice account's connect is Voice's.
         Check(!waits.Wait(row, AvatarConnectRetry.Voice, waits.Stamp, 5) && waits.Connected("gvoice:0123456789abcdef:").Count == 1);
+        // And an added account's is its service's, whose key no log line's word carries.
+        const string added = "messenger:account:0123456789abcdef0123456789abcdef:";
+        Check(AvatarConnectRetry.Service(added + "thread", null) == AvatarConnectRetry.Messenger && AvatarConnectRetry.ServiceOf(added) == AvatarConnectRetry.Messenger);
+        Check(!waits.Wait(row, AvatarConnectRetry.Messenger, waits.Stamp, 6) && waits.Connected(added).Count == 1);
         // Bounded per connect; the rest are asked at the next.
         var many = Enumerable.Range(0, AvatarConnectWaits<object>.PerConnect + 5).Select(_ => new object()).ToArray();
         foreach (var item in many) waits.Wait(item, AvatarConnectRetry.Google, waits.Stamp, 0);

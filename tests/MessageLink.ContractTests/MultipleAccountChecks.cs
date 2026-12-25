@@ -80,6 +80,50 @@ internal static class MultipleAccountChecks
         Check(pool.Of(ConnectionScope.Parse($"messenger:account:{keyed}:")!) is null && ReferenceEquals(pool.Of(new(ServiceTags.Instagram))!.InstagramOf(), instagram)
             && pool.Of(new(ServiceTags.GoogleVoice, "k1")) is null);
         Console.WriteLine("PASS Connection scopes parse to their service and account and print back the same; anything else is refused");
+        // What each kind of scope covers, for a conversation or for a scope: the one rule every reader of a connection's event goes by.
+        var otherKey = new string('b', 32);
+        foreach (var (scope, id, covered) in new (string? Scope, string Id, bool Covered)[]
+        {
+            ("messenger:", "messenger:42", true), ("messenger:", "messenger:", true), ("messenger:", "instagram:42", false),
+            ("messenger:", $"messenger:account:{keyed}:42", false), ("messenger:", $"messenger:account:{keyed}:", false),
+            ($"messenger:account:{keyed}:", $"messenger:account:{keyed}:42", true), ($"messenger:account:{keyed}:", $"messenger:account:{keyed}:", true),
+            ($"messenger:account:{keyed}:", "messenger:42", false), ($"messenger:account:{keyed}:", $"messenger:account:{otherKey}:42", false),
+            ("google-direct:", $"google-direct:account:{keyed}:42", false), ("instagram:", $"instagram:account:{keyed}:42", false),
+            ("gvoice:k1:", "gvoice:k1:t.1", true), ("gvoice:k1:", "gvoice:k2:t.1", false), ("gvoice:k1:", "gvoice:k12:t.1", false),
+            ("gvoice:", "gvoice:k1:t.1", true), ("gvoice:", "gvoice:k1:", true), ("gvoice:", "messenger:42", false),
+            (null, $"messenger:account:{keyed}:42", true), ("", $"messenger:account:{keyed}:42", true), (null, "merged:1", true), (null, "", true),
+            // Not an account anyone added: it stays with the prefix it carries, and is never refused.
+            ("messenger:", "messenger:account:bad:42", true), ($"messenger:account:{keyed}:", "messenger:account:bad:42", false), ("messenger:", "merged:1", false),
+            ("messenger:", $"messenger:account:{keyed}", true), ("messenger:", $"messenger:account:{keyed[1..]}:42", true), ("messenger:", $"messenger:account:{keyed}c:42", true),
+            ("messenger:", $"messenger:account:{keyed.ToUpperInvariant()}:42", true), ("messenger:", $"messenger:account:{keyed[1..]}g:42", true),
+            ("hermes:", "hermes:7", true), ("later:", "later:7", true), ("later:", $"later:account:{keyed}:7", true),
+        })
+        {
+            Check(ConnectionScope.Covers(scope, id) == covered, $"{scope ?? "null"} over {id} was not {covered}");
+            Check(ConnectionScope.Covering(scope)(id) == covered, $"{scope ?? "null"} worked out once, over {id}, was not {covered}");
+        }
+        Console.WriteLine("PASS A scope covers its own account's conversations only, Google Voice's own every number, and none given everything");
+        // Asked of every message the search index holds, under its lock, on each connection: the scope is worked out once and no id costs an allocation.
+        foreach (var scope in new[] { "messenger:", $"messenger:account:{keyed}:", "gvoice:", null })
+        {
+            var covers = ConnectionScope.Covering(scope);
+            string[] ids = ["messenger:42", $"messenger:account:{keyed}:42", "messenger:account:bad:42", "gvoice:k1:t.1"];
+            foreach (var id in ids) covers(id);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var round = 0; round < 1000; round++) foreach (var id in ids) covers(id);
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Check(allocated == 0, $"{scope ?? "null"} asked of 4000 ids allocated {allocated} bytes");
+        }
+        Console.WriteLine("PASS A scope worked out once is asked about any number of conversations without allocating");
+        // A connection's event concerns its own conversations: an added account's ids share the first account's prefix and are not its.
+        foreach (var kind in new[] { RealtimeKind.Connected, RealtimeKind.Disconnected, RealtimeKind.AuthenticationRequired, RealtimeKind.ResyncRequired })
+        {
+            Check(new RealtimeEvent(kind, Scope: "messenger:").Affects("messenger:42") && !new RealtimeEvent(kind, Scope: "messenger:").Affects($"messenger:account:{keyed}:42"));
+            Check(new RealtimeEvent(kind, Scope: $"messenger:account:{keyed}:").Affects($"messenger:account:{keyed}:42") && !new RealtimeEvent(kind, Scope: $"messenger:account:{keyed}:").Affects("messenger:42"));
+            Check(new RealtimeEvent(kind, Scope: "gvoice:").Affects("gvoice:k1:t.1") && new RealtimeEvent(kind).Affects($"messenger:account:{keyed}:42"));
+        }
+        Console.WriteLine("PASS A connection's event concerns its own account's conversations, every number's for Google Voice's own scope and everything for none");
+        await RemovedAccountAsync();
         await UnknownMessengerSlotAsync(root, protector, messenger);
         await UnknownInstagramSlotAsync(root, protector, instagram);
         var discovery = new RefusingDiscovery();
@@ -702,6 +746,32 @@ internal static class MultipleAccountChecks
         try { await action(); }
         catch (Exception failure) when (failure is ArgumentException or BackendException) { return; }
         throw new Exception("Cross-account operation was accepted.");
+    }
+
+    // An account whose helper is not running has no disconnect of its own to tell, and nothing after its removal would say it went.
+    private static async Task RemovedAccountAsync()
+    {
+        await using var set = await AccountSet.OpenAsync();
+        var added = await set.Pool.AddAsync("messenger");
+        var scope = added.Scope.ToString();
+        var heard = new System.Collections.Concurrent.ConcurrentQueue<RealtimeEvent>();
+        using var stop = new CancellationTokenSource();
+        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        IRealtimeFeed Hold(ProviderAccounts.Account account, IRealtimeFeed own) { if (account.Scope.ToString() == scope) taken.TrySetResult(); return new IdleFeed(); }
+        var running = set.Pool.Over(new IdleFeed(), Hold).RunAsync((change, _) => { heard.Enqueue(change); return Task.CompletedTask; }, stop.Token);
+        try
+        {
+            await Within(taken.Task);
+            await set.Pool.RemoveAsync(added.Registration.Key);
+            await Until(() => heard.Any(change => change.Scope == scope), "a removed account's end being said");
+            Check(heard.Single() is { Kind: RealtimeKind.Disconnected }, "a removed account's end was not one disconnect under its own scope");
+        }
+        finally
+        {
+            stop.Cancel();
+            try { await running; } catch (OperationCanceledException) { }
+        }
+        Console.WriteLine("PASS An account removed while its helper is not running is said Disconnected once under its own scope");
     }
 
     // An account added while typing is watched gets a watch of its own, and removing it ends that watch with its timer,

@@ -60,7 +60,8 @@ internal sealed partial class ProviderAccounts
     /// <paramref name="original"/> (Google Voice's and Hermes'). Each account's feed runs as
     /// <paramref name="hold"/> gives it (the server's gates; null when its service does not run here), under the
     /// account's scope, and is said and run again when it fails (CompositeRealtimeFeed.KeepRunningAsync). An account
-    /// that joins gets a feed of its own, and one removed has its feed stopped.
+    /// that joins gets a feed of its own, and one removed has its feed stopped and is said disconnected, since its feed
+    /// tells nothing on being stopped and no other account's connection speaks for it.
     /// </summary>
     internal IRealtimeFeed Over(IRealtimeFeed original, Func<Account, IRealtimeFeed, IRealtimeFeed?> hold, TimeSpan? rerun = null) =>
         new AccountFeed(this, original, hold, rerun);
@@ -94,6 +95,7 @@ internal sealed partial class ProviderAccounts
                         try { await pumps[scope].Task; } catch (OperationCanceledException) { }
                         pumps[scope].Stop.Dispose();
                         pumps.Remove(scope);
+                        await Deliver(new(RealtimeKind.Disconnected, Scope: scope), stop.Token);
                     }
                     foreach (var account in accounts.Where(a => !pumps.ContainsKey(a.Scope.ToString())))
                     {

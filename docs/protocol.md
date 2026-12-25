@@ -41,7 +41,9 @@ Words with a meaning of their own in this project, such as [replica](GLOSSARY.md
 
 - **Connection**: one WebSocket between one client and one server, from the upgrade to the close.
 - **Scope**: the prefix of conversation ids that one account's connection to its service owns: `google-direct:`,
-  `messenger:`, `instagram:`, `hermes:`, or `gvoice:<key>:` for each Google Voice account.
+  `messenger:`, `instagram:`, `hermes:`, or `gvoice:<key>:` for each Google Voice account. A second account of one
+  service has its own, `messenger:account:<key>:`. It begins with the first account's scope, which doesn't own its
+  conversations.
 - **Epoch**: a string that names one run of a server's event log, or one life of its shared-state store. A number
   counted under one epoch means nothing under another.
 - **Client operation id** (`clientOpId`): a string a client makes for one action a person took, used by the server to
@@ -1957,7 +1959,7 @@ read).
 | `ids` | string[] | no | The conversations or messages it concerns. |
 | `isNewMessage` | boolean | no | A message arrived, rather than one changing. |
 | `receivedAt` | date | no | When the server received it. A server sets it on every event it sends; a client judges a replayed message by it. |
-| `scope` | string | no | The account's scope, for a connection event. |
+| `scope` | string | no | The account's scope, for a connection event. An added account that is removed ends with `disconnected` under its own. |
 | `receiptOnly` | boolean | no | Only read or delivery marks changed. |
 | `signInOnly` | boolean | no | Only the sign-in was refused; the pairing stands. |
 | `isHistory` | boolean | no | It came from a history fill, not live. |
@@ -1985,7 +1987,7 @@ log it.
 | `hermes` | object | no | `address` (may be null) and `agents`, each with `name`, `title`, `status` and `hasKey`. Never a key. An older server also sends `canConfigure`, always false, which a client ignores. |
 
 The scope prefixes are `google-direct:`, `messenger:`, `instagram:`, `hermes:`, and `gvoice:` followed by the Voice
-account's key and a colon.
+account's key and a colon. An added account's is its service's prefix, `account:`, its key and a colon.
 
 | ScopeState | Type | Required | Meaning |
 | --- | --- | --- | --- |

@@ -59,10 +59,9 @@ public static class ServiceTags
 
     /// <summary>
     /// Whether a conversation belongs to an ended prefix from <see cref="EndedPrefixes"/>: a service's own prefix is
-    /// its first account's, which an added account's conversations share but aren't part of.
+    /// its first account's, which an added account's conversations share but aren't part of (<see cref="ConnectionScope.Covers"/>).
     /// </summary>
-    public static bool EndedOwns(string prefix, string id) =>
-        id.StartsWith(prefix, StringComparison.Ordinal) && (AccountNamespace.KeyOf(prefix) is not null || AccountNamespace.KeyOf(id) is null);
+    public static bool EndedOwns(string prefix, string id) => ConnectionScope.Covers(prefix, id);
 
     /// <summary>
     /// What a log line may say about an id no service owns: its leading word and colon when that is a short word of
