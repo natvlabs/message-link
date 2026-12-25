@@ -18,7 +18,7 @@ public sealed partial class MainWindow
         try { settingsView.ShowScreen(NotificationOptionsView.Title, ScreenCard(new NotificationOptionsView(Notifications, NotificationServiceRows(), AppWindow.Id)), () =>
             {
                 NotificationOptionsView.LogOptions(Notifications);
-                Services.NotificationSoundPlayer.Sweep(Notifications.Options);
+                Notifications.SweepSounds();
             }); }
         catch (Exception e) { Services.AppLog.Write($"notification options failed error={e.GetType().Name}"); }
     }

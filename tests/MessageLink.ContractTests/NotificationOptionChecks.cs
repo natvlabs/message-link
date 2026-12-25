@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MessageLink.App.Services;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
@@ -74,7 +75,7 @@ internal static class NotificationOptionChecks
             f.Backend.Chats[chat.Id] = chat with { Preview = f.Backend.Messages[(chat.Id, "m")] };
             f.Preferences.Options = NotificationOptions.Default.WithService("Messenger", false);
             var observer = await f.ObserverAsync();
-            Check(!await observer.RemindAsync(f.Backend.Chats[chat.Id], DateTimeOffset.UtcNow) && f.Presenter.Shown.Count == 0);
+            Check(await observer.RemindAsync(f.Backend.Chats[chat.Id], DateTimeOffset.UtcNow) == ReminderOutcome.Off && f.Presenter.Shown.Count == 0);
             Check(observer.DeliverySummary.Contains("reminder not shown (service off)"));
         });
 
@@ -207,8 +208,170 @@ internal static class NotificationOptionChecks
             }
         });
 
-        // The file's shape, through the serializer NotificationOptionsStore writes and reads with. The store adds only
-        // the temp-file rename and "a file that throws here loads as the defaults".
+        // The person's own choice is unknown then, so a notification says as little as they could have asked for.
+        await Test("Notification options that cannot be read hide what a notification says, and only a file never written loads the defaults", async () =>
+        {
+            using var folder = new ScratchFolder();
+            var path = folder.PathOf("notification-options.json");
+            Check(new NotificationOptionsStore(path).Load() == NotificationOptions.Default);
+            Check(new NotificationOptionsStore(Path.Combine(folder.PathOf("never made"), "notification-options.json")).Load() == NotificationOptions.Default);
+            foreach (var damaged in new[] { "{ not json", "[]", "" })
+            {
+                File.WriteAllText(path, damaged);
+                Check(new NotificationOptionsStore(path).Load() is { Detail: NotificationDetail.None, SenderPhoto: false });
+            }
+            File.WriteAllText(path, NotificationOptions.Default.ToJson());
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var held = new NotificationOptionsStore(path).Load();
+                Check(held is { Detail: NotificationDetail.None, SenderPhoto: false });
+                // As the notification itself says it.
+                var f = new Fixture();
+                var chat = f.Add(f.Backend.Chat with { Id = "messenger:a", Network = "Messenger", Title = "Synthetic chat" }, "Synthetic hello");
+                f.Preferences.Options = held;
+                await (await f.ObserverAsync()).ObserveAsync(new(RealtimeKind.MessageChanged, chat.Id, ["m"]), default);
+                Check(f.Presenter.Shown.Single() is { Title: "Message Link", Preview: "New message", Photo: null });
+            }
+            Check(new NotificationOptionsStore(path).Load() is { Detail: NotificationDetail.SenderAndMessage, SenderPhoto: true });
+        });
+
+        await Test("The first change after options that could not be read keeps the choices the file holds, or a copy of it", () =>
+        {
+            using var folder = new ScratchFolder();
+            var path = folder.PathOf("notification-options.json");
+            var copy = path + ".unreadable";
+            var chosen = NotificationOptions.Default.WithService("Messenger", false).WithSound("Instagram", NotificationSound.Mail).WithCustomSound("Hermes", "mine.wav") with
+                { Detail = NotificationDetail.SenderOnly };
+
+            // Read wrong at the start and readable by the first change: the change goes onto what it holds, and what stood in for it does not.
+            var torn = true;
+            string Read(string file) => torn ? "{ not json" : File.ReadAllText(file);
+            File.WriteAllText(path, chosen.ToJson());
+            var store = new NotificationOptionsStore(path, Read);
+            var standIn = store.Load();
+            Check(store.Unreadable && standIn.Detail == NotificationDetail.None);
+            torn = false;
+            var kept = store.Save(standIn.WithService("Google Messages", false).WithSound("Instagram", NotificationSound.None))!;
+            foreach (var options in new[] { kept, new NotificationOptionsStore(path).Load() })
+                Check(options is { Detail: NotificationDetail.SenderOnly, SenderPhoto: true } && options.Off.SetEquals(["Messenger", "Google Messages"]) &&
+                    options.SoundFor("Instagram") == NotificationSound.None && options.CustomSoundFor("Hermes") == "mine.wav");
+            Check(!store.Unreadable && !File.Exists(copy));
+            // Read from here on: a choice is saved as it is given.
+            Check(store.Save(kept with { Detail = NotificationDetail.SenderAndMessage }) is { Detail: NotificationDetail.SenderAndMessage });
+
+            // A choice made meanwhile is the person's, over the file's.
+            torn = true;
+            standIn = store.Load();
+            torn = false;
+            Check(store.Save(standIn with { Detail = NotificationDetail.SenderAndMessage, SenderPhoto = true }) is { Detail: NotificationDetail.SenderAndMessage, SenderPhoto: true } both && both.Off.Count == 2);
+
+            // Damaged for good: kept beside, and hidden details stay hidden until that is what is changed.
+            File.WriteAllText(path, "{ not json");
+            store = new NotificationOptionsStore(path);
+            standIn = store.Load();
+            Check(File.ReadAllText(path) == "{ not json" && !File.Exists(copy));
+            Check(store.Save(standIn.WithService("Messenger", false)) is { Detail: NotificationDetail.None, SenderPhoto: false } && File.ReadAllText(copy) == "{ not json" && !store.Unreadable);
+            Check(new NotificationOptionsStore(path).Load() is { Detail: NotificationDetail.None, SenderPhoto: false } saved && saved.Off.SetEquals(["Messenger"]));
+
+            // One that can neither be read nor copied is not replaced, and the change says it was not saved.
+            File.WriteAllText(path, chosen.ToJson());
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                torn = true;
+                store = new NotificationOptionsStore(path, Read);
+                Check(store.Save(store.Load().WithService("Messenger", false)) is null && store.Unreadable);
+            }
+            Check(File.ReadAllText(path) == chosen.ToJson());
+            return Task.CompletedTask;
+        });
+
+        // What stood in for the options names no sound, and neither does what is saved from it: only the file, or the copy kept of it, still says which are used.
+        await Test("No sound is deleted while the options that name them could not be read, nor while only a copy of those options is kept", () =>
+        {
+            foreach (var how in new[] { "recovered", "copied", "gone" })
+            {
+                using var folder = new ScratchFolder();
+                string path = folder.PathOf("notification-options.json"), copy = path + ".unreadable";
+                var files = new NotificationSoundFiles(folder.PathOf("kept"));
+                var chosen = NotificationOptions.Default.WithCustomSound("Messenger", files.Keep(folder.Wave("a", "mine.wav", 1))!);
+                files.Keep(folder.Wave("a", "spare.wav", 2));
+                void Left(string when, params string[] names)
+                {
+                    var here = Directory.GetFiles(folder.PathOf("kept")).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();
+                    if (!here.SequenceEqual(names)) throw new Exception($"{how}, {when}: kept {string.Join(", ", here)}");
+                }
+                var torn = true;
+                string Read(string file) => torn ? "{ not json" : File.ReadAllText(file);
+                File.WriteAllText(path, chosen.ToJson());
+
+                var store = new NotificationOptionsStore(path, Read);
+                var options = store.Load();
+                store.SweepSounds(files, options);
+                Left("not read", "mine.wav", "spare.wav");
+
+                if (how == "recovered") torn = false;
+                if (how == "gone") { File.Delete(path); torn = false; }
+                // The second change is made to what the first one saved.
+                foreach (var service in new[] { "Instagram", "Hermes" })
+                {
+                    options = store.Save(options.WithService(service, false))!;
+                    store.SweepSounds(files, options);
+                    if (how == "recovered") Left("saved onto the file", "mine.wav"); else Left("saved from what stood in", "mine.wav", "spare.wav");
+                }
+                Check(File.Exists(copy) == (how == "copied"));
+                if (how != "copied") continue;
+
+                // The next start reads what was saved, which still names no sound.
+                torn = false;
+                store = new NotificationOptionsStore(path, Read);
+                options = store.Load();
+                Check(!store.Unreadable && options.CustomSoundFor("Messenger") is null);
+                store.SweepSounds(files, options);
+                Left("started again", "mine.wav", "spare.wav");
+                // The copy put back in its place, with the sound it names still here.
+                File.Move(copy, path, true);
+                store = new NotificationOptionsStore(path, Read);
+                store.SweepSounds(files, store.Load());
+                Left("the copy put back", "mine.wav");
+            }
+            return Task.CompletedTask;
+        });
+
+        await Test("Two sounds with one file name are both kept, and the same sound chosen again is the one already here", () =>
+        {
+            using var folder = new ScratchFolder();
+            var files = new NotificationSoundFiles(folder.PathOf("kept"));
+            string first = folder.Wave("a", "alert.wav", 1), second = folder.Wave("b", "alert.wav", 2);
+            var options = NotificationOptions.Default.WithCustomSound("Google Messages", files.Keep(first)!).WithCustomSound("Messenger", files.Keep(second)!);
+            Check(options.CustomSoundFor("Google Messages") == "alert.wav" && options.CustomSoundFor("Messenger") == "alert (2).wav");
+            Check(File.ReadAllBytes(files.PathOf("alert.wav")).SequenceEqual(File.ReadAllBytes(first)) && File.ReadAllBytes(files.PathOf("alert (2).wav")).SequenceEqual(File.ReadAllBytes(second)));
+            Check(files.Keep(first) == "alert.wav" && files.Keep(second) == "alert (2).wav" && files.Kept(options).SequenceEqual(["alert (2).wav", "alert.wav"]));
+            // As long a name as is kept, still one that can be saved.
+            var longest = new string('n', 120) + ".wav";
+            string one = files.Keep(folder.Wave("a", longest, 3))!, other = files.Keep(folder.Wave("b", longest, 4))!;
+            Check(one != other && NotificationOptions.IsValidCustomSound(one) && NotificationOptions.IsValidCustomSound(other) && other.EndsWith(" (2).wav", StringComparison.Ordinal));
+            return Task.CompletedTask;
+        });
+
+        await Test("A sound whose name differs only in capitals is on the list Sounds and privacy chooses from", () =>
+        {
+            using var folder = new ScratchFolder();
+            var files = new NotificationSoundFiles(folder.PathOf("kept"));
+            Check(files.Keep(folder.Wave("a", "Ping.wav", 1)) == "Ping.wav");
+            // The same sound under other capitals is the file here; another one is a file of its own.
+            Check(files.Keep(folder.Wave("b", "ping.wav", 1)) == "Ping.wav" && files.Keep(folder.Wave("c", "ping.wav", 2)) == "ping (2).wav");
+            // Saved under the wrong capitals before now.
+            var options = NotificationOptions.Default.WithCustomSound("Messenger", "ping.wav");
+            var kept = files.Kept(options);
+            Check(kept.SequenceEqual(["ping (2).wav", "Ping.wav"]) && NotificationSoundFiles.Listed(kept, options.CustomSoundFor("Messenger")) == "Ping.wav");
+            files.Sweep(options);
+            Check(files.Kept(options).SequenceEqual(["Ping.wav"]));
+            // One whose file has gone is still offered, as it was chosen.
+            Check(NotificationSoundFiles.Listed(files.Kept(options.WithCustomSound("Instagram", "gone.wav")), "gone.wav") == "gone.wav" && NotificationSoundFiles.Listed(kept, null) is null);
+            return Task.CompletedTask;
+        });
+
+        // The file's shape, through the serializer NotificationOptionsStore writes and reads with.
         await Test("Notification options are saved as service keys and words, survive a round trip and reject corrupt text", () =>
         {
             var voice = NotificationOptions.VoiceKey("gvoice:cccccccccccccccc");
@@ -232,7 +395,9 @@ internal static class NotificationOptionChecks
             loaded = NotificationOptions.FromJson("""{"off":["Messenger","+15550000003","Google Voice/1234"],"sounds":{"Mail":"mail","Instagram":"no-such-sound","Messenger":"mail"},"detail":"none","later":{"x":1}}""");
             Check(loaded.Off.SetEquals(["Messenger"]) && loaded.Sounds.Count == 1 && loaded.SoundFor("Messenger") == NotificationSound.Mail && loaded.Detail == NotificationDetail.None);
             loaded = NotificationOptions.FromJson("""{"detail":7,"off":"Messenger"}""");
-            Check(loaded.Off.Count == 0 && loaded.Sounds.Count == 0 && loaded.Detail == NotificationDetail.SenderAndMessage);
+            Check(loaded.Off.Count == 0 && loaded.Sounds.Count == 0 && loaded.Detail == NotificationDetail.None);
+            // How much to show, in a word this version doesn't know, shows nothing; a file from before the choice shows everything, as it did then.
+            Check(NotificationOptions.FromJson("""{"detail":"a_later_word"}""").Detail == NotificationDetail.None && NotificationOptions.FromJson("{}").Detail == NotificationDetail.SenderAndMessage);
             foreach (var corrupt in new[] { "{not json", "[]", "\"text\"", "" })
             {
                 var threw = false;
@@ -247,6 +412,22 @@ internal static class NotificationOptionChecks
 
     private static void Check(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
     { if (!value) throw new Exception($"Notification option assertion failed at NotificationOptionChecks.cs:{line}"); }
+
+    private sealed class ScratchFolder : IDisposable
+    {
+        private readonly string root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "nb-option-file-checks-" + Guid.NewGuid().ToString("N"))).FullName;
+        public string PathOf(string name) => Path.Combine(root, name);
+        // The shortest thing kept as a sound: a WAV header's marks, and bytes of its own.
+        public string Wave(string from, string name, byte fill)
+        {
+            var path = Path.Combine(Directory.CreateDirectory(PathOf(from)).FullName, name);
+            var bytes = Enumerable.Repeat(fill, 64).ToArray();
+            "RIFF"u8.CopyTo(bytes); "WAVE"u8.CopyTo(bytes.AsSpan(8));
+            File.WriteAllBytes(path, bytes);
+            return path;
+        }
+        public void Dispose() => Directory.Delete(root, true);
+    }
 
     private sealed class Fixture
     {

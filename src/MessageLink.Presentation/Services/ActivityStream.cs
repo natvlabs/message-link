@@ -532,8 +532,10 @@ public sealed class ActivityStream(IMessagePeek peek, IAccessTokenStore tokens, 
             RealtimeKind.Disconnected => ActivityKind.Disconnected,
             _ => ActivityKind.SignInNeeded,
         };
-        // The same rule as NotificationObserver, on the same four kinds: a reconnect or a resync makes what it replays
-        // backfill on that connection only.
+        // On the same four kinds as NotificationObserver, a reconnect or a resync makes what it replays backfill on that
+        // connection only. On purpose by when this window hears of it, not by the server's time as the notifier goes: the
+        // console gathers each conversation's backfill into one catch-up line, and what followed a reconnect replayed late
+        // would print line by line as if it were live.
         if (change.Scope is { } connected) connectedAt[connected] = at;
         else { connectedAt.Clear(); connectedEverywhere = at; }
         // A resync moves the since and is not a line of its own.

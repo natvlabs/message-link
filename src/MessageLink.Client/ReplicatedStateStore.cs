@@ -453,28 +453,41 @@ internal sealed class ReplicatedStateStore : IPrivateStateStore, ICompactableSto
         return added;
     }
 
-    public async Task DeleteAsync(string key, CancellationToken cancellationToken = default)
+    public Task DeleteAsync(string key, CancellationToken cancellationToken = default) => DeleteAsync(key, null, null, cancellationToken);
+
+    /// <summary>
+    /// A delete of a last-writer-wins row made from the value read at <paramref name="rev"/> (<see cref="ReadWithRevAsync"/>), as
+    /// <see cref="WriteIfAsync"/> writes one: false, with nothing done, when the row here has moved on since, and the server's row is
+    /// taken back when it has moved on there. A row the server has not given a rev (0) goes as <see cref="WriteAfterPendingAsync"/> does.
+    /// </summary>
+    internal Task<bool> DeleteIfAsync(string key, long rev, string? epoch, CancellationToken cancellationToken = default) => DeleteAsync(key, rev, epoch, cancellationToken);
+
+    private async Task<bool> DeleteAsync(string key, long? ifRev, string? ifEpoch, CancellationToken cancellationToken)
     {
         using var writes = Writing(key);
         var category = await SharedAsync(key, null, cancellationToken).ConfigureAwait(false);
         var shared = category is not null;
+        bool deleted;
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await Task.Run(() =>
+            deleted = await Task.Run(() =>
             {
                 var connection = Held();
                 using var transaction = connection.BeginTransaction();
+                if (ifRev is { } read && (Scalar(connection, transaction, "SELECT rev FROM rows WHERE key = $key", ("$key", key)) is long now ? now : 0) != read) return false;
                 // A row the server has a rev for keeps it, as a delete, so an older value of it arriving later is known
                 // to be older.
                 if (shared) Execute(connection, transaction, "UPDATE rows SET payload = NULL WHERE key = $key AND rev > 0", ("$key", key));
                 Execute(connection, transaction, shared ? "DELETE FROM rows WHERE key = $key AND rev = 0" : "DELETE FROM rows WHERE key = $key", ("$key", key));
-                if (shared) Queue(connection, transaction, key, null, category!, null);
+                if (shared) Queue(connection, transaction, key, null, category!, null, ifRev == 0 ? AfterPending : ifRev, ifRev > 0 ? ifEpoch : null);
                 transaction.Commit();
+                return true;
             }, cancellationToken).ConfigureAwait(false);
         }
         finally { ReleaseGate(); }
-        if (shared) Want(ref flushWanted);
+        if (deleted && shared) Want(ref flushWanted);
+        return deleted;
     }
 
     /// <summary>

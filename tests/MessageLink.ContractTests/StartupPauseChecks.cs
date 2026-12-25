@@ -147,7 +147,7 @@ internal static class StartupPauseChecks
         // A snooze that ends during a pause is reminded, silently, rather than dropped.
         f.Store.Record = null;
         var chat = f.Backend.Chat with { UnreadCount = 1, Preview = f.Backend.Message };
-        Check(await observer.RemindAsync(chat, DateTimeOffset.UtcNow) && f.Presenter.Shown == 2 && f.Presenter.Last is { Silent: true, Attribution: "Snoozed reminder" });
+        Check(await observer.RemindAsync(chat, DateTimeOffset.UtcNow) == ReminderOutcome.Shown && f.Presenter.Shown == 2 && f.Presenter.Last is { Silent: true, Attribution: "Snoozed reminder" });
         Console.WriteLine("PASS A snooze reminder due during a pause arrives silently");
 
         pause.Resume();

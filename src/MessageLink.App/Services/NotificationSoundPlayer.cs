@@ -24,54 +24,13 @@ internal static class NotificationSoundPlayer
     [DllImport("ntdll.dll")]
     private static extern int NtQueryWnfStateData(ref ulong name, nint type, nint scope, out uint changeStamp, out uint buffer, ref uint size);
 
-    private const long MaximumBytes = 2 * 1024 * 1024;
-    private static string Folder => AppPaths.Combine("NotificationSounds");
+    // The person's own sounds.
+    internal static NotificationSoundFiles Files => new(AppPaths.Combine("NotificationSounds"));
 
     private static string? FilePath(NotificationSound sound, string? custom) => sound == NotificationSound.Custom
-        ? NotificationOptions.IsValidCustomSound(custom) ? Path.Combine(Folder, custom!) : null
+        ? NotificationOptions.IsValidCustomSound(custom) ? Files.PathOf(custom!) : null
         : NotificationOptions.AppSoundFile(sound) is { } own ? Path.Combine(AppContext.BaseDirectory, "Assets", "Sounds", own)
         : NotificationOptions.SoundFile(sound) is { } file ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Media", file) : null;
-
-    // The person's own sounds: what is in the folder, and what the options name even if its file has gone.
-    internal static IReadOnlyList<string> KeptFiles(NotificationOptions options)
-    {
-        var onDisk = Directory.Exists(Folder) ? Directory.EnumerateFiles(Folder).Select(Path.GetFileName).Where(NotificationOptions.IsValidCustomSound).Select(name => name!) : [];
-        return [.. onDisk.Concat(options.CustomSoundFiles).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
-    }
-
-    // A copy in the data folder, so the sound still plays after the original moves. Null when it isn't a WAV file of a usable size.
-    internal static string? Keep(string source)
-    {
-        var info = new FileInfo(source);
-        if (!info.Exists || info.Length is < 44 or > MaximumBytes) return Refused("size");
-        var bytes = File.ReadAllBytes(source);
-        if (!bytes.AsSpan(0, 4).SequenceEqual("RIFF"u8) || !bytes.AsSpan(8, 4).SequenceEqual("WAVE"u8)) return Refused("format");
-        var stem = Path.GetFileNameWithoutExtension(source);
-        var name = (stem.Length > 96 ? stem[..96] : stem) + ".wav";
-        if (!NotificationOptions.IsValidCustomSound(name)) return Refused("name");
-        Directory.CreateDirectory(Folder);
-        File.WriteAllBytes(Path.Combine(Folder, name), bytes);
-        AppLog.Write($"notification sound chosen outcome=kept bytes={bytes.Length}");
-        return name;
-    }
-
-    private static string? Refused(string reason)
-    {
-        AppLog.Write($"notification sound chosen outcome=refused reason={reason}");
-        return null;
-    }
-
-    // As the screen closes, so nothing stays on this PC that no service uses.
-    internal static void Sweep(NotificationOptions options)
-    {
-        var used = options.CustomSoundFiles.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            if (!Directory.Exists(Folder)) return;
-            foreach (var path in Directory.EnumerateFiles(Folder).Where(path => !used.Contains(Path.GetFileName(path))).ToList()) File.Delete(path);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { AppLog.Write($"notification sound sweep failed error={e.GetType().Name}"); }
-    }
 
     // Windows finds an event's name in the same sound scheme as a notification's, and plays nothing for one the scheme has
     // left empty, as the notification would. One sound replaces the one before it.

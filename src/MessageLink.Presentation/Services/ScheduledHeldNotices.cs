@@ -28,15 +28,18 @@ public sealed class ScheduledHeldNotices
 
     private async Task TellAsync()
     {
-        try
+        var now = clock.GetUtcNow();
+        // Conversations that can't be read now: each is asked for once a look, however many of its messages are held, and again at the schedule's next change.
+        var unreadable = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in sends.All.Where(item => Tellable(item, now) && !told.Contains(item.Id)).ToArray())
         {
-            var now = clock.GetUtcNow();
-            foreach (var item in sends.All.Where(item => Tellable(item, now) && !told.Contains(item.Id)).ToArray())
+            if (unreadable.Contains(item.ChatId)) continue;
+            try
             {
                 var chat = await chats.GetChatAsync(item.ChatId);
                 if (await observer.ScheduledHeldAsync(chat, item.Id)) told.Add(item.Id);
             }
+            catch (Exception) { unreadable.Add(item.ChatId); }
         }
-        catch (Exception) { /* A conversation that can't be read yet: the next change of the schedule asks again. */ }
     }
 }

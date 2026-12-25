@@ -617,7 +617,7 @@ internal static class NotificationChecks
             var newer = fixture.Backend.Message with { Id = "newer", Text = "Arrived while snoozed" };
             fixture.Backend.Chat = fixture.Backend.Chat with { UnreadCount = 3, Preview = newer };
             var observer = new NotificationObserver(fixture.Backend, fixture.Backend, fixture.Backend, fixture.Tokens, fixture.Store, fixture.Presenter, new());
-            Check(await observer.RemindAsync(fixture.Backend.Chat, DateTimeOffset.UtcNow));
+            Check(await observer.RemindAsync(fixture.Backend.Chat, DateTimeOffset.UtcNow) == ReminderOutcome.Shown);
             Check(fixture.Presenter.Shown == 1 && fixture.Presenter.Last?.Preview == "Arrived while snoozed");
             // Its own identity, so the reminder is not swallowed as a repeat of the notification already shown.
             Check(fixture.Store.Record!.MessageId == "newer" && fixture.Store.Record.Id != fixture.Id);
@@ -632,21 +632,127 @@ internal static class NotificationChecks
             var until = DateTimeOffset.UtcNow.AddMinutes(-1);
             NotificationObserver Started() => new(fixture.Backend, fixture.Backend, fixture.Backend, fixture.Tokens, store, fixture.Presenter, new(), null, fixture.Scopes);
             fixture.Backend.Chat = fixture.Backend.Chat with { UnreadCount = 1, Preview = fixture.Backend.Message with { Id = "c:preview:first" } };
-            Check(await Started().RemindAsync(fixture.Backend.Chat, until));
+            Check(await Started().RemindAsync(fixture.Backend.Chat, until) == ReminderOutcome.Shown);
             fixture.Backend.Chat = fixture.Backend.Chat with { UnreadCount = 2, Preview = fixture.Backend.Message with { Id = "c:preview:second" } };
-            Check(!await Started().RemindAsync(fixture.Backend.Chat, until) && fixture.Presenter.Shown == 1);
+            Check(await Started().RemindAsync(fixture.Backend.Chat, until) == ReminderOutcome.AlreadyShown && fixture.Presenter.Shown == 1);
             // Nor when the newest message is another account's (a merged conversation's other member).
             fixture.Scopes.Scope = "synthetic-other-owner";
-            Check(!await Started().RemindAsync(fixture.Backend.Chat, until) && fixture.Presenter.Shown == 1);
+            Check(await Started().RemindAsync(fixture.Backend.Chat, until) == ReminderOutcome.AlreadyShown && fixture.Presenter.Shown == 1);
             // A second snooze of the conversation is reminded a second time.
-            Check(await Started().RemindAsync(fixture.Backend.Chat, until.AddHours(1)) && fixture.Presenter.Shown == 2);
+            Check(await Started().RemindAsync(fixture.Backend.Chat, until.AddHours(1)) == ReminderOutcome.Shown && fixture.Presenter.Shown == 2);
         });
         await Test("A conversation read before its moment is never reminded", async () =>
         {
             var fixture = await Fixture.CreateAsync(); fixture.Store.Record = null;
             fixture.Backend.Chat = fixture.Backend.Chat with { UnreadCount = 0, Preview = fixture.Backend.Message };
             var observer = new NotificationObserver(fixture.Backend, fixture.Backend, fixture.Backend, fixture.Tokens, fixture.Store, fixture.Presenter, new());
-            Check(!await observer.RemindAsync(fixture.Backend.Chat, DateTimeOffset.UtcNow) && fixture.Presenter.Shown == 0);
+            Check(await observer.RemindAsync(fixture.Backend.Chat, DateTimeOffset.UtcNow) == ReminderOutcome.Nothing && fixture.Presenter.Shown == 0);
+        });
+        // Marked unread by hand with nothing unread on the service: the mark is what they asked to be reminded of. A merged conversation whose member
+        // carries the mark says the same in its own row.
+        await Test("A conversation marked unread is reminded though its service counts nothing unread, and one read since is not", async () =>
+        {
+            foreach (var (marked, unread, shown, says) in new[] { (true, 0, true, "Snoozed reminder"), (true, 3, true, "Snoozed reminder · 3 unread"), (false, 0, false, "") })
+            {
+                var fixture = await Fixture.CreateAsync(); fixture.Store.Record = null;
+                fixture.Backend.Chat = fixture.Backend.Chat with { UnreadCount = unread, IsMarkedUnread = marked, Preview = fixture.Backend.Message };
+                var profile = (await NotificationIdentity.ProfileAsync(fixture.Tokens))!;
+                await fixture.Snoozes.SetAsync(profile, "c", DateTimeOffset.UtcNow.AddMinutes(-1));
+                var observer = new NotificationObserver(fixture.Backend, fixture.Backend, fixture.Backend, fixture.Tokens, fixture.Store, fixture.Presenter, new());
+                var service = new NotificationSnoozeService(fixture.Snoozes, fixture.Backend, observer, fixture.Tokens);
+                await service.DeliverDueAsync();
+                if (fixture.Presenter.Shown != (shown ? 1 : 0)) throw new Exception($"marked={marked} unread={unread}: shown {fixture.Presenter.Shown}");
+                Check(!shown || fixture.Presenter.Last!.Attribution == says);
+                // Spent either way: a second look raises nothing.
+                await service.DeliverDueAsync();
+                Check(fixture.Presenter.Shown == (shown ? 1 : 0) && await fixture.Snoozes.GetAsync(profile, "c") is null && fixture.Backend.Reads == 0);
+            }
+        });
+        await Test("A merged conversation is reminded for one member marked unread, and Instagram is never read for a mark alone", async () =>
+        {
+            var fixture = await Fixture.CreateAsync();
+            var store = new MappedStore();
+            var a = fixture.Backend.Chat with { Id = "messenger:a", Network = "Messenger", UnreadCount = 0, Participants = [new("synthetic-a", "Synthetic")],
+                Preview = fixture.Backend.Message with { Id = "a1", ChatId = "messenger:a" } };
+            var b = a with { Id = "instagram:b", Network = "Instagram", AccountId = "second", Preview = null };
+            var merges = new MergedConversations(new PrivateState(new MemoryState(), fixture.Tokens));
+            var mergedId = await merges.MergeAsync("Synthetic linked person", [a, b]);
+            // Any history read throws (Backend.GetMessagesAsync), so a reminder shown came from the row alone.
+            var observer = new NotificationObserver(fixture.Backend, fixture.Backend, fixture.Backend, fixture.Tokens, store, fixture.Presenter, new(), merges);
+            async Task<bool> RemindedAsync(ChatSummary chat) => await observer.RemindAsync(chat, DateTimeOffset.UtcNow) == ReminderOutcome.Shown;
+            Check(!await RemindedAsync(merges.Summary(mergedId)) && fixture.Presenter.Shown == 0);
+            merges.Observe([a with { IsMarkedUnread = true }]);
+            Check(await RemindedAsync(merges.Summary(mergedId)) && fixture.Presenter is { Shown: 1, Last: { Title: "Synthetic linked person", Attribution: "Snoozed reminder" } });
+            var mine = fixture.Backend.Message with { ChatId = b.Id, IsOutgoing = true };
+            Check(!await RemindedAsync(b with { IsMarkedUnread = true, Preview = mine }) && fixture.Presenter.Shown == 1);
+        });
+        // One snooze is every PC's, and the PC whose notifications are off gets to it first: it leaves it for one that can show it, says so once, and ends
+        // it only when nothing has in half an hour.
+        foreach (var how in new[] { "every notification", "that service" })
+            await Test($"A PC with {how} off leaves a due snooze for another PC to remind of", async () =>
+            {
+                var fixture = await Fixture.CreateAsync();
+                fixture.Backend.Chat = fixture.Backend.Chat with { Network = "Messenger", UnreadCount = 1, Preview = fixture.Backend.Message };
+                var profile = (await NotificationIdentity.ProfileAsync(fixture.Tokens))!;
+                var clock = new ManualClock(DateTimeOffset.UtcNow);
+                var reads = 0;
+                var preferences = how == "that service" ? new NotificationPreferences { Options = NotificationOptions.Default.WithService("Messenger", false) }
+                    : new NotificationPreferences { Enabled = false };
+                Presenter offShown = new(), onShown = new();
+                var off = new NotificationSnoozeService(fixture.Snoozes, new CountingChatReader(fixture.Backend, () => reads++),
+                    new NotificationObserver(fixture.Backend, fixture.Backend, fixture.Backend, fixture.Tokens, new MappedStore(), offShown, preferences), fixture.Tokens, clock: clock);
+                var on = new NotificationSnoozeService(fixture.Snoozes, fixture.Backend,
+                    new NotificationObserver(fixture.Backend, fixture.Backend, fixture.Backend, fixture.Tokens, new MappedStore(), onShown, new()), fixture.Tokens, clock: clock);
+                var awake = new List<string>();
+                off.Cleared += (_, id) => awake.Add(id);
+
+                await fixture.Snoozes.SetAsync(profile, "c", clock.GetUtcNow());
+                for (var pass = 0; pass < 3; pass++) { Check(await off.DeliverDueAsync() == 0); clock.Advance(TimeSpan.FromSeconds(30)); }
+                Check(await fixture.Snoozes.GetAsync(profile, "c") is not null && reads == 1 && awake.SequenceEqual(["c"]));
+                Check(await on.DeliverDueAsync() == 1 && onShown.Shown == 1 && await fixture.Snoozes.GetAsync(profile, "c") is null);
+                Check(await off.DeliverDueAsync() == 0 && offShown.Shown == 0);
+
+                // Turned on since: a moment this PC let pass is not raised late.
+                await fixture.Snoozes.SetAsync(profile, "c", clock.GetUtcNow());
+                await off.DeliverDueAsync();
+                preferences.Enabled = true; preferences.Options = NotificationOptions.Default;
+                clock.Advance(TimeSpan.FromMinutes(29));
+                Check(await off.DeliverDueAsync() == 0 && await fixture.Snoozes.GetAsync(profile, "c") is not null);
+                clock.Advance(TimeSpan.FromMinutes(2));
+                Check(await off.DeliverDueAsync() == 0 && offShown.Shown == 0 && await fixture.Snoozes.GetAsync(profile, "c") is null && reads == 2);
+                // The next one is asked about afresh.
+                await fixture.Snoozes.SetAsync(profile, "c", clock.GetUtcNow());
+                Check(await off.DeliverDueAsync() == 1 && offShown.Shown == 1);
+            });
+        await Test("A reminder ends only the snooze it was for, not one set for later meanwhile", async () =>
+        {
+            foreach (var moved in new[] { false, true })
+            {
+                var fixture = await Fixture.CreateAsync();
+                var a = fixture.Backend.Chat with { Id = "messenger:a", Network = "Messenger", UnreadCount = 1, Participants = [new("synthetic-a", "Synthetic")],
+                    Preview = fixture.Backend.Message with { ChatId = "messenger:a" } };
+                var merges = new MergedConversations(new PrivateState(new MemoryState(), fixture.Tokens));
+                var mergedId = await merges.MergeAsync("Synthetic linked person", [a, a with { Id = "instagram:b", Network = "Instagram", AccountId = "second" }]);
+                var profile = (await NotificationIdentity.ProfileAsync(fixture.Tokens))!;
+                DateTimeOffset due = DateTimeOffset.UtcNow.AddMinutes(-1), later = due.AddHours(6);
+                async Task SnoozeAsync(DateTimeOffset until)
+                {
+                    await fixture.Snoozes.SetAsync(profile, mergedId, until);
+                    await merges.SetAsync(mergedId, group => group with { SnoozedUntil = until });
+                }
+                await SnoozeAsync(due);
+                merges.Observe([a]);
+                fixture.Backend.Chats[mergedId] = merges.Summary(mergedId);
+                var observer = new NotificationObserver(fixture.Backend, fixture.Backend, fixture.Backend, fixture.Tokens, new MappedStore(), fixture.Presenter, new(), merges);
+                // Another device's choice lands while this reminder is being raised.
+                fixture.Backend.BeforePermission = () => moved ? SnoozeAsync(later) : Task.CompletedTask;
+                var service = new NotificationSnoozeService(fixture.Snoozes, fixture.Backend, observer, fixture.Tokens, merges);
+                var awake = 0;
+                service.Cleared += (_, _) => awake++;
+                Check(await service.DeliverDueAsync() == 1 && fixture.Presenter.Shown == 1);
+                DateTimeOffset? left = moved ? later : null;
+                Check(await fixture.Snoozes.GetAsync(profile, mergedId) == left && merges.Find(mergedId)!.SnoozedUntil == left && awake == (moved ? 0 : 1));
+            }
         });
         await Test("A reminder owed while the app was closed is delivered late, then spent", async () =>
         {
@@ -901,6 +1007,51 @@ internal static class NotificationChecks
                 });
             }
         });
+        // A PC that was away is given the services' own reconnects along with the messages, all minutes old. What came before a
+        // reconnect is the backlog it brought; what came after it is news, however late the PC hears of either.
+        await Test("A service's reconnect replayed late hides only what came before it, for messages and reactions", async () =>
+        {
+            foreach (var kind in new[] { RealtimeKind.Connected, RealtimeKind.Disconnected, RealtimeKind.AuthenticationRequired, RealtimeKind.ResyncRequired })
+                foreach (var scope in new[] { null, "c" })
+                {
+                    var f = await Fixture.CreateAsync();
+                    f.Backend.Chat = f.Backend.Chat with { Participants = [new("p", "Synthetic person", IsSelf: false)] };
+                    var observer = new NotificationObserver(f.Backend, f.Backend, f.Backend, f.Tokens, new MappedStore(), f.Presenter, new());
+                    DateTimeOffset now = DateTimeOffset.UtcNow, backlog = now.AddMinutes(-7), reconnected = now.AddMinutes(-6), after = now.AddMinutes(-5);
+                    await observer.ObserveAsync(new(RealtimeKind.Connected), default);
+                    await observer.ObserveAsync(new(RealtimeKind.Disconnected, ClientLink: true), default);
+                    await observer.ObserveAsync(new(kind, ReceivedAt: reconnected, Scope: scope), default);
+                    void Shown(int count, string what)
+                    {
+                        if (f.Presenter.Shown != count) throw new Exception($"{kind} {scope ?? "everywhere"}: {f.Presenter.Shown} shown, not {count}, after {what}");
+                    }
+                    async Task Message(string id, DateTimeOffset at, DateTimeOffset received)
+                    {
+                        f.Backend.Messages[("c", id)] = f.Backend.Message with { Id = id, Timestamp = at };
+                        await observer.ObserveAsync(new(RealtimeKind.MessageChanged, "c", [id], true, received), default);
+                    }
+                    await Message("backlog", backlog, reconnected);
+                    Shown(0, "the backlog");
+                    await Message("news", after, after);
+                    await Message("news", after, after);
+                    Shown(1, "the message that followed, given twice");
+                    Check(f.Presenter.Last is { Silent: true, Record.MessageId: "news" } && observer.DeliverySummary.Contains("silent (caught up 5 min late)"));
+                    f.Backend.Message = f.Backend.Message with { SenderId = "self", IsOutgoing = true };
+                    foreach (var at in new[] { backlog, after })
+                        await observer.ObserveAsync(new(RealtimeKind.MessageChanged, "c", ["m"], false, after, ReactionAdds: [new("m", "p", "👍", at)]), default);
+                    Shown(2, "a reaction before the reconnect and one after it");
+                }
+        });
+        // A server's clock ahead of this PC's must not hold back what arrives next.
+        await Test("A reconnect stamped ahead of this PC's clock hides nothing that arrives after it", async () =>
+        {
+            var f = await Fixture.CreateAsync(); f.Store.Record = null;
+            var observer = new NotificationObserver(f.Backend, f.Backend, f.Backend, f.Tokens, f.Store, f.Presenter, new());
+            await observer.ObserveAsync(new(RealtimeKind.Connected, ReceivedAt: DateTimeOffset.UtcNow.AddMinutes(5)), default);
+            f.Backend.Message = f.Backend.Message with { Timestamp = DateTimeOffset.UtcNow.AddSeconds(1) };
+            await observer.ObserveAsync(new(RealtimeKind.MessageChanged, "c", ["m"], true), default);
+            Check(f.Presenter.Shown == 1);
+        });
         await Test("A provider's own disconnect and a resync after the gap still keep a backlog from toasting", async () =>
         {
             foreach (var how in new[] { "provider", "resync" })
@@ -1054,12 +1205,14 @@ internal static class NotificationChecks
         public ValueTask<ChatMessage?> PeekAsync(string chatId, string messageId, CancellationToken cancellationToken = default) => ValueTask.FromResult<ChatMessage?>(Message);
         public int Sends, Reads; public string? ReadMessage; public Action? BeforeSend, BeforeResolve, OnRead;
         public int PermissionChecks;
+        public Func<Task>? BeforePermission;
         public bool CanRead = true, ReadFails;
         public Dictionary<string, ChatSummary> Chats = [];
         public Dictionary<(string Chat, string Message), ChatMessage> Messages = [];
         public ChatSummary Chat = new("c", "a", "Chat", "Network", "single", null, 1, false, false, false, false, null, null, [], null, null, ChatCapabilities.Unknown, [], 0);
         public ChatMessage Message = new("m", "c", "s", "Sender", DateTimeOffset.UtcNow, "1", "Text", "text", false, false, false, null, null, [], [], new(null, null, null, null, new Dictionary<string, bool?>()));
-        public Task<SendPermission> GetSendPermissionAsync(string chatId, CancellationToken cancellationToken = default) { PermissionChecks++; return Task.FromResult(new SendPermission(true, $"")); }
+        public async Task<SendPermission> GetSendPermissionAsync(string chatId, CancellationToken cancellationToken = default)
+        { PermissionChecks++; if (BeforePermission is { } before) await before(); return new SendPermission(true, $""); }
         public Task<SendReceipt> SendTextAsync(string chatId, string text, CancellationToken cancellationToken = default) { Sends++; BeforeSend?.Invoke(); return Task.FromResult(new SendReceipt(chatId, "pending")); }
         public Task<ChatMessage> ResolveMessageAsync(string chatId, string messageId, CancellationToken cancellationToken = default)
         { BeforeResolve?.Invoke(); return Task.FromResult(Messages.GetValueOrDefault((chatId, messageId)) ?? Message); }

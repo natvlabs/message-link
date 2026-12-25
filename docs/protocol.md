@@ -1245,7 +1245,7 @@ A `name` row is a JSON string, the name itself, trimmed and at most 128 characte
 | `Version` | integer | Always 1; a row of another version isn't read. |
 | `Profile` | string | The profile the row is filed under. |
 | `ChatId` | string | The conversation, which the key's digest can't give back. |
-| `Until` | string | When the reminder fires. A moment already past still counts until a client ends it. |
+| `Until` | string | When the reminder fires. A moment already past still counts until a client ends it. A client that ends the one it reminded of deletes the row with the `ifRev` it read, so a later one set meanwhile stays. |
 
 | `draft` row | Type | Meaning |
 | --- | --- | --- |

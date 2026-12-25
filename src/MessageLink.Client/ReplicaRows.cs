@@ -68,6 +68,26 @@ internal sealed class ReplicaRows : IDisposable
         finally { gate.Release(); }
     }
 
+    /// <summary>
+    /// Deletes a row only while it is one <paramref name="judged"/> accepts, here and, once this reaches it, on the server
+    /// (<see cref="ReplicatedStateStore.DeleteIfAsync"/>). True when no such row is left here, false when it is another by now.
+    /// </summary>
+    public async Task<bool> DeleteIfAsync(string key, Func<byte[], bool> judged, CancellationToken cancellationToken = default)
+    {
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var held = await LoadCoreAsync(cancellationToken).ConfigureAwait(false);
+            var (value, rev, epoch) = await replica.ReadWithRevAsync(key, cancellationToken).ConfigureAwait(false);
+            if (value is not null && (!judged(value) || !await replica.DeleteIfAsync(key, rev, epoch, cancellationToken).ConfigureAwait(false))) return false;
+            var next = new Dictionary<string, byte[]>(held, StringComparer.Ordinal);
+            next.Remove(key);
+            rows = next;
+            return true;
+        }
+        finally { gate.Release(); }
+    }
+
     private async ValueTask<Dictionary<string, byte[]>> LoadSlowAsync(CancellationToken cancellationToken)
     {
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -369,6 +389,10 @@ internal sealed class ReplicaChatSnoozes : IChatSnoozes, IChangingChatSnoozes, I
     public Task SetAsync(string profile, string chatId, DateTimeOffset? until, CancellationToken cancellationToken = default) =>
         rows.WriteAsync(SharedCategories.Snooze.KeyOf(profile, chatId), until is { } moment ? SharedRows.Snoozes.Encode(new ChatSnooze(profile, chatId, moment)) : null,
             cancellationToken);
+
+    /// <summary>Held to the row the moment was read from: this PC may not have heard yet that another device set a later one.</summary>
+    public Task<bool> EndAsync(ChatSnooze snooze, CancellationToken cancellationToken = default) =>
+        rows.DeleteIfAsync(SharedCategories.Snooze.KeyOf(snooze.Profile, snooze.ChatId), value => SharedRows.Snoozes.Decode(value)?.Until == snooze.Until, cancellationToken);
 
     public async Task<IReadOnlyList<ChatSnooze>> ListAsync(CancellationToken cancellationToken = default)
     {

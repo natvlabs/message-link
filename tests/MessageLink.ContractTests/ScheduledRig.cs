@@ -578,7 +578,15 @@ internal sealed class ScheduledRig : IDisposable
         public bool IsConnected(string chatId) => Connected;
         public bool IsScopeConnected(string scope) => Connected;
         public Task<Page<ChatSummary>> GetChatsAsync(string? olderThan = null, CancellationToken cancellationToken = default) => Task.FromResult(new Page<ChatSummary>([Summary], false, null, null));
-        public Task<ChatSummary> GetChatAsync(string chatId, CancellationToken cancellationToken = default) => Task.FromResult(Summary);
+        /// <summary>Conversations that cannot be read now, and every one asked for, in order.</summary>
+        public readonly HashSet<string> Unreadable = [];
+        public readonly List<string> Asked = [];
+        public Task<ChatSummary> GetChatAsync(string chatId, CancellationToken cancellationToken = default)
+        {
+            lock (Asked) Asked.Add(chatId);
+            return Unreadable.Contains(chatId) ? Task.FromException<ChatSummary>(new BackendException(BackendFailure.NotReady, $"Synthetic conversation is not known yet."))
+                : Task.FromResult(Summary with { Id = chatId });
+        }
         public Task<Page<ChatMessage>> GetMessagesAsync(string chatId, string? olderThan = null, CancellationToken cancellationToken = default) =>
             Task.FromResult(new Page<ChatMessage>(Page, false, null, null));
     }
