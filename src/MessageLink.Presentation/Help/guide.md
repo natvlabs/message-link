@@ -508,6 +508,10 @@ On Android, message notifications have **Reply**. Missed calls and voicemail don
 - **Remind me later** silences a chat until one reminder is due.
 - **Remind me about unread messages** (off by default) repeats every 15 minutes for up to a day until you read, mute or snooze. It stays quiet while you're using Message Link or away. Linked Voice calls and voicemail don't prolong text reminders.
 
+### When notifications go away {#when-notifications-go-away}
+
+On Windows, a message, missed call or voicemail notification goes away once Message Link hears that its chat was read, on any device. Reminders, reactions and reply problems stay. If you read a text in Google's own app, its notification may stay until you open Message Link.
+
 ### Pausing {#pausing-notifications}
 
 Pause or resume from the tray, Commands or **Sounds and privacy**. Pauses last one hour or until 8:00 AM tomorrow and survive restarts.

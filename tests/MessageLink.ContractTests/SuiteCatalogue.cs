@@ -41,6 +41,7 @@ internal static class SuiteCatalogue
         Of(ShellNoticeChecks.Run, 0.1),
         Of(ConnectionWarningChecks.RunAsync, 1.4),
         Of(NotificationChecks.RunAsync, 1.9),
+        Of(NotificationClearChecks.RunAsync, 0.4),
         Of(IncomingArchiveChecks.RunAsync, 0.1),
         Of(MediaChecks.RunAsync, 0.1),
         Of(MessageTextChecks.Run, 0.1),

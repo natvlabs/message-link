@@ -66,7 +66,7 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
         var record = await OpenAsync(id);
         if (record is null) return;
         if (DateTimeOffset.UtcNow - record.CreatedAt > TimeSpan.FromDays(7))
-        { await presenter.ShowResultAsync(record, "This notification action has expired. Open the conversation to continue."); return; }
+        { await ShowUnchangedAsync(record, "This notification action has expired. Open the conversation to continue."); return; }
         if (action == "mute")
         {
             if (record.IsTest) { await presenter.ShowResultAsync(record, "Test mute received. No conversation was changed."); return; }
@@ -75,7 +75,7 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
             // Until turned off, as for one conversation, replacing a timed mute still running.
             if (MergedConversations.IsMerged(target)) await merges!.SetMutedAsync(target, true, null);
             else if (localPreferences is not null) await localPreferences.SetAsync(record.Profile, target, ChatSetting.Muted, true);
-            else { await presenter.ShowResultAsync(record, "Open the conversation to mute its notifications."); return; }
+            else { await ShowUnchangedAsync(record, "Open the conversation to mute its notifications."); return; }
             Muted?.Invoke(this, target);
             await presenter.RemoveAsync(record.Id);
             return;
@@ -107,7 +107,7 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
             return;
         }
         if (action == "reply" && (!record.CanReply || string.IsNullOrWhiteSpace(text) || text.Length > 65536))
-        { await presenter.ShowResultAsync(record, "Reply not sent. Open the conversation to review the message."); return; }
+        { await ShowUnchangedAsync(record, "Reply not sent. Open the conversation to review the message."); return; }
         if (action == "read" && !record.CanRead) return;
         var claimed = await store.UpdateAsync(id, prior =>
         {
@@ -162,6 +162,14 @@ public sealed class NotificationActionRouter(INotificationStore store, IAccessTo
         if (!record.IsTest && stateAfter is NotificationActionState.Accepted or NotificationActionState.Complete)
         { await presenter.RemoveAsync(record.Id); return; }
         await presenter.ShowResultAsync(record, result);
+    }
+    // A result that leaves the record's states as they were. It stands in the message's place, so reading the conversation must not take it away: the record
+    // no longer says it is about a message (NotificationClearService).
+    private async Task ShowUnchangedAsync(NotificationRecord record, string status)
+    {
+        try { await store.UpdateAsync(record.Id, prior => (prior is null ? null : prior with { MessageAt = null }, true)); }
+        catch (Exception) { /* The result is shown all the same. A record that can't be written can't be read to clear it either. */ }
+        await presenter.ShowResultAsync(record, status);
     }
     // Read as every send's answer is (SendAnswer): one that went with no receipt to read is accepted, one the server or its service never took is not sent, and one whose
     // answer was lost may have gone.

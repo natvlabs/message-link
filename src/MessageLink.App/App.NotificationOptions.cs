@@ -5,8 +5,8 @@ using MessageLink.Presentation.Services;
 
 namespace MessageLink.App;
 
-// Notification options, where they meet the application: unread repeats routed through the options, sender photos, and
-// the one-time tray note's click.
+// Notification options, where they meet the application: unread repeats routed through the options, sender photos,
+// notifications cleared once their conversation is read, and the one-time tray note's click.
 public partial class App
 {
     partial void AddNotificationOptionServices(ServiceCollection collection)
@@ -53,11 +53,27 @@ public partial class App
         _ = photos.RunAsync(toasts.LiveIdsAsync, snoozeLifetime.Token);
     }
 
-    // Clicking a notification, or one of its buttons, ends it: its photo goes off the UI thread.
-    private void ReleaseNotificationPhoto(string? id)
+    // With the window, after notifications are registered: a message's notification goes once its conversation is read. Not
+    // where nothing can be shown (a development copy), nor in a notification-only process, which holds no list.
+    private NotificationClearService? clearing;
+    private void StartNotificationClearing()
     {
-        if (id is not null && services?.GetService<NotificationPhotos>() is { } photos)
-            _ = Task.Run(() => photos.Release(id));
+        if (services is null || notifications is not { IsReady: true } toasts || clearing is not null) return;
+        var repeats = services.GetRequiredService<NotificationRepeatService>();
+        var clears = clearing = new NotificationClearService(services.GetRequiredService<NotificationObserver>(), repeats,
+            services.GetRequiredService<InboxState>(), services.GetService<ReadHereMarks>(), services.GetRequiredService<IAccessTokenStore>(),
+            services.GetRequiredService<INotificationStore>(), services.GetRequiredService<INotificationPresenter>(),
+            services.GetRequiredService<IUiDispatcher>(), toasts.LiveIdsAsync, log: AppLog.Write);
+        toasts.Removed += (_, id) => { clears.Forget(id); repeats.Forget(id); };
+        clears.Start();
+    }
+
+    // Clicking a notification, or one of its buttons, ends it: what comes in its place is never cleared, and its photo
+    // goes off the UI thread.
+    private void EndNotification(string id)
+    {
+        clearing?.Forget(id);
+        if (services?.GetService<NotificationPhotos>() is { } photos) _ = Task.Run(() => photos.Release(id));
     }
 
     partial void HandleNotificationActionFirst(string action, string id, ref bool handled)

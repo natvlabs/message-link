@@ -23,6 +23,8 @@ public sealed class NotificationRepeatService : IDisposable
     private readonly object gate = new();
     private readonly Dictionary<string, Pending> pending = [];
     private readonly SemaphoreSlim checks = new(1);
+    /// <summary>Raised with each notification shown again.</summary>
+    public event EventHandler<NotificationContent>? Repeated;
 
     public NotificationRepeatService(NotificationObserver observer, IChatReader chats, IMessageSender messages,
         IAccessTokenStore tokens, INotificationStore store, INotificationPresenter presenter, NotificationPreferences preferences,
@@ -112,8 +114,10 @@ public sealed class NotificationRepeatService : IDisposable
                         if (!pending.TryGetValue(key, out var latest) || latest.Record.Id != record.Id) continue;
                     var title = chat.Type == "group" ? $"{message.SenderName ?? "New message"} · {chat.Title}" : chat.Title;
                     var preview = string.IsNullOrWhiteSpace(message.Text) ? AttachmentLabel.Of(message) ?? "New message" : MessageText.Readable(message);
-                    await presenter.ShowMessageAsync(new(record, NotificationObserver.Clip(title, 100), NotificationObserver.Clip(preview, 240), chat.Network,
-                        Attribution: chat.UnreadCount > 1 ? $"Still unread · {chat.UnreadCount} messages" : "Still unread", IsRepeat: true));
+                    var content = new NotificationContent(record, NotificationObserver.Clip(title, 100), NotificationObserver.Clip(preview, 240), chat.Network,
+                        Attribution: chat.UnreadCount > 1 ? $"Still unread · {chat.UnreadCount} messages" : "Still unread", IsRepeat: true);
+                    await presenter.ShowMessageAsync(content);
+                    Repeated?.Invoke(this, content);
                     delivered++;
                     deliveredGroups.Add(record.GroupId ?? key);
                 }
@@ -152,6 +156,12 @@ public sealed class NotificationRepeatService : IDisposable
 
     private bool Quiet() => !preferences.Enabled || preferences.RepeatInterval is null || preferences.WindowFocused ||
         preferences.AwayReason() is not null || preferences.WindowsBannerState() is not null;
+    /// <summary>The notification was taken away, so it is not shown again. A newer one waiting in its conversation still is.</summary>
+    public void Forget(string recordId)
+    {
+        lock (gate)
+            foreach (var key in pending.Where(pair => pair.Value.Record.Id == recordId).Select(pair => pair.Key).ToArray()) pending.Remove(key);
+    }
     private void Forget(string key, string id)
     { lock (gate) if (pending.TryGetValue(key, out var item) && item.Record.Id == id) pending.Remove(key); }
     public void Dispose() { observer.Published -= Published; lock (gate) pending.Clear(); }

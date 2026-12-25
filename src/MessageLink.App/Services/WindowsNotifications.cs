@@ -60,7 +60,7 @@ public sealed class WindowsNotifications(INotificationStore store) : INotificati
         if (!registered) throw new InvalidOperationException(Status);
         var soundFile = NotificationSoundPlayer.FileToPlay(content);
         var notification = Build(content, soundFile is not null);
-        notification.Tag = content.Record.Id; notification.Group = content.Record.GroupId ?? "messages";
+        Name(notification, content.Record);
         notification.Expiration = DateTimeOffset.UtcNow.AddDays(1);
         notification.SuppressDisplay = content.Silent;
         AppNotificationManager.Default.Show(notification);
@@ -107,12 +107,15 @@ public sealed class WindowsNotifications(INotificationStore store) : INotificati
         builder.SetAttributionText(ToastText.XmlSafe(string.IsNullOrWhiteSpace(content.Attribution) ? content.Network : content.Network + " · " + content.Attribution));
         return builder.BuildNotification();
     }
+    // One per record: a result, or a repeat, takes its message's place.
+    private static void Name(AppNotification notification, NotificationRecord record) =>
+        (notification.Tag, notification.Group) = (NotificationIdentity.ToastTag(record.Id), NotificationIdentity.ToastGroup(record.GroupId));
     public Task ShowResultAsync(NotificationRecord record, string status)
     {
         if (!registered) return Task.CompletedTask;
         var notification = new AppNotificationBuilder().AddArgument("action", "open").AddArgument("id", record.Id)
             .AddText(record.IsTest ? "Notification test" : "Message Link").AddText(status).BuildNotification();
-        notification.Tag = record.Id; notification.Group = record.GroupId ?? "messages";
+        Name(notification, record);
         notification.Expiration = DateTimeOffset.UtcNow.AddDays(1);
         AppNotificationManager.Default.Show(notification);
         return Task.CompletedTask;
@@ -121,16 +124,18 @@ public sealed class WindowsNotifications(INotificationStore store) : INotificati
     {
         Removed?.Invoke(this, id);
         if (!registered) return;
-        var record = await store.UpdateAsync(id, prior => (prior, prior));
-        await AppNotificationManager.Default.RemoveByTagAndGroupAsync(id, record?.GroupId ?? "messages");
+        // Found by the id it opens, whatever its tag: an earlier version, or a reminder Windows held, shows one with a tag that can't be read back. Then
+        // by Windows' own number, which each showing gets anew, so one shown in its place meanwhile stays.
+        foreach (var notification in await AppNotificationManager.Default.GetAllAsync())
+            if (NotificationActivationArguments.ShownId(notification.Payload) == id) await AppNotificationManager.Default.RemoveByIdAsync(notification.Id);
     }
     // A notification taken away by the app (an action finished, a mute), so its sender's photo can go with it.
     public event EventHandler<string>? Removed;
-    // The record ids of the notifications Windows still has for this app, for the photo sweep; null when unknown.
+    // The record ids of the notifications Windows still has for this app; null when unknown.
     public async Task<IReadOnlyCollection<string>?> LiveIdsAsync()
     {
         if (!registered) return null;
-        try { return (await AppNotificationManager.Default.GetAllAsync()).Select(notification => notification.Tag).ToHashSet(StringComparer.Ordinal); }
+        try { return NotificationActivationArguments.ShownIds((await AppNotificationManager.Default.GetAllAsync()).Select(notification => notification.Payload)); }
         catch (Exception) { return null; }
     }
     public async Task ShowTestAsync()

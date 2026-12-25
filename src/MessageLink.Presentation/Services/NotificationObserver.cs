@@ -435,7 +435,8 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         // A shared private read may arrive while message/action lookups await. Re-check without writing a read marker or making another provider read.
         if (reaction is null && attribution is null && AlreadyRead(chat, message)) return false;
         var groupId = NotificationIdentity.Hash(profile + "\n" + (merges?.DisplayId(message.ChatId) ?? message.ChatId));
-        var record = new NotificationRecord(id, profile, message.ChatId, message.Id, DateTimeOffset.UtcNow, reply, read, GroupId: groupId, SourceScope: sourceScope);
+        var record = new NotificationRecord(id, profile, message.ChatId, message.Id, DateTimeOffset.UtcNow, reply, read, GroupId: groupId, SourceScope: sourceScope,
+            MessageAt: reaction is null && attribution is null ? message.Timestamp : null);
         if (!await store.UpdateAsync(id, prior => prior is null ? (record, true) : (prior, false), token)) return false;
         var title = chat.Type == "group" ? $"{reaction?.Actor.DisplayName ?? message.SenderName ?? "New message"} · {chat.Title}" : chat.Title;
         var preview = reaction?.Preview ?? (string.IsNullOrWhiteSpace(message.Text) ? AttachmentLabel.Of(message) ?? "New message" : MessageText.Readable(message));
