@@ -193,8 +193,7 @@ internal sealed partial class ProviderAccounts(IStateProtector protector, IAppPr
         {
             var bytes = await protector.ProtectAsync(plain);
             Directory.CreateDirectory(Path.GetDirectoryName(RegistryPath)!);
-            await DurableFile.WriteAsync(RegistryPath + ".tmp", bytes, token);
-            File.Move(RegistryPath + ".tmp", RegistryPath, true);
+            await DurableFile.ReplaceAsync(RegistryPath, bytes, cancellationToken: token);
             if (next.Length == 0) File.Delete(RegistryPath);
         }
         finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(plain); }

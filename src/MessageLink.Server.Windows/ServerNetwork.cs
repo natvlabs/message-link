@@ -46,9 +46,7 @@ internal sealed record ServerNetworkSettings(int Port, bool Tailnet, string Tail
     {
         var path = Path.Combine(root, "Server", FileName);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + ".tmp";
-        File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(new Stored(settings.Port, settings.Tailnet, settings.TailnetName), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-        File.Move(temporary, path, overwrite: true);
+        DurableFile.Replace(path, JsonSerializer.SerializeToUtf8Bytes(new Stored(settings.Port, settings.Tailnet, settings.TailnetName), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
     }
 }
 

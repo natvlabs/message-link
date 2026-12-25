@@ -59,8 +59,7 @@ internal sealed class GoogleAccountClock(string dataRoot)
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            await MessageLink.Storage.DurableFile.WriteAsync(temporary, System.Text.Encoding.UTF8.GetBytes(at.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)));
-            File.Move(temporary, FilePath, true);
+            await MessageLink.Core.Services.DurableFile.ReplaceAsync(FilePath, System.Text.Encoding.UTF8.GetBytes(at.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)), temporary);
         }
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
         {

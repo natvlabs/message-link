@@ -355,7 +355,7 @@ public sealed class HermesStore(string root, IStateProtector protector)
     private async Task ReplaceAsync(string path, byte[] bytes)
     {
         var temporary = path + ".tmp";
-        await MessageLink.Storage.DurableFile.WriteAsync(temporary, bytes);
+        await DurableFile.WriteAsync(temporary, bytes);
         try
         {
             await RetryBusyAsync(path, "replace", () =>

@@ -72,17 +72,7 @@ public static class MlinkPaths
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var temporary = path + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
-        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = PrivateFile;
-        try
-        {
-            await using (var stream = new FileStream(temporary, options))
-            {
-                await stream.WriteAsync(bytes).ConfigureAwait(false);
-                await stream.FlushAsync().ConfigureAwait(false);
-            }
-            File.Move(temporary, path, true);
-        }
+        try { await DurableFile.ReplaceAsync(path, bytes, temporary, PrivateFile).ConfigureAwait(false); }
         catch
         {
             try { File.Delete(temporary); } catch (Exception) { }

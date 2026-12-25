@@ -24,7 +24,7 @@ internal sealed partial class GoogleMessagesBackend
             if (!ReferenceEquals(owner,helper) || !ReferenceEquals(session,latestSession)) return;
             Directory.CreateDirectory(Path.GetDirectoryName(Files.SessionFile)!);
             temporary=Files.SessionFile+"."+Guid.NewGuid().ToString("N")+".tmp";
-            await MessageLink.Storage.DurableFile.WriteAsync(temporary,encrypted);
+            await MessageLink.Core.Services.DurableFile.WriteAsync(temporary,encrypted);
             if (!ReferenceEquals(owner,helper) || !ReferenceEquals(session,latestSession)) return;
             File.Move(temporary,Files.SessionFile,true);
             GoogleMessagesLog.Write($"session saved trigger={trigger}");
@@ -48,8 +48,7 @@ internal sealed partial class GoogleMessagesBackend
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Files.SessionFile)!);
-            await MessageLink.Storage.DurableFile.WriteAsync(temporary,encrypted);
-            File.Move(temporary,Files.SessionFile,true);
+            await MessageLink.Core.Services.DurableFile.ReplaceAsync(Files.SessionFile,encrypted,temporary);
         }
         finally
         {

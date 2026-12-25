@@ -171,7 +171,7 @@ internal sealed partial class GoogleMessagesBackend
         byte[]? previous = null;
         try
         {
-            await MessageLink.Storage.DurableFile.WriteAsync(Files.SessionFile + ".previous", replaced);
+            await DurableFile.WriteAsync(Files.SessionFile + ".previous", replaced);
             previous = await protector.UnprotectAsync(replaced);
             using var old = JsonDocument.Parse(previous);
             var (oldDevice, oldAccount) = GooglePairingIdentity.Identity(old.RootElement);

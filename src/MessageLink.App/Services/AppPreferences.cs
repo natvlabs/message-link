@@ -411,8 +411,10 @@ internal static class AppPreferences
         catch (Exception) { return false; }
     }
 
-    // Written beside the file and renamed over it. A crash or power loss mid-write would otherwise leave a torn file,
-    // which Load reads as damaged; a backup reading the file meanwhile sees the whole old version or the whole new one.
+    // Written beside the file, onto the disk (DurableFile), and renamed over it. A crash or power loss mid-write would
+    // otherwise leave a torn file, which Load reads as damaged; a backup reading the file meanwhile sees the whole old
+    // version or the whole new one. The disk is waited for on the calling thread (5 ms on an NVMe drive, 26 at worst while
+    // it was busy): each choice is one save, and a restart or an update right after it has to find it kept.
     // The temp name is unique because a restore can save off the interface thread.
     private static void Save()
     {
@@ -440,7 +442,7 @@ internal static class AppPreferences
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(temp, JsonSerializer.Serialize(current));
+            MessageLink.Core.Services.DurableFile.Write(temp, JsonSerializer.SerializeToUtf8Bytes(current));
             // Windows refuses the replace while anything has the file open, and this PC's server opens it for an instant
             // at each save (ServerPreferences.Watch), as a backup does.
             for (var tries = 0; ; tries++)

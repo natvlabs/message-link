@@ -32,10 +32,7 @@ func defaultNodeName(dir string) (string, error) {
 		return "", err
 	}
 	// This is a public DNS label only; no node keys or saved session are opened.
-	if err := os.WriteFile(path+".tmp", []byte(name), 0600); err != nil {
-		return "", err
-	}
-	if err := os.Rename(path+".tmp", path); err != nil {
+	if err := replaceFile(path, []byte(name)); err != nil {
 		return "", err
 	}
 	return name, nil

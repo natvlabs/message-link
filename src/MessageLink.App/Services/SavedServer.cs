@@ -99,9 +99,7 @@ internal sealed class SavedServerStore(string folder, IStateProtector protector)
     public async Task StoreAsync(SavedServer server)
     {
         Directory.CreateDirectory(folder);
-        var temporary = Path + ".tmp";
-        await File.WriteAllBytesAsync(temporary, await protector.ProtectAsync(Encoding.UTF8.GetBytes(Format(server))).ConfigureAwait(false)).ConfigureAwait(false);
-        File.Move(temporary, Path, true);
+        await DurableFile.ReplaceAsync(Path, await protector.ProtectAsync(Encoding.UTF8.GetBytes(Format(server))).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     /// <summary>

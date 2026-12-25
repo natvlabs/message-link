@@ -76,7 +76,7 @@ public sealed class InstagramSessionStore(string root, IStateProtector protector
     public async Task SaveGuardAsync(byte[] plain)
     {
         Directory.CreateDirectory(root);
-        await ReplaceAsync(GuardPath, await protector.ProtectAsync(plain));
+        await DurableFile.ReplaceAsync(GuardPath, await protector.ProtectAsync(plain));
     }
 
     /// <summary>Which account the app should resume, or null when there is none to resume.</summary>
@@ -137,9 +137,9 @@ public sealed class InstagramSessionStore(string root, IStateProtector protector
         var accountKey = ReadAccountKey(envelope) ?? throw new ArgumentException("The session envelope names no account.", nameof(envelope));
         if (File.Exists(Path.Combine(AccountFolder(accountKey), MovedAwayFile))) throw new InvalidOperationException("moved_away");
         Directory.CreateDirectory(AccountFolder(accountKey));
-        await ReplaceAsync(SessionPath(accountKey), await protector.ProtectAsync(envelope));
+        await DurableFile.ReplaceAsync(SessionPath(accountKey), await protector.ProtectAsync(envelope));
         var pointer = Encoding.UTF8.GetBytes(accountKey);
-        try { await ReplaceAsync(PointerPath, await protector.ProtectAsync(pointer)); }
+        try { await DurableFile.ReplaceAsync(PointerPath, await protector.ProtectAsync(pointer)); }
         finally { CryptographicOperations.ZeroMemory(pointer); }
     }
 
@@ -182,7 +182,7 @@ public sealed class InstagramSessionStore(string root, IStateProtector protector
     private async Task SaveChatsCoreAsync(string accountKey, byte[] chats)
     {
         Directory.CreateDirectory(AccountFolder(accountKey));
-        await ReplaceAsync(ChatsPath(accountKey), await protector.ProtectAsync(chats));
+        await DurableFile.ReplaceAsync(ChatsPath(accountKey), await protector.ProtectAsync(chats));
     }
 
     /// <summary>
@@ -256,12 +256,5 @@ public sealed class InstagramSessionStore(string root, IStateProtector protector
             return IsAccountKey(key) ? key : null;
         }
         catch (JsonException) { return null; }
-    }
-
-    private static async Task ReplaceAsync(string path, byte[] protectedValue)
-    {
-        var temporary = path + ".tmp";
-        await DurableFile.WriteAsync(temporary, protectedValue);
-        File.Move(temporary, path, true);
     }
 }

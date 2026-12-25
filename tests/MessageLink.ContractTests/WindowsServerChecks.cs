@@ -113,6 +113,15 @@ internal static class WindowsServerChecks
         Check(MessageLink.Server.Windows.ServerNetworkSettings.Load(root, false, "pc").TailnetName == "messages-pc", "an existing node's default DNS name changed");
         MessageLink.Server.Windows.ServerNetworkSettings.Save(root, new(8787, true, "custom-pc"));
         Check(MessageLink.Server.Windows.ServerNetworkSettings.Load(root, false, "different-pc").TailnetName == "custom-pc", "a saved node name changed");
+        // A save refused by a reader is thrown (the switch then says nothing changed), and the old choices still load.
+        using (new FileStream(Path.Combine(root, "Server", MessageLink.Server.Windows.ServerNetworkSettings.FileName), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var refused = false;
+            try { MessageLink.Server.Windows.ServerNetworkSettings.Save(root, new(8790, false, "other-pc")); }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { refused = true; }
+            Check(refused, "a save over a file in use was not refused");
+        }
+        Check(MessageLink.Server.Windows.ServerNetworkSettings.Load(root, false, "pc") is { Port: 8787, Tailnet: true, TailnetName: "custom-pc" }, "a refused save changed the settings");
         foreach (var (machine, name) in new[] { ("DESKTOP-ABC123", "messagelink-desktop-abc123"), ("--", "messagelink-server"), ("Ünïcode PC", "messagelink-n-code-pc"), (new string('x', 80), "messagelink-" + new string('x', 51)) })
             Check(MessageLink.Server.Windows.TailnetNames.ForMachine(machine) == name && MessageLink.Server.Windows.TailnetNames.IsLabel(name), machine + " gave " + MessageLink.Server.Windows.TailnetNames.ForMachine(machine));
         // The page's switch: the choice kept first, then the door; with no door beside the program (here) it says it

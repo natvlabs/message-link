@@ -152,13 +152,41 @@ internal static class LocalStoreChecks
         Console.WriteLine("PASS Local stores: notification records and orphan locks untouched for two weeks are swept; recent and held ones stay");
     }
 
+    // That the bytes reach the disk before the rename can't be seen without cutting the power. What can be: the file is
+    // whole, new or old, whichever way a save goes.
     private static async Task DurableWriteAsync(string directory)
     {
-        var path = Path.Combine(directory, "session.tmp");
-        await DurableFile.WriteAsync(path, new byte[4096]);
-        await DurableFile.WriteAsync(path, [7, 8, 9]);
-        Check((await File.ReadAllBytesAsync(path)).SequenceEqual(new byte[] { 7, 8, 9 }));
-        Console.WriteLine("PASS Local stores: a durable write replaces the whole temporary file");
+        var folder = Path.Combine(directory, "durable");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, "session.protected");
+        // What a save that stopped half way left beside it is written over, not kept behind the shorter file.
+        await File.WriteAllBytesAsync(path + ".tmp", new byte[4096]);
+        await DurableFile.ReplaceAsync(path, [7, 8, 9]);
+        Check(Holds(7, 8, 9));
+        await File.WriteAllBytesAsync(path + ".tmp", new byte[4096]);
+        DurableFile.Replace(path, [4, 5]);
+        Check(Holds(4, 5));
+        await DurableFile.ReplaceAsync(path, [6], Path.Combine(folder, "own-name"));
+        Check(Holds(6));
+        // Refused while something reads the file: thrown, and the old file is as it was.
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Check(await RefusedAsync(() => DurableFile.ReplaceAsync(path, [1])));
+            Check(await RefusedAsync(() => { DurableFile.Replace(path, [1]); return Task.CompletedTask; }));
+        }
+        Check((await File.ReadAllBytesAsync(path)).SequenceEqual(new byte[] { 6 }));
+        // A file made private is a new one: one already there would keep its own mode.
+        await File.WriteAllBytesAsync(path + ".tmp", [1]);
+        Check(await RefusedAsync(() => DurableFile.ReplaceAsync(path, [2], mode: UnixFileMode.UserRead | UnixFileMode.UserWrite)) &&
+            (await File.ReadAllBytesAsync(path)).SequenceEqual(new byte[] { 6 }));
+        Console.WriteLine("PASS Local stores: a durable save replaces the whole file and leaves nothing beside it, and a refused one leaves the old file whole");
+
+        bool Holds(params byte[] bytes) => File.ReadAllBytes(path).SequenceEqual(bytes) && Directory.GetFiles(folder).Length == 1;
+        static async Task<bool> RefusedAsync(Func<Task> save)
+        {
+            try { await save(); return false; }
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { return true; }
+        }
     }
 
     private static long Count(string path, string sql)

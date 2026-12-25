@@ -30,11 +30,8 @@ public sealed class ClientToken(string folder, IStateProtector protector, string
         try
         {
             if (await ReadAsync().ConfigureAwait(false) is { } existing) return existing;
-            Directory.CreateDirectory(folder);
             var token = RandomNumberGenerator.GetBytes(Length);
-            var temporary = Path + ".tmp";
-            await File.WriteAllBytesAsync(temporary, await protector.ProtectAsync(token).ConfigureAwait(false)).ConfigureAwait(false);
-            File.Move(temporary, Path, true);
+            await KeepAsync(token).ConfigureAwait(false);
             return token;
         }
         finally { gate.Release(); }
@@ -46,14 +43,14 @@ public sealed class ClientToken(string folder, IStateProtector protector, string
     {
         if (token.Length != Length) throw new ArgumentException("A token is 32 bytes.", nameof(token));
         await gate.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            Directory.CreateDirectory(folder);
-            var temporary = Path + ".tmp";
-            await File.WriteAllBytesAsync(temporary, await protector.ProtectAsync(token).ConfigureAwait(false)).ConfigureAwait(false);
-            File.Move(temporary, Path, true);
-        }
+        try { await KeepAsync(token).ConfigureAwait(false); }
         finally { gate.Release(); }
+    }
+
+    private async Task KeepAsync(byte[] token)
+    {
+        Directory.CreateDirectory(folder);
+        await DurableFile.ReplaceAsync(Path, await protector.ProtectAsync(token).ConfigureAwait(false)).ConfigureAwait(false);
     }
 
     /// <summary>The client's side: the token that is kept, or null when there is none or it cannot be read back (a file
