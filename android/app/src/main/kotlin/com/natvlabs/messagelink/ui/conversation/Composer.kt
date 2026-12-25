@@ -333,16 +333,17 @@ fun Composer(
     // Send answers with the phone's confirm feel; a recording that cannot be made, or the microphone refused, with its reject feel.
     val haptics = LocalHapticFeedback.current
     fun refused(words: String) { haptics.performHapticFeedback(HapticFeedbackType.Reject); onNotice(words) }
-    fun finish() {
+    // [words]: why it stopped, where that wasn't the person's doing; said only of a recording that was kept.
+    fun finish(words: String? = null) {
         recording = false
         recorder.stop().fold(
-            onSuccess = { file -> if (file == null) refused(VoiceRecorder.TOO_SHORT) else onVoice?.invoke(file) },
+            onSuccess = { file -> if (file == null) refused(VoiceRecorder.TOO_SHORT) else { onVoice?.invoke(file); words?.let(onNotice) } },
             onFailure = { refused(VoiceRecorder.COULD_NOT_FINISH) },
         )
     }
     fun record() {
         keyboard?.hide()
-        recording = recorder.start(onLimit = { finish(); onNotice(VoiceRecorder.LIMIT_REACHED) })
+        recording = recorder.start(onLimit = { finish(VoiceRecorder.LIMIT_REACHED) }, onInterrupted = { finish(VoiceRecorder.INTERRUPTED) })
         if (!recording) refused(VoiceRecorder.COULD_NOT_START)
     }
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->

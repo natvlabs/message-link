@@ -327,7 +327,7 @@ internal object RowLines {
      * time as the conversation list gives it (RowSummary), null when it gives none. The first three are equal exactly when the line's animation key ("typing", "draft" or "$view $words")
      * is.
      *
-     * The view and the words are held apart because a label's view reads "OfLabel(label=Label(name=…, colour=…))": the
+     * The view and the words are held apart because a label's view reads "OfLabel(label=Label(id=…, name=…, colour=…))": the
      * key cut at its first space would measure the rest of the label's name and its colour as the line's words. Neither the
      * view nor the words is ever written: the line says only whether the view changed and how long the words are, so no
      * label's name reaches the diary.

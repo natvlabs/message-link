@@ -10,6 +10,9 @@ import com.natvlabs.messagelink.protocol.ContactPerson
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
+/** What names a person's row under Frequent: a list takes each name once, and two accounts of one service can rank the same person, under one id. */
+internal fun rowKey(person: ContactPerson): String = person.accountId + ":" + person.id
+
 /** The sheet survives activity recreation, including an attempt whose answer may still be on its way. */
 internal class NewChatState(typed: String = "") {
     var query by mutableStateOf(typed)

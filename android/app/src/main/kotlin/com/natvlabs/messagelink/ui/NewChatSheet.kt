@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import com.natvlabs.messagelink.InboxStore
 import com.natvlabs.messagelink.live.ConversationTargets
 import com.natvlabs.messagelink.live.LiveInbox
+import com.natvlabs.messagelink.live.MergeSuggestions
 import com.natvlabs.messagelink.model.Person
 import com.natvlabs.messagelink.model.Service
 import com.natvlabs.messagelink.protocol.ContactPerson
@@ -107,11 +108,11 @@ fun NewChatSheet(store: InboxStore, onPick: (String) -> Unit, onDismiss: () -> U
         // They arrive above the conversations, which the list would otherwise keep in place at the top.
         list.scrollToItem(0)
     }
-    // Each service is asked only once typing has stopped, and only for words long enough to mean something.
+    // Each service is asked only once typing has stopped, and one that looks over the network only for words long enough to mean something (findContacts).
     LaunchedEffect(query, directories.size, group) {
         found.clear()
         val words = query.trim()
-        if (words.length < 3 || group) { searching = false; return@LaunchedEffect }
+        if (words.isEmpty() || group) { searching = false; return@LaunchedEffect }
         delay(QUIET_MS)
         searching = true
         for (directory in directories.filter { it.contacts?.canSearch == true }) found[directory.accountId] = store.findPeople(directory.accountId, words)
@@ -150,9 +151,9 @@ fun NewChatSheet(store: InboxStore, onPick: (String) -> Unit, onDismiss: () -> U
         val words = query.trim()
         // Somebody frequent who already has a conversation shows as it, with its picture and service, and is not listed again under Conversations:
         // otherwise the same person shows twice, with their photo in one row and only an initial in the other.
-        val known = if (words.isEmpty()) frequent.associate { person -> person.id to conversationWith(store.chats, person) } else emptyMap()
+        val known = if (words.isEmpty()) frequent.associate { person -> rowKey(person) to conversationWith(store.chats, person) } else emptyMap()
         val shown = known.values.mapNotNull { it?.id }.toSet()
-        val conversations = ConversationTargets.toOpen(store.chats, query, besides = shown)
+        val conversations = remember(store.chats, query, shown) { ConversationTargets.toOpen(store.chats, query, besides = shown) }
         LazyColumn(Modifier.padding(bottom = 16.dp).imePadding(), state = list) {
             if (words.isEmpty() && directories.any { it.groups?.allowed == true }) item(key = "group") {
                 PersonRow(title = "New group", subtitle = null, onClick = { state.group = true }) {
@@ -164,10 +165,11 @@ fun NewChatSheet(store: InboxStore, onPick: (String) -> Unit, onDismiss: () -> U
             }
             if (words.isEmpty() && frequent.isNotEmpty()) {
                 item(key = "frequent") { Header("Frequent") }
-                items(frequent, key = { "frequent:" + it.id }) { person ->
-                    val chat = known[person.id]
-                    if (chat != null) PersonRow(person.name, detailOf(person, Service.GoogleMessages), { start(person) }) { ChatAvatar(chat, Grid.avatar, ring = sheet) }
-                    else ContactRow(person, Service.GoogleMessages, sheet) { start(person) }
+                items(frequent, key = { "frequent:" + rowKey(it) }) { person ->
+                    val chat = known[rowKey(person)]
+                    val on = frequentOn(person, directories)
+                    if (chat != null) PersonRow(person.name, detailOf(person, on), { start(person) }) { ChatAvatar(chat, Grid.avatar, ring = sheet) }
+                    else ContactRow(person, Service.GoogleMessages, sheet, on) { start(person) }
                 }
             }
             if (conversations.isNotEmpty()) {
@@ -245,7 +247,7 @@ private fun NewGroup(store: InboxStore, state: NewChatState, directories: List<I
     LaunchedEffect(query, directory?.accountId) {
         results.clear()
         val words = query.trim()
-        if (directory == null || words.length < 3) return@LaunchedEffect
+        if (directory == null || words.isEmpty()) return@LaunchedEffect
         delay(QUIET_MS)
         results.addAll(store.findPeople(directory.accountId, words).filter { !it.isSelf })
     }
@@ -376,8 +378,8 @@ private fun Header(title: String) {
 // Somebody found on a service: their initial (no picture is read for somebody not yet written to), name, and how the service knows them.
 // With the service's badge, as every conversation's picture beside it has one.
 @Composable
-private fun ContactRow(person: ContactPerson, service: Service, ring: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
-    PersonRow(person.name, detailOf(person, service), onClick) {
+private fun ContactRow(person: ContactPerson, service: Service, ring: androidx.compose.ui.graphics.Color, on: String = service.title, onClick: () -> Unit) {
+    PersonRow(person.name, detailOf(person, on), onClick) {
         Box(Modifier.size(Grid.avatar)) {
             PersonAvatar(personOf(person), Grid.avatar)
             // Where ChatAvatar puts it: centered on the circle at 45 degrees.
@@ -389,18 +391,25 @@ private fun ContactRow(person: ContactPerson, service: Service, ring: androidx.c
 }
 
 /**
- * A one-to-one conversation on Google Messages with [person]'s number, compared by its last ten digits, or null. A merged one keeps the number among
- * its people's ([Chat.searchPhones]) rather than on its member.
+ * The one-to-one conversation with [person]'s number on the Google Messages account that ranks them, or the merge that holds it; null for none. The same
+ * person on another account is another conversation, with a picture of its own. A member without a number is one whose person Google lists twice
+ * (memberOf): then the conversation's own numbers ([Chat.searchPhones]) say.
  */
-private fun conversationWith(chats: List<com.natvlabs.messagelink.model.Chat>, person: ContactPerson): com.natvlabs.messagelink.model.Chat? {
-    fun digits(number: String?) = number?.filter(Char::isDigit)?.takeLast(10)?.takeIf { it.length >= 7 }
-    val number = digits(person.phone) ?: return null
+internal fun conversationWith(chats: List<com.natvlabs.messagelink.model.Chat>, person: ContactPerson): com.natvlabs.messagelink.model.Chat? {
+    val number = MergeSuggestions.phoneKey(person.phone) ?: return null
     return chats.firstOrNull { chat ->
-        // Archived ones too: the face is theirs, and starting the chat opens that conversation all the same.
-        !chat.group && Service.GoogleMessages in chat.services &&
-            (chat.members.any { it.service == Service.GoogleMessages && digits(it.phone) == number } || chat.searchPhones.any { digits(it) == number })
+        // Archived and read-only ones too: the face is theirs, and starting the chat opens that conversation all the same.
+        !chat.group && (chat.members + chat.chosen).any { member ->
+            member.service == Service.GoogleMessages && member.accountId == person.accountId &&
+                (member.phone?.let(::listOf) ?: chat.searchPhones).any { MergeSuggestions.phoneKey(it) == number }
+        }
     }
 }
+
+/** Where a Frequent row says its person is: the service, and which of its accounts, named as the search headers name them, when it has several here. */
+internal fun frequentOn(person: ContactPerson, directories: List<InboxStore.Directory>): String =
+    directories.filter { it.service == Service.GoogleMessages }.takeIf { it.size > 1 }?.firstOrNull { it.accountId == person.accountId }?.title
+        ?: Service.GoogleMessages.title
 
 /**
  * Somebody found for a new group, as Google Messages' Start chat lists them since 2025: a segment of one rounded group that turns into a tinted pill
@@ -418,7 +427,7 @@ private fun PickRow(person: ContactPerson, service: Service, picked: Boolean, in
         colors = ListItemDefaults.segmentedColors(containerColor = colours.surfaceContainerHighest, selectedContainerColor = colours.secondaryContainer),
         enabled = !person.cannotMessage,
         leadingContent = { PersonAvatar(personOf(person), Grid.avatar) },
-        supportingContent = { Text(detailOf(person, service), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = { Text(detailOf(person, service.title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         trailingContent = {
             // The row says whether it is picked to TalkBack itself, as a toggle.
             if (picked) Icon(Symbols.CheckCircle, null, tint = colours.primary)
@@ -430,9 +439,10 @@ private fun PickRow(person: ContactPerson, service: Service, picked: Boolean, in
 
 private fun personOf(person: ContactPerson) = Person(person.id, person.name, Math.floorMod(person.id.hashCode(), 8))
 
-private fun detailOf(person: ContactPerson, service: Service): String {
+// [on]: the service, and the account where that has to be said.
+private fun detailOf(person: ContactPerson, on: String): String {
     val number = person.phone?.let { android.telephony.PhoneNumberUtils.formatNumber(it, java.util.Locale.getDefault().country) ?: it }
-    return listOfNotNull(number ?: person.username?.let { "@$it" } ?: person.email, service.title, "Can't message".takeIf { person.cannotMessage }).joinToString(" · ")
+    return listOfNotNull(number ?: person.username?.let { "@$it" } ?: person.email, on, "Can't message".takeIf { person.cannotMessage }).joinToString(" · ")
 }
 
 @Composable

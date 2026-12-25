@@ -4,6 +4,7 @@ import com.natvlabs.messagelink.model.Body
 import com.natvlabs.messagelink.model.CallKind
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.InboxView
+import com.natvlabs.messagelink.model.Label
 
 /**
  * Which view lists a conversation. Inbox, Unread, Archive, Spam, Drafts and a label are the PC's InboxViews, held to the same table of cases
@@ -43,10 +44,17 @@ object InboxViews {
         InboxView.Spam, InboxView.Drafts -> shared(chat, view, promoted, held, searching)
     }
 
+    /**
+     * [view] as the labels stand now ([labels], all of them): a label's view follows its label through a new name or color, and is Inbox once the label is
+     * gone, as the PC drops the filter of a deleted label.
+     */
+    fun current(view: InboxView, labels: List<Label>): InboxView =
+        if (view !is InboxView.OfLabel) view else labels.firstOrNull { it.id == view.label.id }?.let { InboxView.OfLabel(it) } ?: InboxView.All
+
     // The views the PC has too, as its InboxViews decides them. A label is Inbox's rule with the label.
     private fun shared(chat: Chat, view: InboxView, promoted: String?, held: String?, searching: Boolean): Boolean = when (view) {
         InboxView.All -> chat.id == promoted || !chat.spam && (!chat.archived || searching)
-        is InboxView.OfLabel -> chat.labels.any { it.name == view.label.name } && shared(chat, InboxView.All, promoted, held, searching)
+        is InboxView.OfLabel -> chat.labels.any { it.id == view.label.id } && shared(chat, InboxView.All, promoted, held, searching)
         InboxView.Unread -> !chat.archived && !chat.spam && (chat.unread > 0 || chat.id == held)
         InboxView.Archive -> chat.archived && !chat.spam
         InboxView.Spam -> chat.spam

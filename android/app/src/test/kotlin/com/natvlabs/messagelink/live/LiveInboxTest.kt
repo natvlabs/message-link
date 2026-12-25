@@ -2013,6 +2013,15 @@ class LiveInboxTest {
         assertEquals(true, inbox.groupOptions(messenger)?.allowed)
         val olivia = inbox.findContacts(google, "oliv").single()
         assertEquals("Olivia Hart", olivia.name)
+        // Until an account's options say otherwise, it counts as one that asks its service: three letters.
+        assertEquals(emptyList<String>(), inbox.findContacts(google, "ol").map { it.name })
+        // Google's people are the server's own list, asked at any length; Messenger and Instagram ask the service.
+        assertEquals(false, inbox.contactOptions(google)?.remoteSearch)
+        assertTrue(inbox.findContacts(google, "ol").any { it.name == "Olivia Hart" })
+        assertEquals(emptyList<String>(), inbox.findContacts(google, "  ").map { it.name })
+        assertEquals(true, inbox.contactOptions(messenger)?.remoteSearch)
+        assertEquals(emptyList<String>(), inbox.findContacts(instagram, "ju").map { it.name })
+        assertEquals(emptyList<String>(), inbox.findContacts(messenger, "da").map { it.name })
         val opened = inbox.startDirect(olivia) as LiveInbox.Started.Opened
         assertTrue("listed by the time it is answered, so what waits for the list opens it at once", inbox.chats.value.any { it.id == opened.id })
         inbox.until("Olivia's conversation, empty") { list -> list.any { it.id == opened.id && it.messages.isEmpty() } }

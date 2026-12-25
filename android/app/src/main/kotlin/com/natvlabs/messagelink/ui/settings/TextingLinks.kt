@@ -30,6 +30,19 @@ internal object TextingLinks {
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(ACTION, action).putString(SCHEME, scheme).apply()
     }
 
+    /** What a texting link asks for: the first [number] it names, null for none, and the words of its [body], null for none. */
+    class Asked(val number: String?, val body: String?)
+
+    /**
+     * What the link says after its scheme, [encoded] as it was written: taken apart first and then decoded, so a "&", "%" or "?" in the words stays theirs.
+     * An app that made the link from its parts escaped the "?" with the rest (Uri.fromParts), and what it holds once decoded is the link.
+     */
+    fun read(encoded: String, decode: (String) -> String = Uri::decode): Asked {
+        val (to, query) = (if ('?' in encoded) encoded else decode(encoded)).split('?', limit = 2).let { it[0] to it.getOrNull(1) }
+        return Asked(decode(to).split(',', ';').map { it.trim() }.firstOrNull { it.isNotEmpty() },
+            query?.split('&')?.firstOrNull { it.startsWith("body=") }?.let { decode(it.removePrefix("body=")) })
+    }
+
     /** The form this phone's dialer last sent, or null before one has arrived. */
     private fun learned(context: Context): Pair<String, String>? {
         val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)

@@ -20,13 +20,16 @@ public static class ConversationHeaderText
     // Google's rows for a group include this account, rows the phone never shows and a person again under a second
     // identity, so counting them would say 7 people beside Details' four. Google's size is the people
     // Details lists, once per number, and this account. Other services keep their count, which can exceed the rows sent.
-    private static int GroupSize(ChatSummary chat)
-    {
-        if (chat.Network.Equals("Google Messages", StringComparison.OrdinalIgnoreCase)
-            && MergeSuggestions.Counterparts(chat).Select(p => PhoneKey(p.Phone!)).Distinct(StringComparer.Ordinal).Count() is > 0 and var others)
-            return others + 1;
-        return Math.Max(chat.ParticipantCount, chat.Participants.Count);
-    }
+    internal static int GroupSize(ChatSummary chat) =>
+        Numbered(chat) is { Length: > 0 } others ? others.Length + 1 : Math.Max(chat.ParticipantCount, chat.Participants.Count);
+
+    // The rows GroupSize counts, this account's own first.
+    internal static IReadOnlyList<ChatParticipant> People(ChatSummary chat) =>
+        Numbered(chat) is { Length: > 0 } others ? [.. chat.Participants.Where(p => p.IsSelf == true), .. others] : chat.Participants;
+
+    private static ChatParticipant[] Numbered(ChatSummary chat) =>
+        chat.Network.Equals("Google Messages", StringComparison.OrdinalIgnoreCase)
+            ? MergeSuggestions.Counterparts(chat).DistinctBy(p => PhoneKey(p.Phone!), StringComparer.Ordinal).ToArray() : [];
 
     // A merged conversation's header: the person's number, an RCS one first, and how many more there
     // are; the link badge beside it counts the linked conversations (LinkedCount). The tooltip says how many conversations

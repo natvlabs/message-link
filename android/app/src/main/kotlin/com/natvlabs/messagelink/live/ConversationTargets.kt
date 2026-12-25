@@ -4,9 +4,10 @@ import com.natvlabs.messagelink.model.Chat
 import java.time.Instant
 
 /**
- * The conversations a person picks from by name, in the share sheet and New chat. A name finds archived conversations too, after every active one; with
- * nothing typed they stay out. A conversation both archived and spam is never offered. Nor is a Hermes thread: nothing shared or forwarded reaches
- * Hermes, so a share never hands what came from elsewhere to an assistant.
+ * The conversations a person picks from by name, in the share sheet and New chat: those the inbox's own search finds by what is typed
+ * (SearchText.Matcher.names), and any with it somewhere in the title. A name finds archived conversations too, after every active one; with nothing typed
+ * they stay out. A conversation both archived and spam is never offered. Nor is a Hermes thread: nothing shared or forwarded reaches Hermes, so a share
+ * never hands what came from elsewhere to an assistant.
  */
 object ConversationTargets {
     /** Where a share or a forward can go, newest first: never a conversation that takes no message. */
@@ -23,7 +24,8 @@ object ConversationTargets {
     private fun offered(chats: List<Chat>, typed: String, order: Comparator<Chat>): List<Chat> {
         val words = typed.trim()
         val named = words.isNotEmpty()
-        return chats.filter { !it.hermes && (!it.archived || named && !it.spam) && (!named || it.title.contains(words, ignoreCase = true)) }
+        val matcher = SearchText.Matcher(words)
+        return chats.filter { !it.hermes && (!it.archived || named && !it.spam) && (!named || it.title.contains(words, ignoreCase = true) || matcher.names(it)) }
             .sortedWith(compareBy<Chat> { it.archived }.then(order))
     }
 }

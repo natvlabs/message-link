@@ -62,7 +62,7 @@ public sealed partial class ConsoleSessionViewModel
         Out(ConsoleSpan.For(target.Title, family), new ConsoleSpan(target.Label != target.Title ? "  " + target.Label : "", ConsoleTone.Dim));
         Out(InfoKey("services"), new ConsoleSpan(string.Join(", ", target.Networks.Where(n => n.Length > 0).Distinct())),
             new ConsoleSpan(target.Members.Count > 1 ? " · linked, " + ConsoleCells.Count(target.Members.Count, "conversation") : "", ConsoleTone.Dim));
-        var people = target.Members.Max(m => Math.Max(m.ParticipantCount, m.Participants.Count));
+        var people = target.Members.Max(ConversationHeaderText.GroupSize);
         Out(InfoKey("kind"), new ConsoleSpan((target.IsGroup ? "group" : "one-to-one") + (people > 0 ? " · " + ConsoleCells.Count(people, "person", "people") : "")));
         var flags = new List<ConsoleSpan>();
         void Flag(string text, ConsoleTone tone = ConsoleTone.Default) { if (flags.Count > 0) flags.Add(new ConsoleSpan(" · ", ConsoleTone.Dim)); flags.Add(new ConsoleSpan(text, tone)); }
@@ -109,7 +109,7 @@ public sealed partial class ConsoleSessionViewModel
 
     private void Members(ChatTarget target)
     {
-        var people = target.Members.SelectMany(m => m.Participants.Select(p => (Member: m, Person: p)))
+        var people = target.Members.SelectMany(m => ConversationHeaderText.People(m).Select(p => (Member: m, Person: p)))
             .GroupBy(x => x.Person.DisplayName + "\n" + x.Member.Network).Select(g => g.First()).ToArray();
         if (people.Length == 0) { Out("The server hasn't said who is in it.", ConsoleTone.Dim); return; }
         Out(new ConsoleSpan(target.Title, ConsoleTone.Strong), new ConsoleSpan(" · " + ConsoleCells.Count(people.Length, "person", "people"), ConsoleTone.Dim));

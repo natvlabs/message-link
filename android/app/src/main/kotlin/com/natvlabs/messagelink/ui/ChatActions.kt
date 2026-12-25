@@ -52,10 +52,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.natvlabs.messagelink.InboxStore
-import com.natvlabs.messagelink.LabelChoice
 import com.natvlabs.messagelink.live.LabelEdits
 import com.natvlabs.messagelink.live.MergeEdits
 import com.natvlabs.messagelink.model.Chat
+import com.natvlabs.messagelink.model.Label
 import com.natvlabs.messagelink.model.LabelColour
 import com.natvlabs.messagelink.model.Service
 import com.natvlabs.messagelink.ui.common.SheetRowColours
@@ -81,7 +81,7 @@ private sealed interface Page {
     data object Remind : Page
     data object Labels : Page
     data object NewLabel : Page
-    data class EditLabel(val label: com.natvlabs.messagelink.LabelChoice) : Page
+    data class EditLabel(val label: Label) : Page
     /** [refused]: conversations whose Google Voice history a merge holds already, asked as the page opens (MergeEdits.mergedVoiceHistories). */
     data class Merge(val refused: Set<String>) : Page
     data object Remove : Page
@@ -128,9 +128,10 @@ fun ChatActionsSheet(store: InboxStore, chat: Chat, onDismiss: () -> Unit, onLea
                     }
                     Page.Remove -> SubPage("Remove a conversation", back = { page = Page.Main }) {
                         // Two must stay, so a merge of two offers Unmerge alone.
-                        chat.members.forEach { member ->
+                        chat.chosen.forEach { member ->
                             val id = member.chatId ?: return@forEach
-                            Action(Symbols.Remove, listOfNotNull(member.title, member.service.title).joinToString(" · "), "remove.$id") { store.removeFromMerge(chat.id, id); onDismiss() }
+                            // A person's calls and their texts can be two conversations of one name on one service.
+                            Action(Symbols.Remove, listOfNotNull(member.title, member.service.title, "Calls and voicemail".takeIf { member.calls }).joinToString(" · "), "remove.$id") { store.removeFromMerge(chat.id, id); onDismiss() }
                         }
                     }
                 }
@@ -197,8 +198,8 @@ private fun MainPage(store: InboxStore, chat: Chat, dismiss: () -> Unit, leave: 
         HorizontalDivider(Modifier.padding(vertical = 4.dp))
     }
     if (chat.merged || chat.id.startsWith("google-direct:") && chat.sourceChatIds.any { it.startsWith("gvoice:") }) {
-        if (chat.merged && chat.members.size < 8) Action(Symbols.Add, "Add a conversation…", "actions.add", toMerge)
-        if (chat.members.size >= 3) Action(Symbols.Remove, "Remove a conversation…", "actions.remove") { go(Page.Remove) }
+        if (chat.merged && chat.chosen.size < MergeEdits.MAX_MEMBERS) Action(Symbols.Add, "Add a conversation…", "actions.add", toMerge)
+        if (chat.chosen.size >= 3) Action(Symbols.Remove, "Remove a conversation…", "actions.remove") { go(Page.Remove) }
         Action(Symbols.Merge, "Unmerge conversations…", "actions.unmerge", unmerge)
         HorizontalDivider(Modifier.padding(vertical = 4.dp))
     } else if (chat.canMerge) {
@@ -275,7 +276,7 @@ private fun deleteQuestion(chat: Chat): String = when (chat.members.singleOrNull
 }
 
 @Composable
-private fun LabelsPage(store: InboxStore, chat: Chat, back: () -> Unit, newLabel: () -> Unit, edit: (com.natvlabs.messagelink.LabelChoice) -> Unit) {
+private fun LabelsPage(store: InboxStore, chat: Chat, back: () -> Unit, newLabel: () -> Unit, edit: (Label) -> Unit) {
     val labels = remember { store.labels() }
     val on = remember { mutableStateListOf<String>().apply { addAll(store.labelsOn(chat.id)) } }
     SubPage("Labels", back) {
@@ -344,7 +345,7 @@ private fun NamePage(store: InboxStore, chat: Chat, back: () -> Unit, done: () -
 
 /** A label's name and color, changed for every conversation that wears it, here and on the PC; or the label deleted, after asking as the PC asks. */
 @Composable
-private fun EditLabelPage(store: InboxStore, label: LabelChoice, back: () -> Unit, changed: (LabelChoice?) -> Unit = {}) {
+private fun EditLabelPage(store: InboxStore, label: Label, back: () -> Unit, changed: (Label?) -> Unit = {}) {
     var name by remember { mutableStateOf(label.name) }
     var colour by remember { mutableStateOf(label.colour) }
     var deleting by remember { mutableStateOf(false) }
@@ -392,7 +393,7 @@ private fun EditLabelPage(store: InboxStore, label: LabelChoice, back: () -> Uni
 }
 
 // Two labels that read the same cannot be told apart, so a name another label has is refused as it is typed, in the PC's words (LabelStore.NameTaken).
-private fun nameTaken(labels: List<LabelChoice>, name: String, except: String?): Boolean {
+private fun nameTaken(labels: List<Label>, name: String, except: String?): Boolean {
     val clean = LabelEdits.cleanName(name) ?: return false
     return labels.any { it.id != except && it.name.equals(clean, ignoreCase = true) }
 }
@@ -423,9 +424,9 @@ private fun ColourChoice(colour: LabelColour, onColour: (LabelColour) -> Unit) {
  */
 @Composable
 fun ManageLabelsSheet(store: InboxStore, onDismiss: () -> Unit) {
-    var editing by remember { mutableStateOf<LabelChoice?>(null) }
+    var editing by remember { mutableStateOf<Label?>(null) }
     // Read once, and changed here as each edit is made: the edit reaches the shared rows a moment later, on the inbox's own thread.
-    val labels = remember { mutableStateListOf<LabelChoice>().apply { addAll(store.labels()) } }
+    val labels = remember { mutableStateListOf<Label>().apply { addAll(store.labels()) } }
     val sheet = rememberWholeSheetState()
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, modifier = Modifier.testTag("labels.manage")) {
         Text("Labels", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = Grid.margin, end = Grid.margin, bottom = 8.dp))
@@ -461,7 +462,8 @@ fun ManageLabelsSheet(store: InboxStore, onDismiss: () -> Unit) {
  */
 @Composable
 private fun MergePage(store: InboxStore, chat: Chat, refused: Set<String>, back: () -> Unit, done: () -> Unit) {
-    val room = 8 - chat.members.size
+    // A conversation not merged yet takes one of the places itself.
+    val room = MergeEdits.MAX_MEMBERS - chat.chosen.size.coerceAtLeast(1)
     var options by remember(chat.id) { mutableStateOf<List<com.natvlabs.messagelink.live.MergeOption>>(emptyList()) }
     var together by remember(chat.id) { mutableStateOf<List<com.natvlabs.messagelink.protocol.ChatSummary>>(emptyList()) }
     var loading by remember(chat.id) { mutableStateOf(true) }

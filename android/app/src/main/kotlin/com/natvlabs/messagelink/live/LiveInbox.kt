@@ -330,6 +330,9 @@ class LiveInbox(
     private val savedState = MutableStateFlow(com.natvlabs.messagelink.model.SavedList())
     /** The messages starred here or on the PC (its Saved Messages), as the shared rows hold them. */
     val saved: StateFlow<com.natvlabs.messagelink.model.SavedList> = savedState.asStateFlow()
+    private val labelsState = MutableStateFlow<List<com.natvlabs.messagelink.model.Label>?>(null)
+    /** The labels there are, as the list was last drawn with them; null until the server has said whose they are. What an open label's view follows. */
+    val labelsDrawn: StateFlow<List<com.natvlabs.messagelink.model.Label>?> = labelsState.asStateFlow()
     val link: StateFlow<Link> = session.status
     private val loadingState = MutableStateFlow(true)
     /** Until the first list arrives. */
@@ -2022,6 +2025,7 @@ class LiveInbox(
 
     suspend fun contactOptions(accountId: String): ContactOptions? =
         runCatching { session.read(Methods.ContactsOptions, paramsOf(AccountIdParams(accountId)), ContactOptions.serializer()) }
+            .onSuccess { if (it.remoteSearch) serverHolds -= accountId else serverHolds += accountId }
             .onFailure { log("live contact options failed type=${it.javaClass.simpleName}") }.getOrNull()
 
     suspend fun groupOptions(accountId: String): GroupOptions? =
@@ -2036,20 +2040,24 @@ class LiveInbox(
     private val found = LinkedHashMap<Pair<String, String>, Found>()
     private val searchedAt = HashMap<String, Long>()
     private val searchGate = kotlinx.coroutines.sync.Mutex()
+    // The accounts whose people the server answers for from what it holds, by their options: Google Messages and Google Voice.
+    private val serverHolds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /**
-     * The people on [accountId] matching [query], under the PC's rules for a service's own search (RemoteSearchRules): a query of three characters or more,
-     * one call at a time and at most one every 900 ms an account, and an answer kept five minutes, so returning to words already asked costs nothing.
-     * Messenger and Instagram answer over the network against the person's own account, and being throttled on Instagram risks a checkpoint.
+     * The people on [accountId] matching [query], one call at a time, an answer kept five minutes, so returning to words already asked costs nothing. An
+     * account that asks its service (ContactOptions.remoteSearch), or whose options have not been read, is under the PC's rules for that too
+     * (RemoteSearchRules): a query of three characters or more, and at most one call every 900 ms. Messenger and Instagram answer over the network against
+     * the person's own account, and being throttled on Instagram risks a checkpoint. The others answer any words, as on the PC.
      */
     suspend fun findContacts(accountId: String, query: String): List<ContactPerson> {
         val words = query.trim()
-        if (words.length < SEARCH_MINIMUM) return emptyList()
+        val asksService = accountId !in serverHolds
+        if (words.isEmpty() || asksService && words.length < SEARCH_MINIMUM) return emptyList()
         val key = accountId to words.lowercase()
         return searchGate.withLock {
             val now = android.os.SystemClock.elapsedRealtime()
             found[key]?.takeIf { now - it.at < SEARCH_KEPT_MS }?.let { return@withLock it.people }
-            searchedAt[accountId]?.let { last -> (SEARCH_SPACING_MS - (now - last)).takeIf { it > 0 }?.let { delay(it) } }
+            if (asksService) searchedAt[accountId]?.let { last -> (SEARCH_SPACING_MS - (now - last)).takeIf { it > 0 }?.let { delay(it) } }
             searchedAt[accountId] = android.os.SystemClock.elapsedRealtime()
             val people = runCatching {
                 session.read(Methods.ContactsFind, paramsOf(ContactsFindParams(accountId, words)), ListSerializer(ContactPerson.serializer()))
@@ -2627,8 +2635,6 @@ class LiveInbox(
         }
     }
 
-    /** The conversations of merge [mergeId], as the merge has them. */
-    fun mergeMembers(mergeId: String): List<String> = MergeEdits.memberIds(mergesKey()?.let { replica[it] }, mergeId)
 
     /** The conversations listed on their own whose Google Voice person a merge holds: the PC refuses to merge them elsewhere (MergeEdits.VOICE_MERGED). */
     suspend fun mergedVoiceHistories(): Set<String> = withContext(confined) { MergeEdits.mergedVoiceHistories(shared().merges, summaries.values) }
@@ -2806,6 +2812,8 @@ class LiveInbox(
         drawWindow(frame, chats)
         keep(frame.effects)
         buildOpenRows(chats)
+        // Before the list, so a view of a label just deleted is Inbox again as its rows lose it.
+        if (profile != null) labelsState.value = frame.view.labels.labels.map(::labelOf)
         published.value = chats
         publishSaved(frame.view)
         noteNewest()
