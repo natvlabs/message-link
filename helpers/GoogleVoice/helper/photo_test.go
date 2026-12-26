@@ -224,10 +224,13 @@ type addressServer struct {
 	mime, body string
 	status     int
 	asked      []string
+	gotOSID    bool
 }
 
 func (s *addressServer) RoundTrip(req *http.Request) (*http.Response, error) {
 	s.asked = append(s.asked, req.URL.String())
+	_, err := req.Cookie("OSID")
+	s.gotOSID = err == nil
 	return &http.Response{StatusCode: s.status, Header: http.Header{"Content-Type": {s.mime}}, Body: io.NopCloser(strings.NewReader(s.body)), Request: req}, nil
 }
 
@@ -253,7 +256,7 @@ func TestAttachmentsAreReadFromGooglesOwnAddress(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := newAdapter(nil)
 			defer a.stop()
-			client := newSessionClient(map[string]string{"SID": "synthetic"}, "")
+			client := newSessionClient(map[string]string{"SID": "synthetic", "OSID": "voice-only"}, "")
 			server := &addressServer{mime: c.served, body: "synthetic", status: http.StatusOK}
 			client.HTTP.Transport = &sendGuard{base: server}
 			a.installClient(client)
@@ -278,6 +281,9 @@ func TestAttachmentsAreReadFromGooglesOwnAddress(t *testing.T) {
 			answer := result.(map[string]any)
 			if len(server.asked) != 1 || server.asked[0] != c.asked || answer["mime"] != c.mime {
 				t.Fatalf("asked %v, answered as %v", server.asked, answer["mime"])
+			}
+			if server.gotOSID != (c.asked == photos) {
+				t.Fatal("only voice.google.com should receive the Voice cookie")
 			}
 			if proof, _ := answer["videoProof"].(string); (proof != "") != c.video {
 				t.Fatal("wrong video evidence")
