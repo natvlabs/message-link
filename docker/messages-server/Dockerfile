@@ -181,7 +181,7 @@ RUN set -eu; \
     [ -x /out/mlink ] || { echo "mlink build: mlink was not copied beside the server." >&2; exit 1; }
 
 # ---- Runtime --------------------------------------------------------------------------------------------------------------------------------------
-FROM debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
+FROM debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 LABEL org.opencontainers.image.title="Message Link Server (Google)" \
       org.opencontainers.image.description="Message Link Server with Google Messages: the Message Link backends on a home server, reached by paired devices over TLS."
 
