@@ -35,10 +35,16 @@ internal static class WindowsServerChecks
     private static void NewCopyJoinsAServer()
     {
         var own = new MessageLink.App.Services.Move.ServerView(MessageLink.App.Services.Move.ServerPage.OwnServer, "127.0.0.1:8787", false);
-        Check(MessageLink.App.Services.Move.ServerSetup.ForNewCopy(own, nothingSetUp: true).Page == MessageLink.App.Services.Move.ServerPage.NotSetUp);
-        Check(MessageLink.App.Services.Move.ServerSetup.ForNewCopy(own, nothingSetUp: false) == own, "a copy with accounts on its own server was offered another");
+        // Opened from Settings, its own server comes first and the one elsewhere second. Opened from the welcome's choice
+        // to connect to a server, only that is asked for.
+        Check(MessageLink.App.Services.Move.ServerSetup.ForNewCopy(own, nothingSetUp: true)
+            == new MessageLink.App.Services.Move.ServerView(MessageLink.App.Services.Move.ServerPage.NewCopy, null, false), "a new copy's server screen from Settings");
+        Check(MessageLink.App.Services.Move.ServerSetup.ForNewCopy(own, nothingSetUp: true, joining: true)
+            == new MessageLink.App.Services.Move.ServerView(MessageLink.App.Services.Move.ServerPage.NewCopyJoining, null, false), "a new copy that chose a server elsewhere was offered its own");
+        foreach (var joining in new[] { false, true })
+            Check(MessageLink.App.Services.Move.ServerSetup.ForNewCopy(own, nothingSetUp: false, joining) == own, "a copy with accounts on its own server was offered another");
         var joined = own with { Page = MessageLink.App.Services.Move.ServerPage.Joined };
-        Check(MessageLink.App.Services.Move.ServerSetup.ForNewCopy(joined, nothingSetUp: true) == joined);
+        Check(MessageLink.App.Services.Move.ServerSetup.ForNewCopy(joined, nothingSetUp: true, joining: true) == joined);
 
         var server = new string('a', 64);
         using var pc = new TestKit.Pc();
@@ -73,18 +79,6 @@ internal static class WindowsServerChecks
             && MessageLink.App.Services.Move.ServerSetup.PageFor(new MoveMark(MoveState.Moving, "m", new string('a', 64)), true) == MessageLink.App.Services.Move.ServerPage.Connected);
         Check(MessageLink.App.Services.Move.ServerSetup.PageFor(new MoveMark(MoveState.Moved, "m", new string('a', 64)), true) == MessageLink.App.Services.Move.ServerPage.Joined);
         Check(MessageLink.App.Services.Move.ServerWords.RowOwnServer("127.0.0.1:8787") == "This PC runs its own Message Link Server (127.0.0.1:8787).");
-        // The server's screen sends a PC that runs its own server, and a PC that joined one, to the page.
-        var screen = Source("src", "MessageLink.App", "Views", "ServerScreen.cs");
-        Check(!screen.Contains("ContentDialog", StringComparison.Ordinal) && screen.Contains("case ServerPage.OwnServer:", StringComparison.Ordinal) && screen.Contains("case ServerPage.Connected or ServerPage.Joined:", StringComparison.Ordinal),
-            "the server's screen has lost a state");
-        // A new copy with nothing set up runs its own server already: that comes first with its page, and a server
-        // elsewhere waits behind an expander, its Connect not the accent button.
-        Check(screen.Contains("case ServerPage.NotSetUp when newCopy:", StringComparison.Ordinal) && screen.Contains("Act(ServerWords.OpenPageButton, actions.OpenPage, accent: true)", StringComparison.Ordinal)
-            && screen.Contains("if (!newCopy) primary.Style", StringComparison.Ordinal) && screen.Contains("new Expander", StringComparison.Ordinal) && screen.Contains("IsExpanded = open", StringComparison.Ordinal)
-            && Source("src", "MessageLink.App", "MainWindow.Welcome.cs").Contains("ShowServerScreenAsync(elsewhere: true)", StringComparison.Ordinal),
-            "a new copy's server screen doesn't put its own server first");
-        Check(InOrder(screen, "case ServerPage.NotSetUp when newCopy:", "case ServerPage.NotSetUp:"),
-            "the plain not-set-up case would take a new copy first");
         Check(MessageLink.App.Services.ServerStanding.Offered(new MessageLink.App.Services.ProtocolChoice(MessageLink.App.Services.HostingMode.Local, [], OwnServer: true)),
             "a PC that runs its own server isn't offered the Server screen");
         Check(Source("src", "MessageLink.App", "MainWindow.Server.cs").Contains("OpenServerPage = () => _ = App.Current.OpenServerPageAsync(),", StringComparison.Ordinal));

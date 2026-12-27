@@ -289,9 +289,11 @@ The page can't vouch for itself, so what it shows after you sign in is only as t
 The certificate lives in the keys volume, so the fingerprint stays the same across updates. If a browser suddenly warns
 again about a different certificate, stop and check. Through Tailscale, the tailnet already secures the connection.
 
-For the same reason, Message Link doesn't open or link this page while a device asks to join by address. Approve the
-device from a browser that passed this check. For a first device, use the QR code or join line under **Add a device**,
-which carry the fingerprint.
+While a PC or `mlink` asks to join by an address you typed, Message Link links this page but doesn't open it by itself
+for a server on another machine. With a Tailscale address there is no link, so open the page on a device that can reach
+it. In a browser that hasn't opened the page before, do this check before you type the password.
+The QR code and join line under **Add a device** carry the fingerprint, so a device that joins with one checks the
+server itself.
 
 ### Set the password where the server is installed
 

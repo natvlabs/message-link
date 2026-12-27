@@ -24,7 +24,7 @@ internal static class Joining
     {
         var text = target.Trim();
         if (JoinLink.Parse(text) is { } link) return await WithCodeAsync(context, link, options, cancellationToken).ConfigureAwait(false);
-        if (SocketFor(text) is { } socket) return await AskAsync(context, socket, options, thenOpening: false, cancellationToken).ConfigureAwait(false);
+        if (SocketFor(text) is { } socket) return await AskAsync(context, socket, options, offered: false, cancellationToken).ConfigureAwait(false);
         context.Out.WriteLine("That isn't a join link or a server address. Copy the link from the server's page: Add a device, then PC.");
         context.Log("mlink join outcome=not_understood");
         return Result.NotUnderstood;
@@ -107,10 +107,10 @@ internal static class Joining
 
     /// <summary>
     /// Flow B: asks the server at <paramref name="socket"/> to let this terminal in, shows the code the server's owner approves it with, waits (Ctrl+C stops),
-    /// then asks for the finish code the page shows, up to <see cref="NetworkEndpoint.FinishTries"/> times. <paramref name="thenOpening"/>: the console opens next, so
-    /// the last sentence does not say to run mlink.
+    /// then asks for the finish code the page shows, up to <see cref="NetworkEndpoint.FinishTries"/> times. <paramref name="offered"/>: mlink found this
+    /// server and the person said yes, rather than giving its address. The console opens next, so the last sentence does not say to run mlink.
     /// </summary>
-    public static async Task<Result> AskAsync(MlinkContext context, Uri socket, JoinOptions options, bool thenOpening, CancellationToken cancellationToken)
+    public static async Task<Result> AskAsync(MlinkContext context, Uri socket, JoinOptions options, bool offered, CancellationToken cancellationToken)
     {
         var name = JoinedServer.NameOf(socket);
         var store = new JoinedServerStore(context.Folder, context.Protector);
@@ -130,15 +130,12 @@ internal static class Joining
         {
             joined = await NetworkEndpoint.JoinAsync(socket, options.DeviceName, context.Version, code =>
                 {
-                    var approval = ServerPageAccess.WhileJoining(socket, $"\"{options.DeviceName}\"");
-                    context.Out.WriteLine($"{approval.Approve} {code}");
+                    var approval = ServerPageAccess.WhileJoining(socket, typed: !offered);
+                    context.Out.WriteLine($"{ServerPageAccess.Approve}: {code}");
                     // Its address, which terminals make a link (Ctrl+click in Windows Terminal): the page opens at its requests to join.
                     if (approval.Page is { } page) context.Out.WriteLine($"The server's page: {page}");
-                    else
-                    {
-                        context.Out.WriteLine(approval.Caution);
-                        context.Out.WriteLine(ServerPageAccess.FirstDevice + " Put it in quotes after mlink join.");
-                    }
+                    if (approval.Note is { } note) context.Out.WriteLine(note);
+                    if (approval.Page is null) context.Out.WriteLine(ServerPageAccess.FirstDevice + " Put it in quotes after mlink join.");
                     context.Out.WriteLine("Waiting for approval. Press Ctrl+C to stop.");
                 }, stop.Token, options.ConnectTimeout, keep: async device =>
                 {
@@ -171,7 +168,7 @@ internal static class Joining
         var server = new JoinedServer(socket, joined.Pin);
         System.Security.Cryptography.CryptographicOperations.ZeroMemory(joined.Token);
         if (previous is not null && previous.ServerId != server.ServerId) ForgetReplica(context, previous.ServerId);
-        context.Out.WriteLine(Joined(server, previous, thenOpening));
+        context.Out.WriteLine(Joined(server, previous, thenOpening: offered));
         context.Log($"mlink join flow=ask outcome=joined server={server.Tag}");
         return Result.Joined;
     }

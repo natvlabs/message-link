@@ -486,7 +486,7 @@ internal static class MlinkConnectionChecks
         var joined = await JoinCommand.RunAsync(terminal.Context, name, new JoinOptions("Test terminal") { ConnectTimeout = Waits.Patience }, CancellationToken.None);
         await approving;
         Check(joined == 0 && terminal.Text.Contains($"Joined {name}, in place of old.lan. Run mlink to open your conversations.", StringComparison.Ordinal), terminal.Text);
-        Check(terminal.Text.Contains("On the server's page, approve \"Test terminal\" with this code: ", StringComparison.Ordinal)
+        Check(terminal.Text.Contains("On the server's page, choose Review and enter this code: ", StringComparison.Ordinal)
             && terminal.Asked.Count == 1 && terminal.Asked[0].Contains("finish code", StringComparison.Ordinal), "the code to match, or the finish code, was not asked for");
         // The way to the page that answers the request, at its requests to join: linked, as this server is on this machine
         // (ServerSetupChecks has the others).

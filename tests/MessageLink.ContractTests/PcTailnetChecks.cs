@@ -789,17 +789,27 @@ internal static class PcTailnetChecks
         Check(new TailnetCard(TailnetPhase.Locked, running with { Lock = "unsigned", NodeKey = "nodekey:abc" }, true, TailnetFind.Idle, null, null, "", false).LockCommand == "tailscale lock sign nodekey:abc"
             && card.LockCommand is null);
         Check(TailnetCard.Off(false) is { Phase: TailnetPhase.Off, ServerSaved: false });
-        // The setup pages' Tailscale step: on a PC that uses a server elsewhere, until it is signed in with key expiry
-        // off; each state says what is left.
-        Check(TailnetCard.SetupStepOffered(true, true, null, null, null) && TailnetCard.SetupStepOffered(true, true, RemoteServer.RouteHome, TailnetPhase.Running, "2027-05-01T10:00:00Z")
-            && TailnetCard.SetupStepOffered(true, true, RemoteServer.RouteTailnet, TailnetPhase.NeedsLogin, "off")
-            && !TailnetCard.SetupStepOffered(false, true, null, null, null) && !TailnetCard.SetupStepOffered(true, false, null, null, null)
-            && !TailnetCard.SetupStepOffered(true, true, RemoteServer.RouteTailscaleApp, null, null) && !TailnetCard.SetupStepOffered(true, true, RemoteServer.RouteTailnet, TailnetPhase.Running, "off"),
+        // The setup pages' Tailscale step: on a PC that uses a server elsewhere, until this PC has reached it through
+        // Tailscale and stays signed in.
+        Check(TailnetCard.SetupStepOffered(true, true, null, null, null, TailnetFind.Idle)
+            && TailnetCard.SetupStepOffered(true, true, RemoteServer.RouteHome, TailnetPhase.Running, "2027-05-01T10:00:00Z", TailnetFind.Found)
+            && TailnetCard.SetupStepOffered(true, true, RemoteServer.RouteHome, TailnetPhase.Running, "off", TailnetFind.NotFound)
+            && TailnetCard.SetupStepOffered(true, true, RemoteServer.RouteTailnet, TailnetPhase.NeedsLogin, "off", TailnetFind.Idle)
+            && !TailnetCard.SetupStepOffered(false, true, null, null, null, TailnetFind.Idle) && !TailnetCard.SetupStepOffered(true, false, null, null, null, TailnetFind.Idle)
+            && !TailnetCard.SetupStepOffered(true, true, RemoteServer.RouteTailscaleApp, null, null, TailnetFind.Idle)
+            && !TailnetCard.SetupStepOffered(true, true, RemoteServer.RouteHome, TailnetPhase.Running, "off", TailnetFind.Found)
+            && !TailnetCard.SetupStepOffered(true, true, RemoteServer.RouteTailnet, TailnetPhase.Running, "off", TailnetFind.Idle),
             "when the setup pages have a Tailscale step");
-        Check(TailnetCard.Off(true).SetupStep == AnywhereStep.SignIn && card.SetupStep == AnywhereStep.KeepSignedIn
-            && (card with { Status = running with { KeyExpiry = "off" } }).SetupStep == AnywhereStep.Done
-            && (card with { Status = running with { KeyExpiry = null } }).SetupStep == AnywhereStep.SignedIn
-            && (card with { Status = running with { Address = null } }).SetupStep == AnywhereStep.SignedIn
+        // Signed in is not enough: the step is ready only once the server's own certificate answered through Tailscale.
+        var reached = card with { Find = TailnetFind.Found };
+        Check(TailnetCard.Off(true).SetupStep == AnywhereStep.SignIn
+            && (card with { Find = TailnetFind.Idle }).SetupStep == AnywhereStep.Checking && (card with { Find = TailnetFind.Looking }).SetupStep == AnywhereStep.Checking
+            && (card with { Find = TailnetFind.NotFound }).SetupStep == AnywhereStep.Unreachable
+            && (card with { Find = TailnetFind.NotFound, Status = running with { KeyExpiry = "off" } }).SetupStep == AnywhereStep.Unreachable
+            && reached.SetupStep == AnywhereStep.KeepSignedIn
+            && (reached with { Status = running with { KeyExpiry = "off" } }).SetupStep == AnywhereStep.Reached
+            && (reached with { Status = running with { KeyExpiry = null } }).SetupStep == AnywhereStep.Reached
+            && (reached with { Status = running with { Address = null } }).SetupStep == AnywhereStep.Reached
             && (card with { Phase = TailnetPhase.Starting }).SetupStep == AnywhereStep.Starting
             && (card with { Phase = TailnetPhase.NeedsLogin, Status = running with { LoginUrl = null } }).SetupStep == AnywhereStep.SignIn
             && (card with { Phase = TailnetPhase.NeedsLogin, Status = running with { LoginUrl = "https://login.tailscale.com/a/abc" } }).SetupStep == AnywhereStep.FinishSignIn

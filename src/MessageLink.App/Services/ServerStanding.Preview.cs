@@ -7,7 +7,7 @@ namespace MessageLink.App.Services;
 
 /// <summary>
 /// --shell-preview (tools\Run-DevBuild.ps1 -Preview): the server's screen with sample data and no server, so its look can be checked on a copy with nothing real in
-/// it. Asking to join shows a code and is approved after a few seconds; nothing is saved, sent or opened, and Tailscale draws signed out. <paramref name="state"/>
+/// it. Asking to join shows a code and is approved after a few seconds; nothing is saved, sent or opened, and signing in to Tailscale is pretended at once. <paramref name="state"/>
 /// (-ServerState connected or lost) draws this PC as a client of a server, which a preview otherwise never is. Debug builds only, so a release never takes this
 /// path; what it doesn't replace is this PC's own (<see cref="LiveServerPlace"/>).
 /// </summary>
@@ -34,7 +34,10 @@ internal sealed class PreviewServerPlace(string? state, ServerPlaceHooks hooks) 
     public override string? Route => null;
 
     public override bool TailnetAllowed => true;
-    public override NodeReading? Node => null;
+    public override NodeReading? Node => signedIn
+        ? new(TailnetPhase.Running, new TailnetStatus("Running", null, "you@example.com", "messagelink-pc", "100.101.102.103", "off", null, "off"), false, _ => Task.FromResult("direct")) : null;
+    private bool signedIn;
+    public override event Action? TailnetChanged;
     public override bool HasTailnetIdentity => false;
 
     // Hide lasts the run, so the preview never writes the real preferences.
@@ -72,9 +75,17 @@ internal sealed class PreviewServerPlace(string? state, ServerPlaceHooks hooks) 
     public override Task RestartAsync(Action? first = null) { first?.Invoke(); return Task.CompletedTask; }
     public override void OpenJoinPage(Uri page) { }
     public override void OpenTailnetPage(Uri page) { }
-    public override void SignInTailnet() { }
+    public override void SignInTailnet() => PretendSignedIn(true);
     public override Task<bool> ConfirmSignOutAsync(Func<Task<bool>> ask) => Task.FromResult(false);
-    public override Task SignOutTailnetAsync(bool again) => Task.CompletedTask;
+    public override Task SignOutTailnetAsync(bool again) { PretendSignedIn(again); return Task.CompletedTask; }
     public override void FindAgain() { }
+    public override Task<IReadOnlyList<TailnetPeer>> PeersAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<TailnetPeer>>(
+        [new(TailnetFinder.DefaultServerName, TailnetFinder.DefaultServerName + ".example.ts.net.", "100.101.102.104", "nSample1CNTRL", true, true, false, "linux")]);
+
+    private void PretendSignedIn(bool on)
+    {
+        signedIn = on;
+        TailnetChanged?.Invoke();
+    }
 }
 #endif

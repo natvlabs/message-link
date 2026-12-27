@@ -219,7 +219,9 @@ public sealed partial class MainWindow
             Title = ServerWords.TailscaleSignOutTitle, Content = new TextBlock { Text = ServerWords.TailscaleSignOutBody, TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = ServerWords.TailscaleSignOut, CloseButtonText = ServerWords.Cancel, DefaultButton = ContentDialogButton.Close,
         }) == ContentDialogResult.Primary),
-        FindAgain: Standing.FindAgain);
+        FindAgain: Standing.FindAgain,
+        FindServer: Standing.FindServerAsync,
+        OpenServerPage: Standing.OpenServerPage);
 
     // A screen that is one card.
     private StackPanel ScreenCard(UIElement child)
@@ -245,8 +247,8 @@ public sealed partial class MainWindow
         if (!RefusedInSample("server")) _ = ShowServerScreenAsync();
     }
 
-    // elsewhere: opened from the welcome's "Connect to a Message Link Server", a choice to join a server elsewhere, so a new copy's join form starts open.
-    private async Task ShowServerScreenAsync(bool elsewhere = false)
+    // joining: opened from the welcome's "Connect to a Message Link Server", so a new copy is asked only for that server.
+    private async Task ShowServerScreenAsync(bool joining = false)
     {
         if (closed || settingsView is null) return;
         try
@@ -254,7 +256,7 @@ public sealed partial class MainWindow
             var standing = Standing;
             var read = await standing.ReadAsync();
             if (closed || settingsView is null) return;
-            var view = ServerSetup.ForNewCopy(read, welcomeDue);
+            var view = ServerSetup.ForNewCopy(read, welcomeDue, joining);
             var screen = new Views.ServerScreen(view, SettingsPane.Resources, new Views.ServerScreenActions(
                 standing.ConnectAsync,
                 standing.JoinAsync,
@@ -265,11 +267,12 @@ public sealed partial class MainWindow
                 Restart: standing.Restart,
                 Forget: ForgetServer,
                 AddressChanged: UpdateServerRow,
-                OpenJoinPage: standing.OpenJoinPage)
+                OpenJoinPage: standing.OpenJoinPage,
+                Copy: CodeClipboard.Copy)
             {
                 Tailnet = standing.TailnetOffered(view) ? TailnetActions() : null,
                 Pasted = standing.Pasted,
-            }, newCopy: view.Page != read.Page, elsewhere: elsewhere);
+            });
             serverScreen = screen;
             FollowTailnet();
             settingsView.ShowScreen(ServerWords.ScreenTitle, screen.Content, () =>

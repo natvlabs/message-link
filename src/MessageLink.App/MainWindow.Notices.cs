@@ -30,6 +30,8 @@ public sealed partial class MainWindow
     internal void ShowActionNotice(string message, bool needsAccount = false)
     {
         if (closed) return;
+        // The setup pages cover every bar here; the step that opens the server's page says itself why it couldn't.
+        if (setupView is { } pages && pages.SayWhyNoPage(message)) return;
         var place = FirstUse.NoticeGoes(SettingsShown, WelcomeShown);
         if (needsAccount) AppLog.Write($"notice account_first shown_in={place.ToString().ToLowerInvariant()}");
         switch (place)

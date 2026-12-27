@@ -29,6 +29,14 @@ internal static class SettingsCards
         line.Children.Add(link);
         return link;
     }
+
+    /// <summary>A button that copies <paramref name="text"/> and then says so; it says Copy when the clipboard refused it.</summary>
+    public static Button CopyButton(Func<string> text, Func<string, bool> copy)
+    {
+        var button = new Button { Content = ServerWords.Copy };
+        button.Click += (_, _) => button.Content = copy(text()) ? ServerWords.Copied : ServerWords.Copy;
+        return button;
+    }
 }
 
 /// <summary>What <see cref="ServerScreen"/> asks of the window, which holds the server's stores.</summary>
@@ -37,12 +45,14 @@ internal static class SettingsCards
 /// <param name="ChangeAddress">Tries a new address for the saved server, as <see cref="ServerSetup.ChangeAddressAsync"/> does.</param>
 /// <param name="PairAgain">A new pairing code for the saved server.</param>
 /// <param name="Connected">A server was joined or connected to from here: the next state follows.</param>
+/// <param name="OpenJoinPage">Opens the page a request to join this address is approved on, where there is one (<see cref="ServerSetup.WhileJoining"/>).</param>
+/// <param name="Copy">Copies the code to match; false when the clipboard refused it.</param>
 internal sealed record ServerScreenActions(
     Func<string, string, string, CancellationToken, Task<ConnectResult>> Connect,
     Func<string, Action<string>, Func<bool, CancellationToken, Task<string?>>, CancellationToken, Task<JoinResult>> Join,
     Func<string, Task<AddressOutcome>> ChangeAddress,
     Func<string, CancellationToken, Task<ConnectResult>> PairAgain,
-    Action Connected, Action OpenPage, Action Restart, Action Forget, Action AddressChanged, Action<string> OpenJoinPage)
+    Action Connected, Action OpenPage, Action Restart, Action Forget, Action AddressChanged, Action<string> OpenJoinPage, Func<string, bool> Copy)
 {
     /// <summary>The Tailscale card, when this PC may run Tailscale for this server; none for a server the environment names.</summary>
     public TailnetScreenActions? Tailnet { get; init; }
@@ -56,7 +66,11 @@ internal sealed record ServerScreenActions(
 /// <param name="Open">Opens a page in the browser (the sign-in page, the admin console).</param>
 /// <param name="Copy">Copies the Tailnet Lock command; false when the clipboard refused it.</param>
 /// <param name="SignOut">Asks first, then signs this PC out of Tailscale.</param>
-internal sealed record TailnetScreenActions(Func<TailnetCard> Read, Action SignIn, Action<Uri> Open, Func<string, bool> Copy, Action UseAnother, Action SignOut, Action FindAgain);
+/// <param name="FindAgain">Looks for the joined server through Tailscale, by its certificate.</param>
+/// <param name="FindServer">Looks for a server that isn't joined yet, by its name there.</param>
+/// <param name="OpenServerPage">Opens the joined server's page, once its certificate has answered there.</param>
+internal sealed record TailnetScreenActions(Func<TailnetCard> Read, Action SignIn, Action<Uri> Open, Func<string, bool> Copy, Action UseAnother, Action SignOut, Action FindAgain,
+    Func<string, CancellationToken, Task<TailnetServer?>> FindServer, Action OpenServerPage);
 
 /// <summary>
 /// Settings → Connections › Server (<see cref="ServerWords"/> has every sentence), a screen rather than a dialog. With no server named: its address and Ask to
@@ -77,21 +91,20 @@ internal sealed class ServerScreen
 
     public StackPanel Content { get; } = new() { Spacing = 8 };
 
-    public ServerScreen(ServerView view, ResourceDictionary styles, ServerScreenActions actions, bool newCopy, bool elsewhere = false)
+    public ServerScreen(ServerView view, ResourceDictionary styles, ServerScreenActions actions)
     {
         this.styles = styles;
         this.actions = actions;
         switch (view.Page)
         {
             // A new copy already runs its own server (ServerSetup.ForNewCopy), where its accounts are most likely to go: that comes first, with its page one click away, and
-            // joining a server elsewhere waits behind an expander with the Tailscale card it needs.
-            case ServerPage.NotSetUp when newCopy:
+            // joining a server elsewhere waits behind an expander.
+            case ServerPage.NewCopy:
                 Content.Children.Add(Card(OwnServerFirst()));
-                Content.Children.Add(Elsewhere(elsewhere));
+                Content.Children.Add(Elsewhere());
                 break;
-            case ServerPage.NotSetUp:
-                Content.Children.Add(Card(NotSetUp(newCopy)));
-                if (actions.Tailnet is not null) Content.Children.Add(Card(TailscaleCard()));
+            case ServerPage.NotSetUp or ServerPage.NewCopyJoining:
+                Content.Children.Add(Card(JoinForm(first: true)));
                 break;
             case ServerPage.Connected or ServerPage.Joined:
                 Content.Children.Add(Card(AddressCard(view.Server ?? "", view.FromEnvironment)));
@@ -262,22 +275,18 @@ internal sealed class ServerScreen
         return panel;
     }
 
-    // Closed until asked for, unless the welcome's choice to join a server elsewhere opened the screen: the join form, and below it the Tailscale card that
-    // reaches a server away from home.
+    // Closed until asked for: the join form.
     // Opened again by an approval that arrives while it is closed: the finish code has only minutes.
     private Expander? elsewhereBox;
 
-    private Expander Elsewhere(bool open)
+    private Expander Elsewhere()
     {
-        var inside = new StackPanel { Spacing = 24 };
-        inside.Children.Add(NotSetUp(newCopy: true));
-        if (actions.Tailnet is not null) inside.Children.Add(TailscaleCard());
         var header = new StackPanel { Spacing = 3, Padding = new Thickness(0, 12, 0, 12) };
         header.Children.Add(Label(ServerWords.ElsewhereTitle));
         header.Children.Add(Description(ServerWords.ElsewhereBody));
         var expander = new Expander
         {
-            Header = header, Content = inside, IsExpanded = open,
+            Header = header, Content = JoinForm(first: false),
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
         AutomationProperties.SetName(expander, ServerWords.ElsewhereTitle);
@@ -314,18 +323,30 @@ internal sealed class ServerScreen
         return tailnetPanel;
     }
 
-    /// <summary>Draws the Tailscale card as <paramref name="card"/> says, unless it shows that already.</summary>
+    /// <summary>Draws the Tailscale card, or what joining through Tailscale waits for, as <paramref name="card"/> says, unless it shows that already.</summary>
     public void ShowTailnet(TailnetCard card)
     {
+        showTailscaleFirst?.Invoke(card);
         if (tailnetPanel is not { } panel || actions.Tailnet is not { } tailnet || card == tailnetShown) return;
         tailnetShown = card;
         panel.Children.Clear();
         panel.Children.Add(Label(ServerWords.TailscaleTitle));
+        if (card.Phase == TailnetPhase.Running) Running(panel, card, tailnet);
+        else SigningIn(panel, card, tailnet, Description(ServerWords.TailscaleIntro));
+    }
+
+    // What this PC's Tailscale waits for until it runs. intro: what the sign-in is for, above its button.
+    private static void SigningIn(StackPanel panel, TailnetCard card, TailnetScreenActions tailnet, TextBlock intro)
+    {
+        void SignIn()
+        {
+            panel.Children.Add(intro);
+            panel.Children.Add(Act(ServerWords.TailscaleSignIn, tailnet.SignIn, accent: true));
+        }
         switch (card.Phase)
         {
             case TailnetPhase.Off:
-                panel.Children.Add(Description(ServerWords.TailscaleIntro));
-                panel.Children.Add(Act(ServerWords.TailscaleSignIn, tailnet.SignIn, accent: true));
+                SignIn();
                 break;
             case TailnetPhase.CouldNotStart:
                 panel.Children.Add(Body(ServerWords.TailscaleCouldNotStart));
@@ -341,8 +362,7 @@ internal sealed class ServerScreen
                 break;
             case TailnetPhase.NeedsLogin:
                 // Signed out while it ran (its key expired): Tailscale gives a sign-in page only when asked, which Sign in does.
-                panel.Children.Add(Description(ServerWords.TailscaleIntro));
-                panel.Children.Add(Act(ServerWords.TailscaleSignIn, tailnet.SignIn, accent: true));
+                SignIn();
                 break;
             case TailnetPhase.NeedsApproval:
                 panel.Children.Add(Body(ServerWords.TailscaleApprove));
@@ -353,8 +373,8 @@ internal sealed class ServerScreen
                 if (card.LockCommand is { } command)
                 {
                     var text = new TextBlock { Text = command, FontFamily = new FontFamily("Consolas"), IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-                    var copy = new Button { Content = ServerWords.TailscaleCopy, VerticalAlignment = VerticalAlignment.Top };
-                    copy.Click += (_, _) => { if (tailnet.Copy(command)) copy.Content = ServerWords.TailscaleCopied; };
+                    var copy = SettingsCards.CopyButton(() => command, tailnet.Copy);
+                    copy.VerticalAlignment = VerticalAlignment.Top;
                     var line = new Grid { ColumnSpacing = 8 };
                     line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -363,9 +383,6 @@ internal sealed class ServerScreen
                     line.Children.Add(copy);
                     panel.Children.Add(line);
                 }
-                break;
-            default:
-                Running(panel, card, tailnet);
                 break;
         }
     }
@@ -460,8 +477,9 @@ internal sealed class ServerScreen
     // ---- No server is named ----
 
     // Ask to join by default; a pairing code behind a link. Either stays on the screen until it has connected, saying what went wrong in place. While a request waits, the fields
-    // give way to the code to match; Cancel, or leaving the screen, stops asking.
-    private UIElement NotSetUp(bool newCopy)
+    // give way to the code to match; Cancel, or leaving the screen, stops asking. first: this is what the screen is for, so it introduces itself and Connect is the accent
+    // button; not under the expander, whose own words come first. A person away from home signs this PC in to Tailscale instead, which finds the server (TailscaleFirst).
+    private UIElement JoinForm(bool first)
     {
         var content = new StackPanel { Spacing = 12 };
         var address = Field(ServerWords.AddressHeader, ServerWords.AddressHint);
@@ -472,13 +490,17 @@ internal sealed class ServerScreen
         codeFields.Children.Add(codeNote); codeFields.Children.Add(fingerprint); codeFields.Children.Add(code);
         var switcher = new HyperlinkButton { Content = ServerWords.UseCode, Padding = new Thickness(0) };
         var said = Said();
-        // In a new copy this is the less likely way, under the expander's own words: no introduction of its own, and Connect isn't the accent button.
         var primary = new Button { Content = ServerWords.AskToJoin, HorizontalAlignment = HorizontalAlignment.Left };
-        if (!newCopy) primary.Style = ThemeResources.Style("AccentButtonStyle");
+        if (first) primary.Style = ThemeResources.Style("AccentButtonStyle");
         var fields = new StackPanel { Spacing = 12 };
-        if (!newCopy) fields.Children.Add(Body(ServerWords.NotSetUp));
-        fields.Children.Add(address); fields.Children.Add(codeFields); fields.Children.Add(switcher); fields.Children.Add(said); fields.Children.Add(primary);
-        fields.Children.Add(Description(newCopy ? ServerWords.NotSetUpNewCopyNote : ServerWords.NotSetUpNote));
+        if (first) fields.Children.Add(Label(ServerWords.JoinTitle));
+        fields.Children.Add(Body(ServerWords.JoinBody));
+        fields.Children.Add(address); fields.Children.Add(codeFields); fields.Children.Add(said); fields.Children.Add(primary);
+        var links = new StackPanel { Spacing = 8 };
+        var awayLink = new HyperlinkButton { Content = ServerWords.AwayFromHome, Padding = new Thickness(0) };
+        if (actions.Tailnet is not null) links.Children.Add(awayLink);
+        links.Children.Add(switcher);
+        fields.Children.Add(links);
 
         // What shows while a request waits: a ring until the code is known, then the code to match.
         var ring = new ProgressRing { IsActive = true, Width = 18, Height = 18 };
@@ -487,13 +509,15 @@ internal sealed class ServerScreen
         heading.Children.Add(ring); heading.Children.Add(waitingTitle);
         var matchCode = new TextBlock { FontFamily = new FontFamily("Consolas"), FontSize = 30, CharacterSpacing = 150, IsTextSelectionEnabled = true, HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetLiveSetting(matchCode, AutomationLiveSetting.Polite);
+        var copyCode = SettingsCards.CopyButton(() => matchCode.Text, actions.Copy);
+        var codeLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        codeLine.Children.Add(matchCode); codeLine.Children.Add(copyCode);
         var match = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
-        // Where the page may be opened (ServerPageAccess), the browser opens by itself once the request is on the server; this is for a window closed since.
+        // Shown where there is a page to open (ServerPageAccess). For a server on this PC the browser also opens by itself once the request is on the server.
         var openJoinPage = new HyperlinkButton { Content = ServerWords.OpenJoinPage, Padding = new Thickness(0) };
         openJoinPage.Click += (_, _) => actions.OpenJoinPage(address.Text);
-        var waitingBody = Body("");
-        var caution = Body("");
-        match.Children.Add(waitingBody); match.Children.Add(matchCode); match.Children.Add(openJoinPage); match.Children.Add(caution); match.Children.Add(Description(ServerWords.WaitingNote));
+        var pageNote = Description("");
+        match.Children.Add(Body(ServerWords.Approve)); match.Children.Add(codeLine); match.Children.Add(openJoinPage); match.Children.Add(pageNote); match.Children.Add(Description(ServerWords.WaitingNote));
         // Once approved: the finish code the server's owner sees, typed here, with a word when the last one did not match.
         var finishBox = new TextBox
         {
@@ -503,14 +527,48 @@ internal sealed class ServerScreen
         var finishWrong = Body(ServerWords.FinishWrong);
         finishWrong.Visibility = Visibility.Collapsed;
         AutomationProperties.SetLiveSetting(finishWrong, AutomationLiveSetting.Assertive);
-        var finishButton = new Button { Content = ServerWords.FinishButton, Style = ThemeResources.Style("AccentButtonStyle") };
+        var finishButton = new Button { Content = ServerWords.FinishButton, Style = ThemeResources.Style("AccentButtonStyle"), Visibility = Visibility.Collapsed };
         var finish = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
-        finish.Children.Add(Body(ServerWords.FinishBody)); finish.Children.Add(finishBox); finish.Children.Add(finishWrong); finish.Children.Add(finishButton);
+        finish.Children.Add(Body(ServerWords.FinishBody)); finish.Children.Add(finishBox); finish.Children.Add(finishWrong);
         finish.Children.Add(Description(ServerWords.FinishNote));
-        var cancel = new Button { Content = ServerWords.Cancel, HorizontalAlignment = HorizontalAlignment.Left };
+        var cancel = new Button { Content = ServerWords.Cancel };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        buttons.Children.Add(finishButton); buttons.Children.Add(cancel);
         var waiting = new StackPanel { Spacing = 12, Visibility = Visibility.Collapsed };
-        waiting.Children.Add(heading); waiting.Children.Add(match); waiting.Children.Add(finish); waiting.Children.Add(cancel);
+        waiting.Children.Add(heading); waiting.Children.Add(match); waiting.Children.Add(finish); waiting.Children.Add(buttons);
         content.Children.Add(fields); content.Children.Add(waiting);
+        // Where the request was made from, which it comes back to: the address, or the server found on Tailscale.
+        var start = fields;
+        StackPanel? away = null;
+        var awaySaid = Said();
+        void ShowTailscaleFirst()
+        {
+            if (actions.Tailnet is not { } tailnet) return;
+            if (away is null)
+            {
+                away = new StackPanel { Spacing = 12 };
+                away.Children.Add(TailscaleFirst(tailnet, server => { address.Text = server; UseCode(false); Go(); }, () =>
+                {
+                    // The address found is no use typed at home, and the person asked to type one.
+                    address.Text = "";
+                    start = fields;
+                    ShowStart();
+                    address.Focus(FocusState.Programmatic);
+                }));
+                away.Children.Add(awaySaid);
+                content.Children.Add(away);
+            }
+            start = away;
+            ShowStart();
+            showTailscaleFirst?.Invoke(tailnet.Read());
+        }
+        void ShowStart()
+        {
+            fields.Visibility = start == fields ? Visibility.Visible : Visibility.Collapsed;
+            if (away is not null) away.Visibility = start == away ? Visibility.Visible : Visibility.Collapsed;
+            waiting.Visibility = Visibility.Collapsed;
+        }
+        void SayWhy(string sentence) => Say(start == fields ? said : awaySaid, sentence);
 
         var usingCode = false;
         void UseCode(bool on)
@@ -561,32 +619,34 @@ internal sealed class ServerScreen
         OnEnter(finishBox, Finished);
         cancel.Click += (_, _) => asking?.Cancel();
         var queue = content.DispatcherQueue;
-        void ShowFields()
+        // While a pairing code is being used the form stays up, and there is no other way in to start beside it: a code that works saves its server and starts Message Link again.
+        void Pairing(bool on)
         {
-            fields.Visibility = Visibility.Visible;
-            waiting.Visibility = Visibility.Collapsed;
+            address.IsReadOnly = fingerprint.IsReadOnly = code.IsReadOnly = on;
+            switcher.IsEnabled = awayLink.IsEnabled = !on;
         }
         async void Go()
         {
             if (!primary.IsEnabled) return;
             primary.IsEnabled = false;
-            said.Visibility = Visibility.Collapsed;
+            said.Visibility = awaySaid.Visibility = Visibility.Collapsed;
             try
             {
                 if (usingCode)
                 {
+                    Pairing(true);
                     var result = await actions.Connect(address.Text, fingerprint.Text, code.Text, leaving.Token);
                     if (result.Connected) actions.Connected();
                     else Say(said, result.Sentence);
                     return;
                 }
                 using var stop = asking = CancellationTokenSource.CreateLinkedTokenSource(leaving.Token);
-                fields.Visibility = Visibility.Collapsed;
+                start.Visibility = Visibility.Collapsed;
                 waiting.Visibility = Visibility.Visible;
                 match.Visibility = Visibility.Collapsed;
                 ring.IsActive = true;
                 waitingTitle.Text = ServerWords.Asking;
-                finish.Visibility = Visibility.Collapsed;
+                finish.Visibility = finishButton.Visibility = Visibility.Collapsed;
                 // Asked from whatever thread the approval came on: shown here, and answered by Finish or Enter.
                 Task<string?> AskFinish(bool again, CancellationToken token)
                 {
@@ -598,7 +658,7 @@ internal sealed class ServerScreen
                         waitingTitle.Text = ServerWords.Approved;
                         if (elsewhereBox is { } box) box.IsExpanded = true;
                         match.Visibility = Visibility.Collapsed;
-                        finish.Visibility = Visibility.Visible;
+                        finish.Visibility = finishButton.Visibility = Visibility.Visible;
                         finishWrong.Visibility = again ? Visibility.Visible : Visibility.Collapsed;
                         finishBox.Text = "";
                         finishBox.Focus(FocusState.Programmatic);
@@ -608,33 +668,129 @@ internal sealed class ServerScreen
                 var joined = await actions.Join(address.Text, shown => queue.TryEnqueue(() =>
                 {
                     matchCode.Text = shown;
+                    copyCode.Content = ServerWords.Copy;
                     waitingTitle.Text = ServerWords.Waiting;
                     match.Visibility = Visibility.Visible;
                     var approval = ServerSetup.WhileJoining(address.Text);
-                    waitingBody.Text = approval?.Approve ?? "";
-                    caution.Text = approval?.Caution ?? "";
-                    caution.Visibility = approval?.Caution is null ? Visibility.Collapsed : Visibility.Visible;
+                    pageNote.Text = approval?.Note ?? "";
+                    pageNote.Visibility = approval?.Note is null ? Visibility.Collapsed : Visibility.Visible;
                     openJoinPage.Visibility = approval?.Page is null ? Visibility.Collapsed : Visibility.Visible;
-                    actions.OpenJoinPage(address.Text);
+                    if (approval is { OpensItself: true }) actions.OpenJoinPage(address.Text);
                 }), AskFinish, stop.Token);
                 typing = null;
                 asking = null;
                 if (joined.Connected) { actions.Connected(); return; }
-                ShowFields();
-                if (joined.Outcome != JoinOutcome.Cancelled) Say(said, joined.Sentence);
+                ShowStart();
+                if (joined.Outcome != JoinOutcome.Cancelled) SayWhy(joined.Sentence);
             }
-            catch (OperationCanceledException) { ShowFields(); }
+            catch (OperationCanceledException) { ShowStart(); }
             catch (Exception)
             {
-                ShowFields();
-                Say(said, new ConnectResult(ConnectOutcome.NotReached).Sentence);
+                ShowStart();
+                SayWhy(new ConnectResult(ConnectOutcome.NotReached).Sentence);
             }
-            finally { primary.IsEnabled = true; }
+            finally { primary.IsEnabled = true; Pairing(false); }
         }
         primary.Click += (_, _) => Go();
+        awayLink.Click += (_, _) => ShowTailscaleFirst();
         OnEnter(address, Go);
         OnEnter(code, Go);
         return content;
+    }
+
+    // Draws what joining through Tailscale waits for; set once the person chose it (TailscaleFirst).
+    private Action<TailnetCard>? showTailscaleFirst;
+
+    // Joining away from home: this PC signs in to Tailscale, then the server is looked for by its name there, which the person can change. connect asks the server at the
+    // address found to let this PC in; useAddress goes back to typing one.
+    private StackPanel TailscaleFirst(TailnetScreenActions tailnet, Action<string> connect, Action useAddress)
+    {
+        var panel = new StackPanel { Spacing = 12 };
+        var name = TailnetFinder.DefaultServerName;
+        // Null while it is still looked for, or before Tailscale runs.
+        (TailnetServer? Server, bool Done) look = default;
+        // The one found isn't theirs, so another name is asked for.
+        var another = false;
+        CancellationTokenSource? looking = null;
+        object? drawn = null;
+        void Stop()
+        {
+            looking?.Cancel();
+            looking = null;
+            look = default;
+            another = false;
+        }
+        async void Look()
+        {
+            Stop();
+            var mine = looking = CancellationTokenSource.CreateLinkedTokenSource(leaving.Token);
+            Draw(tailnet.Read());
+            TailnetServer? found = null;
+            try { found = await tailnet.FindServer(name, mine.Token); }
+            catch (OperationCanceledException) { return; }
+            catch (Exception) { }
+            if (looking != mine) return;
+            look = (found, true);
+            Draw(tailnet.Read());
+        }
+        void Draw(TailnetCard card)
+        {
+            // Only what shows here: a status that changed nothing else leaves the box being typed in alone.
+            object now = (card.Phase, card.Status?.SignInPage, card.LockCommand, card.Unreadable, look, another);
+            if (now.Equals(drawn)) return;
+            drawn = now;
+            panel.Children.Clear();
+            if (card.Phase != TailnetPhase.Running)
+            {
+                panel.Children.Add(Label(ServerWords.TailscaleSignIn));
+                SigningIn(panel, card, tailnet, Body(ServerWords.TailscaleSameAccount));
+            }
+            else if (!look.Done) panel.Children.Add(Waiting(ServerWords.TailscaleLooking));
+            else if (look.Server is { Online: true } server && !another)
+            {
+                panel.Children.Add(Said(Label(ServerWords.TailscaleFound(server.Name))));
+                panel.Children.Add(Act(ServerWords.Connect, () => connect(server.Address), accent: true));
+                panel.Children.Add(Link(ServerWords.TailscaleOtherServer, () => { another = true; Draw(tailnet.Read()); }));
+            }
+            else
+            {
+                if (!another) panel.Children.Add(Said(Label(look.Server is { } offline ? ServerWords.TailscaleOffline(offline.Name) : ServerWords.TailscaleNotFoundNamed(name))));
+                if (look.Server is null) panel.Children.Add(Body(ServerWords.TailscaleRenamed));
+                var box = Field(ServerWords.TailscaleServerName, TailnetFinder.DefaultServerName);
+                box.Text = name;
+                void Again()
+                {
+                    if (string.IsNullOrWhiteSpace(box.Text)) return;
+                    name = box.Text.Trim();
+                    Look();
+                }
+                OnEnter(box, Again);
+                panel.Children.Add(box);
+                panel.Children.Add(Act(ServerWords.TailscaleLookAgain, Again, accent: true));
+                if (another) box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectAll(); };
+            }
+            panel.Children.Add(Link(ServerWords.TailscaleUseAddress, useAddress));
+            if (card.Phase != TailnetPhase.Running) return;
+            // The server may be on another account, and a person who doesn't join after all can take this PC off their Tailscale network again.
+            var account = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 };
+            account.Children.Add(Link(ServerWords.TailscaleUseAnother, tailnet.UseAnother));
+            account.Children.Add(Link(ServerWords.TailscaleSignOut, tailnet.SignOut));
+            panel.Children.Add(account);
+        }
+        showTailscaleFirst = card =>
+        {
+            if (card.Phase != TailnetPhase.Running) Stop();
+            else if (looking is null) { Look(); return; }
+            Draw(card);
+        };
+        return panel;
+    }
+
+    // Said to a screen reader as it appears.
+    private static TextBlock Said(TextBlock words)
+    {
+        AutomationProperties.SetLiveSetting(words, AutomationLiveSetting.Polite);
+        return words;
     }
 
     // ---- The parts ----

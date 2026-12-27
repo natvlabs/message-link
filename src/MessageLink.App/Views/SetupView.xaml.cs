@@ -18,7 +18,7 @@ namespace MessageLink.App.Views;
 // is made, as Settings does, and are drawn from what is actually set (Refresh); the startup switch is only a selection until Done.
 public sealed partial class SetupView : UserControl
 {
-    private static readonly string[] Titles = ["Choose how it looks", "Set up notifications", ServerWords.AnywhereTitle, "Start with Windows", "Support Message Link"];
+    private static readonly string[] Titles = [ServerWords.AwayTitle, "Choose how it looks", "Set up notifications", "Start with Windows", "Support Message Link"];
     // Settings' Sound list without a file of the person's own, which needs its file picker and stays there.
     private static readonly (NotificationSound Sound, string Label)[] Sounds =
         [.. NotificationOptionsView.Sounds.Where(entry => entry.Sound != NotificationSound.Custom)];
@@ -42,10 +42,17 @@ public sealed partial class SetupView : UserControl
 
     internal int Page { get; private set; }
     internal int PageCount => pages.Length;
-    internal string Title => Titles[Array.IndexOf(AllPages, pages[Page])];
-    private StackPanel[] AllPages => [LookPage, NotificationsPage, AnywherePage, StartupPage, SupportPage];
+    /// <summary>The Tailscale step's says what it found, once it has.</summary>
+    internal string Title => !OnAnywhereStep ? Titles[Array.IndexOf(AllPages, pages[Page])] : shownStep switch
+    {
+        AnywhereStep.Unreachable => ServerWords.AwayUnreachableTitle,
+        AnywhereStep.KeepSignedIn or AnywhereStep.Reached => ServerWords.AwayReadyTitle,
+        _ => ServerWords.AwayTitle,
+    };
+    internal bool OnAnywhereStep => pages[Page] == AnywherePage;
+    private StackPanel[] AllPages => [AnywherePage, LookPage, NotificationsPage, StartupPage, SupportPage];
     // Each step's picture, in AllPages' order.
-    private FrameworkElement[] Pictures => [LookPicture, NotificationsPicture, AnywherePicture, StartupPicture, SupportPicture];
+    private FrameworkElement[] Pictures => [AnywherePicture, LookPicture, NotificationsPicture, StartupPicture, SupportPicture];
     internal bool HasStartupStep => pages.Contains(StartupPage);
     /// <summary>The startup switch as left: on unless it was turned off.</summary>
     internal bool StartChosen => StartToggle.IsOn;
@@ -61,9 +68,9 @@ public sealed partial class SetupView : UserControl
         this.themeAtStart = themeAtStart;
         this.tailnet = tailnet;
         InitializeComponent();
-        // The Tailscale step before the startup one, which only Done writes; the support step always last, asking
-        // nothing and changing nothing.
-        pages = [LookPage, NotificationsPage, .. tailnet is null ? Array.Empty<StackPanel>() : [AnywherePage], .. startupStep ? [StartupPage] : Array.Empty<StackPanel>(), SupportPage];
+        // The Tailscale step first, as it finishes joining the server; the startup step, which only Done writes, after the rest; the support step always
+        // last, asking nothing and changing nothing.
+        pages = [.. tailnet is null ? Array.Empty<StackPanel>() : [AnywherePage], LookPage, NotificationsPage, .. startupStep ? [StartupPage] : Array.Empty<StackPanel>(), SupportPage];
         ShowTailnet();
         foreach (var (_, label) in Sounds) SoundBox.Items.Add(label);
         LightPicture.Child = ThemePicture(dark: false);
@@ -89,7 +96,8 @@ public sealed partial class SetupView : UserControl
     private bool loaded;
     private bool arrangeQueued;
 
-    internal void FocusFirst() => NextButton.Focus(FocusState.Programmatic);
+    // The Tailscale step's own button before Next, which there says this PC stays at home.
+    internal void FocusFirst() => ((OnAnywhereStep ? AnywherePage.Children.OfType<Button>().FirstOrDefault() : null) ?? NextButton).Focus(FocusState.Programmatic);
 
     // Said to a screen reader as Next or Back changes the page, with how many there are.
     internal void AnnouncePage()
@@ -112,12 +120,25 @@ public sealed partial class SetupView : UserControl
         TitleText.Text = Title;
         StepText.Text = $"Step {Page + 1} of {PageCount}";
         BackButton.Visibility = Page == 0 ? Visibility.Collapsed : Visibility.Visible;
-        NextButton.Content = Last ? "Done" : "Next";
+        ShowNext();
         // No Skip setup from the startup step on: its switch shows on, and skipping would leave it off. Esc still leaves without saving it.
         SkipButton.Visibility = Last || pages[Page] == StartupPage ? Visibility.Collapsed : Visibility.Visible;
         ShowRestartNote();
         Scroller.ChangeView(null, 0, null, true);
         Arrange();
+    }
+
+    // Next, in the Tailscale step's own words while passing it leaves something undone; what it asks for is then the accent button, not this.
+    private void ShowNext()
+    {
+        var undone = !OnAnywhereStep ? null : shownStep switch
+        {
+            AnywhereStep.SignIn => ServerWords.AwayStaysHome,
+            AnywhereStep.KeepSignedIn or AnywhereStep.Reached => null,
+            _ => ServerWords.AwaySkip,
+        };
+        NextButton.Content = undone ?? (Last ? "Done" : "Next");
+        NextButton.Style = undone is null ? ThemeResources.Style("AccentButtonStyle") : ThemeResources.Style("DefaultButtonStyle");
     }
 
     // Every control from what is set now.
@@ -182,9 +203,10 @@ public sealed partial class SetupView : UserControl
     private bool Last => Page == pages.Length - 1;
     private bool PastStartupStep => HasStartupStep && Page > Array.IndexOf(pages, StartupPage);
 
-    // ---- Reach your server from anywhere: this PC's Tailscale, as the Server screen's card reads it ----
+    // ---- Use Message Link away from home: this PC's Tailscale, as the Server screen's card reads it ----
 
     private AnywhereStep? shownStep;
+    private bool askedToCheck;
 
     /// <summary>The Tailscale step drawn from where this PC's Tailscale stands now; MainWindow calls it again as that changes.</summary>
     internal void ShowTailnet()
@@ -192,6 +214,8 @@ public sealed partial class SetupView : UserControl
         if (tailnet is null) return;
         var card = tailnet.Read();
         var step = card.SetupStep;
+        // Nothing has looked for the server through Tailscale in this run (it knew where the server answers): it is checked now rather than taken on trust.
+        if (step == AnywhereStep.Checking && card.Find == TailnetFind.Idle && !askedToCheck) { askedToCheck = true; tailnet.FindAgain(); }
         // A status that changed nothing the step shows (the path, the finder) leaves it alone, so focus and the button pressed stay put.
         if (step == shownStep && step is not (AnywhereStep.KeepSignedIn or AnywhereStep.Lock)) return;
         shownStep = step;
@@ -200,15 +224,21 @@ public sealed partial class SetupView : UserControl
         switch (step)
         {
             case AnywhereStep.SignIn:
-                page.Children.Add(Paragraph(ServerWords.AnywhereIntro));
-                page.Children.Add(Paragraph(ServerWords.AnywhereSignInNote));
-                page.Children.Add(StepButton(ServerWords.TailscaleSignIn, tailnet.SignIn, browser: true));
+                page.Children.Add(Paragraph(ServerWords.AwaySignIn));
+                page.Children.Add(StepButton(ServerWords.TailscaleSignIn, tailnet.SignIn, browser: true, accent: true));
                 break;
-            case AnywhereStep.Starting:
+            case AnywhereStep.Starting or AnywhereStep.Checking:
                 var waiting = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
                 waiting.Children.Add(new ProgressRing { IsActive = true, Width = 16, Height = 16 });
-                waiting.Children.Add(Paragraph(ServerWords.TailscaleStarting));
+                waiting.Children.Add(Paragraph(step == AnywhereStep.Starting ? ServerWords.TailscaleStarting : ServerWords.AwayChecking));
                 page.Children.Add(waiting);
+                break;
+            case AnywhereStep.Unreachable:
+                page.Children.Add(Paragraph(ServerWords.AwayUnreachable));
+                var fix = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                fix.Children.Add(StepButton(ServerWords.OpenJoinPage, tailnet.OpenServerPage, browser: true, accent: true));
+                fix.Children.Add(StepButton(ServerWords.AwayCheckAgain, tailnet.FindAgain));
+                page.Children.Add(fix);
                 break;
             case AnywhereStep.FinishSignIn when card.Status?.SignInPage is { } signIn:
                 page.Children.Add(Paragraph(ServerWords.TailscaleFinishSignIn));
@@ -223,15 +253,14 @@ public sealed partial class SetupView : UserControl
                 if (card.LockCommand is { } command)
                 {
                     page.Children.Add(new TextBlock { Text = command, FontFamily = new FontFamily("Consolas"), IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap });
-                    var copy = new Button { Content = ServerWords.TailscaleCopy };
-                    copy.Click += (_, _) => { if (tailnet.Copy(command)) copy.Content = ServerWords.TailscaleCopied; };
-                    page.Children.Add(copy);
+                    page.Children.Add(SettingsCards.CopyButton(() => command, tailnet.Copy));
                 }
                 break;
             case AnywhereStep.CouldNotStart:
                 page.Children.Add(Paragraph(ServerWords.TailscaleCouldNotStart));
                 break;
             case AnywhereStep.KeepSignedIn when card.MachinePage is { } machine:
+                page.Children.Add(Reached());
                 page.Children.Add(new TextBlock { Text = ServerWords.AnywhereKeepSignedIn, Style = ThemeResources.Style("BodyStrongTextBlockStyle") });
                 page.Children.Add(Paragraph(card.StaySignedIn(System.Globalization.CultureInfo.CurrentCulture) ?? ""));
                 // Where to click is the picture beside it, so the words name the console's own menu items and nothing here looks like them.
@@ -239,28 +268,58 @@ public sealed partial class SetupView : UserControl
                 page.Children.Add(StepButton(ServerWords.TailscaleOpenMachine, () => tailnet.Open(machine), browser: true));
                 break;
             default:
-                var done = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-                done.Children.Add(new FontIcon { Glyph = "\uE73E", FontSize = 16, VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = ThemeResources.Brush("SystemFillColorSuccessBrush") });
-                var words = Paragraph(step == AnywhereStep.Done ? ServerWords.AnywhereDone : ServerWords.AnywhereSignedIn);
-                words.VerticalAlignment = VerticalAlignment.Center;
-                done.Children.Add(words);
-                page.Children.Add(done);
+                page.Children.Add(Reached());
                 break;
         }
         // The console's menu once there is a machine page to open; before that, what Tailscale connects.
-        var console = step is AnywhereStep.KeepSignedIn or AnywhereStep.SignedIn or AnywhereStep.Done;
+        var console = step == AnywhereStep.KeepSignedIn;
         ExpiryPicture.Visibility = console ? Visibility.Visible : Visibility.Collapsed;
         AnywhereMap.Visibility = console ? Visibility.Collapsed : Visibility.Visible;
-        if (loaded) Arrange();
+        if (!loaded) return;
+        if (OnAnywhereStep)
+        {
+            ShowNext();
+            if (TitleText.Text != Title)
+            {
+                TitleText.Text = Title;
+                AnnouncePage();
+            }
+        }
+        Arrange();
+    }
+
+    /// <summary>Why the server's page didn't open, under the step's buttons that open it. False where no such step shows.</summary>
+    internal bool SayWhyNoPage(string message)
+    {
+        if (!OnAnywhereStep || shownStep != AnywhereStep.Unreachable) return false;
+        if (noPage is not null) AnywherePage.Children.Remove(noPage);
+        noPage = Paragraph(message);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(noPage, AutomationLiveSetting.Assertive);
+        AnywherePage.Children.Add(noPage);
+        Arrange();
+        return true;
+    }
+
+    private TextBlock? noPage;
+
+    private StackPanel Reached()
+    {
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        line.Children.Add(new FontIcon { Glyph = "\uE73E", FontSize = 16, VerticalAlignment = VerticalAlignment.Center,
+            Foreground = ThemeResources.Brush("SystemFillColorSuccessBrush") });
+        var words = Paragraph(ServerWords.AwayReady);
+        words.VerticalAlignment = VerticalAlignment.Center;
+        line.Children.Add(words);
+        return line;
     }
 
     private TextBlock Paragraph(string text) => new() { Text = text, Style = (Style)Resources["SetupParagraph"] };
 
     // One that opens a page in the browser wears the icon Windows Settings puts on its own links out.
-    private static Button StepButton(string text, Action act, bool browser = false)
+    private static Button StepButton(string text, Action act, bool browser = false, bool accent = false)
     {
         var button = new Button { Content = text, HorizontalAlignment = HorizontalAlignment.Left };
+        if (accent) button.Style = ThemeResources.Style("AccentButtonStyle");
         if (browser)
         {
             var both = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };

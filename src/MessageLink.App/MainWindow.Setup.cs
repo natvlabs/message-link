@@ -9,9 +9,8 @@ using MessageLink.Presentation.Services;
 namespace MessageLink.App;
 
 // The setup pages: after a new install's first account connects, and before the tour, a few short steps over the
-// whole window, as Windows' own setup: how Message Link looks, notifications, Tailscale on a PC that uses a server
-// (signing in and turning key expiry off, which a PC otherwise comes back to only once Tailscale signs it out),
-// whether it starts with Windows (SetupChoices says what each holds and why so few), and last the optional Ko-fi
+// whole window, as Windows' own setup: Tailscale on a PC that uses a server (signing in, checking that this PC reaches
+// the server that way, and turning key expiry off), how Message Link looks, notifications, whether it starts with Windows (SetupChoices says what each holds and why so few), and last the optional Ko-fi
 // donation Settings' About offers. Every choice is a setting Settings already has, written the way Settings writes it
 // (SetupWrites). Each step is a picture of what it sets beside its choices (SetupView). Skip setup or Esc keeps
 // whatever is set. Shown only in the run of the first new sign-in or pairing, never on an install that already had an
@@ -157,7 +156,7 @@ public sealed partial class MainWindow
                     using (var file = File.Create(Path.Combine(folder, $"setup-{page + 1}{(previewSignedIn ? "-signed-in" : "")}-{name}.png")))
                         await output.AsStreamForRead().CopyToAsync(file);
                     // The Tailscale step twice: as a first run opens it, then signed in.
-                    if (view.Title == Services.Move.ServerWords.AnywhereTitle && !previewSignedIn) { previewSignedIn = true; view.ShowTailnet(); page--; continue; }
+                    if (view.OnAnywhereStep && !previewSignedIn) { previewSignedIn = true; view.ShowTailnet(); page--; continue; }
                     if (previewSignedIn) { previewSignedIn = false; view.ShowTailnet(); }
                 }
             }
@@ -175,15 +174,15 @@ public sealed partial class MainWindow
         if (via == "preview")
         {
             var status = new Services.Tailnet.TailnetStatus("Running", null, null, null, "100.101.102.103", "off", null, DateTimeOffset.UtcNow.AddDays(150).ToString("O"));
-            var card = new Services.Tailnet.TailnetCard(Services.Tailnet.TailnetPhase.Running, status, true, Services.Tailnet.TailnetFind.Idle, null, null, "", false);
+            var card = new Services.Tailnet.TailnetCard(Services.Tailnet.TailnetPhase.Running, status, true, Services.Tailnet.TailnetFind.Found, null, null, "", false);
             // Signed out, as a first run is; Sign in moves it to signed in with key expiry on.
             return new(() => previewSignedIn ? card : Services.Tailnet.TailnetCard.Off(true), () => { previewSignedIn = true; setupView?.ShowTailnet(); },
-                _ => { }, _ => false, () => { }, () => { }, () => { });
+                _ => { }, _ => false, () => { }, () => { }, () => { }, (_, _) => Task.FromResult<Services.Tailnet.TailnetServer?>(null), () => { });
         }
 #endif
         var node = Services.Tailnet.PcTailnet.Current;
         if (!Services.Tailnet.TailnetCard.SetupStepOffered(UsesRemoteServer && !ServerPreview, Services.Tailnet.PcTailnet.Allowed, RemoteServer.ConnectedRoute, node?.Phase,
-            node?.Status?.KeyExpiry)) return null;
+            node?.Status?.KeyExpiry, Services.Tailnet.PcTailnet.Finding)) return null;
         FollowTailnet();
         return TailnetActions();
     }

@@ -790,10 +790,10 @@ internal static class FirstUseChecks
             pageCode.Contains("HideFromAutomation(Picture);", StringComparison.Ordinal));
         Check(pageCode.Contains("Last && SetupChoices.RestartsForTheme(read().Theme, themeAtStart)", StringComparison.Ordinal) &&
             setup.Contains("via == \"preview\", App.ThemeAtStart, tailnet);", StringComparison.Ordinal));
-        // The Tailscale step comes from the Server screen's own state and actions, redrawn as Tailscale changes, before
-        // the startup step.
+        // The Tailscale step comes from the Server screen's own state and actions, redrawn as Tailscale changes, first
+        // when there is one: it finishes joining the server.
         Check(setup.Contains("return TailnetActions();", StringComparison.Ordinal) && Source("src/MessageLink.App/MainWindow.Server.cs").Contains("setupView?.ShowTailnet();", StringComparison.Ordinal)
-            && pageCode.Contains("[LookPage, NotificationsPage, AnywherePage, StartupPage, SupportPage]", StringComparison.Ordinal));
+            && pageCode.Contains("[AnywherePage, LookPage, NotificationsPage, StartupPage, SupportPage]", StringComparison.Ordinal));
         // The support step is always last, opens Ko-fi through Settings' own call, and has no Skip setup from the
         // startup step on, whose switch only Done writes.
         Check(pageCode.Contains(".. startupStep ? [StartupPage] : Array.Empty<StackPanel>(), SupportPage];", StringComparison.Ordinal)
