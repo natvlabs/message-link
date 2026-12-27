@@ -13,6 +13,7 @@ internal static class HermesRunChecks
 {
     public static async Task RunAsync()
     {
+        await StartTimeoutsAsync();
         await ResumedAsync();
         await NarrationAsync();
         await GoneAsync();
@@ -28,6 +29,47 @@ internal static class HermesRunChecks
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
     {
         if (!value) throw new Exception($"Assertion failed at HermesRunChecks.cs:{line}{(what is null ? "" : " " + what)}");
+    }
+
+    private static async Task StartTimeoutsAsync()
+    {
+        static Task<string> Start(HttpClient http, CancellationToken token = default) =>
+            new HermesClient(http).StartRunAsync(new Uri("http://hermes.invalid"), "mltest", "key-one", "session", "hi", [], "turn", token)
+                .WaitAsync(TimeSpan.FromSeconds(3));
+
+        using var connecting = new HttpClient(new SocketsHttpHandler
+        {
+            UseProxy = false,
+            ConnectTimeout = TimeSpan.FromMilliseconds(50),
+            ConnectCallback = async (_, token) =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                throw new InvalidOperationException();
+            },
+        }) { Timeout = Timeout.InfiniteTimeSpan };
+        try { await Start(connecting); throw new Exception("A run started without a connection"); }
+        catch (HermesException error)
+        {
+            Check(error.Failure == HermesFailure.Unreachable, $"a connect timeout cannot have submitted the run, got {error.Failure} ({error.Code})");
+        }
+
+        // The same timeout after Hermes has read the prompt says nothing about whether it started the run.
+        var hermes = new FakeHermes { HoldTurn = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        using var waiting = new HttpClient(hermes) { Timeout = Timeout.InfiniteTimeSpan };
+        hermes.HoldTurn.SetException(new TaskCanceledException("timeout", new TimeoutException(), new CancellationToken(true)));
+        try { await Start(waiting); throw new Exception("A lost reply answered the start"); }
+        catch (HermesException error)
+        {
+            Check(hermes.Turns == 1 && error.Failure == HermesFailure.Unknown, $"a timeout after submission stays uncertain, got {error.Failure}");
+        }
+
+        hermes.HoldTurn = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var caller = new CancellationTokenSource();
+        var pending = Start(waiting, caller.Token);
+        await Until(() => hermes.Turns == 2, "second prompt submitted");
+        caller.Cancel();
+        try { await pending; throw new Exception("A cancelled start returned a run"); }
+        catch (OperationCanceledException) when (caller.IsCancellationRequested) { }
     }
 
     private static async Task<ChatMessage[]> Replies(Rig rig) => [.. (await rig.MessagesAsync()).Where(m => !m.IsOutgoing && m.Type is null)];

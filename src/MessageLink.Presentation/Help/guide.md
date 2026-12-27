@@ -1101,6 +1101,7 @@ When you get a notification, review **Hermes wants to run a command** for the co
 #### When something goes wrong
 
 - Check the chat for connection or API key errors. Change the key on the server page.
+- If the connection times out before your prompt goes out, you'll see **Hermes isn't reachable.** If Hermes stops answering after you send, it may already be working on your prompt. Check the chat before sending it again.
 - A reply can continue through a server restart or disconnection. To interrupt it, select **Working on a reply → Stop** on the server's Hermes page. Look for **You stopped this reply.**
 - The chat tells you if Hermes itself restarted mid-reply. After a day without an answer, **Message Link couldn't get Hermes's answer** means your prompt may still have reached Hermes.
 - **Conversation restarted** means the model provider repeatedly refused the conversation. Hermes receives recent messages and replies for context. Message Link resends your prompt once unless a tool already started. In that case it asks you to send again.

@@ -172,7 +172,7 @@ public sealed class HermesClient(HttpClient http)
     {
         using var request = Request(HttpMethod.Post, Route(baseAddress, profile, "runs"), key);
         request.Headers.Add(IdempotencyHeader, idempotencyKey);
-        request.Content = new StringContent(RunBody(sessionId, text, images), Encoding.UTF8, "application/json");
+        request.Content = new JsonBody(RunBody(sessionId, text, images));
         using var response = await SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
         await ThrowUnlessOkAsync(response, cancellationToken).ConfigureAwait(false);
         string body;
@@ -317,7 +317,7 @@ public sealed class HermesClient(HttpClient http)
     public async Task StopRunAsync(Uri baseAddress, string profile, string key, string runId, CancellationToken cancellationToken)
     {
         using var request = Request(HttpMethod.Post, RunRoute(baseAddress, profile, runId, "/stop"), key);
-        request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        request.Content = new JsonBody("{}");
         using var response = await SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
         await ThrowUnlessOkAsync(response, cancellationToken).ConfigureAwait(false);
     }
@@ -330,8 +330,7 @@ public sealed class HermesClient(HttpClient http)
     public async Task ResolveUnknownAsync(Uri baseAddress, string profile, string key, string runId, string admissionId, long generation, CancellationToken cancellationToken)
     {
         using var request = Request(HttpMethod.Post, RunRoute(baseAddress, profile, runId, "/resolve-unknown"), key);
-        request.Content = new StringContent(new JsonObject { ["admission_id"] = admissionId, ["execution_generation"] = generation }.ToJsonString(), Encoding.UTF8,
-            "application/json");
+        request.Content = new JsonBody(new JsonObject { ["admission_id"] = admissionId, ["execution_generation"] = generation }.ToJsonString());
         // Its answer echoes the turn's own input: read for its status only, and dropped.
         using var response = await SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
         await ThrowUnlessOkAsync(response, cancellationToken).ConfigureAwait(false);
@@ -383,7 +382,7 @@ public sealed class HermesClient(HttpClient http)
     public async Task<bool> AnswerApprovalAsync(Uri baseAddress, string profile, string key, HermesApprovalRequest held, bool approve, CancellationToken cancellationToken)
     {
         using var request = Request(HttpMethod.Post, RunRoute(baseAddress, profile, held.RunId, "/approval"), key);
-        request.Content = new StringContent(ApprovalBody(held, approve), Encoding.UTF8, "application/json");
+        request.Content = new JsonBody(ApprovalBody(held, approve));
         using var response = await SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
         // 409: not pending any more (approval_not_pending, approval_not_active, stale_generation); 404: the run is
         // gone. Both say Hermes stopped waiting.
@@ -588,6 +587,35 @@ public sealed class HermesClient(HttpClient http)
         return request;
     }
 
+    // A timeout alone can't tell us whether Hermes saw a POST. Once the handler asks for its body, even a
+    // timeout connecting again must leave the original submission uncertain.
+    private sealed class JsonBody : HttpContent
+    {
+        private readonly byte[] bytes;
+        public bool Started { get; private set; }
+
+        public JsonBody(string json)
+        {
+            bytes = Encoding.UTF8.GetBytes(json);
+            Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = bytes.Length;
+            return true;
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
+        {
+            Started = true;
+            return stream.WriteAsync(bytes, cancellationToken).AsTask();
+        }
+    }
+
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, HttpCompletionOption completion, CancellationToken cancellationToken)
     {
         try { return await http.SendAsync(request, completion, cancellationToken).ConfigureAwait(false); }
@@ -597,7 +625,13 @@ public sealed class HermesClient(HttpClient http)
             or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError)
         { throw new HermesException(HermesFailure.Unreachable, "connect"); }
         catch (HttpRequestException) { throw new HermesException(HermesFailure.Unknown, "broken"); }
-        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested) { throw new HermesException(HermesFailure.Unknown, "timeout"); }
+        catch (TaskCanceledException timeout) when (!cancellationToken.IsCancellationRequested)
+        {
+            // SocketsHttpHandler wraps ConnectTimeout in a cancellation. Exclude HttpClient's own deadline.
+            if (request.Content is JsonBody { Started: false } && http.Timeout == Timeout.InfiniteTimeSpan && timeout.InnerException is TimeoutException)
+                throw new HermesException(HermesFailure.Unreachable, "connect");
+            throw new HermesException(HermesFailure.Unknown, "timeout");
+        }
     }
 
     private static async Task ThrowUnlessOkAsync(HttpResponseMessage response, CancellationToken cancellationToken)
