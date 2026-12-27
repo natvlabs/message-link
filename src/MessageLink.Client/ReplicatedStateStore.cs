@@ -1389,10 +1389,10 @@ internal sealed class ReplicatedStateStore : IPrivateStateStore, ICompactableSto
         // A row this device held before it was shared, offered create only, that another device's replaces below: this
         // device's copy is kept.
         if (outcome is { Status: SharedWriteStatus.Conflict } && sent.IfRev == 0 && IsCompareAndSet(sent.Key, await ProfileAsync(token).ConfigureAwait(false))) await KeepReplacedAsync(sent, token).ConfigureAwait(false);
-        var privateChoice = PrivateReadingRows.KeysOf(await ProfileAsync(token).ConfigureAwait(false)).Contains(sent.Key);
-        SharedRow? current = null;
-        if (outcome is { Status: SharedWriteStatus.Conflict, Current: { } row })
-            current = (await CompleteAsync([row], await ProfileAsync(token).ConfigureAwait(false), reset: false, token).ConfigureAwait(false)).FirstOrDefault();
+        var profile = await ProfileAsync(token).ConfigureAwait(false);
+        var privateChoice = PrivateReadingRows.KeysOf(profile).Contains(sent.Key);
+        var current = outcome is { Status: SharedWriteStatus.Conflict, Current: { } row }
+            && SharedCategories.Match(row.Key, profile) is not null ? row : null;
         bool resolve;
         // Whether another write of the key still waits once this one is off the table: the follower is told with the
         // confirmation.
@@ -1464,8 +1464,12 @@ internal sealed class ReplicatedStateStore : IPrivateStateStore, ICompactableSto
                 // until then the key stays to be read back, so a quit in between reads it back at the next sync, and a
                 // load in between knows the row it reads is not the server's.
                 else if (!more && current is not null)
+                {
                     Execute(connection, transaction, "INSERT INTO overtaken(key, rev) VALUES($key, $rev) ON CONFLICT(key) DO UPDATE SET rev = MAX(rev, excluded.rev)",
                         ("$key", sent.Key), ("$rev", current.Rev));
+                    // CompleteAsync skips values with a pending write. Read a size-only conflict after this removal commits.
+                    resolve = current.SizeOnly;
+                }
                 else if (!more)
                 {
                     Execute(connection, transaction, "DELETE FROM overtaken WHERE key = $key", ("$key", sent.Key));
@@ -1499,8 +1503,8 @@ internal sealed class ReplicatedStateStore : IPrivateStateStore, ICompactableSto
             try { follower.Refused(refusedAfter, refusedTag); } catch (Exception) { /* a follower that fails must not stop the replica */ }
         // Last writer wins never conflicts; a conditional write that lost takes the server's row unless this PC has
         // written again since.
-        if (current is not null) await ApplyAsync([current], null, reset: false, await ProfileAsync(token).ConfigureAwait(false), token, readBack: !more).ConfigureAwait(false);
         if (resolve) await ResolveAsync(token).ConfigureAwait(false);
+        else if (current is not null) await ApplyAsync([current], null, reset: false, await ProfileAsync(token).ConfigureAwait(false), token, readBack: !more).ConfigureAwait(false);
     }
 
     // A followed compare-and-set row's write lost (`conflict`): the replica takes the server's row, drops every write
