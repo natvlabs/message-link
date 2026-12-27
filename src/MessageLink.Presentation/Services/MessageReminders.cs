@@ -31,7 +31,8 @@ public sealed class MessageReminders : IDisposable
     // What is due when, read from Saved Messages again whenever it changes. Each entry is read once more from the store
     // just before its notification, which is what decides: this list only says when to look.
     private IReadOnlyList<SavedMessage> due = [];
-    private bool dirty = true, started, reschedule = true, rebuild;
+    private readonly ReminderRefresh refresh = new();
+    private bool dirty = true, started;
     private DateTimeOffset readAt;
     private static readonly TimeSpan Reread = TimeSpan.FromMinutes(10);
     // Shared rows only. Owed: entries of `due` whose time another device raised (the row says so) and this device has not yet; Raised: the times this
@@ -74,7 +75,7 @@ public sealed class MessageReminders : IDisposable
     /// </summary>
     public void Reschedule(bool rebuildAll)
     {
-        dirty = true; reschedule = true; rebuild |= rebuildAll;
+        refresh.Request(rebuildAll);
         if (started) alarm.WakeAt(clock.GetUtcNow());
     }
 
@@ -84,11 +85,7 @@ public sealed class MessageReminders : IDisposable
     private bool Owed(MessageLink.Core.Services.NotificationRecord record) =>
         record.SourceScope is { } scope && !currentScopes.Contains(scope) && gone?.Invoke(record.ChatId) != true;
 
-    private void SavedChanged(object? sender, EventArgs args)
-    {
-        dirty = true; reschedule = true;
-        if (started) alarm.WakeAt(clock.GetUtcNow());
-    }
+    private void SavedChanged(object? sender, EventArgs args) => Reschedule(false);
 
     // The moment a pass has something to do for an entry: taking it back from Windows a little before its time, then its time.
     private TimeSpan Lead => windows is null ? TimeSpan.Zero : ReminderSchedule.Lead;
@@ -100,11 +97,11 @@ public sealed class MessageReminders : IDisposable
         var now = clock.GetUtcNow();
         // An account signed in since the last read brings its own reminders, so the list is read again now and then even
         // when Saved Messages has not changed.
-        if (now - readAt > Reread) { dirty = true; reschedule = true; }
+        var requested = refresh.TryTake(out var rebuild, periodic: now - readAt > Reread);
+        if (requested) dirty = true;
         // Nothing due and nothing changed: the minute's wake costs nothing more.
-        if (!dirty && !due.Any(entry => entry.RemindAt!.Value - Lead <= now)) { alarm.WakeAt(Next(now)); return; }
-        var scopes = await accounts(CancellationToken.None);
-        currentScopes = scopes.Values.ToHashSet(StringComparer.Ordinal);
+        if (!dirty && !due.Any(entry => entry.RemindAt!.Value - Lead <= now)) { WakeNext(now); return; }
+        IReadOnlyDictionary<string, string> scopes;
         async Task ReadAsync()
         {
             if (!dirty) return;
@@ -114,8 +111,22 @@ public sealed class MessageReminders : IDisposable
             var pending = all.Where(item => item.RemindAt is not null && Signed(item)).OrderBy(item => item.RemindAt).ToArray();
             due = saved.IsShared ? await WithOwedAsync(pending, all.Where(Signed)) : pending;
         }
-        await ReadAsync();
-        if (windows is not null && reschedule) await ReconcileAsync();
+        try
+        {
+            scopes = await accounts(CancellationToken.None);
+            currentScopes = scopes.Values.ToHashSet(StringComparer.Ordinal);
+            await ReadAsync();
+        }
+        catch
+        {
+            if (requested) refresh.Retry(rebuild);
+            throw;
+        }
+        if (windows is not null && requested)
+        {
+            try { await ReconcileAsync(rebuild); }
+            catch (Exception failure) { refresh.Retry(rebuild); log?.Invoke($"reminder reconcile failed kind=message error={failure.GetType().Name}"); }
+        }
         foreach (var entry in due.Where(entry => entry.RemindAt!.Value - Lead <= now).ToArray())
         {
             var at = entry.RemindAt!.Value;
@@ -159,7 +170,7 @@ public sealed class MessageReminders : IDisposable
             if (outcome == ReminderOutcome.Shown && id is not null) windows!.Delivered(id, messageReminder: true);
         }
         await ReadAsync();
-        alarm.WakeAt(Next(now));
+        WakeNext(now);
     }
 
     private static bool Same(SavedMessage a, SavedMessage b) =>
@@ -215,21 +226,26 @@ public sealed class MessageReminders : IDisposable
     }
 
     // Windows' schedule made to match the reminders to come, each shaped as Windows would show it.
-    private async Task ReconcileAsync()
+    private async Task ReconcileAsync(bool rebuild)
     {
-        var full = rebuild;
-        reschedule = false; rebuild = false;
         var wanted = new List<(MessageLink.Core.Services.NotificationContent, DateTimeOffset)>();
         foreach (var item in due)
             if (await observer.ScheduledMessageReminderAsync(item.Chat, item.Message, item.Scope, item.RemindAt!.Value) is { } content)
                 wanted.Add((content, item.RemindAt.Value));
-        try { await windows!.ReconcileAsync(messageReminders: true, wanted, full, Owed); }
-        catch (Exception failure) { reschedule = true; log?.Invoke($"reminder reconcile failed kind=message error={failure.GetType().Name}"); }
+        var result = await windows!.ReconcileAsync(messageReminders: true, wanted, rebuild, Owed);
+        if (result != ReminderScheduleResult.Complete) refresh.Retry(rebuild && result == ReminderScheduleResult.RetryAll);
     }
 
-    private DateTimeOffset? Next(DateTimeOffset now) => due.Select(entry => entry.RemindAt!.Value)
-        .Select(at => at - Lead > now ? at - Lead : at > now ? at : (DateTimeOffset?)null)
-        .Where(at => at is not null).Min();
+    private void WakeNext(DateTimeOffset now)
+    {
+        var next = due.Select(entry => entry.RemindAt!.Value)
+            .Select(at => at - Lead > now ? at - Lead : at > now ? at : (DateTimeOffset?)null)
+            .Where(at => at is not null).Min();
+        alarm.WakeAt(next);
+        // The timer just set can overwrite a wake requested during this pass. Only new changes
+        // run immediately. A retry waits for the normal timer.
+        if (refresh.Requested) alarm.WakeAt(now);
+    }
 
     public void Dispose() { alarm.Stop(); saved.Changed -= SavedChanged; }
 }

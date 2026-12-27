@@ -376,8 +376,7 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         var profile = await NotificationIdentity.ProfileAsync(tokens, token);
         if (profile is null || profile != clicked.Profile) return null;
         if (ServiceScopes.Name(clicked.ChatId) is not { } network) return null;
-        var serviceKey = network == "Google Voice" && ServiceScopes.Scope(clicked.ChatId) is { } scope
-            ? NotificationOptions.VoiceKey(scope.TrimEnd(':')) : network;
+        var serviceKey = ServiceKey(clicked);
         if (!preferences.Options.IsOn(serviceKey)) return null;
         var record = new NotificationRecord(SnoozeReminderId(profile, target, until), profile, clicked.ChatId, "", until, false, false,
             GroupId: NotificationIdentity.Hash(profile + "\n" + target), SourceScope: clicked.SourceScope, ScheduledFor: until);
@@ -385,6 +384,23 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         var title = options.Detail == NotificationDetail.None || known is null ? "Message Link" : known.Title;
         return new NotificationContent(record, Clip(title, 100), "Snoozed reminder", known?.Network ?? network, Silent: PausedAt(until),
             Attribution: "Snoozed reminder", Sound: options.SoundFor(serviceKey), CustomSound: options.CustomSoundFor(serviceKey));
+    }
+
+    internal static string ServiceKey(NotificationRecord record)
+    {
+        var network = ServiceScopes.Name(record.ChatId) ?? "Message Link";
+        return network == "Google Voice" && ServiceScopes.Scope(record.ChatId) is { } scope
+            ? NotificationOptions.VoiceKey(scope.TrimEnd(':')) : network;
+    }
+
+    internal static NotificationContent PrivateReminder(NotificationRecord record, DateTimeOffset at, NotificationPreferences preferences)
+    {
+        var network = ServiceScopes.Name(record.ChatId) ?? "Message Link";
+        var key = ServiceKey(record);
+        var label = record.IsReminder ? "Reminder" : "Snoozed reminder";
+        var options = preferences.Options;
+        return new(record, "Message Link", label, network, Silent: preferences.PausedUntil() > at, Attribution: label,
+            Sound: options.SoundFor(key), CustomSound: options.CustomSoundFor(key));
     }
 
     private bool PausedAt(DateTimeOffset moment) => preferences.PausedUntil() is { } until && until > moment;
