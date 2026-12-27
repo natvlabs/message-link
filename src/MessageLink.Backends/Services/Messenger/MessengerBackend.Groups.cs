@@ -91,29 +91,31 @@ internal sealed partial class MessengerBackend : IGroupManagement
     {
         var name = title.Trim();
         if (MessengerGroupChanges.RenameRefusal(name, GroupNameMaximum) is { } refusal) throw new SendException(false, refusal);
-        return ChangeGroupAsync("ui.renameGroup", chatId, chat => chat.CanRename, native => new { chatId = native, title = name }, cancellationToken);
+        return ChangeGroupAsync("ui.renameGroup", OfferedGroup(chatId, chat => chat.CanRename), native => new { chatId = native, title = name }, cancellationToken);
     }
 
     public Task<ChatSummary> AddGroupMembersAsync(string chatId, IReadOnlyList<ContactPerson> people, CancellationToken cancellationToken = default)
     {
-        var known = MessengerGroupChanges.Offered(chatId, chats, chat => chat.CanAddMembers);
-        if (MessengerGroupChanges.AddRefusal(known, people, GroupMaximum) is { } refusal) throw new SendException(false, refusal);
+        var known = OfferedGroup(chatId, chat => chat.CanAddMembers);
+        if (MessengerGroupChanges.AddRefusal(Models.Account, known, people, GroupMaximum) is { } refusal) throw new SendException(false, refusal);
         var ids = people.Select(person => person.Id).ToArray();
-        return ChangeGroupAsync("ui.addGroupMembers", chatId, chat => chat.CanAddMembers, native => new { chatId = native, personIds = ids }, cancellationToken);
+        return ChangeGroupAsync("ui.addGroupMembers", known, native => new { chatId = native, personIds = ids }, cancellationToken);
     }
 
     public Task<ChatSummary> RemoveGroupMemberAsync(string chatId, string personId, CancellationToken cancellationToken = default)
     {
         var native = PersonIds.Messenger(personId);
         if (string.IsNullOrWhiteSpace(native)) throw new SendException(false, $"Choose somebody in this group.");
-        return ChangeGroupAsync("ui.removeGroupMember", chatId, chat => chat.CanRemoveMembers, id => new { chatId = id, personId = native }, cancellationToken);
+        return ChangeGroupAsync("ui.removeGroupMember", OfferedGroup(chatId, chat => chat.CanRemoveMembers), id => new { chatId = id, personId = native }, cancellationToken);
     }
 
-    private async Task<ChatSummary> ChangeGroupAsync(string method, string chatId, Func<MessengerChat, bool> offered, Func<string, object> parameters,
+    private MessengerChat? OfferedGroup(string chatId, Func<MessengerChat, bool> offered) =>
+        FindKnownChat(chatId) is { Group: true } known && offered(known) ? known : null;
+
+    private async Task<ChatSummary> ChangeGroupAsync(string method, MessengerChat? known, Func<string, object> parameters,
         CancellationToken cancellationToken)
     {
-        // What the helper said this conversation takes (MessengerGroupChanges.Offered); it checks again before sending.
-        if (MessengerGroupChanges.Offered(chatId, chats, offered) is not { } known) throw new SendException(false, Sentence.Of(MessengerGroupChanges.NotHere));
+        if (known is null) throw new SendException(false, Sentence.Of(MessengerGroupChanges.NotHere));
         if (helper is not { } started) throw new SendException(false, $"Connect Messenger in Settings first.");
         JsonElement result;
         try { result = await started.CallAsync(method, parameters(known.Id), cancellationToken); }

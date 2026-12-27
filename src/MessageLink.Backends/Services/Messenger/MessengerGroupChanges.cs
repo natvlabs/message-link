@@ -24,22 +24,13 @@ internal static class MessengerGroupChanges
         _ => Sentence.Of(Unknown),
     };
 
-    /// <summary>The conversation, when the helper offered this change for it; otherwise null and nothing is
-    /// sent.</summary>
-    public static MessengerChat? Offered(string chatId, IEnumerable<MessengerChat> chats, Func<MessengerChat, bool> offered)
-    {
-        if (!MessengerModels.Owns(chatId)) return null;
-        var native = MessengerModels.Native(chatId);
-        return chats.FirstOrDefault(chat => chat.Id == native) is { Group: true } known && offered(known) ? known : null;
-    }
-
     public static Sentence? RenameRefusal(string name, int maximum) =>
         name.Length == 0 ? Sentence.Of("Enter a group name.") : name.Length > maximum ? (Sentence)$"A group name can be up to {maximum} characters." : null;
 
-    public static Sentence? AddRefusal(MessengerChat? known, IReadOnlyList<ContactPerson> people, int maximum)
+    public static Sentence? AddRefusal(string accountId, MessengerChat? known, IReadOnlyList<ContactPerson> people, int maximum)
     {
         var ids = people.Select(person => person.Id).ToArray();
-        if (people.Count < 1 || people.Count > maximum || people.Any(person => person.AccountId != MessengerModels.Account || person.CannotMessage || person.IsSelf) ||
+        if (people.Count < 1 || people.Count > maximum || people.Any(person => person.AccountId != accountId || person.CannotMessage || person.IsSelf) ||
             ids.Any(string.IsNullOrWhiteSpace) || ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
             return $"Choose 1–{maximum} different Messenger people.";
         return known is not null && people.FirstOrDefault(person => known.Participants.Any(member => member.Id == person.Id)) is { } already
