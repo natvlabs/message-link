@@ -236,13 +236,15 @@ On Android, **Add to contacts** opens Contacts with your custom name filled in.
 
 ### The message box {#composer}
 
-Press <kbd>Enter</kbd> to send or <kbd>Shift+Enter</kbd> for a new line. Send dims if you exceed the service's length limit. Hold <kbd>Ctrl</kbd> to keep emoticons like `:)` from becoming emoji.
+Press <kbd>Enter</kbd> to send or <kbd>Shift+Enter</kbd> for a new line. If your message is too long, **Send** dims and a warning above the box names the service. Shorten the message until the warning clears. Hold <kbd>Ctrl</kbd> to keep emoticons like `:)` from becoming emoji.
 
 Check the service and delivery method beside the box. Your phone may switch between RCS, SMS and MMS or convert long texts to MMS. An amber status below the title signals a Google Messages phone link problem.
 
 **If you press Enter while connecting, Message Link sends as soon as it can.** Editing the text, switching chats or changing or canceling the reply cancels that send. Press Enter again to send. Messages wait while Messenger, Google Voice or Instagram reconnects. If sign-in is required, Message Link directs you to Settings without sending.
 
 ### Drafts {#drafts}
+
+If Message Link warns that it couldn't save your drafts, keep the app open so you don't lose your text.
 
 Message Link encrypts and saves unsent text and the selected reply across restarts and devices on your server. Find them in **View → Drafts**. To remove saved drafts, choose **Settings → Storage and backup → Clear drafts…**. Check which devices the confirmation covers. Clearing can't be undone. Text you're writing stays in the message box.
 

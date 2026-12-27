@@ -83,9 +83,7 @@ public sealed partial class ConversationView
     // A naming or Add to contacts failure, said under this conversation.
     internal void ShowNameNotice(string message)
     {
-        ComposerNotice.Severity = InfoBarSeverity.Informational;
-        ComposerNotice.Message = message;
-        ComposerNotice.IsOpen = true;
+        ShowNotice(this, message);
     }
 
     // Add to contacts' answer: a contact saved passes over this window (Views.FloatingConfirmation); a refusal stays under the conversation.
@@ -111,8 +109,6 @@ public sealed partial class ConversationView
     {
         if (string.IsNullOrWhiteSpace(value)) return;
         if (Services.ClipboardText.Copy(value)) return;
-        ComposerNotice.Severity = InfoBarSeverity.Informational;
-        ComposerNotice.Message = "The clipboard could not accept the value.";
-        ComposerNotice.IsOpen = true;
+        ShowNotice(this, "The clipboard could not accept the value.");
     }
 }

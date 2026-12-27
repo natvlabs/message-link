@@ -124,6 +124,7 @@ public sealed partial class ComposerDrafts
     internal void Detach(IDraftBox box, bool last)
     {
         boxes.Remove(box);
+        warned.Remove(box);
         GiveUp(box);
         if (!last) return;
         ended = true;
@@ -138,6 +139,30 @@ public sealed partial class ComposerDrafts
 
     /// <summary>Whether a save is wanted or failed: words typed and not yet stored, or words of another account not stored.</summary>
     internal bool AllSaved => unsaved.Count == 0 && parked.Count == 0;
+    // A save in a different window can resolve a failure. Tell the boxes that saw it when all drafts are safe.
+    private readonly HashSet<IDraftBox> warned = [];
+    internal string SaveWarning(IDraftBox box) => warned.Contains(box) ? FailedStatus : "";
+
+    private void ReportSave(IDraftBox? by, string? status)
+    {
+        if (status == FailedStatus)
+        {
+            if (by is null) warned.UnionWith(boxes);
+            else if (boxes.Contains(by)) warned.Add(by);
+        }
+        else ClearSaveWarnings(by);
+        if (by is not null) by.ReportStorage(status);
+        else if (status == FailedStatus) foreach (var box in boxes.ToArray()) box.ReportStorage(status);
+    }
+
+    private void ClearSaveWarnings(IDraftBox? reporting = null)
+    {
+        if (warned.Count == 0 || !AllSaved) return;
+        var recovered = warned.ToArray();
+        warned.Clear();
+        foreach (var box in recovered) if (box != reporting) box.ReportStorage(null);
+    }
+
     internal bool Parks(string id) => parked.Keys.Any(key => key.Id == id);
     internal bool Stores => privateState is not null;
 
@@ -335,7 +360,7 @@ public sealed partial class ComposerDrafts
         bool saved;
         try { saved = await SaveParkedLockedAsync(); }
         finally { draftGate.Release(); }
-        foreach (var box in boxes.ToArray()) box.ReportStorage(saved ? null : FailedStatus);
+        ReportSave(null, saved ? null : FailedStatus);
     }
 
     // The saved draft of a conversation as the account it is opened as. Drafts saved before they were filed by account are
@@ -496,7 +521,7 @@ public sealed partial class ComposerDrafts
     {
         CancelAllPending();
         draftProfile = null; loadedDrafts.Clear(); draftScopes.Clear(); edited.Clear(); heldRows.Clear(); waitingForCaret.Clear(); waiting.Clear(); texts.Clear(); replies.Clear(); unsaved.Clear(); unjoined.Clear(); cameBack.Clear(); notices.Clear();
-        borrowed.Clear(); takenOver.Clear();
+        borrowed.Clear(); takenOver.Clear(); warned.Clear();
     }
 
     /// <summary>Words that come back after a draft, as Restore puts them: on a line of their own after it.</summary>
@@ -937,7 +962,7 @@ public sealed partial class ComposerDrafts
         // and the write would erase that saved draft.
         if (!Boxed(id) && !loadedDrafts.Contains(id) && !texts.ContainsKey(id) && !replies.ContainsKey(id) && !waiting.ContainsKey(id)) return true;
         await EnsureOwnersAsync([id]);
-        if (!await JoinSavedAsync(id)) { Note(id, false); by?.ReportStorage(FailedStatus); return false; }
+        if (!await JoinSavedAsync(id)) { Note(id, false); ReportSave(by, FailedStatus); return false; }
         // The box left with the caret still in it: no blur tells of that.
         if (waitingForCaret.Contains(id) && DraftKey(id) is { } waited) await ApplyRemoteDraftsAsync([waited], blur: true);
         var draft = CaptureDraft(id);
@@ -979,9 +1004,7 @@ public sealed partial class ComposerDrafts
         finally
         {
             draftGate.Release();
-            // A failure is said in the box that asked, or in every box when nothing asked (a pause, a wait ending).
-            if (status is not null && (by is not null || status == FailedStatus)) foreach (var box in by is not null ? [by] : boxes.ToArray()) box.ReportStorage(status);
-            else by?.ReportStorage(null);
+            ReportSave(by, status);
         }
     }
 
@@ -1024,7 +1047,7 @@ public sealed partial class ComposerDrafts
         finally
         {
             draftGate.Release();
-            by?.ReportStorage(kept ? SavedStatus : FailedStatus);
+            ReportSave(by, kept ? SavedStatus : FailedStatus);
         }
     }
 
@@ -1092,7 +1115,7 @@ public sealed partial class ComposerDrafts
             foreach (var id in removed) Saved(id, "");
             return removed.Count;
         }
-        finally { draftGate.Release(); }
+        finally { draftGate.Release(); ClearSaveWarnings(); }
     }
 
     /// <summary>
@@ -1117,6 +1140,6 @@ public sealed partial class ComposerDrafts
             foreach (var id in waiting.Keys.ToArray()) _ = FlushAsync(id, null);
             return true;
         }
-        finally { draftGate.Release(); }
+        finally { draftGate.Release(); ClearSaveWarnings(); }
     }
 }

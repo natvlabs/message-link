@@ -1,22 +1,35 @@
 using System.ComponentModel;
+using MessageLink.Presentation.ViewModels;
 using Microsoft.UI.Xaml.Controls;
 
 namespace MessageLink.App;
 
 public sealed partial class ConversationView
 {
-    private object? composerNoticeOwner;
+    private readonly ConversationNotice notice = new();
+    private Button? recordingAction;
     private void InitializeNotices()
     {
         Composer.PropertyChanged += NoticeChanged;
         Transfers.PropertyChanged += NoticeChanged;
         Actions.PropertyChanged += NoticeChanged;
         History.PropertyChanged += NoticeChanged;
+        void Closing(InfoBar bar, InfoBarClosingEventArgs args)
+        {
+            if (args.Reason != InfoBarCloseReason.CloseButton) return;
+            notice.Dismiss();
+            if (notice.Owner is null) return;
+            args.Cancel = true;
+            SetNoticeContent();
+            NoteNotice();
+        }
+        ComposerNotice.Closing += Closing;
         var watch = ComposerNotice.RegisterPropertyChangedCallback(InfoBar.IsOpenProperty, (_, _) => NoteNotice());
         OnClose(() =>
         {
             Composer.PropertyChanged -= NoticeChanged; Transfers.PropertyChanged -= NoticeChanged;
             Actions.PropertyChanged -= NoticeChanged; History.PropertyChanged -= NoticeChanged;
+            ComposerNotice.Closing -= Closing;
             ComposerNotice.UnregisterPropertyChangedCallback(InfoBar.IsOpenProperty, watch);
         });
     }
@@ -26,7 +39,7 @@ public sealed partial class ConversationView
     private (object Owner, long At)? noticeShown;
     private void NoteNotice()
     {
-        var owner = ComposerNotice.IsOpen ? composerNoticeOwner : null;
+        var owner = ComposerNotice.IsOpen ? notice.Owner : null;
         if (ReferenceEquals(owner, noticeShown?.Owner)) return;
         if (noticeShown is { } shown)
             MessageLink.App.Services.AppLog.Write($"conversation notice closed source={NoticeSource(shown.Owner)} shown_ms={(long)System.Diagnostics.Stopwatch.GetElapsedTime(shown.At).TotalMilliseconds}");
@@ -41,46 +54,36 @@ public sealed partial class ConversationView
     private void NoticeChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (closed) return;
+        // The send route can restore a draft and finish checking it before ActiveChatChanged runs.
+        if (sender == History && args.PropertyName == nameof(History.ActiveChatId))
+        {
+            notice.ChangeConversation();
+            recordingAction = null;
+            ApplyNotice();
+            return;
+        }
         if (sender == Transfers && args.PropertyName == nameof(Transfers.IsBusy) && Transfers.IsBusy)
-        { ComposerNotice.IsOpen = false; return; }
-        if (args.PropertyName is not ("Status" or "DraftStorageStatus" or "LengthHint")) return;
+        { if (notice.Clear(Transfers)) ApplyNotice(); return; }
         // Message actions are shared by every window; their feedback belongs where the action was taken.
         if (sender == Actions && !windowActive) return;
-        var text = sender == Composer ? args.PropertyName switch
-        {
-            "DraftStorageStatus" => Composer.DraftStorageStatus,
-            "LengthHint" => Composer.LengthHint,
-            _ => Composer.Status
-        } : sender == Transfers ? Transfers.Status : sender == Actions ? Actions.Status :
-            sender == History ? History.Status : "";
-        // A change that worked clears the bar rather than replacing its message: the report is the conversation
-        // changing, and leaving the old notice up would outlive the thing it described.
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            if (ReferenceEquals(composerNoticeOwner, sender)) { ComposerNotice.IsOpen = false; composerNoticeOwner = null; }
-            return;
-        }
-        if (sender == Composer && args.PropertyName == "DraftStorageStatus" && Composer.DraftsSaved)
-        {
-            if (ComposerNotice.Message == "Text drafts saved." || ComposerNotice.Message.StartsWith("Could not save text drafts.")) ComposerNotice.IsOpen = false;
-            return;
-        }
-        // Only what the person has to do something about occupies the conversation. Whether a message is that, or is
-        // progress and success, is decided where it is written — see INoticeSource, rather than by a list of English
-        // prefixes here that every new message would have to be remembered and added to.
-        var routine = args.PropertyName != "Status" || (sender is MessageLink.Presentation.ViewModels.INoticeSource source && source.StatusIsAdvisory);
-        if (routine)
-        {
-            // A routine message replaces nothing, and retires a notice this same source put up.
-            if (ReferenceEquals(composerNoticeOwner, sender)) { ComposerNotice.IsOpen = false; composerNoticeOwner = null; }
-            return;
-        }
-        ComposerNotice.Message = text;
-        // Only a recording's notice carries a button (the microphone's settings); anyone else's replaces it without one.
-        ComposerNotice.ActionButton = null;
-        composerNoticeOwner = sender;
-        ComposerNotice.Severity = InfoBarSeverity.Informational;
-        ComposerNotice.IsOpen = true;
+        if (sender is INoticeSource source && notice.Update(source, args.PropertyName)) ApplyNotice();
+    }
+
+    private void ShowNotice(object owner, string message)
+    {
+        if (notice.Show(owner, message)) ApplyNotice();
+    }
+
+    private void SetNoticeContent()
+    {
+        ComposerNotice.Message = notice.Message;
+        ComposerNotice.ActionButton = ReferenceEquals(notice.Owner, recordingNotice) ? recordingAction : null;
+    }
+
+    private void ApplyNotice()
+    {
+        SetNoticeContent();
+        ComposerNotice.IsOpen = notice.Owner is not null;
         NoteNotice(); // An open bar changing hands raises nothing.
     }
 }

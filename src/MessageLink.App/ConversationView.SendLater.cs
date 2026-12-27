@@ -64,9 +64,7 @@ public sealed partial class ConversationView
     internal void ShowScheduledNotice(string message)
     {
         if (closed) return;
-        ComposerNotice.Severity = InfoBarSeverity.Informational;
-        ComposerNotice.Message = message;
-        ComposerNotice.IsOpen = true;
+        ShowNotice(this, message);
     }
 
     // A scheduled row's Edit: its words, reply and files come back to this view's composer, and it is no longer scheduled. False
