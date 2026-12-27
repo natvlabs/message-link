@@ -55,6 +55,8 @@ internal static class HermesChecks
         await KeysNeverLoggedAsync();
         await UncertainAsync();
         await StaleCheckAsync();
+        await SendDuringKeyChangeAsync();
+        await KeyChangedDuringSendAsync();
         await WireAsync();
         await UnreadableAsync();
         await StoreFailuresAsync();
@@ -1191,6 +1193,49 @@ internal static class HermesChecks
         // Fixed: the ignored late answer leaves nothing to wait on, only time for it to be wrongly applied.
         await Task.Delay(300);
         Check(rig.Backend.State.Agents.Single().Status == "connected", "the old key's late 401 is ignored");
+    }
+
+    private static async Task SendDuringKeyChangeAsync()
+    {
+        await using var rig = await Rig.StartAsync();
+        var save = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Sealer.Hold = save;
+        rig.Hermes.DownHosts["hermes.test"] = true;
+        rig.Hermes.KeyOf = _ => "key-two";
+        var saving = rig.Backend.ConfigureAsync("http://replacement.test:8642", [new("mltest", "key-two")]);
+        Task<SendReceipt> sending;
+        try
+        {
+            await Within(rig.Sealer.Holding.Task);
+            sending = rig.Backend.SendTextAsync("hermes:mltest", "hello");
+        }
+        finally { save.SetResult(); }
+        await saving;
+        await sending;
+        Check(rig.Hermes.Starts is [{ Authorization: "Bearer key-two" }], "one attempt at the new address with the new key");
+    }
+
+    private static async Task KeyChangedDuringSendAsync()
+    {
+        await using var rig = await Rig.StartAsync();
+        var seal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Sealer.Hold = seal;
+        var picture = new AttachmentFile("p.png", "image/png", 3, _ => Task.FromResult<Stream>(new MemoryStream([1, 2, 3])));
+        var sending = rig.Backend.SendAsync("hermes:mltest", picture);
+        try
+        {
+            await Within(rig.Sealer.Holding.Task);
+            rig.Hermes.KeyOf = _ => "key-two";
+            await Within(rig.Backend.ConfigureAsync("http://hermes.test:8642", [new("mltest", "key-two")]));
+            await Until(() => rig.Backend.IsConnected("hermes:mltest"), "the replacement key checked while the picture is being sealed");
+        }
+        finally { seal.SetResult(); }
+
+        try { await sending; Check(false, "the old key was accepted"); }
+        catch (SendException refused) { Check(!refused.OutcomeUnknown && refused.Message.Contains("rejected", StringComparison.Ordinal), "the old key refused"); }
+        Check(rig.Hermes.Starts is [{ Authorization: "Bearer key-one" }], "one attempt with the original key");
+        Check(rig.Backend.IsConnected("hermes:mltest") && (await rig.Backend.GetSendPermissionAsync("hermes:mltest")).Allowed,
+            "the old turn's refusal must not block the replacement key");
     }
 
     // Hermes is set up on the server's page alone. A client that still asks to set it up is answered as an unknown
