@@ -74,10 +74,39 @@ const fsTest = require('node:fs');
 const pathTest = require('node:path');
 const scratch = fsTest.mkdtempSync(pathTest.join(os.tmpdir(), 'guard-'));
 fsTest.writeFileSync(pathTest.join(scratch, 'body.md'), 'Seen on HOSTNAME-KESTREL at night.');
+fsTest.writeFileSync(pathTest.join(scratch, 'clean.md'), 'Seen on the server.');
 const bash = command => ({ tool_name: 'Bash', cwd: scratch, tool_input: { command } });
+const powershell = command => ({ ...bash(command), tool_name: 'PowerShell' });
 const publishing = [
   bash('gh issue create --title "Sync stalls" --body "Seen on hostname-kestrel"'),
   bash('gh issue comment 12 --body-file body.md'),
+  // A pipeline inside a Bash substitution must not hide the file that follows it.
+  bash('gh pr create --head `git branch --show-current | tr -d " "` --title x --body-file body.md'),
+  bash('gh pr comment `gh pr list --json number --jq ".[].number" | head -1` -F body.md'),
+  bash('gh release create `git tag | tail -1` --notes-file body.md'),
+  bash('gh release create `git tag | tail -1` --notes-file missing.md'),
+  bash('gh pr create --title "`git log -1 --format="%h | %s"`" --body-file body.md'),
+  bash('gh release create $(git tag | tail -1) --notes-file body.md'),
+  // A closing Bash backtick or a comment cannot continue a command onto the next line.
+  bash('title=`git log -1 --format=%s`\ngh pr create --title "$title" --body-file body.md'),
+  bash('title=`git log -1 --format=%s`\r\ngh pr create --title "$title" --body "Jane Example"'),
+  bash('cd `git rev-parse --show-toplevel`\ngh issue create -F body.md'),
+  bash('# note `\ngh release create v1 --notes-file missing.md'),
+  bash('# note \\\ngh pr create --body-file body.md'),
+  bash('echo ok # note \\\r\ngh issue create --body "Jane Example"'),
+  powershell('# note `\r\ngh issue create -F body.md'),
+  powershell('Write-Output C:\\drafts\\\ngh issue create --body "Jane Example"'),
+  bash('gh pr create --title "Fix #12" \\\n -F body.md'),
+  bash('gh pr create --bo\\\r\ndy-file body.md'),
+  bash('echo \\\\\ngh pr create -F body.md'),
+  bash("git commit -F - <<'EOF'\nDon't retry\nEOF\ngh \\\n pr create --body-file body.md"),
+  bash("gh pr create --title 'Two\nlines' \\\n --body-file body.md"),
+  powershell('gh issue create `\r\n --body-file body.md'),
+  bash('gh pr create --title "$(git log -1 --format="%h # %s")" \\\n--body-file body.md'),
+  bash('gh pr create --title "$(git log -1 --format="it\'s %s")" \\\n--body-file body.md'),
+  powershell('gh pr create --title "$(git log -1 --format="it\'s %s")" `\n--body-file body.md'),
+  bash("cat <<'EOF' > x.md\nDon't retry\nEOF\ngh \\\n issue create --body-file body.md"),
+  bash("cat <<-'EOF'\n\tDon't retry\n\tEOF\ngh \\\n issue create --body-file body.md"),
   bash('"C:/Program Files/GitHub CLI/gh.exe" pr create --body \'from jane example\''),
   bash('cd x && gh api repos/o/r/issues -f body="Jane Example said"'),
   // A read excuses nothing else on its line, and an unknown form is not a read.
@@ -87,6 +116,15 @@ const publishing = [
   bash('gh api --method=DELETE repos/o/r/issues/comments/5 # jane example'),
   bash('gh api graphql -f query="jane example"'),
   bash('gh api repos/o/r/issues/5/comments -fbody="jane example"'),
+  // The path can contain its own pipeline before the arguments that turn an API read into a write.
+  bash('gh api repos/o/r/issues/`cat n | head -1`/comments -F body=@body.md'),
+  bash('gh api repos/o/r/issues/`cat n | head -1`/comments --input body.md'),
+  bash('gh api repos/o/r/issues/`cat n | head -1`/comments -f body="Jane Example"'),
+  bash('gh api repos/o/r/issues/$(cat n | head -1)/comments -F body=@body.md'),
+  bash('gh api repos/o/r/issues/$(cat n | head -1)/comments --input missing.md'),
+  bash('gh api repos/o/r/issues/$(cat n | head -1)/comments -f body="Jane Example"'),
+  bash('gh api repos/o/r/issues/$(cat n | head -1)/comments --field body=@body.md'),
+  powershell('gh api repos/o/r/issues/$(Get-Content n | Select-Object -First 1)/comments `\r\n --input body.md'),
   bash('gh api -XPOST repos/o/r/issues/5/comments # jane example'),
   bash('gh issue edit 12 --title "jane example"'),
   bash('gh repo edit --description "jane example"'),
@@ -100,6 +138,18 @@ const publishing = [
 ];
 const quiet = [
   bash('gh issue create --title "Sync stalls" --body "Seen on the server"'),
+  bash('gh release create $(git tag | tail -1) --notes-file clean.md'),
+  bash('gh pr create --title \'Use `sync`\' -F clean.md'),
+  bash('gh pr create --title "Use \\`sync\\`" -F clean.md'),
+  bash('gh pr create --title x -F clean.md # `example`'),
+  bash('gh pr create --head `git branch --show-current` --body "Ready"'),
+  bash('gh pr view `gh pr list --json number --jq ".[].number" | head -1`'),
+  powershell('gh pr create --title "First`nSecond" -F clean.md'),
+  bash('gh pr create --title "Fix #12" \\\r\n --body-file clean.md'),
+  powershell('gh issue create `\n --body-file clean.md'),
+  bash('# note \\\ngh pr create -F clean.md'),
+  bash("gh pr create --title 'Two\nlines' \\\n --body-file clean.md"),
+  bash('title=`git log -1 --format=%s`\ngh pr view 5 > "/c/hostname-kestrel/pr.txt"'),
   bash('grep -n "Jane Example" private/notes.md'), // not a gh call: nothing published
   bash('gh issue view 12'),
   // Reads publish nothing, whatever folder is on the line.
@@ -109,6 +159,12 @@ const quiet = [
   bash('gh pr diff 5 --name-only; gh release list; gh repo view o/r > /c/hostname-kestrel/r.txt'),
   bash('gh api repos/o/r/actions/runs --jq ".workflow_runs[].name" > /c/hostname-kestrel/runs.txt'),
   bash('gh api -X GET repos/o/r/pulls/5 --paginate > /c/hostname-kestrel/p.json'),
+  bash('gh api repos/o/r/issues/`cat n | head -1`/comments > /c/hostname-kestrel/comments.json'),
+  bash('gh api repos/o/r/issues/`cat n | head -1`/comments | grep -F "Jane Example"'),
+  bash('gh api repos/o/r/issues/$(cat n | head -1)/comments | grep -F "Jane Example"'),
+  bash('gh api repos/o/r/issues/$(cat n | head -1)/comments --input clean.md'),
+  bash('gh api repos/o/r/issues/$(cat n | head -1)/comments -F body=@clean.md'),
+  bash('gh api repos/o/r/issues/$(cat n | head -1)/comments -f body=@body.md'),
   { tool_name: 'mcp__t3-code__create_issue', tool_input: { title: 't', body: 'counts only' } },
 ];
 for (const event of publishing) {

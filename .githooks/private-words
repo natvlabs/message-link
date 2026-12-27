@@ -39,8 +39,8 @@ $names
 EOF
         ;;
     message)
-        # Git drops # lines from an edited message, so they never reach the commit.
-        at=$(grep -v '^#' "$2" | lines)
+        # Git can keep lines starting with #, including in messages supplied with -m and -F.
+        at=$(lines < "$2")
         if [ -n "$at" ]; then
             echo "private words: the commit message, line(s) $at" >&2
             found=1
