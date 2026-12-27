@@ -1157,8 +1157,7 @@ func (a *adapter) importPage(ctx context.Context, kept *messageStore, page *back
 	defer a.state.Unlock()
 	shown := &importChanges{}
 	if len(page.Contacts)+len(page.Threads)+len(page.Mappings) > 0 {
-		cut := a.chats.adoptBackupIdentity(page, result, shown)
-		result.Cutoffs = len(cut)
+		a.chats.adoptBackupIdentity(page, result, shown)
 		// Counted only if it reached the store: a page whose threads and contacts could not be saved fails, and is asked again.
 		if _, saved := kept.saveIdentityChecked(ctx, a.chats); !saved {
 			return nil, errors.New("the identity rows could not be saved")
@@ -1631,9 +1630,8 @@ func (a *adapter) showImported(plan *importPlan, shown *importChanges) bool {
 	return fresh
 }
 
-// Conversations, people and pairings from a backup, where this computer knows nothing of them. Returns the
-// conversations whose deletion cutoff the backup raised, with the messages that took out.
-func (s *store) adoptBackupIdentity(page *backupPageIn, result *backupImportResult, shown *importChanges) map[int64][]string {
+// Conversations, people and pairings from a backup, where this computer knows nothing of them.
+func (s *store) adoptBackupIdentity(page *backupPageIn, result *backupImportResult, shown *importChanges) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sections := &result.Sections
@@ -1657,7 +1655,7 @@ func (s *store) adoptBackupIdentity(page *backupPageIn, result *backupImportResu
 			sections.Contacts.Skipped++
 		}
 	}
-	cut := map[int64][]string{}
+	cut := map[int64]bool{}
 	for _, saved := range page.Threads {
 		if saved.Key == 0 {
 			sections.Threads.Refused++
@@ -1699,17 +1697,25 @@ func (s *store) adoptBackupIdentity(page *backupPageIn, result *backupImportResu
 		current.joined = current.joined || saved.Joined && current.deletedAt == 0
 		current.cutOrdinary = max(current.cutOrdinary, saved.CutOrdinary)
 		// Deleted later than this computer knew: what the deletion covered goes here as well.
-		if saved.DeletedAt > current.deletedAt {
-			current.deletedAt = saved.DeletedAt
-			removed := s.cutBefore(saved.Key, saved.DeletedAt)
-			cut[saved.Key] = removed
-			sections.Threads.Removed += len(removed)
-			for _, id := range removed {
+		before := s.messages[saved.Key]
+		count, removed, outcome := s.forgetThreadThroughLocked(saved.Key, saved.DeletedAt, true)
+		if outcome == forgotNothing {
+			continue
+		}
+		cut[saved.Key] = true
+		sections.Threads.Removed += count
+		// Import announces individual removals even when the whole conversation went.
+		if outcome == forgotWhole {
+			for id := range before {
 				shown.deleted(saved.Key, id)
 			}
-			shown.chat(saved.Key)
 		}
+		for _, id := range removed {
+			shown.deleted(saved.Key, id)
+		}
+		shown.chat(saved.Key)
 	}
+	result.Cutoffs = len(cut)
 	for _, mapping := range page.Mappings {
 		if mapping.JID == 0 || mapping.Thread == 0 {
 			sections.Mappings.Refused++
@@ -1731,7 +1737,6 @@ func (s *store) adoptBackupIdentity(page *backupPageIn, result *backupImportResu
 		s.hybrid[mapping.JID] = mapping.Thread
 		sections.Mappings.Added++
 	}
-	return cut
 }
 
 // Call with the lock held. Takes out a conversation's messages up to a cutoff, with what hangs on them, and returns

@@ -307,6 +307,10 @@ func (s *store) forgetThread(key int64) int {
 func (s *store) forgetThreadThrough(key, through int64) (count int, dropped []string, outcome forgotten) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.forgetThreadThroughLocked(key, through, false)
+}
+
+func (s *store) forgetThreadThroughLocked(key, through int64, fromBackup bool) (count int, dropped []string, outcome forgotten) {
 	current := s.threads[key]
 	if current == nil || through <= current.deletedAt {
 		return 0, nil, forgotNothing
@@ -316,13 +320,21 @@ func (s *store) forgetThreadThrough(key, through int64) (count int, dropped []st
 		current.deletedAt = through
 		return 0, nil, forgotCutoff
 	}
-	var newest *message
+	// At import the signed-in list can be newer than the backup even before its messages arrive.
+	keepList := fromBackup && current.lastActivity > through
+	var newest, oldLine *message
 	for _, held := range s.messages[key] {
-		if held.timestamp > through && (newest == nil || held.timestamp > newest.timestamp) {
-			newest = held
+		if held.timestamp > through {
+			if newest == nil || held.timestamp > newest.timestamp {
+				newest = held
+			}
+		} else if keepList && current.snippet != "" && current.snippet == s.lineLocked(held) &&
+			(oldLine == nil || held.timestamp > oldLine.timestamp) {
+			oldLine = held
 		}
 	}
-	if newest == nil {
+	// Facebook can date the list entry slightly after the message it describes.
+	if newest == nil && (!keepList || oldLine != nil && current.lastActivity-oldLine.timestamp <= activityCatchUpSlack.Milliseconds()) {
 		return s.forgetThreadLocked(key, through), nil, forgotWhole
 	}
 	current.deletedAt = through
@@ -330,8 +342,13 @@ func (s *store) forgetThreadThrough(key, through int64) (count int, dropped []st
 	if len(dropped) == 0 {
 		return 0, nil, forgotCutoff
 	}
-	// The list's line may have been a message that went.
-	current.snippet = s.lineLocked(newest)
+	// The list can already describe a message newer than any held here. Keep its line unless the cut took it.
+	if newest != nil && (!keepList || oldLine != nil || current.snippet == "" ||
+		current.lastActivity-newest.timestamp <= activityCatchUpSlack.Milliseconds()) {
+		current.snippet = s.lineLocked(newest)
+	} else if oldLine != nil {
+		current.snippet = ""
+	}
 	if current.anchorAt <= through {
 		current.anchorAt, current.anchorID = 0, ""
 	}
