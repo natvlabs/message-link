@@ -44,10 +44,13 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
     private readonly Dictionary<string, GroupOptions> groupings = [];
     private readonly RemoteContactCache remoteCache = new();
     private string lastQuery = "";
+    private string? displayedQuery;
     // The local pass for lastQuery drew its list. Until it has, the remote pass neither asks nor settles the footer: a local
     // pass that refused the words or failed left its reason there, beside the previous query's rows.
     private bool published;
     private Task remotePass = Task.CompletedTask;
+    private Task refreshing = Task.CompletedTask;
+    private int queuedSearch;
 
     public GroupOptions GroupOptions { get; private set; } = new(false, $"Choose a service.");
     public ObservableCollection<ContactPerson> Participants { get; } = [];
@@ -103,7 +106,7 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
     /// </summary>
     public bool SwitchTexting(string id)
     {
-        if (!CanSwitchTexting || TextingAccounts.All(account => account.Id != id) || !Allowed(id)) return false;
+        if (IsBusy || !CanSwitchTexting || TextingAccounts.All(account => account.Id != id) || !Allowed(id)) return false;
         TextingPreference = id;
         var person = Participants[0];
         if (person.AccountId == id) return true;
@@ -138,10 +141,51 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
     /// <summary>The services the pane is offering, so results can name the one they came from.</summary>
     public void SetAvailableAccounts(IReadOnlyList<ChatAccount> accounts) => available = [.. accounts];
 
+    /// <summary>Refresh the open pane. Only choosing a new default clears the text boxes and the To line.</summary>
+    public Task RefreshAccountsAsync(IReadOnlyList<ChatAccount> accounts, string query, string? defaultId, Func<Task> selectDefault)
+    {
+        var before = available;
+        if (before.SequenceEqual(accounts)) return Task.CompletedTask;
+        SetAvailableAccounts(accounts);
+        // A completed or uncertain attempt must keep its warning, even when that service just disconnected.
+        if (Closed) return Task.CompletedTask;
+        var connected = available.Select(a => a.Id).ToHashSet();
+        if (connected.Count == 0 || EffectiveAccount is { } chosen && !connected.Contains(chosen)) return selectDefault();
+        if (!allServices)
+        {
+            // A lone service was chosen automatically. Widen an untouched pane when another connects.
+            if (accountId is null || before.Length == 1 && connected.Count > 1 && Participants.Count == 0 && query.Length == 0 && defaultId != accountId)
+                return selectDefault();
+            return Task.CompletedTask;
+        }
+
+        // All still means all with just one service left. Keep the picked people on their original account.
+        if (connected.SetEquals(before.Select(a => a.Id))) return Task.CompletedTask;
+        EndLookup(keepRows: true);
+        foreach (var removed in before.Where(a => !connected.Contains(a.Id)))
+        {
+            options.Remove(removed.Id);
+            groupings.Remove(removed.Id);
+        }
+        if (query.Trim() != displayedQuery)
+        {
+            Rows.Clear();
+            Contacts.Clear();
+        }
+        else
+        {
+            foreach (var row in Rows.Where(r => r.Destination is { } d && !connected.Contains(d.AccountId)).ToArray())
+                Rows.Remove(row);
+            foreach (var contact in Contacts.Where(c => !connected.Contains(c.AccountId)).ToArray())
+                Contacts.Remove(contact);
+        }
+        return refreshing = LoadAllServicesAsync(query);
+    }
+
     // New chat pane: a chosen person becomes a pill that survives further lookups. A second person needs group creation.
     public bool AddRecipient(ContactPerson person)
     {
-        if (IsStarting || person.CannotMessage || !Contacts.Contains(person) || Participants.Any(p => p.Id == person.Id && p.AccountId == person.AccountId)) return false;
+        if (IsBusy || person.CannotMessage || !Contacts.Contains(person) || Participants.Any(p => p.Id == person.Id && p.AccountId == person.AccountId)) return false;
         if (!Scope.Contains(person.AccountId) || !Allowed(person.AccountId)) return false;
         // A group lives on one service. No provider here can make one that spans two, so somebody on a different
         // service is refused by name rather than by the row appearing to do nothing when clicked.
@@ -220,24 +264,37 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
     }
 
     /// <summary>Search every connected service at once. The default the pane opens in.</summary>
-    public async Task SelectAllServicesAsync()
+    public Task SelectAllServicesAsync()
     {
-        if (IsStarting) return;
-        ClearLookup(); accountId = null; pinnedAccount = null; allServices = true; Participants.Clear();
+        if (IsStarting) return Task.CompletedTask;
+        ClearLookup(); ClearFirstMessage(); accountId = null; pinnedAccount = null; allServices = true; Participants.Clear();
         GroupOptions = new(false, $"Choose one person to start, or pick a service for a group.");
         options.Clear();
+        return LoadAllServicesAsync(null);
+    }
+
+    private async Task LoadAllServicesAsync(string? retainedQuery)
+    {
         var version = generation; IsBusy = true; request = new();
         var token = request.Token;
         try
         {
-            var captured = await ProfileEpochs.ReadAsync(tokens);
+            var captured = retainedQuery is null || loadedUnder is null ? await ProfileEpochs.ReadAsync(tokens) : loadedUnder;
             if (version != generation) return;
             foreach (var account in available)
             {
+                if (options.ContainsKey(account.Id) && (groups is null || groupings.ContainsKey(account.Id))) continue;
                 try
                 {
-                    options[account.Id] = await backend.GetContactOptionsAsync(account.Id, token);
-                    if (groups is not null) groupings[account.Id] = await groups.GetGroupOptionsAsync(account.Id, token);
+                    var contact = await backend.GetContactOptionsAsync(account.Id, token);
+                    if (version != generation) return;
+                    options[account.Id] = contact;
+                    if (groups is not null)
+                    {
+                        var grouping = await groups.GetGroupOptionsAsync(account.Id, token);
+                        if (version != generation) return;
+                        groupings[account.Id] = grouping;
+                    }
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception) { /* A service that cannot answer simply offers nothing. */ }
@@ -247,7 +304,15 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
             if (version != generation) return;
             loadedUnder = captured;
             CanSearch = options.Values.Any(option => option.CanSearch);
-            Status = CanSearch ? "Search across every connected service." : "No connected service can be searched.";
+            if (!string.IsNullOrWhiteSpace(retainedQuery))
+            {
+                // Keep the answers already shown. A new service only gets the words on the next lookup.
+                if (Rows.Count > 0) SettleStatus();
+                else Status = "Press Enter to search.";
+                return;
+            }
+            if (Participants.Count == 0) Status = CanSearch ? "Search across every connected service." : "No connected service can be searched.";
+            Contacts.Clear();
             ShowDefaults();
         }
         catch (Exception ex) { if (version == generation) Status = Error(ex); }
@@ -257,7 +322,7 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
     public async Task SelectAccountAsync(string? id)
     {
         if (IsStarting) return;
-        ClearLookup(); accountId = id; allServices = false; CanSearch = false;
+        ClearLookup(); ClearFirstMessage(); accountId = id; pinnedAccount = null; allServices = false; CanSearch = false;
         Participants.Clear(); GroupOptions = new(false, $"Choose a service."); options.Clear();
         if (id is null) { Rows.Clear(); return; }
         var version = generation; IsBusy = true; request = new();
@@ -289,6 +354,7 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
     public void ShowDefaults()
     {
         lastQuery = "";
+        displayedQuery = null;
         Rows.Clear();
         if (conversations is null) return;
         var chats = InScope(conversations());
@@ -391,8 +457,10 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
     {
         if (IsStarting) return;
         var ended = request;
+        queuedSearch++;
+        refreshing = Task.CompletedTask;
         generation++; request = null;
-        if (!keepRows) Contacts.Clear();
+        if (!keepRows) { displayedQuery = null; Contacts.Clear(); }
         IsBusy = false; published = false;
         IsSearchingRemote = false;
         // Last: whoever waits for the search goes on inside Cancel (SearchNowAsync), and must find the lookup over.
@@ -406,6 +474,14 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
     /// </summary>
     public async Task SearchLocalAsync(string query)
     {
+        // Typing must not cancel the load of the new services' search and group options.
+        if (!refreshing.IsCompleted)
+        {
+            // Enter replaces a delayed lookup even when both are for the same words.
+            var queued = ++queuedSearch;
+            await refreshing;
+            if (queued != queuedSearch) return;
+        }
         if (IsStarting || !CanSearch) return;
         var text = query.Trim();
         if (text.Length == 0) { ClearLookup(); ShowDefaults(); return; }
@@ -567,6 +643,7 @@ public sealed partial class NewChatViewModel(IContactBackend backend, IAccessTok
 
     private void Publish(IReadOnlyList<NewChatResult> results, bool remotePending)
     {
+        displayedQuery = lastQuery;
         Rows.Clear(); Contacts.Clear(); published = true;
         Merge(results);
         if (!remotePending) SettleStatus();
