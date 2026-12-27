@@ -275,6 +275,7 @@ public sealed partial class MainWindow
             status.Text = model.Status; query.IsEnabled = model.CanSearch && !model.IsStarting;
             foreach (var button in serviceButtons.Keys) button.IsEnabled = !model.IsStarting;
             people.IsEnabled = !model.IsStarting; cancel.IsEnabled = !model.IsStarting; groupName.IsEnabled = !model.IsStarting;
+            switchService.IsEnabled = !model.IsBusy;
             var group = model.Participants.Count > 1;
             query.PlaceholderText = model.Participants.Count == 0 ? "Search people, phone numbers, or handles"
                 : model.LockedNetwork is { Length: > 0 } locked ? $"Add another person on {locked}" : "Add another person";
@@ -331,7 +332,7 @@ public sealed partial class MainWindow
             newChatSearchDelay?.Cancel(); query.Text = ""; groupName.Text = "";
             // A first message was asked for on behalf of one person on one service. Changing either makes it a
             // message to nobody, so it is put away rather than left on screen aimed at the wrong conversation.
-            model.ClearFirstMessage(); firstMessage.Text = "";
+            firstMessage.Text = "";
             // No card chosen means every service at once, which is what the pane opens in. With only one connected
             // service there is nothing to combine, so that one is selected outright.
             if (choice is null && accountChoices.Length > 1) await model.SelectAllServicesAsync();
@@ -353,7 +354,16 @@ public sealed partial class MainWindow
                 OpenStartedChat(created);
             }
             catch { status.Text = "Could not display the conversation. Check the inbox before starting it again."; }
-            finally { startingChat = false; if (ReferenceEquals(newChatModel, model)) { ShowStarting(null); Update(); } }
+            finally
+            {
+                startingChat = false;
+                if (ReferenceEquals(newChatModel, model))
+                {
+                    ShowStarting(null);
+                    if (refreshNewChatServices is { } refresh) await refresh();
+                    Update();
+                }
+            }
         }
         async Task StartChatAsync()
         {
@@ -390,7 +400,6 @@ public sealed partial class MainWindow
         void BuildServiceCards()
         {
             accountChoices = AllAccounts.StartsChats().Select(a => new NewChatAccount(a)).ToArray();
-            model.SetAvailableAccounts([.. accountChoices.Select(choice => choice.Account)]);
             serviceButtons.Clear(); servicePicker.Children.Clear();
             // Every service at once, which is what the pane opens in. Only worth offering when there is more than one.
             if (accountChoices.Length > 1)
@@ -428,6 +437,7 @@ public sealed partial class MainWindow
             serviceSection.Visibility = startingPanel.Visibility != Visibility.Visible && accountChoices.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
         }
         BuildServiceCards();
+        model.SetAvailableAccounts([.. accountChoices.Select(choice => choice.Account)]);
         // The arrow lists every texting service with the current one ticked. Choosing another moves the person on the To
         // line to it and makes it the default; the list below is drawn again on it.
         switchService.Click += (_, _) =>
@@ -461,16 +471,17 @@ public sealed partial class MainWindow
         }
         refreshNewChatServices = async () =>
         {
-            if (!ReferenceEquals(newChatModel, model)) return;
-            var before = accountChoices.Select(a => a.Account).ToArray();
+            // RunStartAsync checks again when the in-flight attempt ends.
+            if (!ReferenceEquals(newChatModel, model) || model.IsStarting) return;
+            var before = accountChoices;
             BuildServiceCards();
-            if (before.SequenceEqual(accountChoices.Select(a => a.Account))) return;
-            // The chosen service keeps its search and recipients. If it went away, or only one service was offered and
-            // chosen for the user, the choice starts over the same way it does when the pane opens.
-            var kept = accountChoices.FirstOrDefault(a => a.Account.Id == selectedAccountId);
-            if (kept is null) await SelectServiceAsync(DefaultService());
-            else if (before.Length == 1 && accountChoices.Length > 1 && model.Participants.Count == 0 && query.Text.Length == 0 &&
-                DefaultService()?.Account.Id != selectedAccountId) await SelectServiceAsync(DefaultService());
+            // A pending keystroke belongs to the services that were being searched when it was typed.
+            if (selectedAccountId is null && !before.Select(a => a.Account.Id).ToHashSet().SetEquals(accountChoices.Select(a => a.Account.Id)))
+                newChatSearchDelay?.Cancel();
+            var fallback = DefaultService();
+            await model.RefreshAccountsAsync([.. accountChoices.Select(a => a.Account)], query.Text, fallback?.Account.Id,
+                () => SelectServiceAsync(fallback));
+            Update();
         };
         model.PropertyChanged += (_, _) => Update();
         model.Participants.CollectionChanged += (_, _) =>

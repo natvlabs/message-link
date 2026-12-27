@@ -483,6 +483,8 @@ Opening results never marks conversations read.
 
 Press <kbd>Ctrl+N</kbd> for **New chat**. Type a name, number or handle. <kbd>Backspace</kbd> removes a recipient. **Start chat** opens existing conversations without sending.
 
+With **All services**, your search, recipients, group name and first message stay in place when another account connects or disconnects. If your chosen account or your recipients' account is missing when the list refreshes, **New chat** clears the unfinished form.
+
 - Google Messages and Google Voice share contacts and accept unsaved numbers. **All services** lists each number once. Check the texting service before starting. The arrow changes the service for this text and future texts. Google Messages is the initial default. See [Messaging](#settings-messaging).
 - Groups require one service. Add up to 20 other people on Google Messages, 50 on Messenger or 32 on Instagram. Messenger groups created here lack end-to-end encryption. Google Voice can't start groups.
 - New Instagram conversations require a first message. **Send and open** sends immediately.

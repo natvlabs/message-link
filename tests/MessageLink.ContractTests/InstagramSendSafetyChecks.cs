@@ -1,5 +1,6 @@
 using System.Text.Json;
 using MessageLink.App.Services.Instagram;
+using MessageLink.Core.Backend;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
@@ -16,6 +17,7 @@ internal static class InstagramSendSafetyChecks
 
     public static async Task RunAsync()
     {
+        await KeepFirstMessageWithRecipientAsync();
         await FirstMessageIsNeverOfferedTwiceAsync();
         await GroupIsNeverCreatedTwiceAsync();
         DoneCrossesTheProtocol();
@@ -59,6 +61,27 @@ internal static class InstagramSendSafetyChecks
         return model;
     }
 
+    private static async Task KeepFirstMessageWithRecipientAsync()
+    {
+        var backend = new Starter(new SendException(false, $"Unexpected send."));
+        var ann = Person("1", "Ann");
+        backend.People.Add(ann);
+        var instagram = new ChatAccount(Account, "Instagram", "Instagram", "Connected", "", "instagram");
+        var other = new ChatAccount("messenger:account", "Messenger", "Messenger", "Connected", "", "messenger");
+        using var model = new NewChatViewModel(backend, new FakeTokens(null), backend);
+        model.SetAvailableAccounts([instagram, other]);
+        await model.SelectAllServicesAsync();
+        await model.SearchLocalAsync("ann");
+        Check(model.AddRecipient(ann));
+        await model.StartAsync(ann, false);
+        await model.RefreshAccountsAsync([instagram], "", Account, () => model.SelectAccountAsync(Account));
+        Check(model.Participants.Single() == ann && model.CanSendFirstMessage(ann, "hello"));
+        await model.RefreshAccountsAsync([other], "", other.Id, () => model.SelectAccountAsync(other.Id));
+        Check(model.Participants.Count == 0 && model.NeedsFirstMessage is null && !model.CanSendFirstMessage(ann, "hello"));
+        Check(backend.Sends == 0);
+        Console.WriteLine("PASS New chat keeps a first message only while its recipient's account stays connected");
+    }
+
     private static async Task FirstMessageIsNeverOfferedTwiceAsync()
     {
         foreach (var done in new[] { true, false })
@@ -85,6 +108,8 @@ internal static class InstagramSendSafetyChecks
                 Check(!model.CanSendFirstMessage(ann, "hello") && !model.CanStart(ann));
                 Check(await model.SendFirstMessageAsync(ann, "hello") is null && await model.StartAsync(ann, false) is null);
                 Check(backend.Sends == 1 && backend.Opens == 1 && model.Status == SentSentence);
+                await model.RefreshAccountsAsync([], "", null, () => model.SelectAccountAsync(null));
+                Check(model.Status == SentSentence && model.Participants.Single() == ann && !model.CanStart(ann));
             }
             else
             {
@@ -102,6 +127,13 @@ internal static class InstagramSendSafetyChecks
         await held.StartAsync(bo, false);
         await held.SendFirstMessageAsync(bo, "hello");
         Check(held.OutcomeUnknown && !held.Sent && !held.CanSendFirstMessage(bo, "hello") && unknown.Sends == 1);
+        var warning = held.Status;
+        var other = new ChatAccount("messenger:account", "Messenger", "Messenger", "Connected", "", "messenger");
+        await held.RefreshAccountsAsync([new(Account, "Instagram", "Instagram", "Connected", "", "instagram"), other],
+            "ann", null, held.SelectAllServicesAsync);
+        Check(held.Status == warning && held.Participants.Single() == bo);
+        await held.RefreshAccountsAsync([other], "", other.Id, () => held.SelectAccountAsync(other.Id));
+        Check(held.Status == warning && held.Participants.Single() == bo && !held.CanSendFirstMessage(bo, "hello"));
         Console.WriteLine("PASS After a first message was sent but its conversation could not be opened, New chat cannot submit again and no second send is made");
     }
 

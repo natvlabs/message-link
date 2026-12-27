@@ -15,8 +15,12 @@ internal static class NewChatGroupChecks
     private sealed class Directory(Dictionary<string, GroupOptions> groupOptions) : IContactBackend, IGroupBackend
     {
         public List<ContactPerson> People { get; } = [];
-        public Task<ContactOptions> GetContactOptionsAsync(string accountId, CancellationToken cancellationToken = default)
-            => Task.FromResult(new ContactOptions(true, true, "Search.", RemoteSearch: accountId == Messenger));
+        public TaskCompletionSource? Connecting;
+        public async Task<ContactOptions> GetContactOptionsAsync(string accountId, CancellationToken cancellationToken = default)
+        {
+            if (Connecting is { } connecting) await connecting.Task.WaitAsync(cancellationToken);
+            return new ContactOptions(true, true, "Search.", RemoteSearch: accountId == Messenger);
+        }
         // Asks of the service that searches over the network.
         public int Searches;
         // When set, that service answers once it is completed.
@@ -126,6 +130,98 @@ internal static class NewChatGroupChecks
         Check(google.Participants.Count == 2);
         Check(google.CanCreateGroup("A group"));
         Pass("two people on a service that makes groups become a group");
+
+        await google.RefreshAccountsAsync([
+            new(Google, "Google Messages", "Google Messages", "Connected", "", "google"),
+            new(Messenger, "Messenger", "Facebook Messenger", "Connected", "", "messenger"),
+        ], Query, null, google.SelectAllServicesAsync);
+        Check(google.Participants.SequenceEqual([first, second]) && google.CanCreateGroup("A group"));
+        Check(google.Rows.Any(row => row.Destination?.Contact == first));
+        Pass("All services keeps the group and search when an unrelated account disconnects");
+
+        var (changing, directory) = await AllServicesAsync();
+        directory.People.AddRange([first, onMessenger]);
+        await Search(changing);
+        Check(changing.Rows.Count == 2);
+        var googleOnly = new ChatAccount(Google, "Google Messages", "Google Messages", "Connected", "", "google");
+        await changing.RefreshAccountsAsync([googleOnly], Query, Google, () => changing.SelectAccountAsync(Google));
+        Check(changing.Rows.Single().Destination?.Contact == first && !changing.AddRecipient(onMessenger));
+        var added = Person("google:other", "g3", "Anna");
+        directory.People.Add(added);
+        await changing.RefreshAccountsAsync([googleOnly, googleOnly with { Id = added.AccountId }], Query, null, changing.SelectAllServicesAsync);
+        Check(directory.Searches == 1 && changing.Rows.Single().Destination?.Contact == first);
+        await changing.SearchLocalAsync(Query);
+        Check(changing.AddRecipient(added));
+        Pass("All services drops disconnected results and searches newly connected accounts on the next lookup");
+
+        await changing.RefreshAccountsAsync([googleOnly], "", Google, () => changing.SelectAccountAsync(Google));
+        Check(changing.Participants.Count == 0 && !changing.CanStart(added));
+        Pass("losing the recipient's account clears the choice instead of moving it to the remaining service");
+
+        await changing.SearchLocalAsync(Query);
+        Check(changing.AddRecipient(first));
+        var secondAccount = googleOnly with { Id = added.AccountId };
+        await changing.RefreshAccountsAsync([googleOnly, secondAccount], "", null, changing.SelectAllServicesAsync);
+        Check(changing.Participants.Single() == first);
+        await changing.RefreshAccountsAsync([secondAccount], "", secondAccount.Id, () => changing.SelectAccountAsync(secondAccount.Id));
+        Check(changing.Participants.Count == 0 && !changing.CanStart(first));
+        Pass("a specific service keeps its recipient until that service goes away");
+
+        var (typing, directoryLoading) = await AllServicesAsync();
+        directoryLoading.People.Add(added);
+        directoryLoading.Connecting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loading = typing.RefreshAccountsAsync([googleOnly, googleOnly with { Id = added.AccountId }], "", null, typing.SelectAllServicesAsync);
+        var search = typing.SearchLocalAsync("Anna");
+        directoryLoading.Connecting.SetResult();
+        await Task.WhenAll(loading, search);
+        Check(typing.Rows.Single().Destination?.Contact == added && typing.AddRecipient(added));
+        Pass("typing while another account connects searches it too");
+
+        var (submitting, delayed) = await AllServicesAsync();
+        delayed.People.Add(onMessenger);
+        delayed.Connecting = new();
+        delayed.AnsweringHere = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connecting = submitting.RefreshAccountsAsync([googleOnly, secondAccount,
+            new(Messenger, "Messenger", "Facebook Messenger", "Connected", "", "messenger")], "", null, submitting.SelectAllServicesAsync);
+        var typed = submitting.SearchLocalAsync(Query);
+        var submitted = submitting.SearchNowAsync(Query);
+        delayed.Connecting.SetResult();
+        await connecting;
+        await Task.WhenAny(typed, submitted);
+        delayed.AnsweringHere.SetResult();
+        await typed;
+        Check(await submitted && delayed.Searches == 1 && submitting.Rows.Single().Destination?.Contact == onMessenger);
+        Pass("Enter overtakes the same words typed during a refresh and finishes the remote search once");
+
+        var (pickingDuringLoad, loadingDirectory) = await AllServicesAsync();
+        loadingDirectory.People.AddRange([first, added]);
+        await pickingDuringLoad.SearchLocalAsync(Query);
+        loadingDirectory.Connecting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var adding = pickingDuringLoad.RefreshAccountsAsync([googleOnly, secondAccount], Query, null, pickingDuringLoad.SelectAllServicesAsync);
+        Check(pickingDuringLoad.Rows.Single().Destination?.Contact == first && !pickingDuringLoad.AddRecipient(first));
+        loadingDirectory.Connecting.SetResult();
+        await adding;
+        Check(pickingDuringLoad.AddRecipient(first));
+        pickingDuringLoad.ResetToDefaults();
+        pickingDuringLoad.RemoveLastRecipient();
+        await pickingDuringLoad.SearchLocalAsync(Query);
+        Check(pickingDuringLoad.AddRecipient(added));
+        Pass("the retained results wait for service setup before a pick can interrupt it");
+
+        var (editing, editingDirectory) = await AllServicesAsync();
+        editingDirectory.People.Add(first);
+        await editing.SearchLocalAsync("Lauren");
+        Check(editing.Rows.Single().Destination?.Contact == first);
+        await editing.RefreshAccountsAsync([googleOnly], "Brian", Google, () => editing.SelectAccountAsync(Google));
+        Check(editing.Rows.Count == 0 && !editing.AddRecipient(first) && editingDirectory.Searches == 0);
+        Pass("a refresh between keystrokes never offers the last query's matches for the new words");
+
+        var (interrupted, pendingDirectory) = await AllServicesAsync();
+        await interrupted.SearchLocalAsync(Query);
+        await interrupted.RefreshAccountsAsync([googleOnly, new(Messenger, "Messenger", "Facebook Messenger", "Connected", "", "messenger")],
+            Query, null, interrupted.SelectAllServicesAsync);
+        Check(interrupted.Status == "Press Enter to search." && pendingDirectory.Searches == 0);
+        Pass("a refresh before remote results prompts for Enter without claiming there are no matches");
 
         // But a third from elsewhere still cannot join it. A fresh pane, because a provider's answer to a query it
         // has already been asked is served from memory rather than asked again — which is the point of the cache.
