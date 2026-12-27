@@ -1,5 +1,4 @@
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using MessageLink.App.Views;
 
 namespace MessageLink.App;
@@ -36,13 +35,9 @@ public sealed partial class ConversationView
         if (closed || args.PropertyName != nameof(History.RouteNotice)) return;
         if (History.RouteNotice is { Length: > 0 } text)
         {
-            ComposerNotice.Message = text;
-            composerNoticeOwner = RouteNoticeOwner;
-            ComposerNotice.Severity = InfoBarSeverity.Informational;
-            ComposerNotice.IsOpen = true;
-            NoteNotice();
+            ShowNotice(RouteNoticeOwner, text);
             MessageLink.App.Services.AppLog.Write("merged route pin ended notice shown");
         }
-        else if (ReferenceEquals(composerNoticeOwner, RouteNoticeOwner)) { ComposerNotice.IsOpen = false; composerNoticeOwner = null; }
+        else if (notice.Clear(RouteNoticeOwner)) ApplyNotice();
     }
 }

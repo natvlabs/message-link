@@ -318,8 +318,7 @@ public sealed partial class ConversationView
         }
     }
 
-    // Said once the change that caused it has finished: opening another conversation closes the notice bar as it goes
-    // (ActiveChat_Changed), after the route has already moved, and would otherwise take this straight down again.
+    // Show the notice after the conversation and its send route have finished switching.
     private void SayDiscarded(string text) => DispatcherQueue.TryEnqueue(() => ShowRecordingNotice(text, false));
 
     private void CancelRecording(string how)
@@ -406,11 +405,7 @@ public sealed partial class ConversationView
     private void ShowRecordingNotice(string text, bool offerSettings, Button? action = null)
     {
         if (closed || string.IsNullOrWhiteSpace(text)) return;
-        ComposerNotice.Message = text;
-        composerNoticeOwner = recordingNotice;
-        ComposerNotice.Severity = InfoBarSeverity.Informational;
-        if (action is not null) ComposerNotice.ActionButton = action;
-        else if (offerSettings)
+        if (action is null && offerSettings)
         {
             var open = new Button { Content = "Open microphone settings" };
             open.Click += async (_, _) =>
@@ -418,17 +413,16 @@ public sealed partial class ConversationView
                 try { await Launcher.LaunchUriAsync(new Uri("ms-settings:privacy-microphone")); }
                 catch (Exception) { /* Settings could not be opened; the words above still say where to go. */ }
             };
-            ComposerNotice.ActionButton = open;
+            action = open;
         }
-        else ComposerNotice.ActionButton = null;
-        ComposerNotice.IsOpen = true;
-        NoteNotice();
+        recordingAction = action;
+        ShowNotice(recordingNotice, text);
     }
 
     private void CloseRecordingNotice()
     {
-        if (!ReferenceEquals(composerNoticeOwner, recordingNotice)) return;
-        ComposerNotice.IsOpen = false; ComposerNotice.ActionButton = null; composerNoticeOwner = null;
+        recordingAction = null;
+        if (notice.Clear(recordingNotice)) ApplyNotice();
     }
 
 #if DEBUG

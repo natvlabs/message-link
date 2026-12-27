@@ -25,6 +25,7 @@ public sealed partial class ComposerViewModel : IDraftBox
     private bool Holds(string id) => chatId == id && lettingGo != id && !holdsEnded;
     /// <summary>Whether every draft is stored: nothing typed since its last save, and no save that failed.</summary>
     public bool DraftsSaved => book.AllSaved;
+    internal string DraftSaveWarning => book.SaveWarning(this);
     public string DraftStorageStatus { get; private set; } = "";
 
     // Whether what is open was written as the account signed in now. Not for a conversation whose id names its account.

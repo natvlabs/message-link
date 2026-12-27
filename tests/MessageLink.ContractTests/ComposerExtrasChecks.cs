@@ -27,6 +27,9 @@ internal static class ComposerExtrasChecks
         await DisposedSwitchAsync();
         await RenewingPermissionAsync();
         await SendLengthInBytesAsync();
+        await DraftNoticeAsync();
+        await DismissedDraftNoticeAsync();
+        await DraftRecoveryInAnotherWindowAsync();
         await UnloadedSaveAsync();
         await RestoredReplyBindingAsync();
         await UndoWaitLeavesADraftAsync();
@@ -327,10 +330,32 @@ internal static class ComposerExtrasChecks
         var sender = new TakingSender { Permission = new(true, $"", MaxTextLength: 11) };
         using var outbox = new Outbox(sender, []);
         using var composer = new ComposerViewModel(sender, outbox) { IsLive = true };
+        var notice = new ConversationNotice();
+        composer.PropertyChanged += (_, change) => notice.Update(composer, change.PropertyName);
         await composer.SelectAsync("instagram:bytes");
         composer.Text = "😀😀😀";
         Check(!composer.CanSendOrQueue && !composer.SendCommand.CanExecute(null), "a send over the offer's bytes could be sent");
         Check(composer.LengthHint == "This message is longer than Instagram allows.", "the length notice is not the service's");
+        Check(notice.Message == composer.LengthHint, "the conversation hid the overlength warning");
+        await composer.RefreshPermissionAsync();
+        Check(notice.Message == composer.LengthHint, "a permission hint cleared the overlength warning");
+        notice.Dismiss();
+        composer.Text += "!";
+        Check(notice.Message == "", "each keystroke reopened the dismissed warning");
+        composer.Text = "short";
+        Check(notice.Message == "", "the warning stayed after the text fit");
+        var route = new object();
+        notice.Show(route, "Choose a service.");
+        composer.Text = "over the limit";
+        Check(notice.Message == composer.LengthHint && notice.Owner == composer);
+        notice.Dismiss();
+        Check(notice.Owner == route, "dismissing the visible length warning also dismissed the underlying notice");
+        composer.Text = "short";
+        Check(notice.Owner == route && notice.Message == "Choose a service.");
+        notice.Clear(route);
+        Check(composer.BeginEdit(Message("edit", "messenger:other", 0, "fits this edit", true), null, 100));
+        Check(composer.CanSaveEdit && notice.Message == "", "the send route's limit was used for an edit on another service");
+        composer.CancelEdit();
         sender.Permission = new(true, $"", MaxTextLength: 12);
         await composer.SelectAsync("instagram:other");
         await composer.SelectAsync("instagram:bytes");
@@ -338,6 +363,94 @@ internal static class ComposerExtrasChecks
         Check(composer.CanSendOrQueue && composer.SendCommand.CanExecute(null) && composer.LengthHint == "");
         Check(sender.Sent == 0);
         Console.WriteLine("PASS Composer send length: held to the offer in UTF-8 bytes, and too long says which service");
+    }
+
+    private static async Task DraftNoticeAsync()
+    {
+        const string chat = "instagram:draft";
+        var store = new MemoryState();
+        var state = new PrivateState(store, new FakeTokens("synthetic-profile"));
+        var sender = new TakingSender { Permission = new(true, $"", MaxTextLength: 5) };
+        using var outbox = new Outbox(sender, []);
+        using var composer = new ComposerViewModel(sender, outbox, privateState: state);
+        var notice = new ConversationNotice();
+        composer.PropertyChanged += (_, change) => notice.Update(composer, change.PropertyName);
+        await composer.SelectAsync(chat);
+        Check(notice.Message == "", "a permission hint opened the notice");
+        store.FailWrites.Add(PrivateState.KeyOf((await state.ProfileAsync())!, "draft", chat));
+        composer.Text = "unsaved";
+        Check(!await composer.FlushDraftAsync(chat) && !composer.DraftsSaved);
+        Check(notice.Message == "Could not save text drafts. Keep the app open to preserve them.", "the conversation hid the failed save");
+        composer.Text += "!";
+        Check(notice.Message == composer.DraftStorageStatus, "typing the same overlength warning displaced a failed save");
+        store.FailWrites.Clear();
+        Check(await composer.FlushDraftAsync(chat) && composer.DraftsSaved && notice.Message == "This message is longer than Instagram allows.");
+        composer.Status = "Renew sign-in.";
+        composer.Text = "short";
+        Check(await composer.FlushDraftAsync(chat) && notice.Message == "Renew sign-in.", "a correction or a successful save hid the refusal");
+        await composer.RefreshPermissionAsync();
+        Check(notice.Message == "" && sender.Sent == 0);
+        Console.WriteLine("PASS A failed draft save, overlength text and a refusal each clear independently");
+    }
+
+    private static async Task DismissedDraftNoticeAsync()
+    {
+        const string first = "instagram:first", next = "instagram:next";
+        var store = new MemoryState();
+        var state = new PrivateState(store, new FakeTokens("synthetic-profile"));
+        var profile = (await state.ProfileAsync())!;
+        var sender = new TakingSender();
+        using var outbox = new Outbox(sender, []);
+        using var composer = new ComposerViewModel(sender, outbox, privateState: state);
+        var notice = new ConversationNotice();
+        composer.PropertyChanged += (_, change) => notice.Update(composer, change.PropertyName);
+        await composer.SelectAsync(first);
+        store.FailWrites.Add(PrivateState.KeyOf(profile, "draft", first));
+        composer.Text = "unsaved";
+        Check(!await composer.FlushDraftAsync(first) && notice.Message.Length > 0);
+        notice.ChangeConversation();
+        Check(notice.Message == "");
+        await composer.SelectAsync(next);
+        Check(notice.Message.Length > 0, "the failed save on leaving was hidden");
+        notice.Dismiss();
+        store.FailWrites.Clear();
+        composer.Text = "saved here";
+        Check(await composer.FlushDraftAsync(next) && !composer.DraftsSaved);
+        Check(notice.Message == "", "a successful save reopened the dismissed warning for the previous chat");
+        Check(await composer.FlushDraftsAsync() && composer.DraftsSaved);
+        store.FailWrites.Add(PrivateState.KeyOf(profile, "draft", next));
+        composer.Text = "new failure";
+        Check(!await composer.FlushDraftAsync(next) && notice.Message.Length > 0);
+        Console.WriteLine("PASS A dismissed draft warning stays quiet after a successful save and returns for a new failure after recovery");
+    }
+
+    private static async Task DraftRecoveryInAnotherWindowAsync()
+    {
+        const string chat = "instagram:shared";
+        var store = new MemoryState();
+        var state = new PrivateState(store, new FakeTokens("synthetic-profile"));
+        var drafts = new ComposerDrafts();
+        var sender = new TakingSender();
+        using var outbox = new Outbox(sender, []);
+        using var main = new ComposerViewModel(sender, outbox, privateState: state, draftIndex: drafts);
+        using var other = new ComposerViewModel(sender, outbox, privateState: state, draftIndex: drafts);
+        var notice = new ConversationNotice();
+        var otherNotice = new ConversationNotice();
+        main.PropertyChanged += (_, change) => notice.Update(main, change.PropertyName);
+        other.PropertyChanged += (_, change) => otherNotice.Update(other, change.PropertyName);
+        await main.SelectAsync(chat);
+        await other.SelectAsync("instagram:other");
+        store.FailWrites.Add(PrivateState.KeyOf((await state.ProfileAsync())!, "draft", chat));
+        main.Text = "unsaved";
+        Check(!await main.FlushDraftAsync(chat) && notice.Message.Length > 0);
+        other.Text = "another draft";
+        Check(await other.FlushDraftAsync("instagram:other") && notice.Message.Length > 0);
+        Check(otherNotice.Message == "", "a successful save in an unrelated window displayed a failure");
+        store.FailWrites.Clear();
+        await other.SelectAsync(chat);
+        Check(await other.FlushDraftAsync(chat) && main.DraftsSaved);
+        Check(notice.Message == "", "a draft saved in the other window still showed a warning here");
+        Console.WriteLine("PASS Saving a shared draft in another window clears the warning");
     }
 
     private sealed class ThrowingSender(Exception failure) : IMessageSender

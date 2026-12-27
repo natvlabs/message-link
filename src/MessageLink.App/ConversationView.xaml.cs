@@ -226,7 +226,7 @@ public sealed partial class ConversationView : UserControl
         if (id is null) layoutWatch?.End("closed");
         else if (layoutWatch is null) layoutWatchPending = true;
         else layoutWatch.Begin(History.IsMerged, revealPending);
-        ComposerNotice.IsOpen = false; followLatest = true;
+        followLatest = true;
         ActiveChatChangedForRecording(id);
         UpdateCallHistoryUi();
     }

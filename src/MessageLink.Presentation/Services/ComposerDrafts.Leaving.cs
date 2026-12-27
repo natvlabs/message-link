@@ -114,6 +114,6 @@ public sealed partial class ComposerDrafts
         }
         finally { draftGate.Release(); }
         if (back) Restore(by, id, words);
-        else if (!saved) by.ReportStorage(FailedStatus);
+        else ReportSave(by, saved ? null : FailedStatus);
     }
 }
