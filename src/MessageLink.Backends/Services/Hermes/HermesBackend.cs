@@ -450,11 +450,16 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
         var profile = Profile(chatId);
         await LoadAsync().ConfigureAwait(false);
         await ReadHeldThreadAsync(profile, cancellationToken).ConfigureAwait(false);
-        var permission = Permission(chatId);
-        if (!permission.Allowed) throw new SendException(false, permission.Reason);
-        if (text is not null && !TextLimit.Fits(text, MaxTextLength)) throw new SendException(false, $"That message is too long for Hermes.");
-        var setting = settings.Profiles.First(p => p.Name == profile);
-        var address = HermesClient.ParseBase(settings.Address) ?? throw new SendException(false, $"Hermes isn't set up. Add its address in Settings.");
+        // A settings save advances the generation before publishing the new key and address. Take all three
+        // under its gate so a refusal after sealing files or saving the thread still belongs to this turn's key.
+        var (address, key, generation) = await threads.HoldAsync(_ =>
+        {
+            var permission = Permission(chatId);
+            if (!permission.Allowed) throw new SendException(false, permission.Reason);
+            if (text is not null && !TextLimit.Fits(text, MaxTextLength)) throw new SendException(false, $"That message is too long for Hermes.");
+            var (address, key) = Current(profile) ?? throw new SendException(false, $"Hermes isn't set up. Add its address in Settings.");
+            return (address, key, this.generation);
+        }, cancellationToken).ConfigureAwait(false);
         if (sending.Count > 0) await EnsureFilesAsync(cancellationToken).ConfigureAwait(false);
         // Kept only once every check has passed and nothing left can be cancelled before the message names them. A file
         // the message never ends up naming (no room for the next one, the save failing, Hermes refusing before the send
@@ -484,8 +489,7 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
         // Its files are listed on the page once it is saved.
         await threads.ChangeAsync(profile, thread => thread with { Messages = [.. thread.Messages, outgoing] }).ConfigureAwait(false);
         // The turn outlives the caller: the reply streams in after the send has answered.
-        var generation = Volatile.Read(ref this.generation);
-        _ = Task.Run(() => TurnAsync(profile, chatId, address, setting.Key, sessionId, outgoing, turn, [.. sending.Where(i => AttachmentKind(i.MimeType, i.Bytes.LongLength) == "img").Select(i => $"data:{i.MimeType};base64,{Convert.ToBase64String(i.Bytes)}")], accepted, generation));
+        _ = Task.Run(() => TurnAsync(profile, chatId, address, key, sessionId, outgoing, turn, [.. sending.Where(i => AttachmentKind(i.MimeType, i.Bytes.LongLength) == "img").Select(i => $"data:{i.MimeType};base64,{Convert.ToBase64String(i.Bytes)}")], accepted, generation));
         try { await Task.WhenAny(accepted.Task, Task.Delay(AcceptWait, clock, cancellationToken)).ConfigureAwait(false); }
         finally
         {
