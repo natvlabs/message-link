@@ -30,6 +30,8 @@ internal static class ProtocolSharedSavedChecks
         await SleptThroughAsync();
         await ChangedMeanwhileAsync();
         await StaleMarkAsync();
+        await LargeStaleMarkAsync();
+        await InterruptedReminderReadAsync();
         await MarkLostAsync();
         await MarkBehindWriteAsync();
         await FirstPassAsync();
@@ -520,6 +522,67 @@ internal static class ProtocolSharedSavedChecks
         Console.WriteLine("PASS A stale mark never undoes a time set meanwhile: the mark goes only while the row is as it was read");
     }
 
+    private static async Task LargeStaleMarkAsync()
+    {
+        using var pair = new Pair();
+        await pair.ReadyAsync();
+        var chat = SavedChat();
+        var message = SavedMessage(chat.Id, text: new string('x', SharedLimits.InlineBytes));
+        var at = Start.AddHours(1);
+        var later = Start.AddHours(5);
+        await pair.SavedA.SetReminderAsync(Scope, chat, message, at);
+        await Until(async () => (await HeldAsync(pair.SavedB, chat, message))?.RemindAt == at, "the large reminder reaching B");
+        await pair.CutOffBAsync();
+        await pair.SavedA.SetReminderAsync(Scope, chat, message, later);
+        await pair.SettledAsync();
+        Check(await pair.SavedB.MarkRemindedAsync(Scope, chat.Id, message.Id, at));
+        pair.ReconnectB();
+        await Until(() => pair.B.Lines.Count("^shared put n=1 conflicts=1") == 1, "the stale mark losing");
+        await Until(async () => (await HeldAsync(pair.SavedB, chat, message))?.RemindAt == later, "the new time reaching B after a size-only conflict");
+        Console.WriteLine("PASS A stale mark on a large saved message gives way to the new reminder time");
+    }
+
+    private static async Task InterruptedReminderReadAsync()
+    {
+        using var root = new Folder();
+        using var host = new TestServer();
+        using var a = new TestClient(host, root.Sub("a"));
+        await a.SyncedAsync();
+        var chat = SavedChat();
+        var message = SavedMessage(chat.Id, text: new string('x', SharedLimits.InlineBytes));
+        var at = Start.AddHours(1);
+        var later = Start.AddHours(5);
+        await a.Saved.SetReminderAsync(Scope, chat, message, at);
+        await a.SettledAsync("the first time reaching the host");
+        using (var b = new TestClient(host, root.Sub("b")))
+        {
+            await b.SyncedAsync();
+            b.Cut();
+            await Until(() => !b.Client.IsConnected, "B cut off");
+            await a.Saved.SetReminderAsync(Scope, chat, message, later);
+            await a.SettledAsync("the new time reaching the host");
+            Check(await b.Saved.MarkRemindedAsync(Scope, chat.Id, message.Id, at));
+            var interrupted = new Slow(host.Store, holdRead: true);
+            host.Serving = interrupted;
+            b.Mend();
+            await Within(interrupted.Held.Task);
+            Check(await b.Replica.PendingCountAsync() == 0, "the losing mark was still queued");
+        }
+        // The sync already passed the new time. On restart B must still read it back, but a time
+        // set here while that answer is on its way takes precedence.
+        var retry = new Slow(host.Store, holdRead: true);
+        host.Serving = retry;
+        using var restarted = new TestClient(host, root.Sub("b"));
+        await Within(retry.Held.Task);
+        var newest = later.AddHours(1);
+        await restarted.Saved.SetReminderAsync(Scope, chat, message, newest);
+        retry.Release.SetResult();
+        await restarted.SettledAsync("B's replacement time reaching the host");
+        await Until(async () => (await HeldAsync(a.Saved, chat, message))?.RemindAt == newest, "A taking B's replacement time");
+        Check((await HeldAsync(restarted.Saved, chat, message))?.RemindAt == newest);
+        Console.WriteLine("PASS A large reminder is read back after a restart without displacing a newer local time");
+    }
+
     // This device raised the reminder, and its mark lost to another device's rewrite of the row with the same time: the
     // entry is pending again, and only the mark is made again; the reminder is not raised a second time.
     private static async Task MarkLostAsync()
@@ -558,23 +621,22 @@ internal static class ProtocolSharedSavedChecks
         Console.WriteLine("PASS A mark that lost to another device's rewrite of the same time is made again, and the reminder is not raised a second time");
     }
 
-    // The first state.put's answer is held back after the host has committed it, as a slow link would: what the device
-    // queues meanwhile waits behind it.
-    private sealed class Slow(ISharedState inner) : ISharedState
+    // Hold the first put or get answer after the host has processed it, as a slow link would.
+    private sealed class Slow(ISharedState inner, bool holdRead = false) : ISharedState
     {
-        private int puts;
         public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public readonly TaskCompletionSource Committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Held = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<StateSyncResult> SyncAsync(StateSyncParams request, int protocol = ProtocolVersion.Current, CancellationToken cancellationToken = default) => inner.SyncAsync(request, protocol, cancellationToken);
-        public Task<StateGetResult> GetAsync(StateGetParams request, int protocol = ProtocolVersion.Current, CancellationToken cancellationToken = default) => inner.GetAsync(request, protocol, cancellationToken);
+        public async Task<StateGetResult> GetAsync(StateGetParams request, int protocol = ProtocolVersion.Current, CancellationToken cancellationToken = default)
+        {
+            var result = await inner.GetAsync(request, protocol, cancellationToken);
+            if (holdRead && Held.TrySetResult()) await Release.Task.WaitAsync(cancellationToken);
+            return result;
+        }
         public async Task<StatePutResult> PutAsync(StatePutParams request, int protocol = ProtocolVersion.Current, CancellationToken cancellationToken = default)
         {
             var result = await inner.PutAsync(request, protocol, cancellationToken);
-            if (Interlocked.Increment(ref puts) == 1)
-            {
-                Committed.TrySetResult();
-                await Release.Task.WaitAsync(cancellationToken);
-            }
+            if (!holdRead && Held.TrySetResult()) await Release.Task.WaitAsync(cancellationToken);
             return result;
         }
     }
@@ -596,7 +658,7 @@ internal static class ProtocolSharedSavedChecks
         var later = Start.AddHours(5);
         // A's first write is committed by the server, and its answer is on its way.
         await pair.SavedA.SetReminderAsync(Scope, chat, message, at);
-        await Within(slow.Committed.Task);
+        await Within(slow.Held.Task);
         // The reminder is raised on A and marked; another device then sets a later time.
         Check(await pair.SavedA.MarkRemindedAsync(Scope, chat.Id, message.Id, at));
         await Until(async () => (await HeldAsync(pair.SavedB, chat, message)) is { } seen && seen.RemindAt == at, "B holding A's reminder");
