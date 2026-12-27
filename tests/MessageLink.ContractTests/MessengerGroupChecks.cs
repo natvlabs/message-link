@@ -22,7 +22,7 @@ internal static class MessengerGroupChecks
             await SetAsideStoreAsync(Path.Combine(root, "store"));
             EncryptedStatus();
             GroupChangeWords();
-            await NotOfferedIsNotSentAsync();
+            await AccountGroupChangesAsync();
             SourceRules();
         }
         finally
@@ -214,39 +214,92 @@ internal static class MessengerGroupChecks
         Console.WriteLine("PASS Messenger group: every confirmation says everyone in the group will see it, and an unanswered change is unknown, never failed");
     }
 
-    // A conversation the helper offered nothing for is refused before anything is asked of it.
-    private static Task NotOfferedIsNotSentAsync()
+    // Both accounts have the same native group and participant ids. Each change must reach only its own helper.
+    private static async Task AccountGroupChangesAsync()
     {
-        MessengerChat Group(bool rename, bool add, bool remove, bool group = true) => new("40", "Synthetic", [new("200", "Ann", false, "200"), new("1", "Me", true, "1")],
-            "", DateTimeOffset.UtcNow, false, group, CanRename: rename, CanAddMembers: add, CanRemoveMembers: remove);
-        // Only a Messenger conversation the helper offered that change for, and only a group.
-        Check(MessengerGroupChanges.Offered("messenger:40", [Group(true, false, false)], chat => chat.CanRename) is { Id: "40" });
-        Check(MessengerGroupChanges.Offered("messenger:40", [Group(false, true, true)], chat => chat.CanRename) is null);
-        Check(MessengerGroupChanges.Offered("messenger:40", [Group(true, true, true, group: false)], chat => chat.CanRename) is null);
-        Check(MessengerGroupChanges.Offered("messenger:41", [Group(true, true, true)], chat => chat.CanRename) is null);
-        Check(MessengerGroupChanges.Offered("instagram:synthetic:chat:40", [Group(true, true, true)], chat => chat.CanRename) is null);
-        Check(MessengerGroupChanges.Offered("google-direct:40", [Group(true, true, true)], chat => chat.CanRename) is null);
-        // Refused before anything is asked: no name, a long one, nobody, somebody twice, this account, somebody already
-        // in it.
-        Check(MessengerGroupChanges.RenameRefusal("", 100) == "Enter a group name." && MessengerGroupChanges.RenameRefusal(new string('x', 101), 100) is not null);
-        Check(MessengerGroupChanges.RenameRefusal("Name", 100) is null);
-        ContactPerson Person(string id, string name, bool self = false) => new(MessengerModels.Account, id, name, null, null, null, false, self);
-        var known = Group(true, true, true);
-        Check(MessengerGroupChanges.AddRefusal(known, [], 50) is not null);
-        Check(MessengerGroupChanges.AddRefusal(known, [Person("300", "Bo"), Person("300", "Bo")], 50) is not null);
-        Check(MessengerGroupChanges.AddRefusal(known, [Person("1", "Me", self: true)], 50) is not null);
-        Check(MessengerGroupChanges.AddRefusal(known, [new("instagram:synthetic", "300", "Bo", null, null, null, false)], 50) is not null);
-        Check(MessengerGroupChanges.AddRefusal(known, [Person("200", "Ann")], 50) == GroupChangeWording.AlreadyMember(Person("200", "Ann")));
-        Check(MessengerGroupChanges.AddRefusal(known, [Person("300", "Bo"), Person("400", "Cy")], 50) is null);
-        Check(MessengerGroupChanges.AddRefusal(known, [.. Enumerable.Range(300, 51).Select(id => Person(id.ToString(), "P"))], 50) is not null);
-        var chat = Chat("messenger:40", null) with { Participants = [new("fb:200", "Ann")] };
-        Check(MessengerGroupChanges.IsMember(chat, Person("200", "Ann")) && !MessengerGroupChanges.IsMember(chat, Person("300", "Bo")));
-        // The backend refuses through these before it reaches the helper, and calls the helper once per change.
-        var backend = Source(@"src\MessageLink.Backends\Services\Messenger\MessengerBackend.Groups.cs");
-        Check(backend.Contains("if (MessengerGroupChanges.Offered(chatId, chats, offered) is not { } known) throw new SendException(false, Sentence.Of(MessengerGroupChanges.NotHere));", StringComparison.Ordinal));
-        Check(backend.Split("started.CallAsync(method", StringSplitOptions.None).Length == 2);
-        Console.WriteLine("PASS Messenger group: a change the helper did not offer, or people it would not mean, are refused before anything is sent");
-        return Task.CompletedTask;
+        await using var set = await MultipleAccountChecks.AccountSet.OpenAsync();
+        var added = (await set.Pool.AddAsync("messenger")).MessengerOf()!;
+        IGroupManagement groups = new DirectoryRouter(new ConversationOwners(set.Google, null!, set.Messenger, null!, set.Instagram))
+            { Accounts = set.Pool };
+        foreach (var (backend, other, self) in new[] { (set.Messenger, added, "1"), (added, set.Messenger, "2") })
+        {
+            var group = new MessengerChat("40", "Group", [new("200", "Ann", false, "200"), new(self, "Me", true, self)],
+                "", DateTimeOffset.UnixEpoch, false, true, CanRename: true, CanAddMembers: true, CanRemoveMembers: true);
+            var changes = new List<(string Method, JsonElement Parameters)>();
+            backend.Helper.Launcher = new FakeHelper((method, parameters, _) =>
+            {
+                if (method is "ui.renameGroup" or "ui.addGroupMembers" or "ui.removeGroupMember") changes.Add((method, parameters));
+                return Task.FromResult<object?>(method switch
+                {
+                    "hello" => new { protocol = 4 },
+                    "session" => new { cookies = new { c_user = self } },
+                    "ui.chats" => new[] { group, group with { Id = "41", CanRename = false }, group with { Id = "42", CanAddMembers = false },
+                        group with { Id = "43", CanRemoveMembers = false }, group with { Id = "44", Group = false } },
+                    "ui.renameGroup" when parameters.GetProperty("title").GetString() == "Unconfirmed" => throw new InvalidOperationException("change_uncertain"),
+                    "ui.renameGroup" => new MessengerGroupChange(true, group with { Title = "New name" }),
+                    "ui.addGroupMembers" or "ui.removeGroupMember" => new MessengerGroupChange(true, group),
+                    _ => new { },
+                });
+            });
+            await Within(backend.ConnectAsync(new() { ["c_user"] = self }));
+            var chats = (await backend.GetChatsAsync()).Items;
+            var chat = chats.Single(c => c.Id == backend.Models.Qualify("40"));
+            var person = new ContactPerson(chat.AccountId, "fb:300", "Bo", null, null, null, false);
+            await RefusedAsync(() => groups.RenameGroupAsync(backend.Models.Qualify("41"), "New name"), MessengerGroupChanges.NotHere);
+            await RefusedAsync(() => groups.AddGroupMembersAsync(backend.Models.Qualify("42"), [person]), MessengerGroupChanges.NotHere);
+            await RefusedAsync(() => groups.RemoveGroupMemberAsync(backend.Models.Qualify("43"), "fb:200"), MessengerGroupChanges.NotHere);
+            foreach (var id in new[] { backend.Models.Qualify("44"), backend.Models.Qualify("45") })
+            {
+                await RefusedAsync(() => groups.RenameGroupAsync(id, "New name"), MessengerGroupChanges.NotHere);
+                await RefusedAsync(() => groups.AddGroupMembersAsync(id, [person]), MessengerGroupChanges.NotHere);
+                await RefusedAsync(() => groups.RemoveGroupMemberAsync(id, "fb:200"), MessengerGroupChanges.NotHere);
+            }
+            foreach (var id in new[] { other.Models.Qualify("40"), "instagram:synthetic:chat:40", "google-direct:40" })
+                await RefusedAsync(() => backend.RenameGroupAsync(id, "New name"), MessengerGroupChanges.NotHere);
+            await RefusedAsync(() => groups.RenameGroupAsync(chat.Id, ""), "Enter a group name.");
+            await RefusedAsync(() => groups.RenameGroupAsync(chat.Id, new string('x', 101)));
+            await RefusedAsync(() => groups.RemoveGroupMemberAsync(chat.Id, ""));
+            await RefusedAsync(() => groups.AddGroupMembersAsync(chat.Id, []));
+            await RefusedAsync(() => groups.AddGroupMembersAsync(chat.Id, [person, person with { Id = "300" }]));
+            await RefusedAsync(() => groups.AddGroupMembersAsync(chat.Id, [person with { Id = self, IsSelf = true }]));
+            await RefusedAsync(() => groups.AddGroupMembersAsync(chat.Id, [person with { CannotMessage = true }]));
+            await RefusedAsync(() => groups.AddGroupMembersAsync(chat.Id, [person with { AccountId = "instagram:synthetic" }]));
+            await RefusedAsync(() => groups.AddGroupMembersAsync(chat.Id, [person with { AccountId = other.Models.Account }]));
+            await RefusedAsync(() => groups.AddGroupMembersAsync(chat.Id, [.. Enumerable.Range(300, 51).Select(id => person with { Id = id.ToString() })]));
+            var member = person with { Id = "fb:200", Name = "Ann" };
+            Check(groups.IsMember(chat, member) && !groups.IsMember(chat, person));
+            await RefusedAsync(() => groups.AddGroupMembersAsync(chat.Id, [member]), GroupChangeWording.AlreadyMember(member).Text);
+            Check(changes.Count == 0);
+
+            var renamed = await groups.RenameGroupAsync(chat.Id, "New name");
+            Check(renamed.Id == chat.Id && renamed.AccountId == chat.AccountId && renamed.Title == "New name");
+            var removed = await groups.RemoveGroupMemberAsync(chat.Id, chat.Participants.Single(p => p.IsSelf != true).Id);
+            Check(removed.Id == chat.Id && removed.AccountId == chat.AccountId);
+            var updated = await groups.AddGroupMembersAsync(chat.Id, [person, person with { Id = "400", Name = "Cy" }]);
+            Check(updated.Id == chat.Id && updated.AccountId == chat.AccountId);
+            Check(changes.Select(c => c.Method).SequenceEqual(["ui.renameGroup", "ui.removeGroupMember", "ui.addGroupMembers"]));
+            Check(changes.All(c => c.Parameters.GetProperty("chatId").GetString() == "40"));
+            Check(changes[0].Parameters.GetProperty("title").GetString() == "New name");
+            Check(changes[1].Parameters.GetProperty("personId").GetString() == "200");
+            Check(changes[2].Parameters.GetProperty("personIds").EnumerateArray().Select(id => id.GetString()).SequenceEqual(["300", "400"]));
+
+            changes.Clear();
+            try
+            {
+                await groups.RenameGroupAsync(chat.Id, "Unconfirmed");
+                throw new Exception("Messenger reported an uncertain rename as complete");
+            }
+            catch (SendException failure) when (failure.OutcomeUnknown && failure.Message == MessengerGroupChanges.Unknown) { }
+            Check(changes.Single().Method == "ui.renameGroup");
+        }
+        Console.WriteLine("PASS Messenger group: each account changes only its own group by native ids and refuses unavailable changes before asking the helper");
+    }
+
+    private static async Task RefusedAsync(Func<Task> change, string? message = null)
+    {
+        try { await change(); }
+        catch (SendException refusal) when (!refusal.OutcomeUnknown && (message is null || refusal.Message == message)) { return; }
+        throw new Exception("Messenger accepted an unavailable group change");
     }
 
     // What the helper and the app hold to in source: the tasks, no retry, no mute sent, Instagram and Google never

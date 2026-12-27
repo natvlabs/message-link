@@ -53,12 +53,13 @@ internal sealed partial class MessengerBackend : IContactBackend, IDirectChatLoo
 
     // A conversation of the list as last read, without asking the helper: how a server with no window's catalogue
     // presents a kept search's conversations (MessengerKeptHistory's liveChat).
-    internal ChatSummary? KnownChat(string chatId)
+    internal ChatSummary? KnownChat(string chatId) => FindKnownChat(chatId) is { } found ? Models.Map(found) : null;
+
+    private MessengerChat? FindKnownChat(string chatId)
     {
         if (!Models.Owns(chatId)) return null;
         var native = Models.Native(chatId);
-        var found = chats.FirstOrDefault(chat => chat.Id == native);
-        return found is null ? null : Models.Map(found);
+        return chats.FirstOrDefault(chat => chat.Id == native);
     }
 
     public async Task<ChatSummary> StartDirectAsync(ContactPerson contact, bool allowInvite, CancellationToken cancellationToken = default)
