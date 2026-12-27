@@ -36,7 +36,11 @@ internal static partial class WholeHistoryChecks
                 service.Emit(new RealtimeEvent(RealtimeKind.Disconnected, Scope: scope));
                 service.Emit(new RealtimeEvent(RealtimeKind.Connected, Scope: scope));
                 await Until(() => service.ReadsOf(first) >= firstReads && service.ReadsOf(added) >= addedReads, "the reconnect's reads: " + (scope ?? "everything"));
-                await Until(() => history.Queued == 0, "the reads a reconnect queued");
+                // The worker takes a read off the queue before it writes the page to history.
+                await Until(async () => history.Queued == 0 &&
+                    await history.ReadHeldAsync(first, DateTimeOffset.UnixEpoch, service.PageSize) is { Complete: true } &&
+                    await history.ReadHeldAsync(added, DateTimeOffset.UnixEpoch, service.PageSize) is { Complete: true },
+                    "both histories complete after reconnecting: " + (scope ?? "everything"));
                 // Opened now, neither is stale: the one that was away has been read, and the other never was.
                 await history.GetMessagesAsync(first);
                 await history.GetMessagesAsync(added);
