@@ -8,6 +8,46 @@ namespace MessageLink.Presentation.Services;
 // asked about again at the next pass.
 public enum ReminderHandOff { App, AlreadyShown, LeftToWindows, NotSure }
 
+public enum ReminderScheduleResult { Complete, RetryMissing, RetryAll }
+
+// One per timer. Take the request before reading the rows, so a change during a pass belongs to the
+// next pass. After the last timer retry, a change or periodic reread still owes the failed rebuild.
+internal sealed class ReminderRefresh
+{
+    private const int RetryLimit = 20;
+    private readonly Lock gate = new();
+    // Windows outlives the process. A previous run may have quit before applying the latest settings.
+    private bool pending = true, rebuild = true;
+    private int retries;
+
+    public bool Requested { get { lock (gate) return pending && retries == 0; } }
+
+    public void Request(bool rebuildAll)
+    {
+        lock (gate) { pending = true; rebuild |= rebuildAll; retries = 0; }
+    }
+
+    public bool TryTake(out bool rebuildAll, bool periodic = false)
+    {
+        lock (gate)
+        {
+            rebuildAll = rebuild;
+            if (!pending && !periodic) return false;
+            pending = rebuild = false;
+            return true;
+        }
+    }
+
+    public void Retry(bool rebuildAll)
+    {
+        lock (gate)
+        {
+            rebuild |= rebuildAll;
+            if (!pending && retries < RetryLimit) { retries++; pending = true; }
+        }
+    }
+}
+
 /// <summary>
 /// Reminders ("Remind me" on a message, and the reminder a snoozed conversation is owed) handed to Windows for their time,
 /// so they come on time while Message Link is closed. One Windows may have dropped is raised late by the app, and a second
@@ -38,8 +78,8 @@ public enum ReminderHandOff { App, AlreadyShown, LeftToWindows, NotSure }
 /// "Show in notifications" and Pause as they are when it is scheduled, and every change to either (or to notifications
 /// being on, or a service being off) builds them again (<see cref="ReconcileAsync"/> with rebuild).</para>
 /// <para>Accounts. Signing out of a service removes that service's reminders from Windows; signing back in schedules them
-/// again. An account that is merely not known yet (a service still connecting at a start) keeps its reminders with Windows,
-/// so a quick restart loses none; if one comes while that account is still unknown, Windows shows it and the app settles it
+/// again. While an account reconnects, Windows keeps its reminders, with titles hidden under No details. If one comes
+/// while that account is still unknown, Windows shows it and the app settles it
 /// once the account is back, as any other. Clicking one whose account has changed (signed out while Message Link was closed) goes through the
 /// same record checks as every notification, which refuse another connection's record and open nothing of it.</para>
 /// </remarks>
@@ -58,6 +98,9 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
     private readonly SemaphoreSlim gate = new(1, 1);
     // The reminders NotSure is said of, by id, inside the gate.
     private readonly Dictionary<string, AwakeTime> unsure = new(StringComparer.Ordinal);
+    // A settings change reached these while their chat or account was unknown. Rebuild just those
+    // when their content becomes available, even on an ordinary reconnect after retries have stopped.
+    private readonly HashSet<string> deferred = new(StringComparer.Ordinal);
 
     public bool IsAvailable => Available();
 
@@ -76,40 +119,79 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
     /// <param name="wanted">Every reminder of the kind that is still to come, near or far, with what Windows should show.</param>
     /// <param name="owed">
     /// For one not in <paramref name="wanted"/>: whether it is still owed all the same, because the account it belongs to
-    /// is not known yet (a service still connecting at a start) rather than signed out. Such a one stays with Windows.
+    /// is not known yet (a service still connecting at a start) rather than signed out. The record still lets us
+    /// hide the title or remove a snooze for a service whose notifications were turned off.
     /// </param>
-    public async Task ReconcileAsync(bool messageReminders, IReadOnlyList<(NotificationContent Content, DateTimeOffset At)> wanted, bool rebuild,
+    /// <returns>When Windows refuses an addition, retry only what is missing. When unavailable, retry the whole request.</returns>
+    public async Task<ReminderScheduleResult> ReconcileAsync(bool messageReminders, IReadOnlyList<(NotificationContent Content, DateTimeOffset At)> wanted, bool rebuild,
         Func<NotificationRecord, bool>? owed = null, CancellationToken token = default)
     {
-        if (!Available()) return;
+        if (!Available()) return ReminderScheduleResult.RetryAll;
         await gate.WaitAsync(token);
         try
         {
             var now = clock.GetUtcNow();
-            var pending = new Dictionary<string, ScheduledNotification>(StringComparer.Ordinal);
-            foreach (var item in windows.Pending()) pending.TryAdd(item.Id, item);
+            var pending = windows.Pending().Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+            var result = ReminderScheduleResult.Complete;
+            // Windows can refuse to remove one reminder. Keep its claim and retry the rebuild, but
+            // still apply the privacy change to every other reminder in this pass.
+            void Failed(Exception failure)
+            {
+                result = ReminderScheduleResult.RetryAll;
+                log?.Invoke($"reminder reconcile failed kind={Kind(messageReminders)} error={failure.GetType().Name}");
+            }
+            async Task<bool> ScheduleAsync(NotificationContent content, DateTimeOffset at, bool held)
+            {
+                try
+                {
+                    if (await HandOverAsync(content, at, held, messageReminders, now, token)) return true;
+                    if (result == ReminderScheduleResult.Complete) result = ReminderScheduleResult.RetryMissing;
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception failure) { Failed(failure); }
+                return false;
+            }
             var ids = wanted.Select(item => item.Content.Record.Id).ToHashSet(StringComparer.Ordinal);
             var enabled = preferences.Enabled;
-            foreach (var (id, _) in pending)
+            // A replacement can fail after removal. Its record still holds the time, even if Windows
+            // no longer lists it. Check that it is still owed before trying to hand it back.
+            foreach (var id in pending.Union(deferred).ToArray())
             {
                 if (enabled && ids.Contains(id)) continue;
                 // A reminder of the other kind is the other reconcile's; one with no record can only say it has expired.
                 var record = await ReadAsync(id, token);
                 if (record is not null && record.IsReminder != messageReminders) continue;
-                if (enabled && record is not null && owed?.Invoke(record) == true) continue;
-                if (!windows.Remove(id)) continue;
+                var held = pending.Contains(id);
+                if (enabled && record is not null && owed?.Invoke(record) == true &&
+                    (record.IsReminder || preferences.Options.IsOn(NotificationObserver.ServiceKey(record))))
+                {
+                    if (record.ScheduledFor is not { } at || at <= now) { deferred.Remove(id); continue; }
+                    if (rebuild) deferred.Add(id);
+                    // Windows can show this before the account or chat is known again. The record alone is
+                    // enough to replace a title without changing the reminder's identity or delivery time.
+                    if (!held || rebuild && preferences.Options.Detail == NotificationDetail.None)
+                    {
+                        var content = NotificationObserver.PrivateReminder(record, at, preferences);
+                        await ScheduleAsync(content, at, held);
+                    }
+                    continue;
+                }
+                deferred.Remove(id);
+                try { if (!held || !windows.Remove(id)) continue; }
+                catch (Exception failure) { Failed(failure); continue; }
                 await ReleaseAsync(id, token);
                 log?.Invoke($"reminder unscheduled kind={Kind(messageReminders)} id={Tag(id)} reason={(enabled ? "gone" : "notifications_off")}");
             }
-            if (!enabled) return;
+            if (!enabled) return result;
             foreach (var (content, at) in wanted)
             {
                 // Near enough that the running app takes it back at its next pass; nothing to hand over now.
                 if (at - now <= Lead) continue;
-                var held = pending.ContainsKey(content.Record.Id);
-                if (held && !rebuild) continue;
-                await HandOverAsync(content, at, held, messageReminders, now, token);
+                var held = pending.Contains(content.Record.Id);
+                if (held && !rebuild && !deferred.Contains(content.Record.Id)) continue;
+                if (await ScheduleAsync(content, at, held)) deferred.Remove(content.Record.Id);
             }
+            return result;
         }
         finally { gate.Release(); }
     }
@@ -145,9 +227,10 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
             if (held && windows.Remove(id)) log?.Invoke($"reminder unscheduled kind={Kind(messageReminder)} id={Tag(id)} reason=already_shown");
             return false;
         }
+        // If removal throws, Windows may still hold the original. Keep its claim until we can check.
+        if (held) windows.Remove(id);
         try
         {
-            if (held) windows.Remove(id);
             windows.Add(content with { Record = content.Record with { ScheduledFor = at, TakenBack = false, CreatedAt = at } }, at);
             if (!held) log?.Invoke($"reminder scheduled kind={Kind(messageReminder)} id={Tag(id)} in_min={(long)(at - now).TotalMinutes}");
             return true;
@@ -172,6 +255,7 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
         try
         {
             if (!NotificationIdentity.IsValidId(id)) return ReminderHandOff.App;
+            deferred.Remove(id);
             var record = await ReadAsync(id, token);
             if (Unclaimed(record)) return ReminderHandOff.App;
             if (record is { ScheduledFor: null }) return ReminderHandOff.AlreadyShown;

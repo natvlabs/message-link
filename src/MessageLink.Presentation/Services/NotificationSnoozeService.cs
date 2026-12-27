@@ -17,8 +17,8 @@ namespace MessageLink.Presentation.Services;
 /// <para>What Windows is handed is built from this PC's own copy of each conversation (<paramref name="localChat"/>: the
 /// chat list as last shown), never by asking a service. Scheduling runs again on every snooze, Notification options change,
 /// Pause, notifications on or off and change of accounts; asking a service each time would be a read per snooze per change, and on
-/// Instagram a live request whose limits are undocumented. A conversation this PC has not shown yet keeps what Windows
-/// already holds for it, as an account not known yet does. Only the reminder itself, raised by the running app, reads the
+/// Instagram a live request whose limits are undocumented. While a conversation or account is unknown, Windows can still
+/// keep its reminder and hide its title. Only the reminder itself, raised by the running app, reads the
 /// conversation to know what is unread. A missed one is judged by this PC's copy instead where Instagram is behind it. Only without one, or
 /// when it can't say what is unread, is Instagram asked, in one try at most.</para>
 /// </remarks>
@@ -45,7 +45,8 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     // One pass at a time: the timer's, and the one a changed snooze asks for at once.
     private readonly SemaphoreSlim passes = new(1, 1);
-    private volatile bool reschedule = true, rebuild, started;
+    private readonly ReminderRefresh refresh = new();
+    private volatile bool started;
     private int hooked;
     // Snoozes whose moment this PC could not show, its notifications or that service's being off (by their reminder's identity). The snooze is every
     // device's: another PC may show it and ends it, so it is not looked at again here, nor raised late when they are turned on.
@@ -84,7 +85,7 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
     /// </summary>
     public void Reschedule(bool rebuildAll)
     {
-        reschedule = true; rebuild |= rebuildAll; lookedAgain = 0;
+        refresh.Request(rebuildAll);
         if (started) _ = PassNowAsync();
     }
 
@@ -101,11 +102,6 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
         var content = await observer.ScheduledSnoozeReminderAsync(clicked, snooze.ChatId, snooze.Until, localChat?.Invoke(snooze.ChatId), cancellationToken);
         return content is not null && await windows.AddAsync(content, snooze.Until, messageReminder: false, cancellationToken);
     }
-
-    // A snooze whose conversation this PC has not shown yet (the list still loading at a start, or a service just signed in)
-    // is looked for again at the next passes, half a minute apart, for as long as this; then only a change asks again.
-    private const int LookAgainPasses = 20;
-    private int lookedAgain;
 
     // A snooze set or ended anywhere (ObservedChatSnoozes) is followed at once, so Windows never keeps one that was ended.
     private void Hook()
@@ -131,16 +127,26 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
 
     private async Task<int> PassAsync(CancellationToken cancellationToken)
     {
-        var all = await snoozes.ListAsync(cancellationToken);
+        var requested = refresh.TryTake(out var rebuild);
+        IReadOnlyList<ChatSnooze> all;
+        string? profile = null;
+        try
+        {
+            all = await snoozes.ListAsync(cancellationToken);
+            if (windows is not null && requested)
+            {
+                profile = await NotificationIdentity.ProfileAsync(tokens, cancellationToken);
+                await ReconcileAsync(all, profile, rebuild, cancellationToken);
+            }
+        }
+        catch
+        {
+            if (requested) refresh.Retry(rebuild);
+            throw;
+        }
         var now = time.GetUtcNow();
         var delivered = 0;
-        string? profile = null;
         var lead = windows is null ? TimeSpan.Zero : ReminderSchedule.Lead;
-        if (windows is not null && reschedule)
-        {
-            profile = await NotificationIdentity.ProfileAsync(tokens, cancellationToken);
-            await ReconcileAsync(all, profile, cancellationToken);
-        }
         var kept = all.Select(snooze => NotificationObserver.SnoozeReminderId(snooze.Profile, snooze.ChatId, snooze.Until)).ToHashSet(StringComparer.Ordinal);
         leftToOthers.IntersectWith(kept);
         foreach (var ended in waits.Keys.Where(id => !kept.Contains(id)).ToArray()) waits.Remove(ended);
@@ -245,13 +251,10 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
     }
 
     // Windows' schedule made to match the snoozes of the connection signed in now, each shaped as Windows would show it.
-    // One whose conversation or account cannot be told yet (a start still connecting, an account that is down) keeps what
-    // Windows holds for it, unless the server has said it doesn't have that account; one that could not be scheduled is still
-    // reminded by the app when its moment comes.
-    private async Task ReconcileAsync(IReadOnlyList<ChatSnooze> all, string? profile, CancellationToken cancellationToken)
+    // An unknown conversation can still have a reminder with Windows. A missing account confirmed by
+    // the server cannot. The app still raises any reminder Windows could not schedule.
+    private async Task ReconcileAsync(IReadOnlyList<ChatSnooze> all, string? profile, bool rebuild, CancellationToken cancellationToken)
     {
-        var full = rebuild;
-        reschedule = false; rebuild = false;
         var wanted = new List<(NotificationContent, DateTimeOffset)>();
         var unknown = new HashSet<string>(StringComparer.Ordinal);
         if (profile is not null)
@@ -259,7 +262,7 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
             {
                 try
                 {
-                    // This PC's copy only (see the remarks): one not shown here yet is not known, and keeps what Windows holds.
+                    // This PC's copy only (see the remarks). An unlisted conversation may still be loading.
                     if (localChat?.Invoke(snooze.ChatId) is not { } chat)
                     { unknown.Add(NotificationObserver.SnoozeReminderId(profile, snooze.ChatId, snooze.Until)); continue; }
                     var (content, undecided) = await observer.ScheduledSnoozeReminderAsync(chat, snooze.Until, cancellationToken);
@@ -269,10 +272,13 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (Exception) { unknown.Add(NotificationObserver.SnoozeReminderId(profile, snooze.ChatId, snooze.Until)); }
             }
-        try { await windows!.ReconcileAsync(messageReminders: false, wanted, full, record => unknown.Contains(record.Id), cancellationToken); }
+        try
+        {
+            var result = await windows!.ReconcileAsync(messageReminders: false, wanted, rebuild, record => unknown.Contains(record.Id), cancellationToken);
+            if (unknown.Count > 0 || result != ReminderScheduleResult.Complete) refresh.Retry(rebuild && result == ReminderScheduleResult.RetryAll);
+        }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch (Exception failure) { reschedule = true; windows!.Log($"reminder reconcile failed kind=snooze error={failure.GetType().Name}"); }
-        if (unknown.Count > 0 && lookedAgain < LookAgainPasses) { lookedAgain++; reschedule = true; }
+        catch (Exception failure) { refresh.Retry(rebuild); windows!.Log($"reminder reconcile failed kind=snooze error={failure.GetType().Name}"); }
     }
 
     private void Describe(IReadOnlyList<ChatSnooze> all, DateTimeOffset now)

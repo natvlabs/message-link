@@ -522,6 +522,8 @@ Pause or resume from the tray, Commands or **Sounds and privacy**. Pauses last o
 
 In **Settings → Notifications → Sounds and privacy**, set alerts and sounds per service or Voice number without muting the service itself. Choose how much sender and message detail to show. Sender photos appear by default. If Message Link can't read these settings, notifications show no details until you change a setting.
 
+**No details** also hides conversation names in reminders already scheduled with Windows, even while an account reconnects.
+
 Custom WAV files must be under 2 MB. Text message, Mail, Reminder and Windows default follow your sound scheme. During Do Not Disturb or for scheduled reminders, Text message replaces other sounds.
 
 **Settings → Notifications → Send test** contacts nobody, even when you use the buttons. Windows Focus or Do Not Disturb can suppress banners.

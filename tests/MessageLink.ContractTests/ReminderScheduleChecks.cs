@@ -33,6 +33,14 @@ internal static partial class ReminderScheduleChecks
         await PhotosOfGoneAccountAsync();
         await PhotoNotificationsAsync();
         await SnoozeScheduleReadsNothingAsync();
+        await UnknownSnoozePrivacyAsync();
+        await UnknownAccountPrivacyAsync();
+        await PrivacyOnRestartAsync();
+        await FailedRefreshAsync();
+        await ChangeDuringRefreshAsync();
+        await RefusedReplacementAsync();
+        await RefusedRemovalAsync();
+        await SnoozeServiceOffAsync();
         await BackAfterRemovalAsync();
         await GoneByAccountAsync();
         await SnoozeFromClosedNotificationAsync();
@@ -74,6 +82,229 @@ internal static partial class ReminderScheduleChecks
         await service.DeliverDueAsync();
         Check(pc.Windows.Held.Count == 1 && reads.Reads == 0);
         Console.WriteLine("PASS Reminder schedule: a snooze is handed to Windows from this PC's copy of the conversation; scheduling again never reads a service");
+    }
+
+    private static async Task UnknownSnoozePrivacyAsync()
+    {
+        var pc = new Pc();
+        var snoozes = new Snoozes();
+        var reads = new Chats(Summary(Chat));
+        ChatSummary? shown = Summary(Chat);
+        var service = new NotificationSnoozeService(snoozes, reads, pc.Observer(), pc.Tokens, windows: pc.Schedule(),
+            clock: pc.Clock, localChat: _ => shown);
+        var at = Start.AddHours(1);
+        await snoozes.SetAsync((await NotificationIdentity.ProfileAsync(pc.Tokens))!, Chat, at);
+        await service.DeliverDueAsync();
+        var held = pc.Windows.Held.Single();
+        Check(held.Value.Content.Title == Title);
+
+        shown = null;
+        pc.Preferences.Options = NotificationOptions.Default with { Detail = NotificationDetail.None };
+        service.Reschedule(rebuildAll: true);
+        await service.DeliverDueAsync();
+        Check(pc.Windows.Held[held.Key].Content.Title == "Message Link", "No details while the chat is unknown");
+        shown = Summary(Chat);
+        await service.DeliverDueAsync();
+        Check(pc.Windows.Held.Single().Value.At == at && reads.Reads == 0);
+        pc.Clock.Advance(TimeSpan.FromHours(1));
+        pc.Windows.DeliverDue();
+        Check(pc.Windows.Shown.Single().Title == "Message Link");
+        Console.WriteLine("PASS No details hides a scheduled snooze title even while the chat is unknown");
+    }
+
+    private static async Task UnknownAccountPrivacyAsync()
+    {
+        var pc = new Pc();
+        using var run = pc.Launch();
+        var at = Start.AddHours(1);
+        await pc.SetAsync(at);
+        await pc.MoveAsync(run, TimeSpan.Zero);
+        var id = pc.Windows.Held.Single().Key;
+        Check(pc.Windows.Held[id].Content.Title.Contains(Title, StringComparison.Ordinal));
+
+        lock (pc.Accounts) pc.Accounts.Clear();
+        pc.Preferences.Options = NotificationOptions.Default with { Detail = NotificationDetail.None };
+        run.Reminders.Reschedule(rebuildAll: true);
+        await pc.MoveAsync(run, TimeSpan.Zero);
+        Check(pc.Windows.Held[id].Content is { Title: "Message Link", Preview: "Reminder" });
+        pc.Preferences.Options = NotificationOptions.Default;
+        run.Reminders.Reschedule(rebuildAll: true);
+        await pc.MoveAsync(run, TimeSpan.Zero);
+        lock (pc.Accounts) pc.Accounts["messenger:me"] = "scope-a";
+        run.Reminders.Reschedule(rebuildAll: false);
+        await pc.MoveAsync(run, TimeSpan.Zero);
+        Check(pc.Windows.Held[id].Content.Title.Contains(Title, StringComparison.Ordinal), "refresh on reconnect");
+        Check(pc.Windows.Held.Single().Value.At == at);
+        Console.WriteLine("PASS A saved message reminder hides its title while the account is unknown and follows later changes on reconnect");
+    }
+
+    private static async Task PrivacyOnRestartAsync()
+    {
+        var pc = new Pc();
+        var at = Start.AddHours(1);
+        using (var first = pc.Launch())
+        {
+            await pc.SetAsync(at);
+            await pc.MoveAsync(first, TimeSpan.Zero);
+        }
+        var held = pc.Windows.Held.Single();
+        Check(held.Value.Content.Title.Contains(Title, StringComparison.Ordinal));
+        // The previous run quit after saving the option but before replacing the reminder.
+        pc.Preferences.Options = NotificationOptions.Default with { Detail = NotificationDetail.None };
+        using var next = pc.Launch();
+        await pc.MoveAsync(next, TimeSpan.Zero);
+        Check(pc.Windows.Held[held.Key].Content.Title == "Message Link" && pc.Windows.Held.Single().Value.At == at, "restart");
+        Console.WriteLine("PASS A restart applies No details to a reminder left by the previous run");
+    }
+
+    private static async Task FailedRefreshAsync()
+    {
+        foreach (var message in new[] { true, false })
+        {
+            var pc = new Pc();
+            using var run = message ? pc.Launch() : null;
+            var snoozes = new Snoozes();
+            var service = new NotificationSnoozeService(snoozes, new Chats(Summary(Chat)), pc.Observer(), pc.Tokens,
+                windows: pc.Schedule(), clock: pc.Clock, localChat: Summary);
+            var at = Start.AddHours(2);
+            if (message) await pc.SetAsync(at);
+            else await snoozes.SetAsync((await NotificationIdentity.ProfileAsync(pc.Tokens))!, Chat, at);
+            async Task PassAsync()
+            {
+                if (run is not null) await pc.MoveAsync(run, TimeSpan.FromMinutes(1));
+                else await service.DeliverDueAsync();
+            }
+            void Refresh(bool rebuild)
+            {
+                if (run is not null) run.Reminders.Reschedule(rebuild);
+                else service.Reschedule(rebuild);
+            }
+            await PassAsync();
+            var id = pc.Windows.Held.Single().Key;
+            pc.Preferences.Options = NotificationOptions.Default with { Detail = NotificationDetail.None };
+            pc.Windows.FailPending = true;
+            Refresh(true);
+            await PassAsync();
+            Check(pc.Windows.Held[id].Content.Title.Contains(Title, StringComparison.Ordinal));
+            pc.Windows.FailPending = false;
+            await PassAsync();
+            Check(pc.Windows.Held[id].Content.Title == "Message Link", $"retry after schedule failure (message={message})");
+
+            pc.Preferences.Options = NotificationOptions.Default;
+            if (message) pc.FailAccounts = true;
+            else snoozes.FailList = true;
+            Refresh(true);
+            try { await PassAsync(); }
+            catch (IOException) when (!message) { } // The snooze timer normally catches this.
+            Check(pc.Windows.Held[id].Content.Title == "Message Link");
+            pc.FailAccounts = snoozes.FailList = false;
+            await PassAsync();
+            Check(pc.Windows.Held[id].Content.Title.Contains(Title, StringComparison.Ordinal), $"retry after read failure (message={message})");
+
+            pc.Preferences.Options = NotificationOptions.Default with { Detail = NotificationDetail.None };
+            pc.Windows.FailPending = true;
+            Refresh(true);
+            for (var i = 0; i < 25; i++) await PassAsync();
+            var attempts = pc.Windows.PendingCalls;
+            await PassAsync();
+            Check(pc.Windows.PendingCalls == attempts, "bounded retries");
+            pc.Windows.FailPending = false;
+            Refresh(false);
+            await PassAsync();
+            Check(pc.Windows.Held[id].Content.Title == "Message Link", "refresh after retry limit");
+            Check(pc.Windows.Held.Single().Value.At == at);
+        }
+        Console.WriteLine("PASS A failed reminder refresh retries on the timer, stops and resumes on a later change");
+    }
+
+    private static async Task ChangeDuringRefreshAsync()
+    {
+        var pc = new Pc();
+        using var run = pc.Launch();
+        await pc.SetAsync(Start.AddHours(1));
+        await pc.MoveAsync(run, TimeSpan.Zero);
+        pc.Windows.OnPending = () =>
+        {
+            pc.Windows.OnPending = null;
+            pc.Preferences.Options = NotificationOptions.Default with { Detail = NotificationDetail.None };
+            run.Reminders.Reschedule(rebuildAll: true);
+            run.Reminders.Reschedule(rebuildAll: false);
+        };
+        run.Reminders.Reschedule(rebuildAll: false);
+        await pc.MoveAsync(run, TimeSpan.Zero);
+        Check(pc.Windows.Held.Single().Value.Content.Title == "Message Link", "refresh requested during an earlier pass");
+        Console.WriteLine("PASS A change during a schedule refresh takes effect without waiting for the next minute");
+    }
+
+    private static async Task RefusedReplacementAsync()
+    {
+        var pc = new Pc();
+        using var run = pc.Launch();
+        var at = Start.AddHours(1);
+        await pc.SetAsync(at);
+        await pc.MoveAsync(run, TimeSpan.Zero);
+        var id = pc.Windows.Held.Single().Key;
+        lock (pc.Accounts) pc.Accounts.Clear();
+        pc.Preferences.Options = NotificationOptions.Default with { Detail = NotificationDetail.None };
+        pc.Windows.FailAdd = true;
+        run.Reminders.Reschedule(rebuildAll: true);
+        await pc.MoveAsync(run, TimeSpan.Zero);
+        Check(pc.Windows.Held.Count == 0);
+        pc.Windows.FailAdd = false;
+        await pc.MoveAsync(run, TimeSpan.FromMinutes(1));
+        Check(pc.Windows.Held.ContainsKey(id), "restore a refused replacement before reconnect");
+        pc.Clock.Advance(at - pc.Clock.GetUtcNow());
+        pc.Windows.DeliverDue();
+        Check(pc.Windows.Shown.Single().Title == "Message Link");
+        lock (pc.Accounts) pc.Accounts["messenger:me"] = "scope-a";
+        run.Reminders.Reschedule(rebuildAll: false);
+        await pc.MoveAsync(run, TimeSpan.Zero);
+        Check(pc.Presenter.Shown.Count == 0);
+        Console.WriteLine("PASS Windows can retry a refused replacement while the account is unknown and deliver it once");
+    }
+
+    private static async Task RefusedRemovalAsync()
+    {
+        var pc = new Pc();
+        using var run = pc.Launch();
+        await pc.SetAsync(Start.AddHours(1));
+        await pc.SetAsync(Start.AddHours(2), "messenger:later");
+        await pc.MoveAsync(run, TimeSpan.Zero);
+        var first = pc.Windows.Held.Single(pair => pair.Value.At == Start.AddHours(1)).Key;
+        pc.Windows.RefuseRemoval = first;
+        pc.Preferences.Options = NotificationOptions.Default with { Detail = NotificationDetail.None };
+        run.Reminders.Reschedule(rebuildAll: true);
+        await pc.MoveAsync(run, TimeSpan.Zero);
+        Check(pc.Windows.Held[first].Content.Title.Contains(Title, StringComparison.Ordinal));
+        Check(pc.Windows.Held.Single(pair => pair.Key != first).Value.Content.Title == "Message Link", "refresh after refused removal");
+        pc.Windows.RefuseRemoval = null;
+        await pc.MoveAsync(run, TimeSpan.FromMinutes(1));
+        Check(pc.Windows.Held.Count == 2 && pc.Windows.Held[first].Content.Title == "Message Link");
+        Console.WriteLine("PASS A refused removal leaves other reminders free to refresh and retries the failed one");
+    }
+
+    private static async Task SnoozeServiceOffAsync()
+    {
+        var pc = new Pc();
+        var snoozes = new Snoozes();
+        ChatSummary? shown = Summary(Chat);
+        var service = new NotificationSnoozeService(snoozes, new Chats(Summary(Chat)), pc.Observer(), pc.Tokens,
+            windows: pc.Schedule(), clock: pc.Clock, localChat: _ => shown);
+        await snoozes.SetAsync((await NotificationIdentity.ProfileAsync(pc.Tokens))!, Chat, Start.AddHours(1));
+        await service.DeliverDueAsync();
+        Check(pc.Windows.Held.Count == 1);
+        shown = null;
+        pc.Windows.FailAdd = true;
+        pc.Preferences.Options = NotificationOptions.Default with { Detail = NotificationDetail.None };
+        service.Reschedule(rebuildAll: true);
+        await service.DeliverDueAsync();
+        Check(pc.Windows.Held.Count == 0);
+        pc.Windows.FailAdd = false;
+        pc.Preferences.Options = pc.Preferences.Options.WithService("Messenger", false);
+        service.Reschedule(rebuildAll: true);
+        await service.DeliverDueAsync();
+        Check(pc.Windows.Held.Count == 0 && (await snoozes.ListAsync()).Count == 1, "service off during retry");
+        Console.WriteLine("PASS A retry leaves a snooze off Windows when its service was turned off");
     }
 
     // An account removed on the server and added again: its reminders are with Windows again, and a later moment when it is only
@@ -734,6 +965,7 @@ internal static partial class ReminderScheduleChecks
         public readonly NotificationPreferences Preferences = new() { RequireUnreadSnapshot = false };
         public readonly FakeTokens Tokens = new("synthetic-schedule-token");
         public readonly Dictionary<string, string> Accounts = new() { ["messenger:me"] = "scope-a" };
+        public bool FailAccounts;
         // The scopes the server has said it doesn't have.
         public readonly HashSet<string> Gone = new(StringComparer.Ordinal);
         // The server's own state, for a check that goes by it instead.
@@ -750,6 +982,7 @@ internal static partial class ReminderScheduleChecks
         {
             var reminders = new MessageReminders(Saved, _ =>
             {
+                if (FailAccounts) throw new IOException("Synthetic account read failure.");
                 lock (Accounts) return Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>(Accounts));
             }, Observer(), Clock, log: Log, windows: Schedule(), gone: IsGone);
             reminders.Start(quiet ?? TimeSpan.Zero);
@@ -799,14 +1032,28 @@ internal static partial class ReminderScheduleChecks
         // Runs as Notification Center is asked: something that happens while the app decides.
         public Action? OnListed;
         public bool IsAvailable => Available;
-        public IReadOnlyList<ScheduledNotification> Pending() { lock (Held) return [.. Held.Select(pair => new ScheduledNotification(pair.Key, pair.Value.At))]; }
+        public bool FailPending;
+        public Action? OnPending;
+        public int PendingCalls;
+        public IReadOnlyList<ScheduledNotification> Pending()
+        {
+            PendingCalls++;
+            OnPending?.Invoke();
+            if (FailPending) throw new InvalidOperationException("Synthetic schedule failure.");
+            lock (Held) return [.. Held.Select(pair => new ScheduledNotification(pair.Key, pair.Value.At))];
+        }
         public void Add(NotificationContent content, DateTimeOffset at)
         {
             if (FailAdd) throw new InvalidOperationException("Synthetic refusal.");
             if (at <= clock.GetUtcNow()) throw new ArgumentException("A moment already past.");
             lock (Held) Held[content.Record.Id] = (content, at);
         }
-        public bool Remove(string id) { lock (Held) return Held.Remove(id); }
+        public string? RefuseRemoval;
+        public bool Remove(string id)
+        {
+            if (id == RefuseRemoval) throw new InvalidOperationException("Synthetic removal failure.");
+            lock (Held) return Held.Remove(id);
+        }
         public bool IsListed(string id)
         {
             OnListed?.Invoke();
@@ -853,6 +1100,7 @@ internal static partial class ReminderScheduleChecks
 
     private sealed class Snoozes : IChatSnoozes
     {
+        public bool FailList;
         private readonly Dictionary<(string, string), DateTimeOffset> items = [];
         public Task<DateTimeOffset?> GetAsync(string profile, string chatId, CancellationToken cancellationToken = default)
         { lock (items) return Task.FromResult<DateTimeOffset?>(items.TryGetValue((profile, chatId), out var until) ? until : null); }
@@ -862,7 +1110,10 @@ internal static partial class ReminderScheduleChecks
             return Task.CompletedTask;
         }
         public Task<IReadOnlyList<ChatSnooze>> ListAsync(CancellationToken cancellationToken = default)
-        { lock (items) return Task.FromResult<IReadOnlyList<ChatSnooze>>([.. items.Select(pair => new ChatSnooze(pair.Key.Item1, pair.Key.Item2, pair.Value))]); }
+        {
+            if (FailList) throw new IOException("Synthetic snooze read failure.");
+            lock (items) return Task.FromResult<IReadOnlyList<ChatSnooze>>([.. items.Select(pair => new ChatSnooze(pair.Key.Item1, pair.Key.Item2, pair.Value))]);
+        }
     }
 
     // Counts each conversation read, which scheduling must never make.
