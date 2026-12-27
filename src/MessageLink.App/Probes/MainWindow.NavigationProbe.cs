@@ -203,6 +203,11 @@ public sealed partial class MainWindow
             await OpenChatByIdAsync("synthetic:3", "probe"); await selectedConversationOpen;
             Check(!NavigationForward.IsEnabled && navigation.Visits[^1] == "synthetic:3", "opening another conversation clears the forward trail");
             var selected = ChatList.SelectedItem;
+            // History can open while the composer is still restoring the draft.
+            bool ComposerReady() => Composer.IsReady && History.ActiveChatId == "synthetic:3" && Composer.ChatId == History.ActiveChatId;
+            var composerWait = System.Diagnostics.Stopwatch.StartNew();
+            while (!ComposerReady() && composerWait.ElapsedMilliseconds < 4000) await Task.Delay(20);
+            if (!ComposerReady()) throw new TimeoutException("The composer was not ready for the active conversation synthetic:3.");
             Composer.Text = "Synthetic saved draft";
             var width = threadListWidth;
             var order = Chats.Chats.Select(row => row.Chat.Id).ToArray();
