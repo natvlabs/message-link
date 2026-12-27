@@ -78,6 +78,7 @@
     <Compile Include="../../src/MessageLink.App/Services/HelperStatusWords.cs" Link="HelperStatusWords.cs" />
     <Compile Include="../../src/MessageLink.App/Services/MediaViewerFailure.cs" Link="MediaViewerFailure.cs" />
     <Compile Include="../../src/MessageLink.App/Services/PhoneContacts.cs" Link="PhoneContacts.cs" />
+    <Compile Include="../../helpers/Messenger/MessageLink.Messenger.Diagnostics/DiagnosticStartup.cs" Link="DiagnosticStartup.cs" />
     <!-- The one Windows API (crypt32) that Messenger's kept history needs, so it is the Windows library's and not the harness's; linked, as a net10.0 project cannot reference a Windows one. -->
     <Compile Include="../../src/MessageLink.Windows/MessengerSealedCells.cs" Link="MessengerSealedCells.cs" />
     <!-- Each platform's reading of a helper it would not start: plain tables, checked side by side (NewcomerSignInChecks). -->
