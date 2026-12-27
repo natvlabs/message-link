@@ -1,5 +1,6 @@
 package com.natvlabs.messagelink.tailnet
 
+import com.natvlabs.messagelink.InboxScreens
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -27,6 +28,39 @@ class TailnetHoldsTest {
         var front = false
         var returned = 0
         val holds = TailnetHolds(node, { front }, scope.backgroundScope)
+    }
+
+    @Test
+    fun leavingWhileTheSavedServerStillOpensReleasesTheNodeAfterGrace() = runTest {
+        val world = World(this)
+        val screens = InboxScreens(backgroundScope, world.holds) { }
+        screens.setForeground(true, null)
+        screens.setForeground(false, null)
+        advanceTimeBy(60_000)
+        screens.setForeground(true, null)
+        advanceTimeBy(180_000)
+        assertTrue("returning while still unopened cancels the old grace", world.node.up)
+        screens.setForeground(false, null)
+        advanceTimeBy(179_999)
+        world.holds.holding { }
+        assertTrue("a quick return keeps the node", world.node.up)
+        advanceTimeBy(1)
+        runCurrent()
+        assertFalse("the grace ends even without an inbox", world.node.up)
+    }
+
+    @Test
+    fun aJoinStillWaitingForApprovalKeepsTheNodePastGraceUntilItEnds() = runTest {
+        val world = World(this)
+        val joining = CompletableDeferred<Unit>()
+        val screens = InboxScreens(backgroundScope, world.holds) { joining.await() }
+        screens.setForeground(true, null)
+        screens.setForeground(false, null)
+        advanceTimeBy(180_001)
+        assertTrue("the join still needs Tailscale", world.node.up)
+        joining.complete(Unit)
+        runCurrent()
+        assertFalse("a join completed in the background releases the node", world.node.up)
     }
 
     @Test

@@ -492,7 +492,9 @@ class LiveInbox(
     // once connected. Connecting changes nothing: a retry between waits would flash the field's words each time. Kept by start()'s watch, on the confined scope.
     private var reachable = true
 
-    fun start() {
+    fun start(inFront: Boolean = true) {
+        // The saved server can finish opening after onStop. Recall the cache with reads off and leave the first connection to onStart.
+        if (!inFront) setForeground(false)
         // The last list the phone had shows at once; the server's, which waits on Google Messages for its first page, replaces it as it comes.
         scope.launch { lifecycle.recallSends() }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { recall() }
@@ -520,7 +522,7 @@ class LiveInbox(
         // Once a minute, redraw only rows whose snooze, timed mute or typing note has expired (no-op when none have).
         // Not while the app is away; coming back checks the one it missed.
         scope.launch { while (true) { delay(60_000); if (foreground) publishTimerExpired() else timerOwed = true } }
-        session.start()
+        if (inFront) session.start()
     }
 
     /** Lets go of the connection, keeping what is held: the app went to the background. [SessionEvent.Subscribed] brings it up to date again. */

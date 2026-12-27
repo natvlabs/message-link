@@ -60,6 +60,8 @@ class ConversationOpeningTest {
 
     /** The demo's server with every page it is asked for (history.sync) passing through here. */
     private inner class Pages : InboxServer {
+        val connections = java.util.concurrent.atomic.AtomicInteger()
+        @Volatile var present = false
         /** Each page asked for, as "member@revision", or "member" for its newest. */
         val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
         /** Members whose page is refused. */
@@ -77,6 +79,7 @@ class ConversationOpeningTest {
         fun drop() { end?.invoke() }
 
         override suspend fun connect(app: String): Connection {
+            connections.incrementAndGet()
             if (away) throw java.io.IOException("away")
             val real = server.connect(app)
             return Connection.inProcess(app) { deliver, end ->
@@ -94,6 +97,7 @@ class ConversationOpeningTest {
             if (frame.word("t") == "hello") return deliver(buildJsonObject { put("t", "hello"); put("protocol", real.version); put("app", "check"); put("server", "Check") }.toString())
             if (frame.word("t") != "req") return
             val params = frame["params"] as? JsonObject
+            if (frame.word("method") == Methods.ClientState) present = params?.word("presence") == "true"
             val answer = try {
                 if (frame.word("method") == Methods.HistorySync) page(WireJson.decodeFromJsonElement(HistorySyncParams.serializer(), params!!))
                 else { calls += frame.word("method") + " " + params?.word("chatId").orEmpty(); holding[frame.word("method")]?.await() }
@@ -136,9 +140,9 @@ class ConversationOpeningTest {
         override fun missingConversations(ids: List<String>) = ids.filterNot(conversations::containsKey)
     }
 
-    private inner class Phone(memory: InboxMemory? = null) {
+    private inner class Phone(memory: InboxMemory? = null, inFront: Boolean = true) {
         val logs: MutableList<String> = Collections.synchronizedList(mutableListOf())
-        val inbox = LiveInbox(scope, pages, "0.1-test", memory, logs::add).also { it.start() }
+        val inbox = LiveInbox(scope, pages, "0.1-test", memory, logs::add).also { it.start(inFront) }
 
         suspend fun becca(what: String, condition: (Chat) -> Boolean = { true }): Chat = try {
             withTimeout(15_000) { inbox.chats.first { list -> list.any { it.title == "Becca" && it.merged && condition(it) } } }.single { it.title == "Becca" && it.merged }
@@ -234,6 +238,29 @@ class ConversationOpeningTest {
         first.closed()
         pages.asked.clear()
         return becca.sourceChatIds.single { it != google } to drew
+    }
+
+    @Test
+    fun savedServerOpeningAfterStopRecallsTheListButWaitsForReturnToConnect() = runBlocking {
+        keptOnce()
+        pages.present = false
+        val before = pages.connections.get()
+        val told = marked(google)
+        val phone = Phone(memory, inFront = false)
+        val becca = phone.becca("the kept list")
+        phone.inbox.open(becca.id)
+        phone.becca("the kept conversation") { it.loaded }
+        assertEquals("no background connection", before, pages.connections.get())
+        assertFalse("a push must still show", phone.inbox.onScreen(google))
+        assertEquals(told, marked(google))
+
+        phone.inbox.setForeground(true)
+        phone.inbox.session.start()
+        phone.becca("back in front") { it.fresh }
+        phone.until("the server sees the phone in front") { pages.present }
+        assertTrue(phone.inbox.onScreen(google))
+        assertEquals(before + 1, pages.connections.get())
+        phone.inbox.close()
     }
 
     /**

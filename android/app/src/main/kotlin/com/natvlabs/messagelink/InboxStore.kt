@@ -203,7 +203,10 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     private var watch: Job? = null
     /** The phone's copy of the joined server's list (InboxCache), forgotten with the server. */
     private var cache: InboxCache? = null
-    private var leaving: Job? = null
+    private val screens = InboxScreens(viewModelScope, PhoneTailnet.holds) {
+        joining?.join()
+        following?.join()
+    }
 
     /** The inbox shown: the joined server's, or the demo's. */
     private val live get() = when (val now = mode) {
@@ -337,8 +340,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         heard.clear()
         heard.add(com.natvlabs.messagelink.sample.SampleWorld.HEARD_VOICEMAIL)
         saved = com.natvlabs.messagelink.model.SavedList()
-        watch(inbox)
-        inbox.start()
+        startInbox(inbox)
     }
 
     /** Back to the first screen, from the demo: the welcome, which offers it. What the demo's pictures and recordings left on the phone goes with it. */
@@ -769,13 +771,12 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         heard.clear()
         heard.addAll(keptHeard())
         this.saved = com.natvlabs.messagelink.model.SavedList()
-        watch(inbox)
-        inbox.start()
+        startInbox(inbox)
         openRequest?.let { inbox.warm(it.chatId) }
     }
 
     // What the screens draw, from [inbox] as it changes (the joined server's or the demo's).
-    private fun watch(inbox: LiveInbox) {
+    private fun startInbox(inbox: LiveInbox) {
         loading = true
         watch = viewModelScope.launch {
             // The whole list in one write: the screens see it change once, and rows the inbox kept the same are the same objects (LiveInbox.publish).
@@ -802,6 +803,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
                 }
             }
         }
+        inbox.start(inFront = AppFront.inFront)
     }
 
     private fun stopLive() {
@@ -816,51 +818,18 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         loading = false
     }
 
-    /**
-     * The app came to the front or left it. The connection lives only while it is in front (a push brings what arrives otherwise), with a grace
-     * ([BACKGROUND_GRACE_MS]) so a quick switch to another app does not drop it; Android itself cuts it seconds after the app leaves, and Tailscale stays
-     * the rest of the grace.
-     */
     fun setForeground(foreground: Boolean) {
         // Back from the browser's sign-in page, or from anywhere: Android may have held the node's network back while the app was away.
         if (foreground) PhoneTailnet.look()
         if (foreground && mode is Mode.Unopened) reopening.nudge()
-        // Before the inbox is asked for: a cold start comes to the front while the saved server still opens, and the screens' grace, once the inbox is
-        // there, must find them holding the node.
-        if (foreground) PhoneTailnet.holds.screensReturned()
-        val inbox = live ?: return
-        if (foreground) {
+        val inbox = live
+        if (foreground && inbox != null) {
             com.natvlabs.messagelink.protocol.Opening.front()
-            // Whether the connection outlived the time away (the background grace), for reading how long opening took. To
-            // logcat at once and to the diary off the main thread: writing the file here would delay the first frame.
+            // Whether the connection outlived the time away, for reading how long opening took.
             diary(com.natvlabs.messagelink.protocol.Opening.line("front", "connected=${link is Link.Connected}"))
         }
-        leaving?.cancel()
-        inbox.setForeground(foreground)
-        // Kept now rather than when the grace ends: swiping the app away ends it before then.
-        if (!foreground) inbox.keep()
-        if (!foreground) { applyTimes.flush(chats.size); visibleTimes.flush(chats.size); searchBlanks.flush(chats.size) }
-        // Pushes turned on at the server while this connection was open are offered only when asked (no event says so): asked again on coming back.
-        if (foreground) { inbox.session.start(); inbox.session.wake(); inbox.recheckPush() }
-        else leaving = viewModelScope.launch {
-            val left = android.os.SystemClock.uptimeMillis()
-            // Android cuts the network of an app away from the screen within seconds (9 s on the emulator's Android 17), though its process
-            // runs on: once the connection goes, trying again before the app is back only spends battery, and a try under way when it comes back would
-            // hold up the new one. Tailscale stays for the grace: a return within it finds the node running.
-            val lost = launch { inbox.link.first { it !is Link.Connected }; inbox.session.stop() }
-            delay(BACKGROUND_GRACE_MS)
-            lost.cancel()
-            // Late by far: Android froze the app (its cached-app freezer, seen freezing one 10 s after a push woke it) and has
-            // just let it run again, most often because it is coming back to the front, and the overdue end of the grace runs
-            // before the app hears so. A moment for that to arrive (it cancels this), rather than letting Tailscale and the
-            // connection go only to start them again at once.
-            val late = android.os.SystemClock.uptimeMillis() - left - BACKGROUND_GRACE_MS
-            if (late > THAWED_LATE_MS) delay(THAWED_WAIT_MS)
-            android.util.Log.i("MessageLink", "background grace ended late_ms=$late")
-            inbox.stop()
-            // Tailscale goes with the connection, unless something else holds it (TailnetHolds).
-            PhoneTailnet.holds.screensLeft()
-        }
+        screens.setForeground(foreground, inbox)
+        if (!foreground && inbox != null) { applyTimes.flush(chats.size); visibleTimes.flush(chats.size); searchBlanks.flush(chats.size) }
     }
 
     override fun onCleared() {
@@ -1864,16 +1833,6 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         const val AHEAD_KEPT_MS = 5_000L
         /** How long a share to a conversation (Android's direct share) waits for the list to have it, on a cold start, before the share sheet asks instead. */
         const val SHARE_WAIT_MS = 10_000L
-        /**
-         * How long Tailscale stays after the app leaves the screen (the connection itself goes when Android cuts the app's
-         * network, within seconds). Three minutes covers a quick round trip to another app (a link, a photo) and saves
-         * Tailscale's 1-2 s start on the way back; pushes bring the message itself, so a longer wait buys little.
-         */
-        const val BACKGROUND_GRACE_MS = 180_000L
-        /** The grace's end this late came after Android let a frozen app run again. */
-        const val THAWED_LATE_MS = 2_000L
-        /** How long such a late end waits for the app to come to the front before letting the connection go. */
-        const val THAWED_WAIT_MS = 1_000L
         /** How often the first screen looks at Tailscale while it starts or waits for the sign-in; it reads only the node's own memory. */
         const val TAILNET_POLL_MS = 500L
         /** Voicemails remembered as played. */
