@@ -293,7 +293,7 @@ If delivery is uncertain, Message Link won't resend on its own. Up to 100 sends 
 
 ### Attaching {#attaching}
 
-Use the paperclip, drag files in or paste with <kbd>Ctrl+V</kbd>. From other apps choose **Share → Message Link** or File Explorer's **Send to → Message Link**. Pick a chat to insert files, links or text without sending. Pictures without filenames get the name *Screenshot* with the date and time.
+Use the paperclip, drag files in or paste with <kbd>Ctrl+V</kbd>. From other apps choose **Share → Message Link** or File Explorer's **Send to → Message Link**. Pick a chat to insert files, links or text without sending. On Android, **Send to** also offers [**New group**](#new-chats-and-groups). Pictures without filenames get the name *Screenshot* with the date and time.
 
 Cancel any reply first. Attach up to **10 photos** or one video or file. The limit is 50 MB per item (100 MB for Hermes) and 100 MB per photo set. Check [service limits](#capability-table) for Google Voice and Instagram. Photos can wait in up to four chats.
 
@@ -487,6 +487,7 @@ With **All services**, your search, recipients, group name and first message sta
 
 - Google Messages and Google Voice share contacts and accept unsaved numbers. **All services** lists each number once. Check the texting service before starting. The arrow changes the service for this text and future texts. Google Messages is the initial default. See [Messaging](#settings-messaging).
 - Groups require one service. Add up to 20 other people on Google Messages, 50 on Messenger or 32 on Instagram. Messenger groups created here lack end-to-end encryption. Google Voice can't start groups.
+- On Android, choose **New group** in **New chat** or in **Send to**, which opens when you share or forward something. People you already message are listed before you type. After you create the group, what you shared waits in its message box until you press Send.
 - New Instagram conversations require a first message. **Send and open** sends immediately.
 
 > **Careful:** Creating a group puts it in every member's list. Message Link can't delete it. If the outcome is unclear, check before trying again to avoid creating a duplicate.

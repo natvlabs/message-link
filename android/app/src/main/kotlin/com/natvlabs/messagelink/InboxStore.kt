@@ -1350,18 +1350,28 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         },
     )
 
-    /** The share goes to [chatId]'s composer, where it waits for Send. */
-    fun shareTo(chatId: String) {
+    /** [shared] goes to [chatId]'s composer, where it waits for Send. Nothing goes when it is not the one asked about any more. */
+    fun shareTo(chatId: String, shared: Shared) {
         if (chat(chatId)?.hermes == true) return
-        unplaced.settle()?.let { hand(chatId, it) }
+        if (unplaced.settle(shared)) hand(chatId, shared)
     }
 
     /** The person sees the question about [shared]. */
     fun shareAsked(shared: Shared) = unplaced.asked(shared)
 
-    fun dropShare() {
-        unplaced.settle()
-    }
+    /**
+     * Makes a group for [shared], which then opens with it waiting in its composer. Made here rather than in the sheet, which Android can rebuild meanwhile
+     * (a change of theme): [groupFor] tells any sheet how it goes. False, with nothing asked for, when [shared] is not the one being asked about.
+     */
+    fun makeGroupFor(shared: Shared, accountId: String, people: List<ContactPerson>, title: String): Boolean =
+        unplaced.make(shared, viewModelScope, { createGroup(accountId, people, title) }) { id ->
+            promote(id)
+            requestOpen(id, OpenRequest.Via.Group, shared)
+        }
+
+    fun groupFor(shared: Shared): UnplacedShares.Making? = unplaced.making(shared)
+
+    fun dropShare(shared: Shared) { unplaced.settle(shared) }
 
     /** Everything shared to [chatId], once and in the order it came. */
     fun takeShared(chatId: String): List<Shared> = handed.take(chatId)
@@ -1692,6 +1702,9 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
 
     suspend fun frequentPeople(accountId: String): List<ContactPerson> = live?.frequent(accountId) ?: emptyList()
 
+    /** The people already written to on [accountId], newest first (LiveInbox.writtenOn). */
+    suspend fun writtenOn(accountId: String): List<ContactPerson> = live?.writtenOn(accountId) ?: emptyList()
+
     suspend fun startChat(contact: ContactPerson): LiveInbox.Started = live?.startDirect(contact) ?: LiveInbox.Started.Failed(NO_SERVER)
 
     suspend fun startChatWithMessage(contact: ContactPerson, text: String): LiveInbox.Started =
@@ -1786,8 +1799,8 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     override fun prepareFiles(chatId: String, via: Member, files: List<com.natvlabs.messagelink.model.OutgoingFile>) { live?.prepareFiles(chatId, via, files) }
 
     /** Why [via] takes no [file], in the service's words; null when it does (the demo's server takes anything up to 16 MB). */
-    override suspend fun fileRefusal(chatId: String, via: Member, file: com.natvlabs.messagelink.model.OutgoingFile): String? = live?.fileRefusal(chatId, via, file)
-    override suspend fun fileRefusal(chatId: String, via: Member, file: com.natvlabs.messagelink.protocol.AttachmentMeta): String? = live?.fileRefusal(chatId, via, file)
+    override suspend fun fileRefusal(chatId: String, via: Member, file: com.natvlabs.messagelink.model.OutgoingFile): com.natvlabs.messagelink.live.FileRefusal? = live?.fileRefusal(chatId, via, file)
+    override suspend fun fileRefusal(chatId: String, via: Member, file: com.natvlabs.messagelink.protocol.AttachmentMeta): com.natvlabs.messagelink.live.FileRefusal? = live?.fileRefusal(chatId, via, file)
 
     // Each conversation's composer (ComposerSession): held here, its files, Send later time and edit outlive the phone turning (which rebuilds the screen) and Back.
     private val composers = HashMap<String, com.natvlabs.messagelink.ui.conversation.ComposerSession>()

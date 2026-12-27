@@ -2,6 +2,7 @@ package com.natvlabs.messagelink.ui.conversation
 
 import androidx.compose.runtime.mutableStateOf
 import com.natvlabs.messagelink.live.ComposerRoute
+import com.natvlabs.messagelink.live.FileRefusal
 import com.natvlabs.messagelink.live.WordsBack
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.DraftReply
@@ -32,9 +33,9 @@ interface ComposerPort {
     fun sendFiles(chatId: String, files: List<OutgoingFile>, caption: String, via: Member): List<String>
     fun schedule(chatId: String, text: String, due: LocalDateTime, via: Member, replyTo: String?, files: List<OutgoingFile>)
     fun saveEdit(chatId: String, edit: MessageEdit, words: String)
-    suspend fun fileRefusal(chatId: String, via: Member, file: OutgoingFile): String?
+    suspend fun fileRefusal(chatId: String, via: Member, file: OutgoingFile): FileRefusal?
     /** As [fileRefusal], for a file described without its bytes. */
-    suspend fun fileRefusal(chatId: String, via: Member, file: com.natvlabs.messagelink.protocol.AttachmentMeta): String?
+    suspend fun fileRefusal(chatId: String, via: Member, file: com.natvlabs.messagelink.protocol.AttachmentMeta): FileRefusal?
     fun prepareFiles(chatId: String, via: Member, files: List<OutgoingFile>)
 }
 
@@ -322,8 +323,9 @@ class ComposerSession(
         answers.forEach { (file, reason) -> if (reason == null) taken += file }
         val refusals = currentFileRefusals(route, via ?: return null, attached.value, answers)
         if (refusals.isEmpty()) return null
-        attached.value = attached.value.filterNot { file -> file !in kept && refusals.any { it.first === file } }
-        return refusals.first().second
+        // Only what the server refused leaves: one it couldn't be asked about stays, and is asked about again before it goes (OutgoingFiles.deliver).
+        attached.value = attached.value.filterNot { file -> file !in kept && refusals.any { (refused, reason) -> refused === file && reason.answered } }
+        return refusals.first().second.words
     }
 
     /**

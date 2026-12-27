@@ -1,93 +1,77 @@
 package com.natvlabs.messagelink.ui
 
-import com.natvlabs.messagelink.ui.theme.Symbols
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
-import com.natvlabs.messagelink.ui.common.rememberWholeSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.natvlabs.messagelink.InboxStore
+import com.natvlabs.messagelink.Mode
 import com.natvlabs.messagelink.live.ConversationTargets
 import com.natvlabs.messagelink.ui.common.ChatAvatar
+import com.natvlabs.messagelink.ui.common.rememberWholeSheetState
 import com.natvlabs.messagelink.ui.theme.Grid
 
 /**
- * Sharing into Message Link: which conversation it goes to (ConversationTargets), with a search; what was shared then waits in that conversation's composer until
- * Send. Nothing is sent from here.
+ * Sharing into Message Link: which conversation it goes to (ConversationTargets), with a search, or a new group made for it here (NewGroup, as New chat
+ * makes one, but made by the store, which opens it with the share); what was shared then waits in that conversation's composer until Send. Nothing is sent
+ * from here. A group that was not made, or may have been, leaves the share here.
  */
 @Composable
 fun ShareSheet(store: InboxStore, shared: InboxStore.Shared, onPick: (String) -> Unit, onDismiss: () -> Unit) {
-    var query by remember { mutableStateOf("") }
+    val state = rememberSaveable(saver = NewChatState.Saver) { NewChatState() }
+    val query = state.query
+    // Asked for only on the way to a group, so an ordinary share asks no account anything.
+    val directories = rememberDirectories(store, wanted = state.group) { it.groups != null }
+    LaunchedEffect(Unit) { store.shareAsked(shared) }
+    // Read from the store, so a sheet rebuilt meanwhile (a change of theme) is as busy as the one that asked, and hears what it came to.
+    val group = store.groupFor(shared)
+    fun busy() = store.groupFor(shared).let { it != null && it.outcome == null }
+    val making = busy()
+    LaunchedEffect(group, group?.outcome) { group?.outcome?.let(state::finishGroup) }
     val sheet = MaterialTheme.colorScheme.surfaceContainerLow
     val chats = remember(store.chats, query) { ConversationTargets.toShare(store.chats, query) }
     val list = rememberLazyListState()
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = sheet, sheetState = rememberWholeSheetState()) {
+    // Closing the sheet lets the share go, so nothing closes it while the group is made for it, and Back from the form is back to the conversations.
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, containerColor = sheet, sheetState = rememberWholeSheetState(mayClose = { !busy() }), sheetGesturesEnabled = !making,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !state.group, shouldDismissOnClickOutside = !making),
+    ) {
+        BackHandler(enabled = state.group) { if (!making) state.group = false }
+        if (state.group) {
+            NewGroup(store, state, directories, about = what(shared), making = making, onBack = { state.group = false }) { accountId, people, title ->
+                if (store.makeGroupFor(shared, accountId, people, title)) state.beginGroup()
+            }
+            return@ModalBottomSheet
+        }
         Text("Send to", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = Grid.margin + 8.dp))
         Text(
             what(shared), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = Grid.margin + 8.dp, end = Grid.margin, top = 4.dp, bottom = 16.dp),
         )
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = CircleShape,
-            modifier = Modifier.padding(horizontal = Grid.margin).fillMaxWidth().height(Grid.search),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = Grid.margin)) {
-                Icon(Symbols.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(Grid.margin))
-                Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) Text("Search conversations", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
-                    BasicTextField(
-                        value = query, singleLine = true,
-                        // Back to the top: the list would otherwise hold on to the row it was showing, an archived one included, with the active matches
-                        // a shorter name brings back out of sight above it.
-                        onValueChange = { query = it; list.requestScrollToItem(0) },
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), modifier = Modifier.fillMaxWidth().testTag("share.search"),
-                    )
-                }
-            }
-        }
+        // Back to the top: the list would otherwise hold on to the row it was showing, an archived one included, with the active matches a shorter name
+        // brings back out of sight above it.
+        SearchPill(query, "Search conversations", "share.search") { state.query = it; list.requestScrollToItem(0) }
         Spacer(Modifier.height(8.dp))
         LazyColumn(Modifier.padding(bottom = 16.dp).imePadding(), state = list) {
+            // There from the start, whatever the accounts turn out to offer: arriving later, it would move the conversations under a finger. The demo makes none.
+            if (query.isBlank() && store.mode is Mode.Live) item(key = "group") { NewGroupRow { state.group = true } }
             items(chats, key = { it.id }) { chat ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().clickable { onPick(chat.id) }.height(Grid.row).padding(horizontal = Grid.margin),
-                ) {
-                    ChatAvatar(chat, Grid.avatar, ring = sheet)
-                    Spacer(Modifier.width(Grid.textStart - Grid.margin - Grid.avatar))
-                    Column(Modifier.weight(1f)) {
-                        Text(chat.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(ConversationTargets.detail(chat), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+                PersonRow(chat.title, ConversationTargets.detail(chat), { onPick(chat.id) }) { ChatAvatar(chat, Grid.avatar, ring = sheet) }
             }
         }
     }

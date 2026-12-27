@@ -29,6 +29,7 @@ import com.natvlabs.messagelink.protocol.ChatSummary
 import com.natvlabs.messagelink.protocol.MessageActionOptions
 import com.natvlabs.messagelink.protocol.MessageIdParams
 import com.natvlabs.messagelink.protocol.Methods
+import com.natvlabs.messagelink.protocol.NoConnectionInTime
 import com.natvlabs.messagelink.protocol.OutcomeUnknown
 import com.natvlabs.messagelink.protocol.paramsOf
 import com.natvlabs.messagelink.protocol.ProtocolError
@@ -38,11 +39,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
+import java.time.Instant
 
 /** The server's side of a conversation or message action (the inbox's session; a scripted server in the checks). */
 internal interface ActionPort {
-    /** One change under its operation. */
-    suspend fun <T> change(operationId: String, method: String, params: JsonObject, answer: DeserializationStrategy<T>): T
+    /** One change under its operation. [connectBy]: NoConnectionInTime past it, with nothing asked; null waits for a connection however long. */
+    suspend fun <T> change(operationId: String, method: String, params: JsonObject, answer: DeserializationStrategy<T>, connectBy: Instant?): T
     /** A read that changes nothing. */
     suspend fun <T> read(method: String, params: JsonObject, answer: DeserializationStrategy<T>): T
 }
@@ -85,6 +87,11 @@ internal class Action(
     val serverSaysUnknown: Boolean = true,
     /** A failure of the phone's own may come after the change left (a first message, a group, a reaction): unknown, not refused. */
     val failureUnknown: Boolean = false,
+    /**
+     * How long it waits for a connection before it is refused with nothing asked; null for however long. For one that must not go out long after the
+     * person asked and gave up on it.
+     */
+    val connectSeconds: Long? = null,
 )
 
 /** A change drawn before the server answers: put back when it is refused or cut short, and when its outcome is unknown unless [heldWhileUnknown]. */
@@ -131,7 +138,7 @@ internal class ConversationActions(private val port: ActionPort, private val log
         val operation = ProtocolSession.newOperationId()
         shown?.show?.invoke()
         val outcome: ActionOutcome<T> = try {
-            ActionOutcome.Done(port.change(operation, method, params(operation), answer))
+            ActionOutcome.Done(port.change(operation, method, params(operation), answer, action.connectSeconds?.let(Instant.now()::plusSeconds)))
         } catch (e: CancellationException) {
             log("live action kind=${action.kind} outcome=cancelled")
             shown?.putBack?.invoke()
@@ -145,6 +152,9 @@ internal class ConversationActions(private val port: ActionPort, private val log
         } catch (e: SerializationException) {
             // The server answered and only its answer could not be read.
             ActionOutcome.Done(null)
+        } catch (e: NoConnectionInTime) {
+            // Nothing left the phone, whatever another failure of its own could mean.
+            ActionOutcome.Refused(null, action.refused)
         } catch (e: Exception) {
             if (action.failureUnknown) ActionOutcome.Unknown(action.unknown) else ActionOutcome.Refused(null, action.refused)
         }
@@ -192,7 +202,7 @@ internal class ConversationActions(private val port: ActionPort, private val log
         val React = Action("react", COULD_NOT_REACT, "", serverSaysUnknown = false, failureUnknown = true)
         val StartDirect = Action("start_direct", COULD_NOT_START, START_UNKNOWN, serverSaysUnknown = false)
         val FirstMessage = Action("first_message", COULD_NOT_START, FIRST_MESSAGE_UNKNOWN, serverSaysUnknown = false, failureUnknown = true)
-        val CreateGroup = Action("group", COULD_NOT_CREATE_GROUP, GROUP_UNKNOWN, serverSaysUnknown = false, failureUnknown = true)
+        val CreateGroup = Action("group", COULD_NOT_CREATE_GROUP, GROUP_UNKNOWN, serverSaysUnknown = false, failureUnknown = true, connectSeconds = 10)
         val HermesStartOver = Action("hermes_new_conversation", COULD_NOT_START_OVER, START_OVER_UNKNOWN, serverSaysUnknown = false)
         val HermesApproval = Action("hermes_approval", COULD_NOT_ANSWER, ANSWER_UNKNOWN, serverSaysUnknown = false)
         val RepeatCreate = Action("repeat_create", REPEAT_NOT_MADE, REPEAT_CREATE_UNKNOWN, serverSaysUnknown = false)

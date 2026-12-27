@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import com.natvlabs.messagelink.live.LiveInbox
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -30,10 +32,12 @@ class OpenRequest(
         Search("search", false),
         Share("share", true),
         Texting("texting", true),
+        /** Just made for a share (InboxStore.makeGroupFor), from a form in the app. */
+        Group("group", false),
     }
 
     /** From outside the app: it opens where the app opens, without sliding in over the list, and Android's splash waits for it. */
-    val fromOutside get() = via != Via.Search
+    val fromOutside get() = via != Via.Search && via != Via.Group
 
     /**
      * It is about to open, or is open, as [id], the row the list shows it in now: the inbox is told who [asked] (LiveInbox.asked), and what was sent is given
@@ -96,18 +100,64 @@ class UnplacedShares {
     val current: InboxStore.Shared? get() = waiting.firstOrNull()
 
     fun add(shared: InboxStore.Shared) {
-        if (seen != null) waiting.remove(seen)
-        seen = null
+        if (!busy) {
+            // With what came of a group for it, which would keep its files in memory.
+            if (seen != null) { waiting.remove(seen); making = null }
+            seen = null
+        }
         waiting += shared
     }
 
     /** The person has been shown the question about [shared]. */
     fun asked(shared: InboxStore.Shared) { if (shared === current) seen = shared }
 
-    /** The current one, answered or turned down. */
-    fun settle(): InboxStore.Shared? {
+    /** One try at a group for [shared]: what it came to, null while it is being made. A group that was made is never kept here: [shared] has gone to it. */
+    class Making(val shared: InboxStore.Shared) {
+        var outcome by mutableStateOf<LiveInbox.Started?>(null)
+            internal set
+    }
+
+    private var making by mutableStateOf<Making?>(null)
+    private val busy get() = making.let { it != null && it.outcome == null }
+
+    /** The last try at a group for [shared]; null when there was none. */
+    fun making(shared: InboxStore.Shared): Making? = making?.takeIf { it.shared === shared }
+
+    /**
+     * [shared] is answered with a group that [make] makes in [scope], which outlives the form that asked. Until it is made nothing else answers [shared] or
+     * takes its place, from this call on; then [shared] goes to it once ([place]). One that was not made, or may have been, leaves [shared] asked about.
+     * False, with nothing made, when [shared] is not the one asked about or its group is being made already.
+     */
+    fun make(shared: InboxStore.Shared, scope: CoroutineScope, make: suspend () -> LiveInbox.Started, place: (String) -> Unit): Boolean {
+        if (shared !== current || busy) return false
+        val now = Making(shared)
+        making = now
+        scope.launch {
+            val outcome = try {
+                make()
+            } catch (e: CancellationException) {
+                // The inbox it was asked of is gone, and nobody will hear what it came to.
+                making = null
+                throw e
+            }
+            if (outcome is LiveInbox.Started.Opened) {
+                making = null
+                if (settle(shared)) place(outcome.id)
+            } else now.outcome = outcome
+        }
+        return true
+    }
+
+    /**
+     * [shared] was answered or turned down. False when it is not the one asked about any more, whose answer is not taken for another, and while its group is
+     * being made.
+     */
+    fun settle(shared: InboxStore.Shared): Boolean {
+        if (shared !== current || busy) return false
+        making = null
         seen = null
-        return waiting.removeFirstOrNull()
+        waiting.removeAt(0)
+        return true
     }
 }
 

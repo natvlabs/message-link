@@ -370,8 +370,8 @@ class LiveInbox(
 
     /** The changes a person makes to a conversation or a message (ConversationActions), each asked once through the session. */
     private val actions = ConversationActions(object : ActionPort {
-        override suspend fun <T> change(operationId: String, method: String, params: kotlinx.serialization.json.JsonObject, answer: kotlinx.serialization.DeserializationStrategy<T>): T =
-            session.change(operationId, method, params, answer)
+        override suspend fun <T> change(operationId: String, method: String, params: kotlinx.serialization.json.JsonObject, answer: kotlinx.serialization.DeserializationStrategy<T>, connectBy: Instant?): T =
+            session.change(operationId, method, params, answer, connectBy)
         override suspend fun <T> read(method: String, params: kotlinx.serialization.json.JsonObject, answer: kotlinx.serialization.DeserializationStrategy<T>): T =
             session.read(method, params, answer)
     }) { log(it) }
@@ -2098,9 +2098,18 @@ class LiveInbox(
         created(actions.run(ConversationActions.FirstMessage, Methods.ContactsStartWithMessage, params, ChatSummary.serializer()), FIRST_MESSAGE_WENT)
     }
 
-    /** Makes a group, seen by everyone in it at once; made once, never asked again: a lost answer may mean it was made. */
-    suspend fun createGroup(accountId: String, people: List<ContactPerson>, title: String): Started = lasting("group:$accountId:" + people.map { it.id }.sorted().joinToString(",")) {
-        val params = { operation: String -> paramsOf(GroupCreateParams(operation, accountId, people, title.trim())) }
+    /** The people already written to on [accountId], newest first, for New group (GroupPeople): from the list as this phone has it, with nothing asked. */
+    suspend fun writtenOn(accountId: String): List<ContactPerson> = withContext(confined) {
+        val view = shared()
+        GroupPeople.written(summaries.values.map { NameRows.named(it, view) }, accountId, { ConversationPreferences.archived(it, view) }, { it.id in blocked })
+    }
+
+    /**
+     * Makes a group, seen by everyone in it at once; made once, never asked again: a lost answer may mean it was made. With no connection in a few seconds
+     * it is not asked for at all, rather than made whenever one comes back.
+     */
+    suspend fun createGroup(accountId: String, people: List<ContactPerson>, title: String): Started = lasting("group:$accountId:" + people.map(GroupPeople::key).sorted().joinToString(",")) {
+        val params = { operation: String -> paramsOf(GroupCreateParams(operation, accountId, people.map(GroupPeople::native), title.trim())) }
         created(actions.run(ConversationActions.CreateGroup, Methods.GroupsCreate, params, ChatSummary.serializer()), GROUP_MADE)
     }
 
@@ -2264,8 +2273,8 @@ class LiveInbox(
      * The service's own words for why [via] takes no [file] (attachments.filePermission), or null when it does. A server that cannot be asked is a
      * refusal too: unknown is unavailable.
      */
-    suspend fun fileRefusal(id: String, via: Member, file: OutgoingFile): String? = outgoing.refusal(via.chatId ?: membersOf(id).first(), file)
-    suspend fun fileRefusal(id: String, via: Member, file: AttachmentMeta): String? = outgoing.refusal(via.chatId ?: membersOf(id).first(), file)
+    suspend fun fileRefusal(id: String, via: Member, file: OutgoingFile): FileRefusal? = outgoing.refusal(via.chatId ?: membersOf(id).first(), file)
+    suspend fun fileRefusal(id: String, via: Member, file: AttachmentMeta): FileRefusal? = outgoing.refusal(via.chatId ?: membersOf(id).first(), file)
 
     /**
      * Asks ahead what a send of [files] through [via] will need to know, while they wait in the composer: whether the service takes a caption on a lone

@@ -259,8 +259,7 @@ fun MessageLinkApp() {
             // Something shared from another app: which conversation it goes to; it then waits in that composer.
             store.sharing?.let { shared ->
                 androidx.compose.runtime.key(shared) {
-                    LaunchedEffect(Unit) { store.shareAsked(shared) }
-                    com.natvlabs.messagelink.ui.ShareSheet(store, shared, onPick = { store.shareTo(it); pick(it) }, onDismiss = { store.dropShare() })
+                    com.natvlabs.messagelink.ui.ShareSheet(store, shared, onPick = { store.shareTo(it, shared); pick(it) }, onDismiss = { store.dropShare(shared) })
                 }
             }
         }

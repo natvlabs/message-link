@@ -1,5 +1,6 @@
 package com.natvlabs.messagelink.ui.conversation
 
+import com.natvlabs.messagelink.live.FileRefusal
 import com.natvlabs.messagelink.live.ComposerRoute
 import com.natvlabs.messagelink.live.WordsBack
 import com.natvlabs.messagelink.model.Body
@@ -46,6 +47,8 @@ class ComposerSessionTest {
         val saved = ArrayList<String>()
         val refusing = HashMap<Service, String>()
         val refusesClips = HashSet<Service>()
+        /** The server can't be asked about a file. */
+        var unreachable = false
         /** The largest file each service takes; none for no limit. */
         val largest = HashMap<Service, Long>()
         override fun chat(id: String) = chat
@@ -64,14 +67,15 @@ class ComposerSessionTest {
             scheduled += text to due; scheduledFiles += files
         }
         override fun saveEdit(chatId: String, edit: MessageEdit, words: String) { saved += words }
-        override suspend fun fileRefusal(chatId: String, via: Member, file: OutgoingFile): String? {
+        private fun refusal(words: String?) = if (unreachable) FileRefusal("Try again.", answered = false) else words?.let { FileRefusal(it, answered = true) }
+        override suspend fun fileRefusal(chatId: String, via: Member, file: OutgoingFile): FileRefusal? {
             asked += via
-            return refusing[via.service] ?: "Photos only.".takeIf { file.isVideo && via.service in refusesClips }
+            return refusal(refusing[via.service] ?: "Photos only.".takeIf { file.isVideo && via.service in refusesClips })
         }
-        override suspend fun fileRefusal(chatId: String, via: Member, file: com.natvlabs.messagelink.protocol.AttachmentMeta): String? {
+        override suspend fun fileRefusal(chatId: String, via: Member, file: com.natvlabs.messagelink.protocol.AttachmentMeta): FileRefusal? {
             asked += via
-            return refusing[via.service] ?: "Photos only.".takeIf { file.mimeType.startsWith("video/") && via.service in refusesClips }
-                ?: "Too large.".takeIf { file.length > (largest[via.service] ?: Long.MAX_VALUE) }
+            return refusal(refusing[via.service] ?: "Photos only.".takeIf { file.mimeType.startsWith("video/") && via.service in refusesClips }
+                ?: "Too large.".takeIf { file.length > (largest[via.service] ?: Long.MAX_VALUE) })
         }
         override fun prepareFiles(chatId: String, via: Member, files: List<OutgoingFile>) {}
     }
@@ -254,6 +258,21 @@ class ComposerSessionTest {
         assertEquals(listOf(messenger, google), w.port.asked)
     }
 
+    /** A connection lost as shared photos are checked says so and leaves them attached; they are asked about again, and only a refusal takes them off. */
+    @Test
+    fun aFileTheServerCouldntBeAskedAboutStays() = runBlocking {
+        val w = world()
+        w.session.via = messenger
+        w.session.share("", listOf(photo), null)
+        w.port.unreachable = true
+        assertEquals("Try again.", w.session.checkFiles())
+        assertEquals(listOf(photo), w.session.attached.value)
+        w.port.unreachable = false
+        w.port.refusing[Service.Messenger] = "Too large."
+        assertEquals("Too large.", w.session.checkFiles())
+        assertEquals(emptyList<OutgoingFile>(), w.session.attached.value)
+    }
+
     /** A Send later taken back while a message is edited joins what the edit set aside, is kept as the draft at once, and brings its time. */
     @Test
     fun aSendLaterTakenBackWhileEditingJoinsWhatItSetAside() {
@@ -333,7 +352,8 @@ class ComposerSessionTest {
         assertTrue("within what it takes: $limit", limit <= 25L shl 20 && limit > 12L shl 20)
         w.port.largest[Service.Messenger] = 1L shl 20
         assertNull("too little to be worth a clip", w.session.clipLimit())
-        w.port.refusing[Service.Messenger] = "Message Link Server couldn't say whether this file can be sent."
+        w.port.largest.clear()
+        w.port.unreachable = true
         assertNull("no answer is no", w.session.clipLimit())
     }
 
