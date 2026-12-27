@@ -29,28 +29,21 @@ if (args[0] is "--mutate" or "--delete-chat" && (args.Length is not (3 or 4) ||
 }
 var testTag = args[0] is "--mutate" or "--delete-chat" && args.Length == 4 ? args[3] : null;
 using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(10));
-if (args[0] == "--media-check")
+if (args[0] == "--media-check" && (args.Length != 3 || !System.Text.RegularExpressions.Regex.IsMatch(args[2], "^[0-9a-f]{6}$")))
 {
-    if (args.Length != 3 || !System.Text.RegularExpressions.Regex.IsMatch(args[2], "^[0-9a-f]{6}$"))
-    {
-        Console.WriteLine("Usage: --media-check <helper> <six-character media diagnostic tag>. Downloads one ordinary attachment; reports counts only.");
-        return 2;
-    }
-    if (new[] { "MessageLink", "Messages", "MessageLinkServer", "MessagesServer", "messenger-helper" }.Any(name => System.Diagnostics.Process.GetProcessesByName(name).Length > 0))
-    {
-        Console.WriteLine("Close Message Link completely before checking its ordinary attachment.");
-        return 2;
-    }
-    Environment.SetEnvironmentVariable("MESSAGELINK_MESSENGER_MEDIA_CHECK", "1");
+    Console.WriteLine("Usage: --media-check <helper> <six-character media diagnostic tag>. Downloads one ordinary attachment; reports counts only.");
+    return 2;
 }
+var session = DiagnosticStartup.SelectSession(args[0], name => System.Diagnostics.Process.GetProcessesByName(name).Length > 0);
+if (session == DiagnosticSession.InUse)
+{
+    Console.WriteLine("Close Message Link and stop its local server and Messenger helper before using the app's Messenger session.");
+    return 2;
+}
+if (args[0] == "--media-check")
+    Environment.SetEnvironmentVariable("MESSAGELINK_MESSENGER_MEDIA_CHECK", "1");
 if (args[0] is "--observe-receipts" or "--test-receipt")
 {
-    // The program is MessageLink.exe, or Messages.exe in an install under the earlier name; either may be the one running.
-    if (System.Diagnostics.Process.GetProcessesByName("MessageLink").Length + System.Diagnostics.Process.GetProcessesByName("Messages").Length > 0)
-    {
-        Console.WriteLine("Close Message Link completely before observing its existing encrypted device.");
-        return 2;
-    }
     Environment.SetEnvironmentVariable("MESSAGELINK_MESSENGER_OBSERVE_RECEIPTS", "1");
     Environment.SetEnvironmentVariable("MESSAGELINK_MESSENGER_TEST_RECEIPT", args[0] == "--test-receipt" ? "1" : null);
 }
@@ -102,7 +95,7 @@ try
     Dictionary<string, string> cookies;
     // These modes reuse the app's session internally and never write that session file.
     // Only explicitly selected test modes perform user-visible actions.
-    if (args[0] is "--history" or "--media-check" or "--observe-receipts" or "--test-receipt" or "--mutate" or "--delete-chat")
+    if (session == DiagnosticSession.App)
     {
         var appSession = AppPaths.Combine("Messenger", "session.protected");
         if (!File.Exists(appSession)) throw new InvalidOperationException("No saved Messenger session. Connect Messenger in the app first.");

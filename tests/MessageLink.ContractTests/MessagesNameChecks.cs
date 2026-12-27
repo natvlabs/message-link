@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using MessageLink.App.Services;
 using MessageLink.App.Services.Helpers;
+using MessageLink.Messenger.Spike;
 using MessageLink.Presentation.Services;
 
 // Visible product names follow Message Link; earlier names remain only for migration and stable internal identifiers.
@@ -10,6 +11,7 @@ internal static class MessagesNameChecks
     public static Task RunAsync()
     {
         Program();
+        MessengerDiagnostics();
         DataFolder();
         HelperDataRoot();
         QuitCommand();
@@ -36,13 +38,28 @@ internal static class MessagesNameChecks
         foreach (var copier in new[] { build, Source(@"tools\Build-MergedDev.ps1") })
             Check(copier.Contains(priNames, StringComparison.Ordinal) && copier.Contains("$resources = @($priNames) + $xbf", StringComparison.Ordinal) &&
                 System.Text.RegularExpressions.Regex.Matches(copier, @"-Filter \*\.pri").Count == 1 && copier.Contains("Where-Object Name -notin $priNames", StringComparison.Ordinal));
-        // The Messenger diagnostics open the app's own encrypted device, so they refuse while it runs under either name.
-        Check(Source(@"helpers\Messenger\MessageLink.Messenger.Diagnostics\Program.cs").Contains("GetProcessesByName(\"MessageLink\").Length + System.Diagnostics.Process.GetProcessesByName(\"Messages\").Length > 0)", StringComparison.Ordinal));
         // The GIF key's entry in Credential Manager.
         var giphy = Source(@"src\MessageLink.App\Services\GiphyKeyStore.cs");
         Check(giphy.Contains("Resource = \"Message Link.Giphy\"", StringComparison.Ordinal) && giphy.Contains("EarlierResources = [\"Messages.Giphy\"];", StringComparison.Ordinal) &&
             giphy.Contains("vault.Remove(vault.Retrieve(resource, User))", StringComparison.Ordinal));
         Console.WriteLine("PASS The program is MessageLink.exe, every script names it, and the GIF key says Message Link with its earlier name migrated");
+    }
+
+    private static void MessengerDiagnostics()
+    {
+        // A server or helper can still own the session after the window closes.
+        var missed = new List<string>();
+        foreach (var mode in new[] { "--observe-receipts", "--test-receipt", "--media-check", "--history", "--mutate", "--delete-chat" })
+        {
+            Check(DiagnosticStartup.SelectSession(mode, _ => false) == DiagnosticSession.App);
+            foreach (var running in new[] { "MessageLink", "Messages", "MessageLinkServer", "MessagesServer", "messenger-helper" })
+                if (DiagnosticStartup.SelectSession(mode, name => name == running) != DiagnosticSession.InUse)
+                    missed.Add($"{mode} with {running}");
+        }
+        foreach (var mode in new[] { "--check", "--login", "--listen" })
+            Check(DiagnosticStartup.SelectSession(mode, _ => throw new Exception($"Unexpected process lookup for {mode}")) == DiagnosticSession.Independent);
+        if (missed.Count > 0) throw new Exception("Messenger diagnostics allowed " + string.Join(", ", missed));
+        Console.WriteLine("PASS Messenger diagnostics refuse to reuse the app's session while the app, server or helper is running");
     }
 
     // Tools ask a running Message Link to quit as the tray's Quit does (MessageLink.exe --quit), so a stop before a
