@@ -58,7 +58,7 @@ internal sealed class ServerStanding(IServerPlace place, Action<string> log) : I
         pasted is { Tailnet: { } route } link && string.Equals(address.Trim(), link.Address, StringComparison.OrdinalIgnoreCase) ? route : null;
 
     /// <summary>Whether the screen shows the Tailscale card: never for a server the environment names or in sample data; the preview draws it signed out.</summary>
-    public bool TailnetOffered(ServerView view) => !view.FromEnvironment && view.Page is ServerPage.NotSetUp or ServerPage.Connected or ServerPage.Joined
+    public bool TailnetOffered(ServerView view) => !view.FromEnvironment && view.Page != ServerPage.OwnServer
         && place.TailnetAllowed;
 
     /// <summary>The Tailscale card as it stands now.</summary>
@@ -195,6 +195,26 @@ internal sealed class ServerStanding(IServerPlace place, Action<string> log) : I
 
     public void FindAgain() => place.FindAgain();
 
+    /// <summary>How often, and how long apart, a server is looked for by its name: the list of devices fills in a moment after the sign-in.</summary>
+    internal const int Looks = 5;
+    internal static TimeSpan LookPause { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>The server called <paramref name="name"/> on this PC's Tailscale network, before one is joined; null when there is none.</summary>
+    public async Task<TailnetServer?> FindServerAsync(string name, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        TailnetServer? found = null;
+        for (var look = 1; look <= Looks && found is not { Online: true }; look++)
+        {
+            if (look > 1) await Task.Delay(LookPause, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            try { found = TailnetFinder.Named(await place.PeersAsync(cancellationToken), name); }
+            catch (TailnetCallException) { }
+        }
+        log($"tailnet server lookup outcome={(found is null ? "none" : found.Online ? "found" : "offline")}");
+        return found;
+    }
+
     public void Dispose()
     {
         if (following) place.TailnetChanged -= Moved;
@@ -251,4 +271,6 @@ internal interface IServerPlace
     Task<bool> ConfirmSignOutAsync(Func<Task<bool>> ask);
     Task SignOutTailnetAsync(bool again);
     void FindAgain();
+    /// <summary>The other devices on this PC's Tailscale network.</summary>
+    Task<IReadOnlyList<TailnetPeer>> PeersAsync(CancellationToken cancellationToken);
 }

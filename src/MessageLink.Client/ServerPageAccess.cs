@@ -1,12 +1,16 @@
+using MessageLink.Core.Services;
 using MessageLink.Protocol;
 
 namespace MessageLink.Client;
 
 /// <summary>How a request to join is approved, as the joining device says it (<see cref="ServerPageAccess.WhileJoining"/>).</summary>
-/// <param name="Page">The server's page at its requests to join, when this device may open or link it; null when it may not.</param>
-/// <param name="Approve">Where to approve the request, ending where the code this device shows follows.</param>
-/// <param name="Caution">When to stop, for a page this device doesn't open; null otherwise.</param>
-public sealed record JoinApproval(Uri? Page, string Approve, string? Caution);
+/// <param name="Page">The server's page at its requests to join, for the person to open; null when this device's browser may not reach it.</param>
+/// <param name="Note">What to expect of the page, or where else to open it; null for a server on this machine.</param>
+public sealed record JoinApproval(Uri? Page, string? Note)
+{
+    /// <summary>Whether the page may open with nobody asking for it: only for a server on this machine, where nothing on the network can answer for it.</summary>
+    public bool OpensItself => Page is { IsLoopback: true };
+}
 
 /// <summary>The page of a server this device has pinned (<see cref="ServerPageAccess.SavedAsync"/>).</summary>
 /// <param name="Page">The page to open; null when it may not be opened.</param>
@@ -14,11 +18,11 @@ public sealed record JoinApproval(Uri? Page, string Approve, string? Caution);
 public sealed record PinnedPage(Uri? Page, string? Instead);
 
 /// <summary>
-/// Whether a client may open or link a server's own page, and what a joining device says instead. The page asks for the server password, and a browser warns about the
-/// server's own certificate the first time whoever answers, so a page opened at an address nobody has checked could be another computer's, collecting the password. A page
-/// is therefore given only for a server this device has pinned, once that certificate answers at the page's address (<see cref="SavedAsync"/>), and, while joining, for one on this machine, where nothing on the network can answer
-/// for it. For any other the person goes to a browser that has already signed in to the page, where a warning is a sign that something changed. A Tailscale name is
-/// treated like any other: only the browser would find out whether its certificate is one it can check.
+/// The page of a server, as a client opens or links it. The page asks for the server password, and a browser warns about the server's own certificate the first time
+/// whoever answers, so a page at an address nobody has checked could be another computer's, collecting the password. The page of a server this device has pinned is
+/// therefore given only once that certificate answers at the page's address (<see cref="SavedAsync"/>). While joining there is no pin to check: a person who typed the
+/// address would type the same one into a browser, so the page there is linked for them to open, and opens by itself only on this machine
+/// (<see cref="JoinApproval.OpensItself"/>). An address nobody typed is linked only on this machine.
 /// </summary>
 public static class ServerPageAccess
 {
@@ -59,12 +63,21 @@ public static class ServerPageAccess
         };
     }
 
-    /// <summary>What a device asking the server at <paramref name="socket"/> to let it in says while it waits.</summary>
-    /// <param name="device">The device as its person reads it: "this PC", or its name in quotes.</param>
-    public static JoinApproval WhileJoining(Uri socket, string device) => socket.IsLoopback
-        ? new(PageAt(socket, "join"), $"On the server's page, approve {device} with this code:", null)
-        : new(null, $"In a browser where you've already signed in to the server's page, approve {device} with this code:",
-            "If that browser shows a new certificate warning, stop. Another computer may be answering in the server's place.");
+    /// <summary>What to do with the code a device asking to join shows, which follows it.</summary>
+    public const string Approve = "On the server's page, choose Review and enter this code";
+
+    /// <summary>
+    /// What a device asking the server at <paramref name="socket"/> to let it in says while it waits. No page for a Tailscale address: Message Link reaches it through
+    /// its own Tailscale, which the browser can't use.
+    /// </summary>
+    /// <param name="typed">The person gave this address, rather than being offered one the device found.</param>
+    public static JoinApproval WhileJoining(Uri socket, bool typed)
+    {
+        if (TailnetAddresses.IsTailnetHost(socket.Host))
+            return new(null, "Open the server's page on a device on your home network or one connected through the Tailscale app.");
+        if (!typed && !socket.IsLoopback) return new(null, "Open that page in a browser where you've already signed in to it.");
+        return new(PageAt(socket, "join"), socket.IsLoopback ? null : "Your browser may warn about the certificate the first time because your server creates its own.");
+    }
 
     private static Uri PageAt(Uri socket, string? section) =>
         new UriBuilder("https", socket.Host, socket.Port) { Query = section is null ? "" : "section=" + Uri.EscapeDataString(section) }.Uri;

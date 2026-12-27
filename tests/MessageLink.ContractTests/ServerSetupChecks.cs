@@ -293,13 +293,23 @@ internal static class ServerSetupChecks
             && log.All.All(line => !line.Contains(code, StringComparison.Ordinal) && !line.Contains(approval.FinishCode!, StringComparison.Ordinal) && !line.Contains("127.0.0.1", StringComparison.Ordinal)
                 && !line.Contains(fingerprint, StringComparison.OrdinalIgnoreCase)),
             string.Join(" | ", log.All));
-        // Where to approve it: a page this PC opens only for a server on this PC. For any other address, a Tailscale name
-        // included, a browser that already knows the page, and when to stop.
-        Check(ServerSetup.WhileJoining("127.0.0.1:9000") == new JoinApproval(new Uri("https://127.0.0.1:9000/?section=join"), "On the server's page, approve this PC with this code:", null)
-            && ServerSetup.WhileJoining("[::1]")?.Page?.ToString() == "https://[::1]:8787/?section=join" && ServerSetup.WhileJoining("not a server address") is null, "joining this PC's own server");
-        foreach (var elsewhere in new[] { "server.lan:8787", "192.168.1.20", "0.0.0.0", "localhost.lan", "server.example.ts.net", "100.64.0.5" })
-            Check(ServerSetup.WhileJoining(elsewhere) == new JoinApproval(null, "In a browser where you've already signed in to the server's page, approve this PC with this code:",
-                "If that browser shows a new certificate warning, stop. Another computer may be answering in the server's place."), "joining " + elsewhere);
+        // Where to approve it: the page at the address the person typed, which opens by itself only for a server on this PC
+        // and otherwise waits for a click, with a word on the browser's warning. A Tailscale address, which this PC's
+        // browser may not reach, has no page to open here.
+        Check(ServerSetup.WhileJoining("127.0.0.1:9000") is { OpensItself: true } own && own == new JoinApproval(new Uri("https://127.0.0.1:9000/?section=join"), null)
+            && ServerSetup.WhileJoining("[::1]") is { OpensItself: true } six && six.Page?.ToString() == "https://[::1]:8787/?section=join"
+            && ServerSetup.WhileJoining("not a server address") is null, "joining this PC's own server");
+        foreach (var (elsewhere, page) in new[] { ("server.lan:8788", "https://server.lan:8788/?section=join"), ("192.168.1.20", "https://192.168.1.20:8787/?section=join"),
+            ("tower", "https://tower:8787/?section=join"), ("localhost.lan", "https://localhost.lan:8787/?section=join"), ("server.ts.net.lan", "https://server.ts.net.lan:8787/?section=join") })
+            Check(ServerSetup.WhileJoining(elsewhere) is { OpensItself: false } linked && linked == new JoinApproval(new Uri(page),
+                "Your browser may warn about the certificate the first time because your server creates its own."), "joining " + elsewhere);
+        foreach (var tailscale in new[] { "server.example.ts.net", "Server.Example.TS.NET:8787", "100.64.0.5", "[fd7a:115c:a1e0::5]" })
+            Check(ServerSetup.WhileJoining(tailscale) is { OpensItself: false } without && without == new JoinApproval(null,
+                "Open the server's page on a device on your home network or one connected through the Tailscale app."), "joining " + tailscale);
+        // An address the person didn't type, such as the app's own server that mlink offers, is linked only on this machine.
+        Check(ServerPageAccess.WhileJoining(NetworkEndpoint.SocketUri("wss://server.lan:8787")!, typed: false)
+                == new JoinApproval(null, "Open that page in a browser where you've already signed in to it.")
+            && ServerPageAccess.WhileJoining(NetworkEndpoint.SocketUri("wss://127.0.0.1:9000")!, typed: false).Page is { IsLoopback: true }, "linked a page at an address nobody typed");
         await PinnedPagesAsync();
         Check(ServerSetup.WholeFinishCode("ABC-D2F") && ServerSetup.WholeFinishCode(" ABC-D2F ") && !ServerSetup.WholeFinishCode("ABC-D2") && !ServerSetup.WholeFinishCode("ABCD2FG") && !ServerSetup.WholeFinishCode(null), "a whole finish code");
         Console.WriteLine("PASS Ask to join takes the address as typed, shows the code the page approves, then keeps the key and saves the server as Connect does; every other end (declined, ran out, not offered, nobody to approve, not at home, busy, failed, not reached, given up) saves nothing and has its own sentence; nothing logged names the server or the code");
@@ -455,7 +465,7 @@ internal static class ServerSetupChecks
         foreach (var mark in new[] { MoveMark.Absent, joinedMark })
             Check(ServerSetup.ViewOf(mark, named, false).CanForget && !ServerSetup.ViewOf(mark, named, false, signedInHere: true).CanForget && !ServerSetup.ViewOf(mark, named, true).CanForget, "forgetting: " + mark.State);
         Check(!ServerSetup.ViewOf(new MoveMark(MoveState.Moved, "i", Pin), named, false).CanForget, "a moved PC forgets");
-        Check(Enum.GetNames<ServerPage>().SequenceEqual(["NotSetUp", "Connected", "Joined", "OwnServer"]), "the screen has a state of a move");
+        Check(Enum.GetNames<ServerPage>().SequenceEqual(["NotSetUp", "NewCopy", "NewCopyJoining", "Connected", "Joined", "OwnServer"]), "the screen has a state of a move");
         Console.WriteLine("PASS The screen's state follows the marker and the settings: not set up, a server named, one this PC joined, or its own");
     }
 

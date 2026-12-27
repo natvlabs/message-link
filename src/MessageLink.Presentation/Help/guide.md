@@ -590,7 +590,7 @@ Windows sign-out or restart saves drafts and closes Message Link without asking.
 
 `mlink` combines all services in one terminal feed. Press <kbd>Ctrl+`</kbd> in Message Link or type `mlink` in a terminal, including the Unraid container console.
 
-For a remote server, choose **Add a device → PC** on its page. For your first device, choose **Use a join line instead** there and put the line in quotes after `mlink join`. You can also give `mlink join` the server address, then approve the device in a browser where you've already signed in to that page. `mlink leave` forgets the server.
+For a remote server, choose **Add a device → PC** on its page. For your first device, choose **Use a join line instead** there and put the line in quotes after `mlink join`. You can also give `mlink join` the server address, then approve the device on the server's page. `mlink` shows the page's address when this computer's browser can use it. `mlink leave` forgets the server.
 
 Start with `/help`. Try `/help talk` for messaging commands, `/help route` for one command or `/help word` to search. Add `--help` or `-h` to inspect a command safely, as in `/delete 3 --help`. Use the app to open chats, take the tour or pause notifications.
 
@@ -699,7 +699,7 @@ With a remote server, **Contacts** shows the phone and Google account for [savin
 
 ### Using a Message Link Server {#messages-server}
 
-Open **Settings → Connections → Message Link Server** to check the address and status. For [this PC's server](#own-server), choose **Open server page**. Choose **Use a server elsewhere** for a remote server. **Connect to a Message Link Server** on the welcome screen opens the same form.
+Open **Settings → Connections → Message Link Server** to check the address and status. For [this PC's server](#own-server), choose **Open server page**. Choose **Use a server elsewhere** for a remote server. **Connect to a Message Link Server** on the welcome screen opens only the form for a remote server.
 
 #### Connecting this PC to a server elsewhere
 
@@ -708,10 +708,15 @@ For your first device, use a join line. On the server page, choose **Add a devic
 To join with the address alone:
 
 1. Enter the name or IP address and port, like `server.lan:8787`, then choose **Connect**.
-2. In a browser where you've already signed in to the server page, choose **Review** and enter the code this PC shows. If that browser shows a new certificate warning, stop. Another computer may be answering in the server's place.
-3. Enter the page's **finish code** within 5 minutes. Nothing is saved until it matches.
+2. Choose **Open the server's page**. With a Tailscale address there's no link, so open the page on a device on your home network or one connected through the Tailscale app. Your browser may warn about the certificate the first time because your server creates its own. [Check its fingerprint](#server-page) if you're not sure which computer is answering.
+3. On that page, choose **Review** and enter the code this PC shows. **Copy** copies it.
+4. Enter the page's **finish code** within 5 minutes. Nothing is saved until it matches.
 
-Join from the server's home network or through Tailscale. With Tailscale, approve from another device that can open the page. Requests expire after 10 minutes. **Cancel** withdraws yours.
+Requests expire after 10 minutes. **Cancel** withdraws yours.
+
+If you're away from home, choose **Away from home? Sign in to Tailscale first** and sign in with the Tailscale account your server uses. Message Link looks for your server there by its usual name, `messagelink-server`. If you renamed it, enter its new name. If it finds a different server, choose **Look for another server**. There is no link to the server's page this way, so approve this PC on a device on your home network or one connected through the Tailscale app.
+
+After you join, Message Link opens again and offers to set up Tailscale. It then checks that this PC reaches your server that way. Choose **This PC stays at home** to pass. You can [set it up later](#server-away).
 
 Alternatively, **Use a pairing code instead** takes the fingerprint and pairing code from the server page. **Address** also takes a phone join link.
 
@@ -723,11 +728,13 @@ To join a different server or sign in on this PC instead, choose **Forget this s
 - Copies this PC saved stay on it but no longer show. Changes it hasn't sent to the server may be lost. Tailscale stays signed in.
 - If this PC has a sign-in of its own, or an earlier version of Message Link moved it to the server, the choice isn't there. To start over, uninstall Message Link and install it again. That removes this PC's saved copies.
 
-#### Reaching the server away from home
+#### Reaching the server away from home {#server-away}
 
 Under **Reach your server from anywhere**, choose **Set up**. **Hide** permanently dismisses this shortcut. Tailscale remains under **Connections → Server**.
 
 - **Sign in to Tailscale** with the server's Tailscale account. Follow prompts for device approval or Tailnet Lock. To stay signed in, choose **Open this PC in Tailscale → Machine settings → Disable key expiry**.
+- You can keep the server's home address. Message Link finds your server on Tailscale by its certificate.
+- The server's Tailscale must be on and signed in to the same account. Check it under **Remote access** on the server's page before you leave home. If it's off, the page opens only at home.
 - Message Link uses the first connection that responds. Tailscale relay can be slower. For **Can't reach the server**, check the connection and Tailscale instructions, then **Find the server again**.
 - **Use another account** and **Sign out** remove this PC from the network. Until you reconnect, access works only at home.
 - **Sign in again** requires pairing again. For **Server certificate changed**, the server may have been set up again, or another computer may be answering in its place. Message Link doesn't open its page. [Check the new fingerprint](#server-page). If it matches, choose **Forget this server** and join again. If it doesn't, stop. **Server needs an update** and **Message Link needs an update** tell you which to update.

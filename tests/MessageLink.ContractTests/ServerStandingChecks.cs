@@ -30,6 +30,7 @@ internal static class ServerStandingChecks
         SignInOnce();
         Following();
         await ButtonsAsync();
+        await FindingByNameAsync();
 #if DEBUG
         await PreviewAsync();
 #endif
@@ -38,6 +39,52 @@ internal static class ServerStandingChecks
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
         await ForgettingAsync();
         Console.WriteLine("PASS Server standing: offered, read, pasted route, Tailscale card and row, Anywhere, path, sign-in page once, following, buttons, the preview and this PC's own place");
+    }
+
+    // ---- A server not joined yet, found on Tailscale by its name ----
+
+    private static async Task FindingByNameAsync()
+    {
+        ServerStanding.LookPause = TimeSpan.Zero;
+        static TailnetPeer Peer(string name, string dns, bool online = true, bool mine = true, string address = "100.101.102.103") => new(name, dns, address, "nServer1CNTRL", online, mine, false, "linux");
+        var logs = new List<string>();
+        var place = new FakePlace();
+        var standing = new ServerStanding(place, logs.Add);
+        var server = Peer("messagelink-server", "messagelink-server.example.ts.net.");
+        // The device list can come up a moment after the sign-in, and a device in it a moment before it is online.
+        place.Peers.Enqueue(null);
+        place.Peers.Enqueue([server with { Online = false }]);
+        place.Peers.Enqueue([Peer("phone", "phone.example.ts.net."), server]);
+        var found = await standing.FindServerAsync(" MessageLink-Server ", default);
+        Check(found == new TailnetServer("messagelink-server", "messagelink-server.example.ts.net", true), found?.ToString());
+        // What it gives is an address the request to join goes to through Tailscale, with no page to open here.
+        Check(ServerSetup.WhileJoining(found!.Address) is { Page: null, Note: not null }, "joining the server found");
+        // Its full name finds it too. One without a Tailscale name (Tailscale's DNS off, or a network with a domain of its own) is reached by its address.
+        place.Peers.Enqueue([server]);
+        Check(await standing.FindServerAsync("messagelink-server.example.ts.net", default) == found);
+        foreach (var dns in new[] { "", "messagelink-server.tail.example.com." })
+        {
+            place.Peers.Enqueue([server with { Dns = dns }]);
+            Check((await standing.FindServerAsync("messagelink-server", default))?.Address == "100.101.102.103", "no Tailscale name: " + dns);
+        }
+        // An IPv6 address is one the request can be sent to as it is given.
+        place.Peers.Enqueue([server with { Dns = "", Address = "fd7a:115c:a1e0::9" }]);
+        var six = await standing.FindServerAsync("messagelink-server", default);
+        Check(ServerSetup.SocketFor(six?.Address)?.Host == "[fd7a:115c:a1e0::9]" && ServerSetup.WhileJoining(six!.Address) is { Page: null }, "IPv6 only: " + six?.Address);
+        // Of two with the name, the one that is online, then this account's own. An offline one is still said to be there.
+        place.Peers.Enqueue([server with { Online = false }, server with { Mine = false, Address = "100.64.0.9", Dns = "" }, server with { Address = "100.64.0.7", Dns = "" }]);
+        Check((await standing.FindServerAsync("messagelink-server", default))?.Address == "100.64.0.7");
+        for (var i = 0; i < 20; i++) place.Peers.Enqueue([server with { Online = false }]);
+        Check(await standing.FindServerAsync("messagelink-server", default) is { Online: false }, "an offline server");
+        place.Peers.Clear();
+        // Another device is never taken for it, whatever it is called.
+        for (var i = 0; i < 20; i++) place.Peers.Enqueue([Peer("messagelink-server-1", "messagelink-server-1.example.ts.net."), Peer("server", "server.example.ts.net.")]);
+        Check(await standing.FindServerAsync("messagelink-server", default) is null && await standing.FindServerAsync("  ", default) is null, "took another device for the server");
+        Check(logs.Count > 0 && logs.All(line => line.StartsWith("tailnet server lookup outcome=", StringComparison.Ordinal) && !line.Contains("messagelink", StringComparison.OrdinalIgnoreCase) && !line.Contains("100.", StringComparison.Ordinal)), string.Join(" | ", logs));
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        try { await standing.FindServerAsync("messagelink-server", stop.Token); Check(false, "leaving the screen didn't stop the lookup"); }
+        catch (OperationCanceledException) { }
     }
 
     // ---- Whether Settings offers a server at all ----
@@ -94,7 +141,7 @@ internal static class ServerStandingChecks
     {
         var place = new FakePlace();
         var standing = new ServerStanding(place, _ => { });
-        foreach (var page in new[] { ServerPage.NotSetUp, ServerPage.Connected, ServerPage.Joined })
+        foreach (var page in new[] { ServerPage.NotSetUp, ServerPage.NewCopy, ServerPage.NewCopyJoining, ServerPage.Connected, ServerPage.Joined })
             Check(standing.TailnetOffered(new ServerView(page, null, false)), page.ToString());
         Check(!standing.TailnetOffered(new ServerView(ServerPage.OwnServer, null, false)), "own server");
         Check(!standing.TailnetOffered(new ServerView(ServerPage.Connected, null, true)), "named by the environment");
@@ -297,11 +344,12 @@ internal static class ServerStandingChecks
             string.Join(" ", place.Connects));
         Check(place.Joins.SequenceEqual([("server.test:8787", (TailnetRoute?)Route), ("other.test", null)]));
         Check(await standing.ChangeAddressAsync("new.test") == AddressOutcome.Same && place.Changes.SequenceEqual(["new.test"]));
-        // The page of a server being joined opens only where nothing on the network can answer for it: on this PC.
-        foreach (var elsewhere in new[] { "server.test:9000", "192.168.1.20", "server.example.ts.net", "127.0.0.1.test", "   " }) standing.OpenJoinPage(elsewhere);
-        Check(place.Opened.Count == 0, "opened a page at an address nothing had checked");
+        // The page of a server being joined opens at the address typed; one on Tailscale, or no address, has none to open.
+        foreach (var none in new[] { "server.example.ts.net", "100.64.0.5", "   " }) standing.OpenJoinPage(none);
+        Check(place.Opened.Count == 0, "opened a page this PC's browser may not reach");
         standing.OpenJoinPage("127.0.0.1:9000");
-        Check(place.Opened.SequenceEqual([new Uri("https://127.0.0.1:9000/?section=join")]));
+        standing.OpenJoinPage("server.test:9000");
+        Check(place.Opened.SequenceEqual([new Uri("https://127.0.0.1:9000/?section=join"), new Uri("https://server.test:9000/?section=join")]));
         standing.OpenServerPage();
         standing.Restart();
         standing.FindAgain();
@@ -339,6 +387,7 @@ internal static class ServerStandingChecks
 
     private static async Task PreviewAsync()
     {
+        ServerStanding.LookPause = TimeSpan.Zero;
         var touched = new List<string>();
         var hooks = Untouchable(touched);
         var preview = new PreviewServerPlace(null, hooks) { ApprovalWait = TimeSpan.Zero };
@@ -366,6 +415,14 @@ internal static class ServerStandingChecks
         Check(await standing.ReadAsync() == new ServerView(ServerPage.NotSetUp, null, false));
         // No route, no node, no identity; Tailscale offered and drawn signed out; the Anywhere row offered and hidden for the run only.
         Check(standing.Route is null && preview.Node is null && !preview.HasTailnetIdentity);
+        // Signing in and finding the sample's server walk the screen, still without touching anything.
+        var walked = new ServerStanding(new PreviewServerPlace(null, hooks), _ => { });
+        var moved = 0;
+        walked.TailnetMoved += () => moved++;
+        walked.Follow();
+        walked.SignIn();
+        Check(moved == 1 && walked.TailnetCardNow().Phase == TailnetPhase.Running
+            && await walked.FindServerAsync(TailnetFinder.DefaultServerName, default) is { Online: true, Name: TailnetFinder.DefaultServerName }, "the preview doesn't sign in to its sample Tailscale");
         Check(standing.TailnetOffered(new ServerView(ServerPage.NotSetUp, null, false)) && standing.TailnetCardNow() == TailnetCard.Off(false));
         Check(standing.AnywhereOffered(true, true));
         var hiddenBefore = AppPreferences.AnywhereRowHidden;
@@ -604,7 +661,7 @@ internal static class ServerStandingChecks
         // The next start's first screen, with nothing signed in on this PC: the welcome, and Settings' form to join a server.
         AppPreferences.SettleFirstUse(() => false);
         var due = FirstUse.WelcomeShows(AppPreferences.WelcomeDone, savedHere: false, sample: false);
-        Check(due && ServerSetup.ForNewCopy(await ViewAsync(), due) is { Page: ServerPage.NotSetUp, CanForget: false }, "no way to join a server after forgetting one");
+        Check(due && ServerSetup.ForNewCopy(await ViewAsync(), due) is { Page: ServerPage.NewCopy, CanForget: false }, "no way to join a server after forgetting one");
         // And it can join again, the same server or another.
         await JoinedAsync(Join);
         Check(NextStart() is { Remote: true, Refused: false }, "joining again: " + NextStart());
@@ -702,6 +759,9 @@ internal static class ServerStandingChecks
         public Task<bool> ConfirmSignOutAsync(Func<Task<bool>> ask) => ask();
         public Task SignOutTailnetAsync(bool again) { SignOuts.Add(again); SignInAsked = again; return Task.CompletedTask; }
         public void FindAgain() => Finds++;
+        public Queue<IReadOnlyList<TailnetPeer>?> Peers { get; } = [];
+        public Task<IReadOnlyList<TailnetPeer>> PeersAsync(CancellationToken cancellationToken) =>
+            Peers.TryDequeue(out var peers) && peers is not null ? Task.FromResult(peers) : Task.FromException<IReadOnlyList<TailnetPeer>>(new TailnetCallException("not_running"));
     }
 
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)

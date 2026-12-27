@@ -11,9 +11,9 @@ internal static class ServerWords
     public static string RowJoined(string? server) => server ?? "Your Message Link Server";
 
     // ---- Not set up: ask to join, or a pairing code ----
-    public const string NotSetUp = "A Message Link Server is a small program you run at home, so Message Link stays connected all day. Enter its address, then approve this PC on the server's page.";
-    public const string NotSetUpNote = ServerPageAccess.FirstDevice + " Paste it into Address.";
-    public const string NotSetUpNewCopyNote = "Once this PC has joined, Message Link opens again using that server instead of its built-in one. " + NotSetUpNote;
+    public const string JoinTitle = "Connect to your server";
+    public const string JoinBody = "Enter your server's name or IP address on your home network, or paste the join line from its page.";
+    public const string AwayFromHome = "Away from home? Sign in to Tailscale first";
     // Said once a pasted line or link filled in the three.
     public const string PastedNote = "The address, fingerprint and pairing code are filled in from what you pasted. Choose Connect if the line came from your own server's page.";
     public const string AskToJoin = "Connect";
@@ -23,21 +23,24 @@ internal static class ServerWords
     public const string Connect = "Connect";
     public const string Cancel = "Cancel";
     public const string Close = "Close";
+    public const string Copy = "Copy";
+    public const string Copied = "Copied";
     public const string AddressHeader = "Address";
     public const string AddressHint = "server.lan:8787";
     public const string FingerprintHeader = "Fingerprint";
     public const string CodeHeader = "Pairing code";
     public const string Asking = "Asking the server…";
     public const string Waiting = "Waiting for approval";
-    // What to do with the code is ServerPageAccess's, which mlink says too.
+    // What to do with the code, and what to expect of the page, is ServerPageAccess's, which mlink says too.
+    public const string Approve = ServerPageAccess.Approve + ".";
     public const string OpenJoinPage = "Open the server's page";
-    public const string WaitingNote = "The request holds for 10 minutes. Cancel stops asking.";
+    public const string WaitingNote = "The request expires in 10 minutes.";
     public const string Approved = "Approved";
-    public const string FinishBody = "Approved. Paste or type the finish code from the server's page.";
+    public const string FinishBody = "Enter the finish code from the server's page.";
     public const string FinishHeader = "Finish code";
-    public const string FinishWrong = "That code doesn't match. Check it on the server's page and enter it again.";
+    public const string FinishWrong = "That code doesn't match. Check the finish code on the server's page and try again.";
     public const string FinishButton = "Finish";
-    public const string FinishNote = "The code works for 5 minutes. Cancel stops joining.";
+    public const string FinishNote = "The code expires in 5 minutes.";
 
     // ---- A server is named: Connections › Server ----
     public const string ScreenTitle = "Server";
@@ -95,6 +98,14 @@ internal static class ServerWords
     public const string TailscaleTitle = "Tailscale";
     public const string TailscaleIntro = "Reach your server away from home. Sign in with the Tailscale account your server uses. Message Link runs Tailscale itself, so you don't need the Tailscale app.";
     public const string TailscaleSignIn = "Sign in to Tailscale";
+    // For a server not joined yet, found by its name (ServerStanding.FindServerAsync).
+    public const string TailscaleSameAccount = "Use the Tailscale account your server uses. You don't need the Tailscale app.";
+    public static string TailscaleNotFoundNamed(string server) => $"Couldn't find {server} on your Tailscale network.";
+    public static string TailscaleOffline(string server) => $"{server} is on your Tailscale network, but offline. Check that the server is running.";
+    public const string TailscaleRenamed = "If you renamed your server in Tailscale, enter its new name.";
+    public const string TailscaleServerName = "Server's name on your Tailscale network";
+    public const string TailscaleOtherServer = "Look for another server";
+    public const string TailscaleUseAddress = "Use an address instead";
     public const string TailscaleStarting = "Starting Tailscale…";
     public const string TailscaleFinishSignIn = "Finish signing in to Tailscale in your browser.";
     public const string TailscaleOpenSignIn = "Open the sign-in page";
@@ -102,8 +113,6 @@ internal static class ServerWords
     public const string TailscaleOpenAdmin = "Open the admin console";
     public const string TailscaleLock = "Your Tailscale network uses Tailnet Lock. On a device that can sign, run this:";
     public static string TailscaleLockCommand(string nodeKey) => $"tailscale lock sign {nodeKey}";
-    public const string TailscaleCopy = "Copy";
-    public const string TailscaleCopied = "Copied";
     public const string TailscaleAccount = "Account";
     public const string TailscaleThisPc = "This PC's name";
     public const string TailscaleConnection = "Connection to your server";
@@ -121,12 +130,18 @@ internal static class ServerWords
     public const string TailscaleMachineSettings = "Machine settings";
     public const string TailscaleDisableExpiry = "Disable key expiry";
     public const string TailscaleExpiryHint = "On the page that opens, choose Machine settings, then Disable key expiry.";
-    // The setup step's own words, beside its picture of how Tailscale connects the two (SetupView's AnywhereMap).
-    public const string AnywhereIntro = "Away from home, this PC reaches your server over WireGuard, encrypted end to end and direct wherever the network allows. Tailscale introduces your devices to each other and can't read your messages.";
-    public const string AnywhereSignInNote = "Sign in with the Tailscale account your server uses. Message Link runs Tailscale itself, so you don't need the Tailscale app.";
+    // The setup step after joining a server (SetupView): sign in, a check that this PC reaches the server that way, and what it found.
+    public const string AwayTitle = "Use Message Link away from home";
+    public const string AwaySignIn = "Sign in with the Tailscale account your server uses. You don't need the Tailscale app.";
+    public const string AwayStaysHome = "This PC stays at home";
+    public const string AwayChecking = "Checking the connection to your server through Tailscale…";
+    public const string AwayReadyTitle = "Ready to use away from home";
+    public const string AwayReady = "This PC reached your server through Tailscale.";
+    public const string AwayUnreachableTitle = "Can't reach your server through Tailscale";
+    public const string AwayUnreachable = "At home, open Remote access on the server's page. Check that Tailscale is on and signed in to the same account as this PC.";
+    public const string AwayCheckAgain = "Check again";
+    public const string AwaySkip = "Skip for now";
     public const string AnywhereKeepSignedIn = "Keep this PC signed in";
-    public const string AnywhereSignedIn = "This PC is signed in to Tailscale.";
-    public const string AnywhereDone = "This PC is signed in to Tailscale and stays signed in.";
     public const string TailscaleUseAnother = "Use another account";
     public const string TailscaleSignOut = "Sign out";
     public const string TailscaleSignOutTitle = "Sign out of Tailscale?";
@@ -184,22 +199,22 @@ internal static class ServerWords
     /// <summary>Every sentence above and in <see cref="ConnectResult"/> and <see cref="JoinResult"/>, for a check that none says what a person should not read.</summary>
     public static IEnumerable<string> All()
     {
-        string[] fixedText = [Title, RowNotSetUp, RowConnected("host:1"), RowJoined("host:1"), NotSetUp, NotSetUpNote, AskToJoin, UseCode, UseJoin, CodeNote, Connect, Cancel,
-            Close, AddressHeader, AddressHint, FingerprintHeader, CodeHeader, Asking, Waiting, WaitingNote, Approved, FinishBody, FinishHeader, FinishWrong, FinishButton,
+        string[] fixedText = [Title, RowNotSetUp, RowConnected("host:1"), RowJoined("host:1"), JoinTitle, JoinBody, AwayFromHome, Approve, AskToJoin, UseCode, UseJoin, CodeNote, Connect, Cancel,
+            Close, Copy, Copied, AddressHeader, AddressHint, FingerprintHeader, CodeHeader, Asking, Waiting, WaitingNote, Approved, FinishBody, FinishHeader, FinishWrong, FinishButton,
             FinishNote, ScreenTitle, StateConnected, StateNotConnected, StateConnecting, StateNeedsUpdate, StateUpdateApp, StateSignInAgain, StateCertificateChanged, StateUnreachable, Forget, ForgetBody, ForgetButton, ForgetTitle, ForgetQuestion, ForgetFailed, ManageTitle, ManageBody, PairAgainTitle, PairAgainBody, PairAgainHeader, PairAgainButton, PairedAgain, PairAgainFailed, ChangeAddressBody, ChangeAddressButton, Checking, RestartNow,
             Busy, PastedNote, RowOwnServer("127.0.0.1:8787"),
-            OpenServerPage, NotSetUpNewCopyNote, OpenJoinPage, ManageBodyHere, OpenServerPageHere, OwnServerTitle, OwnServerBody, OpenPageButton, ElsewhereTitle, ElsewhereBody,
-            ConnectedAtHome, ConnectedThroughTailscale, TailscaleTitle, TailscaleIntro, TailscaleSignIn, TailscaleStarting, TailscaleFinishSignIn, TailscaleOpenSignIn, TailscaleApprove,
-            TailscaleOpenAdmin, TailscaleLock, TailscaleLockCommand("nodekey:1"), TailscaleCopy, TailscaleCopied, TailscaleAccount, TailscaleThisPc, TailscaleConnection, TailscaleAtHome,
+            OpenServerPage, OpenJoinPage, ManageBodyHere, OpenServerPageHere, OwnServerTitle, OwnServerBody, OpenPageButton, ElsewhereTitle, ElsewhereBody,
+            ConnectedAtHome, ConnectedThroughTailscale, TailscaleTitle, TailscaleIntro, TailscaleSignIn, TailscaleSameAccount, TailscaleNotFoundNamed("messagelink-server"), TailscaleOffline("messagelink-server"), TailscaleRenamed, TailscaleServerName, TailscaleOtherServer, TailscaleUseAddress, TailscaleStarting, TailscaleFinishSignIn, TailscaleOpenSignIn, TailscaleApprove,
+            TailscaleOpenAdmin, TailscaleLock, TailscaleLockCommand("nodekey:1"), TailscaleAccount, TailscaleThisPc, TailscaleConnection, TailscaleAtHome,
             TailscaleDirect, TailscaleRelayed, TailscaleNotConnected, TailscaleStaySignedIn, TailscaleExpiryOff, TailscaleExpires("1 May 2027"), TailscaleOpenMachine,
-            TailscaleExpiryWhere, TailscaleMachineSettings, TailscaleDisableExpiry, TailscaleExpiryHint, AnywhereIntro, AnywhereSignInNote, AnywhereKeepSignedIn, AnywhereSignedIn, AnywhereDone,
+            TailscaleExpiryWhere, TailscaleMachineSettings, TailscaleDisableExpiry, TailscaleExpiryHint, AwayTitle, AwaySignIn, AwayStaysHome, AwayChecking, AwayReadyTitle, AwayReady, AwayUnreachableTitle, AwayUnreachable, AwayCheckAgain, AwaySkip, AnywhereKeepSignedIn,
             TailscaleUseAnother, TailscaleSignOut, TailscaleSignOutTitle, TailscaleSignOutBody, TailscaleLooking, TailscaleFound("messagelink-server"), TailscaleNotFound,
             TailscaleLookAgain, TailscaleFindAgain, TailscaleOtherAccount("a@example.com", "b@example.com"), TailscaleCouldNotStart,
             RowLocalNetwork, RowTailscale, RowTailscaleRelay, RowSignInAgain, RowApprove, RowSignForLock, RowServerNotOnTailscale, RowNeedsUpdate, RowUpdateApp, RowServerSignInAgain, RowCertificateChanged, RowUnreachable, BannerNeedsUpdate, BannerUpdateApp, BannerSignInAgain, BannerCertificateChanged, BannerUnreachable, AnywhereTitle, AnywhereSetUp, AnywhereHide];
         return fixedText.Concat(Enum.GetValues<ConnectOutcome>().Select(outcome => new ConnectResult(outcome).Sentence))
             .Concat(Enum.GetValues<JoinOutcome>().Select(outcome => new JoinResult(outcome).Sentence))
             .Concat(Enum.GetValues<AddressOutcome>().Select(ServerSetup.AddressSentence))
-            .Concat(new[] { "server.lan", "127.0.0.1" }.Select(address => ServerSetup.WhileJoining(address)!).SelectMany(way => new[] { way.Approve, way.Caution }).OfType<string>())
+            .Concat(new[] { "server.lan", "server.example.ts.net", "127.0.0.1" }.Select(address => ServerSetup.WhileJoining(address)!).Select(way => way.Note).OfType<string>())
             .Append(ServerPageAccess.CertificateChanged).Append(ServerPageAccess.NotReached);
     }
 }

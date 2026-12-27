@@ -231,7 +231,7 @@ internal static class Connecting
             context.Log("mlink join offer outcome=declined");
             return null;
         }
-        if (await Joining.AskAsync(context, socket, search.Join, thenOpening: true, cancellationToken).ConfigureAwait(false) != Joining.Result.Joined) return null;
+        if (await Joining.AskAsync(context, socket, search.Join, offered: true, cancellationToken).ConfigureAwait(false) != Joining.Result.Joined) return null;
         return await SavedAsync(context, new JoinedServerStore(context.Folder, context.Protector), search, cancellationToken).ConfigureAwait(false);
     }
 

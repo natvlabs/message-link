@@ -8,6 +8,10 @@ internal enum ServerPage
 {
     /// <summary>No server is named: the address, the fingerprint and the pairing code are asked for.</summary>
     NotSetUp,
+    /// <summary>A new copy with nothing set up, which already runs its own server: that server first, then joining one elsewhere.</summary>
+    NewCopy,
+    /// <summary>The same new copy, whose person chose on the welcome to connect to a server: only joining one is asked for.</summary>
+    NewCopyJoining,
     /// <summary>A server is named that this root is not yet the client of (a development copy's).</summary>
     Connected,
     /// <summary>This PC uses a server elsewhere: it joined it, or an earlier version moved its choices there.</summary>
@@ -253,7 +257,7 @@ internal static class ServerSetup
     }
 
     /// <summary>What this PC says, and may open, while its request to join waits (<see cref="ServerPageAccess"/>). Null for an address that can't be one.</summary>
-    public static JoinApproval? WhileJoining(string? address) => SocketFor(address) is { } socket ? ServerPageAccess.WhileJoining(socket, "this PC") : null;
+    public static JoinApproval? WhileJoining(string? address) => SocketFor(address) is { } socket ? ServerPageAccess.WhileJoining(socket, typed: true) : null;
 
     /// <summary>Whether this is a whole finish code, as the server's page shows and copies it.</summary>
     public static bool WholeFinishCode(string? text) => text?.Trim() is { Length: 7 } code && code[3] == '-' && code.Where((_, index) => index != 3).All(char.IsAsciiLetterOrDigit);
@@ -271,10 +275,12 @@ internal static class ServerSetup
     };
 
     /// <summary>
-    /// A new copy runs its own server from its first launch, whether or not its person has one elsewhere: while nothing is set up here it is asked for that server's address, as a
-    /// PC with no server is. Once anything is set up, its own server holds it, and there is only that.
+    /// A new copy runs its own server from its first launch, whether or not its person has one elsewhere: while nothing is set up here it can join that server instead.
+    /// Once anything is set up, its own server holds it, and there is only that.
     /// </summary>
-    public static ServerView ForNewCopy(ServerView view, bool nothingSetUp) => nothingSetUp && view.Page == ServerPage.OwnServer ? new(ServerPage.NotSetUp, null, false) : view;
+    /// <param name="joining">The person chose to connect to a server elsewhere, so this PC's own isn't offered beside it.</param>
+    public static ServerView ForNewCopy(ServerView view, bool nothingSetUp, bool joining = false) =>
+        nothingSetUp && view.Page == ServerPage.OwnServer ? new(joining ? ServerPage.NewCopyJoining : ServerPage.NewCopy, null, false) : view;
 
     /// <param name="ownServerPort">The port the PC's own server's page listens on (LocalPageLink.ReadPort), for its address; null when not known.</param>
     /// <param name="signedInHere">A sign-in is saved on this PC. Its own server would start on it, beside the server that may use that account now, so

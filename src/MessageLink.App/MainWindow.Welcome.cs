@@ -128,7 +128,7 @@ public sealed partial class MainWindow
         AppLog.Write("welcome choice=server");
         if (welcomeNotice is not null) welcomeNotice.IsOpen = false;
         ShowSettings(true, SettingsPage.Accounts);
-        if (!RefusedInSample("server")) _ = ShowServerScreenAsync(elsewhere: true);
+        if (!RefusedInSample("server")) _ = ShowServerScreenAsync(joining: true);
     }
 
     private void WelcomeSample_Click(object sender, RoutedEventArgs args)

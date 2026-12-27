@@ -64,7 +64,7 @@ internal class LiveServerPlace(ServerPlaceHooks hooks) : IServerPlace
     public string? ServerAccount { get => PcTailnet.ServerAccount; set => PcTailnet.ServerAccount = value; }
     public bool SignInAsked { get => PcTailnet.SignInAsked; set => PcTailnet.SignInAsked = value; }
     public TailnetRoute? FoundRoute(byte[]? pin) => PcTailnet.Found(pin);
-    public event Action? TailnetChanged { add => PcTailnet.Changed += value; remove => PcTailnet.Changed -= value; }
+    public virtual event Action? TailnetChanged { add => PcTailnet.Changed += value; remove => PcTailnet.Changed -= value; }
 
     public virtual bool AnywhereHidden => AppPreferences.AnywhereRowHidden;
     public virtual void HideAnywhere() => AppPreferences.HideAnywhereRow();
@@ -136,4 +136,6 @@ internal class LiveServerPlace(ServerPlaceHooks hooks) : IServerPlace
     public virtual Task<bool> ConfirmSignOutAsync(Func<Task<bool>> ask) => ask();
     public virtual Task SignOutTailnetAsync(bool again) => PcTailnet.SignOutAsync(again);
     public virtual void FindAgain() => PcTailnet.FindAgain();
+    public virtual Task<IReadOnlyList<TailnetPeer>> PeersAsync(CancellationToken cancellationToken) =>
+        PcTailnet.Current?.PeersAsync(cancellationToken) ?? Task.FromException<IReadOnlyList<TailnetPeer>>(new TailnetCallException("not_running"));
 }

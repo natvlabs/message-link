@@ -35,7 +35,8 @@ internal sealed record TailnetCard(TailnetPhase Phase, TailnetStatus? Status, bo
     public Uri? MachinePage => Status?.Address is { } address && IPAddress.TryParse(address, out var parsed)
         ? new Uri(ServerWords.TailscaleAdminConsole + "/" + parsed) : null;
 
-    /// <summary>What the setup pages' Tailscale step shows: sign in, what the sign-in waits for, keeping this PC signed in, or done.</summary>
+    /// <summary>What the setup pages' Tailscale step shows: sign in, what the sign-in waits for, whether this PC reaches the server through Tailscale (its own certificate
+    /// answered there, <see cref="TailnetFinder"/>), and then keeping this PC signed in.</summary>
     public AnywhereStep SetupStep => Phase switch
     {
         TailnetPhase.Off => AnywhereStep.SignIn,
@@ -44,18 +45,20 @@ internal sealed record TailnetCard(TailnetPhase Phase, TailnetStatus? Status, bo
         TailnetPhase.NeedsLogin => Status?.SignInPage is null ? AnywhereStep.SignIn : AnywhereStep.FinishSignIn,
         TailnetPhase.NeedsApproval => AnywhereStep.Approve,
         TailnetPhase.Locked => AnywhereStep.Lock,
-        _ when Status?.KeyExpiry == "off" => AnywhereStep.Done,
+        _ when Find is TailnetFind.Idle or TailnetFind.Looking => AnywhereStep.Checking,
+        _ when Find == TailnetFind.NotFound => AnywhereStep.Unreachable,
         _ when ExpiryDate is not null && MachinePage is not null => AnywhereStep.KeepSignedIn,
-        _ => AnywhereStep.SignedIn,
+        _ => AnywhereStep.Reached,
     };
 
     /// <summary>
     /// Whether the setup pages have a Tailscale step: on a PC that uses a server elsewhere, where Tailscale is allowed and no Tailscale app reaches the server already,
-    /// and not when this PC is signed in with key expiry off, which leaves nothing to do. Signing in and turning key expiry off are the two things that are hard
-    /// to come back to later.
+    /// and not when this PC has reached the server through its own Tailscale and is signed in with key expiry off, which leaves nothing to do. It comes while the person
+    /// is likely still at home, where a server whose Tailscale is off can be put right: its page answers only there until then.
     /// </summary>
-    public static bool SetupStepOffered(bool usesServer, bool allowed, string? route, TailnetPhase? phase, string? keyExpiry) =>
-        usesServer && allowed && route != RemoteServer.RouteTailscaleApp && !(phase == TailnetPhase.Running && keyExpiry == "off");
+    public static bool SetupStepOffered(bool usesServer, bool allowed, string? route, TailnetPhase? phase, string? keyExpiry, TailnetFind find) =>
+        usesServer && allowed && route != RemoteServer.RouteTailscaleApp
+        && !(phase == TailnetPhase.Running && keyExpiry == "off" && (find == TailnetFind.Found || route == RemoteServer.RouteTailnet));
 
     /// <summary>The Tailnet Lock command, when this PC waits to be signed.</summary>
     public string? LockCommand => Phase == TailnetPhase.Locked && Status?.NodeKey is { Length: > 0 } key ? ServerWords.TailscaleLockCommand(key) : null;
@@ -111,4 +114,4 @@ internal sealed record TailnetCard(TailnetPhase Phase, TailnetStatus? Status, bo
 }
 
 /// <summary>The setup pages' Tailscale step, by what this PC's Tailscale waits for (<see cref="TailnetCard.SetupStep"/>).</summary>
-internal enum AnywhereStep { SignIn, Starting, FinishSignIn, Approve, Lock, CouldNotStart, KeepSignedIn, SignedIn, Done }
+internal enum AnywhereStep { SignIn, Starting, FinishSignIn, Approve, Lock, CouldNotStart, Checking, Unreachable, KeepSignedIn, Reached }

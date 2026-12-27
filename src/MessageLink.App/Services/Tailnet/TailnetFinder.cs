@@ -1,7 +1,11 @@
 using System.Diagnostics;
+using MessageLink.Core.Services;
 using MessageLink.Protocol;
 
 namespace MessageLink.App.Services.Tailnet;
+
+/// <summary>A server found on Tailscale by its name (<see cref="TailnetFinder.Named"/>), and the address to ask it to join at. Shown, never logged.</summary>
+internal sealed record TailnetServer(string Name, string Address, bool Online);
 
 /// <summary>
 /// Finds the saved server on Tailscale when this PC does not know where it answers there yet (a server joined by its home address, or one
@@ -29,6 +33,29 @@ internal static class TailnetFinder
     /// <summary>The ports to try on each: the one saved for Tailscale, the home address's, and the server's default, each once.</summary>
     public static IReadOnlyList<int> Ports(int? saved, int home) =>
         [.. new[] { saved ?? 0, home, NetworkEndpoint.DefaultPort }.Where(port => port is > 0 and < 65536).Distinct()];
+
+    /// <summary>The name a server takes on Tailscale unless it was given another (the Linux server's DefaultTailnetName).</summary>
+    public const string DefaultServerName = "messagelink-server";
+
+    /// <summary>
+    /// The device called <paramref name="name"/> (its own name or its whole Tailscale name), before any server is joined, when there is no certificate to look for: whether
+    /// it is the person's server is theirs to say, by the code they approve on its page. Of several, one that is online, then this account's own.
+    /// </summary>
+    public static TailnetServer? Named(IEnumerable<TailnetPeer> peers, string name)
+    {
+        var wanted = name.Trim().TrimEnd('.');
+        if (wanted.Length == 0) return null;
+        foreach (var peer in peers.OrderBy(peer => peer.Online ? 0 : 1).ThenBy(peer => peer.Mine ? 0 : 1))
+        {
+            var dns = peer.Dns.TrimEnd('.');
+            if (!wanted.Equals(peer.Name, StringComparison.OrdinalIgnoreCase) && !wanted.Equals(dns, StringComparison.OrdinalIgnoreCase)) continue;
+            // Only an address that is Tailscale's own goes through this PC's node (RemoteServer.DialerFor); a network with a domain of its own has the number.
+            // An IPv6 number is bracketed, as an address with a port needs.
+            var address = TailnetAddresses.IsTailnetHost(dns) ? dns : peer.Address.Contains(':') ? $"[{peer.Address.Trim('[', ']')}]" : peer.Address;
+            if (address.Length > 0) return new(peer.Name.Length > 0 ? peer.Name : dns, address, peer.Online);
+        }
+        return null;
+    }
 
     private static bool Usable(string name)
     {

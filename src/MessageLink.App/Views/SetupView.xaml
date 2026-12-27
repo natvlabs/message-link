@@ -416,7 +416,7 @@
                             </Border>
                         </StackPanel>
 
-                        <!-- Reach your server from anywhere: drawn by ShowTailnet from where this PC's Tailscale stands, and drawn again as it changes. -->
+                        <!-- Use Message Link away from home: drawn by ShowTailnet from where this PC's Tailscale stands, and drawn again as it changes. -->
                         <StackPanel x:Name="AnywherePage" Spacing="12" Visibility="Collapsed"/>
 
                         <!-- Start with Windows: one sentence and the switch, already on; written by Done. -->

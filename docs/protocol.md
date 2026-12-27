@@ -188,9 +188,10 @@ The server MUST NOT show or send the short code, and MUST NOT make a finish code
 The finish code is short enough to be found from its proof, so the proof may go only to the device whose screen the owner
 read. Three wrong codes end the request as `join_declined`.
 
-Until it has joined, a device doesn't know who answers at the address. It SHOULD NOT open or link the server's page
-there, since that page asks for the server password. It SHOULD send the owner to a browser that has already signed in to
-the page. A server on the same machine, reached over loopback, is the exception.
+Until it has joined, a device doesn't know who answers at the address, and the server's page there asks for the server
+password. A device SHOULD NOT open that page by itself unless the server is on the same machine, reached over loopback.
+It MAY link the page for the owner to open, since the owner typed the address, or send the owner to a browser that has
+already signed in to the page.
 
 The way the short code and the proof are computed is in `JoinMatch` (`src/MessageLink.Protocol/NetworkEndpoint.cs`). A
 second implementation MUST compute them exactly as it does; Android's `Join.kt` does.

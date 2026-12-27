@@ -126,9 +126,11 @@ a `state.put`, never a provider mutation. Enforced by its constructor, which tak
 `ISharedState`, and by `ProtocolSharedStateChecks`, which finds no field of the replica holding the protocol client or
 anything made over it.
 
-**Invariant:** a client opens or links the server's page only for a server it has pinned, once that certificate has
-just answered at the page's address, or while joining one on the same machine. Anywhere else, another computer could
-answer with a page that collects the server password, and the browser doesn't know the pin. Enforced by
+**Invariant:** a client gives the page of a server it has pinned only once that certificate has just answered at the
+page's address. Otherwise another computer could answer with a page that collects the server password, and the browser
+doesn't know the pin. While joining there is no pin yet: the page at the address the person typed is linked for them to
+open, and opens by itself only for a server on the same machine. A server a client found and offers is linked only on
+the same machine. Enforced by
 `ServerPageAccess`, the only place that makes the page's address, and by `ServerStandingChecks` and
 `ServerSetupChecks`.
 
