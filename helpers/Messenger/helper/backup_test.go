@@ -562,6 +562,126 @@ func TestBackupImportHonoursDeletionsBothWays(t *testing.T) {
 	}
 }
 
+func backupAfterDeletion(t *testing.T) *adapter {
+	t.Helper()
+	ctx := context.Background()
+	source, _ := backupAdapter(t, t.TempDir(), backupViewer)
+	source.applyTable(ctx, ordinaryRows())
+	source.changeIdentity(ctx, func() { source.chats.forgetThreadThrough(555, noticeMs(10)) })
+	return source
+}
+
+func reopenBackupTarget(t *testing.T, target *adapter) {
+	t.Helper()
+	backupMust(t, target.kept.db.Close())
+	reopened, err := openAccountMessageStore(context.Background(), target.kept.path, backupViewer)
+	backupMust(t, err)
+	t.Cleanup(func() { _ = reopened.db.Close() })
+	target.kept = reopened
+	backupRelogin(target)
+}
+
+func TestBackupDeletionUpdatesTheConversationPreview(t *testing.T) {
+	ctx := context.Background()
+	pages := exportAll(t, backupAfterDeletion(t))
+	for _, newer := range []bool{false, true} {
+		t.Run(fmt.Sprintf("newer message %t", newer), func(t *testing.T) {
+			target, _ := backupAdapter(t, t.TempDir(), backupViewer)
+			rows := ordinaryRows()
+			thread := rows.LSDeleteThenInsertThread[0]
+			thread.Snippet = "ordinary history"
+			if newer {
+				// The list already names the newest activity, so its message row leaves the old snippet in place.
+				thread.LastActivityTimestampMs = noticeMs(20)
+				rows.LSUpsertMessage = append(rows.LSUpsertMessage, &table.LSUpsertMessage{
+					ThreadKey: 555, MessageId: "later", SenderId: backupViewer, Text: "new reply", TimestampMs: noticeMs(20)})
+			}
+			target.applyTable(ctx, rows)
+			if chat, ok := target.chats.chatByKey(555); !ok || chat.Preview != "ordinary history" {
+				t.Fatal("the old preview was not shown before import")
+			}
+			importAll(t, target, pages)
+			check := func(when string) {
+				chat, listed := target.chats.chatByKey(555)
+				history := target.chats.history(555, 0)
+				if newer {
+					if !listed || chat.Preview != "new reply" || !chat.PreviewOutgoing || len(history) != 1 || history[0].ID != "later" {
+						t.Errorf("%s: the newer message and its preview did not survive", when)
+					}
+				} else if listed || len(history) != 0 {
+					t.Errorf("%s: listed=%t preview=%t messages=%d", when, listed, chat.Preview != "", len(history))
+				}
+			}
+			check("after import")
+			reopenBackupTarget(t, target)
+			check("after restart")
+			if !newer {
+				target.chats.activateDirect(555, noticeMs(30))
+				if chat, ok := target.chats.chatByKey(555); !ok || chat.Preview != "" {
+					t.Error("the conversation did not reopen with an empty preview")
+				}
+			}
+		})
+	}
+}
+
+func TestBackupDeletionKeepsNewerListActivityBeforeHistoryLoads(t *testing.T) {
+	ctx := context.Background()
+	for _, history := range []string{"empty", "restored", "local"} {
+		source := backupAfterDeletion(t)
+		target, _ := backupAdapter(t, t.TempDir(), backupViewer)
+		between := &table.LSTable{LSUpsertMessage: []*table.LSUpsertMessage{
+			{ThreadKey: 555, MessageId: "between", SenderId: 555, Text: "earlier reply", TimestampMs: noticeMs(15)},
+		}}
+		switch history {
+		case "restored":
+			source.applyTable(ctx, between)
+		case "local":
+			target.applyTable(ctx, ordinaryRows())
+			target.applyTable(ctx, between)
+		}
+		target.applyTable(ctx, &table.LSTable{LSDeleteThenInsertThread: []*table.LSDeleteThenInsertThread{{
+			ThreadKey: 555, ThreadType: table.ONE_TO_ONE, FolderName: "archived", Snippet: "latest",
+			LastReadWatermarkTimestampMs: noticeMs(18), LastActivityTimestampMs: noticeMs(20),
+		}}})
+		if chat, ok := target.chats.chatByKey(555); !ok || chat.Preview != "latest" {
+			t.Fatal("the newer preview was missing before import")
+		}
+		importAll(t, target, exportAll(t, source))
+		check := func(when string) {
+			chat, ok := target.chats.chatByKey(555)
+			if chat.Preview != "latest" {
+				t.Errorf("%s with %s history: the newer preview was replaced", when, history)
+			}
+			if !ok || !chat.Archived || !chat.Unread || chat.ReadAt != noticeMs(18) || chat.At.UnixMilli() != noticeMs(20) ||
+				target.chats.hasMessage(555, "ordinary") || target.chats.hasMessage(555, "between") != (history != "empty") {
+				t.Errorf("%s with %s history: the list state or remaining messages were wrong", when, history)
+			}
+		}
+		check("after import")
+		reopenBackupTarget(t, target)
+		check("after restart")
+	}
+}
+
+func TestBackupDeletionDropsTheOldPreviewWhenActivityRunsAhead(t *testing.T) {
+	pages := exportAll(t, backupAfterDeletion(t))
+	for _, gap := range []int64{600, 10000} {
+		target, _ := backupAdapter(t, t.TempDir(), backupViewer)
+		rows := ordinaryRows()
+		rows.LSUpsertMessage[0].TimestampMs = noticeMs(10)
+		rows.LSDeleteThenInsertThread[0].LastActivityTimestampMs = noticeMs(10) + gap
+		rows.LSDeleteThenInsertThread[0].Snippet = "ordinary history"
+		target.applyTable(context.Background(), rows)
+		importAll(t, target, pages)
+		backupRelogin(target)
+		// A small gap is normal for the deleted message. A later list entry stays without the old words.
+		if chat, listed := target.chats.chatByKey(555); listed != (gap == 10000) || chat.Preview != "" {
+			t.Errorf("activity ahead by %d ms: listed=%t preview=%t", gap, listed, chat.Preview != "")
+		}
+	}
+}
+
 func TestBackupExportPagesAreBoundedConsistentAndComplete(t *testing.T) {
 	ctx := context.Background()
 	budget, limit := backupPageBudget, backupUnitLimit
