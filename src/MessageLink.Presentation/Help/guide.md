@@ -493,6 +493,8 @@ Press <kbd>Ctrl+N</kbd> for **New chat**. Type a name, number or handle. <kbd>Ba
 
 Windows notifications work while Message Link runs, including in the tray. Change [notification settings](#settings-notifications) per service.
 
+In Android's notification settings for Message Link, you can turn off **Messages** and leave **Missed calls** and **Voicemail** on.
+
 ### What a notification offers {#notification-actions}
 
 Click to open the chat in its current window. **Mute** lasts until you unmute. **Remind me in 1 hour** pauses alerts for that chat.

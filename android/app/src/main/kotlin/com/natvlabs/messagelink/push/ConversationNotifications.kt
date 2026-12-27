@@ -164,6 +164,9 @@ internal enum class Kind(val channel: String, val title: String, val description
     /** Whether its notification offers Reply: a call or voicemail is Google Voice's own record of it, which takes no message. */
     val replies: Boolean get() = this == Message
 
+    fun allowed(appAllowed: Boolean, channelEnabled: (String) -> Boolean): Boolean =
+        appAllowed && channelEnabled(channel)
+
     companion object {
         fun of(push: PushMessage) = when (push.callKind) { "missed" -> Missed; "voicemail" -> Voicemail; else -> Message }
     }

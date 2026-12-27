@@ -41,13 +41,15 @@ object Notifications {
     // On a line of the phone's own (note): a reply that did not plainly go.
     private const val UNSETTLED = "unsettled"
 
-    /**
-     * Whether Android lets the app show notifications: the permission from Android 13 (below it the permission does not exist, and asking for it reads as
-     * refused), and the person not having turned them, or the conversations' channel, off.
-     */
-    fun allowed(context: Context): Boolean = NotificationManagerCompat.from(context).areNotificationsEnabled() &&
-        (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
-        context.getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+    /** Settings and notices on Messages use the default. Calls and voicemail each have their own channel. */
+    internal fun allowed(context: Context, kind: Kind = Kind.Message): Boolean {
+        // Before Android 13, asking for POST_NOTIFICATIONS always reads as refused.
+        val appAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+        return kind.allowed(appAllowed) { channel ->
+            context.getSystemService(NotificationManager::class.java).getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE
+        }
+    }
 
     /** A secret of this installation's that the app's own notifications and shortcuts carry: an open without it came from another app. */
     fun openToken(context: Context): String {
@@ -116,14 +118,10 @@ object Notifications {
         override fun tell(chatId: String, words: String) =
             plain(context, chatId, titleOf(context, chatId), words, ConversationNotifications.REPLY_TAG, silent = false)
 
-        // A category the person turned off in Android's settings shows nothing.
-        override fun allows(kind: Kind): Boolean {
-            if (!allowed(context)) return false
-            ensureChannel(context)
-            return context.getSystemService(NotificationManager::class.java).getNotificationChannel(kind.channel)?.importance != NotificationManager.IMPORTANCE_NONE
-        }
+        override fun allows(kind: Kind) = allowed(context, kind)
 
         override fun ready(push: PushMessage, kind: Kind): () -> Unit {
+            ensureChannel(context)
             // A reaction belongs beside the messages, with no reply or read action on the outgoing target.
             if (push.kind == "reaction") {
                 val called = com.natvlabs.messagelink.live.OfflineInbox.read(context).called(push)
@@ -243,7 +241,7 @@ object Notifications {
     // [silent]: in the shade as ever, without a sound or a heads-up (the person is at a PC that shows it).
     private fun post(context: Context, chatId: String, style: NotificationCompat.MessagingStyle, shortcut: String, messageId: String?, alert: Boolean, silent: Boolean = false,
         kind: Kind = Kind.Message) {
-        if (!allowed(context)) return
+        if (!allowed(context, kind)) return
         val tag = NotificationIdentity.tag(kind.tag, chatId)
         val open = openIntent(context, chatId, tag)
         val device = runCatching { com.natvlabs.messagelink.live.ServerStore(context).read()?.deviceId }.getOrNull()

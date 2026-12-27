@@ -14,7 +14,7 @@ class ConversationNotificationsTest {
     private val other = "gvoice:3"
     private val merges = Merges(mapOf("merge:a" to listOf(google, messenger)))
 
-    private class FakeShade(var off: Set<Kind> = emptySet()) : Shade {
+    private class FakeShade(var off: Set<String> = emptySet(), val appAllowed: Boolean = true) : Shade {
         val shown = LinkedHashMap<String, Long>()
         /** The phone's own line in a notification: a reply, or what became of it. */
         val own = HashMap<String, Shade.Line>()
@@ -25,7 +25,7 @@ class ConversationNotificationsTest {
             shown.mapValues { (tag, at) -> listOf(Shade.Line(at)) + listOfNotNull(own[tag]) }
         }.also { looked() }
         override fun cancel(tag: String) { synchronized(shown) { shown.remove(tag); own.remove(tag) } }
-        override fun allows(kind: Kind) = kind !in off
+        override fun allows(kind: Kind) = kind.allowed(appAllowed) { it !in off }
         /** What was added to a message notification that is up, and what was said in a notice of its own. */
         val noted = mutableListOf<String>()
         val told = mutableListOf<Pair<String, String>>()
@@ -60,7 +60,7 @@ class ConversationNotificationsTest {
 
     @Test
     fun `reactions respect the message channel and open chat and clear with the conversation`() {
-        val shade = FakeShade(setOf(Kind.Message))
+        val shade = FakeShade(setOf("messages"))
         val notifications = ConversationNotifications(shade, merges) { it == google }
         val reaction = push(messenger).copy(kind = "reaction")
         assertEquals(ConversationNotifications.Posted.Off, notifications.posted(reaction))
@@ -305,9 +305,29 @@ class ConversationNotificationsTest {
         }
     }
 
+    private fun postedKinds(shade: FakeShade): List<Kind> {
+        val notifications = ConversationNotifications(shade, Merges.none)
+        notifications.posted(push(other))
+        notifications.posted(push(other, callKind = "missed"))
+        notifications.posted(push(other, callKind = "voicemail"))
+        return shade.posted.map { it.second }
+    }
+
+    @Test
+    fun `turning off one channel leaves the other two on`() {
+        assertEquals(listOf(Kind.Missed, Kind.Voicemail), postedKinds(FakeShade(off = setOf("messages"))))
+        assertEquals(listOf(Kind.Message, Kind.Voicemail), postedKinds(FakeShade(off = setOf("missed-calls"))))
+        assertEquals(listOf(Kind.Message, Kind.Missed), postedKinds(FakeShade(off = setOf("voicemail"))))
+    }
+
+    @Test
+    fun `blocking app notifications silences every channel`() {
+        assertTrue(postedKinds(FakeShade(appAllowed = false)).isEmpty())
+    }
+
     @Test
     fun `a conversation open on screen posts nothing, and a turned-off category shows nothing`() {
-        val shade = FakeShade(off = setOf(Kind.Missed))
+        val shade = FakeShade(off = setOf("missed-calls"))
         val notifications = ConversationNotifications(shade, merges, onScreen = { it == google })
         assertEquals(ConversationNotifications.Posted.OnScreen, notifications.posted(push(google)))
         assertEquals(ConversationNotifications.Posted.Off, notifications.posted(push(messenger, callKind = "missed")))
