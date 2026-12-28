@@ -1008,7 +1008,7 @@ private suspend fun forward(store: InboxStore, message: Message, body: Body.Phot
     val context: Context = store.getApplication()
     onForwarding()
     val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
-    store.receiveShare(ownWordsOf(message)?.takeUnless(::isShortened).orEmpty()) { listOf(uri) }
+    store.receiveShare(ownWordsOf(message)?.takeUnless(::isShortened).orEmpty()) { com.natvlabs.messagelink.TakenIn(listOf(uri), vouched = listOf(uri)) }
     return null
 }
 

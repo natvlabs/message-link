@@ -82,7 +82,8 @@ class OpenRequestLineTest {
         val read = mutableListOf<String>()
         val handed = mutableListOf<String>()
         fun share(words: String, reading: suspend () -> Unit = {}) = InboxStore.Shared(words, emptyList(), null).let { shared ->
-            suspend { reading(); read += words; shared.takeIf { words.isNotEmpty() } }
+            val turn: suspend ((() -> KeptShare) -> Unit) -> InboxStore.Shared? = { reading(); read += words; shared.takeIf { words.isNotEmpty() } }
+            turn
         }
         val shares = SharesInTurn(this)
         shares.add(share("Photo") { photo.await() }) { delay(10); handed += it.text }
@@ -167,6 +168,21 @@ class OpenRequestLineTest {
         assertTrue(unplaced.make(photo, CoroutineScope(coroutineContext + asking), { awaitCancellation() }, { error("placed") }))
         asking.cancel()
         assertTrue(unplaced.settle(photo))
+    }
+
+    // Nothing in it could be read: no group is made for it, whatever a form offers, and closing it lets the next be asked about.
+    @Test fun noGroupIsMadeForAShareWithNothingInIt() = runTest(UnconfinedTestDispatcher()) {
+        val clip = InboxStore.Shared("", emptyList(), "clip.mp4 is too large to send from here.")
+        val unplaced = UnplacedShares()
+        unplaced.add(clip)
+        unplaced.asked(clip)
+        assertFalse(unplaced.make(clip, this, { error("a group") }, { error("placed") }))
+        assertEquals(null, unplaced.making(clip))
+        assertTrue(unplaced.settle(clip))
+        val photo = com.natvlabs.messagelink.model.OutgoingFile("photo.jpg", "image/jpeg", ByteArray(4))
+        assertTrue(InboxStore.Shared(" ", emptyList(), "Not read.").isEmpty)
+        assertFalse("some of it can go", InboxStore.Shared("", listOf(photo), "Not read.").isEmpty)
+        assertFalse(InboxStore.Shared("Look", emptyList(), "Not read.").isEmpty)
     }
 
     // Another conversation can be asked for between the row being found and the opening: the second must not open, or have its words filed, as the first.

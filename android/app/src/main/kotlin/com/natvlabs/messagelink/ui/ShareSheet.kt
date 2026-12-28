@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -29,15 +31,24 @@ import com.natvlabs.messagelink.ui.theme.Grid
 /**
  * Sharing into Message Link: which conversation it goes to (ConversationTargets), with a search, or a new group made for it here (NewGroup, as New chat
  * makes one, but made by the store, which opens it with the share); what was shared then waits in that conversation's composer until Send. Nothing is sent
- * from here. A group that was not made, or may have been, leaves the share here.
+ * from here. A group that was not made, or may have been, leaves the share here. One with nothing in it to send only says why.
  */
 @Composable
 fun ShareSheet(store: InboxStore, shared: InboxStore.Shared, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    LaunchedEffect(Unit) { store.shareAsked(shared) }
+    if (shared.isEmpty) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Can't send this") },
+            text = { Text(shared.problem.orEmpty()) },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        )
+        return
+    }
     val state = rememberSaveable(saver = NewChatState.Saver) { NewChatState() }
     val query = state.query
     // Asked for only on the way to a group, so an ordinary share asks no account anything.
     val directories = rememberDirectories(store, wanted = state.group) { it.groups != null }
-    LaunchedEffect(Unit) { store.shareAsked(shared) }
     // Read from the store, so a sheet rebuilt meanwhile (a change of theme) is as busy as the one that asked, and hears what it came to.
     val group = store.groupFor(shared)
     fun busy() = store.groupFor(shared).let { it != null && it.outcome == null }
@@ -88,5 +99,5 @@ internal fun what(shared: InboxStore.Shared): String {
         else -> "${files.size} files"
     }
     val text = shared.text.takeIf { it.isNotBlank() }?.let { if (it.startsWith("http")) "a link" else "some words" }
-    return listOfNotNull(things, text).joinToString(" and ").replaceFirstChar { it.uppercase() }.ifEmpty { "Nothing could be read." }
+    return listOfNotNull(things, text).joinToString(" and ").replaceFirstChar { it.uppercase() }
 }

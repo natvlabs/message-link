@@ -3,6 +3,7 @@ package com.natvlabs.messagelink
 import android.content.ContentResolver
 import android.net.Uri
 import android.os.Build
+import com.natvlabs.messagelink.model.OutgoingFile
 
 /** A shared file's address as [ShareIntake] reads it: a Uri's parts, so the rule also runs on the PC's JVM, where android.net.Uri has no body. */
 internal data class SharedAddress(val scheme: String?, val authority: String?, val folder: String?) {
@@ -21,6 +22,17 @@ internal interface SharedFileFacts {
 
     /** Whether the file is a MediaStore row this app made (the viewer's Save), which this app reads as its owner without any grant. */
     fun savedHere(): Boolean
+}
+
+/**
+ * The files of a share taken in, in the order they came, and how many were [refused] before there were enough of them ([ShareIntake.kept]). [vouched]: those
+ * whose sender Android said could read them.
+ */
+class TakenIn<out T>(val files: List<T>, val refused: Int = 0, val vouched: List<T> = emptyList())
+
+/** [facts], with [yes] told when the sender could read the file: it can't be asked again once Android has ended the app ([KeptShare.vouched]). */
+internal class Vouching(private val facts: SharedFileFacts, private val yes: () -> Unit) : SharedFileFacts by facts {
+    override fun senderReads() = facts.senderReads().also { if (it) yes() }
 }
 
 /**
@@ -44,8 +56,47 @@ internal object ShareIntake {
      * back without checking its items, so anything in it that isn't a Uri is dropped here, as a refused file is. Stops once [enough] are kept, so files
      * past those are never asked about.
      */
-    fun kept(offered: List<*>, ownAuthority: String, sdk: Int, enough: Int, facts: (Uri) -> SharedFileFacts): List<Uri> =
-        offered.asSequence().filterIsInstance<Uri>().filter { uri -> keeps(SharedAddress.of(uri), ownAuthority, sdk, facts(uri)) }.take(enough).toList()
+    fun kept(offered: List<*>, ownAuthority: String, sdk: Int, enough: Int, facts: (Uri) -> SharedFileFacts): TakenIn<Uri> {
+        val vouched = ArrayList<Uri>()
+        val taken = sorted(offered.map { it as? Uri }, enough) { uri -> keeps(SharedAddress.of(uri), ownAuthority, sdk, Vouching(facts(uri)) { vouched += uri }) }
+        return TakenIn(taken.files, taken.refused, vouched)
+    }
+
+    /** [kept]'s files and count, by [keeps]; null is an item that is no file. */
+    fun <T : Any> sorted(offered: List<T?>, enough: Int, keeps: (T) -> Boolean): TakenIn<T> {
+        val files = ArrayList<T>()
+        var refused = 0
+        for (file in offered) {
+            if (files.size == enough) break
+            if (file != null && keeps(file)) files += file else refused++
+        }
+        return TakenIn(files, refused)
+    }
+
+    /**
+     * A share's words and [taken] files as they wait to be placed, the files as [read] finds them, with a word for any that were refused; null when nothing
+     * came at all.
+     */
+    suspend fun shared(text: String, taken: TakenIn<Uri>, read: suspend (List<Uri>) -> Pair<List<OutgoingFile>, String?>): InboxStore.Shared? {
+        if (text.isBlank() && taken.files.isEmpty() && taken.refused == 0) return null
+        val (files, problem) = read(taken.files)
+        val said = listOfNotNull(problem, refusal(taken.refused, others = taken.files.isNotEmpty())).joinToString(" ").ifEmpty { null }
+        return InboxStore.Shared(text, files, said, KeptShare(text, taken.files.map { it.toString() }, taken.refused, taken.vouched.map { it.toString() }))
+    }
+
+    /**
+     * What is said of [refused] files, beside [others] that were taken in; null for none. Not which or why, as the app that sent them may have had no right to
+     * them itself.
+     */
+    fun refusal(refused: Int, others: Boolean): String? {
+        val which = when {
+            refused == 0 -> return null
+            others -> "$refused of the files"
+            refused == 1 -> "this file"
+            else -> "these files"
+        }
+        return "Android didn't let Message Link take $which from the other app."
+    }
 
     /** Whether any file of a share is asked about ([asks]): one that isn't can be sorted at once, with no call into Android. */
     fun asksAbout(offered: List<*>, ownAuthority: String, sdk: Int): Boolean =
