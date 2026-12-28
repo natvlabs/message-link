@@ -89,6 +89,50 @@ internal static class GooglePlaceholderChecks
         Console.WriteLine("PASS A Google group message's first stop in a conversation of its own never reaches a client; a new conversation is held until its first message is whole, at most a limit");
         await NothingSentToOneGoneAsync(folder);
         await ConsoleHistoryLeavesGoneOutAsync(folder);
+        await ChosenAgainComesBackAsync(folder);
+    }
+
+    // A conversation deleted on the phone leaves, and comes back when the phone restores it. The same people chosen again
+    // in New chat bring it back too, though the phone still describes it as deleted: opened as described, it would refuse
+    // every send.
+    private static async Task ChosenAgainComesBackAsync(string folder)
+    {
+        var archive = new GoogleArchive(new MessageArchive(Path.Combine(folder, "again.db"), new Protector()));
+        Check(await archive.LoadAsync(NotificationIdentity.ProfileOf("chosen-again-check")!), "the archive did not load");
+        var now = DateTimeOffset.UtcNow;
+        object Described(string id, bool group, bool hidden) =>
+            new { id, title = "Someone", participants = Array.Empty<object>(), preview = "", at = now, unread = false, group, hidden, readOnly = false, outgoingId = "me" };
+        using var backend = NewBackend(archive, answer: (method, _, _) => Task.FromResult<object?>(method switch
+        {
+            "ui.startGroup" => new { outcome = "accepted", chat = Described("again-group", group: true, hidden: true) },
+            "ui.startDirect" => new { outcome = "accepted", chat = Described("again-direct", group: false, hidden: true) },
+            _ => throw new InvalidOperationException("unexpected_response"),
+        }));
+        ContactPerson Someone(string phone) => new(GoogleModels.Account, phone, "Someone", null, phone, null, false);
+
+        foreach (var (id, group, start) in new (string, bool, Func<Task<ChatSummary>>)[]
+        {
+            ("again-direct", false, () => backend.StartDirectAsync(Someone("+15550100"), false)),
+            ("again-group", true, () => backend.CreateGroupAsync(GoogleModels.Account, [Someone("+15550100"), Someone("+15550101")], "")),
+        })
+        {
+            var chatId = "google-direct:" + id;
+            void Phone(bool hidden) => Receive(backend, "chat", JsonSerializer.Serialize(Described(id, group, hidden)));
+            Phone(hidden: false);
+            Phone(hidden: true);
+            Check(archive.Chat(id) is { Hidden: true } && await backend.GetSendPermissionAsync(chatId) is { Allowed: false }, $"{id} was still there after the phone deleted it");
+            Phone(hidden: false);
+            Check(archive.Chat(id) is { Hidden: false } && (await backend.GetSendPermissionAsync(chatId)).Allowed, $"{id} did not come back when the phone restored it");
+            Phone(hidden: true);
+
+            Drain(backend);
+            Check((await Within(start())).Id == chatId);
+            Check((await backend.GetSendPermissionAsync(chatId)).Allowed, $"{id} was opened and refused every send");
+            Check(archive.Chat(id) is { Hidden: false }, $"{id} was saved as gone, so a restart would refuse it");
+            Check(Drain(backend).Any(e => e.Kind == RealtimeKind.ChatChanged && e.ChatId == chatId), $"clients were not told {id} is back");
+        }
+        await archive.FlushAsync();
+        Console.WriteLine("PASS A Google conversation deleted on the phone comes back when the phone restores it, or when the same person or group is chosen again in New chat");
     }
 
     // The console's history leaves out conversations search would not show before counting to its limit, or a deleted
@@ -242,12 +286,14 @@ internal static class GooglePlaceholderChecks
         private Task<byte[]> Refuse() { Refused = true; throw new System.Security.Cryptography.CryptographicException("unavailable"); }
     }
 
-    private static GoogleMessagesBackend NewBackend(GoogleArchive archive, IAccessTokenStore? tokens = null)
+    private static GoogleMessagesBackend NewBackend(GoogleArchive archive, IAccessTokenStore? tokens = null,
+        Func<string, JsonElement, CancellationToken, Task<object?>>? answer = null)
     {
         var backend = new GoogleMessagesBackend(archive, tokens ?? new FakeTokens(null), new PrivateState(new MemoryState(), new FakeTokens(null)), new Protector());
-        // Connected as a connect leaves it: a current helper, marked ready. The stand-in refuses whatever it is asked,
-        // so a send that went ahead fails as some other failure than the refusal these checks look for.
-        var standIn = HelperConnection.Over(new FakeHelperProcess((_, _, _) => throw new InvalidOperationException("unexpected_response")), "gmessages-helper");
+        // Connected as a connect leaves it: a current helper, marked ready. Without an answer given, the stand-in
+        // refuses whatever it is asked, so a send that went ahead fails as some other failure than the refusal these
+        // checks look for.
+        var standIn = HelperConnection.Over(new FakeHelperProcess(answer ?? ((_, _, _) => throw new InvalidOperationException("unexpected_response"))), "gmessages-helper");
         StandIns.Add(standIn);
         backend.Helper.Adopt(standIn, default);
         Check(backend.Helper.MarkReady(standIn), "the stand-in did not connect the backend");

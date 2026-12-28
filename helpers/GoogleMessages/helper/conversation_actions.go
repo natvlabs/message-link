@@ -20,9 +20,10 @@ func chatArchived(c *gmproto.Conversation) bool {
 	return c.GetStatus() == gmproto.ConversationStatus_ARCHIVED || c.GetStatus() == gmproto.ConversationStatus_KEEP_ARCHIVED
 }
 
-// Deleted conversations leave the conversation list.
+// Deleted conversations leave the conversation list, and so do those in the phone's Trash folder until it restores them.
+// Upstream's connector (chatsync.go) treats the two alike. The trash status has not been observed from a real phone here.
 func chatHidden(c *gmproto.Conversation) bool {
-	return c.GetStatus() == gmproto.ConversationStatus_DELETED
+	return c.GetStatus() == gmproto.ConversationStatus_DELETED || c.GetStatus() == gmproto.ConversationStatus_TRASH_FOLDER
 }
 
 // What Google's Spam & blocked folder holds, listed only in the Spam view.

@@ -41,9 +41,6 @@ internal sealed partial class GoogleMessagesBackend : IGroupBackend
             throw HelperFailure.Failed(failure, code => GoogleReadFailure.Map(code).Sentence,
                 _ => Sentence.Of("The group may have been created. Check your conversations before trying again."));
         }
-        SetChat(chat);
-        ArchiveChats([chat]);
-        Publish(new(RealtimeKind.ChatChanged, Models.Qualify(chat.Id)));
-        return Models.Map(chat);
+        return OpenChosen(chat);
     }
 }

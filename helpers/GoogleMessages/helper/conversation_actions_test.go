@@ -97,6 +97,7 @@ func TestChatFolderFlags(t *testing.T) {
 		gmproto.ConversationStatus_ACTIVE: {false, false, false}, gmproto.ConversationStatus_ARCHIVED: {true, false, false},
 		gmproto.ConversationStatus_KEEP_ARCHIVED: {true, false, false}, gmproto.ConversationStatus_DELETED: {false, true, false},
 		gmproto.ConversationStatus_SPAM_FOLDER: {false, false, true}, gmproto.ConversationStatus_BLOCKED_FOLDER: {false, false, true},
+		gmproto.ConversationStatus_TRASH_FOLDER: {false, true, false},
 	} {
 		v := mapChat(&gmproto.Conversation{ConversationID: "c", Status: status})
 		if v.Archived != want[0] || v.Hidden != want[1] || v.Spam != want[2] {
