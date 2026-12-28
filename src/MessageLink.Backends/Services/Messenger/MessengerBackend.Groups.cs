@@ -29,7 +29,7 @@ internal sealed partial class MessengerBackend : IGroupBackend
     public Task<GroupOptions> GetGroupOptionsAsync(string accountId, CancellationToken cancellationToken = default)
         => Task.FromResult(accountId == Models.Account && helper is not null
             ? new GroupOptions(true, $"Choose one person to start a chat, or several for a group. A new group is an ordinary Messenger group, not an end-to-end encrypted one.",
-                Maximum: GroupMaximum, NameAllowed: true, NameMaximum: GroupNameMaximum)
+                Maximum: GroupMaximum, NameAllowed: true, NameMaximum: GroupNameMaximum, FileBytesMaximum: Limit)
             : new GroupOptions(false, $"Connect Messenger in Settings first."));
 
     public async Task<ChatSummary> CreateGroupAsync(string accountId, IReadOnlyList<ContactPerson> people, string title, CancellationToken cancellationToken = default)

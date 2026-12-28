@@ -14,7 +14,8 @@ internal sealed partial class GoogleMessagesBackend : IGroupBackend
 
     public Task<GroupOptions> GetGroupOptionsAsync(string accountId, CancellationToken cancellationToken = default)
         => Task.FromResult(accountId == Models.Account
-            ? new GroupOptions(true, $"Choose one person to start a chat, or several for a group.", Maximum: GroupMaximum, NameAllowed: true, NameMaximum: GroupNameMaximum)
+            ? new GroupOptions(true, $"Choose one person to start a chat, or several for a group.", Maximum: GroupMaximum, NameAllowed: true, NameMaximum: GroupNameMaximum,
+                FileBytesMaximum: GoogleMediaBackend.Limit)
             : new GroupOptions(false, $"Choose the Google Messages account."));
 
     public async Task<ChatSummary> CreateGroupAsync(string accountId, IReadOnlyList<ContactPerson> people, string title, CancellationToken cancellationToken = default)

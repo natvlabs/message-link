@@ -918,6 +918,7 @@ the client then uses `contacts.startWithMessage`. A new conversation or group is
 | `nameRequired` | boolean | no | A group must be named. |
 | `nameMinimum` | integer | no | The shortest name. |
 | `nameMaximum` | integer | no | The longest name. |
+| `fileBytesMaximum` | integer | no | The largest file a new group takes, in bytes. Absent when the server doesn't say. For a conversation that exists, `attachments.filePermission` decides. |
 
 | Mutation params | Field | Type | Required | Meaning |
 | --- | --- | --- | --- | --- |

@@ -103,6 +103,7 @@ internal static class PickedPersonChecks
             // A group of one person from a conversation and one from search, asked for once, by Instagram's own ids.
             Check((await router.CreateGroupAsync(ids.Account, [Ann(ids.Person("200")), Ann("300")], "Group")).Id == ids.Chat("t4"));
             Check(Texts(One(asked, "ui.createGroup"), "personIds").SequenceEqual(["200", "300"]), "Instagram was not given its own ids for a group");
+            await SaysItsFileLimitAsync(router, backend, ids.Account, ids.Chat("t1"), 25L << 20);
             // The same person twice is refused before anything is asked.
             Check(await RefusedAsync(() => router.CreateGroupAsync(ids.Account, [Ann(ids.Person("200")), Ann("200")], "")));
             Check(asked.Count(call => call.Method == "ui.createGroup") == 1);
@@ -152,6 +153,7 @@ internal static class PickedPersonChecks
 
             Check((await router.CreateGroupAsync(MessengerModels.Account, [Named("fb:200"), Named("300")], "Group")).Id == "messenger:41");
             Check(Texts(One(asked, "ui.startGroup"), "personIds").SequenceEqual(["200", "300"]), "Messenger was not given its own ids for a group");
+            await SaysItsFileLimitAsync(router, backend, MessengerModels.Account, "messenger:40", 25L << 20);
             Check(await RefusedAsync(() => router.CreateGroupAsync(MessengerModels.Account, [Named("fb:200"), Named("200")], "")));
             Check(asked.Count(call => call.Method == "ui.startGroup") == 1);
 
@@ -173,6 +175,14 @@ internal static class PickedPersonChecks
         }
         finally { try { Directory.Delete(root, true); } catch (IOException) { } }
         Console.WriteLine("PASS Messenger makes a group, changes one and opens a conversation by Facebook's own ids, each asked for once");
+    }
+
+    // The file size a group is said to take before it is made is the one its conversations are held to.
+    private static async Task SaysItsFileLimitAsync(IGroupBackend groups, IAttachmentBackend files, string account, string chatId, long most)
+    {
+        Check((await groups.GetGroupOptionsAsync(account)).FileBytesMaximum == most);
+        foreach (var length in new[] { most, most + 1 })
+            Check((await files.GetFilePermissionAsync(chatId, new("clip.mp4", "video/mp4", length, _ => Task.FromResult(Stream.Null)))).Allowed == (length == most), $"a file of {length} bytes");
     }
 
     private static ContactPerson Person(string account, string id) => new(account, id, "Ann", null, null, null, false);

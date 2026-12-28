@@ -70,9 +70,9 @@ internal sealed partial class SampleProvider : IContactBackend, IFrequentContact
 
     public Task<GroupOptions> GetGroupOptionsAsync(string accountId, CancellationToken cancellationToken = default) => Task.FromResult(accountId switch
     {
-        SampleWorld.MessengerAccount => new GroupOptions(true, $"", 2, 250, NameAllowed: true, NameMaximum: 100),
-        SampleWorld.InstagramAccount => new GroupOptions(true, $"", 2, 32, NameAllowed: true, NameMaximum: 100),
-        SampleWorld.GoogleAccount => new GroupOptions(true, $"", 2, 20),
+        SampleWorld.MessengerAccount => new GroupOptions(true, $"", 2, 250, NameAllowed: true, NameMaximum: 100, FileBytesMaximum: SentLimit),
+        SampleWorld.InstagramAccount => new GroupOptions(true, $"", 2, 32, NameAllowed: true, NameMaximum: 100, FileBytesMaximum: SentLimit),
+        SampleWorld.GoogleAccount => new GroupOptions(true, $"", 2, 20, FileBytesMaximum: SentLimit),
         _ => new GroupOptions(false, $"Groups can't be started on Google Voice."),
     });
 

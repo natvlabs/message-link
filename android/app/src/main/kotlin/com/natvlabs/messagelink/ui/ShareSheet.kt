@@ -53,7 +53,7 @@ fun ShareSheet(store: InboxStore, shared: InboxStore.Shared, onPick: (String) ->
     ) {
         BackHandler(enabled = state.group) { if (!making) state.group = false }
         if (state.group) {
-            NewGroup(store, state, directories, about = what(shared), making = making, onBack = { state.group = false }) { accountId, people, title ->
+            NewGroup(store, state, directories, shared = shared, making = making, onBack = { state.group = false }) { accountId, people, title ->
                 if (store.makeGroupFor(shared, accountId, people, title)) state.beginGroup()
             }
             return@ModalBottomSheet
@@ -78,7 +78,7 @@ fun ShareSheet(store: InboxStore, shared: InboxStore.Shared, onPick: (String) ->
 }
 
 // "2 photos and some words", "A link", "notes.pdf".
-private fun what(shared: InboxStore.Shared): String {
+internal fun what(shared: InboxStore.Shared): String {
     val files = shared.files
     val pictures = files.count { it.isPicture }
     val things = when {

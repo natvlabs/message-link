@@ -695,6 +695,8 @@ data class ContactOptions(val canSearch: Boolean = false, val canStart: Boolean 
 data class GroupOptions(
     val allowed: Boolean = false, val reason: String = "", val minimum: Int = 2, val maximum: Int = 250,
     val nameAllowed: Boolean = false, val nameRequired: Boolean = false, val nameMinimum: Int = 0, val nameMaximum: Int = 1000,
+    /** The largest file a new group takes, in bytes; null from a server that does not say (one from before this was sent). */
+    val fileBytesMaximum: Long? = null,
 ) {
     /** Why these people and this name cannot make a group, in the PC's words (GroupOptions.Validate); null when they can. */
     fun refusal(people: List<ContactPerson>, accountId: String, title: String): String? = when {

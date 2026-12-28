@@ -81,6 +81,10 @@ internal static class GoogleRefusalChecks
         await Within(rig.Google.GetChatsAsync());
         var media = new GoogleMediaBackend(rig.Google, new FakeTokens("synthetic"), new MediaDiskCache(Path.Combine(rig.Root, "media.db"), new StateImportChecks.Protector()));
         var photo = new AttachmentFile("photo.jpg", "image/jpeg", 3, _ => Task.FromResult<Stream>(new MemoryStream([1, 2, 3])));
+        // The file size a new group is said to take is the one every conversation is held to.
+        var most = (await rig.Google.GetGroupOptionsAsync(rig.Google.Models.Account)).FileBytesMaximum;
+        Check(most == 50L << 20 && (await media.GetFilePermissionAsync("google-direct:1", photo with { Length = most.Value })).Allowed
+            && !(await media.GetFilePermissionAsync("google-direct:1", photo with { Length = most.Value + 1 })).Allowed, "Google groups name another file limit than the one enforced");
         async Task<Exception?> SendAsync(object answer)
         {
             rig.Answer("ui.sendMedia", () => answer);

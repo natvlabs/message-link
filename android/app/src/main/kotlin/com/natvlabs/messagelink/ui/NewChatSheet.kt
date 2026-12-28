@@ -101,7 +101,7 @@ fun NewChatSheet(store: InboxStore, onPick: (String) -> Unit, onDismiss: () -> U
     }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = sheet, sheetState = rememberWholeSheetState()) {
         if (group) {
-            NewGroup(store, state, loaded, about = null, making = making, onBack = { state.group = false }) { accountId, people, title ->
+            NewGroup(store, state, loaded, shared = null, making = making, onBack = { state.group = false }) { accountId, people, title ->
                 state.beginGroup()
                 making = true
                 scope.launch {
