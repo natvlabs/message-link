@@ -55,15 +55,27 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
 
-/** A batch of deletes: [failed] were asked and not done, [notTried] never asked, as the inbox they were for was gone. */
-internal data class DeleteTally(val failed: Int, val notTried: Int)
+/**
+ * A batch of deletes: [failed] were certainly not done, [notTried] never asked, as the inbox they were for was [gone] or there was no connection. One with no
+ * answer is in neither: it may have gone, and said so itself.
+ */
+internal data class DeleteTally(val failed: Int, val notTried: Int, val gone: Boolean = false) {
+    val notDeleted get() = failed + notTried
+}
 
-/** Deletes [ids] one after another while [still] holds (asked before each); stops at the first that it does not. */
-internal suspend fun deleteInTurn(ids: List<String>, still: () -> Boolean, delete: suspend (String) -> Boolean): DeleteTally {
+/**
+ * Deletes [ids] one after another while [still] holds (asked before each); stops at the first that it does not, and at one refused for want of a connection:
+ * each of the rest would wait as long as that one did, and go late should one come back meanwhile.
+ */
+internal suspend fun deleteInTurn(ids: List<String>, still: () -> Boolean, delete: suspend (String) -> LiveInbox.Deleted): DeleteTally {
     var failed = 0
     for ((i, id) in ids.withIndex()) {
-        if (!still()) return DeleteTally(failed, ids.size - i)
-        if (!delete(id)) failed++
+        if (!still()) return DeleteTally(failed, ids.size - i, gone = true)
+        when (delete(id)) {
+            LiveInbox.Deleted.Done, LiveInbox.Deleted.Unknown -> {}
+            LiveInbox.Deleted.Refused -> failed++
+            LiveInbox.Deleted.Offline -> return DeleteTally(failed + 1, ids.size - i - 1)
+        }
     }
     return DeleteTally(failed, 0)
 }
@@ -1545,8 +1557,11 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         live?.mergeOptions(id) ?: com.natvlabs.messagelink.live.MergeChoices(emptyList(), emptyList())
 
     /** Adds or takes away the person's own [emoji]; with [removeOnly] (the Reactions sheet) it is only ever taken away (LiveInbox.react). */
-    fun react(chatId: String, messageId: String, emoji: String, removeOnly: Boolean = false) {
-        live?.react(chatId, messageId, emoji, removeOnly)
+    fun react(
+        chatId: String, messageId: String, emoji: String, removeOnly: Boolean = false,
+        asked: com.natvlabs.messagelink.protocol.ProtocolSession.Asked = com.natvlabs.messagelink.protocol.ProtocolSession.Asked(),
+    ) {
+        live?.react(chatId, messageId, emoji, removeOnly, asked)
     }
 
     // ---- Faces: the last one kept on the phone shows at once; the server's is read only when its source changed ----
@@ -1651,7 +1666,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
 
     /** Deletes a message for this account or for everyone; false when the service did not take it (it says why). */
     suspend fun deleteMessage(chatId: String, messageId: String, forEveryone: Boolean): Boolean =
-        live?.deleteMessage(chatId, messageId, forEveryone) ?: false
+        live?.deleteMessage(chatId, messageId, forEveryone) == LiveInbox.Deleted.Done
 
     /**
      * Deletes [ids] one after another here rather than on the screen, as [saveEdit] does: leaving the conversation would cancel the one in flight (put back on
@@ -1661,17 +1676,18 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         // The inbox asked, held for the whole batch: the server forgotten or joined again meanwhile, the rest go nowhere (another server's inbox would be
         // asked about this one's messages).
         val inbox = live ?: return
+        val asked = com.natvlabs.messagelink.protocol.ProtocolSession.Asked()
         viewModelScope.launch {
             val at = inbox.locate(chatId, ids)
-            val tally = deleteInTurn(ids, still = { live === inbox }) { id -> inbox.deleteMessage(chatId, id, forEveryone, at[id]) }
+            val tally = deleteInTurn(ids, still = { live === inbox }) { id -> inbox.deleteMessage(chatId, id, forEveryone, at[id], asked) }
             if (tally.notTried > 0) diary("delete batch stopped tried=${ids.size - tally.notTried} not_tried=${tally.notTried}")
             // Gone with its server, nothing is said: the screen it was asked from has gone too.
-            if (!counted || tally.failed == 0 || tally.notTried > 0) return@launch
+            if (!counted || tally.notDeleted == 0 || tally.gone) return@launch
             val n = ids.size
             notices.emit(when {
                 n == 1 -> "The message wasn't deleted."
-                tally.failed == n -> "None of the $n messages were deleted."
-                else -> "${tally.failed} of $n messages weren't deleted."
+                tally.notDeleted == n -> "None of the $n messages were deleted."
+                else -> "${tally.notDeleted} of $n messages weren't deleted."
             })
         }
     }

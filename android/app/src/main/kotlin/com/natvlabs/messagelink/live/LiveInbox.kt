@@ -221,9 +221,16 @@ class LiveInbox(
     /** What the phone shows as read and what each service was told (ReadState), through the session and the shared rows. */
     private val reads = ReadState(
         object : ReadService {
-            override suspend fun canMarkRead(chatId: String) = session.read(Methods.ChatsCanMarkRead, paramsOf(ChatIdParams(chatId))).toString().toBoolean()
-            override suspend fun markRead(chatId: String, messageId: String, explicit: Boolean, wanted: () -> Boolean) =
-                session.markRead(paramsOf(MarkReadParams(chatId, messageId, admitted = true, explicit = explicit)), wanted)
+            override suspend fun canMarkRead(chatId: String, connectBy: Instant?) =
+                session.read(Methods.ChatsCanMarkRead, paramsOf(ChatIdParams(chatId)), connectBy).toString().toBoolean()
+            // One asked for by name goes once the list holds what arrived while there was no connection, or [wanted] could not tell that something had.
+            override suspend fun markRead(chatId: String, messageId: String, explicit: Boolean, connectBy: Instant?, wanted: () -> Boolean): Boolean {
+                if (connectBy != null) kotlinx.coroutines.withTimeoutOrNull(java.time.Duration.between(Instant.now(), connectBy).toMillis()) { catchUp.level() }
+                return session.markRead(paramsOf(MarkReadParams(chatId, messageId, admitted = true, explicit = explicit)), connectBy) {
+                    if (connectBy != null && !catchUp.isLevel) throw com.natvlabs.messagelink.protocol.NoConnectionInTime()
+                    wanted()
+                }
+            }
         },
         object : ReadRows {
             override fun set(key: String, value: JsonElement?) = writer.set(key, value)
@@ -370,10 +377,10 @@ class LiveInbox(
 
     /** The changes a person makes to a conversation or a message (ConversationActions), each asked once through the session. */
     private val actions = ConversationActions(object : ActionPort {
-        override suspend fun <T> change(operationId: String, method: String, params: kotlinx.serialization.json.JsonObject, answer: kotlinx.serialization.DeserializationStrategy<T>, connectBy: Instant?): T =
+        override suspend fun <T> change(operationId: String, method: String, params: kotlinx.serialization.json.JsonObject, answer: kotlinx.serialization.DeserializationStrategy<T>, connectBy: Instant): T =
             session.change(operationId, method, params, answer, connectBy)
-        override suspend fun <T> read(method: String, params: kotlinx.serialization.json.JsonObject, answer: kotlinx.serialization.DeserializationStrategy<T>): T =
-            session.read(method, params, answer)
+        override suspend fun <T> read(method: String, params: kotlinx.serialization.json.JsonObject, answer: kotlinx.serialization.DeserializationStrategy<T>, connectBy: Instant): T =
+            session.read(method, params, answer, connectBy)
     }) { log(it) }
 
     /** Says what a person is told of [this] (nothing for one made), and gives it back. */
@@ -461,14 +468,15 @@ class LiveInbox(
         object : SendLaterPort {
             override suspend fun create(params: ScheduledCreateParams) =
                 session.change(params.clientOpId, Methods.ScheduledCreate, paramsOf(params), ScheduledAnswer.serializer())
-            override suspend fun command(method: String, params: ScheduledCommandParams) =
-                session.change(params.clientOpId, method, paramsOf(params), ScheduledAnswer.serializer())
+            override suspend fun command(method: String, params: ScheduledCommandParams, connectBy: Instant) =
+                session.change(params.clientOpId, method, paramsOf(params), ScheduledAnswer.serializer(), connectBy)
             override suspend fun status(operationId: String) = session.status(operationId)
             override suspend fun upload(file: OutgoingFile): UploadRef {
                 var by = Instant.now().plusMillis(sendWaitMillis)
                 return outgoing.upload(file, { by }) { by = Instant.now().plusMillis(sendWaitMillis) }
             }
-            override suspend fun readWhole(attachment: MessageAttachment) = pixels.readWhole(attachment)
+            override suspend fun readWhole(attachment: MessageAttachment, asked: ProtocolSession.Asked) =
+                pixels.readWhole(attachment) { session.read(Methods.MediaRead, paramsOf(it), MediaChunk.serializer(), asked.connectBy()) }
         },
         object : SendLaterHost {
             override fun publish(why: String) = this@LiveInbox.publish(why)
@@ -1198,7 +1206,7 @@ class LiveInbox(
         if (messages.isEmpty()) return
         if (!catchUp.replaying) typingNotes.landed(chatId, messages)
         val open = gate.inFrontWhile(wanted) ?: return
-        markReadNow(open, explicit = false, wanted)
+        markReadNow(open, wanted = wanted)
         val newest = messages.maxOf { it.timestamp }
         if (summaries[chatId]?.lastActivity?.isBefore(newest) != false) readOnRow[chatId] = wanted
     }
@@ -1219,7 +1227,7 @@ class LiveInbox(
         if (!catchUp.replaying && line != null && (before == null || WholeHistory.order.compare(line, before) > 0)) typingNotes.landed(chatId, listOf(line))
         // A Hermes reply that ends keeps its id and time, so nothing arrives with its end: its row, unread once the reply is whole, says so.
         val wanted = readOnRow.remove(chatId) ?: visible?.takeIf { isHermes(chatId) && change.row.unreadCount > 0 }?.let(gate::stillLooking) ?: return
-        if (gate.onScreen(chatId)) gate.inFrontWhile(wanted)?.let { open -> markReadNow(open, explicit = false, wanted) }
+        if (gate.onScreen(chatId)) gate.inFrontWhile(wanted)?.let { open -> markReadNow(open, wanted = wanted) }
     }
 
     /** The revision of the copy of [chatId] held or kept here, for a push's catch-up to sync from (PushCatchUp). */
@@ -1401,7 +1409,7 @@ class LiveInbox(
         if (pages.isEmpty()) return@launch
         publish(listOf(id), "page_retry")
         log("live history retry read=${pages.count { it != null }} of=${pages.size}")
-        if (looking()) markReadNow(id, explicit = false, looking)
+        if (looking()) markReadNow(id, wanted = looking)
         // The tap brought the pages an opening's look-back had waited for: it looks back now.
         // Only for the visit that tapped: one left and opened again meanwhile looks for itself, and a stale look would end its look as this one's.
         if (pages.all { it != null } && isMerge(id) && looking()) lookBack(id, pagesCame = true, looking, routeLooks.began(id))
@@ -1604,10 +1612,10 @@ class LiveInbox(
     }
 
     // An automatic read of what is open on screen, for the visit on screen now; ReadGate's check before it leaves says whether it goes.
-    private suspend fun readOpen() { visible?.let { open -> markReadNow(open, explicit = false, gate.stillLooking(open)) } }
+    private suspend fun readOpen() { visible?.let { open -> markReadNow(open, wanted = gate.stillLooking(open)) } }
 
     // An automatic read of [id], if it is open on screen with the app in front (ReadGate.inFront).
-    private suspend fun readIfInFront(id: String) { if (gate.inFront(id)) markReadNow(id, explicit = false, gate.stillLooking(id)) }
+    private suspend fun readIfInFront(id: String) { if (gate.inFront(id)) markReadNow(id, wanted = gate.stillLooking(id)) }
 
     // The read the visit on screen owes, once its thread draws its newest messages (ReadGate.readDue); with its copy behind, it is owed until its page comes.
     private suspend fun readOwed() { if (gate.readDue()) readOpen() }
@@ -1651,24 +1659,37 @@ class LiveInbox(
      * Mark all read: each of [ids], as the list shows them, asked for by name and read up to its newest message, one after another with a pause wherever a
      * service is told, as a burst of read markers is what they watch for. Instagram's conversations stay as they are, in a merge too, unless it is read
      * privately and so told nothing: it has no account-wide pace for markers, so a backlog would go to it back to back (the PC's ConsoleReadAll). The
-     * person is told when that left something unread. One with something new since it was asked for stays unread too.
+     * person is told when that left something unread. One with something new since it was asked for stays unread too, and so does the rest once there is
+     * no connection to tell a service on ([readEach]).
      */
     fun markAllRead(ids: List<String>) = scope.launch {
         if (readingAll) return@launch
         readingAll = true
         try {
             fun leaves(chatId: String) = serviceOf(chatId) == Service.Instagram && !readsPrivately(Service.Instagram)
-            fun newest(id: String) = membersOf(id).mapNotNull { summaries[it]?.lastActivity }.maxOrNull()
             if (ids.any { id -> stillUnread(membersOf(id).filter(::leaves)) }) noticeFlow.tryEmit(INSTAGRAM_LEFT_OUT)
-            val asked = ids.map { it to newest(it) }
-            for ((id, at) in asked) {
-                val members = membersOf(id).filterNot(::leaves)
-                if (members.isEmpty() || newest(id) != at) continue
-                markReadNow(id, explicit = true, leaves = ::leaves)
-                if (members.any { member -> serviceOf(member)?.let { !readsPrivately(it) } == true }) delay(READ_PACE_MS)
-            }
+            readEach(ids, ::leaves)
         } finally {
             readingAll = false
+        }
+    }
+
+    /**
+     * Reads each of [ids] by name, up to its newest message as it was when they were asked for: one with something newer is left, as the person has not seen
+     * it and a service may take it in too (Google Voice keeps one read state for a whole conversation). With no connection in time to tell a service on, the
+     * run ends there and says so. [leaves]: a member not read with the rest; [went] hears how many are done.
+     */
+    private suspend fun readEach(ids: List<String>, leaves: (String) -> Boolean = { false }, went: (Int) -> Unit = {}) {
+        fun newest(id: String) = membersOf(id).mapNotNull { summaries[it]?.lastActivity }.maxOrNull()
+        val asked = ProtocolSession.Asked()
+        val upTo = ids.map(::newest)
+        for ((i, id) in ids.withIndex()) {
+            fun unchanged() = newest(id) == upTo[i]
+            if (!membersOf(id).all(leaves) && unchanged()) {
+                if (!markReadNow(id, asked, ::unchanged, leaves)) { noticeFlow.tryEmit(COULD_NOT_READ_ALL); return }
+                if (membersOf(id).any { member -> !leaves(member) && serviceOf(member)?.let { !readsPrivately(it) } == true }) delay(READ_PACE_MS)
+            }
+            went(i + 1)
         }
     }
 
@@ -1688,11 +1709,7 @@ class LiveInbox(
      * server's own check that Voice can take it); [progress] hears how many have gone. What Voice took, as the list then shows it.
      */
     fun markCallRecordsRead(ids: List<String>, progress: (Int) -> Unit = {}) = scope.async {
-        ids.forEachIndexed { i, id ->
-            markReadNow(id, explicit = true)
-            progress(i + 1)
-            delay(READ_PACE_MS)
-        }
+        readEach(ids, went = progress)
         val taken = ids.count { effectiveUnread(summaries[it]) == 0 }
         log("live old calls read asked=${ids.size} taken=$taken")
         taken
@@ -1713,6 +1730,10 @@ class LiveInbox(
         return !plan.isEmpty
     }
 
+    // What [clearOnRead] takes off [id], as it stands: the merge's own row, and each conversation's mark as unread and reminder.
+    private fun clearable(id: String, view: SharedView) =
+        merged(id)?.merge to (membersOf(id) + id).distinct().map { view.preference(it, "MarkedUnread") to view.snooze(it) }
+
     /**
      * [id] was asked for, and is about to open unless it is open already: by another app (a share, an sms: link, the dialer's Message), it is not marked read
      * until [touched]; by the person (a tapped notification or shortcut, a search result), nothing another app did holds it back any more. Said before the
@@ -1732,25 +1753,35 @@ class LiveInbox(
         readIfInFront(id)
     }
 
-    // [leaves]: a member not read with the rest (markAllRead).
-    private suspend fun markReadNow(id: String, explicit: Boolean, wanted: () -> Boolean = { true }, leaves: (String) -> Boolean = { false }) {
+    // [asked]: what one asked for by name is part of; null for an automatic read. [leaves]: a member not read with the rest (markAllRead). False when there was
+    // no connection in time to tell a service on, which only one asked for by name comes to. Where no service took it, its mark as unread and its reminder
+    // are still there.
+    private suspend fun markReadNow(
+        id: String, asked: ProtocolSession.Asked? = null, wanted: () -> Boolean = { true }, leaves: (String) -> Boolean = { false },
+    ): Boolean {
+        val explicit = asked != null
         // An automatic read waits for the page of each member whose copy has not reached the server's newest (ReadGate.waiting, ReadState.begin).
         val waiting = gate.waiting(id, explicit, threadCopy::isStale) { missing(id) }
         if (gate.heldBack(id, explicit)) {
             log("live read held back reason=${if (gate.holds(id)) "outside" else "older"}")
             // One its page would have held back too is not owed: it comes with what the page brings, as without older history over it.
             if (waiting == 0) gate.owe(id)
-            return
+            return true
         }
-        val (left, asked) = membersOf(id).partition(leaves)
-        if (!reads.begin(asked, explicit, waiting)) return
+        val (left, reading) = membersOf(id).partition(leaves)
+        if (!reads.begin(reading, explicit, waiting)) return true
         // With something left unread in it, it is not read as a whole: its marks, its reminder and the read it owes on screen stay.
         val whole = !stillUnread(left)
-        if (whole) gate.readMade(id)
         val view = shared()
+        fun isRead(): Boolean {
+            if (!whole) return false
+            gate.readMade(id)
+            return clearOnRead(id, shared())
+        }
         // Only this conversation's row is drawn again, and only for what changed: the whole list two or three times a read, and once per conversation
         // in Mark all read, would be most of a read's cost.
-        val cleared = whole && clearOnRead(id, view)
+        var cleared = !explicit && isRead()
+        val before = if (explicit) clearable(id, view) else null
         // Asked for by name, the list's own newest line counts: one not read since the last connection is read up to it (ReadState.begin).
         val reader = if (explicit) MergedConversation.Reader.MarkAsRead else MergedConversation.Reader.Opening
         val reached = merged(id)?.reads(reader, threadCopy::messagesOf)
@@ -1759,17 +1790,24 @@ class LiveInbox(
             val service = serviceOf(read.chat.id) ?: return@mapNotNull null
             ReadState.Member(read.chat, service, read.upTo?.id, read.upTo?.timestamp, threadCopy.holds(read.chat.id))
         }
-        // A window opened over it while the read waits holds it back too: still looked at, it is owed.
-        val told = reads.read(members, view, profile, explicit) { wanted() && !gate.heldBack(id, explicit) }
+        // A window opened over it while the read waits holds it back too: still looked at, it is owed. So does a service set to be read privately, or no
+        // longer, on another device meanwhile: it is told only as the person has it now.
+        val told = reads.read(members, view, profile, asked) {
+            wanted() && !gate.heldBack(id, explicit) && members.all { readsPrivately(it.service) == view.readsPrivately(wordOf(it.service)) }
+        }
         if (told.left) {
             if (wanted()) gate.owe(id)
-            return
+            return true
         }
+        // Not one set again meanwhile, here or on another device.
+        if (explicit && told.taken && clearable(id, shared()) == before) cleared = isRead()
         if (cleared || told.redraw) publish(listOf(id), "read")
+        if (told.offline) return false
         // Read in front of the person, so its notification is done with. The server tells a phone in front nothing of a read (it reads the change
         // itself): without this, one shown while away would stay after coming back to the conversation already open.
         if (whole) readOnPhone(id, com.natvlabs.messagelink.push.Merges(mapOf(id to membersOf(id))))
-        else asked.forEach { readOnPhone(it, com.natvlabs.messagelink.push.Merges.none) }
+        else reading.forEach { readOnPhone(it, com.natvlabs.messagelink.push.Merges.none) }
+        return true
     }
 
     /**
@@ -2079,13 +2117,20 @@ class LiveInbox(
 
     /** Opens the conversation with [contact]: the one already here, or a new one the service opens without sending anything; Instagram asks for a first message. */
     suspend fun startDirect(contact: ContactPerson): Started {
+        val asked = ProtocolSession.Asked()
         // One already listed opens straight away, without asking the service.
-        val known = runCatching {
-            session.read(Methods.ContactsFindDirect, paramsOf(FindDirectParams(listOf(contact))), FindDirectResult.serializer()).chats.firstOrNull()
-        }.getOrNull()
+        val known = try {
+            session.read(Methods.ContactsFindDirect, paramsOf(FindDirectParams(listOf(contact))), FindDirectResult.serializer(), asked.connectBy()).chats.firstOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: com.natvlabs.messagelink.protocol.NoConnectionInTime) {
+            return Started.Failed(COULD_NOT_START)
+        } catch (e: Exception) {
+            null
+        }
         if (known != null) return opened(known)
         val params = { operation: String -> paramsOf(StartDirectParams(operation, contact, allowInvite = false)) }
-        return when (val outcome = actions.run(ConversationActions.StartDirect, Methods.ContactsStartDirect, params, ChatSummary.serializer())) {
+        return when (val outcome = actions.run(ConversationActions.StartDirect, Methods.ContactsStartDirect, params, ChatSummary.serializer(), asked = asked)) {
             // Opened with no answer to say which conversation: it is in the list.
             is ActionOutcome.Done -> outcome.answer?.let { opened(it) } ?: Started.Unsure(START_UNKNOWN)
             is ActionOutcome.Refused ->
@@ -2110,8 +2155,7 @@ class LiveInbox(
     }
 
     /**
-     * Makes a group, seen by everyone in it at once; made once, never asked again: a lost answer may mean it was made. With no connection in a few seconds
-     * it is not asked for at all, rather than made whenever one comes back.
+     * Makes a group, seen by everyone in it at once; made once, never asked again: a lost answer may mean it was made.
      */
     suspend fun createGroup(accountId: String, people: List<ContactPerson>, title: String): Started = lasting("group:$accountId:" + people.map(GroupPeople::key).sorted().joinToString(",")) {
         val params = { operation: String -> paramsOf(GroupCreateParams(operation, accountId, people.map(GroupPeople::native), title.trim())) }
@@ -2314,16 +2358,21 @@ class LiveInbox(
         }
     }
 
+    /** What became of deleting a message: done, certainly not ([Offline] with no connection to ask on in time), or perhaps ([Unknown], never asked again). */
+    enum class Deleted { Done, Refused, Offline, Unknown }
+
     /**
-     * Deletes [messageId] in what the list shows as [id], for this account or for everyone (messages.delete), once under its own operation; false, with
-     * words saying why, when the service did not take it or did not say. Taken off here at once only for this account: for everyone, the service's own
+     * Deletes [messageId] in what the list shows as [id], for this account or for everyone (messages.delete), once under its own operation, as part of
+     * [asked]; words say why when the service did not take it or did not say. Taken off here at once only for this account: for everyone, the service's own
      * copy says it was deleted.
      */
-    suspend fun deleteMessage(id: String, messageId: String, forEveryone: Boolean, at: Located? = null): Boolean = withContext(confined) {
+    suspend fun deleteMessage(
+        id: String, messageId: String, forEveryone: Boolean, at: Located? = null, asked: ProtocolSession.Asked = ProtocolSession.Asked(),
+    ): Deleted = withContext(confined) {
         val real = realOf(at?.messageId ?: messageId)
         val chatId = at?.chatId ?: holderOf(id, real)
         log("live delete everyone=$forEveryone found=${chatId != null}")
-        chatId ?: return@withContext false
+        chatId ?: return@withContext Deleted.Refused
         // Shown at once: gone for this account, or drawn deleted for everyone as a service that keeps the row draws it. A refusal, no answer or a cut-short
         // call puts the message back as it was, and the server's copy says from there; one with no answer is never asked again.
         val before = threadCopy.messagesOf(chatId)?.firstOrNull { it.id == real }
@@ -2344,11 +2393,15 @@ class LiveInbox(
             },
         )
         val params = { operation: String -> paramsOf(DeleteParams(operation, chatId, real, forEveryone)) }
-        val outcome = actions.run(ConversationActions.DeleteMessage, Methods.MessagesDelete, params, kotlinx.serialization.json.JsonElement.serializer(), shown).said()
-        if (outcome !is ActionOutcome.Done) return@withContext false
-        if (!forEveryone) editShown(chatId) { messages -> messages.filter { it.id != real } }
-        publish("delete")
-        true
+        when (val outcome = actions.run(ConversationActions.DeleteMessage, Methods.MessagesDelete, params, kotlinx.serialization.json.JsonElement.serializer(), shown, asked).said()) {
+            is ActionOutcome.Done -> {
+                if (!forEveryone) editShown(chatId) { messages -> messages.filter { it.id != real } }
+                publish("delete")
+                Deleted.Done
+            }
+            is ActionOutcome.Refused -> if (outcome.offline) Deleted.Offline else Deleted.Refused
+            is ActionOutcome.Unknown -> Deleted.Unknown
+        }
     }
 
     /** What a message offers (ConversationActions.messageOffers): reply, and which reactions can be added or taken away. Null when it cannot be asked now. */
@@ -2365,12 +2418,15 @@ class LiveInbox(
     /**
      * Adds or takes away the person's own [emoji] on a message: shown at once, as the service's own copy will show it. [removeOnly] (the Reactions sheet's
      * tap) takes it away or does nothing: a second tap on a row still showing, answered with options read after the first removal went, would add it back.
+     * [asked]: the tap, where something was asked for it already.
      */
-    fun react(id: String, messageId: String, emoji: String, removeOnly: Boolean = false) = scope.launch {
+    fun react(
+        id: String, messageId: String, emoji: String, removeOnly: Boolean = false, asked: ProtocolSession.Asked = ProtocolSession.Asked(),
+    ) = scope.launch {
         if (missingPages(id)) return@launch
         val real = realOf(messageId)
         val chatId = holderOf(id, real) ?: return@launch
-        val options = actions.reactionOffers(chatId, real) ?: return@launch
+        val options = actions.reactionOffers(chatId, real, asked) ?: run { noticeFlow.tryEmit(COULD_NOT_REACT); return@launch }
         // Only what the message offers: unknown is unavailable (a reaction a route cannot carry would reach the person as a text).
         // The person's own is taken away as the service wrote it, ❤ for a ❤️ picked.
         val mine = options.own(emoji)
@@ -2379,12 +2435,12 @@ class LiveInbox(
         if (removeOnly && !remove) return@launch
         if (!remove && !options.canAdd(emoji)) return@launch
         val before = messageIn(chatId, real)?.reactions?.map { it.key }.orEmpty()
-        val asked = Reacting(key, remove, before)
-        fun drawnOver() { if (reacting.remove(real, asked)) publish(listOf(chatId), "react") }
+        val reaction = Reacting(key, remove, before)
+        fun drawnOver() { if (reacting.remove(real, reaction)) publish(listOf(chatId), "react") }
         // Lost on the way, it stays drawn: the service's copy says whether it went.
-        val shown = ShownAhead(show = { reacting[real] = asked; publish(listOf(chatId), "react") }, putBack = ::drawnOver, heldWhileUnknown = true)
+        val shown = ShownAhead(show = { reacting[real] = reaction; publish(listOf(chatId), "react") }, putBack = ::drawnOver, heldWhileUnknown = true)
         val params = { operation: String -> paramsOf(ReactParams(operation, chatId, real, key, remove)) }
-        val outcome = actions.run(ConversationActions.React, Methods.MessagesReact, params, kotlinx.serialization.json.JsonElement.serializer(), shown)
+        val outcome = actions.run(ConversationActions.React, Methods.MessagesReact, params, kotlinx.serialization.json.JsonElement.serializer(), shown, asked)
         if (outcome is ActionOutcome.Refused) {
             noticeFlow.tryEmit(outcome.words)
             return@launch
@@ -3162,6 +3218,7 @@ class LiveInbox(
         /** Between one read and the next where many are asked for at once (markAllRead, markCallRecordsRead): a few hundred go over a minute or so, not in a burst. */
         const val READ_PACE_MS = 200L
         const val INSTAGRAM_LEFT_OUT = "Instagram was left out. Open an Instagram chat to mark it read."
+        const val COULD_NOT_READ_ALL = "Couldn't mark everything as read. Try again when Message Link Server is connected."
         /** A send that went with no receipt and whose copy has not been seen by then says Not confirmed yet (the PC's last lookup, at 120 s). */
         const val UNCONFIRMED_AFTER_MS = 120_000L
         /** How many copies held are compared with the server's at most ([compareCopies]); CatchUp says how often. */
@@ -3169,7 +3226,7 @@ class LiveInbox(
         const val NOT_READY = "Message Link is still reading your server. Try again in a moment."
         const val CANNOT_MERGE = "These conversations can't be merged."
         const val COULD_NOT_DELETE = "Couldn't delete this message. Try again when Message Link Server is connected."
-        const val COULD_NOT_REACT = "The service didn't take this reaction."
+        const val COULD_NOT_REACT = "Couldn't change this reaction. Try again when Message Link Server is connected."
         /** How long a reaction is drawn before the service's copy shows it; past this, that copy is believed. */
         const val REACTING_MS = 30_000L
         const val DELETE_UNKNOWN = "Message Link Server didn't say whether the message was deleted. Look in the conversation."

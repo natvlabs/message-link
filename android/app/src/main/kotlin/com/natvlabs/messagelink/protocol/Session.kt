@@ -267,12 +267,12 @@ class ProtocolSession(
      * Marks a conversation read (chats.markRead with [params]), only while [wanted] holds: it is asked on each connection immediately before the mark is
      * handed over, so a read decided before a wait for a connection is not made once the person has left. False when it no longer held and nothing was
      * sent. A mark that never left (the connection was being let go) goes on the next connection; one whose answer was lost throws [ConnectionLost] and
-     * is never made again by itself, as a later mark could take in messages that arrived since.
+     * is never made again by itself, as a later mark could take in messages that arrived since. [connectBy] as in [change].
      */
-    suspend fun markRead(params: JsonObject, wanted: () -> Boolean): Boolean {
+    suspend fun markRead(params: JsonObject, connectBy: java.time.Instant? = null, wanted: () -> Boolean): Boolean {
         var failed: Connection? = null
         while (true) {
-            val connection = connectionBy(null, failed)
+            val connection = connectionBy(connectBy, failed)
             if (!wanted()) return false
             try {
                 withTimeout(CALL_SECONDS * 1000) { connection.call(Methods.ChatsMarkRead, params, mutating = true, quick = true) }
@@ -361,6 +361,26 @@ class ProtocolSession(
     /** What became of a change whose answer was lost. A lookup: it never makes or repeats anything. */
     suspend fun status(operationId: String): OpStatus = read(Methods.OpsStatus, paramsOf(OpStatusParams(operationId)), OpStatus.serializer())
 
+    /**
+     * One thing a person asked for, over every call it takes, where nothing shows it waiting: with no connection it is refused in words, rather than done
+     * whenever one comes back, hours after they gave up on it or did it another way. Made as they ask and handed to each call in turn. A send is drawn as
+     * waiting and has its own time.
+     */
+    class Asked(private val now: () -> java.time.Instant = java.time.Instant::now) {
+        private var last = now()
+
+        /**
+         * When the next call gives up waiting for a connection. [NoConnectionInTime] when it comes later than the call before it can have taken: Android froze
+         * the app between the two, and the rest is as late as it would be had it waited for a connection.
+         */
+        fun connectBy(): java.time.Instant {
+            val at = now()
+            if (at.isAfter(last.plusSeconds(ASKED_SECONDS + CHANGE_SECONDS))) throw NoConnectionInTime()
+            last = at
+            return at.plusSeconds(ASKED_SECONDS)
+        }
+    }
+
     companion object {
         const val FIRST_DELAY_MS = 250L
         const val MAX_DELAY_MS = 10_000L
@@ -372,6 +392,8 @@ class ProtocolSession(
         const val CHANGE_SECONDS = 90L
         /** The longest the first subscription waits for [resume]: past it the feed starts over, as a phone with nothing kept does. */
         const val RESUME_WAIT_MS = 3_000L
+
+        private const val ASKED_SECONDS = 10L
 
         /** One person's action: a new id each time, never reused for another. */
         fun newOperationId(): String = UUID.randomUUID().toString().replace("-", "")

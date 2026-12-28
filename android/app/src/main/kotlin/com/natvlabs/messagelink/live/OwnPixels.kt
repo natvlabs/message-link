@@ -146,11 +146,11 @@ internal class OwnPixels(private val media: MediaRead, private val log: (String)
         return bytes.toByteArray().also { cachePicture(key, it) }
     }
 
-    /** A scheduled file's bytes whole, as the service handed them over; null when they could not all be read. */
-    suspend fun readWhole(attachment: MessageAttachment): ByteArray? = withContext(Dispatchers.IO) {
+    /** A scheduled file's bytes whole, as the service handed them over, read through [from]; null when they could not all be read. */
+    suspend fun readWhole(attachment: MessageAttachment, from: MediaRead = media): ByteArray? = withContext(Dispatchers.IO) {
         val bytes = java.io.ByteArrayOutputStream()
         try {
-            val total = chunks({ MediaReadParams(attachment, it, MEDIA_CHUNK, save = true) }) { bytes.write(it) } ?: return@withContext null
+            val total = chunks({ MediaReadParams(attachment, it, MEDIA_CHUNK, save = true) }, from = from) { bytes.write(it) } ?: return@withContext null
             if (bytes.size().toLong() < total) null else bytes.toByteArray()
         } catch (e: CancellationException) {
             throw e
@@ -211,11 +211,13 @@ internal class OwnPixels(private val media: MediaRead, private val log: (String)
 
     // The one chunked read: chunks of the params [at] each offset gives, each handed to [take], until all [limit] or less is read. The total the
     // server named, or null when a chunk came empty.
-    private suspend fun chunks(at: (Long) -> MediaReadParams, limit: Long = MEDIA_LIMIT, finished: (String?) -> Unit = {}, take: (ByteArray) -> Unit): Long? {
+    private suspend fun chunks(
+        at: (Long) -> MediaReadParams, limit: Long = MEDIA_LIMIT, finished: (String?) -> Unit = {}, from: MediaRead = media, take: (ByteArray) -> Unit,
+    ): Long? {
         var read = 0L
         var total: Long
         do {
-            val chunk = media.read(at(read))
+            val chunk = from.read(at(read))
             val data = java.util.Base64.getDecoder().decode(chunk.data)
             if (data.isEmpty()) return null
             take(data)

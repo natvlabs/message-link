@@ -820,13 +820,17 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     val liking = remember { HashSet<String>() }
     fun liked(message: Message) {
         if (!liking.add(message.id)) return
+        val tap = com.natvlabs.messagelink.protocol.ProtocolSession.Asked()
         scope.launch {
             try {
-                val options = store.actionOptions(chatId, message) ?: return@launch
+                val options = store.actionOptions(chatId, message) ?: run {
+                    scope.launch { snackbars.showSnackbar(com.natvlabs.messagelink.live.LiveInbox.COULD_NOT_REACT) }
+                    return@launch
+                }
                 // Felt at the double tap itself (MessageContent).
                 val key = likeOf(message.service, options) ?: return@launch
                 OwnReactions.mark(message.id, key)
-                store.react(chatId, message.id, key)
+                store.react(chatId, message.id, key, asked = tap)
             } finally {
                 liking.remove(message.id)
             }

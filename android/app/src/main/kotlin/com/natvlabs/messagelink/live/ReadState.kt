@@ -2,6 +2,7 @@ package com.natvlabs.messagelink.live
 
 import com.natvlabs.messagelink.model.Service
 import com.natvlabs.messagelink.protocol.ChatSummary
+import com.natvlabs.messagelink.protocol.NoConnectionInTime
 import com.natvlabs.messagelink.protocol.ProtocolSession
 import com.natvlabs.messagelink.protocol.ServerRefused
 import com.natvlabs.messagelink.protocol.SharedKeys
@@ -14,17 +15,20 @@ import java.time.Instant
 
 /** The service's side of a read: the inbox's live session, a notification's own connection (NotificationActions), or a recording fake in the checks. */
 interface ReadService {
-    /** Whether the server says [chatId] can be marked read now (chats.canMarkRead). */
-    suspend fun canMarkRead(chatId: String): Boolean
-    /** Tells the service [chatId] is read up to [messageId]: false when [wanted] said no before it left; ServerRefused or IOException when not taken. */
-    suspend fun markRead(chatId: String, messageId: String, explicit: Boolean, wanted: () -> Boolean): Boolean
+    /** Whether the server says [chatId] can be marked read now (chats.canMarkRead). [connectBy] as in [markRead]. */
+    suspend fun canMarkRead(chatId: String, connectBy: Instant?): Boolean
+    /**
+     * Tells the service [chatId] is read up to [messageId], asked for by name when [explicit]: false when [wanted] said no before it left; ServerRefused or
+     * IOException when not taken, NoConnectionInTime with no connection by [connectBy].
+     */
+    suspend fun markRead(chatId: String, messageId: String, explicit: Boolean, connectBy: Instant?, wanted: () -> Boolean): Boolean
 }
 
 /** A read over one connection of its own, as a notification's or the car's Mark as read makes it (NotificationActions). */
 class ConnectionReads(private val connection: com.natvlabs.messagelink.protocol.Connection) : ReadService {
-    override suspend fun canMarkRead(chatId: String) =
+    override suspend fun canMarkRead(chatId: String, connectBy: Instant?) =
         connection.call(com.natvlabs.messagelink.protocol.Methods.ChatsCanMarkRead, com.natvlabs.messagelink.protocol.paramsOf(com.natvlabs.messagelink.protocol.ChatIdParams(chatId))).toString().toBoolean()
-    override suspend fun markRead(chatId: String, messageId: String, explicit: Boolean, wanted: () -> Boolean): Boolean {
+    override suspend fun markRead(chatId: String, messageId: String, explicit: Boolean, connectBy: Instant?, wanted: () -> Boolean): Boolean {
         if (!wanted()) return false
         connection.call(com.natvlabs.messagelink.protocol.Methods.ChatsMarkRead,
             com.natvlabs.messagelink.protocol.paramsOf(com.natvlabs.messagelink.protocol.MarkReadParams(chatId, messageId, admitted = true, explicit = explicit)), mutating = true)
@@ -133,16 +137,21 @@ class ReadState(
     /** One conversation a Mark as read from a notification or the car tells ([readAsked]), up to [messageId]: for a merge, each member with something to tell. */
     data class Ask(val chatId: String, val messageId: String)
 
-    /** How a read ended:[redraw] the conversation once more; [left] the person left before it went, and nothing after it is done. */
-    class Told(val redraw: Boolean, val left: Boolean)
+    /**
+     * How a read ended: [redraw] the conversation once more; [left] the person left before it went, or it was [offline] too long, and nothing after it is done;
+     * [taken] nothing that was unread was turned down.
+     */
+    class Told(val redraw: Boolean, val left: Boolean, val offline: Boolean = false, val taken: Boolean = !left && !offline)
 
     /**
      * Reads [members] (unread first) up to each one's newest message: shown read here at once, then told to the service, or, where [view] says it is
      * read privately, written as a read-here mark under [profile] for every device. [wanted] is asked again before each call: a read decided before a
-     * wait (the connection, canMarkRead) is not made if the person has left.
+     * wait (the connection, canMarkRead) is not made if the person has left. [asked]: what it is part of, for one asked for by name, which waits only seconds
+     * for a connection: told later, it could take in what arrived meanwhile. An automatic read waits as long as it is [wanted].
      */
-    suspend fun read(members: List<Member>, view: SharedView, profile: String?, explicit: Boolean, wanted: () -> Boolean = { true }): Told {
+    suspend fun read(members: List<Member>, view: SharedView, profile: String?, asked: ProtocolSession.Asked?, wanted: () -> Boolean = { true }): Told {
         var redraw = false
+        var taken = true
         for (member in members.sortedByDescending { unread(it.chat, view) }) {
             val chat = member.chat
             // One already read here is still told once per message while its page is open, as the PC does: the phone's copy can
@@ -167,6 +176,7 @@ class ReadState(
             host.redraw(listOf(chat.id))
             // A read the service did not take is not shown, as on the PC: the row goes back to the service's answer.
             fun notTaken() {
+                if (!alreadyRead) taken = false
                 if (readHere[chat.id] != at) return
                 if (before != null) readHere[chat.id] = before else readHere.remove(chat.id)
                 redraw = true
@@ -182,19 +192,22 @@ class ReadState(
                 continue
             }
             try {
-                if (member.service != Service.GoogleMessages && !service.canMarkRead(chat.id)) { notTaken(); continue }
+                if (member.service != Service.GoogleMessages && !service.canMarkRead(chat.id, asked?.connectBy())) { notTaken(); continue }
                 // Asked again right before the mark leaves, on whichever connection takes it: the person may have left while it waited for one.
-                if (!service.markRead(chat.id, newest, explicit, wanted)) { notTaken(); host.redraw(listOf(chat.id)); return Told(redraw, left = true) }
+                if (!service.markRead(chat.id, newest, explicit = asked != null, asked?.connectBy(), wanted)) { notTaken(); host.redraw(listOf(chat.id)); return Told(redraw, left = true) }
                 if (toldRead.size >= KEPT_READS) toldRead.remove(toldRead.first())
                 toldRead += told
                 trustServiceAfterGrace(chat.id, at, chat.lastActivity ?: at, told, member.service)
             } catch (e: ServerRefused) {
                 notTaken()
+            } catch (e: NoConnectionInTime) {
+                notTaken()
+                return Told(redraw, left = false, offline = true)
             } catch (e: java.io.IOException) {
                 notTaken()
             }
         }
-        return Told(redraw, left = false)
+        return Told(redraw, left = false, taken = taken)
     }
 
     /**
@@ -298,7 +311,7 @@ class ReadState(
             var refused: ServerRefused? = null
             for (ask in asks) {
                 try {
-                    service.markRead(ask.chatId, ask.messageId, explicit = true) { true }
+                    service.markRead(ask.chatId, ask.messageId, explicit = true, connectBy = null) { true }
                 } catch (e: ServerRefused) {
                     refused = refused ?: e
                 }

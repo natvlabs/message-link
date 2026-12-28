@@ -49,14 +49,14 @@ import java.time.Instant
 internal interface SendLaterPort {
     /** scheduled.create under [params]' operation. */
     suspend fun create(params: ScheduledCreateParams): ScheduledAnswer
-    /** One of scheduled.edit, cancel and sendNow ([method]) under [params]' operation. */
-    suspend fun command(method: String, params: ScheduledCommandParams): ScheduledAnswer
+    /** One of scheduled.edit, cancel and sendNow ([method]) under [params]' operation. Unlike a create, nothing draws it waiting: NoConnectionInTime past [connectBy]. */
+    suspend fun command(method: String, params: ScheduledCommandParams, connectBy: Instant): ScheduledAnswer
     /** What the server's journal says became of [operationId] (ops.status). */
     suspend fun status(operationId: String): OpStatus
     /** [file]'s bytes up under a handle, with a send's wait for a connection; thrown when they are not all up. */
     suspend fun upload(file: OutgoingFile): UploadRef
-    /** A scheduled file's bytes whole, as the server holds them; null when they could not all be read. */
-    suspend fun readWhole(attachment: MessageAttachment): ByteArray?
+    /** A scheduled file's bytes whole, as the server holds them, read as part of [asked]; null when they could not all be read. */
+    suspend fun readWhole(attachment: MessageAttachment, asked: ProtocolSession.Asked): ByteArray?
 }
 
 /**
@@ -163,6 +163,7 @@ data class TakenBack(
 internal class SendLater(
     private val port: SendLaterPort, private val host: SendLaterHost, private val store: InboxMemory?, private val scope: CoroutineScope,
     private val log: (String) -> Unit = {}, private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val now: () -> Instant = Instant::now,
 ) {
     private val standIns = java.util.concurrent.ConcurrentHashMap<String, StandIn>()
     private val journal = Journal(port::status, sleep)
@@ -534,15 +535,16 @@ internal class SendLater(
     // A server's row taken back at the rev it was drawn at. Its files are read whole before the edit is asked: the server keeps nothing of a message taken back.
     // One that can't be read leaves it scheduled.
     private suspend fun takeRow(rowId: String): TakenBack? {
+        val asked = ProtocolSession.Asked(now)
         val row = host.row(rowId)
         val read = HashMap<Int, OutgoingFile>()
         for ((place, file) in row?.filesLeft.orEmpty()) {
-            read[place] = fileBack(rowId, place, file) ?: run { host.notice(SCHEDULED_FILES_UNREAD); return null }
+            read[place] = fileBack(rowId, place, file, asked) ?: run { host.notice(SCHEDULED_FILES_UNREAD); return null }
         }
         if (read.isNotEmpty()) log("live scheduled edit files=${read.size}")
         // An edit whose answer was lost is asked of the journal (by command): one it made took the message and its files away, and the files read here are
         // then their only copy.
-        val answer = when (val commanded = command(Methods.ScheduledEdit, rowId, host.rev(rowId))) {
+        val answer = when (val commanded = command(Methods.ScheduledEdit, rowId, host.rev(rowId), asked = asked)) {
             is Commanded.Took -> commanded.answer
             Commanded.Not -> return null
             Commanded.Unknown -> {
@@ -569,10 +571,10 @@ internal class SendLater(
         replyTo?.let { real -> DraftReply(host.shownId(real), preview?.ifBlank { null }, chatId) }
 
     // A scheduled message's file as the composer holds one: from the phone's bytes while it has them, else read whole from the server. Null when it can't be.
-    private suspend fun fileBack(rowId: String, place: Int, file: ScheduledFile): OutgoingFile? {
+    private suspend fun fileBack(rowId: String, place: Int, file: ScheduledFile, asked: ProtocolSession.Asked): OutgoingFile? {
         val key = ScheduledFiles.idOf(rowId, place)
         val bytes = host.bytesOf(key)?.takeIf { it.size.toLong() == file.length }
-            ?: port.readWhole(scheduledAttachment(rowId, place, file))?.takeIf { it.size.toLong() == file.length }
+            ?: port.readWhole(scheduledAttachment(rowId, place, file), asked)?.takeIf { it.size.toLong() == file.length }
             ?: return null
         val video = file.mimeType.startsWith("video/", ignoreCase = true)
         val poster = if (video) host.posterOf(key, bytes) else null
@@ -588,6 +590,7 @@ internal class SendLater(
     // A definite no took nothing, and puts the mark back as it was; any other answer keeps it (the stand-in goes, or waits for the person: Unknown, or done
     // without its words).
     private suspend fun discard(standIn: StandIn, method: String, operation: String): Commanded {
+        val asked = ProtocolSession.Asked(now)
         val before = standIn.mayBeClosed
         standIn.mayBeClosed = true
         // Not written, nothing is asked: asked anyway, an app ended before the answer would find no mark.
@@ -597,7 +600,7 @@ internal class SendLater(
             host.notice(SCHEDULED_COULD_NOT_KEEP)
             return Commanded.Not
         }
-        return command(method, standIn.rowId, 0, operation, retired = true).also {
+        return command(method, standIn.rowId, 0, operation, retired = true, asked = asked).also {
             if (it == Commanded.Not && !before) { standIn.mayBeClosed = false; keep() }
         }
     }
@@ -628,13 +631,15 @@ internal class SendLater(
 
     // One of edit, cancel and send now on the row drawn at [rev], under [operation]. What the server says is in its answer, not an error: changed elsewhere
     // (the replica redraws it), already on its way, or refused in its own words. An answer lost, or one that came and could not be read, is asked of the
-    // server's journal under that same operation, so no caller can forget to. [retired]: a stand-in's discard, where gone already is an answer too.
+    // server's journal under that same operation, so no caller can forget to. [retired]: a stand-in's discard, where gone already is an answer too. [asked]:
+    // what the person asked for, where this is not all of it.
     private suspend fun command(
         method: String, rowId: String, rev: Long, operation: String = ProtocolSession.newOperationId(), retired: Boolean = false,
+        asked: ProtocolSession.Asked = ProtocolSession.Asked(now),
     ): Commanded {
         var journaled = false
         val answer = try {
-            port.command(method, ScheduledCommandParams(operation, rowId, rev))
+            port.command(method, ScheduledCommandParams(operation, rowId, rev), asked.connectBy())
         } catch (e: CancellationException) {
             throw e
         } catch (e: ServerRefused) {

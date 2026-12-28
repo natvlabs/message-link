@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -2236,6 +2237,77 @@ class LiveInboxTest {
         inbox.close()
     }
 
+    /**
+     * What a person asks for with the server gone, and nothing shows as waiting, is refused in seconds with its words, and is never done when the server
+     * comes back, long after they gave up on it. A message already scheduled stays as it was, and a first message asked for again then goes.
+     */
+    @Test
+    fun nothingAskedForOfflineIsDoneLater() = runBlocking {
+        val inbox = LiveInbox(scope, joined(), "0.1-test")
+        inbox.start()
+        val dad = inbox.until("the inbox") { list -> list.any { it.id == "google-direct:dad" } && list.any { it.id == "messenger:tommy" } }.single { it.id == "google-direct:dad" }
+        val tommy = "messenger:tommy"
+        val danielle = "messenger:danielle"
+        val instagram = withTimeout(10_000) { var one = inbox.directoryAccounts().firstOrNull { it.startsWith("instagram:") }; while (one == null) { delay(50); one = inbox.directoryAccounts().firstOrNull { it.startsWith("instagram:") } }; one }
+        val jules = inbox.findContacts(instagram, "jules").single()
+        val google = inbox.directoryAccounts().first { it.startsWith("google") }
+        val olivia = inbox.findContacts(google, "olivia").single()
+        inbox.open(tommy)
+        val theirs = inbox.until("Tommy opened") { list -> list.single { it.id == tommy }.loaded }.single { it.id == tommy }.messages.last { !it.outgoing && it.scheduledFor == null }
+        inbox.schedule(dad.id, "Not yet", java.time.Instant.now().plusSeconds(3600), dad.members.first(), null)
+        val kept = inbox.until("kept by the server") { list -> list.single { it.id == dad.id }.messages.any { it.scheduledFor != null && it.scheduled == Scheduled.Waiting } }
+            .single { it.id == dad.id }.messages.single { it.scheduledFor != null }
+        say("Danielle Are you there?")
+        inbox.until("Danielle unread") { list -> list.single { it.id == danielle }.unread > 0 }
+        inbox.snooze(danielle, java.time.Instant.now().plusSeconds(3600))
+        inbox.until("the reminder set") { list -> list.single { it.id == danielle }.snoozedUntil != null }
+        val words = Collections.synchronizedList(mutableListOf<String>())
+        val listening = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { inbox.notices.collect { words += it } }
+        server!!.destroy()
+        server!!.waitFor(5, TimeUnit.SECONDS)
+        withTimeout(10_000) { inbox.link.first { it !is com.natvlabs.messagelink.protocol.Link.Connected } }
+
+        inbox.react(tommy, theirs.id, "👍")
+        inbox.sendScheduledNow(kept.id)
+        inbox.markAllRead(listOf(danielle))
+        // In a scope of their own, as some go on whoever stops waiting for them: one that waits for the server fails here instead of holding the test.
+        val asked = listOf(
+            scope.async { assertEquals(LiveInbox.Started.Failed(LiveInbox.COULD_NOT_START), inbox.startWithMessage(jules, "Too late")) },
+            scope.async { assertEquals(LiveInbox.Started.Failed(LiveInbox.COULD_NOT_START), inbox.startDirect(olivia)) },
+            scope.async { assertEquals(LiveInbox.Edited.Refused, inbox.editMessage(tommy, theirs.id, null, "Too late")) },
+            scope.async { assertEquals(LiveInbox.Deleted.Offline, inbox.deleteMessage(tommy, theirs.id, forEveryone = true)) },
+            scope.async { assertFalse(inbox.deleteChat("google-direct:landlord")) },
+            scope.async { assertFalse(inbox.setSpam("google-direct:pharmacy", true)) },
+            scope.async { assertFalse(inbox.archive(danielle, true)) },
+        )
+        withTimeout(20_000) { asked.awaitAll() }
+        val said = listOf(LiveInbox.COULD_NOT_REACT, LiveInbox.COULD_NOT_CHANGE_SCHEDULED, LiveInbox.COULD_NOT_READ_ALL, LiveInbox.COULD_NOT_EDIT, LiveInbox.COULD_NOT_DELETE,
+            LiveInbox.COULD_NOT_DELETE_CHAT, LiveInbox.COULD_NOT_CHANGE_SPAM, LiveInbox.COULD_NOT_ARCHIVE)
+        withTimeout(10_000) { while (!words.toList().containsAll(said)) delay(50) }
+        assertEquals("each said once", said.sorted(), words.toList().sorted())
+
+        launch(System.getenv("MESSAGES_SAMPLE_SERVER")!!, port)
+        withTimeout(20_000) { inbox.link.first { it is com.natvlabs.messagelink.protocol.Link.Connected } }
+        // Anything still waiting would have gone on this connection before the message that comes now.
+        say("Danielle Still there?")
+        val after = inbox.until("the server's list again") { list -> list.single { it.id == danielle }.messages.any { (it.body as? Body.Text)?.text == "Still there?" } }
+        assertTrue("not deleted", after.any { it.id == "google-direct:landlord" })
+        assertFalse("not blocked", after.single { it.id == "google-direct:pharmacy" }.spam)
+        assertFalse("not archived", after.single { it.id == danielle }.archived)
+        assertTrue("not read", after.single { it.id == danielle }.unread > 0)
+        assertTrue("its reminder still set", after.single { it.id == danielle }.snoozedUntil != null)
+        assertTrue("nobody written to", after.none { chat -> chat.messages.any { (it.body as? Body.Text)?.text == "Too late" } })
+        after.single { it.id == tommy }.messages.single { it.id == theirs.id }.let { message ->
+            assertEquals("whole again", theirs.body, message.body)
+            assertEquals("no reaction", theirs.reactions, message.reactions)
+        }
+        assertEquals("still kept for its time", Scheduled.Waiting, after.single { it.id == dad.id }.messages.single { it.scheduledFor != null }.scheduled)
+        val first = inbox.startWithMessage(jules, "In time") as LiveInbox.Started.Opened
+        inbox.until("the first message, asked for again") { list -> list.any { it.id == first.id && it.messages.any { m -> (m.body as? Body.Text)?.text == "In time" } } }
+        listening.cancel()
+        inbox.close()
+    }
+
     /** The other side types before it answers: the conversation shows who, and stops showing it when the answer comes. */
     @Test
     fun showsTyping() = runBlocking {
@@ -2732,6 +2804,30 @@ class LiveInboxTest {
         inbox.until("Tommy unread") { list -> list.single { it.id == "messenger:tommy" }.unread > 0 }
         inbox.markAllRead(listOf("messenger:tommy"))
         inbox.until("Tommy read") { list -> list.single { it.id == "messenger:tommy" }.unread == 0 }
+        inbox.close()
+    }
+
+    /**
+     * Asked for as the phone reconnects, Mark all read leaves a conversation something arrived in meanwhile: the person has not seen it, and the service
+     * would take the whole conversation as read.
+     */
+    @Test
+    fun markAllReadLeavesWhatArrivedBeforeThePhoneWasBack() = runBlocking {
+        val inbox = LiveInbox(scope, joined(), "0.1-test")
+        inbox.start()
+        val danielle = "messenger:danielle"
+        inbox.until("the inbox") { list -> list.any { it.id == danielle } }
+        say("Danielle Are you there?")
+        inbox.until("Danielle unread") { list -> list.single { it.id == danielle }.unread > 0 }
+        server!!.destroy()
+        server!!.waitFor(5, TimeUnit.SECONDS)
+        withTimeout(10_000) { inbox.link.first { it !is com.natvlabs.messagelink.protocol.Link.Connected } }
+        val reading = inbox.markAllRead(listOf(danielle))
+        launch(System.getenv("MESSAGES_SAMPLE_SERVER")!!, port)
+        say("Danielle Still there?")
+        withTimeout(20_000) { reading.join() }
+        val after = inbox.until("the newer message") { list -> list.single { it.id == danielle }.messages.any { (it.body as? Body.Text)?.text == "Still there?" } }
+        assertTrue("still unread", after.single { it.id == danielle }.unread > 0)
         inbox.close()
     }
 
@@ -3425,7 +3521,8 @@ class LiveInboxTest {
         val first = LiveInbox(scope, saved, "0.1-test", memory) {}
         first.start()
         first.until("the inbox") { list -> list.any { it.id == "messenger:tommy" } }
-        first.open("messenger:tommy")
+        // To its end, where the server is told: a read still on its way would take the message below too.
+        first.open("messenger:tommy").join()
         first.until("Tommy loaded") { list -> list.single { it.id == "messenger:tommy" }.loaded }
         withTimeout(10_000) { while (memory.conversations["messenger:tommy"]?.revision == null) delay(20) }
         first.close("messenger:tommy")

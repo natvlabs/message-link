@@ -1,5 +1,6 @@
 package com.natvlabs.messagelink
 
+import com.natvlabs.messagelink.live.LiveInbox.Deleted
 import com.natvlabs.messagelink.live.albumOf
 import com.natvlabs.messagelink.live.messageOf
 import com.natvlabs.messagelink.protocol.ChatMessage
@@ -18,7 +19,7 @@ import java.time.Instant
 class DeleteInTurnTest {
     @Test fun eachIsAskedAndTheRefusedAreCounted() = runBlocking {
         val asked = mutableListOf<String>()
-        val tally = deleteInTurn(listOf("a", "b", "c"), still = { true }) { id -> asked += id; id != "b" }
+        val tally = deleteInTurn(listOf("a", "b", "c"), still = { true }) { id -> asked += id; if (id == "b") Deleted.Refused else Deleted.Done }
         assertEquals(listOf("a", "b", "c"), asked)
         assertEquals(DeleteTally(failed = 1, notTried = 0), tally)
     }
@@ -40,7 +41,7 @@ class DeleteInTurnTest {
         assertEquals("and leaves the other messages picked", setOf("alone"), pickedAfter(setOf("album", "alone"), album[4]))
         val picked = pickedAfter(pickedAfter(emptySet(), album[2])!!, alone[0])!!.toList()
         val asked = mutableListOf<String>()
-        assertEquals(DeleteTally(failed = 0, notTried = 0), deleteInTurn(picked, still = { true }) { id -> asked.add(id) })
+        assertEquals(DeleteTally(failed = 0, notTried = 0), deleteInTurn(picked, still = { true }) { id -> asked += id; Deleted.Done })
         assertEquals(listOf("album", "alone"), asked)
         val thread = album + alone
         assertEquals("Delete 2 messages?" to "They go from this conversation on your devices, with every photo in them. The others still have them.", deleteQuestion(thread, picked, false))
@@ -92,8 +93,23 @@ class DeleteInTurnTest {
     @Test fun theRestStopWhenTheInboxGoes() = runBlocking {
         var joined = true
         val asked = mutableListOf<String>()
-        val tally = deleteInTurn(listOf("a", "b", "c"), still = { joined }) { id -> asked += id; joined = false; true }
+        val tally = deleteInTurn(listOf("a", "b", "c"), still = { joined }) { id -> asked += id; joined = false; Deleted.Done }
         assertEquals(listOf("a"), asked)
-        assertEquals(DeleteTally(failed = 0, notTried = 2), tally)
+        assertEquals(DeleteTally(failed = 0, notTried = 2, gone = true), tally)
+    }
+
+    // One refused for want of a connection ends it, though one may be back by then (the app frozen meanwhile): the rest are not deleted late.
+    @Test fun theRestStopAtOneThereWasNoConnectionFor() = runBlocking {
+        val asked = mutableListOf<String>()
+        val tally = deleteInTurn(listOf("a", "b", "c", "d"), still = { true }) { id -> asked += id; if (id == "b") Deleted.Offline else Deleted.Done }
+        assertEquals(listOf("a", "b"), asked)
+        assertEquals(DeleteTally(failed = 1, notTried = 2), tally)
+        assertEquals(3, tally.notDeleted)
+    }
+
+    // One whose answer was lost may have gone, so it is not counted as one that did not.
+    @Test fun oneThatMayHaveGoneIsNotCountedAsLeft() = runBlocking {
+        val tally = deleteInTurn(listOf("a", "b", "c"), still = { true }) { id -> if (id == "b") Deleted.Unknown else Deleted.Refused }
+        assertEquals(DeleteTally(failed = 2, notTried = 0), tally)
     }
 }
