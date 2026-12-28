@@ -2124,10 +2124,12 @@ class LiveInboxTest {
     /** People offered from the conversations here make a group as people found by a search do, on each service that makes them. */
     @Test
     fun makesAGroupOfPeopleAlreadyWrittenTo() = runBlocking {
-        val inbox = LiveInbox(scope, joined(), "0.1-test")
+        val saved = joined()
+        val inbox = LiveInbox(scope, saved, "0.1-test")
         inbox.start()
         inbox.until("the inbox") { list -> list.any { it.id == "google-direct:dad" } }
         val accounts = withTimeout(10_000) { var all = inbox.directoryAccounts(); while (all.size < 4) { delay(50); all = inbox.directoryAccounts() }; all }
+        val made = mutableListOf<String>()
         for (scheme in listOf("google-direct:", "messenger:")) {
             val account = accounts.single { it.startsWith(scheme) }
             val people = inbox.writtenOn(account)
@@ -2136,8 +2138,81 @@ class LiveInboxTest {
             val group = inbox.createGroup(account, people.take(2), "") as LiveInbox.Started.Opened
             assertTrue(inbox.chats.value.single { it.id == group.id }.let { it.group && it.messages.isEmpty() })
             assertEquals("a group is nobody to offer", people.map { it.id }, inbox.writtenOn(account).map { it.id })
+            made += group.id
         }
         inbox.close()
+        // The app started again, or another device: nothing was said in either, and both are there.
+        val again = LiveInbox(scope, saved, "0.1-test")
+        again.start()
+        val listed = again.until("the groups, with nothing said in them") { list -> made.all { id -> list.any { it.id == id } } }
+        assertTrue(made.all { id -> listed.single { it.id == id }.let { it.group && it.messages.isEmpty() } })
+        again.close()
+    }
+
+    /**
+     * Words written to somebody new and not sent are still found once the app is started again, in the list and Drafts. Erased while the conversation is
+     * open, they do not take it off the screen.
+     */
+    @Test
+    fun aDraftToSomebodyNewIsFoundAgain() = runBlocking {
+        val saved = joined()
+        val opened = draftToSomebodyNew(saved)
+        val again = LiveInbox(scope, saved, "0.1-test")
+        again.start()
+        val row = again.until("the draft") { list -> list.any { it.id == opened.id } }.single { it.id == opened.id }
+        assertEquals("Not yet sent", row.draft)
+        assertTrue(row.messages.isEmpty())
+        again.open(opened.id).join()
+        again.setDraft(opened.id, "")
+        again.keepDraft(opened.id)
+        val erased = again.until("the words erased") { list -> list.none { it.id == opened.id && it.draft != null } }
+        assertTrue("still there while it is open, with nothing in it", erased.any { it.id == opened.id })
+        again.close(opened.id, goesOn = true).join()
+        assertTrue("nor gone as Android makes its screen again", again.chats.value.any { it.id == opened.id })
+        again.open(opened.id).join()
+        again.close(opened.id).join()
+        again.until("gone once left") { list -> list.none { it.id == opened.id } }
+        again.close()
+    }
+
+    /** Erased and left at once, with no server to say the draft changed: the words are not drawn again, and what they alone kept in the list goes. */
+    @Test
+    fun aDraftErasedOfflineAndLeftIsGone() = runBlocking {
+        val saved = joined()
+        val opened = draftToSomebodyNew(saved)
+        val inbox = LiveInbox(scope, saved, "0.1-test")
+        inbox.start()
+        inbox.until("the draft") { list -> list.any { it.id == opened.id && it.draft == "Not yet sent" } }
+        server!!.destroy()
+        server!!.waitFor(5, TimeUnit.SECONDS)
+        withTimeout(10_000) { inbox.link.first { it !is com.natvlabs.messagelink.protocol.Link.Connected } }
+        // Not waited for: its page comes only with a connection.
+        inbox.open(opened.id)
+        inbox.setDraft(opened.id, "").join()
+        // As the screen leaves (ComposerSession.left).
+        inbox.close(opened.id).join()
+        inbox.composerLeft(opened.id).join()
+        inbox.until("gone") { list -> list.none { it.id == opened.id } }
+        inbox.close()
+    }
+
+    // A conversation somebody new was written a draft in, and nothing else, as the server keeps it once the app that wrote it has ended.
+    private suspend fun draftToSomebodyNew(saved: SavedServer): LiveInbox.Started.Opened {
+        val memory = Kept()
+        val inbox = LiveInbox(scope, saved, "0.1-test", memory)
+        inbox.start()
+        inbox.until("the inbox") { list -> list.any { it.id == "google-direct:dad" } }
+        withTimeout(10_000) { while (memory.kept?.profile == null) { inbox.keep(); delay(100) } }
+        val google = withTimeout(10_000) { var one = inbox.directoryAccounts().firstOrNull { it.startsWith("google-direct:") }; while (one == null) { delay(50); one = inbox.directoryAccounts().firstOrNull { it.startsWith("google-direct:") } }; one }
+        val opened = inbox.startDirect(inbox.findContacts(google, "olivia").single()) as LiveInbox.Started.Opened
+        inbox.setDraft(opened.id, "Not yet sent")
+        inbox.keepDraft(opened.id)
+        val pc = pcOf(saved)
+        val key = DraftRows.key(memory.kept!!.profile!!, opened.id, null)!!
+        withTimeout(10_000) { while (sharedRow(pc, key)?.value != DraftRows.value("Not yet sent")) delay(20) }
+        pc.close()
+        inbox.close()
+        return opened
     }
 
     /** Asked for with the server gone, a group is refused in seconds, and is not made when the server comes back. It can then be asked for again. */

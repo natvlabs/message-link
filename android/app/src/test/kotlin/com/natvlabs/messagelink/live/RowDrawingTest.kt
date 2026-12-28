@@ -29,8 +29,8 @@ class RowDrawingTest {
         ChatMessage(id = id, chatId = chat, senderId = if (outgoing) "me" else "p-$chat", timestamp = now.plusSeconds(minute * 60), sortKey = "%04d".format(minute),
             text = id, isOutgoing = outgoing, delivery = MessageDelivery(sendState = state), reactions = reactions.map { MessageReaction(it, "p-$chat") })
 
-    // Every other module's part: each conversation's thread is its [copies] (else its preview), nothing pending, nothing drafted or typed.
-    private class Parts(val copies: Map<String, List<ChatMessage>> = emptyMap(), val pending: List<PendingSend> = emptyList()) : RowDrawing.Parts {
+    // Every other module's part: each conversation's thread is its [copies] (else its preview), nothing pending, only [drafts] drafted, nothing typed.
+    private class Parts(val copies: Map<String, List<ChatMessage>> = emptyMap(), val pending: List<PendingSend> = emptyList(), val drafts: Map<String, String> = emptyMap()) : RowDrawing.Parts {
         override fun copy(chats: List<ChatSummary>, merge: MergedConversation?) = RowDrawing.Copy(
             ThreadCopy.Drawn(chats.flatMap { copies[it.id] ?: listOfNotNull(it.preview) }, emptySet(), loaded = true, fresh = true, olderAvailable = false),
             OutboxMatches(emptyList(), emptyMap(), emptySet()))
@@ -38,7 +38,7 @@ class RowDrawingTest {
         override fun dressed(message: ChatMessage) = message
         override fun route(merge: MergeRow, routes: List<ChatSummary>): MergedRoute? = null
         override fun routeWait(mergeId: String, route: MergedRoute?, members: List<String>, provisional: Boolean): com.natvlabs.messagelink.model.RouteWait? = null
-        override fun draft(id: String, view: SharedView, members: List<String>) = ShownDraft(null, null)
+        override fun draft(id: String, view: SharedView, members: List<String>) = ShownDraft(drafts[id], null)
         override fun typers(chats: List<ChatSummary>, now: Instant) = emptyList<Typing.Typer>()
         override fun shown(chat: ChatSummary, view: SharedView) = ShownUnread.of(chat, false, null)
         override fun notes(ids: List<String>, view: SharedView) = emptyList<SendNote>()
@@ -143,6 +143,30 @@ class RowDrawingTest {
         val empty = chat("google-direct:e", 1).copy(preview = null)
         assertEquals(emptyList<String>(), RowDrawing().frame(snapshot(listOf(empty)), Parts()).all().map { it.id })
         assertEquals(listOf(empty.id), RowDrawing().frame(snapshot(listOf(empty), started = setOf(empty.id)), Parts()).all().map { it.id })
+    }
+
+    /** A group is there for everyone in it before anything is said, whoever made it and wherever: also one whose making this phone had no answer to. */
+    @Test
+    fun aGroupIsListedBeforeAnythingIsSaidInIt() {
+        for (id in listOf("google-direct:g", "messenger:g", "instagram:g")) {
+            val group = chat(id, 1).copy(type = "group", preview = null)
+            val frame = RowDrawing().frame(snapshot(listOf(group)), Parts())
+            assertEquals(listOf(id), frame.all().map { it.id })
+            assertTrue(id, frame.row(id)!!.let { it.group && it.messages.isEmpty() })
+        }
+    }
+
+    /** Words written and not sent are found again where they were written, though nothing was said there yet. */
+    @Test
+    fun anEmptyConversationWithADraftIsListed() {
+        val written = chat("google-direct:w", 1).copy(preview = null)
+        val empty = chat("google-direct:e", 2).copy(preview = null)
+        val rows = RowDrawing().frame(snapshot(listOf(written, empty)), Parts(drafts = mapOf(written.id to "Not yet sent"))).all()
+        assertEquals(listOf(written.id to "Not yet sent"), rows.map { it.id to it.draft })
+        // Merged, they are in no other row.
+        fun merged(drafts: Map<String, String>) = RowDrawing().frame(snapshot(listOf(written, empty), merged(written, empty)), Parts(drafts = drafts)).all()
+        assertEquals(listOf("merged:m" to "Not yet sent"), merged(mapOf("merged:m" to "Not yet sent")).map { it.id to it.draft })
+        assertEquals(emptyList<String>(), merged(emptyMap()).map { it.id })
     }
 
     /** What the inbox keeps from a drawing comes back to it: the drawing changes nothing it is handed. */

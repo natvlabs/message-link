@@ -1343,6 +1343,7 @@ class LiveInbox(
         // One over the conversation before, whose screen can go only after this one opens.
         dropWindow()
         lookingChanged()
+        staying = id
         val conversation = conversationOf(id)
         val visit = threadCopy.open(conversation)
         trimHeld()
@@ -1428,6 +1429,10 @@ class LiveInbox(
                 log("live read early taken back count=$takenBack stayed_ms=${threadCopy.sinceOpened(id)} " +
                     "page=${threadCopy.pageOf(id)}")
                 publish(listOf(id), "close")
+            }
+            if (!goesOn) {
+                if (staying == id) staying = null
+                if (published.value.firstOrNull { it.id == id }?.messages?.isEmpty() == true) publish(listOf(id), "close_empty")
             }
             trimHeld()
         } finally {
@@ -2158,6 +2163,9 @@ class LiveInbox(
     /** Conversations New chat opened, listed while they are still empty. */
     private val started = HashSet<String>()
 
+    // The one open, or about to be made again: listed whatever is in it. Listed for its draft alone, it would close under the person as they erased the words.
+    private var staying: String? = null
+
     // First messages and groups on their way, or whose answer was lost, by who they were for.
     private val unsureCreates: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
@@ -2792,7 +2800,7 @@ class LiveInbox(
         settleArchives(view)
         if (repliesWaiting) { repliesWaiting = false; scope.launch { returnReplies() } }
         sendLater.settleByRows { view.scheduled }
-        return rowDrawing.frame(RowDrawing.Snapshot(view, summaries, aliases, blocked, started, reacting, Instant.now()), rowParts)
+        return rowDrawing.frame(RowDrawing.Snapshot(view, summaries, aliases, blocked, staying?.let { started + it } ?: started, reacting, Instant.now()), rowParts)
     }
 
     // What the drawing leaves for the inbox to keep: the ids its messages are shown under, and the reactions whose copies have caught up.
@@ -2987,6 +2995,8 @@ class LiveInbox(
         val members = membersOf(id)
         val old = before[index]
         val draft = drafts.shown(id, view, members)
+        // Its words may be all that kept it in the list (RowDrawing).
+        if (draft.text == null && old.draft != null && old.messages.isEmpty()) return publish(listOf(id), "draft")
         val row = old.copy(draft = draft.text, draftReply = draft.reply)
         if (row != old) {
             val next = ArrayList(before).also { it[index] = row }

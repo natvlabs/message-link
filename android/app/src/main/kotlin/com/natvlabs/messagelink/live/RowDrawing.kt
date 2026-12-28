@@ -57,7 +57,7 @@ internal class RowDrawing {
 
     /**
      * Everything one publishing draws from, as it is now. [aliases]: a sent message's id to the id its send was shown under; [blocked]: why a
-     * conversation takes no message; [started]: conversations started here, listed before anything is said in them; [reacting]: reactions asked for,
+     * conversation takes no message; [started]: conversations started here or open now, listed with nothing in them; [reacting]: reactions asked for,
      * by message id.
      */
     class Snapshot(
@@ -196,13 +196,14 @@ internal class RowDrawing {
             val ids = members.map { it.id }
             val copy = parts.copy(members, merged)
             val messages = messages(ids, members, copy)
-            if (messages.isEmpty()) return null
+            val draft = parts.draft(merge.id, view, ids)
+            // Of people alone, so with nothing said it is listed as a one-to-one is ([chat]).
+            if (messages.isEmpty() && draft.text == null && merge.id !in snapshot.started) return null
             // Call records and read-only conversations are never a route; with nothing else, the members are listed and none takes a message.
             val routing = members.filter { !MergeEdits.isCall(it) && !it.isReadOnly }
             // In the services' own order, as the PC's picker lists them: which one a message goes by is the answer's (MergedRoute), not the first's.
             val routes = routing.mapNotNull { memberFor(it) }.sortedBy { it.service.ordinal }
             val route = parts.route(merge, routing)
-            val draft = parts.draft(merge.id, view, ids)
             val typers = parts.typers(members, snapshot.now)
             val photoId = if (merge.voiceCalls != null) AvatarRows.idOf(members.first()) else AvatarRows.conversationId(merge.id)
             val photo = view.avatar(photoId) as? AvatarRows.Choice.Photo
@@ -271,10 +272,11 @@ internal class RowDrawing {
             val member = memberFor(chat) ?: return null
             val copy = parts.copy(listOf(chat), merge = null)
             val messages = messages(listOf(chat.id), listOf(chat), copy)
-            // A Hermes profile's thread is listed before anything is said in it: it is where the person starts.
-            if (messages.isEmpty() && chat.id !in snapshot.started && !isHermes(chat.id)) return null
-            // A photo chosen on any device (AvatarRows): a group drawn from its members' faces wears it as its own picture, anything else as its face.
             val draft = parts.draft(chat.id, view, listOf(chat.id))
+            // Listed before anything is said in it: a group, which somebody made and everyone in it sees, and a Hermes profile's thread, where the person
+            // starts. An empty one-to-one only where it was started here, is open or holds the person's own words, as a service can list several with nothing to show.
+            if (messages.isEmpty() && !chat.isGroup && draft.text == null && chat.id !in snapshot.started && !isHermes(chat.id)) return null
+            // A photo chosen on any device (AvatarRows): a group drawn from its members' faces wears it as its own picture, anything else as its face.
             val typers = parts.typers(listOf(chat), snapshot.now)
             val photoId = AvatarRows.idOf(chat)
             val photo = view.avatar(photoId) as? AvatarRows.Choice.Photo

@@ -62,7 +62,8 @@ class DraftsTest {
         override fun held(chatId: String) = held[chatId].orEmpty()
         override fun shownId(real: String) = real
         override fun realOf(shown: String) = shown
-        override fun redraw(id: String) { redrawn += id }
+        var onRedraw: (String) -> Unit = {}
+        override fun redraw(id: String) { redrawn += id; onRedraw(id) }
         override fun redrawAll() {}
         override suspend fun ready() {}
         var keeps = true
@@ -185,6 +186,21 @@ class DraftsTest {
         advanceTimeBy(500)
         assertNull(w.written(samOnVoice))
         assertNull(w.shown(merge).text)
+    }
+
+    /** Erased with another of its conversations picked than the draft was filed under, and left at once: it is drawn again without the old words. */
+    @Test
+    fun aMergesDraftErasedUnderAnotherRouteIsDrawnGone() = runTest {
+        val w = World(this)
+        w.inbox.merges = mapOf(merge to listOf(sam, samOnVoice))
+        w.inbox.route = sam
+        w.rows.rows[key(sam)] = DraftRows.value("Saved earlier")!!
+        var drawn: String? = null
+        w.inbox.onRedraw = { drawn = w.shown(it).text }
+        w.drafts.set(merge, "", route = ComposerRoute.Via(samOnVoice))
+        w.drafts.left(merge)
+        assertNull(w.written(sam))
+        assertNull(drawn)
     }
 
     /**
