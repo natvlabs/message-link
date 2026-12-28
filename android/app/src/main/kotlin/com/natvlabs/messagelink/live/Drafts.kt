@@ -326,6 +326,8 @@ internal class Drafts(
             written[id] = clock()
             writer.set(key, value)
         } else if (left.isEmpty()) return
+        // Words just erased were drawn as a shared row still had them until now, and with no connection nothing else says that it changed.
+        if (text.isBlank()) host.redraw(id)
         scope.launch { writer.flush() }
     }
 
