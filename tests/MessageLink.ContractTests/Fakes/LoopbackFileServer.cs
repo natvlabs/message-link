@@ -30,6 +30,8 @@ internal sealed class LoopbackFileServer : IDisposable
     private readonly Accounts accounts;
     private readonly TcpListener door = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource stop = new();
+    // Each client's connection, and the one made for it to the library's server.
+    private readonly List<TcpClient> connections = [];
 
     public LoopbackFileServer(SignIns signIns = SignIns.Account, bool smb3 = false)
     {
@@ -68,15 +70,22 @@ internal sealed class LoopbackFileServer : IDisposable
             {
                 var client = await door.AcceptTcpClientAsync(stop.Token);
                 var target = new TcpClient();
+                lock (connections)
+                {
+                    connections.AddRange([client, target]);
+                    // Accepted as Dispose ended: there is nobody after it to close these.
+                    if (stop.IsCancellationRequested) { client.Dispose(); target.Dispose(); return; }
+                }
                 await target.ConnectAsync(IPAddress.Loopback, port, stop.Token);
-                _ = PumpAsync(client, target, message => [message]);
-                _ = PumpAsync(target, client, message => Answer(message));
+                _ = PumpAsync(client, target, client, message => [message]);
+                _ = PumpAsync(target, client, client, message => Answer(message));
             }
         }
         catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException) { }
     }
 
-    private async Task PumpAsync(TcpClient from, TcpClient to, Func<byte[], IEnumerable<byte[]>> pass)
+    // Whichever side ends, only the client's end is closed here: the other waits for Dispose.
+    private async Task PumpAsync(TcpClient from, TcpClient to, TcpClient client, Func<byte[], IEnumerable<byte[]>> pass)
     {
         try
         {
@@ -91,14 +100,17 @@ internal sealed class LoopbackFileServer : IDisposable
             }
         }
         catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or InvalidOperationException) { }
-        finally { from.Dispose(); to.Dispose(); }
+        finally { client.Dispose(); }
     }
 
+    // The library's server copies its list of connections without its lock when it stops, and one that closes meanwhile
+    // leaves a null in the copy, which it then trips over. So none is closed before it has stopped.
     public void Dispose()
     {
-        stop.Cancel();
         door.Stop();
         server.Stop();
+        stop.Cancel();
+        lock (connections) foreach (var connection in connections) connection.Dispose();
     }
 
     private sealed class Server(SMBShareCollection shares, GSSProvider signIns) : SMBServer(shares, signIns)

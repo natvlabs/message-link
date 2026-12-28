@@ -853,32 +853,37 @@ internal static class ProtocolReconnectChecks
             };
             Check(await Catch(() => client.ConnectAsync()) is BackendException { Failure: BackendFailure.Unavailable }, what);
             // Calls go on failing at once, as they always did, and do not bring an attempt forward.
-            while (clock.Elapsed < TimeSpan.FromMilliseconds(1300))
+            await Until(async () =>
             {
                 Check(await Catch(() => client.CallAsync<Done>(ProtocolMethods.ChatsGet)) is BackendException { Failure: BackendFailure.Unavailable }, what);
-                await Task.Delay(3);
-            }
+                lock (times) return times.Count >= 4;
+            }, what + ": four attempts");
             TimeSpan[] made;
             lock (times) made = [.. times];
-            // Nominally at 0, ~100, ~300, ~700 and ~1100 ms. Fail first: one every 20 ms or so, dozens.
-            Check(made.Length is >= 3 and <= 7, what + ": " + made.Length + " attempts in 1.3 s");
-            if (made.Length >= 4) Check(made[3] - made[2] > made[1] - made[0], what + ": the pauses did not grow");
+            // Pauses of 100, 200 and 400 ms, each jittered to no less than 75, 150 and 300. A busy PC only makes a gap
+            // longer, so each is held to its least alone, less 20 ms for a timer that fires early.
+            var gaps = made.Zip(made.Skip(1), (one, next) => (next - one).TotalMilliseconds).Take(3).ToArray();
+            Check(gaps[0] >= 55 && gaps[1] >= 130 && gaps[2] >= 280, what + ": tried again after " + string.Join(", ", gaps.Select(gap => (int)gap)) + " ms");
             lock (lines) Check(lines.Any(line => Regex.IsMatch(line, "^protocol reconnect attempt=\\d+ ms=\\d+ outcome=refused wait_s=\\d+$"))
                 && !lines.Any(line => line.Contains("outcome=failed", StringComparison.Ordinal)), what + ": " + string.Join(" | ", lines));
         }
 
         // An ordinary loss (nothing listening) keeps its pace.
         {
-            var attempts = 0;
-            using var client = new ProtocolClient(_ => { Interlocked.Increment(ref attempts); return Task.FromException<IFrameChannel>(new IOException("Nothing is listening.")); }, "0.0.0-test")
+            var times = new List<TimeSpan>();
+            var clock = Stopwatch.StartNew();
+            using var client = new ProtocolClient(_ => { lock (times) times.Add(clock.Elapsed); return Task.FromException<IFrameChannel>(new IOException("Nothing is listening.")); }, "0.0.0-test")
             {
                 ReconnectDelay = TimeSpan.FromMilliseconds(10), MaxReconnectDelay = TimeSpan.FromMilliseconds(20),
-                RefusedReconnectDelay = TimeSpan.FromMilliseconds(100), MaxRefusedReconnectDelay = TimeSpan.FromMilliseconds(400),
+                RefusedReconnectDelay = TimeSpan.FromMinutes(10), MaxRefusedReconnectDelay = TimeSpan.FromMinutes(10),
             };
             await Catch(() => client.ConnectAsync());
-            // Real time passes on purpose: the pace of an ordinary loss is attempts per 600 ms.
-            await Task.Delay(600);
-            Check(Volatile.Read(ref attempts) >= 10, "an ordinary loss was slowed: " + attempts);
+            // Any pause can be long on a busy PC, so three that kept the pace are waited for, after enough of them that
+            // pauses still doubling would each be 320 ms or more.
+            await Until(() =>
+            {
+                lock (times) return times.Count >= 10 && times.Zip(times.Skip(1), (one, next) => next - one).Skip(5).Count(gap => gap < TimeSpan.FromMilliseconds(80)) >= 3;
+            }, "ten attempts, the later ones at their ordinary pace");
         }
 
         // Pairing again: a client waiting out a refusal minutes long tries at once, and connects.
@@ -907,8 +912,13 @@ internal static class ProtocolReconnectChecks
             await Task.Delay(150);
             Check(Volatile.Read(ref attempts) == 1 && !client.IsConnected, "a refused client tried again inside its pause: " + attempts);
             Volatile.Write(ref refusing, false);
-            ProtocolClient.RetryRefused();
-            await Until(() => client.IsConnected, "the client connecting once paired again");
+            // Asked until it connects: it reaches only a client already waiting, and a busy PC can be late to wait.
+            await Until(() =>
+            {
+                if (client.IsConnected) return true;
+                ProtocolClient.RetryRefused();
+                return false;
+            }, "the client connecting once paired again");
             Check(Volatile.Read(ref attempts) == 2);
             client.Close();
             Task[] running;

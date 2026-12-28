@@ -383,10 +383,12 @@ internal static class VoiceServerChecks
         public ChromeKeptBrowser Browser { get; }
         public GoogleSignInProfile Voice { get; }
 
-        public Keeper()
+        // pollBudget: how long a renewal waits for the store to change, from before its first look. It ends as soon as it
+        // does, so a check that scripts a change gives it room.
+        public Keeper(TimeSpan? pollBudget = null, TimeSpan? firstLook = null)
         {
             Chrome = new PersistentChrome(Launcher, new FakeXConnector(X), Write) { CloseBudget = TimeSpan.FromSeconds(1), StartBudget = TimeSpan.FromSeconds(1), RestartDelay = TimeSpan.FromMilliseconds(10) };
-            Browser = new ChromeKeptBrowser(Chrome, Cookies, Write) { FirstLook = TimeSpan.FromMilliseconds(20), PollGap = TimeSpan.FromMilliseconds(10), PollBudget = TimeSpan.FromMilliseconds(120), QueueBudget = TimeSpan.FromMilliseconds(200) };
+            Browser = new ChromeKeptBrowser(Chrome, Cookies, Write) { FirstLook = firstLook ?? TimeSpan.FromMilliseconds(20), PollGap = TimeSpan.FromMilliseconds(10), PollBudget = pollBudget ?? TimeSpan.FromMilliseconds(120), QueueBudget = TimeSpan.FromMilliseconds(200) };
             Voice = GoogleSignInProfile.CreateAttempt(GoogleSignInProfile.VoiceService);
         }
 
@@ -403,7 +405,7 @@ internal static class VoiceServerChecks
         // The renewal (and the recovery after a refusal, the same call): under the hold Chrome is closed and started on
         // the account's profile at voice.google.com, the store is read as Voice's until the timestamp cookie has
         // changed, the cookies are handed on, and Chrome goes back to the Messages profile.
-        await using (var keeper = new Keeper())
+        await using (var keeper = new Keeper(TimeSpan.FromSeconds(4)))
         {
             await keeper.Chrome.EnsureAsync(kept.Path, CancellationToken.None);
             keeper.Cookies.Set(ScriptedCookies.VoiceJar("voice-old"));
@@ -428,7 +430,8 @@ internal static class VoiceServerChecks
         }
         // A timestamp cookie that does not change is waited on to the end and the jar is still handed on (the keeper's
         // own checks decide what a renewal that rotated nothing means).
-        await using (var keeper = new Keeper())
+        // The first look comes at once, so a stall before it can't use up the wait and leave out the second.
+        await using (var keeper = new Keeper(TimeSpan.FromMilliseconds(400), firstLook: TimeSpan.Zero))
         {
             keeper.Cookies.Set(ScriptedCookies.VoiceJar("voice-flat"));
             var result = await keeper.Browser.RefreshAsync(GoogleSignInProfile.VoiceService, keeper.Voice.Id, CancellationToken.None);
@@ -460,7 +463,7 @@ internal static class VoiceServerChecks
             Check((await keeper.Browser.RefreshAsync(GoogleSignInProfile.VoiceService, keeper.Voice.Id, CancellationToken.None)).Reason == "browser_slow");
         }
         // Messages' own renewal keeps its profile, its page, its reads, its line.
-        await using (var keeper = new Keeper())
+        await using (var keeper = new Keeper(TimeSpan.FromSeconds(4)))
         {
             keeper.Cookies.Set(ScriptedCookies.Jar("sidts-old"));
             keeper.Cookies.Then(ScriptedCookies.Jar("sidts-old"), ScriptedCookies.Jar("sidts-old"), ScriptedCookies.Jar("sidts-new"));
