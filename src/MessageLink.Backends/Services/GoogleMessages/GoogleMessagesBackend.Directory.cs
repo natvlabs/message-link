@@ -331,9 +331,7 @@ internal sealed partial class GoogleMessagesBackend : ISearchBackend, ISearchSco
             if (result.GetProperty("outcome").GetString() != "accepted" ||
                 result.GetProperty("chat").Deserialize<GoogleChat>(Json) is not { Id.Length: > 0 } created)
                 throw new SendException(true, $"The chat may have been created. Check your conversations before trying again.");
-            // The person chose exactly who this goes to, so a conversation that had left the list comes back for it.
-            chat = created with { Hidden = false };
-            LiftPlaceholder(chat.Id);
+            chat = created;
         }
         catch (SendException) { throw; }
         catch (Exception failure)
@@ -341,9 +339,6 @@ internal sealed partial class GoogleMessagesBackend : ISearchBackend, ISearchSco
             throw HelperFailure.Failed(failure, code => GoogleReadFailure.Map(code).Sentence,
                 _ => Sentence.Of("The chat may have been created. Check your conversations before trying again."));
         }
-        SetChat(chat);
-        ArchiveChats([chat]);
-        Publish(new(RealtimeKind.ChatChanged, Models.Qualify(chat.Id)));
-        return Models.Map(chat);
+        return OpenChosen(chat);
     }
 }

@@ -1,5 +1,6 @@
 using MessageLink.App.Services.Helpers;
 using MessageLink.Core.Backend;
+using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
 
@@ -67,12 +68,24 @@ internal sealed partial class GoogleMessagesBackend
         }
     }
 
-    // Lets a dropped placeholder back in: a list carried it, or the person started a chat with exactly this person.
+    // Lets a dropped placeholder back in: a list carried it, or the person started a chat with exactly these people.
     private bool LiftPlaceholder(string chatId)
     {
         if (!placeholders.TryRemove(chatId, out _)) return false;
         HoldHelperSends(chatId, false);
         return true;
+    }
+
+    // The conversation the phone gave for exactly the people chosen in New chat. One that had left the list comes back
+    // for them, even while the phone still describes it as deleted: left hidden, it would open and refuse every send.
+    private ChatSummary OpenChosen(GoogleChat created)
+    {
+        var chat = created with { Hidden = false };
+        LiftPlaceholder(chat.Id);
+        SetChat(chat);
+        ArchiveChats([chat]);
+        Publish(new(RealtimeKind.ChatChanged, Models.Qualify(chat.Id)));
+        return Models.Map(chat);
     }
 
     // Only a finished message proves the conversation is real: the person who wrote in a group also texting the user
