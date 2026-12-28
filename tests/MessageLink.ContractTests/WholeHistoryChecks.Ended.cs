@@ -61,11 +61,13 @@ internal static partial class WholeHistoryChecks
     private static async Task SignedInAgainAsync()
     {
         await using var rig = EndedRig.Make(["messenger:1", "messenger:2", "svc:o"], walkEvery: TimeSpan.FromMilliseconds(50));
+        // Listed and never filled, so the forget has one copy to wait for: with two, which goes first is anyone's guess.
+        rig.Service.Spam.Add("messenger:1");
         rig.History.Start();
         await rig.HoldsAsync(["messenger:1", "messenger:2", "svc:o"], "before the account ends");
-        await rig.History.GetMessagesAsync("messenger:1");
-        rig.Reader.HoldMessages = true;
-        rig.History.Started("messenger:1");
+        // The walk has every conversation read again (its mirror check), and which is next depends on when this is set.
+        // Only this one's read is held: the forget waits for reads of the account's own conversations, never svc:o's.
+        rig.Reader.HoldMessagesOf = "messenger:2";
         await Within(rig.Reader.Holding.Task, "a read of the conversation");
         rig.Service.Drop("messenger:2");
         var ended = rig.History.Ended("messenger", null);
@@ -73,7 +75,7 @@ internal static partial class WholeHistoryChecks
         // Out of every later read, so the row is there at the end only if the forget left it.
         rig.Service.Drop("messenger:1");
         await rig.ListedAgainAsync();
-        Check(!ended.IsCompleted, "the forget did not wait for the conversation's read");
+        Check(!ended.IsCompleted, "the forget did not wait for the conversation's read: " + rig.Log);
         rig.Reader.Release();
         await Within(ended, "the account's rows forgotten");
         await rig.HoldsAsync(["messenger:1", "svc:o"], "signed in again");
@@ -85,12 +87,15 @@ internal static partial class WholeHistoryChecks
         public Service Service { get; } = new();
         public AnsweredReader Reader { get; }
         public ConversationHistory History { get; }
+        private readonly List<string> lines = [];
+        /// <summary>What the history has logged so far.</summary>
+        public string Log { get { lock (lines) return string.Join(" | ", lines); } }
 
         private EndedRig(IEnumerable<string> chats, TimeSpan walkEvery)
         {
             foreach (var chat in chats) Service.Thread(chat, 2);
             Reader = new(Service);
-            History = new(new HistoryDatabase(Path.Combine(folder, "history.db"), new AesProtector()), Reader, Service, null, null, Service, Service, _ => { }, new Facts(_ => true))
+            History = new(new HistoryDatabase(Path.Combine(folder, "history.db"), new AesProtector()), Reader, Service, null, null, Service, Service, line => { lock (lines) lines.Add(line); }, new Facts(_ => true))
             {
                 WalkDelay = walkEvery, WalkEvery = walkEvery, Pace = TimeSpan.Zero, ConfirmAfter = [], AbsenceGrace = TimeSpan.Zero,
             };
@@ -124,16 +129,17 @@ internal static partial class WholeHistoryChecks
         }
     }
 
-    // The service's reader, whose list pages (HoldList), rows (HoldRows) or messages (HoldMessages) wait, already
-    // answered, until Release.
+    // The service's reader, whose list pages (HoldList), rows (HoldRows) or one conversation's messages
+    // (HoldMessagesOf) wait, already answered, until Release.
     private sealed class AnsweredReader(IChatReader inner) : IChatReader
     {
         private readonly TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private volatile bool holdList, holdRows, holdMessages;
+        private volatile bool holdList, holdRows;
+        private volatile string? holdMessagesOf;
         private int lists;
         public bool HoldList { set => holdList = value; }
         public bool HoldRows { set => holdRows = value; }
-        public bool HoldMessages { set => holdMessages = value; }
+        public string? HoldMessagesOf { set => holdMessagesOf = value; }
         /// <summary>How many list pages have been asked for.</summary>
         public int Lists => Volatile.Read(ref lists);
         public TaskCompletionSource Holding { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -157,7 +163,7 @@ internal static partial class WholeHistoryChecks
         public async Task<Page<ChatMessage>> GetMessagesAsync(string chatId, string? olderThan = null, CancellationToken cancellationToken = default)
         {
             var answer = await inner.GetMessagesAsync(chatId, olderThan, cancellationToken);
-            if (holdMessages) await WaitAsync();
+            if (chatId == holdMessagesOf) await WaitAsync();
             return answer;
         }
 
