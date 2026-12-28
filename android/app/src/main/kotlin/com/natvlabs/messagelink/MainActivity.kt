@@ -39,10 +39,18 @@ class MainActivity : ComponentActivity() {
         store.appVersion
         setContent { MessageLinkApp() }
         holdSplash()
+        // Before a new share, which comes after them.
+        store.restoreShares(savedInstanceState?.getString(KEPT_SHARES)) { kept -> takeIn(kept.addresses.map(Uri::parse)) { it.toString() in kept.vouched } }
         if (savedInstanceState == null) {
             val caller = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) initialCaller else null
             shared(intent) { caller?.reads(it) ?: false }
         }
+    }
+
+    // Android can end the app any time it is behind another one, and hands this back when the person returns to it.
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        store.keptShares()?.let { outState.putString(KEPT_SHARES, it) }
     }
 
     // A share from another app while Message Link is open comes here (singleTask).
@@ -125,6 +133,11 @@ class MainActivity : ComponentActivity() {
             runCatching { ShortcutManagerCompat.getShortcuts(this, ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_CACHED).any { it.id == id } }
                 .getOrDefault(false)
         }
+        store.receiveShare(text, to) { takeIn(offered, senderReads) }
+    }
+
+    // The files of [offered] that ShareIntake takes in, [senderReads] answering its question of the same name.
+    private suspend fun takeIn(offered: List<*>, senderReads: (Uri) -> Boolean): TakenIn<Uri> {
         val own = "$packageName.files"
         val sdk = Build.VERSION.SDK_INT
         // A composer takes the first MAX_PICKED files, and one more tells it there were more (readPicked): files past those aren't looked at.
@@ -138,13 +151,11 @@ class MainActivity : ComponentActivity() {
         }
         // A share whose files ShareIntake asks Android about is sorted on another thread, as each asking is a call into Android and hundreds of them
         // held the first frame for a second (#8); any other is sorted at once.
-        store.receiveShare(text, to) {
-            val uris = if (!ShareIntake.asksAbout(offered, own, sdk)) ShareIntake.kept(offered, own, sdk, enough, facts)
-                else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ShareIntake.kept(offered, own, sdk, enough, facts) }
-            // Counts only, for logcat: fewer kept than offered means ShareIntake refused some, or stopped at enough.
-            if (offered.isNotEmpty()) android.util.Log.i("MessageLink", "share files offered=${offered.size} kept=${uris.size}")
-            uris
-        }
+        val taken = if (!ShareIntake.asksAbout(offered, own, sdk)) ShareIntake.kept(offered, own, sdk, enough, facts)
+            else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ShareIntake.kept(offered, own, sdk, enough, facts) }
+        // Counts only, for logcat. Those neither kept nor refused came past enough.
+        if (offered.isNotEmpty()) android.util.Log.i("MessageLink", "share files offered=${offered.size} kept=${taken.files.size} refused=${taken.refused}")
+        return taken
     }
 
     /**
@@ -200,6 +211,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val SPLASH_MS = 1500L
+        const val KEPT_SHARES = "kept-shares"
         val TEXTING = setOf("sms", "smsto", "mms", "mmsto")
     }
 }

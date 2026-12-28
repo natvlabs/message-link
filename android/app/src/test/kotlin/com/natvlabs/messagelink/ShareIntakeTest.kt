@@ -2,8 +2,11 @@ package com.natvlabs.messagelink
 
 import android.net.Uri
 import android.os.Bundle
+import com.natvlabs.messagelink.model.OutgoingFile
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -106,8 +109,59 @@ class ShareIntakeTest {
     // here: android.net.Uri has no body on the PC's JVM.)
     @Test fun dropsWhatIsNotAUri() {
         for (sdk in listOf(31, 32, 33, 35)) {
-            assertEquals(emptyList<Uri>(), ShareIntake.kept(listOf(Bundle(), "content://com.android.contacts/contacts/1", null), own, sdk, enough = 11) { Facts(true) })
+            val taken = ShareIntake.kept(listOf(Bundle(), "content://com.android.contacts/contacts/1", null), own, sdk, enough = 11) { Facts(true) }
+            assertEquals(emptyList<Uri>(), taken.files)
+            assertEquals(3, taken.refused)
         }
+    }
+
+    // Counted so that the person can be told. Files past the most a composer takes were never looked at, and are not refused.
+    @Test fun countsTheFilesRefusedBeforeThereWereEnough() {
+        fun sorted(vararg offered: String?) = ShareIntake.sorted(offered.toList(), enough = 2) { it != "no" }.let { it.files to it.refused }
+        assertEquals(listOf("a", "b") to 0, sorted("a", "b"))
+        assertEquals(listOf("a", "b") to 3, sorted("no", "a", null, "no", "b", "no", "c"))
+        assertEquals(emptyList<String>() to 2, sorted("no", "no"))
+        assertEquals(emptyList<String>() to 0, sorted())
+    }
+
+    // A gallery sharing back a photo Message Link saved is refused: said, rather than the app opening as if nothing had been shared.
+    @Test fun aShareRefusedWholeSaysSo() = runBlocking {
+        suspend fun said(text: String, refused: Int, problem: String? = null) =
+            ShareIntake.shared(text, TakenIn(emptyList(), refused)) { emptyList<OutgoingFile>() to problem }
+        assertNull("nothing came", said("", 0))
+        val one = said("", 1)
+        assertEquals("Android didn't let Message Link take this file from the other app.", one?.problem)
+        assertTrue("there is nothing to place", one!!.isEmpty)
+        assertEquals("beside what the read says", "Not read. Android didn't let Message Link take this file from the other app.", said("Look", 1, "Not read.")!!.problem)
+        assertNull("nothing refused", said("Look", 0)!!.problem)
+        assertEquals("kept with it, to be said again after Android ended the app", KeptShare("Look", refused = 1), said("Look", 1)!!.kept())
+    }
+
+    @Test fun saysHowManyFilesWereRefused() {
+        assertNull(ShareIntake.refusal(0, others = true))
+        assertEquals("Android didn't let Message Link take this file from the other app.", ShareIntake.refusal(1, others = false))
+        assertEquals("Android didn't let Message Link take these files from the other app.", ShareIntake.refusal(2, others = false))
+        assertEquals("Android didn't let Message Link take 1 of the files from the other app.", ShareIntake.refusal(1, others = true))
+        assertEquals("Android didn't let Message Link take 3 of the files from the other app.", ShareIntake.refusal(3, others = true))
+    }
+
+    // Read again after Android ended the app, when its sender can't be asked any more: the sender's yes to a file stands, and only that. A MediaStore file taken
+    // without asking is refused if it has since proved to be one this app saved.
+    @Test fun aFileReadAgainPassesTheSameRules() {
+        fun again(address: SharedAddress, savedHere: Boolean = false, savedHereNow: Boolean = savedHere): Boolean {
+            var vouched = false
+            assertTrue("taken at first", ShareIntake.keeps(address, own, 35, Vouching(Facts(reads = true, saved = savedHere)) { vouched = true }))
+            return keeps(address, sdk = 35, senderReads = vouched, savedHere = savedHereNow)
+        }
+        assertTrue(again(card))
+        assertTrue(again(SharedAddress("content", own, "media")))
+        assertTrue(again(gallery))
+        assertTrue(again(photo))
+        assertTrue("its sender could read it", again(gallery, savedHere = true))
+        assertFalse("never asked about", again(gallery, savedHereNow = true))
+        var vouched = false
+        assertFalse(ShareIntake.keeps(card, own, 35, Vouching(Facts(reads = false)) { vouched = true }))
+        assertFalse("a no is no yes", vouched)
     }
 
     @Test fun asksAndroidOnlyWhenItDecides() {

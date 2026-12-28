@@ -129,9 +129,12 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
 
     /** Opens [chatId] once the list has it (MessageLinkApp), with what another app [sent] waiting in its composer. */
     fun requestOpen(chatId: String, via: OpenRequest.Via, sent: Shared? = null) {
-        openRequests.ask(OpenRequest(chatId, via, android.os.SystemClock.uptimeMillis(), listed = chats.isNotEmpty(), sent))
+        openRequests.ask(requestFor(chatId, via, sent))
         live?.warm(chatId)
     }
+
+    private fun requestFor(chatId: String, via: OpenRequest.Via, sent: Shared?) =
+        OpenRequest(chatId, via, android.os.SystemClock.uptimeMillis(), listed = chats.isNotEmpty(), sent)
 
     private fun hand(chatId: String, sent: Shared) { handed.add(chatId, sent); handings++ }
 
@@ -149,7 +152,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     }
 
     /** The person picked [id] by name in the app: one another app opened is read from now on, also when it is open already (LiveInbox.asked). */
-    fun picked(id: String) { live?.asked(id, byAnotherApp = false) }
+    fun picked(id: String) { openRequests.went(); live?.asked(id, byAnotherApp = false) }
 
     /** Send later is offered: against a server that keeps and sends it itself (its state says so; the demo's does). */
     var canSchedule by mutableStateOf(true)
@@ -1313,8 +1316,20 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     /** Where the joined server is reached, as the person typed it or found it on the tailnet; null in the demo. */
     val serverAddress get() = (mode as? Mode.Live)?.server
 
-    /** What another app shared, waiting for a conversation to be chosen: its words, its files read, and words for any that could not be. */
-    class Shared(val text: String, val files: List<com.natvlabs.messagelink.model.OutgoingFile>, val problem: String?)
+    /**
+     * What another app shared, waiting for a conversation to be chosen: its words, its files read, and words for any that could not be. [again]: as it came, so
+     * that it can be read again after Android ended the app.
+     */
+    class Shared(
+        val text: String, val files: List<com.natvlabs.messagelink.model.OutgoingFile>, val problem: String?,
+        private val again: KeptShare = KeptShare(text),
+    ) {
+        /** Nothing of it can go anywhere: only its [problem] is left to say. */
+        val isEmpty get() = files.isEmpty() && text.isBlank()
+
+        fun kept(to: String? = null, placed: Boolean = false, asked: Boolean = false, tried: Boolean = false) =
+            again.copy(to = to, placed = placed, asked = asked, tried = tried)
+    }
 
     /** A share waiting for its conversation (MessageLinkApp asks which); null when there is none. */
     val sharing: Shared? get() = unplaced.current
@@ -1327,18 +1342,43 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         private set
 
     /**
-     * Reads what another app shared, [uris] and all, at once, while the activity may still read it; then, once the shares before it have gone where they
+     * Reads what another app shared, [files] and all, at once, while the activity may still read it; then, once the shares before it have gone where they
      * were going, asks for the conversation, or, when one of this app's conversations was picked in Android's share sheet ([to]), opens that one with the
      * share in its composer. One the list no longer has asks after all.
      */
-    fun receiveShare(text: String, to: String? = null, uris: suspend () -> List<android.net.Uri> = { emptyList() }) = shares.add(
-        read = {
-            val offered = uris()
-            if (text.isBlank() && offered.isEmpty()) null
-            else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.natvlabs.messagelink.ui.conversation.readPicked(getApplication(), offered) }
-                .let { (files, problem) -> Shared(text, files, problem) }
+    fun receiveShare(text: String, to: String? = null, files: suspend () -> TakenIn<android.net.Uri> = { TakenIn(emptyList()) }) =
+        share(KeptShare(text, to = to, coming = true), back = null, files = files)
+
+    /** Every share not answered yet, for Android to keep while the app is closed ([KeptShare]), from what holds it now: an answered one is held by none. */
+    fun keptShares(): String? = KeptShares.encode(handed.kept() + unplaced.kept() + listOfNotNull(openRequests.current?.kept) + shares.kept())
+
+    private val keptOnce = KeptShares()
+
+    /**
+     * Brings back what [keptShares] gave Android, once for this store: a change of theme makes the activity again while the shares are still here. Their files
+     * are read again, those [takeIn] takes of their addresses.
+     */
+    fun restoreShares(saved: String?, takeIn: suspend (KeptShare) -> TakenIn<android.net.Uri>) =
+        keptOnce.restore(saved).forEach { kept -> share(kept, back = kept, visits = openRequests.visits) { takeIn(kept) } }
+
+    // [visits]: OpenRequests.visits as one that comes [back] is read again.
+    private fun share(kept: KeptShare, back: KeptShare?, visits: Int = 0, files: suspend () -> TakenIn<android.net.Uri>) = shares.add(
+        read = { keep ->
+            // The person went elsewhere since it came back, so it is not to open the next time either ([OpenRequests.bring]).
+            fun now(share: KeptShare) = if (back != null && share.to != null && openRequests.visits != visits) share.copy(placed = true) else share
+            back?.let { keep { now(it) } }
+            val taken = files().let { TakenIn(it.files, it.refused + kept.refused, it.vouched) }
+            val read = kept.copy(addresses = taken.files.map { it.toString() }, refused = taken.refused, vouched = taken.vouched.map { it.toString() })
+            keep { now(read) }
+            ShareIntake.shared(kept.text, taken) { uris ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.natvlabs.messagelink.ui.conversation.readPicked(getApplication(), uris) }
+            }
         },
-        hand = { shared ->
+        hand = hand@{ shared ->
+            // With nothing to place it only says why, over whatever is open, wherever it was sent.
+            if (shared.isEmpty) return@hand unplaced.add(shared, back)
+            val to = kept.to
+            if (kept.placed && to != null) return@hand hand(to, shared)
             // A share is most often a cold start, with the list not read yet: its conversation is waited for a while rather than
             // asked again in the sheet. Only while the list can still bring it: a shortcut to a conversation since deleted or left
             // would otherwise hold the sheet back ten seconds with nothing shown.
@@ -1346,7 +1386,11 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
             val listed = to?.let { asked -> listedWithin(SHARE_WAIT_MS, coming = ::opening) { listIdOf(asked) } }
             // A Hermes thread is never a share target, whatever names it.
             val id = listed?.takeIf { chat(it)?.hermes != true && !com.natvlabs.messagelink.live.isHermes(it) }
-            if (id == null) unplaced.add(shared) else requestOpen(id, OpenRequest.Via.Share, shared)
+            if (id == null) return@hand unplaced.add(shared, back)
+            if (back == null) return@hand requestOpen(id, OpenRequest.Via.Share, shared)
+            // As it was asked for before the app was closed: the group made for it, or the conversation another app named.
+            openRequests.bring(requestFor(id, if (kept.tried) OpenRequest.Via.Group else OpenRequest.Via.Share, shared), visits)
+            live?.warm(id)
         },
     )
 

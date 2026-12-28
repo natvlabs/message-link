@@ -2,6 +2,7 @@ package com.natvlabs.messagelink
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -36,6 +37,9 @@ class OpenRequest(
         Group("group", false),
     }
 
+    /** The person went there, rather than sending something there that opens it. */
+    val byPerson get() = via != Via.Share
+
     /** From outside the app: it opens where the app opens, without sliding in over the list, and Android's splash waits for it. */
     val fromOutside get() = via != Via.Search && via != Via.Group
 
@@ -44,6 +48,9 @@ class OpenRequest(
      * to that row's composer ([hand]). Only now: on a cold start there was no inbox when the request came, and a merge since would have changed the row.
      */
     fun opening(id: String, asked: (String, Boolean) -> Unit, hand: (String, InboxStore.Shared) -> Unit) { asked(id, via.byAnotherApp); sent?.let { hand(id, it) } }
+
+    /** What was [sent], as Android keeps it while the app is closed. The group it was made for must not be made again if the list never shows it. */
+    val kept: KeptShare? get() = sent?.kept(to = chatId, tried = via == Via.Group)
 
     /** The diary's line once it is open, [animated] whether it slid in. */
     fun line(now: Long, animated: Boolean) =
@@ -55,9 +62,23 @@ class OpenRequests(private val listId: (String) -> String?, private val hand: (S
     var current by mutableStateOf<OpenRequest?>(null)
         private set
 
+    /** Counts the times the person went to a conversation themselves ([ask], [went]), for [bring]. */
+    var visits = 0
+        private set
+
+    /** The person picked a conversation in the app. */
+    fun went() { visits++ }
+
+    /** [request] for a share Android kept while the app was closed, whose files took until now to read: nothing opens if there were [visits] since [then]. */
+    fun bring(request: OpenRequest, then: Int) { if (visits == then) ask(request) else leave(request) }
+
+    // What was sent with one that is not to open still waits where it was going.
+    private fun leave(request: OpenRequest) { request.sent?.let { hand(listId(request.chatId) ?: request.chatId, it) } }
+
     fun ask(request: OpenRequest) {
-        // One asked for before it could open gives way, but what was sent with it still waits where it was going.
-        current?.let { last -> last.sent?.let { hand(listId(last.chatId) ?: last.chatId, it) } }
+        if (request.byPerson) visits++
+        // One asked for before it could open gives way.
+        current?.let(::leave)
         current = request
     }
 
@@ -75,15 +96,24 @@ class OpenRequests(private val listId: (String) -> String?, private val hand: (S
 
 /** What other apps send, read as it comes and handed on in the order it came: one with nothing to read waits for a large photo sent before it. */
 class SharesInTurn(private val scope: CoroutineScope) {
+    private class Turn { var kept: (() -> KeptShare)? = null }
+
+    private val turns = ArrayList<Turn>()
     private var last: Job? = null
 
-    /** Null from [read]: nothing came after all. */
-    fun add(read: suspend () -> InboxStore.Shared?, hand: suspend (InboxStore.Shared) -> Unit) {
+    /** Those not handed on yet, in the order they came: each as its read last said to keep it, as it stands now. */
+    fun kept(): List<KeptShare> = turns.mapNotNull { it.kept?.invoke() }
+
+    /** Null from [read]: nothing came after all. It is given what keeps the share meanwhile ([kept]), for as soon as its files are known. */
+    fun add(read: suspend ((() -> KeptShare) -> Unit) -> InboxStore.Shared?, hand: suspend (InboxStore.Shared) -> Unit) {
+        val turn = Turn()
+        turns += turn
         val before = last
         last = scope.launch {
-            val shared = read()
+            val shared = read { turn.kept = it }
             before?.join()
             shared?.let { hand(it) }
+            turns -= turn
         }
     }
 }
@@ -99,13 +129,29 @@ class UnplacedShares {
     /** The one to ask about; null when there is none. */
     val current: InboxStore.Shared? get() = waiting.firstOrNull()
 
-    fun add(shared: InboxStore.Shared) {
-        if (!busy) {
+    // [seen] was asked about before the app was closed.
+    private var seenBefore = false
+
+    /**
+     * [back]: [shared] as Android kept it while the app was closed. One that waited here then takes no other's place, and one still [KeptShare.coming] only
+     * that of the one asked about before: another first shown since, while its files were read again, was never left.
+     */
+    fun add(shared: InboxStore.Shared, back: KeptShare? = null) {
+        if (!busy && (back == null || back.coming && seenBefore)) {
             // With what came of a group for it, which would keep its files in memory.
-            if (seen != null) { waiting.remove(seen); making = null }
+            seen?.let { waiting.remove(it); makings.remove(it) }
             seen = null
+            seenBefore = false
         }
         waiting += shared
+        if (back?.tried == true) makings[shared] = Making(shared).apply { outcome = LiveInbox.Started.Unsure(LiveInbox.GROUP_UNKNOWN) }
+        if (back?.asked == true) { asked(shared); seenBefore = seen != null }
+    }
+
+    /** All that wait, as Android keeps them while the app is closed. */
+    fun kept(): List<KeptShare> = waiting.map { shared ->
+        val group = making(shared)
+        shared.kept(asked = shared === seen, tried = group != null && (group.outcome == null || group.outcome is LiveInbox.Started.Unsure))
     }
 
     /** The person has been shown the question about [shared]. */
@@ -117,31 +163,31 @@ class UnplacedShares {
             internal set
     }
 
-    private var making by mutableStateOf<Making?>(null)
-    private val busy get() = making.let { it != null && it.outcome == null }
+    private val makings = mutableStateMapOf<InboxStore.Shared, Making>()
+    private val busy get() = makings.values.any { it.outcome == null }
 
     /** The last try at a group for [shared]; null when there was none. */
-    fun making(shared: InboxStore.Shared): Making? = making?.takeIf { it.shared === shared }
+    fun making(shared: InboxStore.Shared): Making? = makings[shared]
 
     /**
      * [shared] is answered with a group that [make] makes in [scope], which outlives the form that asked. Until it is made nothing else answers [shared] or
      * takes its place, from this call on; then [shared] goes to it once ([place]). One that was not made, or may have been, leaves [shared] asked about.
-     * False, with nothing made, when [shared] is not the one asked about or its group is being made already.
+     * False, with nothing made, when [shared] is not the one asked about, has nothing in it for a group, or its group is being made or may be there already.
      */
     fun make(shared: InboxStore.Shared, scope: CoroutineScope, make: suspend () -> LiveInbox.Started, place: (String) -> Unit): Boolean {
-        if (shared !== current || busy) return false
+        if (shared !== current || busy || shared.isEmpty || making(shared)?.outcome is LiveInbox.Started.Unsure) return false
         val now = Making(shared)
-        making = now
+        makings[shared] = now
         scope.launch {
             val outcome = try {
                 make()
             } catch (e: CancellationException) {
                 // The inbox it was asked of is gone, and nobody will hear what it came to.
-                making = null
+                makings.remove(shared)
                 throw e
             }
             if (outcome is LiveInbox.Started.Opened) {
-                making = null
+                makings.remove(shared)
                 if (settle(shared)) place(outcome.id)
             } else now.outcome = outcome
         }
@@ -154,8 +200,9 @@ class UnplacedShares {
      */
     fun settle(shared: InboxStore.Shared): Boolean {
         if (shared !== current || busy) return false
-        making = null
+        makings.remove(shared)
         seen = null
+        seenBefore = false
         waiting.removeAt(0)
         return true
     }
@@ -166,6 +213,9 @@ class WaitingShares(private val listId: (String) -> String?) {
     private val waiting = ArrayList<Pair<String, InboxStore.Shared>>()
 
     fun add(chatId: String, sent: InboxStore.Shared) { waiting += chatId to sent }
+
+    /** All that wait, as Android keeps them while the app is closed. */
+    fun kept(): List<KeptShare> = waiting.map { (chatId, sent) -> sent.kept(to = chatId, placed = true) }
 
     /** What waits for the row [id], once: also what was sent to a conversation the list has come to show in it. */
     fun take(id: String): List<InboxStore.Shared> {
