@@ -2,8 +2,9 @@ using MessageLink.Core.Messaging;
 
 namespace MessageLink.Core.Services;
 
+/// <param name="FileBytesMaximum">The largest file a new group takes, in bytes, so what waits for a group can be checked before it is made. Null when not known.</param>
 public sealed record GroupOptions(bool Allowed, Sentence Reason, int Minimum = 2, int Maximum = 250,
-    bool NameAllowed = false, bool NameRequired = false, int NameMinimum = 0, int NameMaximum = 1000)
+    bool NameAllowed = false, bool NameRequired = false, int NameMinimum = 0, int NameMaximum = 1000, long? FileBytesMaximum = null)
 {
     public Sentence? Validate(IReadOnlyList<ContactPerson> people, string accountId, string title)
     {

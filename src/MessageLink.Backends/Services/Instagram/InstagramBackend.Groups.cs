@@ -25,7 +25,7 @@ internal sealed partial class InstagramBackend : IGroupBackend
     public Task<GroupOptions> GetGroupOptionsAsync(string accountId, CancellationToken cancellationToken = default)
         => Task.FromResult(identity is { } known && accountId == known.Account && IsConnected
             ? new GroupOptions(true, $"Choose one person to open the conversation you already share, or several for a new group.",
-                Maximum: GroupMaximum, NameAllowed: true, NameMaximum: GroupNameMaximum)
+                Maximum: GroupMaximum, NameAllowed: true, NameMaximum: GroupNameMaximum, FileBytesMaximum: MaxAttachmentBytes)
             : new GroupOptions(false, $"Sign in to Instagram in Settings first."));
 
     public async Task<ChatSummary> CreateGroupAsync(string accountId, IReadOnlyList<ContactPerson> people, string title, CancellationToken cancellationToken = default)

@@ -319,7 +319,7 @@ internal static class ProtocolChecks
         Add(new HeldHistory([Message(true), Message(false, "m-3")], true));
         Add(new ContactOptions(true, true, "Search your contacts.", true));
         Add<IReadOnlyList<ContactPerson>>([Person(true), Person(false)]);
-        Add(new GroupOptions(true, $"Fine.", 2, 20, true, true, 1, 50));
+        Add(new GroupOptions(true, $"Fine.", 2, 20, true, true, 1, 50, 25L << 20));
         Add(new Page<SearchHit>([new SearchHit(Chat(true), Message(true)), new SearchHit(Chat(false), null)], true, "o", "n"));
         samples[typeof(DateTimeOffset?)] = new DateTimeOffset(2026, 10, 12, 8, 0, 0, TimeSpan.FromHours(1));
         Add<IReadOnlyList<ChatSnooze>>([new ChatSnooze("profile", "chat-1", new DateTimeOffset(2026, 10, 12, 8, 0, 0, TimeSpan.Zero))]);
@@ -482,6 +482,11 @@ internal static class ProtocolChecks
         // defaults.
         var older = JsonSerializer.Deserialize<ChatSummary>("{\"id\":\"c\",\"accountId\":\"a\",\"title\":\"t\",\"network\":\"n\",\"type\":\"direct\",\"unreadCount\":2,\"isMuted\":false,\"isPinned\":false,\"isArchived\":false,\"isReadOnly\":false,\"memberChatIds\":[],\"capabilities\":{},\"participants\":[],\"participantCount\":0}", ProtocolJson.Options)!;
         Check(older.UnreadCount == 2 && older.ServiceMute is null && older.IsEncrypted is null && !older.IsSpam && older.Capabilities.Reply is null);
+        // A server that never said how large a file a group takes leaves it unknown, and one that says so is read past by a
+        // client that has no such member (the records skip what they don't know).
+        Check(JsonSerializer.Deserialize<GroupOptions>("{\"allowed\":true,\"reason\":\"\",\"maximum\":50}", ProtocolJson.Options) is { Allowed: true, Maximum: 50, FileBytesMaximum: null }
+            && !JsonSerializer.Serialize(new GroupOptions(true, $""), ProtocolJson.Options).Contains("fileBytesMaximum", StringComparison.Ordinal)
+            && JsonSerializer.Serialize(new GroupOptions(true, $"", FileBytesMaximum: 25L << 20), ProtocolJson.Options).Contains("\"fileBytesMaximum\":26214400", StringComparison.Ordinal));
         Console.WriteLine("PASS A dictionary's null value survives and a record from an older peer reads with defaults");
     }
 

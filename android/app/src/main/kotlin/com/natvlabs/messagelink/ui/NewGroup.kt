@@ -86,12 +86,13 @@ internal fun rememberDirectories(
 /**
  * New group, in New chat's sheet and in Send to's: a service, its people (on that service only), and a name where it takes one. Those already written to
  * are listed before anything is typed (GroupPeople). Creating it is seen by everybody in it at once and cannot be taken back from here, so it is confirmed,
- * and never tried twice: [onCreate] makes it, and [making] holds the form still meanwhile. [directories] is null until they are read; [about] says what waits
- * for the group, when something does.
+ * and never tried twice: [onCreate] makes it, and [making] holds the form still meanwhile. [directories] is null until they are read; [shared] waits for the
+ * group, when something does, and what of it can't go there is said before the group is made (cannotGo).
  */
 @Composable
 internal fun ColumnScope.NewGroup(
-    store: InboxStore, state: NewChatState, directories: List<InboxStore.Directory>?, about: String?, making: Boolean, onBack: () -> Unit,
+    store: InboxStore, state: NewChatState, directories: List<InboxStore.Directory>?, shared: InboxStore.Shared?, making: Boolean,
+    onBack: () -> Unit,
     onCreate: (accountId: String, people: List<ContactPerson>, title: String) -> Unit,
 ) {
     val query = state.groupQuery
@@ -123,7 +124,7 @@ internal fun ColumnScope.NewGroup(
         IconButton(onClick = onBack, enabled = !making) { Icon(Symbols.ArrowBack, "Back") }
         Column {
             Text("New group", style = MaterialTheme.typography.titleLarge)
-            about?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            shared?.let { Text(what(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
     if (directory == null) {
@@ -160,6 +161,12 @@ internal fun ColumnScope.NewGroup(
         }
     }
     val options = directory.groups!!
+    // Under the services, since another one may take it.
+    val cannotGo = shared?.let { cannotGo(it, directory.service.title, options.fileBytesMaximum) }
+    cannotGo?.let {
+        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(horizontal = Grid.margin + 8.dp, vertical = 6.dp).testTag("newgroup.cannotgo"))
+    }
     // The people picked so far as pills with their faces, as Google Messages' To field shows them.
     if (people.isNotEmpty()) Row(
         Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Grid.margin, vertical = 4.dp),
@@ -216,12 +223,36 @@ internal fun ColumnScope.NewGroup(
     if (state.confirmingGroup) AlertDialog(
         onDismissRequest = { state.confirmingGroup = false },
         title = { Text("Create this group?") },
-        text = { Text("${namesOf(people)} will see it in their conversations right away. It can't be undone from here.") },
+        text = { Text(listOfNotNull("${namesOf(people)} will see it in their conversations right away. It can't be undone from here.", cannotGo).joinToString("\n\n")) },
         confirmButton = {
             TextButton(onClick = { onCreate(directory.accountId, people.toList(), title) }) { Text("Create") }
         },
         dismissButton = { TextButton(onClick = { state.confirmingGroup = false }) { Text("Cancel") } },
     )
+}
+
+/**
+ * What of [shared] can't go to a group on [service], which takes files up to [most] bytes: the files the phone could not take in ([InboxStore.Shared.problem],
+ * those over its own limit among them), and those the service won't take. Null when all of it can, as far as is known: an older server does not say [most].
+ * Only said: the rest can still go, and the group's composer asks the server about each file once it is made.
+ */
+internal fun cannotGo(shared: InboxStore.Shared, service: String, most: Long?): String? =
+    listOfNotNull(shared.problem, tooLarge(shared, service, most)).joinToString("\n").ifEmpty { null }
+
+private fun tooLarge(shared: InboxStore.Shared, service: String, most: Long?): String? {
+    val files = shared.files
+    val over = files.filter { most != null && it.length > most }
+    if (over.isEmpty()) return null
+    val which = when {
+        files.size > 1 && over.size == files.size -> "These files are"
+        files.size > 1 -> "${over.size} of these ${files.size} files ${if (over.size == 1) "is" else "are"}"
+        // By name after one that was left out, or both would seem to be about the same file.
+        shared.problem != null -> "${over[0].name} is"
+        over[0].isPicture -> "This photo is"
+        over[0].isVideo -> "This video is"
+        else -> "This file is"
+    }
+    return "$which too large for $service, which takes files up to ${most!! / (1024 * 1024)} MB."
 }
 
 /**

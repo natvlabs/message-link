@@ -487,7 +487,7 @@ With **All services**, your search, recipients, group name and first message sta
 
 - Google Messages and Google Voice share contacts and accept unsaved numbers. **All services** lists each number once. Check the texting service before starting. The arrow changes the service for this text and future texts. Google Messages is the initial default. See [Messaging](#settings-messaging).
 - Groups require one service. Add up to 20 other people on Google Messages, 50 on Messenger or 32 on Instagram. Messenger groups created here lack end-to-end encryption. Google Voice can't start groups.
-- On Android, choose **New group** in **New chat** or in **Send to**, which opens when you share or forward something. People you already message are listed before you type. After you create the group, what you shared waits in its message box until you press Send.
+- On Android, choose **New group** in **New chat** or in **Send to**, which opens when you share or forward something. People you already message are listed before you type. If a file is too large for the service, the form says so before you create the group. Update your server for this warning. After you create the group, what you shared waits in its message box until you press Send.
 - New Instagram conversations require a first message. **Send and open** sends immediately.
 
 > **Careful:** Creating a group puts it in every member's list. Message Link can't delete it. If the outcome is unclear, check before trying again to avoid creating a duplicate.

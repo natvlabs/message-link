@@ -28,7 +28,7 @@ internal sealed partial class GoogleMediaBackend : IMediaReader, IAttachmentBack
     private string VideoAccount => MediaDownloads.VideoAccount("google", backend.Slot.Key);
     private VideoSession Videos => disk.Videos.Session(VideoAccount);
 
-    private const int Limit = 50 * 1024 * 1024;
+    internal const int Limit = 50 * 1024 * 1024;
     // What may be received and opened: the largest Google Messages sends, and the helper's own downloadLimit, so a
     // video over 50 MB opens when the server, with no copy of its own, has to fetch it. Sending stays at Limit.
     internal const int DownloadLimit = 100 * 1024 * 1024;

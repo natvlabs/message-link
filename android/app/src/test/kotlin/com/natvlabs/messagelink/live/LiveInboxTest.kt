@@ -2094,6 +2094,7 @@ class LiveInboxTest {
         assertTrue(accounts.any { it.startsWith("gvoice:") })
         assertEquals(true, inbox.contactOptions(instagram)?.remoteSearch)
         assertEquals(true, inbox.groupOptions(messenger)?.allowed)
+        assertEquals("what the sample takes, said before there is a group", 16L * 1024 * 1024, inbox.groupOptions(messenger)?.fileBytesMaximum)
         val olivia = inbox.findContacts(google, "oliv").single()
         assertEquals("Olivia Hart", olivia.name)
         // Until an account's options say otherwise, it counts as one that asks its service: three letters.

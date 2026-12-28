@@ -145,7 +145,7 @@ internal static class ProtocolTransportChecks
         public async Task<IReadOnlyList<ContactPerson>?> GetFrequentContactsAsync(string accountId, CancellationToken ct = default)
         { await E(ProtocolMethods.ContactsFrequent, ct); return Miss ? null : [ProtocolChecks.Person(true) with { AccountId = accountId }]; }
 
-        public async Task<GroupOptions> GetGroupOptionsAsync(string accountId, CancellationToken ct = default) { await E(ProtocolMethods.GroupsOptions, ct); return new(true, TestSentence.Of("group:" + accountId), 2, 20, true, true, 1, 50); }
+        public async Task<GroupOptions> GetGroupOptionsAsync(string accountId, CancellationToken ct = default) { await E(ProtocolMethods.GroupsOptions, ct); return new(true, TestSentence.Of("group:" + accountId), 2, 20, true, true, 1, 50, 25L << 20); }
         public async Task<ChatSummary> CreateGroupAsync(string accountId, IReadOnlyList<ContactPerson> people, string title, CancellationToken ct = default)
         { await M(ProtocolMethods.GroupsCreate, $"{accountId}|{Json(people)}|{title}", ct); return ChatOf("group", title); }
         public int GroupNameMaximum => S("GroupNameMaximum", 77);
