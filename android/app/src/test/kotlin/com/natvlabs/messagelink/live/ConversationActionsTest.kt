@@ -1,6 +1,7 @@
 package com.natvlabs.messagelink.live
 
 import com.natvlabs.messagelink.protocol.ChatSummary
+import com.natvlabs.messagelink.protocol.NoConnectionInTime
 import com.natvlabs.messagelink.protocol.OutcomeUnknown
 import com.natvlabs.messagelink.protocol.ProtocolError
 import com.natvlabs.messagelink.protocol.ServerRefused
@@ -72,18 +73,23 @@ class ConversationActionsTest {
         data object CutShort : Answer
         data object Unreadable : Answer
         data object Breaks : Answer
+        /** Never asked: no connection came by the time it named. */
+        data object NeverAsked : Answer
     }
 
     private class Server(private val answer: Answer, private val events: MutableList<String> = mutableListOf()) : ActionPort {
         val asked = mutableListOf<Pair<String, JsonObject>>()
         val read = mutableListOf<JsonObject>()
+        /** When each change gave up waiting for a connection by. */
+        val waits = mutableListOf<java.time.Instant?>()
         override suspend fun <T> read(method: String, params: JsonObject, answer: DeserializationStrategy<T>): T {
             read += params
             if (this.answer != Answer.Answers) throw IllegalStateException("not connected")
             return WireJson.decodeFromJsonElement(answer, Json.parseToJsonElement("""{"canReply":true,"addReactions":["👍"]}"""))
         }
-        override suspend fun <T> change(operationId: String, method: String, params: JsonObject, answer: DeserializationStrategy<T>): T {
+        override suspend fun <T> change(operationId: String, method: String, params: JsonObject, answer: DeserializationStrategy<T>, connectBy: java.time.Instant?): T {
             asked += operationId to params
+            waits += connectBy
             events += "ask"
             return when (val a = this.answer) {
                 Answer.Answers -> WireJson.decodeFromJsonElement(answer, JsonObject(mapOf("ok" to JsonPrimitive(true))))
@@ -92,6 +98,7 @@ class ConversationActionsTest {
                 Answer.CutShort -> throw CancellationException("closed")
                 Answer.Unreadable -> throw SerializationException("unreadable")
                 Answer.Breaks -> throw IllegalStateException("the phone's own failure")
+                Answer.NeverAsked -> throw NoConnectionInTime()
             }
         }
     }
@@ -138,6 +145,8 @@ class ConversationActionsTest {
             // An answer that came and could not be read: it was made.
             assertEquals(kind, ActionOutcome.Done(null), run(words, Answer.Unreadable))
             assertEquals(kind, if (words.failureUnknown) ActionOutcome.Unknown(words.unknown) else ActionOutcome.Refused(null, words.refused), run(words, Answer.Breaks))
+            // Nothing left the phone, so it was certainly not made, whatever its other failures may mean.
+            assertEquals(kind, ActionOutcome.Refused(null, words.refused), run(words, Answer.NeverAsked))
             try {
                 run(words, Answer.CutShort)
                 fail("$kind: a cut-short call is not an outcome")
@@ -145,6 +154,16 @@ class ConversationActionsTest {
                 // Thrown on, as every coroutine's is.
             }
         }
+    }
+
+    /** Everyone in a group sees it made: asked for with no connection, it is given up on in seconds and never made whenever one comes back. */
+    @Test
+    fun aGroupWaitsOnlySecondsForAConnection() {
+        val server = Server(Answer.Answers)
+        val before = java.time.Instant.now()
+        run(every.single { it.action == ConversationActions.CreateGroup }, Answer.Answers, server = server)
+        val by = server.waits.single()!!
+        assertTrue("$by", by.isAfter(before) && by.isBefore(before.plusSeconds(20)))
     }
 
     @Test

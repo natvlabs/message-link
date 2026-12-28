@@ -2,13 +2,22 @@ package com.natvlabs.messagelink
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import com.natvlabs.messagelink.live.LiveInbox
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class OpenRequestLineTest {
     // A conversation asked for (a tapped notification, a search result, a share): how long it waited, whether the list had rows, whether it slid in,
     // and from where.
@@ -96,14 +105,68 @@ class OpenRequestLineTest {
         unplaced.add(words)
         assertEquals(photo, unplaced.current)
         unplaced.asked(photo)
-        assertEquals(photo, unplaced.settle())
+        assertTrue(unplaced.settle(photo))
         assertEquals("the next is asked about", words, unplaced.current)
         unplaced.asked(photo)
         unplaced.add(link)
         assertEquals("not shown yet", words, unplaced.current)
         unplaced.asked(words)
         unplaced.add(photo)
-        assertEquals("shown and left", listOf(link, photo, null), List(3) { unplaced.settle() })
+        assertEquals("shown and left", listOf(link, photo, null), List(3) { unplaced.current?.also(unplaced::settle) })
+    }
+
+    // A group is made for a share over several seconds. From the tap on, one that comes meanwhile waits for it, and nothing else answers it: Android can
+    // rebuild the sheet that asked (a change of theme), and what comes of the group is still heard, once.
+    @Test fun aShareWhoseGroupIsBeingMadeIsHeldUntilItGoesThere() = runTest(UnconfinedTestDispatcher()) {
+        val (photo, words) = listOf("Photo", "Words").map { InboxStore.Shared(it, emptyList(), null) }
+        val placed = mutableListOf<String>()
+        val made = CompletableDeferred<LiveInbox.Started>()
+        val unplaced = UnplacedShares()
+        unplaced.add(photo)
+        unplaced.asked(photo)
+        assertEquals("no group asked for", null, unplaced.making(photo))
+        assertTrue(unplaced.make(photo, this, { made.await() }, placed::add))
+        unplaced.add(words)
+        assertEquals("not replaced", photo, unplaced.current)
+        unplaced.asked(photo) // a rebuilt sheet
+        assertEquals("told that it is being made", null, unplaced.making(photo)!!.outcome)
+        assertFalse("nor dropped", unplaced.settle(photo))
+        assertFalse("nor asked for twice", unplaced.make(photo, this, { error("a second group") }, placed::add))
+        assertFalse("nor is another's", unplaced.make(words, this, { error("a second group") }, placed::add))
+        assertEquals(emptyList<String>(), placed)
+        made.complete(LiveInbox.Started.Opened("group"))
+        assertEquals("it goes there once", listOf("group"), placed)
+        assertEquals("then the next is asked about", words, unplaced.current)
+        assertEquals(null, unplaced.making(words))
+        assertFalse("answered already", unplaced.settle(photo))
+        assertEquals(words, unplaced.current)
+    }
+
+    // Not made, or perhaps made: the share is still asked about, with what came of it, and can go elsewhere, be tried again or give way as before.
+    @Test fun aShareWhoseGroupWasNotMadeIsStillAskedAbout() = runTest(UnconfinedTestDispatcher()) {
+        val (photo, words) = listOf("Photo", "Words").map { InboxStore.Shared(it, emptyList(), null) }
+        val no = LiveInbox.Started.Failed("No.")
+        val unplaced = UnplacedShares()
+        fun refused() = assertTrue(unplaced.make(photo, this, { no }, { error("placed") }))
+        unplaced.add(photo)
+        unplaced.asked(photo)
+        refused()
+        val first = unplaced.making(photo)!!
+        assertEquals(no, first.outcome)
+        assertEquals(photo, unplaced.current)
+        refused()
+        assertTrue("another try, refused alike, is told apart", first !== unplaced.making(photo))
+        unplaced.add(words)
+        assertEquals("left, it gives way", words, unplaced.current)
+        assertEquals("and its files are let go", null, unplaced.making(photo))
+        assertEquals("and its group is nothing to the next", null, unplaced.making(words))
+        assertTrue(unplaced.settle(words))
+        // The inbox it was asked of goes away: nothing is heard, and nothing stays held.
+        unplaced.add(photo)
+        val asking = launch { awaitCancellation() }
+        assertTrue(unplaced.make(photo, CoroutineScope(coroutineContext + asking), { awaitCancellation() }, { error("placed") }))
+        asking.cancel()
+        assertTrue(unplaced.settle(photo))
     }
 
     // Another conversation can be asked for between the row being found and the opening: the second must not open, or have its words filed, as the first.

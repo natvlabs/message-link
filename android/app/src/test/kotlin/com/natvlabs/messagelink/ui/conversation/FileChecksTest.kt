@@ -1,5 +1,6 @@
 package com.natvlabs.messagelink.ui.conversation
 
+import com.natvlabs.messagelink.live.FileRefusal
 import com.natvlabs.messagelink.model.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -9,7 +10,7 @@ class FileChecksTest {
         val photo = OutgoingFile("photo.jpg", "image/jpeg", byteArrayOf(1))
         val first = Member(Service.GoogleMessages, chatId = "google-direct:first")
         val next = Member(Service.Messenger, chatId = "messenger:next")
-        val refused = listOf(photo to "Too large")
+        val refused = listOf(photo to FileRefusal("Too large", answered = true))
         assertTrue(currentFileRefusals(first, next, listOf(photo), refused).isEmpty())
         assertTrue(currentFileRefusals(first, first.copy(chatId = "google-direct:other"), listOf(photo), refused).isEmpty())
         assertTrue(currentFileRefusals(first, first, emptyList(), refused).isEmpty())

@@ -2120,6 +2120,46 @@ class LiveInboxTest {
         inbox.close()
     }
 
+    /** People offered from the conversations here make a group as people found by a search do, on each service that makes them. */
+    @Test
+    fun makesAGroupOfPeopleAlreadyWrittenTo() = runBlocking {
+        val inbox = LiveInbox(scope, joined(), "0.1-test")
+        inbox.start()
+        inbox.until("the inbox") { list -> list.any { it.id == "google-direct:dad" } }
+        val accounts = withTimeout(10_000) { var all = inbox.directoryAccounts(); while (all.size < 4) { delay(50); all = inbox.directoryAccounts() }; all }
+        for (scheme in listOf("google-direct:", "messenger:")) {
+            val account = accounts.single { it.startsWith(scheme) }
+            val people = inbox.writtenOn(account)
+            assertTrue("$scheme ${people.size}", people.size >= 2)
+            assertEquals(null, inbox.groupOptions(account)!!.refusal(people.take(2), account, ""))
+            val group = inbox.createGroup(account, people.take(2), "") as LiveInbox.Started.Opened
+            assertTrue(inbox.chats.value.single { it.id == group.id }.let { it.group && it.messages.isEmpty() })
+            assertEquals("a group is nobody to offer", people.map { it.id }, inbox.writtenOn(account).map { it.id })
+        }
+        inbox.close()
+    }
+
+    /** Asked for with the server gone, a group is refused in seconds, and is not made when the server comes back. It can then be asked for again. */
+    @Test
+    fun aGroupAskedForOfflineIsNeverMadeLater() = runBlocking {
+        val inbox = LiveInbox(scope, joined(), "0.1-test")
+        inbox.start()
+        inbox.until("the inbox") { list -> list.any { it.id == "google-direct:dad" } }
+        val messenger = withTimeout(10_000) { var one = inbox.directoryAccounts().firstOrNull { it.startsWith("messenger:") }; while (one == null) { delay(50); one = inbox.directoryAccounts().firstOrNull { it.startsWith("messenger:") } }; one }
+        val people = inbox.writtenOn(messenger).take(2)
+        server!!.destroy()
+        server!!.waitFor(5, TimeUnit.SECONDS)
+        withTimeout(10_000) { inbox.link.first { it !is com.natvlabs.messagelink.protocol.Link.Connected } }
+        val refused = withTimeout(20_000) { inbox.createGroup(messenger, people, "Too late") }
+        assertEquals(LiveInbox.Started.Failed(LiveInbox.COULD_NOT_CREATE_GROUP), refused)
+        launch(System.getenv("MESSAGES_SAMPLE_SERVER")!!, port)
+        withTimeout(20_000) { inbox.link.first { it is com.natvlabs.messagelink.protocol.Link.Connected } }
+        val group = inbox.createGroup(messenger, people, "In time") as LiveInbox.Started.Opened
+        inbox.until("the second group") { list -> list.any { it.id == group.id } }
+        assertEquals(listOf("In time"), inbox.chats.value.map { it.title }.filter { it in listOf("Too late", "In time") })
+        inbox.close()
+    }
+
     /** The other side types before it answers: the conversation shows who, and stops showing it when the answer comes. */
     @Test
     fun showsTyping() = runBlocking {

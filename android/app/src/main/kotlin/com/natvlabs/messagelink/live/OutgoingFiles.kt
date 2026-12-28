@@ -90,6 +90,9 @@ internal data class SendPlan(val pieces: List<SendPiece>) {
     }
 }
 
+/** Why a file can't go, in [words]. [answered]: the server said so; otherwise it could not be asked, and may take the file yet. */
+data class FileRefusal(val words: String, val answered: Boolean)
+
 /** The server's side of files going out (the inbox's session; an in-memory server in the checks). [by]: when a connection must be back by. */
 internal interface FilePort {
     suspend fun connectedBy(by: Instant)
@@ -166,21 +169,21 @@ internal class OutgoingFiles(
     }
 
     /**
-     * The service's own words for why [chatId] takes no [file] (attachments.filePermission), or null when it does: the composer's check as a file is
-     * attached. A server that cannot be asked is a refusal too: unknown is unavailable.
+     * Why [chatId] takes no [file] (attachments.filePermission), or null when it does: the composer's check as a file is attached. A server that cannot be
+     * asked is a refusal too, as unknown is unavailable, but not an answer ([FileRefusal.answered]).
      */
-    suspend fun refusal(chatId: String, file: OutgoingFile): String? = refusal(chatId, metaOf(file))
+    suspend fun refusal(chatId: String, file: OutgoingFile): FileRefusal? = refusal(chatId, metaOf(file))
 
     /** As [refusal], for a file described without its bytes (the camera asking how large a clip the conversation takes). */
-    suspend fun refusal(chatId: String, file: AttachmentMeta): String? {
+    suspend fun refusal(chatId: String, file: AttachmentMeta): FileRefusal? {
         val answer = try {
             port.permission(chatId, file, null)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return CANNOT_CHECK_FILE
+            return FileRefusal(CANNOT_CHECK_FILE, answered = false)
         }
-        return if (answer.allowed) null else answer.reason.ifBlank { CANNOT_CHECK_FILE }
+        return if (answer.allowed) null else FileRefusal(answer.reason.ifBlank { CANNOT_CHECK_FILE }, answered = true)
     }
 
     /**

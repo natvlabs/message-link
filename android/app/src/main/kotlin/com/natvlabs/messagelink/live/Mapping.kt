@@ -135,7 +135,7 @@ fun listedOf(chat: ChatSummary, people: List<Person>): List<Person> {
  * One number however it is written, as the PC's header counts them (ConversationHeaderText.PhoneKey): every digit, less the leading 1 of eleven. Merge
  * suggestions go by the last ten (MergeSuggestions.phoneKey), which makes one person of two countries' numbers that end alike.
  */
-private fun countedNumber(phone: String): String = phone.filter(Char::isDigit).let { if (it.length == 11 && it[0] == '1') it.drop(1) else it }
+internal fun countedNumber(phone: String): String = phone.filter(Char::isDigit).let { if (it.length == 11 && it[0] == '1') it.drop(1) else it }
 
 /** A shared label as the screens draw it; an unknown color reads as red, as on the PC (LabelColors). */
 fun labelOf(row: LabelRow): Label = Label(row.id, row.name, LabelColour.entries.firstOrNull { it.name.equals(row.color, ignoreCase = true) } ?: LabelColour.Red)
