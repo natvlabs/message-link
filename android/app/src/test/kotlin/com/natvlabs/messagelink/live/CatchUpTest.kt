@@ -87,6 +87,50 @@ class CatchUpTest {
         assertEquals("the last replayed event's row, and the next", listOf("all:catch_up", "rows:a,b:event"), port.draws)
     }
 
+    // What has to know of everything that arrived meanwhile waits for the replay's end or the whole read's, not only for a connection.
+    @Test
+    fun theListIsLevelOnceWhatWasMissedIsIn() = runTest {
+        val catchUp = catchUp()
+        rows.acted(FeedPosition("epoch", 7))
+        var level = 0
+        launch { catchUp.level(); level++ }
+        catchUp.subscribed(resync = false, head = 8)
+        runCurrent()
+        assertEquals("connected, still replaying", 0, level)
+        catchUp.event(event(8)) { listOf("a") }
+        runCurrent()
+        assertEquals(1, level)
+        catchUp.lost()
+        port.listGate = CompletableDeferred()
+        launch { catchUp.level(); level++ }
+        catchUp.subscribed(resync = true, head = 8)
+        runCurrent()
+        assertEquals("the whole list still read", 1, level)
+        port.listGate!!.complete(Unit)
+        runCurrent()
+        assertEquals(2, level)
+    }
+
+    // Refused, the read of everything is still owed: the list is drawn and events go on, but what was missed is not in it.
+    @Test
+    fun theListIsNotLevelWhileAWholeReadIsOwed() = runTest {
+        val catchUp = catchUp()
+        port.listFails = com.natvlabs.messagelink.protocol.ServerRefused(com.natvlabs.messagelink.protocol.ProtocolError(code = "failed"))
+        catchUp.subscribed(resync = true, head = 8)
+        runCurrent()
+        assertEquals(CatchUp.Phase.Live, catchUp.phase)
+        assertFalse(catchUp.isLevel)
+        var level = false
+        launch { catchUp.level(); level = true }
+        port.listGate = CompletableDeferred()
+        catchUp.refresh(RowList.Read.Whole)
+        runCurrent()
+        assertFalse(level)
+        port.listGate!!.complete(Unit)
+        runCurrent()
+        assertTrue(level)
+    }
+
     @Test
     fun aFeedAlreadyAtItsHeadIsLiveAtOnce() = runTest {
         val catchUp = catchUp()

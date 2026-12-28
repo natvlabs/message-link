@@ -3,6 +3,7 @@ package com.natvlabs.messagelink.live
 import com.natvlabs.messagelink.model.Service
 import com.natvlabs.messagelink.protocol.ChatMessage
 import com.natvlabs.messagelink.protocol.ChatSummary
+import com.natvlabs.messagelink.protocol.ProtocolSession
 import com.natvlabs.messagelink.protocol.SharedKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,11 +37,14 @@ class ReadStateTest {
 
     private class Calls : ReadService {
         val asked = ArrayList<String>()
+        /** Every mark handed over, taken or not. */
+        val tried = ArrayList<String>()
         val told = ArrayList<Triple<String, String, Boolean>>()
         var can = true
         var refuse: Exception? = null
-        override suspend fun canMarkRead(chatId: String): Boolean { asked += chatId; return can }
-        override suspend fun markRead(chatId: String, messageId: String, explicit: Boolean, wanted: () -> Boolean): Boolean {
+        override suspend fun canMarkRead(chatId: String, connectBy: Instant?): Boolean { asked += chatId; return can }
+        override suspend fun markRead(chatId: String, messageId: String, explicit: Boolean, connectBy: Instant?, wanted: () -> Boolean): Boolean {
+            tried += chatId
             refuse?.let { throw it }
             if (!wanted()) return false
             told += Triple(chatId, messageId, explicit)
@@ -93,15 +97,15 @@ class ReadStateTest {
         val w = World(this)
         val sam = row("messenger:sam")
         w.host.rows[sam.id] = sam
-        val told = w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, explicit = false)
+        val told = w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, asked = null)
         assertFalse(told.left)
         assertEquals(listOf(Triple(sam.id, "m-messenger:sam", false)), w.calls.told)
         assertEquals("shown read at once", 0, w.reads.unread(sam, view()))
-        w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, explicit = false)
+        w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, asked = null)
         assertEquals("the same read is not told again", 1, w.calls.told.size)
         // A conversation never opened, already read, has nothing to be read through.
         val dad = row("google-direct:dad", unread = 0)
-        w.reads.read(listOf(member(dad, Service.GoogleMessages, held = false)), view(), me, explicit = false)
+        w.reads.read(listOf(member(dad, Service.GoogleMessages, held = false)), view(), me, asked = null)
         assertEquals(1, w.calls.told.size)
         w.clock.pass()
     }
@@ -111,18 +115,54 @@ class ReadStateTest {
         val w = World(this)
         val sam = row("messenger:sam")
         w.calls.can = false
-        assertTrue(w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, explicit = false).redraw)
+        assertTrue(w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, asked = null).redraw)
         assertEquals(2, w.reads.unread(sam, view()))
         w.calls.can = true
         w.calls.refuse = java.io.IOException("unreachable")
-        assertTrue(w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, explicit = false).redraw)
+        assertTrue(w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, asked = null).redraw)
         assertEquals(2, w.reads.unread(sam, view()))
         // Google Messages is never asked first.
         w.calls.refuse = null
         val dad = row("google-direct:dad")
-        w.reads.read(listOf(member(dad, Service.GoogleMessages)), view(), me, explicit = false)
+        w.reads.read(listOf(member(dad, Service.GoogleMessages)), view(), me, asked = null)
         assertEquals(listOf(sam.id, sam.id), w.calls.asked)
         assertEquals(dad.id, w.calls.told.single().first)
+        w.clock.pass()
+    }
+
+    // With no connection in time nothing left the phone: it is unread again, and the rest of a merge is not asked about either.
+    @Test
+    fun aReadWithNoConnectionInTimeIsTakenBackAndStops() = runBlocking {
+        val w = World(this)
+        val sam = row("messenger:sam")
+        val dad = row("google-direct:dad")
+        w.calls.refuse = com.natvlabs.messagelink.protocol.NoConnectionInTime()
+        val told = w.reads.read(listOf(member(sam, Service.Messenger), member(dad, Service.GoogleMessages)), view(), me, asked = ProtocolSession.Asked())
+        assertTrue(told.offline)
+        assertTrue(told.redraw)
+        assertFalse(told.left)
+        assertEquals("the second is not asked about", listOf(sam.id), w.calls.asked)
+        assertEquals("nor told", listOf(sam.id), w.calls.tried)
+        assertEquals(listOf(2, 2), listOf(sam, dad).map { w.reads.unread(it, view()) })
+        w.clock.pass()
+    }
+
+    // What the person set on a conversation goes with a read only once its service took it (LiveInbox.markReadNow).
+    @Test
+    fun aReadSaysWhetherItWasTaken() = runBlocking {
+        val w = World(this)
+        val sam = row("messenger:sam")
+        val dad = row("google-direct:dad")
+        suspend fun taken(chat: ChatSummary, service: Service, view: SharedView = view()) =
+            w.reads.read(listOf(member(chat, service)), view, me, asked = ProtocolSession.Asked()).taken
+        w.calls.can = false
+        assertFalse("its account is not connected", taken(sam, Service.Messenger))
+        assertTrue("already read, there was nothing to turn down", taken(row("messenger:kim", unread = 0), Service.Messenger))
+        assertTrue("nobody to tell", taken(sam, Service.Messenger, view(Service.Messenger)))
+        w.calls.refuse = java.io.IOException("the answer was lost")
+        assertFalse(taken(dad, Service.GoogleMessages))
+        w.calls.refuse = null
+        assertTrue(taken(dad, Service.GoogleMessages))
         w.clock.pass()
     }
 
@@ -130,7 +170,7 @@ class ReadStateTest {
     fun aReadThePersonLeftBeforeItWentStops() = runBlocking {
         val w = World(this)
         val sam = row("messenger:sam")
-        val told = w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, explicit = false) { false }
+        val told = w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, asked = null) { false }
         assertTrue(told.left)
         assertEquals(emptyList<Any>(), w.calls.told)
         assertEquals(2, w.reads.unread(sam, view()))
@@ -140,14 +180,14 @@ class ReadStateTest {
     fun aPrivateReadIsAMarkForEveryDeviceAndTellsNoService() = runBlocking {
         val w = World(this)
         val sam = row("messenger:sam")
-        w.reads.read(listOf(member(sam, Service.Messenger)), view(Service.Messenger), me, explicit = true)
+        w.reads.read(listOf(member(sam, Service.Messenger)), view(Service.Messenger), me, asked = ProtocolSession.Asked())
         assertEquals(emptyList<Any>(), w.calls.asked + w.calls.told)
         val mark = w.rows.rows[ReadHereEdits.key(me)]
         assertEquals(mapOf(sam.id to at), ReadHereEdits.marks(mark))
         assertEquals(1, w.rows.flushes)
         // Already marked there: not written again.
         val marked = view(Service.Messenger, extra = mapOf(ReadHereEdits.key(me) to mark!!))
-        w.reads.read(listOf(member(sam.copy(unreadCount = 3), Service.Messenger)), marked, me, explicit = true)
+        w.reads.read(listOf(member(sam.copy(unreadCount = 3), Service.Messenger)), marked, me, asked = ProtocolSession.Asked())
         assertEquals(1, w.rows.flushes)
         // Settled once the service reports it read for that activity.
         w.host.rows[sam.id] = sam.copy(unreadCount = 0)
@@ -162,18 +202,18 @@ class ReadStateTest {
         fun lagging(chat: ChatSummary, service: Service) = ReadState.Member(chat, service, "m-newest", shown, held = true)
         val w = World(this)
         val sam = row("messenger:sam")
-        w.reads.read(listOf(lagging(sam, Service.Messenger)), view(Service.Messenger), me, explicit = false)
+        w.reads.read(listOf(lagging(sam, Service.Messenger)), view(Service.Messenger), me, asked = null)
         assertEquals("the mark every device shows", mapOf(sam.id to shown), ReadHereEdits.marks(w.rows.rows[ReadHereEdits.key(me)]))
         assertEquals(0, w.reads.unread(row(sam.id, last = shown), view(Service.Messenger)))
         assertEquals("something newer is unread", 2, w.reads.unread(row(sam.id, last = shown.plusSeconds(1)), view(Service.Messenger)))
         val dad = row("google-direct:dad")
-        w.reads.read(listOf(lagging(dad, Service.GoogleMessages)), view(), me, explicit = false)
+        w.reads.read(listOf(lagging(dad, Service.GoogleMessages)), view(), me, asked = null)
         assertEquals(listOf(Triple(dad.id, "m-newest", false)), w.calls.told)
         assertEquals(0, w.reads.unread(row(dad.id, last = shown), view()))
         w.clock.pass()
         // A row ahead of the newest message held (its activity counts more than messages) is read to its own activity.
         val ana = row("instagram:ana", last = shown.plusSeconds(30))
-        w.reads.read(listOf(lagging(ana, Service.Instagram)), view(Service.Instagram), me, explicit = false)
+        w.reads.read(listOf(lagging(ana, Service.Instagram)), view(Service.Instagram), me, asked = null)
         assertEquals(ana.lastActivity, ReadHereEdits.marks(w.rows.rows[ReadHereEdits.key(me)])[ana.id])
     }
 
@@ -200,20 +240,20 @@ class ReadStateTest {
         val sam = row("messenger:sam")
         w.host.rows[sam.id] = sam
         w.host.screen = sam.id
-        w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, explicit = false)
+        w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, asked = null)
         assertEquals(0, w.reads.unread(sam, view()))
         w.clock.pass()
         assertEquals("asked for its row once more", listOf(sam.id), w.host.refreshed)
         assertEquals("the service's own unread shows again", 2, w.reads.unread(sam, view()))
         assertEquals(1, w.host.readAgain)
         // Told again (no longer counted as told), and lost again: not told a third time.
-        w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, explicit = false)
+        w.reads.read(listOf(member(sam, Service.Messenger)), view(), me, asked = null)
         assertEquals(2, w.calls.told.size)
         w.clock.pass()
         assertEquals(1, w.host.readAgain)
         // Instagram's row is not asked for again: asking is a request to Instagram.
         val ig = row("instagram:ana")
-        w.reads.read(listOf(member(ig, Service.Instagram)), view(), me, explicit = false)
+        w.reads.read(listOf(member(ig, Service.Instagram)), view(), me, asked = null)
         w.clock.pass()
         assertEquals(listOf(sam.id, sam.id), w.host.refreshed)
     }
@@ -226,21 +266,21 @@ class ReadStateTest {
     fun aHermesReplyIsReadOnceItIsWhole() = runBlocking {
         val w = World(this)
         val filling = row("hermes:sam", unread = 0)
-        w.reads.read(listOf(member(filling, Service.Hermes)), view(), me, explicit = false)
+        w.reads.read(listOf(member(filling, Service.Hermes)), view(), me, asked = null)
         assertEquals("nothing to read yet", emptyList<Any>(), w.calls.told)
         val whole = filling.copy(unreadCount = 1)
         assertEquals("unread as soon as it is whole", 1, w.reads.unread(whole, view()))
-        w.reads.read(listOf(member(whole, Service.Hermes)), view(), me, explicit = false)
+        w.reads.read(listOf(member(whole, Service.Hermes)), view(), me, asked = null)
         assertEquals(1, w.calls.told.size)
         assertEquals(0, w.reads.unread(whole, view()))
         // Looked at again before the server's row has come: told already.
-        w.reads.read(listOf(member(whole, Service.Hermes)), view(), me, explicit = false)
+        w.reads.read(listOf(member(whole, Service.Hermes)), view(), me, asked = null)
         assertEquals("told once", 1, w.calls.told.size)
         // The server's row has nothing unread, then is unread again under the same id: a reply read as it filled in (a report was unread with it) ended.
         w.reads.rowCame(whole.copy(unreadCount = 0), Service.Hermes)
         assertEquals("unread as soon as it ends, with no wait", 1, w.reads.unread(whole, view()))
-        w.reads.read(listOf(member(whole, Service.Hermes)), view(), me, explicit = false)
-        w.reads.read(listOf(member(whole, Service.Hermes)), view(), me, explicit = false)
+        w.reads.read(listOf(member(whole, Service.Hermes)), view(), me, asked = null)
+        w.reads.read(listOf(member(whole, Service.Hermes)), view(), me, asked = null)
         assertEquals(2, w.calls.told.size)
         w.clock.pass()
         w.clock.pass()
@@ -257,7 +297,7 @@ class ReadStateTest {
         for ((id, service) in listOf("instagram:ana" to Service.Instagram, "messenger:sam" to Service.Messenger)) {
             w.host.screen = id
             w.host.rows[id] = row(id, last = shown)
-            w.reads.read(listOf(ReadState.Member(row(id), service, "m-newest", shown, held = true)), view(), me, explicit = false)
+            w.reads.read(listOf(ReadState.Member(row(id), service, "m-newest", shown, held = true)), view(), me, asked = null)
             w.clock.pass()
             assertEquals("the service's own unread shows again", 2, w.reads.unread(row(id, last = shown), view()))
             assertEquals("$id told again", 0, w.host.readAgain)
@@ -294,8 +334,8 @@ class ReadStateTest {
         // One the server refuses leaves the others told, as the phone's read goes on past it, and the read is still not taken.
         val picky = object : ReadService {
             val told = ArrayList<String>()
-            override suspend fun canMarkRead(chatId: String) = true
-            override suspend fun markRead(chatId: String, messageId: String, explicit: Boolean, wanted: () -> Boolean): Boolean {
+            override suspend fun canMarkRead(chatId: String, connectBy: Instant?) = true
+            override suspend fun markRead(chatId: String, messageId: String, explicit: Boolean, connectBy: Instant?, wanted: () -> Boolean): Boolean {
                 if (chatId.startsWith("instagram:")) throw com.natvlabs.messagelink.protocol.ServerRefused(com.natvlabs.messagelink.protocol.ProtocolError(code = "refused"))
                 told += chatId
                 return true

@@ -71,7 +71,7 @@ class SendLaterTest {
             hold?.await()
             return create.invoke(params)
         }
-        override suspend fun command(method: String, params: ScheduledCommandParams): ScheduledAnswer {
+        override suspend fun command(method: String, params: ScheduledCommandParams, connectBy: Instant): ScheduledAnswer {
             synchronized(this) { commands += method to params; calls += method }
             (holdCommands ?: hold)?.await()
             return command.invoke(method, params)
@@ -85,7 +85,7 @@ class SendLaterTest {
             return journal(operationId)
         }
         override suspend fun upload(file: OutgoingFile): UploadRef { synchronized(this) { uploaded += file.name; calls += "upload" }; return upload.invoke(file) }
-        override suspend fun readWhole(attachment: MessageAttachment) = whole(attachment)
+        override suspend fun readWhole(attachment: MessageAttachment, asked: com.natvlabs.messagelink.protocol.ProtocolSession.Asked) = whole(attachment)
     }
 
     private class Store : InboxMemory {
@@ -96,7 +96,8 @@ class SendLaterTest {
         override fun forget() {}
         override fun readStandIns() = standIns
         @Volatile var failStandIns = false
-        override fun writeStandIns(kept: List<KeptStandIn>) { check(!failStandIns) { "disk" }; standIns = kept }
+        var onStandIns: () -> Unit = {}
+        override fun writeStandIns(kept: List<KeptStandIn>) { check(!failStandIns) { "disk" }; standIns = kept; onStandIns() }
         val files = java.util.concurrent.ConcurrentHashMap<String, List<OutgoingFile>>()
         override fun readStandInFiles(operationId: String) = files[operationId]
         var onWrite: (String) -> Unit = {}
@@ -153,7 +154,9 @@ class SendLaterTest {
         val inbox = Inbox()
         val log = java.util.Collections.synchronizedList(ArrayList<String>())
         // Every wait is over at once: the journal's schedules run on no time at all.
-        val later = SendLater(server, inbox, store, scope, { log += it }, sleep = {})
+        /** How long Android had the app frozen. */
+        @Volatile var frozenSeconds = 0L
+        val later = SendLater(server, inbox, store, scope, { log += it }, sleep = {}, now = { Instant.now().plusSeconds(frozenSeconds) })
         fun drawn() = later.drawn(listOf("messenger:sam"), emptyList())
         fun close() = scope.cancel()
     }
@@ -520,6 +523,18 @@ class SendLaterTest {
         later.cancel(standIn.rowId).join()
         assertTrue(server.commands.isEmpty())
         assertEquals(listOf(LiveInbox.SCHEDULED_COULD_NOT_KEEP), inbox.notices.toList())
+        assertEquals(Scheduled.Unconfirmed, drawn().single().shown)
+        assertEquals(false, drawn().single().mayBeClosed)
+    }
+
+    /** Android froze the app as the mark was written: thawed hours later, nothing is cancelled, and it waits as it was. */
+    @Test
+    fun aDiscardFrozenOnTheWayIsNotAskedLater() = world {
+        val standIn = unconfirmed()
+        store.onStandIns = { frozenSeconds = 7200 }
+        later.cancel(standIn.rowId).join()
+        assertTrue(server.commands.isEmpty())
+        assertEquals(listOf(LiveInbox.COULD_NOT_CHANGE_SCHEDULED), inbox.notices.toList())
         assertEquals(Scheduled.Unconfirmed, drawn().single().shown)
         assertEquals(false, drawn().single().mayBeClosed)
     }

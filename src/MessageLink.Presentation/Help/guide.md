@@ -242,6 +242,8 @@ Check the service and delivery method beside the box. Your phone may switch betw
 
 **If you press Enter while connecting, Message Link sends as soon as it can.** Editing the text, switching chats or changing or canceling the reply cancels that send. Press Enter again to send. Messages wait while Messenger, Google Voice or Instagram reconnects. If sign-in is required, Message Link directs you to Settings without sending.
 
+On Android, reactions, edits and deletions need your server. So does **Mark all read**, except for services with [private reading](#private-reading) on. If the phone can't reach it within 10 seconds, Message Link says so and doesn't make the change later.
+
 ### Drafts {#drafts}
 
 If Message Link warns that it couldn't save your drafts, keep the app open so you don't lose your text.

@@ -82,12 +82,14 @@ class ConversationActionsTest {
         val read = mutableListOf<JsonObject>()
         /** When each change gave up waiting for a connection by. */
         val waits = mutableListOf<java.time.Instant?>()
-        override suspend fun <T> read(method: String, params: JsonObject, answer: DeserializationStrategy<T>): T {
+        val readWaits = mutableListOf<java.time.Instant?>()
+        override suspend fun <T> read(method: String, params: JsonObject, answer: DeserializationStrategy<T>, connectBy: java.time.Instant): T {
             read += params
+            readWaits += connectBy
             if (this.answer != Answer.Answers) throw IllegalStateException("not connected")
             return WireJson.decodeFromJsonElement(answer, Json.parseToJsonElement("""{"canReply":true,"addReactions":["👍"]}"""))
         }
-        override suspend fun <T> change(operationId: String, method: String, params: JsonObject, answer: DeserializationStrategy<T>, connectBy: java.time.Instant?): T {
+        override suspend fun <T> change(operationId: String, method: String, params: JsonObject, answer: DeserializationStrategy<T>, connectBy: java.time.Instant): T {
             asked += operationId to params
             waits += connectBy
             events += "ask"
@@ -146,7 +148,7 @@ class ConversationActionsTest {
             assertEquals(kind, ActionOutcome.Done(null), run(words, Answer.Unreadable))
             assertEquals(kind, if (words.failureUnknown) ActionOutcome.Unknown(words.unknown) else ActionOutcome.Refused(null, words.refused), run(words, Answer.Breaks))
             // Nothing left the phone, so it was certainly not made, whatever its other failures may mean.
-            assertEquals(kind, ActionOutcome.Refused(null, words.refused), run(words, Answer.NeverAsked))
+            assertEquals(kind, ActionOutcome.Refused(null, words.refused, offline = true), run(words, Answer.NeverAsked))
             try {
                 run(words, Answer.CutShort)
                 fail("$kind: a cut-short call is not an outcome")
@@ -156,14 +158,22 @@ class ConversationActionsTest {
         }
     }
 
-    /** Everyone in a group sees it made: asked for with no connection, it is given up on in seconds and never made whenever one comes back. */
+    /** Nothing shows one of these waiting: asked for with no connection, it is given up on in seconds and never made whenever one comes back. */
     @Test
-    fun aGroupWaitsOnlySecondsForAConnection() {
+    fun everyActionWaitsOnlySecondsForAConnection() = runBlocking {
+        fun seconds(kind: String, waits: List<java.time.Instant?>, before: java.time.Instant) =
+            assertTrue("$kind $waits", waits.single().let { it != null && it.isAfter(before) && it.isBefore(before.plusSeconds(20)) })
+        for (words in every) {
+            val server = Server(Answer.Answers)
+            val before = java.time.Instant.now()
+            run(words, Answer.Answers, server = server)
+            seconds(words.action.kind, server.waits, before)
+        }
+        // What a message offers is asked before its reaction, so it would hold one back as long.
         val server = Server(Answer.Answers)
         val before = java.time.Instant.now()
-        run(every.single { it.action == ConversationActions.CreateGroup }, Answer.Answers, server = server)
-        val by = server.waits.single()!!
-        assertTrue("$by", by.isAfter(before) && by.isBefore(before.plusSeconds(20)))
+        ConversationActions(server) {}.reactionOffers("messenger:conv", "m1", com.natvlabs.messagelink.protocol.ProtocolSession.Asked())
+        seconds("offers", server.readWaits, before)
     }
 
     @Test
@@ -172,14 +182,14 @@ class ConversationActionsTest {
         val actions = ConversationActions(server) {}
         // A Hermes thread offers nothing, and nothing is asked.
         assertEquals(com.natvlabs.messagelink.protocol.MessageActionOptions(), actions.messageOffers("hermes:agent:thread", "m1"))
-        assertEquals(com.natvlabs.messagelink.protocol.MessageActionOptions(), actions.reactionOffers("hermes:agent:thread", "m1"))
+        assertEquals(com.natvlabs.messagelink.protocol.MessageActionOptions(), actions.reactionOffers("hermes:agent:thread", "m1", com.natvlabs.messagelink.protocol.ProtocolSession.Asked()))
         assertEquals(0, server.read.size)
         val menu = actions.messageOffers("messenger:conv", "m1")
         assertTrue(menu!!.canAdd("👍"))
         // A reaction picked from that menu needs no second read; the next one asks again.
-        assertEquals(menu, actions.reactionOffers("messenger:conv", "m1"))
+        assertEquals(menu, actions.reactionOffers("messenger:conv", "m1", com.natvlabs.messagelink.protocol.ProtocolSession.Asked()))
         assertEquals(1, server.read.size)
-        assertEquals(menu, actions.reactionOffers("messenger:conv", "m1"))
+        assertEquals(menu, actions.reactionOffers("messenger:conv", "m1", com.natvlabs.messagelink.protocol.ProtocolSession.Asked()))
         assertEquals(2, server.read.size)
         // A server that can't be asked now offers nothing: unknown is unavailable.
         assertEquals(null, ConversationActions(Server(Answer.Breaks)) {}.messageOffers("messenger:conv", "m1"))

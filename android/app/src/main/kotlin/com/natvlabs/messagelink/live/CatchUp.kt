@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -72,8 +74,16 @@ internal class CatchUp(
         data object ReadingWhole : Phase
     }
 
-    var phase: Phase = Phase.Offline
-        private set
+    private val phases = MutableStateFlow<Phase>(Phase.Offline)
+    var phase: Phase
+        get() = phases.value
+        private set(value) { phases.value = value }
+
+    /** Whether the list is level with the server: what arrived while there was no connection is in it. Not while a whole read is owed, as after one refused. */
+    val isLevel get() = phase == Phase.Live && !rows.wholeOwed
+
+    /** Waits until the list [isLevel]. */
+    suspend fun level() { phases.first { isLevel } }
 
     /** Whether draws wait for a replay's one change. */
     val holding get() = (phase as? Phase.Replaying)?.let { clock() - it.began < QUIET_MS } == true

@@ -101,7 +101,7 @@ class DemoInboxTest {
         // What a message offers, and a delete, work on one only the window holds.
         val sent = shown.messages.first { it.outgoing }
         assertTrue(inbox.actionOptions(id, sent.id)!!.canDeleteForMe)
-        assertTrue(inbox.deleteMessage(id, sent.id, forEveryone = false))
+        assertEquals(LiveInbox.Deleted.Done, inbox.deleteMessage(id, sent.id, forEveryone = false))
         withTimeout(10_000) { inbox.shownWindow.first { w -> w!!.messages.none { it.id == sent.id } } }
         // A reaction stays on it, in place of the one before, with the drawing over it long gone.
         val told = shown.messages.first { !it.outgoing }.id
@@ -113,7 +113,7 @@ class DemoInboxTest {
         val picked = shown.messages.last { it.outgoing && opened.messages.none { m -> m.id == it.id } }.id
         val at = inbox.locate(id, listOf(picked))
         inbox.leaveWindow(inbox.shownWindow.value!!.serial).join()
-        assertTrue(inbox.deleteMessage(id, picked, forEveryone = false, at[picked]))
+        assertEquals(LiveInbox.Deleted.Done, inbox.deleteMessage(id, picked, forEveryone = false, at[picked]))
         assertTrue(inbox.openWindow(target))
         assertTrue(inbox.shownWindow.value!!.messages.none { it.id == picked })
         // Down to the newest, whole on the way.
@@ -144,7 +144,7 @@ class DemoInboxTest {
         assertEquals(LiveInbox.Edited.Done, inbox.editMessage(samId, sent.id, "See you Friday", "See you Saturday"))
         until("the edit") { l -> l.of(samId).messages.any { it.edited && (it.body as? Body.Text)?.text == "See you Saturday" } }
         val edited = inbox.chats.value.of(samId).messages.single { it.edited }
-        assertTrue(inbox.deleteMessage(samId, edited.id, forEveryone = false))
+        assertEquals(LiveInbox.Deleted.Done, inbox.deleteMessage(samId, edited.id, forEveryone = false))
         until("the delete") { l -> l.of(samId).messages.none { it.edited } }
         // Someone else's message offers no edit.
         val theirs = inbox.chats.value.of(samId).messages.first { !it.outgoing }
