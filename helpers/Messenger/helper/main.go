@@ -201,6 +201,7 @@ func (a *adapter) handle(ctx context.Context, evt any) {
 		previews := a.inboxPreviews(tbl, arrivals)
 		touched := a.applyTable(ctx, tbl)
 		a.activity.promote(arrivals, touched)
+		a.activity.pageLanded(tbl, arrivals)
 		a.noteActivity(tbl, previews, touched)
 		a.ordinaryTyping(tbl)
 		a.record("table", summarize(tbl))
