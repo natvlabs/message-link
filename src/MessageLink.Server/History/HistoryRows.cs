@@ -22,6 +22,7 @@ internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, 
     private Dictionary<string, ChatSummary>? candidates;
     private int linksDue;
     private bool retryLinks;
+    private VoiceCallLinks.VoiceLinkCounts? linkCounts;
 
     internal void LinkCalls(VoiceCallLinks service)
     {
@@ -60,7 +61,13 @@ internal sealed partial class HistoryRows(HistoryCopy copy, HistoryDatabase db, 
             }
             candidates = held;
         }
-        try { await links.RefreshAsync(candidates?.Values.ToArray() ?? [], stop).ConfigureAwait(false); }
+        try
+        {
+            // Said when it changes: a match runs again with every message in either service.
+            var counts = await links.RefreshAsync(candidates?.Values.ToArray() ?? [], stop).ConfigureAwait(false);
+            if (counts is { } found && counts != linkCounts) log(found.LogLine());
+            linkCounts = counts;
+        }
         catch (SharedRowMovedException) { LinksDue(); }
         catch (VoiceCallLinks.VoiceLinkCapacityException) { log("voice links paused reason=shared_row_limit"); }
         retryLinks = false;
