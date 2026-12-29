@@ -72,8 +72,8 @@
       },
       "Microsoft.Web.WebView2": {
         "type": "Transitive",
-        "resolved": "1.0.4402.50",
-        "contentHash": "iSd5GL/Ifyy2zhbv8u8SYpMnqeIADW4nO6b3n5kaK0OOSz15GaQS8K9YmbVyYwYR4i53d7A1IJstMlamos9Uzg=="
+        "resolved": "1.0.4443.33",
+        "contentHash": "LKfPP6uGcOK+Rq3FHw/fqtqcPvjT2/0xEQWf3TBwtSgK7mNoKxw72Lc9S+qcCzxMSoDcbkNemuMKpKhr1ZTUsA=="
       },
       "Microsoft.Windows.AI.MachineLearning": {
         "type": "Transitive",
@@ -281,15 +281,15 @@
           "MessageLink.Backends": "[1.0.0, )",
           "MessageLink.Core": "[1.0.0, )",
           "MessageLink.Presentation": "[1.0.0, )",
-          "Microsoft.Web.WebView2": "[1.0.4402.50, )"
+          "Microsoft.Web.WebView2": "[1.0.4443.33, )"
         }
       }
     },
     "net10.0-windows10.0.22621/win-x64": {
       "Microsoft.Web.WebView2": {
         "type": "Transitive",
-        "resolved": "1.0.4402.50",
-        "contentHash": "iSd5GL/Ifyy2zhbv8u8SYpMnqeIADW4nO6b3n5kaK0OOSz15GaQS8K9YmbVyYwYR4i53d7A1IJstMlamos9Uzg=="
+        "resolved": "1.0.4443.33",
+        "contentHash": "LKfPP6uGcOK+Rq3FHw/fqtqcPvjT2/0xEQWf3TBwtSgK7mNoKxw72Lc9S+qcCzxMSoDcbkNemuMKpKhr1ZTUsA=="
       },
       "Microsoft.Windows.AI.MachineLearning": {
         "type": "Transitive",
