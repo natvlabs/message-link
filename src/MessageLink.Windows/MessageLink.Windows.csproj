@@ -24,7 +24,7 @@
   <ItemGroup>
     <!-- At least the 1.0.3719.77 that Microsoft.WindowsAppSDK 2.7.0 asks for, so the app resolves this one copy for both
          (src/MessageLink.App/packages.lock.json; a harness check holds the two equal). -->
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
     <ProjectReference Include="../MessageLink.Core/MessageLink.Core.csproj" />
     <ProjectReference Include="../MessageLink.Presentation/MessageLink.Presentation.csproj" />
     <ProjectReference Include="../MessageLink.Backends/MessageLink.Backends.csproj" />
