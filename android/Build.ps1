@@ -3,13 +3,14 @@
 # -Install puts the build on the one emulator or phone adb sees (or -Device <serial>) and opens it. -Phone builds the phone build instead
 # (build.gradle.kts: not debuggable, shrunk, arm64 only), and -Install then compiles it as an installed release would be, without opening it.
 # -Play builds the app bundle for Google Play's internal testing track (com.natvlabs.messagelink, signed with the upload key in .local\play, made the
-# first time), numbered by the commit count so each upload is higher than the last. -Release builds that same app as an APK to sideload (-Install -Device),
+# first time), numbered by the commit count so each upload is higher than the last, with the build record tools\Publish-AndroidRelease.ps1 reads. -Release builds that same app as an APK to sideload (-Install -Device),
 # so a phone can run what a new user gets beside its development copy, with its own join, Tailscale and Firebase app.
 # -Phone -Drive also copies the phone build to a synced Drive folder as MessageLink-Android-<version>.apk and removes the older ones
 # there, so the folder holds only the newest, ready to install on a phone. The folder is set per PC (.local\drive-folder.txt).
 param([switch]$Install, [string]$Device, [switch]$Phone, [switch]$Play, [switch]$Release, [switch]$Drive)
 $ErrorActionPreference = 'Stop'
 if ($Drive -and -not $Phone) { throw '-Drive copies the phone build: pass -Phone too.' }
+if ($Play -and $Release) { throw '-Play and -Release are separate builds: pass one.' }
 $here = $PSScriptRoot
 & (Join-Path $here 'Limit-HandleInheritance.ps1')
 $common = & git -C $here rev-parse --path-format=absolute --git-common-dir
@@ -24,6 +25,16 @@ $gradle = Join-Path $tools 'gradle-9.7.1\bin\gradle.bat'
 foreach ($path in $env:JAVA_HOME, $env:ANDROID_HOME, $gradle) {
     if (-not (Test-Path -LiteralPath $path)) { throw "Missing $path; docs/android.md lists the tools." }
 }
+
+# The commit and any uncommitted change to what the app is built from, for the build record. Read before anything is built and again after.
+function Get-Source {
+    $commit = & git -C $here rev-parse HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'git rev-parse failed.' }
+    $changed = & git -C $here status --porcelain -- . ../helpers/Tailnet ../src/MessageLink.Presentation/Services/Emoji
+    if ($LASTEXITCODE -ne 0) { throw 'git status failed.' }
+    [pscustomobject]@{ Commit = $commit; Clean = -not $changed }
+}
+$source = Get-Source
 
 # The app's Tailscale node first, when its Go source changed.
 & (Join-Path $here 'Build-Tailnet.ps1')
@@ -53,7 +64,15 @@ if ($Play -or $Release) {
 }
 if ($Play) {
     $bundle = Get-Item (Join-Path $here 'app\build\outputs\bundle\release\app-release.aab')
+    # What tools\Publish-AndroidRelease.ps1 checks before an upload: which commit this file came from, and that nothing else went into it.
+    $after = Get-Source
+    $record = [ordered]@{
+        versionCode = $count; commit = $source.Commit; clean = ($source.Clean -and $after.Clean -and $after.Commit -eq $source.Commit)
+        sha256 = (Get-FileHash -LiteralPath $bundle.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    [IO.File]::WriteAllText("$($bundle.FullName).json", ($record | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
     "AAB {0} ({1:N1} MB, version {2})" -f $bundle.FullName, ($bundle.Length / 1MB), $count
+    "Built from $($source.Commit)$(if (-not $record.clean) { ', but the source had uncommitted changes or moved during the build, so it cannot be released' }), sha256 $($record.sha256)"
     return
 }
 
