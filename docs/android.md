@@ -12,7 +12,8 @@ nothing off the device.
   in place. The debuggable build cold-starts about six times slower, so a phone gets the `-Phone` build. Try a shrunk
   build on the emulator first with `-PphoneAbi=x86_64` (R8 can break JNI or serialization).
 - `-Play` is the app bundle for Google Play's internal testing track (`com.natvlabs.messagelink`). It is signed with the
-  maintainer's upload key, which `Build.ps1` reads from `.local\play` and which is never committed.
+  maintainer's upload key, which `Build.ps1` reads from `.local\play` and which is never committed. The build record
+  written beside it (`app-release.aab.json`) is what the upload checks ([Google Play](release.md#google-play)).
 - `-Release` is the regular package, used to test onboarding as a new user would.
 - `Build.ps1` runs `Build-Tailnet.ps1`. After a change in `android/tailnet` or `helpers/Tailnet/localdoor`, also run
   `helpers\Tailnet\Build.ps1` for the PC's copy.

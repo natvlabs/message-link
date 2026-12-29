@@ -1,7 +1,8 @@
 # Store package and release
 
-How a Windows release is built, checked and packaged, how the source of a build is published, and how the Linux
-server image and package reach their channels. The Windows SDK (makeappx, makepri, signtool) is required.
+How a Windows release is built, checked and packaged, how the source of a build is published, how the Linux
+server image and package reach their channels, and how the Android app reaches Google Play's testing tracks. The
+Windows release needs the Windows SDK (makeappx, makepri, signtool).
 
 ## The Store package
 
@@ -199,6 +200,80 @@ the old key still signs.
   build's Linux release becomes the latest again, and is made if it is missing. A Linux host's nightly update refuses a
   version older than the one it runs, so a host takes a rolled-back package only with `MESSAGES_ALLOW_OLDER=1` in
   `/etc/messages-server/update`.
+
+## Google Play
+
+`tools\Publish-AndroidRelease.ps1` uploads the Android bundle to internal testing and promotes it from there to closed
+testing (Alpha), from a shell and without Play Console. It needs only Windows PowerShell and Git. It has no way to reach
+open testing or production.
+
+### Releasing the app
+
+Each `-Submit` publishes to testers and needs its own approval, naming the version code and the checksum.
+
+1. Build from a clean checkout of a commit on `main` with `powershell -NoProfile -File android\Build.ps1 -Play`. It
+   prints the version code and SHA-256, and writes the build record `app-release.aab.json` beside the bundle in
+   `android\app\build\outputs\bundle\release`. Keep the two files together. The next build replaces them.
+2. See what each track holds. This only reads:
+   `powershell -NoProfile -File tools\Publish-AndroidRelease.ps1`
+3. Write the release notes as a UTF-8 text file of at most 500 characters, then rehearse the upload:
+   `powershell -NoProfile -File tools\Publish-AndroidRelease.ps1 -Bundle <aab> -Sha256 <hash> -Notes <file>`
+4. Once approved, run the same command with `-Submit`.
+5. Try the build from internal testing. Then rehearse the promotion, which keeps the notes and uploads nothing:
+   `powershell -NoProfile -File tools\Publish-AndroidRelease.ps1 -Promote <version code> -Sha256 <hash>`
+6. Look at Publishing overview in Play Console for changes that were never sent for review, such as listing edits. The
+   API cannot list those, and a commit can send them along.
+7. Once approved, run the promotion with `-Submit`. Google reviews it, and then it goes to the Alpha testers unless
+   managed publishing is on. Step 2's command shows where the review stands.
+
+A rehearsal does everything except commit: Google checks the release inside an edit, a private draft that the script
+then deletes. The exit code is 0 for read, rehearsed, published or in review, 1 for stopped with nothing published, 2
+for sent but not confirmed and 3 when a person has to decide. After a 2, run step 2's command and never send again
+before it answers. An edit made in Play Console during a run discards the script's edit, so the run stops.
+
+The script stops with a 3 when a release was rejected, waits unsent or waits for managed publishing, and it promotes
+nothing while another release is in review. Settle those in Play Console. An internal upload during an Alpha review is
+left to Google to allow or refuse. Which of the two it does is not verified yet.
+
+### Setup
+
+Done once by the account's owner. Each step creates an account, a credential or access, so each needs approval first.
+
+1. In Google Cloud, create a project for this alone and enable the Google Play Android Developer API in it. It needs no
+   billing and no link to Play Console.
+2. In that project, create a service account with no roles. Keep its address within 64 characters, the limit for a
+   certificate's name.
+3. Make its key on the PC that releases, valid for a year:
+
+   ```powershell
+   $key = New-SelfSignedCertificate -Subject 'CN=<service account address>' -FriendlyName 'Message Link Play publishing' `
+       -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -KeyExportPolicy NonExportable `
+       -KeyUsage DigitalSignature -NotAfter (Get-Date).AddYears(1)
+   $public = [Convert]::ToBase64String($key.RawData, 'InsertLineBreaks')
+   Set-Content play-publishing.pem "-----BEGIN CERTIFICATE-----`n$public`n-----END CERTIFICATE-----" -Encoding ascii
+   ```
+
+4. In the service account's Keys tab, choose Add key, Upload existing key, and give it `play-publishing.pem`. That file
+   is public and can be deleted afterward. Google Cloud organizations made since May 2024 block uploaded keys by default
+   (`iam.disableServiceAccountKeyUpload`).
+5. In Play Console, Users and permissions, invite the service account's address. Give it no account permissions. For
+   Message Link alone, give it "View app information (read-only)" and "Release apps to testing tracks", and nothing for
+   production.
+6. Run the script without arguments. It should list the tracks as Play Console shows them.
+
+The private key stays in the Windows certificate store and cannot be exported, so there is no key file to leak. Any
+program running as that Windows user can still sign with it, which is why its Play permissions stop at testing. To
+renew it, remove the old certificate, repeat steps 3 and 4, and delete the old key in Google Cloud. To revoke it, delete
+the key there or remove the user in Play Console.
+
+### Why the API and not fastlane
+
+Checked in December 2026. By default a commit through the API cancels a review already under way and starts over. The
+API's `changesInReviewBehavior=ERROR_IF_IN_REVIEW` prevents that, and fastlane's `upload_to_play_store` has no option
+for it. fastlane also needs Ruby and supports Windows only partially. The API's own guide calls the internal track
+`qa` where fastlane uses `internal`, so the script uses whichever name the app has.
+
+Run `powershell -NoProfile -File tests/android-release.ps1` to check the script offline, against a fake Play on this PC.
 
 ## Community Applications listing
 
