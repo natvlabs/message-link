@@ -8,9 +8,10 @@ directory so fresh clones build the same patched source.
 
 ## Local changes
 
-Limited to `pkg/messagix/syncManager.go`, `pkg/messagix/client.go`, `pkg/messagix/sync_concurrency_test.go`,
-`pkg/messagix/httpclient/http.go`, `pkg/instameow/client.go`, `pkg/instameow/graphql.go` and
-`pkg/instameow/streamcontroller.go`:
+Limited to `pkg/messagix/syncManager.go`, `pkg/messagix/client.go`, `pkg/messagix/socket.go`,
+`pkg/messagix/mailboxresnapshot.go`, `pkg/messagix/sync_concurrency_test.go`,
+`pkg/messagix/mailboxresnapshot_test.go`, `pkg/messagix/httpclient/http.go`, `pkg/instameow/client.go`,
+`pkg/instameow/graphql.go` and `pkg/instameow/streamcontroller.go`:
 
 - `httpclient.SendOnce(ctx)` makes `makeRequest` give up after its first attempt. Upstream otherwise re-posts a request
   up to five times after a lost answer or a 5xx, which for a send or a group creation can act twice. The Instagram
@@ -28,6 +29,11 @@ Limited to `pkg/messagix/syncManager.go`, `pkg/messagix/client.go`, `pkg/messagi
 - Thread-range getters and state dumps return owned snapshots. Received transaction cursors do not alias table fields,
   including the resync after a sync reset on the live connection (`handleLiveSyncResets`). `ResyncDatabase` (upstream
   #764) takes its resubscribe cursor through `databaseSnapshot`; upstream copies the store entry without the lock.
+- A mailbox snapshot's rows are passed on once Meta has answered the database 1 resubscribe, on the frame handler and so
+  before any later live update. Upstream passes them on first, and a history request made in answer to them can then
+  lose its page. If the resubscribe fails on a live connection, the rows are still passed on. If the connection
+  ends first, they are left unrecorded for the snapshot after the reconnect. This is the ordering part of upstream's
+  open mautrix/meta#872. Take upstream's version instead once it lands. `mailboxresnapshot_test.go` proves the order offline.
 - Synthetic regressions cover snapshot ownership and overlapping cursor/range updates, readers and JSON state snapshots.
 - Two upstream page reloads are left out, because each is an Instagram read nobody asked for, outside the owner's read
   budget:

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -25,6 +26,9 @@ const activityCatchUpGap = 30 * time.Second
 // Bounds one read, as for the sent-row read.
 const activityCatchUpWait = 8 * time.Second
 
+// How long after the reply its page may take to land. It took up to 0.7 seconds in two days of one account's log.
+const activityCatchUpAnswer = 2 * time.Second
+
 // How long after its read a conversation's rows still count as that read's: the page lands over the socket a moment
 // after the reply.
 const activityCatchUpLanding = 10 * time.Second
@@ -37,11 +41,19 @@ type activityCatchUp struct {
 type activityChat struct {
 	running bool
 	last    time.Time
-	// Coalesced bumps need the earliest missing boundary and the latest activity the page will cover.
+	// Whether another read is owed: the conversation moved since the last one began, or that one gets its retry.
+	due bool
+	// The newest message held before the earliest gap no page has covered yet, and the latest activity a page must
+	// cover. The boundary outlives the reads that brought nothing, so whichever read closes the gap still knows that
+	// the skipped messages are arrivals.
 	pending, requested int64
-	// The newest message held before the sync, and until when rows past it are the read's arrivals.
+	// The running or just-finished read's own boundary, and until when rows past it are its arrivals.
 	mark      int64
 	liveUntil time.Time
+	// While a read waits for its page: the newest message held when it was asked, and what the page's landing closes.
+	askedAt int64
+	askedID string
+	landed  chan struct{}
 }
 
 type inboxPreview struct {
@@ -136,6 +148,7 @@ func (c *activityCatchUp) schedule(a *adapter, key, before, at int64) {
 		return
 	}
 	chat.requested = at
+	chat.due = true
 	if chat.pending == 0 || before < chat.pending {
 		chat.pending = before
 	}
@@ -153,29 +166,34 @@ func (c *activityCatchUp) schedule(a *adapter, key, before, at int64) {
 // Reads the newest page, then again once the gap has passed if more bumps came meanwhile.
 func (c *activityCatchUp) run(a *adapter, key int64, wait time.Duration) {
 	defer func() { _ = recover() }()
-	retrying := false
+	retried := false
 	for {
 		if !sleepFor(a.lifetime, wait) {
 			return
 		}
-		_, id := a.chats.newestHeld(key)
+		newest, id := a.chats.newestHeld(key)
+		landed := make(chan struct{})
 		c.mu.Lock()
 		chat := c.chats[key]
+		chat.due = false
 		chat.mark, chat.pending = chat.pending, 0
+		chat.askedAt, chat.askedID, chat.landed = newest, id, landed
 		chat.liveUntil = time.Now().Add(activityCatchUpWait + activityCatchUpLanding)
 		c.mu.Unlock()
 		canRead := id != "" && a.pageRefreshable(key)
-		answered := canRead && a.readNewest(key, id)
+		answered := canRead && a.readNewest(key, id, landed)
 		c.mu.Lock()
+		chat.landed = nil
 		chat.last = time.Now()
 		chat.liveUntil = chat.last.Add(activityCatchUpLanding)
-		// A repeated preview already looks current. Keep the original boundary for one more
-		// attempt after the normal gap, sharing that read with any newer activity.
-		retrying = canRead && !answered && !retrying
-		if retrying && (chat.pending == 0 || chat.mark < chat.pending) {
+		if canRead && !answered && (chat.pending == 0 || chat.mark < chat.pending) {
 			chat.pending = chat.mark
 		}
-		again := chat.pending != 0
+		// A repeated preview already looks current, so nothing else would ask again. One more attempt follows after the
+		// normal gap, shared with any newer activity. Past that the gap waits for the conversation to move.
+		retried = canRead && !answered && !retried
+		chat.due = chat.due || retried
+		again := chat.due
 		if !again {
 			chat.running = false
 		}
@@ -188,10 +206,11 @@ func (c *activityCatchUp) run(a *adapter, key int64, wait time.Duration) {
 }
 
 // One read of the conversation's newest page, anchored past the present at the newest message held (see sentrow.go).
-func (a *adapter) readNewest(key int64, id string) bool {
+// Whether the page came, in the reply or over the socket a moment later.
+func (a *adapter) readNewest(key int64, id string, landed <-chan struct{}) bool {
 	ctx, cancel := context.WithTimeout(a.lifetime, activityCatchUpWait)
 	defer cancel()
-	revision := a.chats.revision(key)
+	began := time.Now()
 	tbl, err := a.fetchFrom(ctx, key, pageAnchor{at: time.Now().Add(sentRowAhead).UnixMilli(), id: id})
 	if err != nil {
 		logf("activity catchup chat=%s read failed", tag(key))
@@ -204,10 +223,36 @@ func (a *adapter) readNewest(key int64, id string) bool {
 	if !touched.empty() {
 		a.out.write(response{Event: "changed", Result: touched})
 	}
-	// The page can arrive over the socket a moment after the reply, as for any history ask.
-	answered := a.waitForAnswer(ctx, key, revision)
-	logf("activity catchup chat=%s read rows=%d answered=%v", tag(key), len(tbl.LSUpsertMessage)+len(tbl.LSInsertMessage), answered)
+	answered := slices.ContainsFunc(arrivals, func(row arrivalRow) bool { return row.chat == key })
+	if !answered {
+		select {
+		case <-landed:
+			answered = true
+		case <-time.After(activityCatchUpAnswer):
+		case <-ctx.Done():
+		}
+	}
+	logf("activity catchup chat=%s read rows=%d answered=%v ms=%d", tag(key), len(arrivals), answered, time.Since(began).Milliseconds())
 	return answered
+}
+
+// Ends the read whose page a socket table brings. Other tables touch the conversation while a read waits, and taking one
+// for the page would forget the gap: a mailbox snapshot's preview comes without the sync transaction a page has, a live
+// message is an insert, and a page someone opened further back ends before the newest message held.
+func (c *activityCatchUp) pageLanded(tbl *table.LSTable, arrivals []arrivalRow) {
+	if len(tbl.GetLSExecuteFirstBlockForSyncTransactionV4()) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, row := range arrivals {
+		chat := c.chats[row.chat]
+		if chat == nil || chat.landed == nil || !row.upsert || row.sentMs < chat.askedAt && row.id != chat.askedID {
+			continue
+		}
+		close(chat.landed)
+		chat.landed = nil
+	}
 }
 
 // Messages new to the store that a running or just-finished read brought past the conversation's held newest are

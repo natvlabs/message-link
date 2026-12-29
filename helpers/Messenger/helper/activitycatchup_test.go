@@ -130,8 +130,8 @@ func TestActivityCatchUpSocketPageDoesNotScheduleItself(t *testing.T) {
 		}
 		a.handle(t.Context(), movedRow(5000))
 		synctest.Wait()
-		reply := movedRow(5000)
-		reply.LSUpsertMessage = newestPage(4).LSUpsertMessage[1:]
+		reply := socketPage(newestPage(4).LSUpsertMessage...)
+		reply.LSDeleteThenInsertThread = movedRow(5000).LSDeleteThenInsertThread
 		a.handle(t.Context(), reply)
 		a.handle(t.Context(), reply)
 		time.Sleep(2 * activityCatchUpGap)
@@ -182,7 +182,7 @@ func TestActivityCatchUpCoalescesPreviewsDuringGap(t *testing.T) {
 			}
 			a.handle(t.Context(), preview)
 		}
-		time.Sleep(activityCatchUpGap - time.Second)
+		time.Sleep(activityCatchUpGap - 2*time.Second)
 		if calls.Load() != 1 {
 			t.Fatal("a preview bypassed the gap")
 		}
@@ -330,4 +330,111 @@ func contains(ids []string, id string) bool {
 		}
 	}
 	return false
+}
+
+// What messagix passes on when its mailbox snapshot carries a conversation's newest text: the row and that message.
+func previewOf(id string, at int64) *table.LSTable {
+	tbl := movedRow(at)
+	tbl.LSUpsertMessage = []*table.LSUpsertMessage{{ThreadKey: 4, MessageId: id, SenderId: 6, Text: id, TimestampMs: at}}
+	return tbl
+}
+
+// A page of history as Facebook pushes it over the socket: its rows inside a database 1 transaction.
+func socketPage(rows ...*table.LSUpsertMessage) *table.LSTable {
+	return &table.LSTable{
+		LSExecuteFirstBlockForSyncTransactionV4: []*table.LSExecuteFirstBlockForSyncTransactionV4{{DatabaseID: 1}},
+		LSUpsertMessage:                         rows,
+	}
+}
+
+func textRow(id string, at int64) *table.LSUpsertMessage {
+	return &table.LSUpsertMessage{ThreadKey: 4, MessageId: id, SenderId: 6, Text: id, TimestampMs: at}
+}
+
+// Two reads for the skipped message brought no page, and a newer message was pushed while the second was waiting. That
+// push isn't the page, so the third read still looks for what was skipped and announces it.
+func TestActivityCatchUpKeepsLookingWhenAPushLandsDuringAnUnansweredRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, events := activityAdapter(t, table.GROUP_THREAD)
+		var calls atomic.Int32
+		a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+			if calls.Add(1) == 3 {
+				go a.handle(context.Background(), socketPage(textRow("skipped", 5000), textRow("second", 9000), textRow("third", 12000)))
+			}
+			return &table.LSTable{}, nil
+		}
+		a.handle(t.Context(), previewOf("second", 9000))
+		time.Sleep(activityCatchUpAnswer + activityCatchUpGap + time.Second)
+		if calls.Load() != 2 {
+			t.Fatalf("expected the retry to be waiting for its page, calls=%d", calls.Load())
+		}
+		a.handle(t.Context(), previewOf("third", 12000))
+		time.Sleep(4 * activityCatchUpGap)
+		messages, history := changedFor4(t, events)
+		if calls.Load() != 3 || liveCount(messages, history, "skipped") != 1 {
+			t.Fatalf("the skipped message must arrive as new, calls=%d messages=%v history=%v", calls.Load(), messages, history)
+		}
+	})
+}
+
+// The one retry is spent, so nothing more is asked until the conversation moves again. That read still covers the gap.
+func TestActivityCatchUpRemembersAGapNoReadClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, events := activityAdapter(t, table.GROUP_THREAD)
+		var calls atomic.Int32
+		a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+			if calls.Add(1) < 3 {
+				return &table.LSTable{}, nil
+			}
+			return &table.LSTable{LSUpsertMessage: []*table.LSUpsertMessage{textRow("skipped", 5000), textRow("second", 9000)}}, nil
+		}
+		a.handle(t.Context(), previewOf("second", 9000))
+		time.Sleep(20 * activityCatchUpGap)
+		if calls.Load() != 2 {
+			t.Fatalf("expected one read and one retry, calls=%d", calls.Load())
+		}
+		a.handle(t.Context(), previewOf("third", 12000))
+		time.Sleep(4 * activityCatchUpGap)
+		messages, history := changedFor4(t, events)
+		if calls.Load() != 3 || liveCount(messages, history, "skipped") != 1 {
+			t.Fatalf("the later read must still announce the skipped message, calls=%d messages=%v history=%v", calls.Load(), messages, history)
+		}
+	})
+}
+
+// Only the page asked for ends a read. Anything else that touches the conversation meanwhile leaves the retry due.
+func TestActivityCatchUpIsAnsweredOnlyByItsPage(t *testing.T) {
+	cases := map[string]struct {
+		landing *table.LSTable
+		reads   int32
+	}{
+		"newest page": {socketPage(textRow("mid:old", 1000), textRow("skipped", 5000), textRow("second", 9000)), 1},
+		// A message can be held with a slightly later time than Facebook gives it.
+		"newest page by its id": {socketPage(textRow("mid:old", 1000), textRow("second", 8999)), 1},
+		"older page":            {socketPage(textRow("older", 400), textRow("mid:old", 1000)), 2},
+		"live message": {&table.LSTable{
+			LSExecuteFirstBlockForSyncTransactionV4: []*table.LSExecuteFirstBlockForSyncTransactionV4{{DatabaseID: 1}},
+			LSInsertMessage:                         []*table.LSInsertMessage{{ThreadKey: 4, MessageId: "live", SenderId: 6, TimestampMs: 12000}},
+		}, 2},
+		"another conversation's page": {socketPage(&table.LSUpsertMessage{ThreadKey: 9, MessageId: "other", SenderId: 6, TimestampMs: 12000}), 2},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a, _ := activityAdapter(t, table.GROUP_THREAD)
+				var calls atomic.Int32
+				a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+					calls.Add(1)
+					return &table.LSTable{}, nil
+				}
+				a.handle(t.Context(), previewOf("second", 9000))
+				time.Sleep(500 * time.Millisecond)
+				a.handle(t.Context(), test.landing)
+				time.Sleep(10 * activityCatchUpGap)
+				if calls.Load() != test.reads {
+					t.Fatalf("expected %d reads, got %d", test.reads, calls.Load())
+				}
+			})
+		})
+	}
 }

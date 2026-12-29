@@ -490,6 +490,13 @@ page read returned the missing message. The helper keeps the previous message ti
 previews (`activity catchup chat= preview_ms=`) and reads the newest page even when the text matches the activity
 time. A failed or unanswered read gets one more attempt after the usual 30-second gap.
 
+On a 0.1.539 server, 12 of 80 of those reads brought no page in two days, and one group message arrived 98 seconds late
+without a notification. messagix passed the inbox update on before it had resubscribed database 1, so the read raced the
+resubscribe and could lose its page. Upstream describes the same race in mautrix/meta#872, still open on 2026-12-28.
+The vendored copy now resubscribes first. The helper had also counted any change to the conversation as the page, which
+dropped the older boundary, so the skipped message was filed as history. Now only the page ends a read
+(`answered=true ms=`), and the boundary stays until a page covers it.
+
 ## Google Voice
 
 The helper pins libgv from `mautrix-gvoice` and runs one helper process per Voice account. Every id carries its account

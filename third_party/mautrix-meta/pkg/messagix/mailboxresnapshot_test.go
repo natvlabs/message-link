@@ -1,0 +1,261 @@
+package messagix
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/rs/zerolog"
+
+	"go.mau.fi/mautrix-meta/pkg/messagix/cookies"
+	"go.mau.fi/mautrix-meta/pkg/messagix/dgw"
+	"go.mau.fi/mautrix-meta/pkg/messagix/table"
+	"go.mau.fi/mautrix-meta/pkg/messagix/types"
+)
+
+// Stands in for Meta: answers the mailbox snapshot over HTTP and holds its answer to the database 1 resubscribe
+// until the test sends one. Closing answer drops the connection instead.
+type fakeMailbox struct {
+	client       *Client
+	resubscribed chan struct{}
+	answer       chan struct{}
+	events       chan *table.LSTable
+}
+
+func i64(value string) []any { return []any{19, value} }
+
+func lightspeedPayload(calls ...[]any) string {
+	steps := []any{1}
+	for _, call := range calls {
+		steps = append(steps, append([]any{5}, call...))
+	}
+	payload, _ := json.Marshal(map[string]any{"step": steps})
+	return string(payload)
+}
+
+func mailboxTransaction(current, next string) []any {
+	return []any{"executeFirstBlockForSyncTransactionV4", i64("1"), i64("1"), current, next, i64("1"), i64("1"), false, i64("0"), true, i64("1")}
+}
+
+func movedThread(key, activity string) []any {
+	return []any{"deleteThenInsertThread", i64(activity), i64("0"), "", "", "", false, i64("0"), i64(key)}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func startFakeMailbox(t *testing.T) *fakeMailbox {
+	t.Helper()
+	fake := &fakeMailbox{resubscribed: make(chan struct{}, 1), answer: make(chan struct{}), events: make(chan *table.LSTable, 10)}
+	server := httptest.NewServer(http.HandlerFunc(fake.serveSocket))
+	t.Cleanup(server.Close)
+
+	jar := &cookies.Cookies{Platform: types.Facebook}
+	jar.UpdateValues(map[cookies.MetaCookieName]string{cookies.FBCookieXS: "session", cookies.FBCookieCUser: "5"})
+	client := NewClient(jar, zerolog.Nop(), &Config{})
+	client.syncManager = client.newSyncManager()
+	client.http.SetTransportOverride(roundTrip(func(*http.Request) (*http.Response, error) {
+		body, _ := json.Marshal(map[string]any{"data": map[string]any{"viewer": map[string]any{"lightspeed_web_request": map[string]any{
+			"dependencies": []any{
+				map[string]any{"name": "executeFirstBlockForSyncTransactionV4", "value": map[string]any{"__dr": "LSExecuteFirstBlockForSyncTransactionV4"}},
+				map[string]any{"name": "deleteThenInsertThread", "value": map[string]any{"__dr": "LSDeleteThenInsertThread"}},
+			},
+			"payload": lightspeedPayload(mailboxTransaction("before", "snapshot"), movedThread("4", "9000")),
+		}}}})
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+	}))
+	client.eventHandler = func(_ context.Context, evt any) {
+		if tbl, ok := evt.(*table.LSTable); ok {
+			fake.events <- tbl
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ready, stopped := make(chan error, 1), make(chan struct{})
+	client.socket = dgw.NewSocket(dgw.SocketOptions{
+		GetCookies: func() string { return "" },
+		WSURL:      "ws" + strings.TrimPrefix(server.URL, "http"),
+		Log:        zerolog.Nop(),
+		OnConnect: func(ctx context.Context, socket *dgw.Socket, _ func(error)) error {
+			stream, err := socket.EstablishStream(ctx, dgw.StreamInit{Parameters: json.RawMessage(`{}`), FrameHandler: client.handleFrame})
+			if err == nil {
+				client.syncManager.streams.Set(1, stream)
+			}
+			ready <- err
+			return err
+		},
+	})
+	go func() {
+		defer close(stopped)
+		_ = client.socket.Connect(ctx)
+	}()
+	t.Cleanup(func() { cancel(); <-stopped })
+	select {
+	case err := <-ready:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the socket never opened")
+	}
+
+	cancelOwner := cancel
+	client.stopCurrentConnections.Store(&cancelOwner)
+	client.startMailboxResnapshotSession(&cancelOwner, ctx)
+	fake.client = client
+	return fake
+}
+
+func (fake *fakeMailbox) serveSocket(w http.ResponseWriter, r *http.Request) {
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	write := func(frames ...dgw.Frame) {
+		var data []byte
+		for _, frame := range frames {
+			data = frame.MarshalAppend(data)
+		}
+		_ = conn.Write(r.Context(), websocket.MessageBinary, data)
+	}
+	for {
+		_, data, err := conn.Read(r.Context())
+		if err != nil {
+			return
+		}
+		for len(data) > 0 {
+			frame := dgw.CheckFrameType(data)
+			if data, err = frame.Unmarshal(data); err != nil {
+				return
+			}
+			switch frame := frame.(type) {
+			case *dgw.EstablishStreamFrame:
+				write(&dgw.EstablishStreamFrame{StreamID: frame.StreamID, RawParameters: json.RawMessage(`{"code":200}`)})
+			case *dgw.DataFrame:
+				var request SocketLSRequestPayload
+				if json.Unmarshal(frame.Payload, &request) != nil {
+					return
+				}
+				write(&dgw.AckFrame{StreamID: frame.StreamID, AckID: frame.AckID})
+				fake.resubscribed <- struct{}{}
+				if _, ok := <-fake.answer; !ok {
+					return
+				}
+				// The live update is in the same write, so nothing separates it from the response.
+				push := func(id int64, calls ...[]any) *dgw.DataFrame {
+					payload, _ := json.Marshal(&PublishResponseData{RequestID: id, Payload: lightspeedPayload(calls...),
+						Sp: []string{"executeFirstBlockForSyncTransactionV4", "deleteThenInsertThread"}})
+					return &dgw.DataFrame{StreamID: frame.StreamID, Payload: payload}
+				}
+				write(push(int64(request.RequestID), mailboxTransaction("snapshot", "snapshot")),
+					push(0, mailboxTransaction("snapshot", "live"), movedThread("4", "12000")))
+			}
+		}
+	}
+}
+
+func (fake *fakeMailbox) next(t *testing.T, what string) *table.LSTable {
+	t.Helper()
+	select {
+	case tbl := <-fake.events:
+		return tbl
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		return nil
+	}
+}
+
+// A history request sent before Meta has answered the resubscribe can lose its page, so what the snapshot found is
+// passed on only then, and before any live update that followed the response.
+func TestMailboxSnapshotIsPassedOnOnceResubscribed(t *testing.T) {
+	fake := startFakeMailbox(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fake.client.resnapshotMailbox(fake.client.mailboxResnapshot.timerGen)
+	}()
+	select {
+	case <-fake.resubscribed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the database was never resubscribed")
+	}
+	select {
+	case <-fake.events:
+		t.Fatal("the snapshot was passed on before the resubscribe was answered")
+	case <-time.After(100 * time.Millisecond):
+	}
+	fake.answer <- struct{}{}
+	first := fake.next(t, "the snapshot")
+	if len(first.LSDeleteThenInsertThread) != 1 || first.LSDeleteThenInsertThread[0].LastActivityTimestampMs != 9000 {
+		t.Fatal("the snapshot must come before the live update that followed it")
+	}
+	if cursor := fake.client.syncManager.GetCursor(1); cursor != "snapshot" {
+		t.Fatalf("a history request now must use the snapshot's cursor, got %q", cursor)
+	}
+	live := false
+	for range 2 {
+		tbl := fake.next(t, "the response and the live update")
+		live = live || len(tbl.LSDeleteThenInsertThread) == 1 && tbl.LSDeleteThenInsertThread[0].LastActivityTimestampMs == 12000
+	}
+	<-done
+	if !live {
+		t.Fatal("the live update was lost")
+	}
+	if activity := fake.client.mailboxResnapshot.dumpActivity()[4]; activity != 9000 {
+		t.Fatalf("the snapshot's activity must be recorded, got %d", activity)
+	}
+}
+
+// The connection loop ends the session before it reports a drop. Rows passed on after that would be filed as history and
+// recorded as seen, so they stay unrecorded and the snapshot taken after the reconnect brings them again.
+func TestMailboxSnapshotWaitsForTheNextSessionWhenTheConnectionDrops(t *testing.T) {
+	fake := startFakeMailbox(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fake.client.resnapshotMailbox(fake.client.mailboxResnapshot.timerGen)
+	}()
+	<-fake.resubscribed
+	fake.client.mailboxResnapshot.stopSession(fake.client.mailboxResnapshot.currentSession())
+	fake.client.clearSocketSyncWaiters()
+	<-done
+	select {
+	case <-fake.events:
+		t.Error("the snapshot was passed on after its connection ended")
+	default:
+	}
+	if activity := fake.client.mailboxResnapshot.dumpActivity(); activity[4] != 0 {
+		t.Errorf("activity nobody was told about was recorded as seen: %d", activity[4])
+	}
+	close(fake.answer)
+}
+
+// The connection is still up but Meta's answer never comes. No later snapshot is due, so the rows are passed on anyway.
+func TestMailboxSnapshotIsPassedOnOnceWhenResubscribingFails(t *testing.T) {
+	fake := startFakeMailbox(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fake.client.resnapshotMailbox(fake.client.mailboxResnapshot.timerGen)
+	}()
+	<-fake.resubscribed
+	fake.client.clearSocketSyncWaiters()
+	if tbl := fake.next(t, "the snapshot"); len(tbl.LSDeleteThenInsertThread) != 1 {
+		t.Fatal("the snapshot's rows were lost")
+	}
+	<-done
+	select {
+	case <-fake.events:
+		t.Fatal("the snapshot was passed on twice")
+	default:
+	}
+	close(fake.answer)
+}

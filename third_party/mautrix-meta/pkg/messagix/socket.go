@@ -157,11 +157,13 @@ func (c *Client) handleFrame(ctx context.Context, frame []byte) error {
 	if err != nil {
 		return fmt.Errorf("failed to unmarshal publish response data: %w", err)
 	}
-	ch, ok := c.socketSyncWaiters.Pop(prd.RequestID)
+	waiter, ok := c.socketSyncWaiters.Pop(prd.RequestID)
 	if ok {
-		go func() {
-			ch <- &prd
-		}()
+		// Before the next frame is handled, so what it passes on can't land on top of newer live updates.
+		if waiter.onResponse != nil {
+			waiter.onResponse()
+		}
+		waiter.ch <- &prd
 	} else if tbl, err := prd.Parse(ctx); err != nil {
 		zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to parse table")
 	} else {

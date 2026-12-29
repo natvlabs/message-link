@@ -97,7 +97,7 @@ func (sm *SyncManager) syncSocketData(ctx context.Context, db int64, cb func(), 
 		return
 	}
 
-	err := sm.recursivelySyncSocketData(ctx, ctx, db, database, nil, s)
+	err := sm.recursivelySyncSocketData(ctx, ctx, db, database, nil, s, nil)
 	if err != nil {
 		sm.client.Logger.Err(err).
 			Int64("database_id", db).
@@ -114,14 +114,21 @@ func (sm *SyncManager) syncSocketData(ctx context.Context, db int64, cb func(), 
 	}
 }
 
+// ch has room for the one response, so the frame handler never waits for a caller that gave up. onResponse, when set,
+// runs on the frame handler as soon as the response arrives.
+type socketSyncWaiter struct {
+	ch         chan *PublishResponseData
+	onResponse func()
+}
+
 func (c *Client) clearSocketSyncWaiters() {
-	for _, ch := range c.socketSyncWaiters.SwapData(nil) {
-		close(ch)
+	for _, waiter := range c.socketSyncWaiters.SwapData(nil) {
+		close(waiter.ch)
 	}
 }
 
 func (sm *SyncManager) recursivelySyncSocketData(
-	ctx, sessionCtx context.Context, databaseID int64, db *socket.QueryMetadata, stream *dgw.PersistentStream, s *dgw.Socket,
+	ctx, sessionCtx context.Context, databaseID int64, db *socket.QueryMetadata, stream *dgw.PersistentStream, s *dgw.Socket, onResponse func(),
 ) error {
 	var t int
 	payload := &socket.DatabaseQuery{
@@ -150,9 +157,9 @@ func (sm *SyncManager) recursivelySyncSocketData(
 	if err != nil {
 		return fmt.Errorf("failed to encode lightspeed request: %w", err)
 	}
-	ch := make(chan *PublishResponseData)
-	if oldCh, swapped := sm.client.socketSyncWaiters.Swap(packetID, ch); swapped {
-		close(oldCh)
+	ch := make(chan *PublishResponseData, 1)
+	if oldWaiter, swapped := sm.client.socketSyncWaiters.Swap(packetID, socketSyncWaiter{ch: ch, onResponse: onResponse}); swapped {
+		close(oldWaiter.ch)
 	}
 
 	sm.client.Logger.Trace().
@@ -241,7 +248,7 @@ func (sm *SyncManager) recursivelySyncSocketData(
 		return err
 	}
 
-	return sm.recursivelySyncSocketData(ctx, sessionCtx, databaseID, db, stream, s)
+	return sm.recursivelySyncSocketData(ctx, sessionCtx, databaseID, db, stream, s, nil)
 }
 
 func (sm *SyncManager) handleLiveSyncResets(ctx context.Context, tbl *table.LSTable) {
@@ -260,7 +267,7 @@ func (sm *SyncManager) handleLiveSyncResets(ctx context.Context, tbl *table.LSTa
 			SyncChannel:       socket.SyncChannel(block.SyncChannel),
 		}
 		go func() {
-			err := sm.recursivelySyncSocketData(ctx, ctx, block.DatabaseID, db, stream, sm.client.socket)
+			err := sm.recursivelySyncSocketData(ctx, ctx, block.DatabaseID, db, stream, sm.client.socket, nil)
 			if err != nil {
 				sm.client.Logger.Err(err).
 					Int64("database_id", block.DatabaseID).
@@ -315,8 +322,10 @@ func (sm *SyncManager) graphQLSyncVariables(dbID int64, db *socket.QueryMetadata
 }
 
 // Taking a GraphQL snapshot mid-session makes Meta stop pushing the database on the socket until it's resubscribed.
+// The function beforeResubscribe returns, if any, runs once Meta has answered the resubscribe: a history request sent
+// before that can lose its page. It also runs if the resubscribe fails, so it must check whether the connection has ended.
 func (sm *SyncManager) ResyncDatabase(
-	fetchCtx, eventCtx context.Context, dbID int64, syncChannel socket.SyncChannel, beforeResubscribe func(snapshot *table.LSTable, cursor string) error,
+	fetchCtx, eventCtx context.Context, dbID int64, syncChannel socket.SyncChannel, beforeResubscribe func(snapshot *table.LSTable, cursor string) (func(), error),
 ) error {
 	initialStream, hadInitialStream := sm.streams.Get(dbID)
 	snapshot, err := sm.client.http.MakeLSRequest(fetchCtx, sm.graphQLSyncVariables(dbID, &socket.QueryMetadata{
@@ -342,8 +351,13 @@ func (sm *SyncManager) ResyncDatabase(
 	} else if fetchCtx.Err() == nil {
 		cursor = sm.GetCursor(dbID)
 	}
-	if err = beforeResubscribe(snapshot, cursor); err != nil {
+	afterResubscribe, err := beforeResubscribe(snapshot, cursor)
+	if err != nil {
 		return err
+	}
+	if afterResubscribe != nil {
+		afterResubscribe = sync.OnceFunc(afterResubscribe)
+		defer afterResubscribe()
 	}
 	if fetchCtx.Err() != nil {
 		return fetchCtx.Err()
@@ -380,7 +394,7 @@ func (sm *SyncManager) ResyncDatabase(
 		Int64("database_id", dbID).
 		Str("cursor", *dbCopy.LastAppliedCursor).
 		Msg("Resubscribing to database after snapshot")
-	return sm.recursivelySyncSocketData(eventCtx, fetchCtx, dbID, dbCopy, stream, sm.client.socket)
+	return sm.recursivelySyncSocketData(eventCtx, fetchCtx, dbID, dbCopy, stream, sm.client.socket, afterResubscribe)
 }
 
 func (sm *SyncManager) SyncTransactions(transactions []*table.LSExecuteFirstBlockForSyncTransactionV4) error {

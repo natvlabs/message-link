@@ -294,7 +294,7 @@ func (c *Client) resnapshotMailbox(gen uint64) {
 	c.mailboxResnapshot.Unlock()
 
 	var snapshotOK bool
-	err := c.syncManager.ResyncDatabase(runCtx, ctx, 1, socket.MailBox, func(tbl *table.LSTable, cursor string) error {
+	err := c.syncManager.ResyncDatabase(runCtx, ctx, 1, socket.MailBox, func(tbl *table.LSTable, cursor string) (func(), error) {
 		changed := c.mailboxResnapshot.changedActivity(tbl.LSDeleteThenInsertThread)
 		changedKeys := make([]int64, 0, len(changed))
 		for key := range changed {
@@ -304,27 +304,31 @@ func (c *Client) resnapshotMailbox(gen uint64) {
 			Int("thread_count", len(tbl.LSDeleteThenInsertThread)).
 			Ints64("changed_threads", changedKeys).
 			Msg("Resnapshotted mailbox")
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		snapshotOK = true
 		if len(changed) > 0 {
 			filterTableThreads(tbl, changed)
 			tbl.LSExecuteFirstBlockForSyncTransactionV4 = nil
 			tbl.LSExecuteFirstBlockForSyncTransaction = nil
 			tbl.LSExecuteFinallyBlockForSyncTransaction = nil
 			tbl.LSUpsertSyncGroupThreadsRange = nil
-			c.HandleEvent(ctx, tbl)
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			c.mailboxResnapshot.commitActivity(changed)
-		} else {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if runCtx.Err() == nil {
-				c.mailboxResnapshot.expectEcho(cursor)
-			}
+			return func() {
+				// Once the connection has ended, leave the rows to the snapshot that follows the reconnect.
+				if runCtx.Err() != nil {
+					return
+				}
+				c.HandleEvent(ctx, tbl)
+				if runCtx.Err() == nil {
+					c.mailboxResnapshot.commitActivity(changed)
+				}
+			}, nil
 		}
-		snapshotOK = true
-		return nil
+		if runCtx.Err() == nil {
+			c.mailboxResnapshot.expectEcho(cursor)
+		}
+		return nil, nil
 	})
 
 	rateLimited := !snapshotOK && errors.Is(err, httpclient.ErrRateLimited)
