@@ -255,10 +255,10 @@ Done once by the account's owner. Each step creates an account, a credential or 
 
 4. In the service account's Keys tab, choose Add key, Upload existing key, and give it `play-publishing.pem`. That file
    is public and can be deleted afterward. Google Cloud organizations made since May 2024 block uploaded keys by default
-   (`iam.disableServiceAccountKeyUpload`).
+   (`iam.disableServiceAccountKeyUpload`). A project with no organization accepted one in December 2026.
 5. In Play Console, Users and permissions, invite the service account's address. Give it no account permissions. For
    Message Link alone, give it "View app information (read-only)" and "Release apps to testing tracks", and nothing for
-   production.
+   production. Play Console adds "View app quality information (read-only)" itself and does not let you clear it.
 6. Run the script without arguments. It should list the tracks as Play Console shows them.
 
 The private key stays in the Windows certificate store and cannot be exported, so there is no key file to leak. Any
