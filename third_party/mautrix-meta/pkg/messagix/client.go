@@ -218,6 +218,7 @@ func (c *Client) LoadMessagesPage(ctx context.Context) (types.UserInfo, *table.L
 	c.lastReload = time.Now()
 	if ls != nil {
 		c.mailboxResnapshot.updateActivity(ls.LSDeleteThenInsertThread)
+		c.mailboxResnapshot.commitReceipts(ls.LSUpdateReadReceipt)
 	}
 	currentUser := &c.configs.BrowserConfigTable.CurrentUserInitialData
 	return currentUser, ls, nil

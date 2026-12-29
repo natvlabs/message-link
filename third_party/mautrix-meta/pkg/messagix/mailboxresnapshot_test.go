@@ -23,6 +23,7 @@ import (
 // until the test sends one. Closing answer drops the connection instead.
 type fakeMailbox struct {
 	client       *Client
+	snapshot     [][]any
 	resubscribed chan struct{}
 	answer       chan struct{}
 	events       chan *table.LSTable
@@ -47,13 +48,17 @@ func movedThread(key, activity string) []any {
 	return []any{"deleteThenInsertThread", i64(activity), i64("0"), "", "", "", false, i64("0"), i64(key)}
 }
 
+func readReceipt(key, person, upTo string) []any {
+	return []any{"updateReadReceipt", i64(upTo), i64(key), i64(person), i64(upTo)}
+}
+
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func startFakeMailbox(t *testing.T) *fakeMailbox {
 	t.Helper()
-	fake := &fakeMailbox{resubscribed: make(chan struct{}, 1), answer: make(chan struct{}), events: make(chan *table.LSTable, 10)}
+	fake := &fakeMailbox{snapshot: [][]any{movedThread("4", "9000")}, resubscribed: make(chan struct{}, 1), answer: make(chan struct{}), events: make(chan *table.LSTable, 10)}
 	server := httptest.NewServer(http.HandlerFunc(fake.serveSocket))
 	t.Cleanup(server.Close)
 
@@ -66,8 +71,9 @@ func startFakeMailbox(t *testing.T) *fakeMailbox {
 			"dependencies": []any{
 				map[string]any{"name": "executeFirstBlockForSyncTransactionV4", "value": map[string]any{"__dr": "LSExecuteFirstBlockForSyncTransactionV4"}},
 				map[string]any{"name": "deleteThenInsertThread", "value": map[string]any{"__dr": "LSDeleteThenInsertThread"}},
+				map[string]any{"name": "updateReadReceipt", "value": map[string]any{"__dr": "LSUpdateReadReceipt"}},
 			},
-			"payload": lightspeedPayload(mailboxTransaction("before", "snapshot"), movedThread("4", "9000")),
+			"payload": lightspeedPayload(append([][]any{mailboxTransaction("before", "snapshot")}, fake.snapshot...)...),
 		}}}})
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
 	}))
@@ -211,6 +217,54 @@ func TestMailboxSnapshotIsPassedOnOnceResubscribed(t *testing.T) {
 	}
 	if activity := fake.client.mailboxResnapshot.dumpActivity()[4]; activity != 9000 {
 		t.Fatalf("the snapshot's activity must be recorded, got %d", activity)
+	}
+}
+
+// Runs one snapshot to its end and returns the seen markers it passed on. The fake's own answer and live update follow.
+func (fake *fakeMailbox) seenAfter(t *testing.T, snapshot ...[]any) (seen []*table.LSUpdateReadReceipt, threads int) {
+	t.Helper()
+	fake.snapshot = snapshot
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fake.client.resnapshotMailbox(fake.client.mailboxResnapshot.timerGen)
+	}()
+	<-fake.resubscribed
+	fake.answer <- struct{}{}
+	for {
+		tbl := fake.next(t, "the live update")
+		if len(tbl.LSDeleteThenInsertThread) == 1 && tbl.LSDeleteThenInsertThread[0].LastActivityTimestampMs == 12000 {
+			<-done
+			return seen, threads
+		}
+		seen = append(seen, tbl.LSUpdateReadReceipt...)
+		threads += len(tbl.LSDeleteThenInsertThread)
+	}
+}
+
+// Reading a conversation doesn't move its last activity, so a snapshot's seen markers have to be compared on their own.
+func TestMailboxSnapshotPassesOnSeenMarkersOfAQuietConversation(t *testing.T) {
+	fake := startFakeMailbox(t)
+	fake.seenAfter(t, movedThread("4", "9000"), readReceipt("4", "7", "8000"), readReceipt("4", "8", "8000"))
+
+	seen, threads := fake.seenAfter(t, movedThread("4", "9000"), readReceipt("4", "7", "9000"), readReceipt("4", "8", "8000"))
+	if len(seen) != 1 || seen[0].ContactId != 7 || seen[0].ReadWatermarkTimestampMs != 9000 || threads != 0 {
+		t.Fatalf("only the marker that moved must be passed on, got %d markers and %d conversations", len(seen), threads)
+	}
+	// The resubscribe's own sequence bump must not ask for another snapshot.
+	if !fake.client.mailboxResnapshot.isEcho(&table.LSTable{LSExecuteFirstBlockForSyncTransactionV4: []*table.LSExecuteFirstBlockForSyncTransactionV4{{CurrentCursor: "snapshot"}}}) {
+		t.Error("a seen marker alone cost another snapshot")
+	}
+	if seen, _ = fake.seenAfter(t, movedThread("4", "9000"), readReceipt("4", "7", "9000"), readReceipt("4", "8", "8000")); len(seen) != 0 {
+		t.Fatalf("markers already passed on came again: %d", len(seen))
+	}
+
+	seen, threads = fake.seenAfter(t, movedThread("4", "9000"), movedThread("6", "9500"), readReceipt("4", "8", "9000"), readReceipt("6", "8", "9500"))
+	if len(seen) != 2 || threads != 1 {
+		t.Fatalf("a new message elsewhere must not hide a marker, got %d markers and %d conversations", len(seen), threads)
+	}
+	if seen, _ = fake.seenAfter(t, movedThread("6", "9600"), readReceipt("4", "8", "9000"), readReceipt("6", "8", "9500")); len(seen) != 1 || seen[0].ThreadKey != 6 {
+		t.Fatalf("a conversation with a new message keeps all its markers, got %d", len(seen))
 	}
 }
 

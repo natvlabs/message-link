@@ -46,7 +46,8 @@ exist on the service.
 
 ## Messenger
 
-The helper's store announces messages, receipts and deletions with ids, and conversation changes with their ids.
+The helper's store announces messages, receipts and deletions with ids, and conversation changes with their ids. For a
+receipt the copy reads back only the messages it names and queues no page read (`WholeHistoryChecks.ReceiptsOnlyAsync`).
 
 | Change | What reaches the server | Gap |
 |---|---|---|
