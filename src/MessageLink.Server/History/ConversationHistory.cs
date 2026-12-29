@@ -589,6 +589,14 @@ internal sealed class ConversationHistory : IWholeHistory, IChatReader, ILinkPre
     {
         switch (change.Kind)
         {
+            // Who has read or received messages: nothing new to look for, so only the messages named are read back.
+            case RealtimeKind.MessageChanged when change is { ReceiptOnly: true, ChatId: { } chatId, Ids: { Count: > 0 } ids }:
+            {
+                var chat = copy.Chat(chatId);
+                if (!chat.State.Filled) return;
+                foreach (var some in ids.Distinct(StringComparer.Ordinal).Chunk(HistoryCopy.MaxEventIds)) copy.ReadInto(chat, some, HistoryReason.Receipt);
+                return;
+            }
             case RealtimeKind.MessageChanged when change.ChatId is { } chatId:
             {
                 rows.Soon(chatId, read: true);

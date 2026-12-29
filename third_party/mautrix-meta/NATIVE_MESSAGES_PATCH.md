@@ -34,6 +34,10 @@ Limited to `pkg/messagix/syncManager.go`, `pkg/messagix/client.go`, `pkg/messagi
   lose its page. If the resubscribe fails on a live connection, the rows are still passed on. If the connection
   ends first, they are left unrecorded for the snapshot after the reconnect. This is the ordering part of upstream's
   open mautrix/meta#872. Take upstream's version instead once it lands. `mailboxresnapshot_test.go` proves the order offline.
+- A mailbox snapshot also passes on read receipts that moved since the last one. Upstream passes on only the threads whose
+  last activity moved, which reading doesn't do. A snapshot with nothing but receipts brings no other rows and still
+  expects the resubscribe's echo, so it causes no further snapshot. Drop this once upstream reads receipts live (its open
+  mautrix/meta#859) or passes them on itself.
 - Synthetic regressions cover snapshot ownership and overlapping cursor/range updates, readers and JSON state snapshots.
 - Two upstream page reloads are left out, because each is an Instagram read nobody asked for, outside the owner's read
   budget:

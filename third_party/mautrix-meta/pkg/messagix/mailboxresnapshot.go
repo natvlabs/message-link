@@ -23,6 +23,8 @@ const (
 	mailboxResubscribeEchoWindow    = 5 * time.Second
 )
 
+type mailboxReader struct{ thread, contact int64 }
+
 type mailboxResnapshotState struct {
 	sync.Mutex
 	session      uint64
@@ -35,6 +37,7 @@ type mailboxResnapshotState struct {
 	last         time.Time
 	backoff      time.Duration
 	lastActivity map[int64]int64
+	lastRead     map[mailboxReader]int64
 	echoCursor   string
 	echoUntil    time.Time
 }
@@ -145,6 +148,33 @@ func (st *mailboxResnapshotState) commitActivity(changed map[int64]int64) {
 		if ts > st.lastActivity[threadKey] {
 			st.lastActivity[threadKey] = ts
 		}
+	}
+}
+
+// movedReceipts returns the read receipts of changed threads and those ahead of what was last passed on. Reading doesn't
+// move a thread's last activity, so changedActivity can't find the latter.
+func (st *mailboxResnapshotState) movedReceipts(receipts []*table.LSUpdateReadReceipt, changed map[int64]int64) []*table.LSUpdateReadReceipt {
+	st.Lock()
+	defer st.Unlock()
+	var moved []*table.LSUpdateReadReceipt
+	for _, receipt := range receipts {
+		_, threadChanged := changed[receipt.ThreadKey]
+		if threadChanged || receipt.ReadWatermarkTimestampMs > st.lastRead[mailboxReader{receipt.ThreadKey, receipt.ContactId}] {
+			moved = append(moved, receipt)
+		}
+	}
+	return moved
+}
+
+func (st *mailboxResnapshotState) commitReceipts(receipts []*table.LSUpdateReadReceipt) {
+	st.Lock()
+	defer st.Unlock()
+	if st.lastRead == nil {
+		st.lastRead = make(map[mailboxReader]int64, len(receipts))
+	}
+	for _, receipt := range receipts {
+		reader := mailboxReader{receipt.ThreadKey, receipt.ContactId}
+		st.lastRead[reader] = max(st.lastRead[reader], receipt.ReadWatermarkTimestampMs)
 	}
 }
 
@@ -300,9 +330,11 @@ func (c *Client) resnapshotMailbox(gen uint64) {
 		for key := range changed {
 			changedKeys = append(changedKeys, key)
 		}
+		receipts := c.mailboxResnapshot.movedReceipts(tbl.LSUpdateReadReceipt, changed)
 		zerolog.Ctx(ctx).Debug().
 			Int("thread_count", len(tbl.LSDeleteThenInsertThread)).
 			Ints64("changed_threads", changedKeys).
+			Int("moved_receipts", len(receipts)).
 			Msg("Resnapshotted mailbox")
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -314,21 +346,27 @@ func (c *Client) resnapshotMailbox(gen uint64) {
 			tbl.LSExecuteFirstBlockForSyncTransaction = nil
 			tbl.LSExecuteFinallyBlockForSyncTransaction = nil
 			tbl.LSUpsertSyncGroupThreadsRange = nil
-			return func() {
-				// Once the connection has ended, leave the rows to the snapshot that follows the reconnect.
-				if runCtx.Err() != nil {
-					return
-				}
-				c.HandleEvent(ctx, tbl)
-				if runCtx.Err() == nil {
-					c.mailboxResnapshot.commitActivity(changed)
-				}
-			}, nil
+		} else {
+			if runCtx.Err() == nil {
+				c.mailboxResnapshot.expectEcho(cursor)
+			}
+			if len(receipts) == 0 {
+				return nil, nil
+			}
+			tbl = &table.LSTable{}
 		}
-		if runCtx.Err() == nil {
-			c.mailboxResnapshot.expectEcho(cursor)
-		}
-		return nil, nil
+		tbl.LSUpdateReadReceipt = receipts
+		return func() {
+			// Once the connection has ended, leave the rows to the snapshot that follows the reconnect.
+			if runCtx.Err() != nil {
+				return
+			}
+			c.HandleEvent(ctx, tbl)
+			if runCtx.Err() == nil {
+				c.mailboxResnapshot.commitActivity(changed)
+				c.mailboxResnapshot.commitReceipts(receipts)
+			}
+		}, nil
 	})
 
 	rateLimited := !snapshotOK && errors.Is(err, httpclient.ErrRateLimited)

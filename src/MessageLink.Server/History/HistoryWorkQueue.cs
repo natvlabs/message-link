@@ -4,7 +4,7 @@ namespace MessageLink.Server;
 internal enum HistoryWork { Open = 0, Arrival = 1, Check = 2, Refresh = 3, CatchUp = 4, Initial = 5, Mirror = 6 }
 
 /// <summary>Why the copy changed, for its log lines.</summary>
-internal enum HistoryReason { Open, Event, Arrival, Check, Refresh, CatchUp, Initial, Older, Mutation, Mirror }
+internal enum HistoryReason { Open, Event, Arrival, Check, Refresh, CatchUp, Initial, Older, Mutation, Mirror, Receipt }
 
 /// <summary>
 /// The background's work, each conversation at the most urgent of what it was asked for, and work put off until a time.

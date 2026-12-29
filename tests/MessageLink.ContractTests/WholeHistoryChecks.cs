@@ -2029,7 +2029,7 @@ internal static partial class WholeHistoryChecks
         private readonly Dictionary<string, long> readAt = new(StringComparer.Ordinal);
         private readonly Channel<RealtimeEvent> feed = Channel.CreateUnbounded<RealtimeEvent>();
         private int minute;
-        public int PageReads, Resolves;
+        public int PageReads, RowReads, Resolves;
         public int PageSize = 5;
         /// <summary>How many rows a page of the list holds; 0 for all of them on one page.</summary>
         public int ListPageSize;
@@ -2163,6 +2163,7 @@ internal static partial class WholeHistoryChecks
         {
             lock (threads)
             {
+                Interlocked.Increment(ref RowReads);
                 if (Refused.Contains(chatId)) throw new NoSuchChatException($"No such conversation.");
                 var line = Previews.GetValueOrDefault(chatId);
                 var newest = threads[chatId][^1].Timestamp;

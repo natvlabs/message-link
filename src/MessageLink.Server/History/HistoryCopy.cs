@@ -283,10 +283,12 @@ internal sealed class HistoryCopy
     /// Reads the named messages from the service at once, together, and writes them in the conversation's own order.
     /// The reads are not held behind anything (a push waits on them through <see cref="ResolveAsync"/>, whose wait is
     /// in place before the event goes on); only the writes wait their turn. What a read brought answers a resolve until
-    /// the copy holds it: the copy's own row is older than the event until then.
+    /// the copy holds it: the copy's own row is older than the event until then. A receipt's messages say nothing of what
+    /// else arrived, so they neither make the copy whole nor have a page read, whatever is missing.
     /// </summary>
     public void ReadInto(HeldChat chat, IReadOnlyList<string> ids, HistoryReason reason)
     {
+        var receipt = reason == HistoryReason.Receipt;
         var reads = ids.Select(id => (Key: Key(chat.ChatId, id), Read: ReadWholeAsync(chat.ChatId, id))).ToArray();
         foreach (var (key, read) in reads) resolving[key] = read;
         var all = Task.WhenAll(reads.Select(entry => entry.Read));
@@ -306,7 +308,8 @@ internal sealed class HistoryCopy
                 // server-mirror-paths.md) never says by it that the copy is whole up to it, and the conversation is
                 // read again, within the budget.
                 var partial = reason == HistoryReason.Event && !facts.FactsOf(chat.ChatId).EventsNameEveryArrival;
-                if (found.Length > 0) await KeepAsync(chat, found, whole: !missed && !partial).ConfigureAwait(false);
+                if (found.Length > 0) await KeepAsync(chat, found, whole: !missed && !partial && !receipt, receipt).ConfigureAwait(false);
+                if (receipt) return;
                 // Something the event named is not in the copy: until a page is read, nothing above it is known whole.
                 if (missed) Suspect(chat);
                 else if (partial) Enqueue(chat.ChatId, HistoryWork.Refresh);
@@ -314,7 +317,7 @@ internal sealed class HistoryCopy
             catch (Exception failure) when (failure is not OperationCanceledException || !stop.IsCancellationRequested)
             {
                 log($"history read failed chat={Tag(chat.ChatId)} error={failure.GetType().Name}");
-                Suspect(chat);
+                if (!receipt) Suspect(chat);
             }
             finally { foreach (var (key, read) in reads) LetGo(key, read); }
         });
@@ -868,7 +871,7 @@ internal sealed class HistoryCopy
 
     // Messages an event (or a change made here) brought, under the conversation's gate. They move the newest held; they
     // move what is known whole only when nothing was missed before them and none of them is missing (`whole`).
-    private async Task KeepAsync(HeldChat chat, IReadOnlyList<ChatMessage> messages, bool whole)
+    private async Task KeepAsync(HeldChat chat, IReadOnlyList<ChatMessage> messages, bool whole, bool receipt = false)
     {
         await Gated(chat, async () =>
         {
@@ -889,7 +892,7 @@ internal sealed class HistoryCopy
             var verified = whole && !chat.Suspect ? Max(state.Verified, top) : state.Verified;
             // Written while something may be missing below it: read the newest page soon, rather than leave it suspect
             // until it is next opened.
-            if (chat.Suspect) Enqueue(chat.ChatId, HistoryWork.Refresh);
+            if (chat.Suspect && !receipt) Enqueue(chat.ChatId, HistoryWork.Refresh);
             await WriteAsync(chat, kept, [], state with { Newest = top, Verified = verified }).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }

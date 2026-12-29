@@ -497,6 +497,18 @@ The vendored copy now resubscribes first. The helper had also counted any change
 dropped the older boundary, so the skipped message was filed as history. Now only the page ends a read
 (`answered=true ms=`), and the boundary stays until a page covers it.
 
+"Seen" markers in these groups moved only with a new message or a page. messagix kept only the inbox rows of
+conversations whose last activity had moved, and reading doesn't move it. In 4.5 days of logs, 241 inbox updates carried
+468 receipts, 193 of them news. In 177 other quiet moments an update came and nothing in it was passed on. The vendored
+copy now passes on any receipt that moved. Inbox reads stay 30 seconds apart, so a marker can lag by about that long.
+The server doesn't look for new messages because of a receipt. A receipt can still bring forward a read the app makes
+anyway, as one in an ordinary conversation can: a stale conversation open on a PC is refreshed, a phone's notification is
+checked, and a one-to-one conversation learns who it is with. The helper answers these from memory, apart from the first
+refresh of a restored page (up to three tries) and one name and picture lookup per person each session. Whether Facebook
+announces a read by itself is not confirmed live. The log lines (`read receipt chat=` with `moved=` above 0, then
+`socket rows insertThread=0`) show only that a marker was passed on, not what caused the update, so confirm it with one
+known read while nothing else happens.
+
 ## Google Voice
 
 The helper pins libgv from `mautrix-gvoice` and runs one helper process per Voice account. Every id carries its account
