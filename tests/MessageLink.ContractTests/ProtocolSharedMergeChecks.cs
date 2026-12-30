@@ -60,30 +60,38 @@ internal static class ProtocolSharedMergeChecks
     {
         const string key = "1234567890abcdef";
         const string number = "+12025550110";
-        ChatSummary Text(string transport) => GoogleModels.Map(new GoogleChat("1", "Sam",
-            [new(number, "Sam", false, "1", "(202) 555-0110"), new("self", "You", true, "2")],
+        // Google can list the same person again under an identity it never shows, which its helper gives no number.
+        ChatSummary Text(string transport, params GooglePerson[] hidden) => GoogleModels.Map(new GoogleChat("1", "Sam",
+            [new(number, "Sam", false, "1", "(202) 555-0110"), new("self", "You", true, "2"), .. hidden],
             "Synthetic", DateTimeOffset.UnixEpoch, false, false, ReadOnly: false, Transport: transport, ExpectedTransport: transport));
-        var text = Text("RCS") with { Participants = [.. Text("RCS").Participants, new("hidden", "Hidden", IsSelf: false, Phone: "")] };
+        var text = Text("RCS", new GooglePerson("hidden", "Sam", false, "3"));
         var call = GoogleVoiceModels.Map(key, new VoiceChat(
             "call", "Sam", [new(number, "Sam", false)], true, 2000,
             new("event", "call", number, 2000, false, "call", null, [], "missed"), false, false, false));
         string? Destination(ChatSummary candidate, params ChatSummary[] more) =>
-            VoiceCallLinks.Index([candidate, .. more], [key], [], []).Owner(call, []);
+            VoiceCallLinks.Index([candidate, .. more], [key], [], [], out _).Owner(call, []);
         Check(Destination(Text("SMS")) == text.Id);
         var foreign = text with { Participants = [new("+442025550110", "Sam", IsSelf: false, Phone: "(202) 555-0110")] };
         Check(Destination(foreign) is null, "international id beats a national display");
         Check(Destination(text) == text.Id);
-        Check(VoiceCallLinks.Index([text, call], [], [], []).Owner(call, []) is null);
+        Check(Destination(Text("RCS", new GooglePerson("", "Unknown", false, "3"))) is null, "somebody Google gives no number at all may be who the chat is with");
+        Check(VoiceCallLinks.Index([text, call], [], [], [], out _).Owner(call, []) is null);
         Check(Destination(text, text with { Id = "google-direct:2" }) is null);
         foreach (var invalid in new[] { text with { Type = "group" }, text with { Participants = [] }, text with { IsSpam = true },
             text with { Participants = [new(number, "Sam", IsSelf: true, Phone: number)] },
             text with { Participants = [new(number, "Sam", IsSelf: false, Phone: "")] },
             text with { Participants = [new("other", "Sam", IsSelf: false, Phone: "+442025550110")] },
             text with { Participants = [new("other", "Sam", Phone: "5550110")] },
-            text with { Participants = [.. text.Participants, new("other", "Sam")] } })
+            text with { Participants = [.. text.Participants, new("other", "Sam")] },
+            text with { Participants = [.. text.Participants, new("+12025550111", "Alex", IsSelf: false, Phone: "(202) 555-0111")] } })
             Check(Destination(invalid) is null);
+        ChatSummary Chat(string id, string phone) => text with { Id = "google-direct:" + id, Participants = [new(phone, "Sam", IsSelf: false, Phone: phone)] };
+        _ = VoiceCallLinks.Index([text, call, Chat("2", "+12025550111"), Chat("3", "+12025550111"), Chat("4", "22395"), Chat("5", "(202) 555-0112"),
+            Chat("6", "+12025550113") with { IsReadOnly = true }, Chat("7", "+12025550114"), text with { Id = "google-direct:8", Type = "group" }],
+            [key], [], [NotificationIdentity.Hash("+12025550114")], out var counts);
+        Check(counts.LogLine() == "voice links chats matched=1 no_number=1 unclear_number=1 shared_number=2 no_text_route=1 kept_apart=1", counts.LogLine());
         var manual = new MergedConversation("merged:manual", "Chosen", [text, Person("messenger:1")]);
-        Check(VoiceCallLinks.Index([text, call], [key], [manual], []).Owner(call, [manual]) is null);
+        Check(VoiceCallLinks.Index([text, call], [key], [manual], [], out _).Owner(call, [manual]) is null);
         using var root = new Folder();
         const string otherKey = "fedcba0987654321";
         var other = GoogleVoiceModels.Map(otherKey, new VoiceChat("other", "Sam", [new(number, "Sam", false)], true, 4000,
@@ -92,7 +100,7 @@ internal static class ProtocolSharedMergeChecks
         {
             Id = GoogleVoiceIds.Qualify(key, $"record-{i}"), Preview = call.Preview! with { Id = GoogleVoiceIds.Qualify(key, $"message-{i}") }
         });
-        var large = VoiceCallLinks.Index(many.Prepend(text), [key], [], []);
+        var large = VoiceCallLinks.Index(many.Prepend(text), [key], [], [], out _);
         var packed = VoiceLinkIndex.Encode(large);
         Check(packed.Length <= SharedLimits.ValueBytes && VoiceLinkIndex.Decode(packed).Unread.SequenceEqual(large.Unread), "large unread history fits");
         var provider = new ListedChats(text, call, other);
@@ -115,6 +123,7 @@ internal static class ProtocolSharedMergeChecks
         Check(group == text.Id, "Google Messages owns preferences and drafts");
         await Until(async () => (await window.ShownAsync()).SequenceEqual([text.Id]), "automatic links redraw without a refresh");
         Check(peer.Labels.Has(group, label.Id));
+        Check(host.Lines.Count("^voice links chats matched=1 no_number=0 unclear_number=0 shared_number=0 no_text_route=0 kept_apart=0$") == 1, "the log says once what matched");
         foreach (var version in new[] { 38, 39, 40 })
         {
             host.Highest = version;
