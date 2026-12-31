@@ -559,6 +559,51 @@ class ThreadCopyTest {
         assertEquals("nor read at a connection", listOf("text", "text@e.1"), asked)
     }
 
+    @Test
+    fun restoringAMergeLoadsOnlyItsAddedHistoriesEvenDuringReconnect() = runBlocking {
+        val memory = Memory().apply { conversations["voice"] = KeptConversation(listOf(m("v", 1, "voice")), revision = "e.1") }
+        val copies = copies(memory)
+        answer("google", HistorySyncResult("e.1", messages = listOf(m("g", 2, "google"))))
+        val visit = copies.open(shown("google", "call", folded = setOf("call")))
+        visit.load({ _, _ -> }, {})
+        val full = shown("google", "call", "voice", "older-call", folded = setOf("call", "older-call"))
+        holding = CompletableDeferred()
+        answer("voice", HistorySyncResult("e.2"))
+        var drew = false
+        val added = launch(Dispatchers.Unconfined) { visit.loadAdded(full) { drew = copies.holds("voice") } }
+        assertTrue("the cached texts draw before the server answers", drew)
+        assertTrue(copies.reconnect(full).redraw.isEmpty())
+        holding!!.complete(Unit)
+        added.join()
+        assertEquals(listOf("google", "voice@e.1"), asked)
+        assertEquals(listOf(listOf("google"), listOf("voice")), memory.visits)
+        assertFalse(copies.isStale("voice"))
+    }
+
+    @Test
+    fun anOldVisitCannotLoadTheNextVisitsRestoredPages() = runBlocking {
+        val copies = copies()
+        val initial = shown("google", "call", folded = setOf("call"))
+        val old = copies.open(initial)
+        copies.close(initial)
+        copies.open(initial)
+        val full = shown("google", "call", "voice", folded = setOf("call"))
+        assertTrue(old.loadAdded(full) { error("the first visit ended") }.isEmpty())
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun restoringAMergeDoesNotRetryAnEarlierFailure() = runBlocking {
+        val copies = copies()
+        val visit = copies.open(shown("google", "call", folded = setOf("call")))
+        visit.load({ _, _ -> }, {})
+        val full = shown("google", "call", "voice", folded = setOf("call"))
+        visit.loadAdded(full) {}
+        assertEquals(listOf("google", "voice"), asked)
+        val rows = listOf(row("google", null), row("voice", null))
+        assertTrue("Try again remains available", copies.draw(rows, merged(rows), true) { null }.failed)
+    }
+
     /** An opening cut short while its page is on the way leaves nothing marked as being read: the next connection reads what never came. */
     @Test
     fun anOpeningCutShortLeavesItsPagesToTheNextConnection() = runBlocking {

@@ -1,5 +1,6 @@
 package com.natvlabs.messagelink.live
 
+import com.natvlabs.messagelink.OpenRequest
 import com.natvlabs.messagelink.model.Body
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.InboxView
@@ -3466,6 +3467,93 @@ class LiveInboxTest {
         // Its rows are built here for the very row published, so the screen draws them without building them on the main thread.
         again.until("its rows, built for it") { list -> again.openRows?.let { it.row === list.single { c -> c.id == "messenger:tommy" } && it.rows.isNotEmpty() } == true }
         again.close()
+    }
+
+    @Test
+    fun notificationKeepsTheOpenThreadWhenFullRecallAddsAMergeMember() = runBlocking {
+        val saved = joined()
+        val memory = Kept()
+        val first = LiveInbox(scope, saved, "0.1-test", memory)
+        first.start()
+        val member = "google-direct:dad"
+        val merge = first.until("the merge") { list -> list.any { "messenger:greg" in it.sourceChatIds } }.single { "messenger:greg" in it.sourceChatIds }
+        withTimeout(10_000) {
+            first.open(merge.id).join()
+            first.open(member).join()
+            while (memory.kept?.listRevision == null || (merge.sourceChatIds + member).any { memory.conversations[it]?.revision == null }) delay(20)
+        }
+        first.close()
+
+        // The merge names a recent Voice call. The same person's older texts are outside the head.
+        val kept = memory.kept!!
+        val members = kept.chats.filter { it.id == member || it.id in merge.sourceChatIds }
+        val texts = members.filter { it.network == "Google Voice" }.minBy { it.lastActivity!! }
+        val callId = "${texts.accountId}:call"
+        val at = java.time.Instant.now()
+        val call = texts.copy(id = callId, isCallHistory = true, lastActivity = at,
+            preview = texts.preview!!.copy(id = "call", chatId = callId, timestamp = at, type = "call", callKind = "missed"))
+        val key = com.natvlabs.messagelink.protocol.SharedKeys.Merges.keyOf(kept.profile!!)
+        val otherMerges = MergeEdits.unmerge(kept.shared[key], merge.id)
+        val named = MergeEdits.create(otherMerges, merge.id, merge.title, (members - texts + call).map(MergeEdits::snapshot))
+        // Match the server's merge to the saved one and catch up the feed before the notification opens.
+        val pc = pcOf(saved)
+        try {
+            val put = pc.call(com.natvlabs.messagelink.protocol.Methods.StatePut, com.natvlabs.messagelink.protocol.paramsOf(
+                com.natvlabs.messagelink.protocol.StatePutParams(java.util.UUID.randomUUID().toString(),
+                    listOf(com.natvlabs.messagelink.protocol.SharedWrite(key, named, sharedRow(pc, key)!!.rev)), kept.position!!.epoch)),
+                com.natvlabs.messagelink.protocol.StatePutResult.serializer())
+            assertEquals("written", put.results.single().status)
+            com.natvlabs.messagelink.push.PushRefresh.read(pc, kept, kept.listRevision,
+                take = { result, _, done -> memory.keepFed(result, done) })
+        } finally { pc.close() }
+        val whole = memory.kept!!.let { it.copy(chats = it.chats + call, shared = it.shared + (key to named)) }
+        val head = whole.copy(chats = whole.chats.filterNot { it.id == texts.id })
+        // Keep the full read behind the opening sync, regardless of how quickly the sample server answers.
+        val release = java.util.concurrent.CountDownLatch(1)
+        val split = object : InboxMemory by memory {
+            override fun readHead() = head
+            override fun read(): Remembered {
+                check(release.await(30, TimeUnit.SECONDS))
+                return whole
+            }
+        }
+        val request = OpenRequest(member, OpenRequest.Via.Notification, 0, listed = false)
+        val logs = Collections.synchronizedList(mutableListOf<String>())
+        val inbox = LiveInbox(scope, saved, "0.1-test", split, logs::add)
+        try {
+            inbox.start()
+            inbox.warm(request.chatId)
+            val warmed = inbox.until("the warmed merge") { list -> list.any { request.chatId in it.sourceChatIds && it.loaded } }
+                .single { request.chatId in it.sourceChatIds }
+            assertTrue(callId in warmed.sourceChatIds && texts.id !in warmed.sourceChatIds)
+            withTimeout(10_000) { inbox.link.first { it is com.natvlabs.messagelink.protocol.Link.Connected } }
+            request.opening(warmed.id, { id, external -> inbox.asked(id, external) }, { _, _ -> error("unexpected share") })
+            val opening = inbox.open(warmed.id)
+            val opened = ThreadCopy.thread(inbox.until("the first pages") { list ->
+                list.any { it.id == warmed.id && it.loaded && it.fresh }
+            }.single { it.id == warmed.id })
+            assertTrue("the merge synced from the head", opened.fresh && opened.loaded && opened.messages.isNotEmpty() && texts.id !in opened.sourceChatIds)
+
+            release.countDown()
+            withTimeout(10_000) { opening.join() }
+            val feed = said(logs, "the list after full recall") { it.startsWith("live list feed ") }
+            assertTrue(feed, "changes=0 reset=false" in feed)
+            val restored = inbox.until("the open merge including the older texts") { list ->
+                list.any { it.id == warmed.id && it.loaded && it.fresh && it.messages.any { message -> message.chatId == texts.id } }
+            }.single { it.id == warmed.id }
+            val thread = ThreadCopy.thread(restored)
+            assertFalse(thread.loadFailed)
+            assertTrue(thread.messages.any { it.chatId == texts.id })
+            assertTrue(thread.messages.map { it.id }.containsAll(opened.messages.map { it.id }))
+
+            inbox.close(warmed.id).join()
+            withTimeout(10_000) { inbox.open(warmed.id).join() }
+            val reopened = ThreadCopy.thread(inbox.chats.value.single { it.id == warmed.id })
+            assertEquals(reopened.messages.map { it.id }, thread.messages.map { it.id })
+        } finally {
+            release.countDown()
+            inbox.close()
+        }
     }
 
     /**

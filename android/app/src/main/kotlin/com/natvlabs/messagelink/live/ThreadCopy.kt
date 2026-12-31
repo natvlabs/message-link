@@ -437,13 +437,16 @@ internal class ThreadCopy(
         val visit = Visit(conversation, clock())
         visits[conversation.id] = visit
         conversation.folded.forEach { forget(it) }
-        val members = conversation.members.filterNot { it in conversation.folded }
+        recordOpened(conversation.members.filterNot { it in conversation.folded })
+        return visit
+    }
+
+    private fun recordOpened(members: List<String>) {
         for (member in members) { heldOrder.remove(member); heldOrder.add(member) }
         if (store != null && members.isNotEmpty()) scope.launch(io) {
             try { store.openedConversations(members) }
             catch (e: SecurityException) { log("live conversation visit failed") }
         }
-        return visit
     }
 
     /** One visit to [conversation]; [at] and [page] (how its page step went, one of the PAGE_ words) are for the diary. */
@@ -460,6 +463,24 @@ internal class ThreadCopy(
          * Answers once the pages are in their copies: one for each asked for, null for one that did not come. However it ends, none is left as being read.
          */
         suspend fun load(draw: (kept: Boolean, reading: Boolean) -> Unit, asking: () -> Unit): List<HistorySyncResult?> {
+            val pages = loadPages(conversation, draw, asking)
+            page = if (pages.isEmpty()) PAGE_NONE else if (pages.all { it == null }) PAGE_FAILED else PAGE_CAME
+            return pages
+        }
+
+        /** A merge opened from the newest rows can gain histories when the rest of the inbox arrives. Never retry an original page here. */
+        suspend fun loadAdded(current: Conversation, draw: () -> Unit): List<HistorySyncResult?> {
+            if (visits[current.id] !== this) return emptyList()
+            val known = conversation.members.toSet() - conversation.folded
+            val added = current.members.filter { it !in known && it !in current.folded && it !in opening }
+            if (added.isEmpty()) return emptyList()
+            recordOpened(added)
+            return loadPages(Conversation(current.id, added, emptySet()), { kept, _ -> if (kept) draw() }, {})
+        }
+
+        private suspend fun loadPages(
+            conversation: Conversation, draw: (kept: Boolean, reading: Boolean) -> Unit, asking: () -> Unit,
+        ): List<HistorySyncResult?> {
             val reading = toRead(conversation)
             // Marked before a copy kept on the phone is drawn.
             val answers = whileReading(reading) {
@@ -474,9 +495,7 @@ internal class ThreadCopy(
                 val loads = toRead(conversation)
                 if (loads.isEmpty()) emptyList() else { asking(); ask(loads) }
             }
-            val pages = took(answers)
-            page = if (pages.isEmpty()) PAGE_NONE else if (pages.all { it == null }) PAGE_FAILED else PAGE_CAME
-            return pages
+            return took(answers)
         }
     }
 
