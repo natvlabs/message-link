@@ -36,6 +36,7 @@ const activityCatchUpLanding = 10 * time.Second
 type activityCatchUp struct {
 	mu    sync.Mutex
 	chats map[int64]*activityChat
+	hints hintBudget
 }
 
 type activityChat struct {
@@ -50,10 +51,31 @@ type activityChat struct {
 	// The running or just-finished read's own boundary, and until when rows past it are its arrivals.
 	mark      int64
 	liveUntil time.Time
-	// While a read waits for its page: the newest message held when it was asked, and what the page's landing closes.
-	askedAt int64
-	askedID string
-	landed  chan struct{}
+	hint      bool
+	waiting   *pageRead
+}
+
+type pageRead struct {
+	newest int64
+	id     string
+	landed chan bool // Whether the socket page brought a new message past the anchor.
+}
+
+func (chat *activityChat) beginRead(newest int64, id string) *pageRead {
+	chat.waiting = &pageRead{newest, id, make(chan bool, 1)}
+	chat.liveUntil = time.Now().Add(activityCatchUpWait + activityCatchUpLanding)
+	return chat.waiting
+}
+
+func (p *pageRead) advanced(key int64, rows []arrivalRow) bool {
+	return slices.ContainsFunc(rows, func(row arrivalRow) bool {
+		return row.chat == key && row.upsert && row.fresh && row.id != "" && row.sentMs > p.newest
+	})
+}
+
+type pageResult struct {
+	answered, advanced, failed bool
+	rows                       int
 }
 
 type inboxPreview struct {
@@ -132,9 +154,7 @@ func (a *adapter) noteActivity(tbl *table.LSTable, previews map[int64]inboxPrevi
 	}
 }
 
-func (c *activityCatchUp) schedule(a *adapter, key, before, at int64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *activityCatchUp) chatLocked(key int64) *activityChat {
 	if c.chats == nil {
 		c.chats = map[int64]*activityChat{}
 	}
@@ -143,6 +163,13 @@ func (c *activityCatchUp) schedule(a *adapter, key, before, at int64) {
 		chat = &activityChat{}
 		c.chats[key] = chat
 	}
+	return chat
+}
+
+func (c *activityCatchUp) schedule(a *adapter, key, before, at int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	chat := c.chatLocked(key)
 	// The page can come back on the socket with the same thread row as the sync that requested it.
 	if at <= chat.requested && time.Now().Before(chat.liveUntil) {
 		return
@@ -156,11 +183,7 @@ func (c *activityCatchUp) schedule(a *adapter, key, before, at int64) {
 		return
 	}
 	chat.running = true
-	wait := time.Duration(0)
-	if !chat.last.IsZero() {
-		wait = max(0, activityCatchUpGap-time.Since(chat.last))
-	}
-	go c.run(a, key, wait)
+	go c.run(a, key, max(0, activityCatchUpGap-time.Since(chat.last)))
 }
 
 // Reads the newest page, then again once the gap has passed if more bumps came meanwhile.
@@ -172,18 +195,26 @@ func (c *activityCatchUp) run(a *adapter, key int64, wait time.Duration) {
 			return
 		}
 		newest, id := a.chats.newestHeld(key)
-		landed := make(chan struct{})
 		c.mu.Lock()
 		chat := c.chats[key]
 		chat.due = false
-		chat.mark, chat.pending = chat.pending, 0
-		chat.askedAt, chat.askedID, chat.landed = newest, id, landed
-		chat.liveUntil = time.Now().Add(activityCatchUpWait + activityCatchUpLanding)
+		chat.mark, chat.pending, chat.hint = chat.pending, 0, false
+		page := chat.beginRead(newest, id)
 		c.mu.Unlock()
 		canRead := id != "" && a.pageRefreshable(key)
-		answered := canRead && a.readNewest(key, id, landed)
+		var answered bool
+		if canRead {
+			began := time.Now()
+			result := a.readNewest(key, page)
+			answered = result.answered
+			if result.failed {
+				logf("activity catchup chat=%s read failed", tag(key))
+			} else {
+				logf("activity catchup chat=%s read rows=%d answered=%v ms=%d", tag(key), result.rows, answered, time.Since(began).Milliseconds())
+			}
+		}
 		c.mu.Lock()
-		chat.landed = nil
+		chat.waiting = nil
 		chat.last = time.Now()
 		chat.liveUntil = chat.last.Add(activityCatchUpLanding)
 		if canRead && !answered && (chat.pending == 0 || chat.mark < chat.pending) {
@@ -207,14 +238,18 @@ func (c *activityCatchUp) run(a *adapter, key int64, wait time.Duration) {
 
 // One read of the conversation's newest page, anchored past the present at the newest message held (see sentrow.go).
 // Whether the page came, in the reply or over the socket a moment later.
-func (a *adapter) readNewest(key int64, id string, landed <-chan struct{}) bool {
+func (a *adapter) readNewest(key int64, page *pageRead) (result pageResult) {
+	// A malformed reply must not leave the conversation marked as running.
+	defer func() {
+		if recover() != nil {
+			result = pageResult{failed: true}
+		}
+	}()
 	ctx, cancel := context.WithTimeout(a.lifetime, activityCatchUpWait)
 	defer cancel()
-	began := time.Now()
-	tbl, err := a.fetchFrom(ctx, key, pageAnchor{at: time.Now().Add(sentRowAhead).UnixMilli(), id: id})
-	if err != nil {
-		logf("activity catchup chat=%s read failed", tag(key))
-		return false
+	tbl, err := a.fetchFrom(ctx, key, pageAnchor{at: time.Now().Add(sentRowAhead).UnixMilli(), id: page.id})
+	if err != nil || tbl == nil {
+		return pageResult{failed: true}
 	}
 	a.observeHistoryTable(tbl)
 	arrivals := a.chats.arrivalRows(tbl)
@@ -223,23 +258,25 @@ func (a *adapter) readNewest(key int64, id string, landed <-chan struct{}) bool 
 	if !touched.empty() {
 		a.out.write(response{Event: "changed", Result: touched})
 	}
-	answered := slices.ContainsFunc(arrivals, func(row arrivalRow) bool { return row.chat == key })
-	if !answered {
+	result.rows = len(arrivals)
+	result.answered = slices.ContainsFunc(arrivals, func(row arrivalRow) bool { return row.chat == key })
+	if result.answered {
+		result.advanced = page.advanced(key, arrivals)
+	} else {
 		select {
-		case <-landed:
-			answered = true
+		case result.advanced = <-page.landed:
+			result.answered = true
 		case <-time.After(activityCatchUpAnswer):
 		case <-ctx.Done():
 		}
 	}
-	logf("activity catchup chat=%s read rows=%d answered=%v ms=%d", tag(key), len(arrivals), answered, time.Since(began).Milliseconds())
-	return answered
+	return result
 }
 
 // Ends the read whose page a socket table brings. Other tables touch the conversation while a read waits, and taking one
 // for the page would forget the gap: a mailbox snapshot's preview comes without the sync transaction a page has, a live
 // message is an insert, and a page someone opened further back ends before the newest message held.
-func (c *activityCatchUp) pageLanded(tbl *table.LSTable, arrivals []arrivalRow) {
+func (c *activityCatchUp) pageLanded(tbl *table.LSTable, arrivals []arrivalRow, previews map[int64]inboxPreview) {
 	if len(tbl.GetLSExecuteFirstBlockForSyncTransactionV4()) == 0 {
 		return
 	}
@@ -247,11 +284,18 @@ func (c *activityCatchUp) pageLanded(tbl *table.LSTable, arrivals []arrivalRow) 
 	defer c.mu.Unlock()
 	for _, row := range arrivals {
 		chat := c.chats[row.chat]
-		if chat == nil || chat.landed == nil || !row.upsert || row.sentMs < chat.askedAt && row.id != chat.askedID {
+		if chat == nil || !row.upsert {
 			continue
 		}
-		close(chat.landed)
-		chat.landed = nil
+		if chat.waiting == nil || row.sentMs < chat.waiting.newest && row.id != chat.waiting.id {
+			continue
+		}
+		// Only the page that answers the hint can request itself. A later preview may hide a gap.
+		if chat.hint && row.sentMs > chat.mark {
+			delete(previews, row.chat)
+		}
+		chat.waiting.landed <- chat.waiting.advanced(row.chat, arrivals)
+		chat.waiting = nil
 	}
 }
 
@@ -317,6 +361,10 @@ func (s *store) threadFor(raw int64) int64 {
 func (s *store) newestHeld(key int64) (int64, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.newestHeldLocked(key)
+}
+
+func (s *store) newestHeldLocked(key int64) (int64, string) {
 	var at int64
 	var id string
 	for current, message := range s.messages[key] {

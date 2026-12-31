@@ -21,6 +21,7 @@ type thread struct {
 	name         string
 	snippet      string
 	lastActivity int64
+	lastTyping   int64 // Incoming typing, in memory only. It never changes the conversation list.
 	readAt       int64
 	// Whether the message represented by snippet/lastActivity was sent by this account.
 	// Facebook can advance the thread activity a few milliseconds beyond the message itself;
@@ -618,6 +619,11 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 		}
 	}
 	applyThreadSettings(s, tbl, touch)
+	for _, row := range tbl.LSUpdateTypingIndicator {
+		if t := s.threads[row.ThreadKey]; t != nil && t.ordinary && row.IsTyping && row.SenderId != 0 && row.SenderId != s.self {
+			t.lastTyping = time.Now().UnixMilli()
+		}
+	}
 	for _, row := range tbl.LSAddParticipantIdToGroupThread {
 		touch(row.ThreadKey)
 		current := s.get(row.ThreadKey)

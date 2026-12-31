@@ -201,7 +201,7 @@ func (a *adapter) handle(ctx context.Context, evt any) {
 		previews := a.inboxPreviews(tbl, arrivals)
 		touched := a.applyTable(ctx, tbl)
 		a.activity.promote(arrivals, touched)
-		a.activity.pageLanded(tbl, arrivals)
+		a.activity.pageLanded(tbl, arrivals, previews)
 		a.noteActivity(tbl, previews, touched)
 		a.ordinaryTyping(tbl)
 		a.record("table", summarize(tbl))
@@ -231,6 +231,10 @@ func (a *adapter) handle(ctx context.Context, evt any) {
 		return
 	}
 	switch evt.(type) {
+	case *messagix.MailboxChangeEvent:
+		if a.socketLive.Load() && !a.mediaCheck && !a.offline && ctx.Err() == nil {
+			a.activity.hint(a)
+		}
 	case *messagix.ConnectedEvent:
 		a.socketLive.Store(true)
 		a.record("connected", summary{})

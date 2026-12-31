@@ -497,6 +497,17 @@ The vendored copy now resubscribes first. The helper had also counted any change
 dropped the older boundary, so the skipped message was filed as history. Now only the page ends a read
 (`answered=true ms=`), and the boundary stays until a page covers it.
 
+A database 1 sequence bump gives no conversation id. After filtering the echo of its own resubscribe, messagix
+queues the usual inbox read and also tells the helper about the bump. This lets the helper try one newest page
+while the inbox waits for its 30-second interval. It picks the ordinary conversation with the most recent message
+or incoming typing in the last five minutes, provided it has a message to anchor the read. Typing alone starts no read.
+
+Across conversations and reconnects the helper allows one such read per 10 seconds and 60 in a rolling hour.
+After five consecutive reads without a new message, or a failed read (including a lost connection during
+the read), it stops trying for the rest of the helper session. Confirmed inbox changes still get their usual
+catch-up. The `mailbox hint` line counts reads in the last hour, consecutive misses and errors, and gives the
+read time in milliseconds.
+
 "Seen" markers in these groups moved only with a new message or a page. messagix kept only the inbox rows of
 conversations whose last activity had moved, and reading doesn't move it. In 4.5 days of logs, 241 inbox updates carried
 468 receipts, 193 of them news. In 177 other quiet moments an update came and nothing in it was passed on. The vendored
