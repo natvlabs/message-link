@@ -1345,9 +1345,10 @@ class LiveInbox(
     }
 
     // The opening of [id]; whether every member's page came, which its look-back needs.
-    private suspend fun opening(id: String, atMessage: Boolean): Boolean {
+    private suspend fun CoroutineScope.opening(id: String, atMessage: Boolean): Boolean {
         warmRequested = null
         val opened = gate.open(id, atMessage)
+        val looking = gate.stillLooking(id)
         // One over the conversation before, whose screen can go only after this one opens.
         dropWindow()
         lookingChanged()
@@ -1355,6 +1356,18 @@ class LiveInbox(
         val conversation = conversationOf(id)
         val visit = threadCopy.open(conversation)
         trimHeld()
+        // A notification can open a merge from the newest rows before the full inbox reveals another Voice history.
+        // Load those copies alongside the first pages, even offline. Both belong to this visit's read and route choice.
+        val added = if (isMerge(id) && !recalledList.isCompleted) async(start = CoroutineStart.UNDISPATCHED) {
+            recalledList.await()
+            if (visible != id) return@async true
+            val extra = visit.loadAdded(conversationOf(id)) { publish(listOf(id), "open_kept") }
+            if (extra.isNotEmpty()) {
+                publish(listOf(id), "open_page")
+                log("live merge expanded read=${extra.count { it != null }} of=${extra.size}")
+            }
+            extra.all { it != null }
+        } else null
         var drew = 0
         val pages = visit.load(
             draw = { kept, reading ->
@@ -1382,14 +1395,15 @@ class LiveInbox(
             log(Opening.line("conversation", "via=open read=${pages.count { it != null }} whole=true " +
                 "changed=${pages.sumOf { it?.messages?.size ?: 0 }} reset=${pages.count { it?.reset == true }} drew=$drew"))
         }
+        val addedCame = added?.await() ?: true
         if (permissions(id)) publish(listOf(id), "open_permissions")
         // Only if the person is still looking at it: one tapped and left while its history came is not read.
         gate.openingReads(opened)
-        readIfInFront(id)
+        if (looking()) markReadNow(id, wanted = looking)
         // As after a list read, at most every half hour: one left open on a steady connection reads no list for hours.
         scope.launch { checkCopies() }
         // Only when every member read here came does the server hold each, which a look-back from its copy alone needs (lookBack).
-        return pages.all { it != null }
+        return addedCame && pages.all { it != null }
     }
 
     /** [id] has no message left to open at (found, given up or never asked for): unless a window is over it, its newest messages are drawn, and read. */
