@@ -34,6 +34,8 @@ type Config struct {
 	ClientSettings            exhttp.ClientSettings
 	LogRedactedLoginResponses bool
 	NativeMailbox             bool
+	// OpenStream adds the receive-only stream of openignition.go when the page supplied everything it needs.
+	OpenStream bool
 }
 
 type Client struct {
@@ -70,6 +72,7 @@ type Client struct {
 	mailboxResnapshot    mailboxResnapshotState
 	nativeMailbox        nativeMailboxState
 	nativeMailboxEnabled bool
+	openStream           openStream
 
 	stopCurrentConnections atomic.Pointer[context.CancelFunc]
 	connectionLoopStopped  *exsync.Event
@@ -91,6 +94,7 @@ func NewClient(cookies *cookies.Cookies, logger zerolog.Logger, cfg *Config) *Cl
 		socketSyncWaiters:     exsync.NewMap[int64, socketSyncWaiter](),
 		nativeMailboxEnabled:  cfg.NativeMailbox,
 	}
+	cli.openStream.enabled = cfg.OpenStream
 	cli.configs = httpclient.NewConfigs(cli)
 	cli.http = httpclient.NewHTTPClient(cli, cli.configs, cfg.ClientSettings)
 	cli.http.LogRedactedLoginResponses = cfg.LogRedactedLoginResponses
@@ -203,6 +207,7 @@ func (c *Client) LoadMessagesPage(ctx context.Context) (types.UserInfo, *table.L
 		return nil, nil, ErrClientIsNil
 	}
 	c.OpenIgnition = nil
+	c.openStream.load(nil, httpclient.OpenIgnitionTarget{}, 0)
 	if !c.cookies.IsLoggedIn() {
 		return nil, nil, httpclient.ErrTokenInvalidated
 	}
@@ -225,6 +230,7 @@ func (c *Client) LoadMessagesPage(ctx context.Context) (types.UserInfo, *table.L
 	}
 	currentUser := &c.configs.BrowserConfigTable.CurrentUserInitialData
 	c.OpenIgnition = moduleLoader.OpenIgnition
+	c.openStream.load(c.OpenIgnition, moduleLoader.OpenTarget, c.syncManager.currentSeqID(1))
 	return currentUser, ls, nil
 }
 
@@ -370,6 +376,9 @@ func (c *Client) Disconnect() {
 	}
 	c.mailboxResnapshot.stop()
 	c.socket.Disconnect()
+	if !c.openStream.wait(5 * time.Second) {
+		c.Logger.Warn().Msg("Additional mailbox stream didn't stop in time")
+	}
 	if !c.connectionLoopStopped.WaitTimeout(5 * time.Second) {
 		c.Logger.Warn().Msg("Connection loop didn't stop in time")
 	}

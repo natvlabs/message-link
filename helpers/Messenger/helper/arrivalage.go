@@ -28,6 +28,8 @@ type arrivalRow struct {
 	fresh  bool
 	self   bool
 	upsert bool
+	// The additional stream brought it first. Still fresh for the catch-up reads, but its age is already logged.
+	streamed bool
 }
 
 // Beyond this many conversations in one batch only the batch line is written, which still carries every count.
@@ -51,12 +53,16 @@ func (s *store) arrivalRows(tbl *table.LSTable) []arrivalRow {
 		if mapped, ok := s.hybrid[thread]; ok {
 			key = mapped
 		}
-		known := id != "" && (s.messages[key][id] != nil || s.messages[thread][id] != nil)
+		held := s.messages[key][id]
+		if held == nil {
+			held = s.messages[thread][id]
+		}
+		known := id != "" && held != nil && held.stream == 0
 		// The same message twice in one batch is one arrival.
 		first := id == "" || !seen[id]
 		seen[id] = true
 		rows = append(rows, arrivalRow{chat: key, id: id, sentMs: sent, fresh: !known && first,
-			self: s.self != 0 && sender == s.self, upsert: upsert})
+			self: s.self != 0 && sender == s.self, upsert: upsert, streamed: held != nil && held.stream != 0})
 	}
 	for _, row := range tbl.LSInsertMessage {
 		add(row.ThreadKey, row.MessageId, row.TimestampMs, row.SenderId, false)
@@ -100,7 +106,7 @@ type arrivalTally struct {
 
 func (t *arrivalTally) add(row arrivalRow, now time.Time) {
 	switch {
-	case !row.fresh:
+	case !row.fresh || row.streamed:
 		t.dup++
 		return
 	case row.self:

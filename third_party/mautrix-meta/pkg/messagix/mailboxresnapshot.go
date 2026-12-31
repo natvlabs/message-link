@@ -41,6 +41,9 @@ type mailboxResnapshotState struct {
 	echoCursor   string
 	echoSequence int64
 	echoUntil    time.Time
+
+	synced bool // Database 1 is subscribed on the current connection.
+	owed   bool // The additional stream may have missed something no snapshot has covered yet.
 }
 
 func (st *mailboxResnapshotState) clearLocked() {
@@ -55,6 +58,7 @@ func (st *mailboxResnapshotState) clearLocked() {
 		st.cancelRun = nil
 	}
 	st.pending = false
+	st.synced = false
 }
 
 func (st *mailboxResnapshotState) stopLocked() {
@@ -298,6 +302,30 @@ func (c *Client) handleMailboxSequenceBump(ctx context.Context, tbl *table.LSTab
 	}
 }
 
+// oweMailboxResnapshot asks for one snapshot at the usual pace, now or once database 1 is next subscribed.
+func (c *Client) oweMailboxResnapshot() {
+	st := &c.mailboxResnapshot
+	st.Lock()
+	defer st.Unlock()
+	st.owed = true
+	if st.synced && st.sessionCtx != nil {
+		c.scheduleMailboxResnapshotLocked(st.sessionCtx)
+	}
+}
+
+func (c *Client) mailboxSynced(ctx context.Context) {
+	st := &c.mailboxResnapshot
+	st.Lock()
+	defer st.Unlock()
+	if st.sessionCtx == nil || ctx.Err() != nil {
+		return
+	}
+	st.synced = true
+	if st.owed {
+		c.scheduleMailboxResnapshotLocked(ctx)
+	}
+}
+
 func (c *Client) scheduleMailboxResnapshot(ctx context.Context) {
 	c.mailboxResnapshot.Lock()
 	defer c.mailboxResnapshot.Unlock()
@@ -359,6 +387,8 @@ func (c *Client) resnapshotMailbox(gen uint64) {
 	runCtx, cancelRun := context.WithCancel(ctx)
 	c.mailboxResnapshot.running = true
 	c.mailboxResnapshot.cancelRun = cancelRun
+	owed := c.mailboxResnapshot.owed
+	c.mailboxResnapshot.owed = false
 	c.mailboxResnapshot.Unlock()
 
 	var snapshotOK bool
@@ -416,6 +446,9 @@ func (c *Client) resnapshotMailbox(gen uint64) {
 		c.mailboxResnapshot.cancelRun = nil
 	}
 	c.mailboxResnapshot.last = time.Now()
+	if owed && (!snapshotOK || !sameSession) {
+		c.mailboxResnapshot.owed = true
+	}
 	if snapshotOK {
 		c.mailboxResnapshot.backoff = 0
 	} else if rateLimited {

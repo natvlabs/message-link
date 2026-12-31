@@ -10,15 +10,36 @@ directory so fresh clones build the same patched source.
 
 Limited to `pkg/messagix/syncManager.go`, `pkg/messagix/client.go`, `pkg/messagix/socket.go`,
 `pkg/messagix/mailboxresnapshot.go`, `pkg/messagix/facebook.go`, `pkg/messagix/push_test.go`, `pkg/messagix/sync_concurrency_test.go`,
-`pkg/messagix/mailboxresnapshot_test.go`, `pkg/messagix/httpclient/http.go`, `pkg/messagix/httpclient/js_module_parser.go`,
+`pkg/messagix/mailboxresnapshot_test.go`, `pkg/messagix/openignition.go`, `pkg/messagix/openignitiondelta.go`,
+`pkg/messagix/openignition_test.go`, `pkg/messagix/dgw/socket.go`, `pkg/messagix/httpclient/http.go`, `pkg/messagix/httpclient/js_module_parser.go`,
 `pkg/messagix/httpclient/modules.go`, `pkg/instameow/client.go`,
 `pkg/instameow/graphql.go` and `pkg/instameow/streamcontroller.go`:
 
 - On Facebook and Messenger web, `LoadMessagesPage` reports the five Open Ignition inputs checked by
   mautrix/meta#859 at `298175d15daf` as booleans. The parser counts `cr:` references even with a zero config ID
-  and checks for nonempty device and app ID strings without keeping them. Web flags 30559 and 30561 count
-  only for this diagnostic. They do not change `MessengerOpenWrite`. The Messenger helper's
-  `openignition_test.go` checks the parser and log output offline.
+  and checks for nonempty device and app ID strings. Web flags 30559 and 30561 count only for this report and the
+  stream below. They do not change `MessengerOpenWrite`. The Messenger helper's `openignition_test.go` checks the
+  parser and log output offline.
+- With `Config.OpenStream` set and all five inputs present, `openignition.go` keeps one more dgw socket subscribed to
+  database 237 and reports what it brings as `OpenStreamUpdateEvent`. Only the Messenger helper sets it. The payload
+  shapes, subscription fields and document ID come from mautrix/meta#859 at `298175d15daf`. The rest is this copy's own:
+  - `ModuleParser.OpenTarget` holds the page's device ID, app ID, region and open mailbox position. They stay out of
+    `Configs` and state dumps, are never logged or saved, and are replaced by each page load. The position is read from
+    the page's `FBMessengerOpenMailboxQuery` preload, with no request of its own.
+  - The stream has its own cursor, request numbers and worker. It starts only after database 1 is subscribed. A second
+    `Connect` waits for the earlier worker to end.
+  - `openignitiondelta.go` passes on plain text, read receipts and removals. #859 maps attachments without their viewing
+    limits, so attachments and anything that hints at expiry are left to database 1.
+  - A gap, a refused session or repeated failures ask the existing mailbox snapshot scheduler for one read at its usual
+    pace (`oweMailboxResnapshot`). A read owed while database 1 is down, or one that fails, is kept for the reconnect.
+  - `dgw.SocketOptions.Strict` ends the socket on a deauth frame or anything unreadable, and `RegionHint` adds one
+    query field. Every other socket leaves both unset and behaves as before.
+  - Unlike #859, the stream never moves ahead to the inbox position after a gap or renews after 12 quiet hours.
+    A snapshot can omit removals or receipts. If Meta requires a new position, the helper asks for an inbox read
+    and uses the main connection alone until the next login.
+  - This patch omits #859's HTTP, cookie and login changes and its attachment, edit, reaction and thread decoding.
+  `openignition_test.go` checks this offline with in-memory sockets. Drop it for upstream's version once #859 lands
+  and covers the same limits.
 - Facebook web push registration makes one request without redirects and never logs the response. A lost reply
   leaves the subscription uncertain. Its request number can overlap ordinary traffic, so the counter is atomic.
 - `httpclient.SendOnce(ctx)` makes `makeRequest` give up after its first attempt. Upstream otherwise re-posts a request

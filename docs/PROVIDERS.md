@@ -549,7 +549,38 @@ With diagnostics on, the helper logs `open ignition` after a successful Messenge
 `open_write` covers the web flags checked by mautrix/meta#859. `start` and `ignition` report the two module
 references. `device_id` and `app_id` report only whether the page supplied each ID. Five yes answers mean the
 page supplied all the settings upstream checks for live updates. They don't guarantee Facebook will accept
-the stream or send group receipts on it. This check opens no stream and leaves the inbox interval unchanged.
+the stream or send group receipts on it.
+
+When all five are yes and the helper has a starting position, it subscribes to database 237 on a second socket in
+the same session (adapted from mautrix/meta#859 at `298175d15daf`). This stream can identify a new message or reader
+when database 1 reports only a count. The socket only receives. The first connection, its cursors, the inbox interval
+and sending are unchanged. The helper uses the older available position from the open mailbox preload and the initial
+inbox sync. It never saves the stream position. **Live behavior is unconfirmed.** The tests use invented frames,
+folder names and region hints.
+
+- **Shown:** plain text from other people in ordinary inbox conversations the helper already lists, how far others have
+  read, and removals of messages the stream itself brought.
+- **Left to the first connection:** photos and every other kind of message, edits, reactions, this account's own
+  messages, encrypted, Marketplace, archived and pending conversations, and anything that hints it can expire or
+  disappear. #859 drops those limits on attachments, so a disappearing photo could have stayed.
+- **A streamed text proves nothing about what came before it.** It can follow a photo the stream left out. Until the
+  first connection brings the same message, catch-up reads, page counts and the kept store act as if it weren't there.
+  When texts arrive out of order, the catch-up page can still announce an earlier unread text. A text already
+  announced or read on another device stays quiet.
+- **Failures:** it tries again after 10 and 20 seconds. After every third failure in a row it asks for one inbox read
+  and waits for the first connection to reconnect. It stops until the next sign-in after nine failures or if Meta
+  denies access or requires a new starting position. It also requests a catch-up for unreadable updates or if Meta
+  starts later than requested. These reads use the usual 30-second interval and rate-limit wait. The stream resumes
+  from its own position because the inbox can omit receipts and removals.
+- **Accounts that qualify only through flags 30559 or 30561** don't get the inbox reads that answer a sequence
+  bump, because those still follow `MessengerOpenWrite`, which ignores the two flags. What the stream leaves out there
+  arrives as it did before.
+
+The `open stream state= reason= catchup= messages= receipts= removed= skipped=` line gives counts since the previous
+one. `subscribed` says Facebook accepted the stream, `unavailable` that the page gave no position to start from, and
+`fallback` or `stopped` that only the first connection is in use. Counts come with a later state change, so a quiet log
+doesn't mean a quiet stream. The first unrecognized folder produces `state=skipped reason=folder` without its name.
+An `arrival age` line with `source=stream group=237` marks each batch of texts.
 
 ## Google Voice
 
