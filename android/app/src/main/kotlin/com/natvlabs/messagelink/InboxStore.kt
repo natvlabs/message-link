@@ -130,8 +130,22 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         override val tokenChanges get() = com.natvlabs.messagelink.push.PhonePushes.tokenChanges
     }
 
+    private val pending = PendingShares(viewModelScope, object : SharePort {
+        override fun listIdOf(chatId: String) = this@InboxStore.listIdOf(chatId)
+        override fun isHermes(id: String) = chat(id)?.hermes == true || com.natvlabs.messagelink.live.isHermes(id)
+        override val opening get() = mode is Mode.Opening || mode is Mode.Unopened || mode is Mode.Live && (loading || chats.isEmpty())
+        override val listed get() = chats.isNotEmpty()
+        override fun warm(chatId: String) { live?.warm(chatId) }
+        // A count, kept to tell the shares Android kept for an earlier server from this one's; it says nothing of which server it was.
+        override var serverTurn: Int
+            get() = firstRun.getInt("server-turn", 0)
+            set(value) = firstRun.edit().putInt("server-turn", value).apply()
+        override suspend fun read(files: List<android.net.Uri>) =
+            withContext(Dispatchers.IO) { com.natvlabs.messagelink.ui.conversation.readPicked(getApplication(), files) }
+    })
+
     /** A conversation asked for by a tapped notification, a search result or another app, until the list has it open. */
-    private val openRequests = OpenRequests(::listIdOf, ::hand)
+    private val openRequests get() = pending.requests
     val openRequest get() = openRequests.current
     /** That conversation with the row the list shows it in, once it has one. */
     val listedRequest get() = openRequests.listed
@@ -140,15 +154,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     var servicesPageRequest by mutableStateOf(false)
 
     /** Opens [chatId] once the list has it (MessageLinkApp), with what another app [sent] waiting in its composer. */
-    fun requestOpen(chatId: String, via: OpenRequest.Via, sent: Shared? = null) {
-        openRequests.ask(requestFor(chatId, via, sent))
-        live?.warm(chatId)
-    }
-
-    private fun requestFor(chatId: String, via: OpenRequest.Via, sent: Shared?) =
-        OpenRequest(chatId, via, android.os.SystemClock.uptimeMillis(), listed = chats.isNotEmpty(), sent)
-
-    private fun hand(chatId: String, sent: Shared) { handed.add(chatId, sent); handings++ }
+    fun requestOpen(chatId: String, via: OpenRequest.Via, sent: Shared? = null) = pending.requestOpen(chatId, via, sent)
 
     /** The id the list shows for [chatId]: its own, or the merge it belongs to; null while the list does not have it. */
     fun listIdOf(chatId: String): String? = chats.firstOrNull { chat -> chat.id == chatId || chatId in chat.sourceChatIds || chat.members.any { it.chatId == chatId } }?.id
@@ -343,6 +349,8 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
      * InboxCache), registers no pushes and is no push's inbox, so it starts afresh each time and leaves nothing behind.
      */
     fun useSample() {
+        // What was asked for with no server joined (a shortcut left on the Home screen) too, here and in finishJoin.
+        serverChanged()
         stopLive()
         stopTailnet()
         val log: (String) -> Unit = { line -> android.util.Log.i("MessageLink", line) }
@@ -367,9 +375,16 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         mode = Mode.NotJoined
     }
 
+    // The phone left its server or the demo, or takes one: a conversation asked for before is none of the next inbox's, though one there can go by its id.
+    private fun serverChanged() {
+        pending.serverChanged()
+        openAt = null
+    }
+
     // What the inbox left (the demo's, or the forgotten server's) had on the screens and kept of its pictures and recordings. Its view, service and search
     // go with it: they would open the next inbox on part of its conversations, or on none.
     private fun clearInbox() {
+        serverChanged()
         chats = emptyList()
         inboxChats = emptyList()
         ahead.clear()
@@ -398,6 +413,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         textLinkSetup = !joinedBefore()
         markJoined()
         if (server.tailnet) following?.cancel() else stopTailnet()
+        serverChanged()
         openSaved()
     }
 
@@ -1336,80 +1352,36 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         val text: String, val files: List<com.natvlabs.messagelink.model.OutgoingFile>, val problem: String?,
         private val again: KeptShare = KeptShare(text),
     ) {
+        /** A group was asked for with it, and was made or may have been, wherever it waits since. */
+        internal var grouped = false
+
         /** Nothing of it can go anywhere: only its [problem] is left to say. */
         val isEmpty get() = files.isEmpty() && text.isBlank()
 
         fun kept(to: String? = null, placed: Boolean = false, asked: Boolean = false, tried: Boolean = false) =
-            again.copy(to = to, placed = placed, asked = asked, tried = tried)
+            again.copy(to = to, placed = placed, asked = asked, tried = tried || grouped)
     }
 
     /** A share waiting for its conversation (MessageLinkApp asks which); null when there is none. */
     val sharing: Shared? get() = unplaced.current
-    private val unplaced = UnplacedShares()
-    private val handed = WaitingShares(::listIdOf)
-    private val shares = SharesInTurn(viewModelScope)
+    private val unplaced get() = pending.unplaced
 
-    /** Counts shares handed to a conversation, so one already open takes a second into its composer. */
-    var handings by mutableStateOf(0)
-        private set
+    /** Counts shares handed to a conversation (PendingShares.handings). */
+    val handings get() = pending.handings
 
-    /**
-     * Reads what another app shared, [files] and all, at once, while the activity may still read it; then, once the shares before it have gone where they
-     * were going, asks for the conversation, or, when one of this app's conversations was picked in Android's share sheet ([to]), opens that one with the
-     * share in its composer. One the list no longer has asks after all.
-     */
-    fun receiveShare(text: String, to: String? = null, files: suspend () -> TakenIn<android.net.Uri> = { TakenIn(emptyList()) }) =
-        share(KeptShare(text, to = to, coming = true), back = null, files = files)
+    /** Takes in what another app shared (PendingShares.receive). */
+    fun receiveShare(text: String, to: String? = null, files: suspend () -> TakenIn<android.net.Uri> = { TakenIn(emptyList()) }) = pending.receive(text, to, files)
 
-    /** Every share not answered yet, for Android to keep while the app is closed ([KeptShare]), from what holds it now: an answered one is held by none. */
-    fun keptShares(): String? = KeptShares.encode(handed.kept() + unplaced.kept() + listOfNotNull(openRequests.current?.kept) + shares.kept())
+    /** Every share not answered yet, for Android to keep while the app is closed. */
+    fun keptShares(): String? = pending.kept()
 
-    private val keptOnce = KeptShares()
-
-    /**
-     * Brings back what [keptShares] gave Android, once for this store: a change of theme makes the activity again while the shares are still here. Their files
-     * are read again, those [takeIn] takes of their addresses.
-     */
-    fun restoreShares(saved: String?, takeIn: suspend (KeptShare) -> TakenIn<android.net.Uri>) =
-        keptOnce.restore(saved).forEach { kept -> share(kept, back = kept, visits = openRequests.visits) { takeIn(kept) } }
-
-    // [visits]: OpenRequests.visits as one that comes [back] is read again.
-    private fun share(kept: KeptShare, back: KeptShare?, visits: Int = 0, files: suspend () -> TakenIn<android.net.Uri>) = shares.add(
-        read = { keep ->
-            // The person went elsewhere since it came back, so it is not to open the next time either ([OpenRequests.bring]).
-            fun now(share: KeptShare) = if (back != null && share.to != null && openRequests.visits != visits) share.copy(placed = true) else share
-            back?.let { keep { now(it) } }
-            val taken = files().let { TakenIn(it.files, it.refused + kept.refused, it.vouched) }
-            val read = kept.copy(addresses = taken.files.map { it.toString() }, refused = taken.refused, vouched = taken.vouched.map { it.toString() })
-            keep { now(read) }
-            ShareIntake.shared(kept.text, taken) { uris ->
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.natvlabs.messagelink.ui.conversation.readPicked(getApplication(), uris) }
-            }
-        },
-        hand = hand@{ shared ->
-            // With nothing to place it only says why, over whatever is open, wherever it was sent.
-            if (shared.isEmpty) return@hand unplaced.add(shared, back)
-            val to = kept.to
-            if (kept.placed && to != null) return@hand hand(to, shared)
-            // A share is most often a cold start, with the list not read yet: its conversation is waited for a while rather than
-            // asked again in the sheet. Only while the list can still bring it: a shortcut to a conversation since deleted or left
-            // would otherwise hold the sheet back ten seconds with nothing shown.
-            fun opening() = mode is Mode.Opening || mode is Mode.Unopened || mode is Mode.Live && (loading || chats.isEmpty())
-            val listed = to?.let { asked -> listedWithin(SHARE_WAIT_MS, coming = ::opening) { listIdOf(asked) } }
-            // A Hermes thread is never a share target, whatever names it.
-            val id = listed?.takeIf { chat(it)?.hermes != true && !com.natvlabs.messagelink.live.isHermes(it) }
-            if (id == null) return@hand unplaced.add(shared, back)
-            if (back == null) return@hand requestOpen(id, OpenRequest.Via.Share, shared)
-            // As it was asked for before the app was closed: the group made for it, or the conversation another app named.
-            openRequests.bring(requestFor(id, if (kept.tried) OpenRequest.Via.Group else OpenRequest.Via.Share, shared), visits)
-            live?.warm(id)
-        },
-    )
+    /** Brings back what [keptShares] gave Android, once for this store. */
+    fun restoreShares(saved: String?, takeIn: suspend (KeptShare) -> TakenIn<android.net.Uri>) = pending.restore(saved, takeIn)
 
     /** [shared] goes to [chatId]'s composer, where it waits for Send. Nothing goes when it is not the one asked about any more. */
     fun shareTo(chatId: String, shared: Shared) {
         if (chat(chatId)?.hermes == true) return
-        if (unplaced.settle(shared)) hand(chatId, shared)
+        if (unplaced.settle(shared)) pending.hand(chatId, shared)
     }
 
     /** The person sees the question about [shared]. */
@@ -1430,7 +1402,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     fun dropShare(shared: Shared) { unplaced.settle(shared) }
 
     /** Everything shared to [chatId], once and in the order it came. */
-    fun takeShared(chatId: String): List<Shared> = handed.take(chatId)
+    fun takeShared(chatId: String): List<Shared> = pending.take(chatId)
 
     /** A number another app asked to text (the dialer's Message, an sms: link), with any words it filled in; null when there is none. */
     class Texting(val number: String, val body: String)
@@ -1455,7 +1427,7 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         val opened = (started as? LiveInbox.Started.Opened)?.id ?: return false
         val sent = to.body.takeIf { it.isNotBlank() }?.let { Shared(it, emptyList(), null) }
         // Listed as it was started (LiveInbox.opened), so found at once; one already in a merge opens as the merge.
-        val id = listedWithin(SHARE_WAIT_MS) { listIdOf(opened) }
+        val id = listedWithin(PendingShares.WAIT_MS) { listIdOf(opened) }
         if (id != null) requestOpen(id, OpenRequest.Via.Texting, sent) else unplaced.add(sent ?: return false)
         return true
     }
@@ -1904,8 +1876,6 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     private companion object {
         /** The longest a send drawn ahead waits for the inbox's own copy of it (which comes within a frame or two) before it is let go. */
         const val AHEAD_KEPT_MS = 5_000L
-        /** How long a share to a conversation (Android's direct share) waits for the list to have it, on a cold start, before the share sheet asks instead. */
-        const val SHARE_WAIT_MS = 10_000L
         /** How often the first screen looks at Tailscale while it starts or waits for the sign-in; it reads only the node's own memory. */
         const val TAILNET_POLL_MS = 500L
         /** Voicemails remembered as played. */

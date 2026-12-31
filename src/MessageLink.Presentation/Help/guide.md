@@ -295,7 +295,7 @@ If delivery is uncertain, Message Link won't resend on its own. Up to 100 sends 
 
 ### Attaching {#attaching}
 
-Use the paperclip, drag files in or paste with <kbd>Ctrl+V</kbd>. From other apps choose **Share → Message Link** or File Explorer's **Send to → Message Link**. Pick a chat to insert files, links or text without sending. On Android, **Send to** also offers [**New group**](#new-chats-and-groups). If Android closes Message Link before you pick a chat, the share is there when you return. If nothing in it can be sent, Message Link says why. Pictures without filenames get the name *Screenshot* with the date and time.
+Use the paperclip, drag files in or paste with <kbd>Ctrl+V</kbd>. From other apps choose **Share → Message Link** or File Explorer's **Send to → Message Link**. Pick a chat to insert files, links or text without sending. On Android, **Send to** also offers [**New group**](#new-chats-and-groups). If Android closes Message Link before you pick a chat, the share is there when you return. If you forget the server first, Message Link asks again where to send it. If nothing in it can be sent, Message Link says why. Pictures without filenames get the name *Screenshot* with the date and time.
 
 Cancel any reply first. Attach up to **10 photos** or one video or file. The limit is 50 MB per item (100 MB for Hermes) and 100 MB per photo set. Check [service limits](#capability-table) for Google Voice and Instagram. Photos can wait in up to four chats.
 

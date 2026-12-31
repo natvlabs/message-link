@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -24,6 +25,8 @@ class OpenRequest(
     /** What another app sent for its composer, which goes with the request until it opens. */
     val sent: InboxStore.Shared? = null,
 ) {
+    init { if (via == Via.Group) sent?.grouped = true }
+
     /**
      * Where it was asked for, by its [word] in the diary. [byAnotherApp]: a share or an sms: link, which any app or web page can send. The conversation
      * opens, but stays unread until the person touches or types in it.
@@ -50,7 +53,7 @@ class OpenRequest(
     fun opening(id: String, asked: (String, Boolean) -> Unit, hand: (String, InboxStore.Shared) -> Unit) { asked(id, via.byAnotherApp); sent?.let { hand(id, it) } }
 
     /** What was [sent], as Android keeps it while the app is closed. The group it was made for must not be made again if the list never shows it. */
-    val kept: KeptShare? get() = sent?.kept(to = chatId, tried = via == Via.Group)
+    val kept: KeptShare? get() = sent?.kept(to = chatId)
 
     /** The diary's line once it is open, [animated] whether it slid in. */
     fun line(now: Long, animated: Boolean) =
@@ -81,6 +84,9 @@ class OpenRequests(private val listId: (String) -> String?, private val hand: (S
         current?.let(::leave)
         current = request
     }
+
+    /** Nothing asked for is to open any more: what was sent with it, which now goes nowhere by itself. */
+    fun clear(): InboxStore.Shared? = current?.sent.also { current = null }
 
     /** The one asked for with the row the list shows it in, once it has one. Read as one, so that no other request is ever opened under this one's row. */
     val listed: Pair<OpenRequest, String>? get() = current?.let { request -> listId(request.chatId)?.let { request to it } }
@@ -166,6 +172,18 @@ class UnplacedShares {
     private val makings = mutableStateMapOf<InboxStore.Shared, Making>()
     private val busy get() = makings.values.any { it.outcome == null }
 
+    /**
+     * The server the groups were asked of is gone. One still being made may be there, and nobody will hear: it is not made again on the next, which can be
+     * signed in to the same accounts. One that server refused is nothing to the next.
+     */
+    fun serverChanged() {
+        for ((shared, last) in makings.toMap()) when (last.outcome) {
+            null -> last.outcome = LiveInbox.Started.Unsure(LiveInbox.GROUP_UNKNOWN)
+            is LiveInbox.Started.Unsure -> {}
+            else -> makings.remove(shared)
+        }
+    }
+
     /** The last try at a group for [shared]; null when there was none. */
     fun making(shared: InboxStore.Shared): Making? = makings[shared]
 
@@ -182,10 +200,12 @@ class UnplacedShares {
             val outcome = try {
                 make()
             } catch (e: CancellationException) {
-                // The inbox it was asked of is gone, and nobody will hear what it came to.
-                makings.remove(shared)
+                // The inbox it was asked of is gone, and nobody will hear what it came to: it may have been made, unless this goes with the app's screens.
+                if (isActive) now.outcome = LiveInbox.Started.Unsure(LiveInbox.GROUP_UNKNOWN) else makings.remove(shared)
                 throw e
             }
+            // An answer from a server left meanwhile ([serverChanged]): the group's id is another conversation's on the next.
+            if (now.outcome != null) return@launch
             if (outcome is LiveInbox.Started.Opened) {
                 makings.remove(shared)
                 if (settle(shared)) place(outcome.id)
@@ -200,7 +220,7 @@ class UnplacedShares {
      */
     fun settle(shared: InboxStore.Shared): Boolean {
         if (shared !== current || busy) return false
-        makings.remove(shared)
+        if (makings.remove(shared)?.outcome is LiveInbox.Started.Unsure) shared.grouped = true
         seen = null
         seenBefore = false
         waiting.removeAt(0)
@@ -216,6 +236,9 @@ class WaitingShares(private val listId: (String) -> String?) {
 
     /** All that wait, as Android keeps them while the app is closed. */
     fun kept(): List<KeptShare> = waiting.map { (chatId, sent) -> sent.kept(to = chatId, placed = true) }
+
+    /** None goes where it was going any more: all that waited. */
+    fun clear(): List<InboxStore.Shared> = waiting.map { it.second }.also { waiting.clear() }
 
     /** What waits for the row [id], once: also what was sent to a conversation the list has come to show in it. */
     fun take(id: String): List<InboxStore.Shared> {
