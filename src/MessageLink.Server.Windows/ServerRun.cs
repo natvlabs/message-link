@@ -69,6 +69,7 @@ internal sealed class ServerRun(ServerOptions options, string previousExit = "cl
             {
                 queued.Took("start");
                 var composed = WindowsServerStartup.Compose(AppLog.Write, shell.Sta ?? throw new InvalidOperationException("no_sta"), options.Connects);
+                if (options.Connects && !AppPaths.IsScratch) composed.ConfigureMessengerPushTiming();
                 Volatile.Write(ref startup, composed);
                 AppLog.Write($"server ready ms={clock.ElapsedMilliseconds}");
                 // A stop that came while composing opens nothing.

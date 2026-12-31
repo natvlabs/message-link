@@ -9,10 +9,12 @@ directory so fresh clones build the same patched source.
 ## Local changes
 
 Limited to `pkg/messagix/syncManager.go`, `pkg/messagix/client.go`, `pkg/messagix/socket.go`,
-`pkg/messagix/mailboxresnapshot.go`, `pkg/messagix/sync_concurrency_test.go`,
+`pkg/messagix/mailboxresnapshot.go`, `pkg/messagix/facebook.go`, `pkg/messagix/push_test.go`, `pkg/messagix/sync_concurrency_test.go`,
 `pkg/messagix/mailboxresnapshot_test.go`, `pkg/messagix/httpclient/http.go`, `pkg/instameow/client.go`,
 `pkg/instameow/graphql.go` and `pkg/instameow/streamcontroller.go`:
 
+- Facebook web push registration makes one request without redirects and never logs the response. A lost reply
+  leaves the subscription uncertain. Its request number can overlap ordinary traffic, so the counter is atomic.
 - `httpclient.SendOnce(ctx)` makes `makeRequest` give up after its first attempt. Upstream otherwise re-posts a request
   up to five times after a lost answer or a 5xx, which for a send or a group creation can act twice. The Instagram
   helper marks every call that changes the account with it (sends, media, first message, group creation and naming,

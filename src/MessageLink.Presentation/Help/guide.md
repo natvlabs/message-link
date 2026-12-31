@@ -1014,6 +1014,8 @@ Sign in with Facebook. For encrypted chats, Message Link registers the server as
 
 Encrypted chats send captions separately. See [Details](#details-panel) for group permissions. Use Messenger for @mentions, Meta AI, online status and last-active times.
 
+The server operator can turn on a seven-day check of Messenger delivery times. It's off by default and separate from phone notifications. Google relays encrypted notifications and can see when they arrive but can't read them. The server compares them with ordinary incoming messages without opening chats or sending read receipts.
+
 ### Google Voice {#service-google-voice}
 
 Sign in separately at voice.google.com for each number. Each has its own filter, alerts, sign-out and automatic reconnection. GIFs over 2 MB aren't supported.
