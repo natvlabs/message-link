@@ -132,7 +132,7 @@ USER nobody
 RUN echo secret > /tmp/secret && SERVER_SECRET=kept /build/escape /tmp/secret && python3 tests/check.py /out/messages-video-still
 
 # ---- Server (.NET), self-contained: the Debian base below has no .NET of its own. ---------------------------------------------------------------
-FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble@sha256:1c547a334138af68cb39bc40ac7cb312d805818994691ac7bd4548340947a0fa AS server
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60 AS server
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 WORKDIR /source
 COPY global.json Directory.Build.props Directory.Build.targets ./
