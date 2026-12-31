@@ -62,6 +62,7 @@ func (o *output) write(r response) {
 }
 
 type adapter struct {
+	push *pushObserver
 	unreadable unreadableMessages
 	// False until the connection has finished its opening synchronisation, and again from a drop until the next one
 	// finishes; only the arrival-age log reads it.
@@ -237,12 +238,14 @@ func (a *adapter) handle(ctx context.Context, evt any) {
 		}
 	case *messagix.ConnectedEvent:
 		a.socketLive.Store(true)
+		a.startPush()
 		a.record("connected", summary{})
 		if !a.mediaCheck {
 			a.startRecentCatchUp()
 		}
 	case *messagix.ReconnectedEvent:
 		a.socketLive.Store(true)
+		a.startPush()
 		a.historyConnectionResumed()
 		a.record("reconnected", summary{})
 	case *messagix.TransientDisconnectEvent:
@@ -250,6 +253,7 @@ func (a *adapter) handle(ctx context.Context, evt any) {
 		a.historyConnectionInterrupted()
 		a.record("disconnected", summary{})
 	case *messagix.PermanentErrorEvent:
+		a.stopPush()
 		// messagix has left its connection loop for good (Facebook closed the socket as unauthorised) and will not
 		// reconnect. The app restarts the helper on this event, so the line marks why the next one began.
 		// Down for good until the app restarts the helper: a refusal meanwhile is not one to count (refusalAnswer).
@@ -307,6 +311,7 @@ func (a *adapter) login(ctx context.Context, r request) (any, string) {
 		Cookies     map[string]string `json:"cookies"`
 		Platform    string            `json:"platform"`
 		AdoptLegacy bool              `json:"adoptLegacy"`
+		MeasurePush bool              `json:"measurePush"`
 	}
 	if json.Unmarshal(r.Params, &p) != nil {
 		return nil, "invalid_input"
@@ -375,6 +380,10 @@ func (a *adapter) login(ctx context.Context, r request) (any, string) {
 	}
 	a.mu.Lock()
 	a.client = client
+	if a.allowPush(p.MeasurePush, jar.Platform) {
+		ctx, cancel := context.WithCancel(a.lifetime)
+		a.push = &pushObserver{ctx: ctx, cancel: cancel}
+	}
 	a.totals = a.totals.add(counts)
 	a.mu.Unlock()
 	return map[string]any{"loggedIn": true, "counts": counts}, ""
@@ -1194,6 +1203,7 @@ func (a *adapter) callContext(ctx context.Context, r request) (any, string) {
 			}
 			return nil, "login_required"
 		}
+		a.stopPush()
 		a.client.Disconnect()
 		return map[string]bool{"connected": false}, ""
 	default:

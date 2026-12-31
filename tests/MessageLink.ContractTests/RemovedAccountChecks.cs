@@ -162,6 +162,7 @@ internal static class RemovedAccountChecks
             case "messenger":
                 Write(slot.PathFor("Messenger", "session.protected"));
                 Write(slot.PathFor("Messenger", "chats.protected"));
+                Write(slot.PathFor("Messenger", "push-timing.protected"));
                 break;
             default:
                 await new InstagramSessionStore(slot.PathFor("Instagram"), protector).SaveSessionAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { accountKey = new string('d', 64) })));
@@ -185,7 +186,7 @@ internal static class RemovedAccountChecks
     // The files of a sign-in in a slot, by their path there.
     private static string[] Saved(ProviderAccountSlot slot) => !Directory.Exists(slot.Root) ? [] :
         [.. Directory.EnumerateFiles(slot.Root, "*", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(slot.Root, file))
-            .Where(file => Path.GetFileName(file) is var name && (name.StartsWith("session.protected", StringComparison.Ordinal) || name is "active.protected" or "chats.protected" or "browser-profile"))
+            .Where(file => Path.GetFileName(file) is var name && (name.StartsWith("session.protected", StringComparison.Ordinal) || name is "active.protected" or "chats.protected" or "push-timing.protected" or "browser-profile"))
             .Order(StringComparer.Ordinal)];
 
     // How a restore chosen now ends at the next start, its backup not there.

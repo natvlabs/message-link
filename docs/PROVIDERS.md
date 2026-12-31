@@ -167,9 +167,34 @@ library, not a Google API.
 
 ## Messenger
 
-The helper pins a locally patched `mautrix-meta` and holds two connections. Lightspeed carries ordinary conversations
+The helper pins a locally patched `mautrix-meta` and normally holds two connections. Lightspeed carries ordinary conversations
 and limited metadata for encrypted ones. The encrypted channel, derived from WhatsApp, carries encrypted conversations
 and needs a registered device.
+
+### Optional web push timing
+
+Set `MESSAGELINK_MESSENGER_PUSH_TIMING=1` on the release server and restart with account restore enabled to
+measure each connected Messenger account. Leave it unset to keep this off. Remove it and restart to stop listening.
+This does not control phone notifications. It adds no chat reads or read receipts.
+
+After the ordinary connection opens, the helper requests a seven-day Google web push subscription and registers its
+address with Facebook using the existing sign-in. Google sees encrypted traffic and its timing. The helper seals
+`push-timing.protected` in the account slot's Messenger root, under the private root on Linux. Backups only
+export history pages. Sign-out removes the local registration. Stopping does not revoke the remote registration,
+and Facebook may retain the address. Restarting resumes only a confirmed, unexpired registration for the same
+account. The helper never renews it or retries an uncertain registration. Signing in again after sign-out while
+the option remains on starts a new measurement.
+
+Keep diagnostics on to record results. Turning them off does not stop registration. Each helper log stops
+at 4 MiB and only one previous log survives a restart. Record the timing counts before restarting.
+
+In the Messenger helper log, `push timing` counts distinct incoming ordinary messages sent since listening began
+and distinct decoded pushes. `matched` counts exact message references seen on both paths, in either order.
+`earlier` counts pushes that arrived first. On a match, `push_ms` and `message_ms` measure delay from the message
+timestamp. Positive `lead_ms` means push was faster. `rejected` counts unusable notifications and `dropped` counts
+samples lost to capacity limits. Each helper run starts fresh. It keeps up to 2,048 hashed references in memory
+for about an hour. Measure coverage as matches divided by messages. A push repeated after an hour can count
+again. Muted conversations, relay outages and server clock differences can affect the results.
 
 ### Protocol facts and limits
 

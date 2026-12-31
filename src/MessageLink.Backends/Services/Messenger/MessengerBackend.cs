@@ -45,7 +45,14 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     private static string ChatsPathIn(ProviderAccountSlot slot) => slot.PathFor("Messenger", "chats.protected");
     /// <summary>What a sign-out deletes of the account saved in <paramref name="slot"/>, those that are there. The
     /// helper's own stores outlive it.</summary>
-    internal static string[] SavedFiles(ProviderAccountSlot slot) => [.. new[] { SessionFileIn(slot), ChatsPathIn(slot) }.Where(File.Exists)];
+    internal static string[] SavedFiles(ProviderAccountSlot slot)
+    {
+        var root = slot.Key is null ? Environment.GetEnvironmentVariable(MessengerKeptAccount.PrivateRootVariable)
+            : slot.HelperEnvironment.GetValueOrDefault(MessengerKeptAccount.PrivateRootVariable);
+        var push = Path.Combine(root is { Length: > 0 } ? root : slot.PathFor("Messenger"), "push-timing.protected");
+        return [.. new[] { SessionFileIn(slot), ChatsPathIn(slot), push }.Where(File.Exists)];
+    }
+    internal bool MeasurePush { get; set; }
     internal Func<string?, CancellationToken, Task>? ValidateAccount { get; set; }
     internal static string? CookieIdentity(IReadOnlyDictionary<string,string> cookies) => cookies.TryGetValue("c_user", out var id) && id is { Length: > 0 } && id.All(char.IsAsciiDigit) ? ProviderAccounts.Identity("messenger", id) : null;
     // Whose the saved session is, for a sign-in into this slot (ProviderAccounts.BindAsync); null when nothing is saved
@@ -201,7 +208,7 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
             (catchUpUntil, catchUpLeft) = (DateTimeOffset.UtcNow + CatchUpWindow, CatchUpMessages);
             _ = NoteCatchUpAsync(started);
             Took("hello");
-            await started.CallAsync("login", new { cookies, platform = "facebook", adoptLegacy }, token);
+            await started.CallAsync("login", new { cookies, platform = "facebook", adoptLegacy, measurePush = MeasurePush }, token);
             Took("login");
             var session = await started.CallAsync("session", null, token);
             Took("session");

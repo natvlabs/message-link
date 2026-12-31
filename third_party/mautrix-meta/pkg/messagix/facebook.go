@@ -29,7 +29,6 @@ func (fb *FacebookMethods) RegisterPushNotifications(ctx context.Context, endpoi
 	c := fb.client
 	jsonKeys, err := json.Marshal(&keys)
 	if err != nil {
-		c.Logger.Err(err).Msg("failed to encode push keys to json")
 		return err
 	}
 
@@ -52,9 +51,14 @@ func (fb *FacebookMethods) RegisterPushNotifications(ctx context.Context, endpoi
 
 	url := c.GetEndpoint("web_push")
 
-	_, body, err := c.http.MakeRequest(ctx, url, "POST", headers, payloadBytes, types.FORM)
+	// Registration can succeed even when the reply is lost. Never replay the
+	// subscription or log a response that could contain its credentials.
+	resp, body, err := c.http.MakeRequestOnceNoRedirect(ctx, url, "POST", headers, payloadBytes, types.FORM)
 	if err != nil {
 		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return errors.New("unexpected push registration status")
 	}
 
 	body = bytes.TrimPrefix(body, httpclient.AntiJSPrefix)
@@ -62,12 +66,10 @@ func (fb *FacebookMethods) RegisterPushNotifications(ctx context.Context, endpoi
 	var r pushNotificationsResponse
 	err = json.Unmarshal(body, &r)
 	if err != nil {
-		c.Logger.Err(err).Bytes("body", body).Msg("failed to unmarshal response")
 		return err
 	}
 
 	if !r.Payload.Success {
-		c.Logger.Err(err).Bytes("body", body).Msg("non-success push registration response")
 		if respErr := r.AsError(); respErr != nil {
 			return fmt.Errorf("non-success push registration response: %w", respErr)
 		}

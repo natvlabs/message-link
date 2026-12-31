@@ -154,6 +154,7 @@ internal sealed class LinuxServerRun(string root, LinuxServerKeys keys, LinuxSer
         {
             var clock = Stopwatch.StartNew();
             composed = LinuxServerStartup.Compose(root, keys, log, options.Restore, google, options.Backups(Directory.Exists));
+            if (options.Restore) composed.ConfigureMessengerPushTiming();
             log($"server ready ms={clock.ElapsedMilliseconds}");
             if (!stopping.IsCancellationRequested)
             {

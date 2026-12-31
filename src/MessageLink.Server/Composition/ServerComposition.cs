@@ -263,6 +263,17 @@ internal sealed class ComposedServer(ServerLayout layout, ServiceProvider servic
     public IReadOnlyList<string> FeedScopes => feedScopes;
     public RestoreOnce Restores => platform.Restores;
 
+    // Only a real server run can opt in. Composing the engine for a check or a sample never does.
+    public void ConfigureMessengerPushTiming()
+    {
+#if !DEBUG
+        if (Environment.GetEnvironmentVariable("MESSAGELINK_MESSENGER_PUSH_TIMING") != "1") return;
+        // Compose has already loaded existing slots. Future slots inherit the first account's setting.
+        foreach (var account in services.GetRequiredService<ProviderAccounts>().Live)
+            if (account.Kind is MessengerKind) MessengerKind.Of(account).MeasurePush = true;
+#endif
+    }
+
     /// <summary>The first account's lifecycle lock for a provider word (<see cref="ProviderAccounts.FirstLifecycle"/>).</summary>
     public SemaphoreSlim LoginGate(string provider) => services.GetRequiredService<ProviderAccounts>().FirstLifecycle(provider);
 

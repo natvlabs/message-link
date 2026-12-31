@@ -164,6 +164,7 @@ func (c *changes) empty() bool {
 }
 
 type store struct {
+	push *pushTiming
 	// Other attachment rows can carry view limits absent from the blob projection.
 	restricted       map[string]bool
 	restrictionsFull bool
@@ -480,6 +481,7 @@ func (s *store) adoptEncryptedPeerLocked(key int64, current *thread) bool {
 
 // Returns which conversations and messages the rows touched.
 func (s *store) apply(tbl *table.LSTable) *changes {
+	received := time.Now()
 	touched := &changes{}
 	if tbl == nil {
 		return touched
@@ -803,6 +805,15 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 			edits:     edits,
 		}
 		s.heldLocked(row.ThreadKey, previous, thread[row.MessageId])
+		if s.push != nil && previous == nil && !current.encrypted() && current.kind != table.UNKNOWN_THREAD_TYPE &&
+			row.SenderId > 0 && row.SenderId != s.self && !row.IsUnsent && !row.IsAdminMessage && row.TimestampMs >= s.push.sinceMs {
+			// Include history replies as well as live inserts. Never wait for the observer.
+			select {
+			case s.push.arrivals <- pushSampleFor(row.MessageId, received, row.TimestampMs):
+			default:
+				s.push.dropped.Add(1)
+			}
+		}
 	}
 	hybridRows := append([]*table.LSVerifyHybridThreadExists{}, tbl.LSVerifyHybridThreadExists...)
 	for _, row := range tbl.LSUpdateThreadAuthorityAndMappingWithOTIDFromJID {

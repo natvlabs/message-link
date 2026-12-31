@@ -49,6 +49,13 @@ stay in the folder you chose.
   also sends what the service's own app would: who you write to, the names you search for, and your reactions, typing
   and read receipts. Each service sees your server's internet address. Their own privacy policies apply to what they do
   with it.
+- **Google's web push service**, only if the server operator enables Messenger delivery timing. Your server gives
+  Facebook a Google delivery address and subscription keys for each connected Messenger account. Google sees the
+  server's internet address and when encrypted notifications arrive. It can't read their contents. The server
+  compares notifications with incoming messages in memory and logs only counts, delays and connection status.
+  The subscription keys stay encrypted on the server and out of backups. This is separate from phone notifications.
+  Turning the check off or signing out stops the listener. Facebook may keep the address and send encrypted
+  notifications to Google until the seven-day subscription expires.
 - **Hermes Agent**, if you add an assistant. Your server sends an assistant only what you write or attach in that
   assistant's own conversation, to the address set for it on your server's page.
 - **Websites in links you receive**, only to show a preview of the link. Your server asks the site for the page's

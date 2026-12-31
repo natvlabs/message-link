@@ -31,7 +31,7 @@ import (
 type HTTPClient struct {
 	parent          Client
 	log             *zerolog.Logger
-	graphQLRequests int
+	graphQLRequests int32
 	lsRequests      int
 	configs         *Configs
 
@@ -362,13 +362,13 @@ type HTTPQuery struct {
 }
 
 func (c *HTTPClient) NewHTTPQuery() *HTTPQuery {
-	c.graphQLRequests++
+	requestNumber := atomic.AddInt32(&c.graphQLRequests, 1)
 	siteConfig := c.configs.BrowserConfigTable.SiteData
 	dpr := strconv.FormatFloat(siteConfig.Pr, 'g', 4, 64)
 	query := &HTTPQuery{
 		User:     c.configs.BrowserConfigTable.CurrentUserInitialData.UserID,
 		A:        "1",
-		Req:      strconv.FormatInt(int64(c.graphQLRequests), 36),
+		Req:      strconv.FormatInt(int64(requestNumber), 36),
 		Hs:       siteConfig.HasteSession,
 		Dpr:      dpr,
 		Ccg:      c.configs.BrowserConfigTable.WebConnectionClassServerGuess.ConnectionClass,
