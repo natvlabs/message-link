@@ -48,6 +48,17 @@ func (m *ModuleParser) handleConfigData(configData *ModuleEntry, reflectedMs ref
 		return nil
 	}
 
+	// The two module references can have a zero config ID (mautrix/meta#859).
+	if inputs := m.OpenIgnition; inputs != nil && strings.HasPrefix(configData.Name, "cr:") {
+		if rc := gjson.GetBytes(configData.Data[1], "__rc"); rc.IsArray() {
+			switch rc.Get("0").Str {
+			case "WmiMessengerOpenIgnitionStart":
+				inputs.Start = true
+			case "WmiMessengerOpenIgnition":
+				inputs.Ignition = true
+			}
+		}
+	}
 	var configID int
 	if err := json.Unmarshal(configData.Data[2], &configID); err != nil {
 		return fmt.Errorf("failed to parse config id from config data %s: %w", configData.Name, err)
@@ -59,6 +70,14 @@ func (m *ModuleParser) handleConfigData(configData *ModuleEntry, reflectedMs ref
 	}
 
 	m.configs.Bitmap.BMap = append(m.configs.Bitmap.BMap, configID)
+	if inputs := m.OpenIgnition; inputs != nil {
+		switch configData.Name {
+		case "WmiIgnitionDeviceID":
+			inputs.DeviceID = gjson.GetBytes(configData.Data[1], "openDeviceID").Str != ""
+		case "ServerAppID":
+			inputs.AppID = gjson.GetBytes(configData.Data[1], "app_id").Str != ""
+		}
+	}
 	field := reflectedMs.FieldByName(configData.Name)
 	if !field.IsValid() || !field.CanSet() {
 		return nil
@@ -191,6 +210,20 @@ func (m *ModuleParser) handleHasteSupportData(data json.RawMessage) {
 			if res.Type == gjson.True {
 				m.log.Debug().Str("path", path).Msg("Messenger open write is enabled")
 				m.configs.MessengerOpenWrite = true
+				if m.OpenIgnition != nil {
+					m.OpenIgnition.OpenWrite = true
+				}
+			}
+		}
+	}
+	// These additional web flags must not switch live mailbox handling on this pin.
+	if inputs := m.OpenIgnition; inputs != nil && !inputs.OpenWrite {
+		for _, path := range []string{"#.gkxData.30559.result", "#.gkxData.30561.result"} {
+			for _, res := range gjson.GetBytes(data, path).Array() {
+				if res.Type == gjson.True {
+					inputs.OpenWrite = true
+					return
+				}
 			}
 		}
 	}
