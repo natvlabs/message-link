@@ -81,30 +81,43 @@ type InputTag struct {
 	Attributes AttributeMap
 }
 
+// OpenIgnitionInputs records only what this web page supplied. It never enables a connection.
+type OpenIgnitionInputs struct {
+	OpenWrite, Start, Ignition, DeviceID, AppID bool
+}
+
 type ModuleParser struct {
 	log     *zerolog.Logger
 	client  Client
 	configs *Configs
 	http    *HTTPClient
 
-	LS *table.LSTable
+	LS           *table.LSTable
+	OpenIgnition *OpenIgnitionInputs
 
 	// InspectPage reads login-specific bootstrap data without fetching the page again.
 	InspectPage func([]byte) error
 }
 
 func NewModuleParser(client Client, http *HTTPClient, configs *Configs) *ModuleParser {
-	return &ModuleParser{
+	m := &ModuleParser{
 		log:     client.GetLogger(),
 		client:  client,
 		configs: configs,
 		http:    http,
 		LS:      &table.LSTable{},
 	}
+	if platform := client.GetPlatform(); platform == types.Facebook || platform == types.Messenger {
+		m.OpenIgnition = &OpenIgnitionInputs{}
+	}
+	return m
 }
 
 func (m *ModuleParser) Load(ctx context.Context, page string) error {
 	m.configs.MessengerOpenWrite = false
+	if m.OpenIgnition != nil {
+		*m.OpenIgnition = OpenIgnitionInputs{}
+	}
 	htmlData, err := m.http.fetchPageData(ctx, page)
 	if err != nil {
 		return err
