@@ -21,20 +21,20 @@ namespace MessageLink.App.Services.Hermes;
 /// had), or null for a run followed from its start. Such a run is <see cref="Quiet"/> from the start, since the words
 /// it streamed meanwhile are not all here.</param>
 /// <param name="closed">The last reply that run had closed by then, if any.</param>
+/// <param name="closedShort">Whether that reply was closed with words of it missed (<see cref="ClosedShort"/>).</param>
 /// <param name="holdUpTo">How many characters are held back before they show as a reply. Hermes streams what it says on
 /// the way to a tool ("Let me check") exactly as it streams the answer, and only what comes next tells them apart, so
 /// short words are <see cref="Saying"/> until they outgrow this or the run ends. A reply once shown is never taken
 /// back.</param>
-internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = null, string? closed = null, int holdUpTo = HermesTurn.HoldUpTo)
+internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = null, string? closed = null, bool closedShort = false, int holdUpTo = HermesTurn.HoldUpTo)
 {
     internal const int HoldUpTo = 240;
 
     private readonly StringBuilder words = new(soFar ?? "");
-    private bool carried = carried, replyOpen = !string.IsNullOrEmpty(soFar), acted, quiet = soFar is not null;
+    private bool carried = carried, replyOpen = !string.IsNullOrEmpty(soFar), acted, spoke, quiet = soFar is not null;
     private int deltas, approvals;
-    // The last reply closed before the end, which the end's output can repeat; cut short when words of it were missed.
+    // The last reply closed before the end, which the end's output can repeat.
     private string? closed = closed;
-    private bool closedShort = closed is not null;
     // Null until Restart is asked: then whether the turn ran a tool, or may have.
     private bool? ran;
     private bool ended;
@@ -57,6 +57,9 @@ internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = nu
     /// <summary>What Hermes last said on the way to its answer, as one plain line; null before it says anything and
     /// once a reply shows. It stays while the tool it led to runs.</summary>
     public string? Saying { get; private set; }
+
+    /// <summary>Whether the last reply closed had words missed, so the end's output may be that reply whole.</summary>
+    public bool ClosedShort { get; private set; } = closedShort;
 
     /// <summary>The open reply as it stands, to show while it fills in. Built only when asked: a long reply comes in
     /// many small pieces, and the backend shows it at most every FillEvery.</summary>
@@ -92,6 +95,7 @@ internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = nu
                 var said = replyOpen ? Close() : null;
                 Narrated += words.Length;
                 words.Clear();
+                spoke = false;
                 return new(Took(), TurnAction.Progress, progress.Status.Length > 0 ? progress.Status : null, said);
             }
             case HermesApprovalRequest:
@@ -102,12 +106,14 @@ internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = nu
                 // outcome) starts a reply below it.
                 var said = replyOpen || !string.IsNullOrWhiteSpace(words.ToString()) ? Close() : null;
                 Saying = null;
+                spoke = false;
                 return new(took, TurnAction.Approval, Closed: said);
             }
             case HermesDelta delta:
             {
                 deltas++;
                 var took = Took();
+                spoke |= !string.IsNullOrWhiteSpace(delta.Text);
                 // Quiet, the words stop where they were shown, and the end's output replaces them: added to, they'd
                 // read as a reply with a hole in it.
                 if (quiet) return new(took, TurnAction.None);
@@ -164,7 +170,7 @@ internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = nu
         // Hermes's own copy of the reply is whole: what streamed may be short of it (a gap in the events, or this side
         // restarted mid-reply). When Hermes has nothing to add after a tool, that copy is what it said before it: the
         // reply closed then is the answer, not a second one. Anything said since is a reply of its own.
-        var silent = !replyOpen && string.IsNullOrWhiteSpace(words.ToString());
+        var silent = !replyOpen && !spoke;
         if (Output is { } output && !string.IsNullOrWhiteSpace(output)) { words.Clear().Append(output); replyOpen = true; }
         Chars += words.Length;
         // A reply that ended early ("partial": a length limit, the iteration budget) was taken but is not whole: kept,
@@ -173,7 +179,7 @@ internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = nu
         var took = (Finish is "stop" or "partial" || (restarted ? ranTools : deltas > 0)) && Took();
         var last = words.ToString().Trim();
         var reply = replyOpen || last.Length > 0
-            ? new TurnReply(last, complete ? HermesMessageState.Done : HermesMessageState.Interrupted, Repeats: silent && closed is { Length: > 0 } before && (last == before || closedShort && last.StartsWith(before, StringComparison.Ordinal)))
+            ? new TurnReply(last, complete ? HermesMessageState.Done : HermesMessageState.Interrupted, Repeats: silent && closed is { Length: > 0 } before && (last == before || ClosedShort && last.StartsWith(before, StringComparison.Ordinal)))
             : null;
         var outcome = new TurnOutcome(took, reply, null, null, Retry: false);
         if (restarted)
@@ -238,7 +244,7 @@ internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = nu
     private string Close()
     {
         closed = words.ToString().Trim();
-        closedShort = quiet;
+        ClosedShort = quiet;
         Chars += words.Length;
         words.Clear();
         replyOpen = false;

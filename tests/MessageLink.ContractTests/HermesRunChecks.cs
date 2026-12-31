@@ -146,6 +146,20 @@ internal static class HermesRunChecks
         await Until(() => rig.Events.Any(e => e.IsNewMessage == true), "told as new after the restart");
         Check((await Replies(rig)).Count(m => m.Text == passage) == 3, "said once across a restart");
 
+        // Restarted the same way, but the answer goes on from the passage's own words: both stay.
+        rig.Events.Clear();
+        rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Hermes.Script = _ => [FakeHermes.Delta(passage), FakeHermes.Tool("terminal", "ls"), "HOLD", FakeHermes.ToolDone("terminal"), FakeHermes.Delta(passage), FakeHermes.Delta(" All passed."),
+            FakeHermes.Completed(passage + " All passed.")];
+        var had = (await Replies(rig)).Length;
+        await rig.Backend.SendTextAsync("hermes:mltest", "and the tests?");
+        await Until(async () => (await rig.SavedAsync())!.Messages.Any(m => m.Run?.ClosedId is not null), "the passage saved before the tests");
+        await rig.RestartAsync();
+        rig.Hermes.HoldBeforeEnd.SetResult();
+        await Until(() => rig.Events.Any(e => e.IsNewMessage == true), "the longer answer told as new");
+        Check((await Replies(rig)).Skip(had).Select(m => m.Text).SequenceEqual([passage, passage + " All passed."]), "the passage is kept beside an answer that begins like it");
+        rig.Hermes.Script = _ => [FakeHermes.Delta(passage), FakeHermes.Tool("memory", "save"), "HOLD", FakeHermes.ToolDone("memory"), FakeHermes.Completed(passage)];
+
         // Read past the passage while the tool ran: finishing on it takes nothing read back.
         rig.Events.Clear();
         rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);

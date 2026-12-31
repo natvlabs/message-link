@@ -58,10 +58,10 @@ public sealed record HermesHold(string RunId, string RequestId, long? Generation
 /// session. <see cref="StopAsked"/>: Stop was pressed for it on the server's page. <see cref="Session"/>: the session
 /// it was sent in, which the thread may since have left (New conversation): a run followed again moves or restarts
 /// nothing past it. <see cref="ClosedId"/>: the last reply of the run that a tool or a request closed, which its end can
-/// turn out to repeat.
+/// turn out to repeat. <see cref="ClosedShort"/>: words of that reply were missed, so the end can also fill it in.
 /// </summary>
 public sealed record HermesRunState(string? Id, string ReplyId, long Seq = -1, long? Through = null, bool Handoff = false, bool Retry = false, bool StopAsked = false,
-    string? Session = null, string? ClosedId = null);
+    string? Session = null, string? ClosedId = null, bool ClosedShort = false);
 /// <summary>
 /// How a stored message stands. Outgoing: <see cref="Sent"/>, <see cref="Failed"/> (Hermes refused it),
 /// <see cref="Unknown"/> (it may have reached Hermes, and is never sent again by itself). Incoming, notes, approvals

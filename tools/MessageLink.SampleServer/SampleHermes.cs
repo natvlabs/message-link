@@ -137,7 +137,7 @@ internal static class SampleHermes
             }
             // One that starts with "check " is worked on in steps, with a few words before each tool as a real model writes them, for watching the line beside
             // the dots.
-            if (asked.StartsWith("check ", StringComparison.OrdinalIgnoreCase))
+            else if (asked.StartsWith("check ", StringComparison.OrdinalIgnoreCase))
                 foreach (var (words, tool) in new[] { ("Let me check the **logs** first.", "terminal"), ("Nothing odd there. Now the backups, which run at 3:00 every morning.", "read_file") })
                 {
                     foreach (var token in Tokens(words))
