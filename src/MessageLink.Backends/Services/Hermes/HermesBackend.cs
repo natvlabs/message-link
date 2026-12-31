@@ -29,6 +29,8 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
     internal TimeSpan AcceptWait { get; init; } = TimeSpan.FromSeconds(15);
     /// <summary>How often a reply that is filling in is shown again.</summary>
     internal TimeSpan FillEvery { get; init; } = TimeSpan.FromMilliseconds(300);
+    /// <summary>How long a reply grows before it shows as one (<see cref="HermesTurn"/>).</summary>
+    internal int HoldUpTo { get; init; } = HermesTurn.HoldUpTo;
     /// <summary>Checks of a profile that answered; one that did not is asked again on <see cref="RetrySteps"/>, never
     /// faster.</summary>
     internal TimeSpan CheckEvery { get; init; } = TimeSpan.FromMinutes(15);
@@ -526,6 +528,8 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
             var at = list.FindIndex(m => m.Id == outgoingId);
             replyId ??= at >= 0 ? list[at].Run?.ReplyId : null;
             var shown = replyId is null ? -1 : list.FindIndex(m => m.Id == replyId);
+            // A reply closed before the end was whole when it was read, and so was what came after it.
+            var closed = shown >= 0 && list[shown].State == HermesMessageState.Done;
             HermesStoredMessage? reply = null;
             if (outcome.Reply is { } last)
             {
@@ -541,7 +545,7 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
             var next = thread with { Messages = list };
             // Read as it filled in, when only its first words had been seen: unread again now that it is whole, so a
             // notification of it isn't taken for one already read.
-            if (reply is not null && shown >= 0 && thread.ReadUpTo >= reply.At) next = next with { ReadUpTo = reply.At.AddTicks(-1) };
+            if (reply is not null && shown >= 0 && thread.ReadUpTo >= reply.At && !(closed && list.Any(m => m.At > reply.At && m.At <= thread.ReadUpTo))) next = next with { ReadUpTo = reply.At.AddTicks(-1) };
             if (outcome.Took) next = Answered(next, turn);
             // Told as new only now, whole: a notification says the reply, not its first words.
             await book.CommitAsync(next, reply is null ? null : [reply.Id]).ConfigureAwait(false);
@@ -669,11 +673,11 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
             while (typing.Reader.TryRead(out var update)) yield return update;
     }
 
-    private void Typing(string chatId, string? status, bool stopped)
+    private void Typing(string chatId, string? status, bool stopped, string? saying = null)
     {
         var profile = HermesIds.ProfileOf(chatId)!;
         typing.Writer.TryWrite(new(chatId, stopped ? [] :
-            [new(AgentId(profile), Title(profile), clock.GetUtcNow().AddMinutes(2), status)]));
+            [new(AgentId(profile), Title(profile), clock.GetUtcNow().AddMinutes(2), status, saying)]));
     }
 
     // ---- the realtime feed and the checks ----

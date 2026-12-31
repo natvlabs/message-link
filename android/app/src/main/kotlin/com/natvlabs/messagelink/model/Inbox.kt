@@ -324,9 +324,11 @@ data class Chat(
     val quietCall: Boolean = false,
     /**
      * What [typing] is doing instead of typing, where the service says (Hermes: "Using terminal: date -u"); null for plain typing. Never drawn: the app shows
-     * the dots and "typing…" as for any service. A new step counts as new typing, which opens the typing bubble again below what came.
+     * the dots and [typingSaying]. A new step counts as new typing, which opens the typing bubble again below what came.
      */
     val typingStatus: String? = null,
+    /** What Hermes last said on the way to its answer, as one line drawn beside the dots; null for the dots alone. The list still says "typing…". */
+    val typingSaying: String? = null,
     /**
      * When the conversation list last saw activity in it, as the server's list gives it (a merge's, as the PC's MergedConversations words its row): the
      * time its row shows (RowSummary) and where the row sits (InboxOrder), as on the PC. Null when the list gives none, and in a conversation the list

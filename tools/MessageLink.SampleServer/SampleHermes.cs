@@ -135,6 +135,20 @@ internal static class SampleHermes
                 };
                 asked = command;
             }
+            // One that starts with "check " is worked on in steps, with a few words before each tool as a real model writes them, for watching the line beside
+            // the dots.
+            else if (asked.StartsWith("check ", StringComparison.OrdinalIgnoreCase))
+                foreach (var (words, tool) in new[] { ("Let me check the **logs** first.", "terminal"), ("Nothing odd there. Now the backups, which run at 3:00 every morning.", "read_file") })
+                {
+                    foreach (var token in Tokens(words))
+                    {
+                        await Task.Delay(step / 4, run.Stopping).ConfigureAwait(false);
+                        run.Delta(token);
+                    }
+                    run.Tool(tool, "sample");
+                    await Task.Delay(step * 15, run.Stopping).ConfigureAwait(false);
+                    run.ToolDone(tool);
+                }
             var label = asked.Length == 0 ? "a picture" : asked.Length <= 40 ? asked : asked[..39] + "…";
             run.Tool("search", label);
             await Task.Delay(step * 2).ConfigureAwait(false);
@@ -152,13 +166,13 @@ internal static class SampleHermes
                 run.Complete(streamed.ToString());
                 return;
             }
-            var words = reply.Split(' ');
-            var size = Math.Max(1, (words.Length + 5) / 6);
+            var parts = reply.Split(' ');
+            var size = Math.Max(1, (parts.Length + 5) / 6);
             var said = new System.Text.StringBuilder();
-            for (var at = 0; at < words.Length; at += size)
+            for (var at = 0; at < parts.Length; at += size)
             {
                 await Task.Delay(step, run.Stopping).ConfigureAwait(false);
-                var piece = (at == 0 ? "" : " ") + string.Join(' ', words.Skip(at).Take(size));
+                var piece = (at == 0 ? "" : " ") + string.Join(' ', parts.Skip(at).Take(size));
                 said.Append(piece);
                 run.Delta(piece);
             }

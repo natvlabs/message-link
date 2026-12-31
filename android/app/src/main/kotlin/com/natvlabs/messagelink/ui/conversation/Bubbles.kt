@@ -588,7 +588,7 @@ fun TypingDots(colour: Color, modifier: Modifier = Modifier) {
     // Linear on purpose: the easing is the wave's own shape below, so the three stay evenly apart through the whole cycle.
     val phase = transition.animateFloat(0f, 1f, infiniteRepeatable(tween(TYPING_CYCLE_MILLIS, easing = LinearEasing), RepeatMode.Restart), label = "wave")
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(Grid.bubble), modifier = modifier) {
-        // The dots alone, for Hermes too: the tool it is using is the server's detail for mlink, never words in the app.
+        // The tool Hermes is using is the server's detail for mlink, never words here.
         Canvas(Modifier.padding(horizontal = Grid.bubblePadH, vertical = 16.dp).size(width = TypingDot * 3 + TypingGap * 2, height = TypingDot)) {
             val r = TypingDot.toPx() / 2
             val step = (TypingDot + TypingGap).toPx()

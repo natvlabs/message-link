@@ -1057,7 +1057,7 @@ To type Hermes's address and an API key yourself, select **Set up manually inste
 
 #### Chatting with an assistant
 
-Chats use profile names or **Hermes** for the default. Dots mean Hermes is working. Replies appear as it writes. **New conversation** clears the assistant's context but leaves earlier messages visible. **Repeats** send scheduled prompts in the server's time zone and notify you of answers. Each shows its next time in yours. If a Docker or Unraid server runs on UTC, set `TZ` in its settings.
+Chats use profile names or **Hermes** for the default. Dots mean Hermes is working. What it says along the way, such as "Let me check the logs," appears beside them. A short reply appears when it's done. A longer one appears as Hermes writes it. **New conversation** clears the assistant's context but leaves earlier messages visible. **Repeats** send scheduled prompts in the server's time zone and notify you of answers. Each shows its next time in yours. If a Docker or Unraid server runs on UTC, set `TZ` in its settings.
 
 Replies support formatting. Tags and your own text appear as typed. Links open only when clicked. A link that names a different site from the one it opens appears as plain text. **Copy** includes formatting marks.
 

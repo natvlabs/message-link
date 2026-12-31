@@ -90,7 +90,7 @@ internal static partial class HermesReportChecks
         {
             stop = new();
             Backend = new HermesBackend(Sealer, new HermesStore(Root, Sealer), new HttpClient(Hermes) { Timeout = Timeout.InfiniteTimeSpan },
-                Clock, Log.Enqueue) { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero, FollowSteps = [TimeSpan.Zero] };
+                Clock, Log.Enqueue) { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero, HoldUpTo = 0, FollowSteps = [TimeSpan.Zero] };
             var token = stop.Token;
             running.Add(Task.Run(() => Backend.RunAsync((change, _) => { Events.Enqueue(change); return Task.CompletedTask; }, token)));
         }
@@ -820,7 +820,7 @@ internal static partial class HermesReportChecks
         var folder = Directory.CreateTempSubdirectory("messages-reports-push").FullName;
         var fake = new HermesChecks.FakeHermes();
         var backend = new HermesBackend(new HermesChecks.Protector(), new HermesStore(Path.Combine(folder, "hermes"), new HermesChecks.Protector()),
-            new HttpClient(fake) { Timeout = Timeout.InfiniteTimeSpan }, log: _ => { }) { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero, FollowSteps = [TimeSpan.FromMilliseconds(20)] };
+            new HttpClient(fake) { Timeout = Timeout.InfiniteTimeSpan }, log: _ => { }) { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero, HoldUpTo = 0, FollowSteps = [TimeSpan.FromMilliseconds(20)] };
         try
         {
             await backend.ConfigureAsync("http://hermes.test:8642", [new("mltest", "key-one")]);

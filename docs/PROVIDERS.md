@@ -822,8 +822,10 @@ first-out queue. A session started with chat completions can be continued with r
   dropped.
 - The events are these:
   - `message.delta {delta}`. The words a model writes before a tool call ("Let me check") stream as deltas too, but
-    `run.completed`'s `output` leaves them out (seen with Message Link 0.1.522). The server drops them when
-    `tool.started` arrives, and the answer after the tool streams as a message of its own.
+    `run.completed`'s `output` leaves them out (seen with Message Link 0.1.522). Nothing tells them from the answer
+    until `tool.started` arrives. Showing them as a reply and then removing it looked like messages blinking in and
+    out, so the first 240 characters show only beside the working dots. Longer words become a reply, which stays
+    when a tool follows. Hermes's docs name a `message.interim` event for them, not used here or seen live.
   - `tool.started {tool, preview}`, with the label that chat completions' progress carried, and `tool.completed`.
   - `approval.request` (the prompt; see Approvals below) and `approval.settled {prompt_id}`.
   - `clarify.request` and `clarify.settled`, which Message Link does not answer.

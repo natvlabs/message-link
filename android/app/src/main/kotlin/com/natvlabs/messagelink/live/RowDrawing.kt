@@ -262,6 +262,7 @@ internal class RowDrawing {
                 searchPhones = members.flatMap { MergeSuggestions.others(it).mapNotNull { p -> p.phone } }.distinct(),
                 typing = typers.map(::personOf),
                 typingStatus = typers.firstOrNull()?.let { typingLine(it.who) },
+                typingSaying = typers.firstNotNullOfOrNull { it.who.saying?.trim()?.ifEmpty { null } },
                 lastActivity = row.lastActivity,
             )
         }
@@ -324,6 +325,7 @@ internal class RowDrawing {
                 olderAvailable = copy.drawn.olderAvailable,
                 typing = typers.map(::personOf),
                 typingStatus = typers.firstOrNull()?.let { typingLine(it.who) },
+                typingSaying = typers.firstNotNullOfOrNull { it.who.saying?.trim()?.ifEmpty { null } },
                 lastActivity = chat.lastActivity,
                 repeats = if (isHermes(chat.id)) view.repeats.map { it.second }.filter { it.chatId == chat.id }.sortedBy { it.minute } else emptyList(),
                 quietCall = ShownUnread.quietCall(chat),

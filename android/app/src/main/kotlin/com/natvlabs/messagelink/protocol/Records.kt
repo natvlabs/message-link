@@ -721,8 +721,12 @@ data class GroupOptions(
 
 // Typing (ITypingService): who is typing in a conversation arrives as `typing` frames on the feed, and this device's typing goes as typing.set.
 
-/** [status]: what they are doing in place of typing, in a few words, where the service says (Hermes: the tool it is using); null is plain typing. */
-@Serializable data class TypingParticipant(val userId: String = "", val displayName: String = "", val expiresAt: Iso = Instant.EPOCH, val status: String? = null)
+/**
+ * [status]: what they are doing in place of typing, in a few words, where the service says (Hermes: the tool it is using); null is plain typing.
+ * [saying]: what Hermes last said on the way to its answer, as one plain line.
+ */
+@Serializable data class TypingParticipant(val userId: String = "", val displayName: String = "", val expiresAt: Iso = Instant.EPOCH, val status: String? = null,
+    val saying: String? = null)
 @Serializable data class TypingUpdate(val chatId: String = "", val participants: List<TypingParticipant> = emptyList())
 /** [admitted]: this device's own private-reading view lets the service be told (the PC's PrivateReadingGate); the host still decides by its own. */
 @Serializable data class TypingSetParams(val chatId: String, val isTyping: Boolean, val admitted: Boolean = false)

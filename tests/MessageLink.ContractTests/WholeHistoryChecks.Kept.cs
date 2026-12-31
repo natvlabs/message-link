@@ -20,7 +20,7 @@ internal static partial class WholeHistoryChecks
         Func<HermesBackend, ConversationHistory, EventLog, Task> work, bool feed = true)
     {
         var backend = new HermesBackend(new HermesChecks.Protector(), new HermesStore(Path.Combine(paths.Data, "Hermes"), new HermesChecks.Protector()),
-            new HttpClient(hermes) { Timeout = Timeout.InfiniteTimeSpan }, log: _ => { }) { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero };
+            new HttpClient(hermes) { Timeout = Timeout.InfiniteTimeSpan }, log: _ => { }) { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero, HoldUpTo = 0 };
         var history = new ConversationHistory(new HistoryDatabase(paths.History, protector), backend, backend, null, null, null, null, _ => { }, new Facts(_ => true))
         {
             WalkDelay = walkDelay, Pace = TimeSpan.Zero, ConfirmAfter = [], AbsenceGrace = TimeSpan.Zero, RetryAfter = TimeSpan.FromMilliseconds(100),

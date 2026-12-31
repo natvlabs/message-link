@@ -256,15 +256,22 @@ internal static class SampleServerChecks
             .Select(row => (row.Key, Item: row.Value!.Value.Deserialize<RepeatingSend>()!)).Single();
         Check(repeat.Key == SharedCategories.Repeat.KeyOf(profile, repeat.Item.Id) && repeat.Item is { Text: SampleHermes.RepeatText, Days: RepeatRule.Weekdays, Minute: 420 }
             && repeat.Item.ChatId == SampleHermes.DefaultChat, "the seeded repeat, weekdays at 7:00");
-        // A message: in the thread at once, then the reply fills in under one id and is told as new once, whole.
+        // A message: in the thread at once, then a short reply, told as new once and whole, with nothing of it shown before.
         var receipt = await Within(client.MutateAsync<SendTextParams, SendReceipt>(ProtocolMethods.MessagesSend, new(ProtocolClient.NewOperationId(), SampleHermes.ResearchChat, "How tall is the tallest tree?")));
         var changes = new List<RealtimeEvent>();
         while (!changes.Any(e => e.IsNewMessage == true))
             if ((await Within(feed.ReadAsync()))?.Event is { ChatId: { } id, Kind: RealtimeKind.MessageChanged } change && id == SampleHermes.ResearchChat) changes.Add(change);
         var replyId = changes.Single(e => e.IsNewMessage == true).Ids!.Single();
         var reply = await Within(client.CallAsync<MessageIdParams, ChatMessage>(ProtocolMethods.MessagesResolve, new(SampleHermes.ResearchChat, replyId)));
-        Check(replyId != receipt.PendingMessageId && changes.Any(e => e.IsNewMessage == false && e.Ids?.Contains(replyId) == true), "the reply filled in before it was told as new");
+        Check(replyId != receipt.PendingMessageId && changes.Count(e => e.Ids?.Contains(replyId) == true) == 1, "a short reply shows once, whole");
         Check(reply is { IsOutgoing: false } && reply.Text!.Contains("How tall is the tallest tree?", StringComparison.Ordinal), "the reply says what was asked: " + reply.Text);
+        // A long one fills in under one id and is told as new once, at its end.
+        await Within(client.MutateAsync<SendTextParams, SendReceipt>(ProtocolMethods.MessagesSend, new(ProtocolClient.NewOperationId(), SampleHermes.ResearchChat, "A long answer, please")));
+        changes.Clear();
+        while (!changes.Any(e => e.IsNewMessage == true))
+            if ((await Within(feed.ReadAsync()))?.Event is { ChatId: { } id, Kind: RealtimeKind.MessageChanged } change && id == SampleHermes.ResearchChat) changes.Add(change);
+        replyId = changes.Single(e => e.IsNewMessage == true).Ids!.Single();
+        Check(changes.Any(e => e.IsNewMessage == false && e.Ids?.Contains(replyId) == true), "a long reply filled in before it was told as new");
         Console.WriteLine("PASS The sample server's made-up Hermes: two profiles titled from their models, scrollback with a repeat's prompt, a note and a picture, the seeded repeat, no key in the state, and a reply streamed in");
     }
 

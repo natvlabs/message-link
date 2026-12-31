@@ -721,7 +721,7 @@ internal static partial class WholeHistoryChecks
         await store.SaveThreadAsync(new("mltest", "20261101_070000_0a0b0c0d", seeded, ReadUpTo: seeded[^1].At));
         var fake = new HermesChecks.FakeHermes();
         var backend = new MessageLink.App.Services.Hermes.HermesBackend(new HermesChecks.Protector(), store, new HttpClient(fake) { Timeout = Timeout.InfiniteTimeSpan }, log: _ => { })
-        { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero };
+        { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero, HoldUpTo = 0 };
         var lines = new List<string>();
         var history = new ConversationHistory(new HistoryDatabase(Path.Combine(folder, "history.db"), protector), backend, backend, null, null, null, null, line => { lock (lines) lines.Add(line); }, new Facts(_ => true))
         {

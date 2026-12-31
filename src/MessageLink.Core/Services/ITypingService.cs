@@ -4,7 +4,11 @@ public sealed record TypingParticipant(string UserId, string DisplayName, DateTi
     // What the other end is doing instead of typing, in a few words, where the service says (Hermes: the tool it is
     // using). Null is plain typing. Appended, and written only when set.
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? Status = null);
+    string? Status = null,
+    // Their latest words on the way to an answer, as one plain line (Hermes: "Let me check the logs."). Kept apart from
+    // Status, which names tools and commands and which only mlink shows. Appended, and written only when set.
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Saying = null);
 public sealed record TypingUpdate(string ChatId, IReadOnlyList<TypingParticipant> Participants);
 
 public interface ITypingService

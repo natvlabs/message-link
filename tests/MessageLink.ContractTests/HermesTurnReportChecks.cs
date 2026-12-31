@@ -93,7 +93,7 @@ internal static partial class HermesTurnReportChecks
         {
             stop = new();
             Backend = new HermesBackend(new HermesChecks.Protector(), new HermesStore(Root, new HermesChecks.Protector()), new HttpClient(Hermes) { Timeout = Timeout.InfiniteTimeSpan },
-                Clock, Log.Enqueue) { AcceptWait = acceptWait, FillEvery = TimeSpan.Zero, FollowSteps = [TimeSpan.Zero] };
+                Clock, Log.Enqueue) { AcceptWait = acceptWait, FillEvery = TimeSpan.Zero, HoldUpTo = 0, FollowSteps = [TimeSpan.Zero] };
             var token = stop.Token;
             running.Add(Task.Run(() => Backend.RunAsync((_, _) => Task.CompletedTask, token)));
         }

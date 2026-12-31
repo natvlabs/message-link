@@ -173,9 +173,16 @@ internal sealed partial class HermesBackend : IHermesReplies
         var replyId = run.Run.ReplyId;
         // Followed again, the reply goes on from what showed, and only its end fills it in.
         HermesStoredMessage? reply = null;
-        if (resumed) reply = await threads.HoldAsync(book => book.Thread(profile).Messages.FirstOrDefault(m => m.Id == replyId)).ConfigureAwait(false);
-        var fold = new HermesTurn(carried: run.Turn.Through is not null || run.Turn.Handoff is not null, run.Run.Retry, resumed ? reply?.Text ?? "" : null);
-        var shownAt = 0L;
+        // The last reply closed before the end (HermesTurn's Closed).
+        var closedId = run.Run.ClosedId;
+        string? closedText = null;
+        if (resumed) (reply, closedText) = await threads.HoldAsync(book =>
+        {
+            var messages = book.Thread(profile).Messages;
+            return (messages.FirstOrDefault(m => m.Id == replyId), closedId is null ? null : messages.FirstOrDefault(m => m.Id == closedId)?.Text);
+        }).ConfigureAwait(false);
+        var fold = new HermesTurn(carried: run.Turn.Through is not null || run.Turn.Handoff is not null, run.Run.Retry, resumed ? reply?.Text ?? "" : null, closedText, HoldUpTo);
+        long shownAt = 0L, saidAt = 0L;
         var approvals = new List<Held>(rehold);
         var cursor = run.Run.Seq;
         var (gone, ended, left, step) = (false, false, false, 0);
@@ -229,38 +236,34 @@ internal sealed partial class HermesBackend : IHermesReplies
                                 {
                                     var taken = fold.Take(piece);
                                     if (taken.Took) await AnsweredAsync(profile, run.Turn).ConfigureAwait(false);
+                                    if (taken.Closed is { } before)
+                                    {
+                                        // What comes next is a reply of its own, under its own id: moved in the same
+                                        // save that closes this one, which may not have shown yet.
+                                        closedId = replyId;
+                                        replyId = NewMessageId(profile);
+                                        var (next, closing) = (replyId, (reply ?? new(closedId, clock.GetUtcNow(), false, null)) with { Text = before, State = HermesMessageState.Done });
+                                        await threads.ChangeAsync(profile, thread =>
+                                        {
+                                            var moved = Edited(thread, run.OutgoingId, m => m.Run?.Id == runId ? m with { Run = m.Run with { ReplyId = next, ClosedId = closing.Id } } : m) ?? thread;
+                                            return Edited(moved, closing.Id, _ => closing) ?? moved with { Messages = [.. moved.Messages, closing] };
+                                        }).ConfigureAwait(false);
+                                        reply = null;
+                                    }
                                     switch (taken.Action)
                                     {
                                         case TurnAction.Progress:
-                                            if (taken.Dropped && reply is not null)
-                                            {
-                                                // The narration shown goes, and the answer after the tool comes under
-                                                // a new id, moved in the same save, so no client takes it for the
-                                                // message it was just told is gone.
-                                                replyId = NewMessageId(profile);
-                                                var (next, dropping) = (replyId, reply.Id);
-                                                await threads.ChangeAsync(profile, thread =>
-                                                {
-                                                    var moved = Edited(thread, run.OutgoingId, m => m.Run?.Id == runId ? m with { Run = m.Run with { ReplyId = next } } : m) ?? thread;
-                                                    return moved with { Messages = [.. moved.Messages.Where(m => m.Id != dropping)] };
-                                                }).ConfigureAwait(false);
-                                                reply = null;
-                                            }
                                             // Hermes's tool line never replaces the wait for an answer: the tool it
                                             // names is the one waiting.
-                                            if (!approvals.Any(a => held.ContainsKey(a.MessageId))) Typing(chatId, taken.Text, stopped: false);
+                                            if (!approvals.Any(a => held.ContainsKey(a.MessageId))) Typing(chatId, taken.Status, stopped: false, fold.Saying);
+                                            break;
+                                        case TurnAction.Said:
+                                            var spoke = clock.GetTimestamp();
+                                            if (approvals.Any(a => held.ContainsKey(a.MessageId)) || saidAt != 0 && clock.GetElapsedTime(saidAt, spoke) < FillEvery) break;
+                                            saidAt = spoke;
+                                            Typing(chatId, null, stopped: false, fold.Saying);
                                             break;
                                         case TurnAction.Approval:
-                                            if (taken.Text is { } before && reply is not null)
-                                            {
-                                                // What comes after the request is a reply of its own, under its own id:
-                                                // moved in the same save that closes this one.
-                                                replyId = NewMessageId(profile);
-                                                var (next, closing) = (replyId, reply.Id);
-                                                await threads.ChangeAsync(profile, thread => Edited(Edited(thread, run.OutgoingId, m => m.Run?.Id == runId ? m with { Run = m.Run with { ReplyId = next } } : m) ?? thread,
-                                                    closing, m => m with { Text = before, State = HermesMessageState.Done })).ConfigureAwait(false);
-                                                reply = null;
-                                            }
                                             // The request is saved before the cursor passes it, so a stop between the
                                             // two reads it again (and shows it once).
                                             if (await HoldAsync(profile, chatId, (HermesApprovalRequest)piece).ConfigureAwait(false) is { } entry && !approvals.Contains(entry)) approvals.Add(entry);
@@ -314,7 +317,7 @@ internal sealed partial class HermesBackend : IHermesReplies
                 if (progressed) step = 0;
                 await Task.Delay(FollowSteps[Math.Min(step++, FollowSteps.Count - 1)], clock, stop.Token).ConfigureAwait(false);
                 // Said again on each wait, which is never longer than the two minutes a client keeps the line.
-                Typing(chatId, approvals.Any(a => held.ContainsKey(a.MessageId)) ? WaitingStatus : null, stopped: false);
+                Typing(chatId, approvals.Any(a => held.ContainsKey(a.MessageId)) ? WaitingStatus : null, stopped: false, fold.Saying);
             }
         }
         finally
@@ -345,8 +348,8 @@ internal sealed partial class HermesBackend : IHermesReplies
         }
         var outcome = fold.End(restarted: moved is not null, stopAsked);
         // Logged once the turn's end is saved.
-        await EndTurnAsync(profile, run.OutgoingId, run.Turn, replyId, outcome).ConfigureAwait(false);
-        log($"hermes reply outcome={fold.Finish} kind={kind} profile={Tag(profile)} chars={fold.Chars}" + (fold.Dropped > 0 ? $" narration_chars={fold.Dropped}" : "") + $" ms={(long)clock.GetElapsedTime(run.Started).TotalMilliseconds}"
+        await EndTurnAsync(profile, run.OutgoingId, run.Turn, outcome.Reply is { Repeats: true } && closedId is not null ? closedId : replyId, outcome).ConfigureAwait(false);
+        log($"hermes reply outcome={fold.Finish} kind={kind} profile={Tag(profile)} chars={fold.Chars}" + (fold.Narrated > 0 ? $" narration_chars={fold.Narrated}" : "") + $" ms={(long)clock.GetElapsedTime(run.Started).TotalMilliseconds}"
             + (resumed ? " resumed=1" : "") + (fold.Error is null ? "" : $" code={fold.Error}") + (fold.ProviderStatus is { } s ? $" status={s.ToString(CultureInfo.InvariantCulture)}" : ""));
         stopsTaken.TryRemove(runId, out _);
         return outcome.Retry ? moved : null;

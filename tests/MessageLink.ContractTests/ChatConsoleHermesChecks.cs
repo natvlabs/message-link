@@ -64,9 +64,12 @@ internal static partial class ChatConsoleChecks
         HermesCheck(typing.Update(new TypingUpdate(HermesChat, [new(HermesChat + ":agent", "Hermes", T0.AddMinutes(2), "Using terminal: date -u")])) &&
             typing.Text == "Hermes: Using terminal: date -u · Hermes");
         HermesCheck(typing.Update(new TypingUpdate(HermesChat, [new(HermesChat + ":agent", "Hermes", T0.AddMinutes(2))])) && typing.Text == "Hermes is working… · Hermes");
+        TypingParticipant said = new(HermesChat + ":agent", "Hermes", T0.AddMinutes(2), Saying: "Let me check the logs.");
+        HermesCheck(typing.Update(new TypingUpdate(HermesChat, [said])) && typing.Text == "Hermes: Let me check the logs. · Hermes");
+        HermesCheck(typing.Update(new TypingUpdate(HermesChat, [said with { Status = "Using terminal: date -u" }])) && typing.Text == "Hermes: Using terminal: date -u · Hermes");
         typing.Update(new TypingUpdate(HermesChat, []));
         HermesCheck(typing.Text is null && typing.Update(new TypingUpdate("messenger:alex", [new("a", "Alex", T0.AddSeconds(5))])) && typing.Text == "Alex is typing… · Messenger");
-        Console.WriteLine("PASS Console Hermes lines: a note as a dim line, a repeat's prompt as \"Scheduled: text\", replies as Hermes's, and its status as the typing line (\"working\" without one)");
+        Console.WriteLine("PASS Console Hermes lines: a note as a dim line, a repeat's prompt as \"Scheduled: text\", replies as Hermes's, and its status, else its own words, as the typing line (\"working\" without either)");
     }
 
     private static async Task HermesSessionAsync()
