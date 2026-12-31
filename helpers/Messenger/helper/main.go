@@ -231,7 +231,13 @@ func (a *adapter) handle(ctx context.Context, evt any) {
 		}
 		return
 	}
-	switch evt.(type) {
+	switch evt := evt.(type) {
+	case *messagix.OpenStreamUpdateEvent:
+		if ctx.Err() == nil {
+			a.openStreamUpdate(ctx, evt)
+		}
+	case *messagix.OpenStreamStatusEvent:
+		logOpenStream(evt)
 	case *messagix.MailboxChangeEvent:
 		if a.socketLive.Load() && !a.mediaCheck && !a.offline && ctx.Err() == nil {
 			a.activity.hint(a)
@@ -326,7 +332,7 @@ func (a *adapter) login(ctx context.Context, r request) (any, string) {
 		logf("login refused reason=moved_away")
 		return nil, "moved_away"
 	}
-	client := messagix.NewClient(jar, libraryLogger(), &messagix.Config{})
+	client := messagix.NewClient(jar, libraryLogger(), &messagix.Config{OpenStream: !a.mediaCheck && !a.observeReceipts && !a.offline})
 	client.SetEventHandler(a.handle)
 	// The kept history is read while Facebook answers, not after: the two were a cold start's largest costs, about 2.4 s
 	// of round trip and 2.7 s of unsealing, and neither needs the other. See startKeptRestore for what it may and may

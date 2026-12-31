@@ -95,6 +95,8 @@ type message struct {
 	// What a card Facebook lays out itself offers as answers (template.go), in its words, shown under the message.
 	// Pressing one in Facebook's apps sends a reply; here they are words only.
 	choices []string
+	// Only the additional stream has brought it so far (openstream.go).
+	stream streamDisposition
 	// A laid-out card was read for it this run, so its words and choices are written down even when now empty: a card that
 	// lost its words must not get them back from the kept copy at the next start.
 	carded bool
@@ -119,6 +121,8 @@ type changes struct {
 	// Messages with a laid-out card in this batch, changed or not (store.go's apply). Never sent as such: login, which
 	// otherwise sends nothing, sends these as history (main.go).
 	cards map[string][]string
+	// Messages in History that must stay there (openstream.go).
+	announced map[string]bool
 }
 
 // Lightspeed upserts supply fetched history, including reactions bundled with those messages (the pinned upstream
@@ -481,13 +485,17 @@ func (s *store) adoptEncryptedPeerLocked(key int64, current *thread) bool {
 
 // Returns which conversations and messages the rows touched.
 func (s *store) apply(tbl *table.LSTable) *changes {
-	received := time.Now()
-	touched := &changes{}
 	if tbl == nil {
-		return touched
+		return &changes{}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.applyLocked(tbl)
+}
+
+func (s *store) applyLocked(tbl *table.LSTable) *changes {
+	received := time.Now()
+	touched := &changes{}
 	chats := map[int64]bool{}
 	messages := map[int64]map[string]bool{}
 	removed := map[int64]map[string]bool{}
@@ -551,9 +559,14 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 			carded[chat] = append(carded[chat], id)
 		}
 	}
+	// Messages the additional stream brought first, now confirmed.
+	var confirmed []*table.LSInsertMessage
 	defer func() {
 		s.collect(touched, chats, messages, removed, seen)
 		touched.markHistory(tbl)
+		for _, row := range confirmed {
+			touched.alreadyAnnounced(row.ThreadKey, row.MessageId)
+		}
 		if len(carded) > 0 {
 			touched.cards = carded
 		}
@@ -786,6 +799,9 @@ func (s *store) apply(tbl *table.LSTable) *changes {
 			editedAt = row.TimestampMs
 		}
 		previous := thread[row.MessageId]
+		if previous != nil && (previous.stream == streamSettled || previous.stream == streamDeferred && previous.timestamp <= current.readAt) {
+			confirmed = append(confirmed, row)
+		}
 		thread[row.MessageId] = &message{
 			permanent: !row.IsUnsent && !row.IsAdminMessage && row.EphemeralDurationInSec == 0 && row.MsUntilExpirationTs == 0 && row.EphemeralExpirationTs == 0,
 			id:        row.MessageId,
@@ -1309,12 +1325,12 @@ func (s *store) messageCount(key int64) int {
 
 // Whether enough is held older than a cursor (0 for the newest page) to answer a page of so many without asking for more,
 // and how many messages that is. Rows with nothing to draw count, as they have been fetched; but an older page made of
-// them alone would have nothing for the app to go on from.
+// them alone would have nothing for the app to go on from. Streamed ones don't: something before them may be missing.
 func (s *store) pageHeld(key int64, before int64, count int) (held int, enough bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, current := range s.messages[key] {
-		if before == 0 || current.timestamp < before {
+		if current.stream == 0 && (before == 0 || current.timestamp < before) {
 			held++
 		}
 	}

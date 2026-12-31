@@ -81,9 +81,20 @@ type InputTag struct {
 	Attributes AttributeMap
 }
 
-// OpenIgnitionInputs records only what this web page supplied. It never enables a connection.
+// OpenIgnitionInputs records only whether this web page supplied each input, so it is safe to log.
 type OpenIgnitionInputs struct {
 	OpenWrite, Start, Ignition, DeviceID, AppID bool
+}
+
+// Complete reports whether the page supplied everything the additional stream needs.
+func (i *OpenIgnitionInputs) Complete() bool {
+	return i != nil && *i == OpenIgnitionInputs{true, true, true, true, true}
+}
+
+// OpenIgnitionTarget holds this page's values for the additional stream. They identify the session: never log or save them.
+type OpenIgnitionTarget struct {
+	DeviceID, AppID, Region string
+	MailboxSeqID            int64 // Where the page's preloaded open mailbox ends, or 0.
 }
 
 type ModuleParser struct {
@@ -94,6 +105,7 @@ type ModuleParser struct {
 
 	LS           *table.LSTable
 	OpenIgnition *OpenIgnitionInputs
+	OpenTarget   OpenIgnitionTarget
 
 	// InspectPage reads login-specific bootstrap data without fetching the page again.
 	InspectPage func([]byte) error
@@ -118,6 +130,7 @@ func (m *ModuleParser) Load(ctx context.Context, page string) error {
 	if m.OpenIgnition != nil {
 		*m.OpenIgnition = OpenIgnitionInputs{}
 	}
+	m.OpenTarget = OpenIgnitionTarget{}
 	htmlData, err := m.http.fetchPageData(ctx, page)
 	if err != nil {
 		return err

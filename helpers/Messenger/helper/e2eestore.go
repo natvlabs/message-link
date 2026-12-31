@@ -823,6 +823,11 @@ func (a *adapter) keepMessages(ctx context.Context, touched *changes) (cost keep
 			continue
 		}
 		for _, id := range ids {
+			// Kept once the ordinary connection brings it. Before that, the next start would take the gap that may
+			// be in front of it for filled.
+			if a.chats.streamedOnly(key, id) {
+				continue
+			}
 			if sender, body, replyTo, at, ok := a.chats.rawMessage(key, id); ok {
 				if sender == metaAIMessengerID && a.chats.messageEncrypted(key, id) {
 					if kept.rememberAIOn(ctx, tx, key, id, a.chats) != nil {

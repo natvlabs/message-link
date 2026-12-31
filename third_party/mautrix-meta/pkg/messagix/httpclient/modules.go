@@ -73,9 +73,13 @@ func (m *ModuleParser) handleConfigData(configData *ModuleEntry, reflectedMs ref
 	if inputs := m.OpenIgnition; inputs != nil {
 		switch configData.Name {
 		case "WmiIgnitionDeviceID":
-			inputs.DeviceID = gjson.GetBytes(configData.Data[1], "openDeviceID").Str != ""
+			m.OpenTarget.DeviceID = gjson.GetBytes(configData.Data[1], "openDeviceID").Str
+			inputs.DeviceID = m.OpenTarget.DeviceID != ""
 		case "ServerAppID":
-			inputs.AppID = gjson.GetBytes(configData.Data[1], "app_id").Str != ""
+			m.OpenTarget.AppID = gjson.GetBytes(configData.Data[1], "app_id").Str
+			inputs.AppID = m.OpenTarget.AppID != ""
+		case "WmiMessagingRegion":
+			m.OpenTarget.Region = gjson.GetBytes(configData.Data[1], "regionNullable").Str
 		}
 	}
 	field := reflectedMs.FieldByName(configData.Name)
@@ -122,7 +126,24 @@ func (rpsc *RelayPrefetchedStreamCache) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+const openMailboxSeqIDPath = "1.__bbox.result.data.get_fb_mailbox_for_iris_subscription.iris_inactive_subscription_uq_seq_id"
+
+// The page can name this module with a suffix. Only the open mailbox's position is read from such an entry. The rest of
+// it, and anything malformed, is ignored as before.
+func (m *ModuleParser) readOpenMailboxPreload(data *ModuleEntry) {
+	name, _, _ := strings.Cut(data.Name, "@")
+	if m.OpenIgnition == nil || name != "RelayPrefetchedStreamCache" || len(data.Data) < 3 ||
+		m.parseGraphMethodName(gjson.GetBytes(data.Data[2], "0").Str) != "FBMessengerOpenMailboxQuery" {
+		return
+	}
+	seqID := gjson.GetBytes(data.Data[2], openMailboxSeqIDPath).Int()
+	if seqID > 0 && (m.OpenTarget.MailboxSeqID == 0 || seqID < m.OpenTarget.MailboxSeqID) {
+		m.OpenTarget.MailboxSeqID = seqID
+	}
+}
+
 func (m *ModuleParser) handleRequire(data *ModuleEntry) error {
+	m.readOpenMailboxPreload(data)
 	if strings.HasPrefix(data.Name, "CometPlatformRootClient@") {
 		data.Name = "CometPlatformRootClient"
 	}

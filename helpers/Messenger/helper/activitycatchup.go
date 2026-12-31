@@ -105,7 +105,7 @@ func (a *adapter) inboxPreviews(tbl *table.LSTable, arrivals []arrivalRow) map[i
 		if !row.upsert || !row.fresh || row.id == "" {
 			continue
 		}
-		before := a.chats.latestMessageTimestampLocked(row.chat)
+		before, _ := a.chats.newestHeldLocked(row.chat)
 		if before > 0 && row.sentMs > before && thread.LastActivityTimestampMs > before+activityCatchUpSlack.Milliseconds() {
 			previews[row.chat] = inboxPreview{before, row}
 		}
@@ -318,6 +318,9 @@ func (c *activityCatchUp) promote(arrivals []arrivalRow, touched *changes) {
 }
 
 func (touched *changes) promoteArrival(row arrivalRow) {
+	if touched.announced[row.id] {
+		return
+	}
 	name := strconv.FormatInt(row.chat, 10)
 	ids := touched.History[name]
 	for i, id := range ids {
@@ -357,7 +360,8 @@ func (s *store) threadFor(raw int64) int64 {
 	return raw
 }
 
-// The newest message held for a conversation that is still there, and its id.
+// The newest message held for a conversation that is still there, and its id. A streamed one doesn't count: something
+// before it may be missing, and the read that finds it starts here (openstream.go).
 func (s *store) newestHeld(key int64) (int64, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -368,7 +372,7 @@ func (s *store) newestHeldLocked(key int64) (int64, string) {
 	var at int64
 	var id string
 	for current, message := range s.messages[key] {
-		if !message.unsent && message.timestamp > at {
+		if !message.unsent && message.stream == 0 && message.timestamp > at {
 			at, id = message.timestamp, current
 		}
 	}

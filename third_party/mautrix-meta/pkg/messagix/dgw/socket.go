@@ -32,6 +32,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
+	"github.com/tidwall/gjson"
 	"go.mau.fi/util/exsync"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/useragent"
@@ -51,6 +52,11 @@ type SocketOptions struct {
 	AppID          string
 	UserID         string
 	DeviceID       string
+	RegionHint     string // Sent only when set.
+
+	// Strict ends the connection on a deauth frame and on anything that can't be read. Otherwise a websocket ignores
+	// the first and drops the second, which a caller that keeps its own position in the stream must not miss.
+	Strict bool
 }
 
 type Socket struct {
@@ -188,6 +194,7 @@ var ErrPongTimeout = errors.New("dgw: pong timeout")
 var ErrUnauthorized = errors.New("dgw: unauthorized")
 var ErrDeauthFrame = errors.New("dgw: received deauth frame")
 var ErrDrainFrame = errors.New("dgw: received drain frame")
+var ErrUnreadableFrame = errors.New("dgw: received an unreadable frame")
 
 func IsUnauthorized(err error) bool {
 	return errors.Is(err, ErrUnauthorized) || websocket.CloseStatus(err) == CloseStatusUnauthorized
@@ -216,6 +223,9 @@ func (s *Socket) Connect(ctx context.Context) (err error) {
 		wsConn, resp, dialErr := websocket.Dial(ctx, s.getConnURL(), &s.DialOpts)
 		if dialErr != nil {
 			if resp != nil {
+				if s.Strict && authorizationRefused(resp.StatusCode) {
+					return ErrUnauthorized
+				}
 				return fmt.Errorf("%w: %w (status code %d)", ErrDial, dialErr, resp.StatusCode)
 			}
 			return fmt.Errorf("%w: %w", ErrDial, dialErr)
@@ -431,6 +441,10 @@ func (s *Socket) readLoop(ctx context.Context, conn *connection) error {
 				}
 				return
 			} else if msgtype != websocket.MessageBinary {
+				if s.Strict {
+					fatalError(ErrUnreadableFrame)
+					return
+				}
 				s.Log.Warn().
 					Bytes("bytes", data).
 					Int("msg_type", int(msgtype)).
@@ -440,6 +454,13 @@ func (s *Socket) readLoop(ctx context.Context, conn *connection) error {
 			for len(data) > 0 {
 				frame := CheckFrameType(data)
 				data, err = frame.Unmarshal(data)
+				if s.Strict {
+					// Returning keeps later frames, which could move the caller's position, from being handled.
+					if strictErr := s.checkStrict(frame, err); strictErr != nil {
+						fatalError(strictErr)
+						return
+					}
+				}
 				if err != nil {
 					// TODO allow frames to cross websocket message boundaries?
 					s.Log.Warn().Hex("bytes", data).Err(err).Msg("Failed to unmarshal DGW frame, dropping")
@@ -516,6 +537,42 @@ func (s *Socket) readLoop(ctx context.Context, conn *connection) error {
 	return *s.err.Load()
 }
 
+func authorizationRefused(code int) bool {
+	return code == http.StatusUnauthorized || code == http.StatusForbidden
+}
+
+func (s *Socket) checkStrict(frame Frame, unmarshalErr error) error {
+	if unmarshalErr != nil {
+		return ErrUnreadableFrame
+	}
+	switch f := frame.(type) {
+	case *EstablishStreamFrame:
+		// The status can come as a number or in a code field, as in receiveEstablish.
+		status := gjson.ParseBytes(f.RawParameters)
+		if status.IsObject() {
+			status = status.Get("code")
+		}
+		if authorizationRefused(int(status.Int())) {
+			return ErrUnauthorized
+		}
+	case AnyEndOfDataFrame:
+		if f.GetReason() == EndOfDataReasonAuthError {
+			return ErrUnauthorized
+		}
+	case *DeauthFrame:
+		return ErrDeauthFrame
+	case *UnsupportedFrame:
+		if len(f.Raw) != 1 || FrameType(f.Raw[0]) != FrameTypeEmpty {
+			return ErrUnreadableFrame
+		}
+	case *DataFrame:
+		if !s.streams.Has(f.StreamID) {
+			return ErrUnreadableFrame
+		}
+	}
+	return nil
+}
+
 func (s *Socket) getConnHeaders() http.Header {
 	h := http.Header{}
 
@@ -535,7 +592,9 @@ func (s *Socket) getConnURL() string {
 	query.Add("x-dgw-appversion", "0")
 	if s.Facebook {
 		query.Add("x-dgw-authtype", "1:0")
-		//query.Add("x-dgw-regionhint", "TODO")
+		if s.RegionHint != "" {
+			query.Add("x-dgw-regionhint", s.RegionHint)
+		}
 	} else {
 		query.Add("x-dgw-authtype", "6:0")
 	}

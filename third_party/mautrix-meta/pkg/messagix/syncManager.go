@@ -468,6 +468,15 @@ func (sm *SyncManager) GetCursor(db int64) string {
 	return *database.LastAppliedCursor
 }
 
+func (sm *SyncManager) currentSeqID(db int64) int64 {
+	sm.mu.RLock()
+	defer sm.mu.RUnlock()
+	if database, ok := sm.store[db]; ok {
+		return database.CurrentSeqID
+	}
+	return 0
+}
+
 func (c *Client) GetCursor(db int64) string {
 	if c == nil || c.syncManager == nil {
 		return ""

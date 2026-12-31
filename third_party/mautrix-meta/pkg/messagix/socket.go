@@ -78,7 +78,9 @@ func (c *Client) onSocketConnect(ctx context.Context, s *dgw.Socket, _ func(erro
 	}
 	c.socketWasSynced.Store(true)
 	c.socketWasConnected.Store(true)
+	c.mailboxSynced(ctx)
 	go c.runNativeMailbox(ctx)
+	c.openStream.primarySynced(c, ctx)
 
 	return nil
 }
