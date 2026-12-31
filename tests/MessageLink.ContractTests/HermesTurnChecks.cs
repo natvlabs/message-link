@@ -16,7 +16,7 @@ internal static class HermesTurnChecks
         Restarts();
         Uncertain();
         StoredWords();
-        Console.WriteLine("PASS Hermes turn: a reply streams and ends done, whole from the end's output; ended early, stopped, restarted, lost, failed and admission-conflict ends say so; what the turn carried is answered only on evidence; words before a tool are dropped when it starts; an approval closes the reply before it; a session fault restarts once and retries only a turn that certainly ran no tool; an uncertain send is never sent again; message states are saved with the same words as before");
+        Console.WriteLine("PASS Hermes turn: a reply streams and ends done, whole from the end's output; ended early, stopped, restarted, lost, failed and admission-conflict ends say so; what the turn carried is answered only on evidence; short words before a tool are only said and longer ones stay; an approval closes the reply before it; a session fault restarts once and retries only a turn that certainly ran no tool; an uncertain send is never sent again; message states are saved with the same words as before");
     }
 
     // The words threads are saved with stay exactly those, "unknown" included, so no file needs a migration; any
@@ -62,11 +62,11 @@ internal static class HermesTurnChecks
     private static HermesFinished End(string reason, string? error = null, int? status = null, string? output = null) => new(reason, error, status, output);
 
     // Folds the pieces; when the end blames the session, asks the record (`record`) and takes the restart as made
-    // unless `moved` says it wasn't.
+    // unless `moved` says it wasn't. Words show as a reply at once unless `holdUpTo` says otherwise (Narration).
     private static (TurnStep[] Steps, TurnRestart? Plan, TurnOutcome Outcome, HermesTurn Turn) Fold(HermesStreamEvent[] pieces, bool carried = true,
-        bool retrying = false, bool? record = false, bool moved = true, string? soFar = null, bool stopAsked = false)
+        bool retrying = false, bool? record = false, bool moved = true, string? soFar = null, bool stopAsked = false, int holdUpTo = 0)
     {
-        var turn = new HermesTurn(carried, retrying, soFar);
+        var turn = new HermesTurn(carried, retrying, soFar, holdUpTo);
         var steps = pieces.Select(turn.Take).ToArray();
         var plan = turn.Restart(turn.AsksRecord ? record : null);
         return (steps, plan, turn.End(restarted: plan is not null && moved, stopAsked), turn);
@@ -75,7 +75,7 @@ internal static class HermesTurnChecks
     private static void Replies()
     {
         var (steps, plan, outcome, turn) = Fold([D("Hel"), D("lo "), D("there"), End("stop")]);
-        Check(steps[0] is { Took: true, Action: TurnAction.ReplyStarted, Text: null }, "the first piece starts the reply and is evidence");
+        Check(steps[0] is { Took: true, Action: TurnAction.ReplyStarted, Status: null }, "the first piece starts the reply and is evidence");
         Check(steps[1] is { Took: false, Action: TurnAction.ReplyGrew } && !steps[2].Took, "answered once");
         Check(plan is null && outcome is { Reply: { Text: "Hello there", State: HermesMessageState.Done }, Prompt: null, Note: null, Retry: false, Took: false },
             "a whole reply: done, nothing said");
@@ -106,7 +106,7 @@ internal static class HermesTurnChecks
 
         // Tool progress is evidence, and its line is shown; an empty one is no line.
         (steps, _, _, _) = Fold([P("searching"), P(), D("x"), End("stop")]);
-        Check(steps[0] is { Took: true, Action: TurnAction.Progress, Text: "searching" } && steps[1] is { Took: false, Text: null }, "progress");
+        Check(steps[0] is { Took: true, Action: TurnAction.Progress, Status: "searching" } && steps[1] is { Took: false, Status: null }, "progress");
 
         // A hard failure keeps what streamed and says it couldn't finish; a 500 is not the session's fault.
         (_, plan, outcome, _) = Fold([D("Partly"), End("error", null, 500)], carried: false);
@@ -141,32 +141,63 @@ internal static class HermesTurnChecks
             "not taken: the prompt is marked not sent, nothing answered");
     }
 
-    // Hermes's words before a tool are narration ("Let me check"): its end's output leaves them out, so they go when the
-    // tool starts, and only the answer after it streams and stays.
+    // Hermes's words before a tool are narration ("Let me check"), and nothing says so until the tool starts: short words
+    // are only said, never shown as a reply that would have to go again.
     private static void Narration()
     {
-        var (steps, _, outcome, turn) = Fold([D("Pendants d"), D("own? Let me check."), P("terminal: ping"), P(), D("All "), D("fine."), End("stop", output: "All fine.")]);
-        Check(steps[2] is { Action: TurnAction.Progress, Text: "terminal: ping", Dropped: true }, "the words before the tool are dropped when it starts");
-        Check(steps[3] is { Action: TurnAction.Progress, Dropped: false }, "nothing more to drop");
-        Check(steps[4] is { Action: TurnAction.ReplyStarted } && turn.ReplySoFar == "All fine.", "the answer starts a reply of its own");
-        Check(outcome.Reply is { Text: "All fine.", State: HermesMessageState.Done }, "the answer, done");
-        Check(turn.Chars == "All fine.".Length && turn.Dropped == "Pendants down? Let me check.".Length, "the dropped words counted apart");
-        (steps, _, outcome, _) = Fold([D("Let me look."), P("terminal: ls"), End("cancelled")]);
-        Check(steps[1].Dropped && outcome is { Reply: null, Note: "Hermes stopped this reply." }, "stopped during the tool: nothing of the narration stays");
-        (steps, _, _, _) = Fold([D("Let me run it."), P("terminal: rm"), A(), End("stop")]);
-        Check(steps[2] is { Action: TurnAction.Approval, Text: null }, "a request after a tool has no reply left to close");
+        var (steps, _, outcome, turn) = Fold([D("**Pendants** d"), D("own?\nLet me check."), P("terminal: ping"), P(), D("All "), D("fine."), End("stop", output: "All fine.")], holdUpTo: 240);
+        Check(steps[0] is { Took: true, Action: TurnAction.Said } && steps[1].Action == TurnAction.Said, "short words are said, not shown");
+        Check(steps[2] is { Action: TurnAction.Progress, Status: "terminal: ping", Closed: null } && steps[3].Closed is null, "nothing to keep when the tool starts");
+        Check(steps[4].Action == TurnAction.Said && steps[5].Action == TurnAction.Said, "nor is a short answer, until the end says it is one");
+        Check(outcome.Reply is { Text: "All fine.", State: HermesMessageState.Done, Repeats: false }, "the answer, done");
+        Check(turn.Chars == "All fine.".Length && turn.Narrated == "**Pendants** down?\nLet me check.".Length, "the narration counted apart");
+
+        var saying = new HermesTurn(false, false);
+        Check(saying.Saying is null, "nothing said yet");
+        saying.Take(D("**Pendants** down?\n\nLet me \u202echeck."));
+        Check(saying.Saying == "Pendants down? Let me check.", "one plain line: " + saying.Saying);
+        saying.Take(P("terminal: ping"));
+        saying.Take(P());
+        saying.Take(D("\n\n"));
+        Check(saying.Saying == "Pendants down? Let me check.", "it stays while the tool runs, until something else is said");
+        saying.Take(D("Now the logs."));
+        Check(saying.Saying == "Now the logs.", "the latest words");
+        saying.Take(D(new string('x', HermesTurn.HoldUpTo)));
+        Check(saying.Saying is null && saying.ReplySoFar.StartsWith("Now the logs.x", StringComparison.Ordinal), "words that outgrow the line are a reply, whole");
+
+        // Once shown, words stay: a tool closes them as a reply of their own and the answer starts another.
+        (steps, _, outcome, turn) = Fold([D("A long "), D("passage."), P("terminal: ls"), D("Do"), D("ne."), End("stop", output: "Done.")]);
+        Check(steps[0].Action == TurnAction.ReplyStarted && steps[1].Action == TurnAction.ReplyGrew, "shown as it streams");
+        Check(steps[2] is { Action: TurnAction.Progress, Closed: "A long passage." } && steps[3].Action == TurnAction.ReplyStarted, "kept whole, and the answer apart");
+        Check(outcome.Reply is { Text: "Done.", Repeats: false } && turn.Narrated == 0 && turn.Chars == "A long passage.Done.".Length, "both counted as the reply");
+
+        // Hermes had nothing to add after the tool, so its output is what it said before it.
+        (_, _, outcome, _) = Fold([D("The answer."), P("memory"), P(), End("stop", output: "The answer.\n")]);
+        Check(outcome.Reply is { Text: "The answer.", State: HermesMessageState.Done, Repeats: true }, "the reply before the tool is the answer, not said twice");
+        (_, _, outcome, _) = Fold([D("The answer."), P("memory"), P(), End("stop", output: "The answer.")], holdUpTo: 240);
+        Check(outcome.Reply is { Text: "The answer.", Repeats: false }, "never shown before: said once, at the end");
+
+        // Held words are kept when nothing says they were narration.
+        (steps, _, outcome, _) = Fold([D("Let me look."), End("cancelled")], holdUpTo: 240);
+        Check(outcome.Reply is { Text: "Let me look.", State: HermesMessageState.Interrupted }, "stopped while they were said: kept, as far as they got");
+        (steps, _, outcome, _) = Fold([D("Let me look."), P("terminal: ls"), End("cancelled")], holdUpTo: 240);
+        Check(steps[1].Closed is null && outcome is { Reply: null, Note: "Hermes stopped this reply." }, "stopped during the tool: nothing of the narration stays");
+        (steps, _, _, _) = Fold([D("Let me run it."), P("terminal: rm"), A(), End("stop")], holdUpTo: 240);
+        Check(steps[2] is { Action: TurnAction.Approval, Closed: null }, "a request after a tool has no reply left to close");
+        (steps, _, _, _) = Fold([D("Let me run it."), A(), End("stop")], holdUpTo: 240);
+        Check(steps[1] is { Action: TurnAction.Approval, Closed: "Let me run it." }, "what is said before a request stays above it");
         (steps, _, outcome, _) = Fold([P("terminal: ls"), End("stop", output: "Done.")], soFar: "Before");
-        Check(!steps[0].Dropped && outcome.Reply?.Text == "Done.", "followed again: what showed stays until the end's output");
+        Check(steps[0].Closed is null && outcome.Reply?.Text == "Done.", "followed again: what showed stays until the end's output");
     }
 
     private static void ApprovalMidTurn()
     {
         var (steps, _, outcome, turn) = Fold([D("Let me "), D("check."), A(), D("Done."), End("stop", output: "Done.")]);
-        Check(steps[2] is { Action: TurnAction.Approval, Text: "Let me check.", Took: false }, "the reply before the request is closed whole");
+        Check(steps[2] is { Action: TurnAction.Approval, Closed: "Let me check.", Took: false }, "the reply before the request is closed whole");
         Check(steps[3] is { Action: TurnAction.ReplyStarted }, "what follows starts a new reply");
         Check(outcome.Reply is { Text: "Done.", State: HermesMessageState.Done } && turn.Chars == "Let me check.".Length + "Done.".Length, "both parts counted");
         (steps, _, _, _) = Fold([A(), End("stop")]);
-        Check(steps[0] is { Action: TurnAction.Approval, Text: null, Took: true }, "a request with no reply before it is evidence");
+        Check(steps[0] is { Action: TurnAction.Approval, Closed: null, Took: true }, "a request with no reply before it is evidence");
         // A request is a tool, so a session fault after one never asks the record and never retries.
         var turnWithApproval = new HermesTurn(true, false);
         turnWithApproval.Take(A());

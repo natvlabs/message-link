@@ -1,5 +1,7 @@
 using System.Text;
+using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
+using MessageLink.Presentation.Services;
 
 namespace MessageLink.App.Services.Hermes;
 
@@ -18,11 +20,19 @@ namespace MessageLink.App.Services.Hermes;
 /// <param name="soFar">A run followed again after this side restarted: the reply as it showed then (empty when none
 /// had), or null for a run followed from its start. Such a run is <see cref="Quiet"/> from the start, since the words
 /// it streamed meanwhile are not all here.</param>
-internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = null)
+/// <param name="holdUpTo">How many characters are held back before they show as a reply. Hermes streams what it says on
+/// the way to a tool ("Let me check") exactly as it streams the answer, and only what comes next tells them apart, so
+/// short words are <see cref="Saying"/> until they outgrow this or the run ends. A reply once shown is never taken
+/// back.</param>
+internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = null, int holdUpTo = HermesTurn.HoldUpTo)
 {
+    internal const int HoldUpTo = 240;
+
     private readonly StringBuilder words = new(soFar ?? "");
     private bool carried = carried, replyOpen = !string.IsNullOrEmpty(soFar), acted, quiet = soFar is not null;
     private int deltas, approvals;
+    // The last reply closed before the end, which the end's output can repeat.
+    private string? closed;
     // Null until Restart is asked: then whether the turn ran a tool, or may have.
     private bool? ran;
     private bool ended;
@@ -39,8 +49,12 @@ internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = nu
     public string? Session { get; private set; }
     /// <summary>The reply's characters across every part of it, for the log.</summary>
     public int Chars { get; private set; }
-    /// <summary>The narration's characters, dropped when a tool started, for the log.</summary>
-    public int Dropped { get; private set; }
+    /// <summary>The characters that were only ever <see cref="Saying"/>, for the log.</summary>
+    public int Narrated { get; private set; }
+
+    /// <summary>What Hermes last said on the way to its answer, as one plain line; null before it says anything and
+    /// once a reply shows. It stays while the tool it led to runs.</summary>
+    public string? Saying { get; private set; }
 
     /// <summary>The open reply as it stands, to show while it fills in. Built only when asked: a long reply comes in
     /// many small pieces, and the backend shows it at most every FillEvery.</summary>
@@ -71,17 +85,16 @@ internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = nu
                 // Hermes showed it ran a tool: the turn may have changed something, so it is never sent again by
                 // itself.
                 acted = true;
-                // The words before a tool are narration ("Let me check"), which the end's output leaves out: shown on,
-                // they would freeze while the tool runs and then be swapped for the answer. They go now, and the
-                // answer starts a reply of its own. Quiet, the words stay as they showed until the end.
-                var dropped = replyOpen && !quiet;
-                if (dropped)
+                // The end's output leaves out the words before a tool. Those already showing as a reply stay as one,
+                // whole, and the answer starts another; those still held were narration. Quiet, a reply stays as it
+                // showed until the end's output replaces it.
+                var said = replyOpen && !quiet ? Close() : null;
+                if (!replyOpen)
                 {
-                    Dropped += words.Length;
+                    Narrated += words.Length;
                     words.Clear();
-                    replyOpen = false;
                 }
-                return new(Took(), TurnAction.Progress, progress.Status.Length > 0 ? progress.Status : null, dropped);
+                return new(Took(), TurnAction.Progress, progress.Status.Length > 0 ? progress.Status : null, said);
             }
             case HermesApprovalRequest:
             {
@@ -89,15 +102,9 @@ internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = nu
                 var took = Took();
                 // What Hermes said before it asked stays above the request, whole; what it says after (the command's
                 // outcome) starts a reply below it.
-                string? closed = null;
-                if (replyOpen)
-                {
-                    closed = words.ToString().Trim();
-                    Chars += words.Length;
-                    words.Clear();
-                    replyOpen = false;
-                }
-                return new(took, TurnAction.Approval, closed);
+                var said = replyOpen || !string.IsNullOrWhiteSpace(words.ToString()) ? Close() : null;
+                Saying = null;
+                return new(took, TurnAction.Approval, Closed: said);
             }
             case HermesDelta delta:
             {
@@ -107,9 +114,16 @@ internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = nu
                 // read as a reply with a hole in it.
                 if (quiet) return new(took, TurnAction.None);
                 words.Append(delta.Text);
-                var opened = !replyOpen;
+                if (replyOpen) return new(took, TurnAction.ReplyGrew);
+                var held = words.ToString().Trim();
+                if (held.Length <= holdUpTo)
+                {
+                    if (Line(held) is { Length: > 0 } line) Saying = line;
+                    return new(took, TurnAction.Said);
+                }
+                Saying = null;
                 replyOpen = true;
-                return new(took, opened ? TurnAction.ReplyStarted : TurnAction.ReplyGrew);
+                return new(took, TurnAction.ReplyStarted);
             }
             case HermesFinished end:
                 (Finish, Error, ProviderStatus, Output, Session) = (end.Reason, end.Error, end.ProviderStatus, end.Output, end.Session);
@@ -157,8 +171,11 @@ internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = nu
         // and the thread says so. A turn that ran a tool was taken too, however it ended.
         var complete = Finish == "stop";
         var took = (Finish is "stop" or "partial" || (restarted ? ranTools : deltas > 0)) && Took();
-        var reply = replyOpen || words.Length > 0
-            ? new TurnReply(words.ToString().Trim(), complete ? HermesMessageState.Done : HermesMessageState.Interrupted)
+        var last = words.ToString().Trim();
+        // When Hermes has nothing to add after a tool, its output is what it said before it: that reply is the answer
+        // then, not a second copy of it.
+        var reply = replyOpen || last.Length > 0
+            ? new TurnReply(last, complete ? HermesMessageState.Done : HermesMessageState.Interrupted, Repeats: last.Length > 0 && last == closed)
             : null;
         var outcome = new TurnOutcome(took, reply, null, null, Retry: false);
         if (restarted)
@@ -219,6 +236,20 @@ internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = nu
         _ => Sentence.Of("Hermes isn't reachable."),
     };
 
+    // The words so far as a reply of their own, whole; what comes next starts another.
+    private string Close()
+    {
+        closed = words.ToString().Trim();
+        Chars += words.Length;
+        words.Clear();
+        replyOpen = false;
+        return closed;
+    }
+
+    // Held words as the one plain line the apps show: no Markdown marks, no line breaks, nothing that doesn't show.
+    private static string Line(string held) =>
+        string.Join(' ', UnseenText.Replace(HermesMarkdown.PlainText(held), " ").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     // The first evidence that Hermes took the turn answers what it carried, once.
     private bool Took()
     {
@@ -228,17 +259,20 @@ internal sealed class HermesTurn(bool carried, bool retrying, string? soFar = nu
     }
 }
 
-/// <summary>What one piece of the run asks for now. <see cref="Took"/>: answer what the turn carried first.</summary>
-internal readonly record struct TurnStep(bool Took, TurnAction Action, string? Text = null, bool Dropped = false);
+/// <summary>What one piece of the run asks for now. <see cref="Took"/>: answer what the turn carried first.
+/// <see cref="Closed"/>: the reply before a tool or an approval request, to keep whole as done, or null when there was
+/// none.</summary>
+internal readonly record struct TurnStep(bool Took, TurnAction Action, string? Status = null, string? Closed = null);
 
 internal enum TurnAction
 {
     None,
-    /// <summary>Tool progress; Text is Hermes's tool line, or null. Dropped: the open reply was narration, gone.</summary>
+    /// <summary>Tool progress; Status is Hermes's tool line, or null.</summary>
     Progress,
-    /// <summary>An approval request to hold; Text is the reply before it, closed whole as done, or null when no reply
-    /// was open.</summary>
+    /// <summary>An approval request to hold.</summary>
     Approval,
+    /// <summary>Words that may yet be narration: read <see cref="HermesTurn.Saying"/> to show them.</summary>
+    Said,
     /// <summary>The first text of a reply; read <see cref="HermesTurn.ReplySoFar"/> to show it.</summary>
     ReplyStarted,
     /// <summary>More text of the open reply; read <see cref="HermesTurn.ReplySoFar"/> when it is shown again.</summary>
@@ -249,8 +283,9 @@ internal enum TurnAction
 /// moves without a second one).</summary>
 internal readonly record struct TurnRestart(bool Marked, bool Retry);
 
-/// <summary>The reply's last words and state, saved and told as new.</summary>
-internal sealed record TurnReply(string Text, HermesMessageState State);
+/// <summary>The reply's last words and state, saved and told as new. <see cref="Repeats"/>: they are the last reply
+/// closed before the end, which is told in their place.</summary>
+internal sealed record TurnReply(string Text, HermesMessageState State, bool Repeats = false);
 
 /// <summary>
 /// How a turn ends, applied in this order: <see cref="Took"/> answers what the turn carried, <see cref="Reply"/> is

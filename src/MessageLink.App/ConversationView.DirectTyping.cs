@@ -117,9 +117,10 @@ public sealed partial class ConversationView
             ? new Views.TypingPerson(p.DisplayName, History.AvatarChatId, History.AvatarOverrideId, chat.AvatarUrl, chat.AvatarColor)
             : new Views.TypingPerson(p.DisplayName, null, chat is null ? null : AvatarOverrideIdentity.ForParticipant(chat, p.UserId),
                 chat?.Participants.FirstOrDefault(person => person.Id == p.UserId)?.AvatarUrl, null)).ToArray());
-        // The dots alone, Hermes too: the tool it is using stays in mlink, and "Hermes is working…" is on hover.
+        // Hermes's own words go after the dots; the tool it is using stays in mlink. The dots' name leaves the words out,
+        // so a screen reader isn't told of each one as they stream.
         var text = HermesThreads.TypingText(typing, HermesThreads.Is(chat));
-        DirectTypingIndicator.SetStatus(null);
+        DirectTypingIndicator.SetSaying(HermesThreads.Saying(typing));
         // Animated dots on screen; the names stay available to screen readers and the tooltip.
         var changed = Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(DirectTypingIndicator) != text;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DirectTypingIndicator, text);

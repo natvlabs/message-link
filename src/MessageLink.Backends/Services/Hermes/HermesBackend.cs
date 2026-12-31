@@ -29,6 +29,8 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
     internal TimeSpan AcceptWait { get; init; } = TimeSpan.FromSeconds(15);
     /// <summary>How often a reply that is filling in is shown again.</summary>
     internal TimeSpan FillEvery { get; init; } = TimeSpan.FromMilliseconds(300);
+    /// <summary>How long a reply grows before it shows as one (<see cref="HermesTurn"/>).</summary>
+    internal int HoldUpTo { get; init; } = HermesTurn.HoldUpTo;
     /// <summary>Checks of a profile that answered; one that did not is asked again on <see cref="RetrySteps"/>, never
     /// faster.</summary>
     internal TimeSpan CheckEvery { get; init; } = TimeSpan.FromMinutes(15);
@@ -669,11 +671,11 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
             while (typing.Reader.TryRead(out var update)) yield return update;
     }
 
-    private void Typing(string chatId, string? status, bool stopped)
+    private void Typing(string chatId, string? status, bool stopped, string? saying = null)
     {
         var profile = HermesIds.ProfileOf(chatId)!;
         typing.Writer.TryWrite(new(chatId, stopped ? [] :
-            [new(AgentId(profile), Title(profile), clock.GetUtcNow().AddMinutes(2), status)]));
+            [new(AgentId(profile), Title(profile), clock.GetUtcNow().AddMinutes(2), status, saying)]));
     }
 
     // ---- the realtime feed and the checks ----

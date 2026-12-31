@@ -853,7 +853,7 @@ internal static class PushChecks
         var folder = Directory.CreateTempSubdirectory("messages-push-hermes").FullName;
         var fake = new HermesChecks.FakeHermes();
         var backend = new MessageLink.App.Services.Hermes.HermesBackend(new HermesChecks.Protector(), new MessageLink.App.Services.Hermes.HermesStore(Path.Combine(folder, "hermes"), new HermesChecks.Protector()),
-            new HttpClient(fake) { Timeout = Timeout.InfiniteTimeSpan }, log: _ => { }) { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero };
+            new HttpClient(fake) { Timeout = Timeout.InfiniteTimeSpan }, log: _ => { }) { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero, HoldUpTo = 0 };
         try
         {
             await backend.ConfigureAsync("http://hermes.test:8642", [new("mltest", "key-one")]);

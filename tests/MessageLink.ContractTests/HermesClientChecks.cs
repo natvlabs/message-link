@@ -112,10 +112,13 @@ internal static class HermesClientChecks
 
         var until = DateTimeOffset.UtcNow.AddSeconds(30);
         TypingParticipant Agent(string? status) => new("hermes:default:agent", "Hermes", until, status);
-        // The apps show dots, never the tool Hermes is using; mlink still says it (ChatConsoleHermesChecks).
+        // The apps show dots and Hermes's own words, never the tool it is using; mlink says that (ChatConsoleHermesChecks).
         Check(HermesThreads.TypingText([Agent("Using terminal: date -u")], hermes: true) == "Hermes is working…", "a tool status said in the app");
         Check(HermesThreads.TypingText([Agent(null)], hermes: true) == "Hermes is working…", "working with no status");
         Check(HermesThreads.TypingText([new("p", "Sam", until)], hermes: false) == "Sam is typing…" && HermesThreads.TypingText([], false) == "", "plain typing");
+        var said = Agent("Using terminal: date -u") with { Saying = "Let me check the logs." };
+        Check(HermesThreads.Saying([said]) == "Let me check the logs." && HermesThreads.TypingText([said], hermes: true) == "Hermes is working…", "its words beside the dots, and not in their name");
+        Check(HermesThreads.Saying([Agent("Using terminal: date -u")]) is null && HermesThreads.Saying([said with { Saying = " " }]) is null && HermesThreads.Saying([]) is null, "dots alone with nothing said");
         var list = new ListTyping();
         var changed = list.Apply(new(hermes.Id, [Agent("Using browser")]), DateTimeOffset.UtcNow);
         Check(changed == hermes.Id && list.Text(hermes.Id) == "typing…", "the list row says typing…, not the status: " + list.Text(hermes.Id));

@@ -136,12 +136,14 @@ class HermesTest {
     // Hermes's tool progress, as the typing frame carries it ("status", left out when null).
     @Test fun typingCarriesWhatHermesIsDoing() {
         val frame = WireJson.decodeFromString(TypingUpdate.serializer(),
-            """{"chatId":"hermes:default","participants":[{"userId":"hermes:default:agent","displayName":"Hermes","expiresAt":"2026-11-14T12:00:30+00:00","status":"Using terminal: date -u"}]}""")
+            """{"chatId":"hermes:default","participants":[{"userId":"hermes:default:agent","displayName":"Hermes","expiresAt":"2026-11-14T12:00:30+00:00","status":"Using terminal: date -u","saying":"Let me check the logs."}]}""")
         val typer = frame.participants.single()
+        assertEquals("Let me check the logs.", typer.saying)
         assertEquals("Using terminal: date -u", typingLine(typer))
         val plain = WireJson.decodeFromString(TypingUpdate.serializer(),
             """{"chatId":"messenger:1","participants":[{"userId":"a","displayName":"A","expiresAt":"2026-11-14T12:00:30+00:00"}]}""")
         assertNull(plain.participants.single().status)
+        assertNull(plain.participants.single().saying)
         assertNull(typingLine(plain.participants.single()))
         assertNull(typingLine(TypingParticipant(status = "  \n ")))
         assertEquals("Reading a file", typingLine(TypingParticipant(status = "\n  Reading a file  \nmore")))

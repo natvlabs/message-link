@@ -71,12 +71,12 @@ public sealed class ConsoleTyping(TimeProvider? clock = null, Func<string, bool>
             if (shown is not null && !shown(chatId)) continue;
             foreach (var person in participants)
                 if (person.ExpiresAt > now && !typists.Any(t => t.Chat == chatId && t.Name == Display(person)))
-                    typists.Add((chatId, Display(person), string.IsNullOrWhiteSpace(person.Status) ? null : person.Status.Trim()));
+                    typists.Add((chatId, Display(person), Doing(person)));
         }
         return typists.Count switch
         {
             0 => null,
-            // Hermes says what it is doing ("Using terminal: date -u") in place of typing; without that, it is working, not typing.
+            // Hermes says what it is doing ("Using terminal: date -u", or its own words) in place of typing; without that, it is working, not typing.
             1 when typists[0].Status is { } status => typists[0].Name + ": " + status + Of(typists[0].Chat),
             1 when HermesIds.Owns(typists[0].Chat) => typists[0].Name + " is working…" + Of(typists[0].Chat),
             1 => typists[0].Name + " is typing…" + Of(typists[0].Chat),
@@ -84,6 +84,9 @@ public sealed class ConsoleTyping(TimeProvider? clock = null, Func<string, bool>
             _ => typists.Count.ToString(CultureInfo.CurrentCulture) + " people are typing…"
         };
     }
+
+    private static string? Doing(TypingParticipant person) =>
+        !string.IsNullOrWhiteSpace(person.Status) ? person.Status.Trim() : !string.IsNullOrWhiteSpace(person.Saying) ? person.Saying.Trim() : null;
 
     // " · Messenger"; nothing for a conversation of no service this build knows.
     private static string Of(string chatId) => ServiceScopes.Name(chatId) is { } service ? " · " + service : "";

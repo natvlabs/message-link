@@ -16,9 +16,9 @@ public sealed class TypingIndicator : UserControl
     private readonly Storyboard bounce = new();
     private readonly StackPanel avatars = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
     private readonly Ellipse[] dots = new Ellipse[3];
-    // What the other end says it is doing (Hermes: the tool it is using), in a line after the dots. Empty for plain typing.
-    private readonly TextBlock status = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Top,
-        Margin = new Thickness(4, 2, 0, 0), Visibility = Visibility.Collapsed, MaxWidth = 300 };
+    // What Hermes last said on the way to an answer, in a line after the dots. Empty for plain typing.
+    private readonly TextBlock saying = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap,
+        VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(4, 2, 0, 0), Visibility = Visibility.Collapsed, MaxWidth = 480 };
     private string signature = "";
 
     public TypingIndicator()
@@ -33,10 +33,16 @@ public sealed class TypingIndicator : UserControl
             // Each dot hops and settles; the stagger makes a wave across the three.
             bounce.Children.Add(Animate(move, "Y", 0, -4, TimeSpan.FromTicks(Stagger.Ticks * i)));
         }
-        var layout = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        // A grid, so the words are trimmed to the width that is left.
+        var layout = new Grid { ColumnSpacing = 6 };
+        layout.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        layout.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        layout.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         layout.Children.Add(avatars);
         layout.Children.Add(row);
-        layout.Children.Add(status);
+        layout.Children.Add(saying);
+        Grid.SetColumn(row, 1);
+        Grid.SetColumn(saying, 2);
         Content = layout;
         Loaded += (_, _) => { Motion.Changed -= Motion_Changed; Motion.Changed += Motion_Changed; UpdateColors(); UpdateAnimation(); };
         Unloaded += (_, _) => { Motion.Changed -= Motion_Changed; bounce.Stop(); };
@@ -63,10 +69,10 @@ public sealed class TypingIndicator : UserControl
         }
     }
 
-    public void SetStatus(string? text)
+    public void SetSaying(string? text)
     {
-        status.Text = text ?? "";
-        status.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        saying.Text = text ?? "";
+        saying.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private async Task LoadPhotoAsync(PersonPicture picture, TypingPerson person)
@@ -103,6 +109,6 @@ public sealed class TypingIndicator : UserControl
         var dark = ActualTheme == ElementTheme.Dark;
         var fill = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(200, 255, 255, 255) : Windows.UI.Color.FromArgb(158, 0, 0, 0));
         foreach (var dot in dots) dot.Fill = fill;
-        status.Foreground = fill;
+        saying.Foreground = fill;
     }
 }

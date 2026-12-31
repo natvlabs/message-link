@@ -23,7 +23,7 @@ internal static class HermesRunChecks
         await LostAsync();
         await StartLostAsync();
         await StopAsync();
-        Console.WriteLine("PASS Hermes runs: a cut stream resumes from its cursor; narration before a tool goes when it starts; dropped events are polled and the whole output replaces what showed; a server restart follows the run again; an unknown run is resolved; a lost or outlasted run is uncertain; a start the server never heard back from is uncertain at the next start; Stop asks exactly the run shown");
+        Console.WriteLine("PASS Hermes runs: a cut stream resumes from its cursor; narration before a tool shows only in the typing line, and a passage shown stays; dropped events are polled and the whole output replaces what showed; a server restart follows the run again; an unknown run is resolved; a lost or outlasted run is uncertain; a start the server never heard back from is uncertain at the next start; Stop asks exactly the run shown");
     }
 
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
@@ -94,23 +94,45 @@ internal static class HermesRunChecks
         await Until(async () => (await rig.Backend.RepliesAsync()).Count == 0, "no run open after it");
     }
 
-    // Hermes narrates before a tool ("Let me check."): the narration shows, goes when the tool starts, and the answer
-    // after it streams into a bubble of its own that the end's output leaves as it is.
+    // Hermes narrates before a tool ("Let me check."): only the typing line says it, over the tool too, and the answer is
+    // the one message that ever shows. Words long enough to show as a reply stay when a tool follows them.
     private static async Task NarrationAsync()
     {
         await using var rig = await Rig.StartAsync();
+        await rig.Backend.CloseAsync();
+        rig.HoldUpTo = 20;
+        rig.Boot();
         rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        rig.Hermes.Script = _ => [FakeHermes.Delta("Let me check."), "HOLD", FakeHermes.Tool("terminal", "ping"), FakeHermes.ToolDone("terminal"),
+        rig.Hermes.Script = _ => [FakeHermes.Delta("Let me check."), FakeHermes.Tool("terminal", "ping"), "HOLD", FakeHermes.ToolDone("terminal"),
             FakeHermes.Delta("All "), FakeHermes.Delta("fine."), FakeHermes.Completed("All fine.")];
         await rig.Backend.SendTextAsync("hermes:mltest", "status?");
-        ChatMessage? narration = null;
-        await Until(async () => (narration = (await Replies(rig)).SingleOrDefault()) is { Text: "Let me check." }, "the narration shown");
+        await Until(() => rig.Typing.Any(t => t.Participants.SingleOrDefault() is { Status: null, Saying: "Let me check." }), "the narration in the typing line");
+        await Until(() => rig.Typing.Any(t => t.Participants.SingleOrDefault() is { Status: "Using terminal: ping", Saying: "Let me check." }), "still there while the tool runs");
+        Check((await Replies(rig)).Length == 0, "no message of it");
         rig.Hermes.HoldBeforeEnd.SetResult();
-        await Until(async () => (await Replies(rig)).SingleOrDefault() is { Text: "All fine." }, "the answer");
-        Check((await Replies(rig)).Single().Id != narration!.Id, "the answer is a message of its own");
-        await Until(() => rig.Events.Any(e => e.Kind == RealtimeKind.MessageDeleted && e.Ids?.Contains(narration.Id) == true), "the narration's removal told");
+        await Until(() => rig.Events.Any(e => e.IsNewMessage == true), "the answer told as new");
+        Check((await Replies(rig)).Single().Text == "All fine.", "the answer alone");
+        Check(!rig.Events.Any(e => e.Kind == RealtimeKind.MessageDeleted), "nothing shown was taken back");
+        await Until(() => rig.Typing.LastOrDefault()?.Participants.Count == 0, "the typing line ends");
         await Until(() => rig.Log.Any(l => l.StartsWith("hermes reply outcome=stop", StringComparison.Ordinal) && l.Contains(" narration_chars=13", StringComparison.Ordinal)),
-            "the dropped words logged as a count");
+            "the narration logged as a count");
+
+        const string passage = "The first half is done, and here is what it found.";
+        rig.Events.Clear();
+        rig.Hermes.Script = _ => [FakeHermes.Delta(passage), FakeHermes.Tool("terminal", "ls"), FakeHermes.ToolDone("terminal"), FakeHermes.Delta("Done."), FakeHermes.Completed("Done.")];
+        await rig.Backend.SendTextAsync("hermes:mltest", "and the rest?");
+        await Until(() => rig.Events.Any(e => e.IsNewMessage == true), "the second answer told as new");
+        var replies = await Replies(rig);
+        Check(replies.Select(m => m.Text).SequenceEqual(["All fine.", passage, "Done."]), "the passage stays above the answer: " + string.Join(" | ", replies.Select(m => m.Text)));
+        Check(rig.Events.Count(e => e.IsNewMessage == true) == 1 && !rig.Events.Any(e => e.Kind == RealtimeKind.MessageDeleted), "one notification, for the answer");
+
+        // The tool was the last thing it did: its output is the passage again, which is told as the answer in place.
+        rig.Events.Clear();
+        rig.Hermes.Script = _ => [FakeHermes.Delta(passage), FakeHermes.Tool("memory", "save"), FakeHermes.ToolDone("memory"), FakeHermes.Completed(passage)];
+        await rig.Backend.SendTextAsync("hermes:mltest", "again");
+        await Until(() => rig.Events.Any(e => e.IsNewMessage == true), "the passage told as new");
+        replies = await Replies(rig);
+        Check(replies.Length == 4 && rig.Events.Single(e => e.IsNewMessage == true).Ids?.Contains(replies[^1].Id) == true, "said once, and told as the answer");
     }
 
     // Hermes dropped the events (300 s after the run began with nobody reading, or a restart of Hermes): the status is

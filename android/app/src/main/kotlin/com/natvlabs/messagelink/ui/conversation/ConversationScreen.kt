@@ -537,7 +537,9 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     val newestIncoming = remember(open.newest) { open.newest.lastOrNull { it.scheduledFor == null && !it.note }?.takeIf { !it.outgoing }?.id }
     val typing = remember(chatId) { TypingRow(chat.typing.firstOrNull(), newestIncoming) }
     val typer = chat.typing.firstOrNull()
-    val typerKey = typer?.let { it to chat.typingStatus }
+    val typerKey = typer?.let { Triple(it, chat.typingStatus, chat.typingSaying) }
+    // Kept over the moment between typing's end and the message, as the dots are.
+    if (typer != null) typing.saying = chat.typingSaying
     // The bubble's height the message that replaces it starts from, this composition; 0 when none does.
     var handover = 0
     if (newestIncoming != typing.seenIncoming) {
@@ -551,7 +553,7 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
         }
         typing.seenIncoming = newestIncoming
     }
-    // A new step of what they are doing (Hermes moving on to another tool) is new typing: it opens the bubble again below what came.
+    // A new step of what they are doing (Hermes moving on to another tool, or saying something else) is new typing: it opens the bubble again below what came.
     if (typerKey == null || typerKey != typing.answered) typing.answered = null
     if (typer != null && typing.answered == null && (!typing.shown || typing.person != typer)) { typing.shown = true; typing.person = typer }
     LaunchedEffect(typing, typer == null, typing.shown) {
@@ -1269,7 +1271,7 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                                     },
                                 )
                                 // Opens as an arriving message does, from its own side, and closes the same way when nothing follows it.
-                                ThreadRow.Typing -> TypingBubble(chat.group, typing.person, Modifier.opens({ typing.open.value }, measured = { typing.height = it }, grows = true))
+                                ThreadRow.Typing -> TypingBubble(chat.group, typing.person, typing.saying, Modifier.opens({ typing.open.value }, measured = { typing.height = it }, grows = true))
                                 ThreadRow.LoadFailed -> LoadFailedLine { store.retryPage(chatId) }
                             }
                             // While picking, a tap (or a long press) anywhere on a message's row picks or unpicks it, and nothing in it opens or plays: a
@@ -1718,15 +1720,19 @@ private fun MessageRow(
     }
 }
 
-/** Someone typing: their picture in a group, and the dots. */
+/** Someone typing: their picture in a group, the dots, and what Hermes last said on the way to its answer ([saying]) beside them. */
 @Composable
-private fun TypingBubble(group: Boolean, person: com.natvlabs.messagelink.model.Person?, modifier: Modifier) {
+private fun TypingBubble(group: Boolean, person: com.natvlabs.messagelink.model.Person?, saying: String?, modifier: Modifier) {
     Row(verticalAlignment = Alignment.Bottom, modifier = modifier.fillMaxWidth().padding(top = Grid.groupGap)) {
         if (group) {
             Box(Modifier.width(Grid.groupAvatar)) { person?.let { PersonAvatar(it, Grid.groupAvatar) } }
             Spacer(Modifier.width(8.dp))
         }
         TypingDots(MaterialTheme.colorScheme.onSurfaceVariant)
+        if (saying != null) Text(
+            saying, Modifier.align(Alignment.CenterVertically).padding(start = 8.dp).testTag("typing-saying"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -1770,6 +1776,7 @@ private class TypingRow(typer: com.natvlabs.messagelink.model.Person?, var seenI
     val open = Animatable(if (typer != null) 1f else 0f)
     var height = 0
     var person by mutableStateOf(typer)
+    var saying by mutableStateOf<String?>(null)
     /** The typing a message has already answered (who, and what they were doing), so it does not open the bubble again. */
     var answered: Any? = null
     fun visibleHeight() = (height * open.value.coerceIn(0f, 1f)).roundToInt()

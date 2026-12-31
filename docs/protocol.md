@@ -2047,7 +2047,7 @@ them only on Windows, and can't say so: its absence means "not known".
 | Field | Type | Required | Meaning |
 | --- | --- | --- | --- |
 | `chatId` | string | yes | The conversation. |
-| `participants` | TypingParticipant[] | yes | Everyone typing now; empty when no one is. Each has `userId`, `displayName` and `expiresAt` (date), and optional `status`, what they do instead of typing. |
+| `participants` | TypingParticipant[] | yes | Everyone typing now; empty when no one is. Each has `userId`, `displayName` and `expiresAt` (date), and optional `status`, what they do instead of typing (Hermes: the tool it is using). Optional `saying` is one plain line of what Hermes last said on the way to its answer, which is not a message. |
 
 #### CaughtUpNotice
 

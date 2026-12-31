@@ -58,7 +58,7 @@ public static class HermesThreads
 
     /// <summary>
     /// What the conversation's dots say to a screen reader and on hover while someone is typing. Hermes is working on its reply rather than
-    /// typing; the tool it is using (its typing status) is not said in the apps, only in mlink: a chat app shows dots.
+    /// typing; the tool it is using (its typing status) is not said in the apps, only in mlink, and its own words are <see cref="Saying"/>.
     /// </summary>
     public static string TypingText(IReadOnlyList<TypingParticipant> people, bool hermes)
     {
@@ -72,6 +72,10 @@ public static class HermesThreads
             _ => $"{names[0]} and {names.Length - 1} others are typing…",
         };
     }
+
+    /// <summary>The line beside the dots: what the one working last said on the way to an answer ("Let me check the logs."); null for the dots
+    /// alone.</summary>
+    public static string? Saying(IReadOnlyList<TypingParticipant> people) => people.Select(p => p.Saying).FirstOrDefault(words => !string.IsNullOrWhiteSpace(words));
 
     // ---- Repeats ----
 
