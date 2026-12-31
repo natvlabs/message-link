@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
 )
 
@@ -101,6 +102,17 @@ func logf(format string, args ...any) {
 	if diagnostics.written > logLimit {
 		_, _ = diagnostics.file.WriteString("log limit reached; nothing further is recorded\n")
 	}
+}
+
+func logOpenIgnition(inputs httpclient.OpenIgnitionInputs) {
+	yesNo := func(present bool) string {
+		if present {
+			return "yes"
+		}
+		return "no"
+	}
+	logf("open ignition open_write=%s start=%s ignition=%s device_id=%s app_id=%s",
+		yesNo(inputs.OpenWrite), yesNo(inputs.Start), yesNo(inputs.Ignition), yesNo(inputs.DeviceID), yesNo(inputs.AppID))
 }
 
 func closeLog() {

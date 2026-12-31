@@ -545,6 +545,12 @@ announces a read by itself is not confirmed live. The log lines (`read receipt c
 `socket rows insertThread=0`) show only that a marker was passed on, not what caused the update, so confirm it with one
 known read while nothing else happens.
 
+With diagnostics on, the helper logs `open ignition` after a successful Messenger inbox page load.
+`open_write` covers the web flags checked by mautrix/meta#859. `start` and `ignition` report the two module
+references. `device_id` and `app_id` report only whether the page supplied each ID. Five yes answers mean the
+page supplied all the settings upstream checks for live updates. They don't guarantee Facebook will accept
+the stream or send group receipts on it. This check opens no stream and leaves the inbox interval unchanged.
+
 ## Google Voice
 
 The helper pins libgv from `mautrix-gvoice` and runs one helper process per Voice account. Every id carries its account

@@ -344,6 +344,9 @@ func (a *adapter) login(ctx context.Context, r request) (any, string) {
 	}
 	loaded := time.Since(started)
 	logf("login page loaded in %dms", loaded.Milliseconds())
+	if client.OpenIgnition != nil {
+		logOpenIgnition(*client.OpenIgnition)
+	}
 	a.chats.setSelf(viewer)
 	a.adoptLegacy = p.AdoptLegacy
 	// Everything kept from earlier runs, before anything new arrives. Facebook will not serve the history of a

@@ -10,9 +10,15 @@ directory so fresh clones build the same patched source.
 
 Limited to `pkg/messagix/syncManager.go`, `pkg/messagix/client.go`, `pkg/messagix/socket.go`,
 `pkg/messagix/mailboxresnapshot.go`, `pkg/messagix/facebook.go`, `pkg/messagix/push_test.go`, `pkg/messagix/sync_concurrency_test.go`,
-`pkg/messagix/mailboxresnapshot_test.go`, `pkg/messagix/httpclient/http.go`, `pkg/instameow/client.go`,
+`pkg/messagix/mailboxresnapshot_test.go`, `pkg/messagix/httpclient/http.go`, `pkg/messagix/httpclient/js_module_parser.go`,
+`pkg/messagix/httpclient/modules.go`, `pkg/instameow/client.go`,
 `pkg/instameow/graphql.go` and `pkg/instameow/streamcontroller.go`:
 
+- On Facebook and Messenger web, `LoadMessagesPage` reports the five Open Ignition inputs checked by
+  mautrix/meta#859 at `298175d15daf` as booleans. The parser counts `cr:` references even with a zero config ID
+  and checks for nonempty device and app ID strings without keeping them. Web flags 30559 and 30561 count
+  only for this diagnostic. They do not change `MessengerOpenWrite`. The Messenger helper's
+  `openignition_test.go` checks the parser and log output offline.
 - Facebook web push registration makes one request without redirects and never logs the response. A lost reply
   leaves the subscription uncertain. Its request number can overlap ordinary traffic, so the counter is atomic.
 - `httpclient.SendOnce(ctx)` makes `makeRequest` give up after its first attempt. Upstream otherwise re-posts a request

@@ -43,6 +43,7 @@ type Client struct {
 	MessengerLite *MessengerLiteMethods
 	Logger        zerolog.Logger
 	Platform      types.Platform
+	OpenIgnition  *httpclient.OpenIgnitionInputs `json:"-"`
 
 	socket             *dgw.Socket
 	socketWasSynced    atomic.Bool
@@ -200,7 +201,9 @@ func (c *Client) LoadState(state json.RawMessage) error {
 func (c *Client) LoadMessagesPage(ctx context.Context) (types.UserInfo, *table.LSTable, error) {
 	if c == nil {
 		return nil, nil, ErrClientIsNil
-	} else if !c.cookies.IsLoggedIn() {
+	}
+	c.OpenIgnition = nil
+	if !c.cookies.IsLoggedIn() {
 		return nil, nil, httpclient.ErrTokenInvalidated
 	}
 
@@ -221,6 +224,7 @@ func (c *Client) LoadMessagesPage(ctx context.Context) (types.UserInfo, *table.L
 		c.mailboxResnapshot.commitReceipts(ls.LSUpdateReadReceipt)
 	}
 	currentUser := &c.configs.BrowserConfigTable.CurrentUserInitialData
+	c.OpenIgnition = moduleLoader.OpenIgnition
 	return currentUser, ls, nil
 }
 
