@@ -27,6 +27,7 @@ type fakeMailbox struct {
 	resubscribed chan struct{}
 	answer       chan struct{}
 	events       chan *table.LSTable
+	hints        int
 }
 
 func i64(value string) []any { return []any{19, value} }
@@ -80,6 +81,8 @@ func startFakeMailbox(t *testing.T) *fakeMailbox {
 	client.eventHandler = func(_ context.Context, evt any) {
 		if tbl, ok := evt.(*table.LSTable); ok {
 			fake.events <- tbl
+		} else if _, ok := evt.(*MailboxChangeEvent); ok {
+			fake.hints++
 		}
 	}
 
@@ -239,6 +242,72 @@ func (fake *fakeMailbox) seenAfter(t *testing.T, snapshot ...[]any) (seen []*tab
 		}
 		seen = append(seen, tbl.LSUpdateReadReceipt...)
 		threads += len(tbl.LSDeleteThenInsertThread)
+	}
+}
+
+func (fake *fakeMailbox) bump(t *testing.T, cursor, seq string) bool {
+	t.Helper()
+	frame, _ := json.Marshal(PublishResponseData{
+		Payload: lightspeedPayload(mailboxTransaction(cursor, "next"), []any{"upsertSequenceId", i64(seq)}),
+		Sp:      []string{"executeFirstBlockForSyncTransactionV4", "upsertSequenceId"},
+	})
+	if err := fake.client.handleFrame(t.Context(), frame); err != nil {
+		t.Fatal(err)
+	}
+	st := &fake.client.mailboxResnapshot
+	st.Lock()
+	defer st.Unlock()
+	return st.pending
+}
+
+func TestMailboxFirstBumpCanBeANewMessage(t *testing.T) {
+	for _, seq := range []string{"999", "0"} {
+		t.Run(seq, func(t *testing.T) {
+			fake := startFakeMailbox(t)
+			defer fake.client.mailboxResnapshot.stop()
+			fake.client.configs.MessengerOpenWrite = true
+			fake.seenAfter(t, movedThread("4", "9000"))
+			if !fake.bump(t, "snapshot", seq) || fake.hints != 1 {
+				t.Fatal("a later or unknown sequence from the same cursor must still trigger catch-up")
+			}
+		})
+	}
+}
+
+func TestMailboxChangedSnapshotDoesNotScheduleItself(t *testing.T) {
+	fake := startFakeMailbox(t)
+	defer fake.client.mailboxResnapshot.stop()
+	fake.client.configs.MessengerOpenWrite = true
+	fake.seenAfter(t, movedThread("4", "9000"))
+	if fake.bump(t, "snapshot", "1") {
+		t.Fatal("the resubscribe echo scheduled another inbox read")
+	}
+	if !fake.bump(t, "live", "2") {
+		t.Fatal("the next real change failed to schedule an inbox read")
+	}
+}
+
+func TestMailboxHintsRemainLiveWhileInboxReadIsPending(t *testing.T) {
+	fake := startFakeMailbox(t)
+	defer fake.client.mailboxResnapshot.stop()
+	fake.client.configs.MessengerOpenWrite = true
+	fake.seenAfter(t, movedThread("4", "9000"))
+	fake.bump(t, "snapshot", "1")
+	if fake.hints != 0 {
+		t.Fatal("the echo was passed on as a change")
+	}
+	fake.bump(t, "live", "2")
+	fake.bump(t, "next", "3")
+	if fake.hints != 2 {
+		t.Fatalf("got %d change hints for two live bumps", fake.hints)
+	}
+	st := &fake.client.mailboxResnapshot
+	st.Lock()
+	st.backoff = time.Minute
+	st.Unlock()
+	fake.bump(t, "later", "4")
+	if fake.hints != 2 {
+		t.Fatal("passed on a change hint during rate limit backoff")
 	}
 }
 

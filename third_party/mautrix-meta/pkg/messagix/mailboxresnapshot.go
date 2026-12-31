@@ -39,10 +39,12 @@ type mailboxResnapshotState struct {
 	lastActivity map[int64]int64
 	lastRead     map[mailboxReader]int64
 	echoCursor   string
+	echoSequence int64
 	echoUntil    time.Time
 }
 
 func (st *mailboxResnapshotState) clearLocked() {
+	st.echoCursor = ""
 	st.timerGen++
 	if st.timer != nil {
 		st.timer.Stop()
@@ -184,9 +186,27 @@ func (st *mailboxResnapshotState) dumpActivity() map[int64]int64 {
 	return maps.Clone(st.lastActivity)
 }
 
-func (st *mailboxResnapshotState) expectEcho(cursor string) {
+func (st *mailboxResnapshotState) expectEcho(ctx context.Context, cursor string, snapshot *table.LSTable, changed bool) {
 	st.Lock()
 	defer st.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
+	// A quiet snapshot retains the existing one-bump guard against a resubscribe loop.
+	// After a change, the next bump could be a quick reply from the very same cursor.
+	st.echoSequence = 0
+	if changed {
+		st.echoCursor = ""
+		for _, block := range snapshot.GetLSExecuteFirstBlockForSyncTransactionV4() {
+			if block.DatabaseID == 1 && block.NextCursor == cursor && block.CurrentSeqID > 0 {
+				st.echoSequence = block.CurrentSeqID
+				break
+			}
+		}
+		if st.echoSequence == 0 {
+			return
+		}
+	}
 	st.echoCursor = cursor
 	st.echoUntil = time.Now().Add(mailboxResubscribeEchoWindow)
 }
@@ -194,9 +214,15 @@ func (st *mailboxResnapshotState) expectEcho(cursor string) {
 func (st *mailboxResnapshotState) isEcho(tbl *table.LSTable) bool {
 	st.Lock()
 	defer st.Unlock()
-	isEcho := st.echoCursor != "" && tbl.GetLSExecuteFirstBlockForSyncTransactionV4()[0].CurrentCursor == st.echoCursor && time.Now().Before(st.echoUntil)
+	cursor := st.echoCursor
 	st.echoCursor = ""
-	return isEcho
+	if cursor == "" || !time.Now().Before(st.echoUntil) {
+		return false
+	}
+	block := tbl.GetLSExecuteFirstBlockForSyncTransactionV4()[0]
+	return block.CurrentCursor == cursor && (st.echoSequence == 0 ||
+		block.CurrentSeqID == st.echoSequence && len(tbl.LSUpsertSequenceId) == 1 &&
+			tbl.LSUpsertSequenceId[0].LastAppliedMailboxSequenceId == st.echoSequence)
 }
 
 func isSequenceOnlyMailboxTransaction(tbl *table.LSTable) bool {
@@ -239,6 +265,10 @@ func filterTableThreads(tbl *table.LSTable, threads map[int64]int64) {
 	}
 }
 
+// MailboxChangeEvent reports a live open-write sequence bump, even when an inbox read is already queued.
+// Scheduling reconnect catch-up alone emits no event. An unrecognized bump still counts as a change.
+type MailboxChangeEvent struct{}
+
 func (c *Client) handleMailboxSequenceBump(ctx context.Context, tbl *table.LSTable) {
 	if c.mailboxResnapshot.isEcho(tbl) {
 		zerolog.Ctx(ctx).Debug().Msg("Ignoring mailbox sequence bump caused by resubscribing")
@@ -258,7 +288,13 @@ func (c *Client) handleMailboxSequenceBump(ctx context.Context, tbl *table.LSTab
 			}
 		})
 	} else if c.configs.MessengerOpenWrite {
-		c.scheduleMailboxResnapshot(ctx)
+		st := &c.mailboxResnapshot
+		st.Lock()
+		notify := c.scheduleMailboxResnapshotLocked(ctx) && !st.running && st.backoff == 0
+		st.Unlock()
+		if notify {
+			c.HandleEvent(ctx, &MailboxChangeEvent{})
+		}
 	}
 }
 
@@ -277,17 +313,19 @@ func (c *Client) scheduleMailboxResnapshotSession(ctx context.Context, session u
 	c.scheduleMailboxResnapshotLocked(ctx)
 }
 
-func (c *Client) scheduleMailboxResnapshotLocked(ctx context.Context) {
+// Reports whether this connection has a live inbox read queued, including an earlier request.
+func (c *Client) scheduleMailboxResnapshotLocked(ctx context.Context) bool {
 	if c.mailboxResnapshot.sessionCtx == nil || c.mailboxResnapshot.sessionCtx.Err() != nil || ctx.Err() != nil {
-		return
+		return false
 	}
 	if c.mailboxResnapshot.pending {
-		return
+		return true
 	}
 	c.mailboxResnapshot.pending = true
 	if !c.mailboxResnapshot.running {
 		c.armMailboxResnapshotLocked()
 	}
+	return c.mailboxResnapshot.pending
 }
 
 func (c *Client) armMailboxResnapshotLocked() {
@@ -340,6 +378,8 @@ func (c *Client) resnapshotMailbox(gen uint64) {
 			return nil, ctx.Err()
 		}
 		snapshotOK = true
+		// Resubscribing can echo our own cursor even when the snapshot brought new messages.
+		c.mailboxResnapshot.expectEcho(runCtx, cursor, tbl, len(changed) > 0)
 		if len(changed) > 0 {
 			filterTableThreads(tbl, changed)
 			tbl.LSExecuteFirstBlockForSyncTransactionV4 = nil
@@ -347,9 +387,6 @@ func (c *Client) resnapshotMailbox(gen uint64) {
 			tbl.LSExecuteFinallyBlockForSyncTransaction = nil
 			tbl.LSUpsertSyncGroupThreadsRange = nil
 		} else {
-			if runCtx.Err() == nil {
-				c.mailboxResnapshot.expectEcho(cursor)
-			}
 			if len(receipts) == 0 {
 				return nil, nil
 			}

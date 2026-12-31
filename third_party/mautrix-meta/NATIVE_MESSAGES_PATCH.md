@@ -38,6 +38,12 @@ Limited to `pkg/messagix/syncManager.go`, `pkg/messagix/client.go`, `pkg/messagi
   last activity moved, which reading doesn't do. A snapshot with nothing but receipts brings no other rows and still
   expects the resubscribe's echo, so it causes no further snapshot. Drop this once upstream reads receipts live (its open
   mautrix/meta#859) or passes them on itself.
+- A genuine follow-up can start at the same cursor as a resubscribe echo. After a snapshot with changed chats,
+  ignore only the first bump within five seconds when the cursor matches and both sequence numbers repeat the
+  snapshot's positive sequence. Keep the existing quiet-snapshot guard. Echo frequency, ordering and sequence
+  values after changed snapshots are unverified live on this pin. Tests use synthetic frames. For live open-write
+  bumps, pass a `MailboxChangeEvent` to the helper even if an inbox read is already
+  queued. Skip the event during a snapshot or rate-limit backoff. The reconnect catch-up and inbox timers are unchanged.
 - Synthetic regressions cover snapshot ownership and overlapping cursor/range updates, readers and JSON state snapshots.
 - Two upstream page reloads are left out, because each is an Instagram read nobody asked for, outside the owner's read
   budget:
