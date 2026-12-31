@@ -7,9 +7,9 @@ composeBom = "2026.12.00"
 # Material 3 Expressive's components, out of experimental in 1.5; 1.5.0 stable, the version Compose BOM 2026.12.00 maps.
 material3 = "1.5.0"
 adaptive = "1.3.0"
-navigation3 = "1.2.0"
-activity = "1.13.0"
-lifecycle = "2.11.0"
+navigation3 = "1.2.2"
+activity = "1.13.1"
+lifecycle = "2.11.1"
 coreKtx = "1.20.0"
 serialization = "1.13.0"
 # The protocol client: the server's WebSocket over TLS, and coroutines to wait on it.
