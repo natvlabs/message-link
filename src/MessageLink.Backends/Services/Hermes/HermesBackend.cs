@@ -528,6 +528,8 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
             var at = list.FindIndex(m => m.Id == outgoingId);
             replyId ??= at >= 0 ? list[at].Run?.ReplyId : null;
             var shown = replyId is null ? -1 : list.FindIndex(m => m.Id == replyId);
+            // A reply closed before the end was whole when it was read, and so was what came after it.
+            var closed = shown >= 0 && list[shown].State == HermesMessageState.Done;
             HermesStoredMessage? reply = null;
             if (outcome.Reply is { } last)
             {
@@ -543,7 +545,7 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
             var next = thread with { Messages = list };
             // Read as it filled in, when only its first words had been seen: unread again now that it is whole, so a
             // notification of it isn't taken for one already read.
-            if (reply is not null && shown >= 0 && thread.ReadUpTo >= reply.At) next = next with { ReadUpTo = reply.At.AddTicks(-1) };
+            if (reply is not null && shown >= 0 && thread.ReadUpTo >= reply.At && !(closed && list.Any(m => m.At > reply.At && m.At <= thread.ReadUpTo))) next = next with { ReadUpTo = reply.At.AddTicks(-1) };
             if (outcome.Took) next = Answered(next, turn);
             // Told as new only now, whole: a notification says the reply, not its first words.
             await book.CommitAsync(next, reply is null ? null : [reply.Id]).ConfigureAwait(false);

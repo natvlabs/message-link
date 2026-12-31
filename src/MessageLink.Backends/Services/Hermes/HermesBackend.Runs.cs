@@ -173,10 +173,15 @@ internal sealed partial class HermesBackend : IHermesReplies
         var replyId = run.Run.ReplyId;
         // Followed again, the reply goes on from what showed, and only its end fills it in.
         HermesStoredMessage? reply = null;
-        if (resumed) reply = await threads.HoldAsync(book => book.Thread(profile).Messages.FirstOrDefault(m => m.Id == replyId)).ConfigureAwait(false);
-        var fold = new HermesTurn(carried: run.Turn.Through is not null || run.Turn.Handoff is not null, run.Run.Retry, resumed ? reply?.Text ?? "" : null, HoldUpTo);
         // The last reply closed before the end (HermesTurn's Closed).
-        string? closedId = null;
+        var closedId = run.Run.ClosedId;
+        string? closedText = null;
+        if (resumed) (reply, closedText) = await threads.HoldAsync(book =>
+        {
+            var messages = book.Thread(profile).Messages;
+            return (messages.FirstOrDefault(m => m.Id == replyId), closedId is null ? null : messages.FirstOrDefault(m => m.Id == closedId)?.Text);
+        }).ConfigureAwait(false);
+        var fold = new HermesTurn(carried: run.Turn.Through is not null || run.Turn.Handoff is not null, run.Run.Retry, resumed ? reply?.Text ?? "" : null, closedText, HoldUpTo);
         long shownAt = 0L, saidAt = 0L;
         var approvals = new List<Held>(rehold);
         var cursor = run.Run.Seq;
@@ -240,7 +245,7 @@ internal sealed partial class HermesBackend : IHermesReplies
                                         var (next, closing) = (replyId, (reply ?? new(closedId, clock.GetUtcNow(), false, null)) with { Text = before, State = HermesMessageState.Done });
                                         await threads.ChangeAsync(profile, thread =>
                                         {
-                                            var moved = Edited(thread, run.OutgoingId, m => m.Run?.Id == runId ? m with { Run = m.Run with { ReplyId = next } } : m) ?? thread;
+                                            var moved = Edited(thread, run.OutgoingId, m => m.Run?.Id == runId ? m with { Run = m.Run with { ReplyId = next, ClosedId = closing.Id } } : m) ?? thread;
                                             return Edited(moved, closing.Id, _ => closing) ?? moved with { Messages = [.. moved.Messages, closing] };
                                         }).ConfigureAwait(false);
                                         reply = null;

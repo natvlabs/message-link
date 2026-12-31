@@ -133,6 +133,31 @@ internal static class HermesRunChecks
         await Until(() => rig.Events.Any(e => e.IsNewMessage == true), "the passage told as new");
         replies = await Replies(rig);
         Check(replies.Length == 4 && rig.Events.Single(e => e.IsNewMessage == true).Ids?.Contains(replies[^1].Id) == true, "said once, and told as the answer");
+
+        // The same, with the server restarted while the tool ran.
+        rig.Events.Clear();
+        rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Hermes.Script = _ => [FakeHermes.Delta(passage), FakeHermes.Tool("memory", "save"), "HOLD", FakeHermes.ToolDone("memory"), FakeHermes.Completed(passage)];
+        await rig.Backend.SendTextAsync("hermes:mltest", "once more");
+        await Until(async () => (await rig.SavedAsync())!.Messages.Any(m => m.Run?.ClosedId is not null), "the passage saved as closed");
+        await rig.RestartAsync();
+        await Until(() => rig.Log.Any(l => l.StartsWith("hermes run resumed", StringComparison.Ordinal)), "followed again");
+        rig.Hermes.HoldBeforeEnd.SetResult();
+        await Until(() => rig.Events.Any(e => e.IsNewMessage == true), "told as new after the restart");
+        Check((await Replies(rig)).Count(m => m.Text == passage) == 3, "said once across a restart");
+
+        // Read past the passage while the tool ran: finishing on it takes nothing read back.
+        rig.Events.Clear();
+        rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await rig.Backend.SendTextAsync("hermes:mltest", "and again");
+        await Until(async () => (await rig.SavedAsync())!.Messages.Any(m => m.Run?.ClosedId is not null), "the passage closed");
+        await rig.Backend.NewConversationAsync("hermes:mltest");
+        var line = (await rig.MessagesAsync()).Last();
+        Check(line.Text == "New conversation", "something after it");
+        await rig.Backend.MarkReadAsync("hermes:mltest", line.Id);
+        rig.Hermes.HoldBeforeEnd.SetResult();
+        await Until(() => rig.Events.Any(e => e.IsNewMessage == true), "told as new again");
+        Check(await rig.Backend.GetChatAsync("hermes:mltest") is { UnreadCount: 0 } row && row.ReadUpTo >= line.Timestamp, "what was read stays read");
     }
 
     // Hermes dropped the events (300 s after the run began with nobody reading, or a restart of Hermes): the status is

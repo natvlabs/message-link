@@ -64,9 +64,9 @@ internal static class HermesTurnChecks
     // Folds the pieces; when the end blames the session, asks the record (`record`) and takes the restart as made
     // unless `moved` says it wasn't. Words show as a reply at once unless `holdUpTo` says otherwise (Narration).
     private static (TurnStep[] Steps, TurnRestart? Plan, TurnOutcome Outcome, HermesTurn Turn) Fold(HermesStreamEvent[] pieces, bool carried = true,
-        bool retrying = false, bool? record = false, bool moved = true, string? soFar = null, bool stopAsked = false, int holdUpTo = 0)
+        bool retrying = false, bool? record = false, bool moved = true, string? soFar = null, bool stopAsked = false, int holdUpTo = 0, string? closed = null)
     {
-        var turn = new HermesTurn(carried, retrying, soFar, holdUpTo);
+        var turn = new HermesTurn(carried, retrying, soFar, closed, holdUpTo);
         var steps = pieces.Select(turn.Take).ToArray();
         var plan = turn.Restart(turn.AsksRecord ? record : null);
         return (steps, plan, turn.End(restarted: plan is not null && moved, stopAsked), turn);
@@ -186,8 +186,22 @@ internal static class HermesTurnChecks
         Check(steps[2] is { Action: TurnAction.Approval, Closed: null }, "a request after a tool has no reply left to close");
         (steps, _, _, _) = Fold([D("Let me run it."), A(), End("stop")], holdUpTo: 240);
         Check(steps[1] is { Action: TurnAction.Approval, Closed: "Let me run it." }, "what is said before a request stays above it");
+        // Said again after the tool, it is a second reply, which must end as one.
+        foreach (var end in new[] { End("stop", output: "The answer."), End("cancelled") })
+        {
+            (_, _, outcome, _) = Fold([D("The answer."), P("memory"), D("The answer."), end]);
+            Check(outcome.Reply is { Text: "The answer.", Repeats: false }, "the same words streamed twice are two replies");
+        }
+        (_, _, outcome, _) = Fold([D("Done."), A(), D("Done."), End("stop", output: "Done.")], holdUpTo: 240);
+        Check(outcome.Reply is { Text: "Done.", Repeats: false }, "nor is a short answer the words before a request");
+
+        // Followed again after this side restarted, or past a gap: what showed stays there too when a tool follows it.
         (steps, _, outcome, _) = Fold([P("terminal: ls"), End("stop", output: "Done.")], soFar: "Before");
-        Check(steps[0].Closed is null && outcome.Reply?.Text == "Done.", "followed again: what showed stays until the end's output");
+        Check(steps[0].Closed == "Before" && outcome.Reply is { Text: "Done.", Repeats: false }, "followed again: what showed is kept, and the answer apart");
+        (_, _, outcome, _) = Fold([P("terminal: ls"), End("stop", output: "Before and the rest")], soFar: "Before");
+        Check(outcome.Reply is { Text: "Before and the rest", Repeats: true }, "unless the answer is that reply, now whole");
+        (_, _, outcome, _) = Fold([P(), End("stop", output: "The answer.")], soFar: "", closed: "The answer.");
+        Check(outcome.Reply is { Repeats: true }, "restarted while the tool ran: still the reply closed before it");
     }
 
     private static void ApprovalMidTurn()
