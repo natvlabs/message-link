@@ -64,9 +64,9 @@ internal static class HermesTurnChecks
     // Folds the pieces; when the end blames the session, asks the record (`record`) and takes the restart as made
     // unless `moved` says it wasn't. Words show as a reply at once unless `holdUpTo` says otherwise (Narration).
     private static (TurnStep[] Steps, TurnRestart? Plan, TurnOutcome Outcome, HermesTurn Turn) Fold(HermesStreamEvent[] pieces, bool carried = true,
-        bool retrying = false, bool? record = false, bool moved = true, string? soFar = null, bool stopAsked = false, int holdUpTo = 0, string? closed = null, bool closedShort = false)
+        bool retrying = false, bool? record = false, bool moved = true, string? soFar = null, bool stopAsked = false, int holdUpTo = 0, string? closed = null)
     {
-        var turn = new HermesTurn(carried, retrying, soFar, closed, closedShort, holdUpTo);
+        var turn = new HermesTurn(carried, retrying, soFar, closed, holdUpTo);
         var steps = pieces.Select(turn.Take).ToArray();
         var plan = turn.Restart(turn.AsksRecord ? record : null);
         return (steps, plan, turn.End(restarted: plan is not null && moved, stopAsked), turn);
@@ -199,11 +199,9 @@ internal static class HermesTurnChecks
         (steps, _, outcome, _) = Fold([P("terminal: ls"), End("stop", output: "Done.")], soFar: "Before");
         Check(steps[0].Closed == "Before" && outcome.Reply is { Text: "Done.", Repeats: false }, "followed again: what showed is kept, and the answer apart");
         (_, _, outcome, _) = Fold([P("terminal: ls"), End("stop", output: "Before and the rest")], soFar: "Before");
-        Check(outcome.Reply is { Text: "Before and the rest", Repeats: true }, "unless the answer is that reply, now whole");
+        Check(outcome.Reply is { Text: "Before and the rest", Repeats: false }, "even when the answer begins like it, which may be another one");
         (_, _, outcome, _) = Fold([P(), End("stop", output: "The answer.")], soFar: "", closed: "The answer.");
         Check(outcome.Reply is { Repeats: true }, "restarted while the tool ran: still the reply closed before it");
-        (_, _, outcome, _) = Fold([End("stop", output: "The answer, whole.")], soFar: "", closed: "The answer,", closedShort: true);
-        Check(outcome.Reply is { Text: "The answer, whole.", Repeats: true }, "or that reply, whole, when it was closed with words missed");
         // An answer that only begins like the reply closed before it is its own, whether its words came after the restart or were read before it.
         foreach (var pieces in new HermesStreamEvent[][] { [D("Checking. "), D("All passed."), End("stop", output: "Checking. All passed.")], [End("stop", output: "Checking. All passed.")] })
         {
