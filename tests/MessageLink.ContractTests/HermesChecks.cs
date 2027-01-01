@@ -273,6 +273,9 @@ internal static class HermesChecks
         /// <summary>How long a reply of the next <see cref="Boot"/>'s backend grows before it shows; none, so a check sees
         /// its first words.</summary>
         public int HoldUpTo { get; set; }
+        /// <summary>How often the next <see cref="Boot"/>'s backend shows what is coming in; each piece at once when
+        /// zero.</summary>
+        public TimeSpan FillEvery { get; set; }
         private readonly CancellationTokenSource stop = new();
         private readonly List<Task> running = [];
 
@@ -298,7 +301,7 @@ internal static class HermesChecks
         {
             Store = new HermesStore(Root, Sealer) { RetryDelay = TimeSpan.FromMilliseconds(20) };
             Backend = new HermesBackend(new Protector(), Store, new HttpClient(Hermes) { Timeout = Timeout.InfiniteTimeSpan }, Clock, Log.Enqueue)
-            { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero, HoldUpTo = HoldUpTo, LoadRetryDelay = TimeSpan.Zero, FollowSteps = [Clock is null ? TimeSpan.FromMilliseconds(20) : TimeSpan.Zero], FollowFor = FollowFor };
+            { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = FillEvery, HoldUpTo = HoldUpTo, LoadRetryDelay = TimeSpan.Zero, FollowSteps = [Clock is null ? TimeSpan.FromMilliseconds(20) : TimeSpan.Zero], FollowFor = FollowFor };
             running.Add(Task.Run(() => Backend.RunAsync((change, _) => { Events.Enqueue(change); return Task.CompletedTask; }, stop.Token)));
             running.Add(Task.Run(async () => { try { await foreach (var update in Backend.WatchAsync(stop.Token)) Typing.Enqueue(update); } catch (OperationCanceledException) { } }));
         }

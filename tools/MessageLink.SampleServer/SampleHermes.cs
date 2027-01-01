@@ -145,6 +145,8 @@ internal static class SampleHermes
                         await Task.Delay(step / 4, run.Stopping).ConfigureAwait(false);
                         run.Delta(token);
                     }
+                    // A real model goes quiet here while it writes the tool's input.
+                    await Task.Delay(step * 10, run.Stopping).ConfigureAwait(false);
                     run.Tool(tool, "sample");
                     await Task.Delay(step * 15, run.Stopping).ConfigureAwait(false);
                     run.ToolDone(tool);

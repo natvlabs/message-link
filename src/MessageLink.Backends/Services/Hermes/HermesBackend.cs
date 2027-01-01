@@ -29,6 +29,9 @@ internal sealed partial class HermesBackend : IChatReader, IRealtimeFeed, IMessa
     internal TimeSpan AcceptWait { get; init; } = TimeSpan.FromSeconds(15);
     /// <summary>How often a reply that is filling in is shown again.</summary>
     internal TimeSpan FillEvery { get; init; } = TimeSpan.FromMilliseconds(300);
+    /// <summary>How often the line beside the dots is shown again as its words come in (<see cref="HermesTurn.Saying"/>).
+    /// Oftener than a reply, since it is one short line that is soon replaced; each time costs a phone a redraw.</summary>
+    internal TimeSpan SayEvery { get; init; } = TimeSpan.FromMilliseconds(100);
     /// <summary>How long a reply grows before it shows as one (<see cref="HermesTurn"/>).</summary>
     internal int HoldUpTo { get; init; } = HermesTurn.HoldUpTo;
     /// <summary>Checks of a profile that answered; one that did not is asked again on <see cref="RetrySteps"/>, never

@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Shapes;
+using MessageLink.Presentation.Services;
 
 namespace MessageLink.App.Views;
 
@@ -19,6 +21,9 @@ public sealed class TypingIndicator : UserControl
     // What Hermes last said on the way to an answer, in a line after the dots. Empty for plain typing.
     private readonly TextBlock saying = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap,
         VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(4, 2, 0, 0), Visibility = Visibility.Collapsed, MaxWidth = 480 };
+    private readonly SayingReveal reveal = new();
+    private long lastFrame;
+    private bool revealing;
     private string signature = "";
 
     public TypingIndicator()
@@ -45,7 +50,7 @@ public sealed class TypingIndicator : UserControl
         Grid.SetColumn(saying, 2);
         Content = layout;
         Loaded += (_, _) => { Motion.Changed -= Motion_Changed; Motion.Changed += Motion_Changed; UpdateColors(); UpdateAnimation(); };
-        Unloaded += (_, _) => { Motion.Changed -= Motion_Changed; bounce.Stop(); };
+        Unloaded += (_, _) => { Motion.Changed -= Motion_Changed; bounce.Stop(); DrawSaying(); };
         ActualThemeChanged += (_, _) => UpdateColors();
         RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => UpdateAnimation());
     }
@@ -71,8 +76,28 @@ public sealed class TypingIndicator : UserControl
 
     public void SetSaying(string? text)
     {
-        saying.Text = text ?? "";
+        reveal.Take(text);
+        DrawSaying();
         saying.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    // Frames are asked for only while words are still to come out. Out of sight or with animation effects off, they all show.
+    private void DrawSaying()
+    {
+        if (!IsLoaded || Visibility != Visibility.Visible || !Motion.Enabled) reveal.Finish();
+        if (saying.Text != reveal.Shown) saying.Text = reveal.Shown;
+        if (reveal.Moving == revealing) return;
+        revealing = reveal.Moving;
+        if (revealing) { lastFrame = Stopwatch.GetTimestamp(); CompositionTarget.Rendering += RevealFrame; }
+        else CompositionTarget.Rendering -= RevealFrame;
+    }
+
+    private void RevealFrame(object? sender, object? args)
+    {
+        var now = Stopwatch.GetTimestamp();
+        reveal.Advance(Stopwatch.GetElapsedTime(lastFrame, now));
+        lastFrame = now;
+        DrawSaying();
     }
 
     private async Task LoadPhotoAsync(PersonPicture picture, TypingPerson person)
@@ -101,6 +126,7 @@ public sealed class TypingIndicator : UserControl
     {
         if (IsLoaded && Visibility == Visibility.Visible && Motion.Enabled) bounce.Begin();
         else bounce.Stop();
+        DrawSaying();
     }
     private void Motion_Changed() => DispatcherQueue.TryEnqueue(UpdateAnimation);
 

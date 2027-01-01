@@ -856,7 +856,9 @@ first-out queue. A session started with chat completions can be continued with r
     `run.completed`'s `output` leaves them out (seen with Message Link 0.1.522). Nothing tells them from the answer
     until `tool.started` arrives. Showing them as a reply and then removing it looked like messages blinking in and
     out, so the first 240 characters show only beside the working dots. Longer words become a reply, which stays
-    when a tool follows. Hermes's docs name a `message.interim` event for them, not used here or seen live.
+    when a tool follows. Hermes's docs name a `message.interim` event for them, not used here or seen live. No event
+    comes while the model writes a tool call's input, which can take seconds, so the last words before it are shown
+    when they are due and never wait for the next event.
   - `tool.started {tool, preview}`, with the label that chat completions' progress carried, and `tool.completed`.
   - `approval.request` (the prompt; see Approvals below) and `approval.settled {prompt_id}`.
   - `clarify.request` and `clarify.settled`, which Message Link does not answer.
