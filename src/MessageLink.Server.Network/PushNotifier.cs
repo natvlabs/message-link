@@ -170,6 +170,9 @@ internal sealed class PushNotifier : IAsyncDisposable
     // Conversations remembered as told, per device; past it the memory starts again, which costs at most a withdrawal
     // not sent.
     private const int ToldLimit = 1000;
+    // Messages of one conversation remembered by id, which UnsaidAsync looks at again for each change to its row. Past it
+    // the row alone decides, as in any other conversation.
+    private const int ToldIds = 20;
     private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(10);
     // Firebase asks for ten seconds before a first retry, and longer each time.
     private static readonly TimeSpan[] RetryPauses = [TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(90)];
@@ -180,10 +183,11 @@ internal sealed class PushNotifier : IAsyncDisposable
         public DateTimeOffset Since { get; } = DateTimeOffset.UtcNow;
     }
     // The messages a phone was told of in a conversation since it was last read, oldest and newest, and whether it has
-    // been woken for a private read of them.
-    private readonly record struct Told(DateTimeOffset Oldest, DateTimeOffset Newest, bool Woken = false)
+    // been woken for a private read of them. Ids: which they are, or null once one was removed or they passed ToldIds.
+    private readonly record struct Told(DateTimeOffset Oldest, DateTimeOffset Newest, string[]? Ids, bool Woken = false)
     {
-        public Told With(DateTimeOffset at) => new(Woken || at < Oldest ? at : Oldest, at > Newest ? at : Newest);
+        public Told With(DateTimeOffset at, string id) =>
+            new(Woken || at < Oldest ? at : Oldest, at > Newest ? at : Newest, Ids is { Length: < ToldIds } ? [.. Ids, id] : null);
     }
 
     private readonly EventLog events;
@@ -308,6 +312,7 @@ internal sealed class PushNotifier : IAsyncDisposable
                     // PC would leave the phone's quiet notification up.
                     else if (change.Kind == RealtimeKind.ChatChanged)
                         foreach (var id in ChatsOf(change)) await MaybeReadAsync(id, token).ConfigureAwait(false);
+                    else if (change.Kind == RealtimeKind.MessageDeleted && change.ChatId is { } left) Removed(left, change.Ids ?? []);
                     else if (change.Kind == RealtimeKind.ChatDeleted)
                         foreach (var id in ChatsOf(change)) Withdraw(id, read: false);
                 }
@@ -418,7 +423,7 @@ internal sealed class PushNotifier : IAsyncDisposable
                 // same queue.
                 var waiting = told.GetOrAdd(device.DeviceId, _ => new(StringComparer.Ordinal));
                 if (waiting.Count >= ToldLimit) waiting.Clear();
-                waiting[chatId] = waiting.TryGetValue(chatId, out var before) ? before.With(message.Timestamp) : new(message.Timestamp, message.Timestamp);
+                waiting[chatId] = waiting.TryGetValue(chatId, out var before) ? before.With(message.Timestamp, message.Id) : new(message.Timestamp, message.Timestamp, [message.Id]);
             }
         }
     }
@@ -477,7 +482,36 @@ internal sealed class PushNotifier : IAsyncDisposable
         // Filed as spam after its arrival was told (Google's filter takes seconds): nothing about it notifies, so that
         // one goes too.
         if (chat.IsSpam) { Withdraw(chatId, read: false); return; }
-        if (chat.UnreadCount == 0) Withdraw(chatId, read: true);
+        if (chat.UnreadCount == 0 && !await UnsaidAsync(chat, token).ConfigureAwait(false)) Withdraw(chatId, read: true);
+    }
+
+    // Messenger counts nothing unread in a conversation until Facebook has said how far its reading went, as in a new
+    // one, so its row does not say the messages a phone was told of were read (ConversationNotifications.saysRead is
+    // the phone's half). Believed only while each of them stands as it was told: one removed, taken back or edited goes
+    // from the phone as in any other conversation, and so does one that cannot be looked at. The look is at this
+    // server's copy or the helper's, never Facebook.
+    private async Task<bool> UnsaidAsync(ChatSummary chat, CancellationToken token)
+    {
+        if (!ServiceTags.Messenger.Owns(chat.Id) || chat.ReadUpTo is not null || chat.Preview is { IsOutgoing: true }) return false;
+        foreach (var chatsTold in told.Values)
+        {
+            if (!chatsTold.TryGetValue(chat.Id, out var one)) continue;
+            if (one.Ids is null) return false;
+            foreach (var id in one.Ids)
+                try
+                {
+                    if (await messages.ResolveMessageAsync(chat.Id, id, token).ConfigureAwait(false) is { IsDeleted: true } or { EditedAt: not null }) return false;
+                }
+                catch (Exception failure) when (failure is not OperationCanceledException || !token.IsCancellationRequested) { return false; }
+        }
+        return true;
+    }
+
+    // Noted as it is announced: the server's copy can still hold the message when its conversation's row changes.
+    private void Removed(string chatId, IReadOnlyList<string> ids)
+    {
+        foreach (var chatsTold in told.Values)
+            if (chatsTold.TryGetValue(chatId, out var one) && one.Ids?.Intersect(ids, StringComparer.Ordinal).Any() == true) chatsTold[chatId] = one with { Ids = null };
     }
 
     // The read-here row changed: each phone with a conversation a mark now covers is woken once, whatever it covers, as one

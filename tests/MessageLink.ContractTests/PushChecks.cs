@@ -27,6 +27,8 @@ internal static class PushChecks
         await WithdrawnWhenGoneAsync();
         await SyncedWhenReadPrivatelyAsync();
         await ReadThroughAsync();
+        await TakenBackAsync();
+        await NoReadTimeAsync();
         await TriedAgainAsync();
         await DevicesAsync();
         await QuietAsync();
@@ -513,6 +515,187 @@ internal static class PushChecks
         finally { Directory.Delete(folder, true); }
     }
 
+    // A new Messenger chat counts nothing unread before Facebook has said how far reading went, so its row says nothing
+    // of reading: its push stays until a read time, the account's own later message, or a message in it taken back or
+    // edited withdraws it. The message's event comes first, then its row's.
+    private static async Task NoReadTimeAsync()
+    {
+        var folder = Directory.CreateTempSubdirectory("messages-push-no-read-time").FullName;
+        try
+        {
+            await using var rig = await PhoneRig.StartAsync(folder);
+            var danielle = SampleWorld.Messenger("danielle");
+            async Task<ChatMessage> PushedAsync(string words)
+            {
+                var message = Arrive(rig.World, danielle, words);
+                await rig.RowAsync(message);
+                Check(await rig.SaysAsync(rig.Arrival(message)) == "message", $"\"{words}\" was not pushed");
+                Check(await rig.SaysAsync(rig.RowChange(danielle)) == "", $"\"{words}\" was withdrawn, though nobody was said to have read it");
+                return message;
+            }
+            async Task WithdrawnAsync(ChatMessage newest, string what)
+            {
+                Check(await rig.SaysAsync(rig.RowChange(danielle)) == "read" && rig.Last!.At == newest.Timestamp, what + " did not withdraw the push");
+                Check(await rig.SaysAsync(rig.RowChange(danielle)) == "", what + " withdrew it twice");
+            }
+            var first = await PushedAsync("Synthetic first");
+            Check(await rig.SaysAsync(rig.Arrival(first)) + await rig.SaysAsync(rig.RowChange(danielle)) == "", "a message announced again, unchanged, was pushed or withdrawn");
+            await rig.RowAsync(first, readUpTo: first.Timestamp);
+            await WithdrawnAsync(first, "a read time");
+
+            var answered = await PushedAsync("Synthetic question");
+            await rig.RowAsync(answered with { IsOutgoing = true, Timestamp = answered.Timestamp.AddSeconds(3) });
+            await WithdrawnAsync(answered, "an answer from another device");
+
+            // An encrypted message leaves its chat; any other stays as one taken back, announced as new again. Either,
+            // or an edit, withdraws what the phone shows, an older message's too.
+            await PushedAsync("Synthetic, left");
+            var removed = await PushedAsync("Synthetic, removed");
+            Check(await rig.SaysAsync(rig.Removal(removed)) == "", "a removal pushed before its row's change");
+            await WithdrawnAsync(removed, "a message removed");
+            var older = await PushedAsync("Synthetic, taken back");
+            var newer = await PushedAsync("Synthetic, after it");
+            rig.World.ChangeMessage(danielle, older.Id, message => message with { IsDeleted = true, Text = null });
+            Check(await rig.SaysAsync(rig.Arrival(older)) == "", "a message taken back was pushed");
+            await WithdrawnAsync(newer, "a message taken back");
+            var edited = await PushedAsync("Synthetic, edited");
+            rig.World.ChangeMessage(danielle, edited.Id, message => message with { Text = "Synthetic, other words", EditedAt = DateTimeOffset.UtcNow });
+            Check(await rig.SaysAsync(rig.Arrival(edited)) == "", "an edit was pushed");
+            await WithdrawnAsync(edited, "an edit");
+
+            // Its push waits out a failed try as any other's does.
+            rig.Google.Result = new(PushOutcome.Failed, 503, NotTaken: true);
+            var late = Arrive(rig.World, danielle, "Synthetic, late");
+            await rig.RowAsync(late);
+            await rig.ReachesAsync(rig.Arrival(late));
+            await Until(() => rig.Waiting == 1, "the push waiting");
+            await rig.ReachesAsync(rig.RowChange(danielle));
+            rig.Google.Result = new(PushOutcome.Sent, 200);
+            rig.Retry();
+            Check(await rig.SaidAsync() == "message,message", "a push nobody had read was not tried again");
+            Console.WriteLine("PASS A Messenger chat with nothing unread and no read time keeps its push until a read time, an answer, or a message in it taken back or edited");
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    // A message taken back leaves nothing unread, and its chat's row withdraws its words from the phone: at once, with
+    // the phone in front too, and a push of it waiting for its next try never goes. Messenger's with no read time is the
+    // same.
+    private static async Task TakenBackAsync()
+    {
+        var folder = Directory.CreateTempSubdirectory("messages-push-taken-back").FullName;
+        try
+        {
+            await using var rig = await PhoneRig.StartAsync(folder);
+            foreach (var chat in new[] { SampleWorld.Instagram("becca"), SampleWorld.Google("dad"), SampleWorld.Messenger("danielle") })
+            {
+                var unread = ServiceTags.Messenger.Owns(chat) ? 0 : 1;
+                var shown = Arrive(rig.World, chat, "Synthetic, taken back");
+                await rig.RowAsync(shown, unread);
+                Check(await rig.SaysAsync(rig.Arrival(shown)) == "message", chat + ": the arrival was not pushed");
+                await rig.RowAsync(shown);
+                Check(await rig.SaysAsync(rig.Removal(shown)) + await rig.SaysAsync(rig.RowChange(chat)) == "read" && rig.Last!.At == shown.Timestamp,
+                    chat + ": a message taken back kept its words on the phone");
+
+                rig.Google.Result = new(PushOutcome.Failed, 503, NotTaken: true);
+                var waiting = Arrive(rig.World, chat, "Synthetic, never delivered");
+                await rig.RowAsync(waiting, unread);
+                var before = rig.Waiting;
+                await rig.ReachesAsync(rig.Arrival(waiting));
+                await Until(() => rig.Waiting == before + 1, "a push waiting");
+                rig.Google.Result = new(PushOutcome.Sent, 200);
+                rig.InFront = true;
+                await rig.RowAsync(waiting);
+                await rig.ReachesAsync(rig.Removal(waiting));
+                await rig.ReachesAsync(rig.RowChange(chat));
+                rig.InFront = false;
+                rig.Retry();
+                Check(await rig.SaidAsync() == "message,read", chat + ": a message taken back with the phone in front was tried again");
+            }
+            Console.WriteLine("PASS A message taken back is withdrawn from the phone by its chat's row, in front or not, and is never tried again");
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    // One phone, and what it is sent for each change; its retries wait for the check.
+    private sealed class PhoneRig : IAsyncDisposable
+    {
+        public readonly SampleWorld World = new();
+        public readonly StatusTransport Google = new(new(PushOutcome.Sent, 200));
+        public volatile bool InFront;
+        private readonly ECDiffieHellman phone = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        private readonly byte[] auth = RandomNumberGenerator.GetBytes(16);
+        private readonly SemaphoreSlim over = new(0);
+        private SampleProvider provider = null!;
+        private EventLog events = null!;
+        private ServiceMutes chats = null!;
+        private PushNotifier notifier = null!;
+        private int waiting;
+
+        public static async Task<PhoneRig> StartAsync(string folder)
+        {
+            var rig = new PhoneRig();
+            rig.provider = new(rig.World);
+            rig.events = new(rig.provider);
+            rig.chats = new(rig.provider);
+            var registry = await PushRegistry.LoadAsync(folder, new CopyingProtector(), _ => { }, id => id == "phone");
+            await registry.SetAsync(new("phone", "token-phone", "com.natvlabs.messagelink", WebPushEncryption.Point(rig.phone), rig.auth, DateTimeOffset.UtcNow));
+            rig.notifier = new(rig.events, rig.chats, rig.provider, registry, rig.Google, _ => rig.InFront, _ => { }, new Rows(NotificationIdentity.ProfileOf(LocalKey)!), () => LocalKey)
+            {
+                RetryWait = (_, token) => { Interlocked.Increment(ref rig.waiting); return rig.over.WaitAsync(token); },
+            };
+            await Until(() => rig.events.SubscriberCount == 1, "the phone's feed");
+            return rig;
+        }
+
+        /// <summary>The pushes that have waited for another try so far.</summary>
+        public int Waiting => Volatile.Read(ref waiting);
+        public void Retry() => over.Release();
+        /// <summary>The last push the last answer held.</summary>
+        public PushMessage? Last { get; private set; }
+
+        /// <summary>The message's conversation as its service lists it now, this its newest.</summary>
+        public async Task RowAsync(ChatMessage message, int unread = 0, DateTimeOffset? readUpTo = null) => chats.Arrivals[message.ChatId] =
+            (await provider.GetChatAsync(message.ChatId)) with { LastActivity = message.Timestamp, Preview = message, UnreadCount = unread, ReadUpTo = readUpTo };
+
+        public RealtimeEvent Arrival(ChatMessage message) => new(RealtimeKind.MessageChanged, message.ChatId, [message.Id], IsNewMessage: true);
+        public RealtimeEvent Removal(ChatMessage message) => new(RealtimeKind.MessageDeleted, message.ChatId, [message.Id]);
+        public RealtimeEvent RowChange(string chat) => new(RealtimeKind.ChatChanged, null, [chat]);
+
+        public async Task ReachesAsync(RealtimeEvent change)
+        {
+            var seq = events.Append(change);
+            await Until(() => notifier.Through >= seq, "the change judged");
+        }
+
+        /// <summary>The kinds of push sent since the last answer, once none is waiting.</summary>
+        public async Task<string> SaidAsync()
+        {
+            await Until(() => notifier.Settled, "the pushes sent");
+            lock (Google.Sent)
+            {
+                var said = Google.Sent.Select(sent => JsonSerializer.Deserialize<PushMessage>(PushCryptoChecks.Open(sent.Push, phone, WebPushEncryption.Point(phone), auth), ProtocolJson.Options)!).ToArray();
+                Google.Sent.Clear();
+                Last = said.LastOrDefault();
+                return string.Join(",", said.Select(push => push.Kind));
+            }
+        }
+
+        public async Task<string> SaysAsync(RealtimeEvent change)
+        {
+            await ReachesAsync(change);
+            return await SaidAsync();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await notifier.DisposeAsync();
+            events.Dispose();
+            over.Dispose();
+            phone.Dispose();
+        }
+    }
+
     // A push Google certainly did not take is tried again a few times, apart from the queue; any other failure is not,
     // since the phone may have it. What has changed meanwhile decides: a conversation read, a newer message after a
     // read, a phone now in front.
@@ -537,7 +720,8 @@ internal static class PushChecks
             // Each pause asked for, and over only when the check says so.
             var pauses = new ConcurrentQueue<TimeSpan>();
             using var over = new SemaphoreSlim(0);
-            await using var notifier = new PushNotifier(events, new ServiceMutes(provider), provider, registry, google, _ => inFront, _ => { }, rows, () => LocalKey, health: health)
+            var chats = new ServiceMutes(provider);
+            await using var notifier = new PushNotifier(events, chats, provider, registry, google, _ => inFront, _ => { }, rows, () => LocalKey, health: health)
             {
                 RetryWait = (pause, token) => { pauses.Enqueue(pause); return over.WaitAsync(token); },
             };
@@ -564,7 +748,8 @@ internal static class PushChecks
             Task ArrivesAsync(ChatMessage message) => Reached(events.Append(new RealtimeEvent(RealtimeKind.MessageChanged, message.ChatId, [message.Id], IsNewMessage: true)), "an arrival");
             Task ReadAsync(string chat)
             {
-                world.Change(chat, one => one.Unread = 0);
+                // A read at Messenger says how far it went, as the sample's row doesn't.
+                world.Change(chat, one => { one.Unread = 0; chats.Reads[chat] = one.Messages[^1].Timestamp; });
                 return Reached(events.Append(new RealtimeEvent(RealtimeKind.ChatChanged, chat, [chat])), "a read");
             }
             PushPhone Phone() => health.Status(true, registry, [new("phone", "Pixel", DateTimeOffset.UtcNow, null)]).Phones!.Single();
@@ -1179,6 +1364,7 @@ internal static class PushChecks
     {
         public readonly ConcurrentDictionary<string, ChatSummary> Arrivals = new(StringComparer.Ordinal);
         public readonly ConcurrentDictionary<string, ServiceMute> Mutes = new(StringComparer.Ordinal);
+        public readonly ConcurrentDictionary<string, DateTimeOffset> Reads = new(StringComparer.Ordinal);
         private int asked;
         public int Asked => Volatile.Read(ref asked);
         public async Task<ChatSummary> GetChatAsync(string chatId, CancellationToken cancellationToken = default)
@@ -1186,6 +1372,7 @@ internal static class PushChecks
             Interlocked.Increment(ref asked);
             if (Arrivals.TryGetValue(chatId, out var arrival)) return arrival;
             var chat = await inner.GetChatAsync(chatId, cancellationToken);
+            if (Reads.TryGetValue(chatId, out var read)) chat = chat with { ReadUpTo = read };
             return Mutes.TryGetValue(chatId, out var mute) ? chat with { ServiceMute = mute } : chat;
         }
         public Task<Page<ChatSummary>> GetChatsAsync(string? olderThan = null, CancellationToken cancellationToken = default) => inner.GetChatsAsync(olderThan, cancellationToken);
