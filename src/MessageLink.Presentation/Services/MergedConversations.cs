@@ -1,5 +1,6 @@
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Backend;
+using MessageLink.Core.Services;
 
 namespace MessageLink.Presentation.Services;
 
@@ -451,6 +452,14 @@ public sealed partial class MergedConversations
     public IReadOnlyList<string> SearchMemberIds(string person) => groups.Where(g => MessageSearch.WordsMatch(g.Title, person) ||
             Members(g.Id).Any(m => MessageSearch.WordsMatch(m.Title, person) || m.Participants.Any(p => p.IsSelf != true && MessageSearch.WordsMatch(p.DisplayName, person))))
         .SelectMany(g => Members(g.Id)).Select(m => m.Id).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+    /// <summary>The merged rows a search for a name finds by the name each merge was given, over the members a search may show: the list's
+    /// own row can be a blocked member's words.</summary>
+    public IReadOnlyList<ChatSummary> SearchNames(SearchRequest request) =>
+        [.. from g in groups
+            where IsMerged(g.Id) && MessageSearch.WordsMatch(g.Title, request.Query)
+            let members = Members(g.Id).Where(m => !m.IsSpam).ToArray()
+            where members.Any(m => MessageSearch.MatchesChat(m, request))
+            select Summary(g, null, members, Now())];
 
     /// <param name="shown">The messages the window shows for the merge, saved history included: the choice counts from past them (<see cref="ChoiceTime"/>).</param>
     public Task RememberSendingRouteAsync(string id, string chatId, IEnumerable<ChatMessage>? shown = null)
