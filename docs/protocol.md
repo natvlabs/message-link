@@ -125,7 +125,7 @@ status and an empty body, and the connection closes.
 | --- | --- |
 | `400` | Not a WebSocket upgrade, or the request carries `Origin`. |
 | `401` | No token, a token the server does not know, or a wrong pairing code. The response carries `WWW-Authenticate: Bearer`. |
-| `403` | A request to join from outside the server's home network. |
+| `403` | A request to join that comes neither from the server's home network nor from one of its owner's devices on Tailscale. |
 | `404` | Any path other than `/v1/socket`, or a query string. |
 | `409` | A request to join while the server has no page ready to answer it. |
 | `429` | A pairing code or a request to join tried too soon after another. The code is still good; try later. Also any request to join while the server's owner has them turned off (see below). |
@@ -161,8 +161,10 @@ and token and closes the connection. No other method is served on such a connect
 | `deviceId` | string | yes | The device's id on this server. |
 | `token` | string | yes | The device's token, in text form. This is the only time it crosses the wire; the server keeps only a hash. |
 
-A wrong, used or expired code is refused, either as a `401` at the door or as `forbidden` from `pair.claim`. The
-client MUST keep the token where only it can read it, and MUST NOT log it.
+A wrong, used or expired code is refused, either as a `401` at the door or as `forbidden` from `pair.claim`. A server
+with no room for another device also answers `forbidden`. Only the refused code's message names the "pairing code", and
+clients tell the two apart by that. The server uses up the code when it admits the connection, which the client learns
+from the upgrade: after that, a claim that fails for any reason needs a new code. The client MUST keep the token where only it can read it, and MUST NOT log it.
 
 ### Asking to join
 

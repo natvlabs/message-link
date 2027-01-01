@@ -7,6 +7,7 @@ using MessageLink.Client;
 using MessageLink.Core.Services;
 using MessageLink.Server;
 using MessageLink.Protocol;
+using DeviceRegistry = MessageLink.Server.Network.DeviceRegistry;
 using JoinRequests = MessageLink.Server.Network.JoinRequests;
 using static NetworkRig;
 using static TestKit;
@@ -22,6 +23,7 @@ internal static class ServerSetupChecks
         await SavedSettingsAsync();
         Resolving();
         await ConnectingAsync();
+        await CodeSpentAsync();
         await JoiningAsync();
         await LaunchModeAsync();
         Pages();
@@ -206,6 +208,50 @@ internal static class ServerSetupChecks
             && !line.Contains(server.Socket.Port.ToString(), StringComparison.Ordinal)), "a log line names the server");
         Check(log.Count("^server setup connect outcome=connected$") == 2 && log.Count("^server setup connect outcome=tooold$") == 3 && log.Count("^server setup connect outcome=coderefused$") == 1, string.Join(" | ", log.All));
         Console.WriteLine("PASS Connect pairs once and checks the server before saving anything: bad input, a wrong code, another fingerprint, a stopped server and a server too old each leave nothing saved and have a sentence of their own; the code is never kept or logged");
+    }
+
+    // The server took the code and the PC still didn't join: a full device list and a lost connection each say what
+    // happened and to make a new code, never that the code was wrong or the address is.
+    private static async Task CodeSpentAsync()
+    {
+        using var pc = new Pc();
+        var spy = new SpyProtector();
+        var log = new Lines();
+        const string Interrupted = "Message Link reached the server, but joining didn't finish. Make a new pairing code on the server's page, then try again.";
+        await using (var full = new Server())
+        {
+            await full.StartAsync();
+            for (var i = 0; i < DeviceRegistry.MaxDevices; i++) Check(await full.Host.Devices.AddAsync("Device " + i) is not null);
+            var turnedAway = await ConnectAsync(pc, spy, log, $"wss://127.0.0.1:{full.Socket.Port}", Convert.ToHexStringLower(full.Pin), full.Host.IssuePairingCode());
+            Check(turnedAway.Sentence == "The server has reached its limit of devices. Remove one you no longer use on the server's page, then make a new pairing code and try again.", turnedAway.Sentence);
+        }
+        await using (var closing = new MlinkConnectionChecks.Upgrading(refuseVersion: false))
+        {
+            var lost = await ConnectAsync(pc, spy, log, $"wss://127.0.0.1:{closing.Port}", closing.Fingerprint, "ABCDE-FGHJK");
+            Check(closing.Upgrades == 1 && lost.Sentence == Interrupted, lost.Sentence);
+        }
+        // Paired, and lost at the check after it: this PC is already on the server's list with its key kept, so it is never
+        // told to make a new code, which would list it twice. A try with no code goes on with that key.
+        using (var pairedPc = new Pc())
+        await using (var server = new Server())
+        {
+            await server.StartAsync();
+            var (said, store, token, binding) = (new Lines(), new SavedServerStore(Folder(pairedPc.Root), spy), TokenOf(pairedPc, spy), BindingOf(pairedPc, spy));
+            var (address, fingerprint) = ($"wss://127.0.0.1:{server.Socket.Port}", Convert.ToHexStringLower(server.Pin));
+            var lost = await ServerSetup.ConnectAsync(address, fingerprint, server.Code(), store, token, binding, "0.0.0-test", "Test PC", said.Add,
+                claim: async (code, ct) => (await NetworkEndpoint.ClaimAsync(server.Socket, server.Pin, code, "Test PC", "0.0.0-test", ct)).Token, limit: Patience,
+                dial: (_, _) => throw new IOException("lost"));
+            Check(lost.Outcome == ConnectOutcome.NotReached && !lost.Sentence.Contains("code", StringComparison.Ordinal) && await token.ReadAsync() is not null, lost.Sentence);
+            Check((await ConnectAsync(pairedPc, spy, said, address, fingerprint, null)).Connected && server.Host.Devices.Count == 1, "the kept key was not used, or the PC was listed twice");
+        }
+        // A server that goes quiet can outlast the whole wait: opening the connection has a shorter limit of its own, so
+        // it was open by then.
+        var quiet = await ServerSetup.ConnectAsync("127.0.0.1:1", Pin, "ABCDE-FGHJK", new SavedServerStore(Folder(pc.Root), spy), TokenOf(pc, spy), BindingOf(pc, spy), "0.0.0-test", "Test PC", log.Add,
+            claim: async (_, token) => { await Task.Delay(Timeout.Infinite, token); return []; }, limit: TimeSpan.FromMilliseconds(50));
+        Check(quiet.Sentence == Interrupted, quiet.Sentence);
+        Check(await new SavedServerStore(Folder(pc.Root), spy).ReadAsync() is null && !File.Exists(TokenOf(pc, spy).Path), "a connect that didn't finish saved something");
+        Check(log.Count("^server setup connect outcome=full$") == 1 && log.Count("^server setup connect outcome=interrupted$") == 2, string.Join(" | ", log.All));
+        Console.WriteLine("PASS A code the server took without letting this PC in is said as what happened, a full device list or a connection that was lost, each with a new code as the next step, and saves nothing");
     }
 
     private static async Task JoiningAsync()

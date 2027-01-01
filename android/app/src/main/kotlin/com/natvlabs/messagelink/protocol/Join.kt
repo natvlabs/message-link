@@ -83,13 +83,18 @@ fun unhex(text: String): ByteArray? = text.filter { it != ':' && it != ' ' }.tak
     ?.chunked(2)?.map { it.toIntOrNull(16)?.toByte() ?: return null }?.toByteArray()
 
 /** Why joining with a server's code ([CodePairing]) ended without a device. */
-sealed class PairFailure(message: String) : Exception(message) {
+sealed class PairFailure(message: String, cause: Throwable? = null) : Exception(message, cause) {
     /** The server turned the pairing code away: used already, past its ten minutes, or replaced by a newer one. */
     class CodeRefused : PairFailure("The server did not accept the pairing code.")
     /** Codes were tried too recently; the code is not spent, and a try in a moment may work. */
     class Paced : PairFailure("The server asked to wait before trying the code again.")
-    /** The server took the code but could not add the phone (its device list full, or its file not saved). */
-    class Full : PairFailure("The server could not add this phone.")
+    /** The server took the code but has no room for another device. */
+    class Full : PairFailure("The server has as many devices as it keeps.")
+    /**
+     * Anything else after the server took the code: the connection ended, the server went quiet or couldn't add the phone, or its answer couldn't be read. The
+     * code is spent, whether or not the phone was added.
+     */
+    class Interrupted(cause: Throwable? = null) : PairFailure("Pairing didn't finish after the server took the code.", cause)
 }
 
 /**
@@ -98,7 +103,7 @@ sealed class PairFailure(message: String) : Exception(message) {
  * server's own page. A certificate other than the pinned one ends the TLS handshake before the code is written ([OpenFailure.WrongCertificate]).
  */
 object CodePairing {
-    /** Pairs with [address] as [deviceName]; [keep] keeps the device before this returns. Throws [PairFailure], [OpenFailure] or [ConnectionLost]. */
+    /** Pairs with [address] as [deviceName]; [keep] keeps the device before this returns. Throws [PairFailure] or [OpenFailure]. */
     suspend fun pair(address: ServerAddress, pin: ByteArray, code: String, deviceName: String, app: String, keep: suspend (JoinedDevice) -> Unit): JoinedDevice {
         val connection = try {
             Connection.open(address, pin, Admission.Pair(code), app)
@@ -108,19 +113,28 @@ object CodePairing {
                 429 -> PairFailure.Paced()
                 else -> e
             }
+        } catch (e: OpenFailure.Unreachable) {
+            throw if (e.upgraded) PairFailure.Interrupted(e) else e
+        } catch (e: ConnectionLost) {
+            throw PairFailure.Interrupted(e)
         }
         try {
             val claimed = try {
                 withTimeout(Connection.OPEN_SECONDS * 1000) {
                     connection.call(Methods.PairClaim, paramsOf(PairClaimParams(code, deviceName)), PairClaimed.serializer())
                 }
-            } catch (e: TimeoutCancellationException) { throw ConnectionLost("The server did not answer in time.") }
+            } catch (e: TimeoutCancellationException) { throw PairFailure.Interrupted(e) }
+            catch (e: ConnectionLost) { throw PairFailure.Interrupted(e) }
             catch (e: ServerRefused) {
-                // The door already checked the code: a refusal now is a full device list (PairingSession), or a code that no longer matched.
-                throw if (e.error.code == ErrorCodes.Forbidden && e.error.message.contains("pairing code", ignoreCase = true)) PairFailure.CodeRefused() else PairFailure.Full()
-            }
+                // The door already checked the code: forbidden now is a full device list (PairingSession), or a code that no longer matched.
+                throw when {
+                    e.error.code != ErrorCodes.Forbidden -> PairFailure.Interrupted(e)
+                    e.error.message.contains("pairing code", ignoreCase = true) -> PairFailure.CodeRefused()
+                    else -> PairFailure.Full()
+                }
+            } catch (e: IllegalArgumentException) { throw PairFailure.Interrupted(e) } // An answer that couldn't be read.
             val token = Tokens.decode(claimed.token)
-            if (token == null || claimed.deviceId.isEmpty()) throw PairFailure.Full()
+            if (token == null || claimed.deviceId.isEmpty()) throw PairFailure.Interrupted()
             val joined = JoinedDevice(claimed.deviceId, token, pin.copyOf(), connection.node)
             keep(joined)
             return joined

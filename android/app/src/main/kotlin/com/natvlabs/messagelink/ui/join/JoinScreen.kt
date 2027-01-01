@@ -127,7 +127,7 @@ internal object JoinWords {
         is JoinFailure.Declined -> "The server's owner turned the request away."
         is JoinFailure.Expired -> "Nobody approved the request within 10 minutes. Wait 5 minutes, then ask again when someone can approve it."
         is JoinFailure.NotOffered -> when {
-            e.notHome -> "The server takes requests to join only from its home network. Ask from there."
+            e.notHome -> "The server takes requests to join only from its home network or through Tailscale. Ask from there, or scan your server's code instead."
             e.noApprover -> "Nobody can approve a request on this server yet. Set a password for its page."
             e.paused -> "Requests to join are turned off on this server. Turn them on under Devices on the server's page, or scan your server's code instead."
             else -> "This server can't take requests to join. Update the server."
@@ -147,13 +147,23 @@ internal object JoinWords {
         is PairFailure.CodeRefused -> "Your server didn't take this code: it was used already, or it's more than 10 minutes old. Show a new code on your server, then scan it again."
         is PairFailure.Paced -> "Your server asked to wait a moment before another try. Try again in a minute."
         is PairFailure.Full -> "Your server has reached its limit of devices. Remove one you no longer use on the server's page, then scan a new code."
+        is PairFailure.Interrupted -> "Message Link reached your server, but joining didn't finish. Show a new code on your server, then scan it again."
         is OpenFailure.WrongCertificate -> "The server that answered isn't the one in the code, so Message Link stopped and sent it nothing. Check that you scanned your own server's code."
         is OpenFailure.TooOld -> "This version of Message Link can't talk to that server. Update the server, then try again."
         is OpenFailure.Refused -> "Your server turned this phone away. Show a new code on your server, then scan it again."
-        is OpenFailure, is ConnectionLost ->
+        is OpenFailure ->
             if (byAddress) "Message Link couldn't reach your server at its home address. Check that this phone is on the same network as the server, and that the server is running."
             else tailnetWords(e) ?: "Message Link couldn't reach your server through Tailscale. Check that the server is running and its Tailscale is on."
         else -> "Joined, but this phone couldn't save the server's details. Show a new code on your server, then scan it again."
+    }
+
+    /** Whether trying the same code again can't help, by either route: the server turned it away or took it, or another server answered. */
+    fun needsNewCode(e: Throwable?) = codeSpent(e) || e is OpenFailure.WrongCertificate
+
+    /** Whether the code is used up or was refused: everything but an ending before the server took it. The other route can't help then either. */
+    fun codeSpent(e: Throwable?) = when (e) {
+        null, is PairFailure.Paced, is OpenFailure.Refused, is OpenFailure.Unreachable, is OpenFailure.WrongCertificate -> false
+        else -> true
     }
 
     private fun tailnetWords(e: Throwable): String? = when (tailnetReason(e)) {
@@ -342,28 +352,27 @@ fun JoinScreen(store: InboxStore, onBack: () -> Unit, onScan: () -> Unit) {
  * server's; then the person decides. [permissionProblem] is the screen's own (Android's permission refused).
  */
 @Composable
-private fun CodePanel(store: InboxStore, link: JoinLink, permissionProblem: String?, onJoin: (byAddress: Boolean) -> Unit, onScan: () -> Unit) {
+internal fun CodePanel(store: InboxStore, link: JoinLink, permissionProblem: String?, onJoin: (byAddress: Boolean) -> Unit, onScan: () -> Unit) {
     val name = link.tailnetName
     // Opening a link is not consent to pair: show its destination and wait for Join, even after Tailscale is ready.
     val byAddress = store.codeByAddress
     val failure = store.joinFailure
-    val needsNewCode = failure is PairFailure.CodeRefused || failure is PairFailure.Full || failure is OpenFailure.WrongCertificate
+    val needsNewCode = JoinWords.needsNewCode(failure)
     val error = permissionProblem ?: store.joinFailure?.let { JoinWords.codeFailure(it, byAddress) }
     Text(JoinWords.CodeIntro, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    if (!byAddress && name != null) {
-        Text(JoinWords.joiningAt(link.tailnetAddress!!), style = MaterialTheme.typography.bodyLarge)
+    (if (byAddress) link.address else link.tailnetAddress)?.let { Text(JoinWords.joiningAt(it), style = MaterialTheme.typography.bodyLarge) }
+    if (needsNewCode) {
+        error?.let { Problem(it) }
+        Actions { Button(onClick = { store.cancelCode(); onScan() }, modifier = Modifier.testTag("join.code.rescan")) { Text(JoinWords.ScanAgain) } }
+    } else if (!byAddress && name != null) {
         LaunchedEffect(link) { if (store.tailnet == TailnetStep.Idle && PhoneTailnet.known) store.followTailnet(name, signIn = false) }
         TailscalePanel(store, store.tailnet, name, onServerName = {}, error = error, onAsk = { onJoin(false) }, serverUser = link.tailscaleUser, code = true)
     } else {
-        val at = link.address
-        if (at != null) Text(JoinWords.joiningAt(at), style = MaterialTheme.typography.bodyLarge)
         error?.let { Problem(it) }
-        if (!needsNewCode) Actions { Button(onClick = { onJoin(true) }, modifier = Modifier.testTag("join.code.retry")) { Text(if (failure == null) JoinWords.Join else JoinWords.TryAgain) } }
+        Actions { Button(onClick = { onJoin(true) }, modifier = Modifier.testTag("join.code.retry")) { Text(if (failure == null) JoinWords.Join else JoinWords.TryAgain) } }
     }
-    // Trying the same code again cannot help: the server turned it away, or the code was another server's.
-    if (needsNewCode) Actions { Button(onClick = { store.cancelCode(); onScan() }, modifier = Modifier.testTag("join.code.rescan")) { Text(JoinWords.ScanAgain) } }
     Column(Modifier.offset(x = (-12).dp)) {
-        if (name != null && link.address != null) TextButton(onClick = { store.codeByAddress = !byAddress; store.refuseJoin(null) }, modifier = Modifier.testTag("join.code.switch")) {
+        if (name != null && link.address != null && !JoinWords.codeSpent(failure)) TextButton(onClick = { store.codeByAddress = !byAddress; store.refuseJoin(null) }, modifier = Modifier.testTag("join.code.switch")) {
             Text(if (byAddress) JoinWords.UseTailscale else JoinWords.UseHomeAddress)
         }
         TextButton(onClick = { store.cancelCode() }, modifier = Modifier.testTag("join.code.cancel")) { Text(JoinWords.Cancel) }

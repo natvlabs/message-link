@@ -1,7 +1,3 @@
-using System.Net.Http;
-using System.Net.Sockets;
-using System.Net.WebSockets;
-using System.Security.Authentication;
 using MessageLink.App.Services;
 using MessageLink.Client;
 using MessageLink.Core.Backend;
@@ -65,21 +61,26 @@ internal static class Joining
                 chosen = socket;
                 break;
             }
+            catch (PairingRefusedException refused) when (refused.Full)
+            {
+                return Said("The server has reached its limit of devices. Remove one you no longer use on the server's page, then make a new link and try again.", "full");
+            }
             catch (PairingRefusedException) { return Said("The server didn't accept that pairing code. Make a new one on the server's page and try again.", "refused"); }
             catch (PairingPacedException) { return Said("The server asked to wait before another try. Try again in a minute.", "paced"); }
             catch (CertificateMismatchException) { return Said("That isn't the server with this fingerprint. Copy the link from the server's page again.", "certificate"); }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return Said("Stopped.", "canceled"); }
-            catch (Exception failure) when (NeverUpgraded(failure)) { }
             catch (BackendException refused) when (refused is { Failure: BackendFailure.InvalidResponse, Message: ProtocolClient.VersionSentence })
             {
                 return Said($"This version of Message Link can't talk to {JoinedServer.NameOf(socket)}. Update Message Link or the server, then make a new link on the server's page and join again.",
                     "version");
             }
-            catch (Exception failure)
+            catch (PairingInterruptedException failure)
             {
-                context.Log($"mlink join flow=code failed type={failure.GetType().Name}");
+                context.Log($"mlink join flow=code failed type={failure.InnerException?.GetType().Name}");
                 return Said($"Message Link reached {JoinedServer.NameOf(socket)}, but joining didn't finish. Make a new link on the server's page, then try again.", "interrupted");
             }
+            // The code was never presented to a server that took it: the next address.
+            catch (Exception) { }
         }
         if (chosen is null || token is null)
             return Said($"Message Link couldn't reach {JoinedServer.NameOf(sockets[0])}. Check the address, and that the server is running.", "unreachable");
@@ -182,7 +183,7 @@ internal static class Joining
         JoinNotOfferedException { NoApprover: true } =>
             ("Nobody can approve a request on this server yet. Set a password for its page, or use the join link from the server's page instead.", "no_approver"),
         JoinNotOfferedException { NotHome: true } =>
-            ("The server takes requests to join only from its home network. Ask from there, or use the join link from the server's page instead.", "not_home"),
+            ("The server takes requests to join only from its home network or through Tailscale. Ask from there, or use the join link from the server's page instead.", "not_home"),
         JoinNotOfferedException { Paused: true } =>
             ("Requests to join are turned off on this server. Turn them on under Devices on the server's page, or use the join link from that page instead.", "paused"),
         BackendException { Failure: BackendFailure.InvalidResponse, Message: ProtocolClient.VersionSentence } =>
@@ -202,12 +203,6 @@ internal static class Joining
         var replaced = previous is not null && previous.ServerId != server.ServerId ? $", in place of {previous.Name}" : "";
         return $"Joined {server.Name}{replaced}." + (thenOpening ? "" : " Run mlink to open your conversations.");
     }
-
-    // What failed before the server's upgrade answered: the connection, TLS or the time to open it (NetworkEndpoint's own IOException for a socket that took too
-    // long). The code was never presented to a server that took it. Everything after the upgrade fails as the protocol client's own exceptions, a reply that
-    // could not be read, or its time running out.
-    private static bool NeverUpgraded(Exception failure) => failure is WebSocketException or HttpRequestException or SocketException or AuthenticationException
-        || failure.GetType() == typeof(IOException);
 
     /// <summary>
     /// Removes what this terminal kept of a server it no longer uses (its copy of the shared rows: names, saved messages, settings): the server's folder under

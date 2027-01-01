@@ -72,7 +72,8 @@ sealed interface Admission {
 sealed class OpenFailure(message: String, cause: Throwable? = null) : java.io.IOException(message, cause) {
     class Refused(val status: Int, val word: String? = null) : OpenFailure("The server refused the connection ($status).")
     class WrongCertificate : OpenFailure("The server's certificate is not the one this phone trusts.")
-    class Unreachable(cause: Throwable?) : OpenFailure("The server could not be reached.", cause)
+    /** [upgraded] the server answered the upgrade (and so took a pairing code it carried), then never said hello. */
+    class Unreachable(cause: Throwable?, val upgraded: Boolean = false) : OpenFailure("The server could not be reached.", cause)
     class TooOld(val error: ProtocolError?) : OpenFailure("The server does not speak this version of the protocol.")
 }
 
@@ -328,8 +329,11 @@ class Connection internal constructor(
             }.build()
             val inbox = Inbox()
             val opened = CompletableDeferred<WebSocket>()
+            // Apart from [opened], which a failure completes too: whether the server answered the upgrade.
+            val upgraded = java.util.concurrent.atomic.AtomicBoolean()
             val socket = client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    upgraded.set(true)
                     opened.complete(webSocket)
                 }
 
@@ -376,8 +380,9 @@ class Connection internal constructor(
                 }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 socket.cancel()
-                inbox.end(OpenFailure.Unreachable(e))
-                throw OpenFailure.Unreachable(e)
+                val failure = OpenFailure.Unreachable(e, upgraded = upgraded.get())
+                inbox.end(failure)
+                throw failure
             } catch (e: Throwable) {
                 socket.cancel()
                 inbox.end(e)
