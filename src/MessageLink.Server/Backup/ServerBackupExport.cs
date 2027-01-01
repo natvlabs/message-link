@@ -24,7 +24,7 @@ namespace MessageLink.Server.Backup;
 internal static class ServerBackupExport
 {
     public static ServerBackupManifest Write(Stream payload, ServerBackupPaths paths, IStateProtector protector, BackupSettingsPart settings,
-        IEnumerable<MessengerHistoryPage>? messenger, string? leftOut, string app, DateTimeOffset created, CancellationToken cancellationToken, IReadOnlyDictionary<string, IServerBackupMessenger>? additionalMessenger = null, ServerBackupProgress? progress = null)
+        IEnumerable<MessengerHistoryPage>? messenger, string? leftOut, string app, DateTimeOffset created, CancellationToken cancellationToken, IReadOnlyDictionary<string, IServerBackupMessenger>? additionalMessenger = null, ServerBackupProgress? progress = null, Func<string, bool>? photoExpires = null)
     {
         ServerBackupManifest manifest;
         using (var zip = new ZipArchive(payload, ZipArchiveMode.Create, leaveOpen: true))
@@ -44,7 +44,7 @@ internal static class ServerBackupExport
             progress?.Enter(ServerBackupSteps.Archive);
             writing.PutJson(ServerBackupArchive.ArchiveEntry, ArchiveBackup.Export(writing, paths.Archive, ServerBackupArchive.Parts.Archive, paths.Snapshots, progress));
             progress?.Enter(ServerBackupSteps.Photos);
-            PhotosBackup.Export(writing, paths.Photos, paths.Snapshots);
+            PhotosBackup.Export(writing, paths.Photos, paths.Snapshots, photoExpires);
             // Messenger's history last: the helper's pages, as a PC backup holds them.
             progress?.Enter(ServerBackupSteps.Messenger);
             var summary = messenger is null ? null : MessengerBackup.Export(writing, messenger);

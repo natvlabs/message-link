@@ -188,6 +188,7 @@ func (s *store) applyShares(tbl *table.LSTable, note, card func(int64, string)) 
 				}
 			}
 			// A repeated refresh must not duplicate cards; late CTA rows must update even an already pictured card.
+			candidate.gif = s.gifs[candidate.id]
 			if old := s.media[candidate.id]; old == nil || *old != *candidate.attachment {
 				s.attach(key.message, candidate.attachment)
 				note(key.thread, key.message)

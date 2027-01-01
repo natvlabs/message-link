@@ -65,6 +65,7 @@ import (
 //	                                "preview", "playable", "previewSource", "link", "description", "actionTitle"}],
 //	               "reactions": [{"actor", "emoji"}]}],
 //	 "receipts":  [{"thread", "contact", "read", "readFrom", "readAt", "delivered"}],
+//	 "expiring":  [{"message", "media", "gif"}],
 //	 "next": the cursor for the following page, "" on the last,
 //	 "exported": the same counts as expected plus unreadable and oversized, on the last page only}
 //
@@ -75,6 +76,10 @@ import (
 // positions (receiptstore.go): the encrypted connection reports each one once, so they exist nowhere else either. A
 // build that predates them ignores the section, as it does a message's "edits" (how many edits its words carry), and a
 // page written before "edits" was in it reads as none counted.
+//
+// A message marked "expires" comes without its pictures, and "expiring" is everything known to expire (expiry.go), by id
+// alone: the server backed up beside it can hold a copy. It is last and read from what is known by then, so a limit that
+// came during the export is in it.
 //
 // Deliberately not in it: e2ee.db (the device identity and Signal sessions — restored anywhere else they clone this
 // computer's device), encrypted.on, the session and its cookies, the archive walk markers, the store's own rebuild
@@ -161,6 +166,7 @@ const (
 	sectionDeletions
 	sectionMessages
 	sectionReceipts
+	sectionExpiring
 	sectionCount
 )
 
@@ -190,6 +196,11 @@ type backupThread struct {
 	MuteUntil       int64    `json:"muteUntil,omitempty"`
 	Joined          bool     `json:"joined,omitempty"`
 	CutOrdinary     int64    `json:"cutOrdinary,omitempty"`
+	// Whether messages disappear in it (expiry.go).
+	Disappearing      bool  `json:"disappearing,omitempty"`
+	DisappearingSince int64 `json:"disappearingSince,omitempty"`
+	Timer             bool  `json:"timer,omitempty"`
+	TimerAt           int64 `json:"timerAt,omitempty"`
 }
 
 type backupMapping struct {
@@ -234,6 +245,18 @@ type backupAttachment struct {
 	Link          string `json:"link,omitempty"`
 	Description   string `json:"description,omitempty"`
 	ActionTitle   string `json:"actionTitle,omitempty"`
+	gif           bool
+}
+
+func (b *backupMedia) attachment() *attachment {
+	return &attachment{id: b.ID, name: b.Name, mime: b.Mime, size: b.Size, width: b.Width, height: b.Height, video: b.Video,
+		animated: b.Animated, link: b.Link, picture: b.Kind == "image"}
+}
+
+func (b *backupAttachment) attachment() *attachment {
+	return &attachment{id: b.ID, name: b.Name, mime: b.Mime, size: b.Size, width: b.Width, height: b.Height, video: b.Video,
+		animated: b.Animated, source: b.Source, preview: b.Preview, playable: b.Playable, link: b.Link, description: b.Description,
+		actionTitle: b.ActionTitle, gif: b.gif}
 }
 
 type backupReaction struct {
@@ -242,22 +265,26 @@ type backupReaction struct {
 }
 
 type backupMessage struct {
-	ID          string             `json:"id"`
-	Thread      int64              `json:"thread,string"`
-	Sender      int64              `json:"sender,string"`
-	Body        string             `json:"body,omitempty"`
-	Reply       string             `json:"reply,omitempty"`
-	At          int64              `json:"at"`
-	Encrypted   bool               `json:"encrypted,omitempty"`
-	AIUpdatedAt int64              `json:"aiUpdatedAt,omitempty"`
-	EditedAt    int64              `json:"editedAt,omitempty"`
-	Edits       int64              `json:"edits,omitempty"`
-	CardText    string             `json:"cardText,omitempty"`
-	Notice      bool               `json:"notice,omitempty"`
+	ID          string `json:"id"`
+	Thread      int64  `json:"thread,string"`
+	Sender      int64  `json:"sender,string"`
+	Body        string `json:"body,omitempty"`
+	Reply       string `json:"reply,omitempty"`
+	At          int64  `json:"at"`
+	Encrypted   bool   `json:"encrypted,omitempty"`
+	AIUpdatedAt int64  `json:"aiUpdatedAt,omitempty"`
+	EditedAt    int64  `json:"editedAt,omitempty"`
+	Edits       int64  `json:"edits,omitempty"`
+	CardText    string `json:"cardText,omitempty"`
+	Notice      bool   `json:"notice,omitempty"`
+	// Its photos expire and are not here (expiry.go). A build without this reads the rest.
+	Expires     bool               `json:"expires,omitempty"`
 	Media       []backupMedia      `json:"media,omitempty"`
 	Share       []byte             `json:"share,omitempty"`
 	Attachments []backupAttachment `json:"attachments,omitempty"`
 	Reactions   []backupReaction   `json:"reactions,omitempty"`
+	// The ids of the pictures withholdPictures took out.
+	withheld []string
 }
 
 // One person's kept positions in one encrypted conversation: how far they have read, the position that reading moved
@@ -318,6 +345,7 @@ type backupPageOut struct {
 	Deletions []json.RawMessage `json:"deletions,omitempty"`
 	Messages  []json.RawMessage `json:"messages,omitempty"`
 	Receipts  []json.RawMessage `json:"receipts,omitempty"`
+	Expiring  []json.RawMessage `json:"expiring,omitempty"`
 	Next      string            `json:"next"`
 	Exported  *backupTally      `json:"exported,omitempty"`
 }
@@ -334,6 +362,7 @@ type backupPageIn struct {
 	Deletions []backupDeletion `json:"deletions"`
 	Messages  []backupMessage  `json:"messages"`
 	Receipts  []backupReceipt  `json:"receipts"`
+	Expiring  []expiringPhoto  `json:"expiring"`
 }
 
 // One export or import step at a time, and the export in progress if there is one.
@@ -343,9 +372,12 @@ type backupState struct {
 }
 
 type backupExport struct {
-	id       string
-	path     string
-	db       *sql.DB
+	id   string
+	path string
+	db   *sql.DB
+	// The live conversations: a limit can come after the snapshot was taken (expiry.go).
+	chats    *store
+	expiring []expiringPhoto
 	account  string
 	page     int
 	idle     *time.Timer
@@ -491,6 +523,7 @@ func (a *adapter) backupExport(ctx context.Context, params json.RawMessage) (any
 		if export, code = openExport(ctx, kept, account); code != "" {
 			return nil, code
 		}
+		export.chats = a.chats
 		a.backup.current = export
 		// Judged by when a page was last read rather than by the timer alone: a timer that fires while a page is being
 		// read waits for the lock, and must not then throw away the export that page just used.
@@ -751,8 +784,10 @@ func (e *backupExport) nextPage(ctx context.Context, section int, after int64) (
 					page.Deletions = append(page.Deletions, unit.data)
 				case sectionMessages:
 					page.Messages = append(page.Messages, unit.data)
-				default:
+				case sectionReceipts:
 					page.Receipts = append(page.Receipts, unit.data)
+				default:
+					page.Expiring = append(page.Expiring, unit.data)
 				}
 			}
 			e.exported.add(unit.tally)
@@ -776,6 +811,9 @@ func (e *backupExport) nextPage(ctx context.Context, section int, after int64) (
 func (e *backupExport) batch(ctx context.Context, section int, after int64) ([]backupUnit, bool, error) {
 	if section == sectionMessages {
 		return e.messageBatch(ctx, after)
+	}
+	if section == sectionExpiring {
+		return e.expiringBatch(after)
 	}
 	queries := map[int]string{
 		sectionContacts:  `SELECT rowid, id, name, picture FROM thread_contact WHERE rowid > ? ORDER BY rowid LIMIT ?`,
@@ -839,6 +877,23 @@ func (e *backupExport) batch(ctx context.Context, section int, after int64) ([]b
 	return units, len(units) < backupBatch, rows.Err()
 }
 
+// What is known to expire, counted from 1 in a list taken once, so that a page asked for again is the same.
+func (e *backupExport) expiringBatch(after int64) ([]backupUnit, bool, error) {
+	if e.expiring == nil {
+		e.expiring = e.chats.knownExpiring()
+	}
+	var units []backupUnit
+	for index, known := range e.expiring[min(int(after), len(e.expiring)):] {
+		if index == backupBatch {
+			return units, false, nil
+		}
+		unit := backupUnit{rowid: after + int64(index) + 1}
+		unit.encode(known, backupTally{})
+		units = append(units, unit)
+	}
+	return units, true, nil
+}
+
 func threadForBackup(saved savedThread) backupThread {
 	people := make([]string, 0, len(saved.Participants))
 	for id := range saved.Participants {
@@ -848,7 +903,8 @@ func threadForBackup(saved savedThread) backupThread {
 	return backupThread{Key: saved.Key, Name: saved.Name, Picture: saved.Picture, Folder: saved.Folder, Snippet: saved.Snippet,
 		Kind: int64(saved.Kind), Participants: people, Activity: saved.Activity, ReadAt: saved.ReadAt, AnchorAt: saved.AnchorAt,
 		AnchorID: saved.AnchorID, CannotReply: saved.CannotReply, Deleted: saved.Deleted, Unresolved: saved.Unresolved,
-		DeletedAt: saved.DeletedAt, PreviewOutgoing: saved.PreviewOutgoing, MuteUntil: saved.MuteUntil, Joined: saved.Joined, CutOrdinary: saved.CutOrdinary}
+		DeletedAt: saved.DeletedAt, PreviewOutgoing: saved.PreviewOutgoing, MuteUntil: saved.MuteUntil, Joined: saved.Joined, CutOrdinary: saved.CutOrdinary,
+		Disappearing: saved.Disappearing, DisappearingSince: saved.DisappearingSince, Timer: saved.Timer, TimerAt: saved.TimerAt}
 }
 
 // Messages not taken back, each with its files, share, attachments and reactions, so a page carries them together
@@ -900,6 +956,9 @@ func (e *backupExport) messageBatch(ctx context.Context, after int64) ([]backupU
 			held := parts[m.ID]
 			if held != nil {
 				m.Media, m.Share, m.Attachments, m.Reactions = held.Media, held.Share, held.Attachments, held.Reactions
+			}
+			if e.chats.messageExpiring(m.ID) {
+				e.chats.withholdPictures(&m)
 			}
 			counted := backupTally{Messages: 1, Media: len(m.Media), Attachments: len(m.Attachments), Reactions: len(m.Reactions),
 				Unreadable: unreadable[m.ID]}
@@ -1137,6 +1196,8 @@ type importPlan struct {
 	share       []byte
 	attachments map[string][][]byte
 	reactions   map[int64][]byte
+	// Whether it is known to expire, here or where the backup was made.
+	expires bool
 	// What actually went in, for putting back on screen.
 	inserted bool
 	// What its waiting take-backs came to, for memory to settle once the page is committed.
@@ -1149,6 +1210,13 @@ type importPlan struct {
 func (a *adapter) importPage(ctx context.Context, kept *messageStore, page *backupPageIn) (*backupImportResult, error) {
 	result := &backupImportResult{Page: page.Page}
 	sections := &result.Sections
+	for index := range page.Messages {
+		if m := &page.Messages[index]; a.chats.expiresOnImport(m) {
+			media, attachments := a.chats.withholdPictures(m)
+			sections.Media.Skipped += media
+			sections.Attachments.Skipped += attachments
+		}
+	}
 	plans, err := planImport(ctx, kept.db, page.Messages)
 	if err != nil {
 		return nil, err
@@ -1246,7 +1314,12 @@ func (a *adapter) importPage(ctx context.Context, kept *messageStore, page *back
 		if a.showImported(plan, shown) {
 			added = true
 		}
+		if plan.expires {
+			a.chats.expireImported(plan.message)
+		}
 	}
+	a.chats.adoptExpiring(page.Expiring)
+	a.withholdPhotos(ctx)
 	if added {
 		// Restored messages move a conversation's activity and preview, which belong in its identity row too.
 		if _, saved := kept.saveIdentityChecked(ctx, a.chats); !saved {
@@ -1533,6 +1606,12 @@ func (a *adapter) importMessage(ctx context.Context, tx *sql.Tx, plan *importPla
 			}
 		}
 	}
+	// Asked again here: its conversation can have come in this very page. What that finds goes with withholdPhotos.
+	if plan.expires = a.chats.expiresOnImport(m); plan.expires {
+		if err := markExpiresOn(ctx, tx, m.ID); err != nil {
+			return err
+		}
+	}
 	for _, reaction := range m.Reactions {
 		sealed, ok := plan.reactions[reaction.Actor]
 		if !ok || !plan.inserted {
@@ -1591,15 +1670,11 @@ func (a *adapter) showImported(plan *importPlan, shown *importChanges) bool {
 	}
 	changed := fresh
 	for _, item := range plan.addedMedia {
-		a.chats.attachSecure(plan.key, m.ID, item.At, &attachment{id: item.ID, name: item.Name, mime: item.Mime, size: item.Size,
-			width: item.Width, height: item.Height, video: item.Video, animated: item.Animated, link: item.Link},
-			&secureMedia{transport: item.Transport, kind: item.Kind})
+		a.chats.attachSecure(plan.key, m.ID, item.At, item.attachment(), &secureMedia{transport: item.Transport, kind: item.Kind})
 		changed = true
 	}
 	for _, item := range plan.addedAttachments {
-		a.chats.restoreAttachment(m.ID, &attachment{id: item.ID, name: item.Name, mime: item.Mime, size: item.Size, width: item.Width,
-			height: item.Height, video: item.Video, animated: item.Animated, source: item.Source, preview: item.Preview,
-			playable: item.Playable, link: item.Link, description: item.Description, actionTitle: item.ActionTitle}, item.PreviewSource)
+		a.chats.restoreAttachment(m.ID, item.attachment(), item.PreviewSource)
 		changed = true
 	}
 	if fresh && plan.addedShare {
@@ -1664,8 +1739,9 @@ func (s *store) adoptBackupIdentity(page *backupPageIn, result *backupImportResu
 		// An address this computer already pairs with another conversation is not a conversation of its own here.
 		if mapped, ok := s.hybrid[saved.Key]; ok && mapped != saved.Key {
 			// The messages of an ordinary one go into that other one (canonicalThread), as a pairing would join them.
-			if paired := s.threads[mapped]; paired != nil && paired.deletedAt == 0 && table.ThreadType(saved.Kind) == table.ONE_TO_ONE {
-				paired.joined = true
+			if paired := s.threads[mapped]; paired != nil {
+				paired.joined = paired.joined || paired.deletedAt == 0 && table.ThreadType(saved.Kind) == table.ONE_TO_ONE
+				paired.adoptTimer(saved.Timer, saved.TimerAt)
 			}
 			sections.Threads.Skipped++
 			continue
@@ -1686,6 +1762,8 @@ func (s *store) adoptBackupIdentity(page *backupPageIn, result *backupImportResu
 			current.muteUntil = saved.MuteUntil
 			current.joined = saved.Joined
 			current.cutOrdinary = saved.CutOrdinary
+			current.disappearing, current.disappearingSince = saved.Disappearing, saved.DisappearingSince
+			current.timer, current.timerAt = saved.Timer, saved.TimerAt
 			sections.Threads.Added++
 			if !saved.Deleted {
 				shown.chat(saved.Key)
@@ -1696,6 +1774,7 @@ func (s *store) adoptBackupIdentity(page *backupPageIn, result *backupImportResu
 		// One deleted here takes back nothing from before that, so nothing joins it.
 		current.joined = current.joined || saved.Joined && current.deletedAt == 0
 		current.cutOrdinary = max(current.cutOrdinary, saved.CutOrdinary)
+		current.adoptTimer(saved.Timer, saved.TimerAt)
 		// Deleted later than this computer knew: what the deletion covered goes here as well.
 		before := s.messages[saved.Key]
 		count, removed, outcome := s.forgetThreadThroughLocked(saved.Key, saved.DeletedAt, true)

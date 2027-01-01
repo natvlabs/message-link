@@ -21,7 +21,9 @@ namespace MessageLink.Presentation.Services;
 /// Settings > Storage clears the copies without unsaving anything; an account signing out, or Google Messages' data reset,
 /// takes that account's copies.</para>
 /// <para>Photos only: the picture of a link card, a sticker, a GIF and a video's still are not kept, and nor is a Google
-/// photo the phone has not downloaded in full yet (its "original" would be a thumbnail).</para>
+/// photo the phone has not downloaded in full yet (its "original" would be a thumbnail). Nor a photo its service says
+/// expires: the message stays saved without it, and a copy kept before that was known goes
+/// (<see cref="ForgetPhotosAsync"/>).</para>
 /// </remarks>
 public sealed class SavedPhotos(ISavedPhotoStore store, Func<IMediaReader?> reader, Action<string>? log = null)
 {
@@ -35,6 +37,8 @@ public sealed class SavedPhotos(ISavedPhotoStore store, Func<IMediaReader?> read
     // Each saved message's work, by reference, while it is queued or running. Unsaving takes it out and cancels it, and a
     // write lands only while its work is still the one here, checked inside the same turn (writes) that unsaving takes.
     private readonly Dictionary<string, Work> pending = new(StringComparer.Ordinal);
+    // Photos found to expire this run, under the lock on pending: one being read when that is said may not be written after.
+    private readonly HashSet<string> refused = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim writes = new(1, 1);
     private int started, outstanding;
     private TaskCompletionSource idle = Completed();
@@ -122,6 +126,23 @@ public sealed class SavedPhotos(ISavedPhotoStore store, Func<IMediaReader?> read
         return change;
     }
 
+    /// <summary>Their service says these photos expire: every copy goes, and none of one being read now is kept. The saved
+    /// messages stay.</summary>
+    public async Task<SavedPhotoChange> ForgetPhotosAsync(IReadOnlyCollection<MessageAttachment> photos)
+    {
+        var keys = photos.Select(PhotoKey).ToHashSet(StringComparer.Ordinal);
+        lock (pending) refused.UnionWith(keys);
+        await writes.WaitAsync();
+        SavedPhotoChange change;
+        try { change = await store.RemoveAsync(keys); }
+        finally { writes.Release(); }
+        if (change.Photos > 0) log?.Invoke($"saved photos forgotten reason=expires photos={change.Photos} kb={change.Bytes / 1024}");
+        return change;
+    }
+    /// <summary>Whether the photo under this <see cref="PhotoKey"/> was found to expire this run. Its copy can still be in
+    /// the store then, while removing it is tried again.</summary>
+    public bool Expires(string key) { lock (pending) return refused.Contains(key); }
+
     /// <summary>Settings > Storage: every kept copy goes and nothing is unsaved. A photo still being kept stops.</summary>
     public async Task<SavedPhotoChange> ClearAsync()
     {
@@ -162,7 +183,7 @@ public sealed class SavedPhotos(ISavedPhotoStore store, Func<IMediaReader?> read
 
     private async Task KeepAsync(Work work)
     {
-        int kept = 0, held = 0, failed = 0;
+        int kept = 0, held = 0, expiring = 0, failed = 0;
         long bytes = 0;
         var evicted = SavedPhotoChange.None;
         foreach (var photo in work.Photos)
@@ -178,19 +199,21 @@ public sealed class SavedPhotos(ISavedPhotoStore store, Func<IMediaReader?> read
             }
             finally { writes.Release(); }
             if (reader() is not { } media) { failed++; continue; }
-            byte[] data;
+            byte[]? data;
             using (var limit = CancellationTokenSource.CreateLinkedTokenSource(work.Cancel.Token))
             {
                 limit.CancelAfter(FetchLimit);
-                try { data = await media.ReadImageAsync(photo, limit.Token, inline: false); }
+                try { data = await media.ReadToKeepAsync(photo, limit.Token); }
                 catch (OperationCanceledException) when (work.Cancel.IsCancellationRequested) { break; }
                 // Read once: a photo that could not be had is left to its conversation, which asks again when it is drawn.
                 catch (Exception) { failed++; continue; }
             }
+            if (data is null) { expiring++; continue; }
             await writes.WaitAsync();
             try
             {
                 if (!Current(work)) break;
+                if (Expires(key)) { expiring++; continue; }
                 var result = await store.KeepAsync(work.Reference, key, work.Owner, data);
                 if (result.Kept) { kept++; bytes += data.Length; } else failed++;
                 evicted = new(evicted.References + result.Evicted.References, evicted.Photos + result.Evicted.Photos, evicted.Bytes + result.Evicted.Bytes);
@@ -198,7 +221,7 @@ public sealed class SavedPhotos(ISavedPhotoStore store, Func<IMediaReader?> read
             finally { writes.Release(); }
         }
         var outcome = Current(work) ? "done" : "stopped";
-        log?.Invoke($"saved photos kept outcome={outcome} photos={kept} held={held} failed={failed} kb={bytes / 1024}");
+        log?.Invoke($"saved photos kept outcome={outcome} photos={kept} held={held} expiring={expiring} failed={failed} kb={bytes / 1024}");
         if (evicted.Photos > 0) log?.Invoke($"saved photos evicted reason=budget photos={evicted.Photos} kb={evicted.Bytes / 1024}");
     }
 

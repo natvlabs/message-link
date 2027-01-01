@@ -185,7 +185,7 @@ internal sealed class SavedMessagesView : Grid
         var detailScroll = new ScrollViewer { Content = details, MaxHeight = 120, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Grid.SetRow(detailScroll, 4); Children.Add(detailScroll);
         // Photos are kept full size beside the message (SavedPhotos); videos, files and recordings stay with the service.
-        note.Text = "Saved with full-size copies of its photos. Other media stays in its source conversation.";
+        note.Text = "Saved with full-size copies of its photos, except ones that expire. Other media stays in its source conversation.";
         Grid.SetRow(note, 5); Children.Add(note);
         list.SelectionChanged += (_, _) => UpdateSelection();
         list.ContainerContentChanging += (_, args) =>

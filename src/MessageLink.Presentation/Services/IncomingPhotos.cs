@@ -21,7 +21,8 @@ namespace MessageLink.Presentation.Services;
 public sealed class IncomingPhotos(IMessagePeek messages, Func<MessageAttachment, CancellationToken, Task> warm,
     TimeProvider? clock = null, int capacity = 64, Func<string, string, CancellationToken, Task>? requestCard = null,
     Func<ChatMessage, bool>? wantsCard = null, Func<MessageAttachment, bool>? hasStill = null,
-    Func<MessageAttachment, CancellationToken, Task>? prepareClip = null, StillsAhead? stills = null)
+    Func<MessageAttachment, CancellationToken, Task>? prepareClip = null, StillsAhead? stills = null,
+    Func<MessageAttachment, CancellationToken, Task<bool>>? mayWarm = null)
 {
     private sealed record Work(string Chat, string Message, DateTimeOffset At, bool CaughtUp);
     private readonly TimeProvider time = clock ?? TimeProvider.System;
@@ -153,7 +154,11 @@ public sealed class IncomingPhotos(IMessagePeek messages, Func<MessageAttachment
                 prepared |= PhotoOrCard(photo);
                 // A slow or unavailable provider must not hold the background queue forever. No download retry:
                 // another metadata arrival or the ordinary visible loader can try again later.
-                if (picture is { } drawn) await AttemptAsync(attempt => warm(drawn, attempt), token);
+                // One the server may not keep would be downloaded for nobody, and again when it is opened.
+                if (picture is { } drawn) await AttemptAsync(async attempt =>
+                {
+                    if (mayWarm is null || await mayWarm(drawn, attempt)) await warm(drawn, attempt);
+                }, token);
                 if (clip && prepareClip is { } keep) await AttemptAsync(attempt => keep(photo, attempt), token);
             }
             if (!prepared && requestCard is not null && (wantsCard ?? WantsCard)(message) && FirstAsk(Key(item.Chat, item.Message)))

@@ -206,6 +206,34 @@ public sealed partial class SavedPhotoStore(string path, IStateProtector protect
         finally { gate.Release(); }
     }
 
+    public async Task<SavedPhotoChange> RemoveAsync(IReadOnlyCollection<string> photos, CancellationToken token = default)
+    {
+        await gate.WaitAsync(token);
+        try
+        {
+            return await Task.Run(() =>
+            {
+                if (!File.Exists(path)) return SavedPhotoChange.None;
+                var keys = Held();
+                string[] kept;
+                lock (keys) kept = [.. photos.Where(keys.Contains)];
+                if (kept.Length == 0) return SavedPhotoChange.None;
+                using var connection = Open(); using var transaction = connection.BeginTransaction();
+                using var command = connection.CreateCommand(); command.Transaction = transaction;
+                command.CommandText = "DELETE FROM refs WHERE photo=$photo";
+                var photoParameter = command.Parameters.Add("$photo", SqliteType.Text);
+                var references = 0;
+                foreach (var photo in kept) { photoParameter.Value = photo; references += command.ExecuteNonQuery(); }
+                command.Parameters.Clear();
+                var (gone, bytes) = Orphans(command);
+                transaction.Commit();
+                Forget(keys, command, gone);
+                return new SavedPhotoChange(references, gone.Count, bytes);
+            }, CancellationToken.None);
+        }
+        finally { gate.Release(); }
+    }
+
     public async Task<SavedPhotoChange> ForgetAsync(Func<string, bool> owner, CancellationToken token = default)
     {
         // The owners are read and opened outside the gate's long hold: there are as many as references, a few hundred.

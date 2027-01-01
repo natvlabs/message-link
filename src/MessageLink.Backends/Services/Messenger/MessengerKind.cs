@@ -25,7 +25,7 @@ internal sealed class MessengerKind(IStateProtector protector, MessengerBackend 
     public static MessengerBackend Of(ProviderAccounts.Account account) => account.Own<MessengerBackend>();
 
     public override ProviderAccounts.Account Make(ProviderAccounts.Registration row, ProviderAccountSlot slot) =>
-        new ProviderAccounts.Account<MessengerBackend>(row, slot, this, new(protector, slot, mediaCache) { MeasurePush = messenger.MeasurePush });
+        new ProviderAccounts.Account<MessengerBackend>(row, slot, this, new(protector, slot, mediaCache, messenger.Tokens, messenger.SavedPhotos) { MeasurePush = messenger.MeasurePush });
 
     public override bool SessionSavedAt(string root) => File.Exists(Path.Combine(root, "Messenger", "session.protected"));
 

@@ -117,6 +117,28 @@ internal static partial class ServerBackupChecks
         Console.WriteLine("PASS A backup already written with a page of photos earlier servers refuse is restored whole");
     }
 
+    // A photo known to expire stays out of a backup with its references, though removing it from the store has failed so
+    // far. Asked about once a photo: a limit that comes between its bytes and its references leaves both in, as the
+    // restored server finds a photo to let go by them.
+    private static async Task ExpiringPhotosAsync(string root)
+    {
+        var (paths, protector, folder) = await PhotoServerAsync(root, "photo-expiring", Photo(2000, 1), Photo(2000, 2), Photo(2000, 3));
+        var asked = new HashSet<string>();
+        var service = new ServerBackupService(paths, protector, folder, null, "9.9.9", _ => { }) { PhotoExpires = key => key == "photo-1" || key == "photo-2" && !asked.Add(key) };
+        await service.SetPasswordAsync(Password);
+        Check((await service.BackUpNowAsync()).Succeeded, "the backup without the expiring photo was not written");
+        Check(await service.CheckNowAsync() == "ok", "the backup without the expiring photo did not read back");
+        using var file = File.OpenRead(Path.Combine(folder, service.Settings.LastName!));
+        using var reader = BackupFile.Open(file, Password);
+        using var contents = ServerBackupContents.Open(reader);
+        var photos = contents.ReadPart<BackupPhoto>(ServerBackupArchive.Parts.Photos).Select(photo => photo.Key).Order().ToArray();
+        var references = contents.ReadPart<BackupPhotoRef>(ServerBackupArchive.Parts.PhotoRefs).Select(reference => reference.Photo).Order().ToArray();
+        Check(photos.SequenceEqual(["photo-0", "photo-2"]) && references.SequenceEqual(photos) && contents.Manifest.Count(ServerBackupArchive.Parts.Photos) == 2,
+            $"the backup holds {string.Join(", ", photos)} and references to {string.Join(", ", references)}");
+        Check(await new SavedPhotoStore(paths.Photos, protector).ReadAsync("photo-1") is not null, "the backup changed the store");
+        Console.WriteLine("PASS A saved photo known to expire stays out of a backup with its references, and every other photo keeps its own");
+    }
+
     // A row no page can hold fails the backup by name, leaving no file, rather than writing one no server reads.
     private static async Task PhotoTooLargeAsync(string root)
     {

@@ -152,9 +152,15 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 		// Answer media_expired when the address has run out, rather than asking Facebook for a new one: the server asks
 		// again without this when somebody still wants the file.
 		HoldRenewal bool `json:"holdRenewal"`
+		// Nobody has asked to see it: it is being prepared for the server's cache.
+		Ahead bool `json:"ahead"`
 	}
 	if json.Unmarshal(r.Params, &p) != nil || p.ID == "" || p.Offset < 0 {
 		return nil, "invalid_input"
+	}
+	// It could not be kept, so it would be downloaded for nothing, and again the next time.
+	if p.Ahead && a.chats.expiringPicture(p.ID) {
+		return nil, "media_expiring"
 	}
 	// An encrypted conversation's files come down the other connection and arrive encrypted; the rest are a plain
 	// fetch from a url Facebook supplied.
@@ -290,6 +296,10 @@ func (a *adapter) mediaRead(ctx context.Context, r request) (any, string) {
 		if !p.Avatar && held.proof != "" && a.chats.ordinaryOriginal(p.ID, held.source) == held.original {
 			chunk["videoProof"] = held.proof
 		}
+	}
+	// Said outright as well, for a saved message: it keeps a photo wherever it was read from (SavedPhotos.cs).
+	if a.chats.expiringPicture(p.ID) {
+		chunk["expires"] = true
 	}
 	return chunk, ""
 }

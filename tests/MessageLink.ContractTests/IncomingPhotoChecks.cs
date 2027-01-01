@@ -40,6 +40,7 @@ internal static class IncomingPhotoChecks
         Console.WriteLine("PASS incoming and canonical outgoing photos, stickers and link cards warm before thread selection; local/hidden/deleted/old records, read receipts, GIFs and manual media cause no downloads");
 
         await StillsAndClipsAsync();
+        await RefusedAheadAsync();
         await InstagramMixedAsync();
         await StillsMadeAheadAsync();
         await StuckVideoAsync();
@@ -236,6 +237,22 @@ internal static class IncomingPhotoChecks
 
     // A video its network sent no still for has one made and drawn ahead: only within the size limit and off a metered
     // connection, one at a time, once no photo is waiting, and without holding up a photo that arrives meanwhile.
+    // Loading a picture reads it as a person would, so one the server would not keep is asked about first and left alone.
+    private static async Task RefusedAheadAsync()
+    {
+        var peek = new Peek();
+        peek.Rows["mixed"] = Message("mixed", Photo("vanishing"), Photo("unanswered"), Photo("ordinary"));
+        var warmed = new List<string>();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var photos = new IncomingPhotos(peek, (photo, _) => { warmed.Add(photo.Id!); if (photo.Id == "ordinary") done.TrySetResult(); return Task.CompletedTask; },
+            mayWarm: (photo, _) => photo.Id == "unanswered" ? Task.FromException<bool>(new IOException("Synthetic failure")) : Task.FromResult(photo.Id != "vanishing"));
+        photos.Offer(Batch(Changed("mixed")));
+        using var lifetime = new CancellationTokenSource();
+        var running = photos.RunAsync(lifetime.Token); await Within(done.Task); lifetime.Cancel(); await running;
+        Check(warmed.SequenceEqual(["ordinary"]));
+        Console.WriteLine("PASS An arriving picture the server won't prepare is not downloaded until someone opens it");
+    }
+
     private static async Task StillsMadeAheadAsync()
     {
         var metered = false;

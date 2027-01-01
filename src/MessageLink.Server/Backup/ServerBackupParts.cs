@@ -168,19 +168,26 @@ internal static class ArchiveBackup
 }
 
 /// <summary>The saved photos' part, unsealed (their owners too); copied whole before it is read, as the search archive
-/// is.</summary>
+/// is. A photo known to expire stays out, though its copy can still be in the store. One whose limit comes after it was
+/// written is in, and goes after a restore: Messenger's pages come later and end with what expires.</summary>
 internal static class PhotosBackup
 {
-    public static void Export(BackupWriting writing, string store, string snapshots)
+    public static void Export(BackupWriting writing, string store, string snapshots, Func<string, bool>? expires)
     {
         var photos = writing.Part<BackupPhoto>(Parts.Photos);
         var references = writing.Part<BackupPhotoRef>(Parts.PhotoRefs);
+        // Asked once a photo. A limit can come in between, and a photo without its references could not be let go later.
+        var left = new HashSet<string>(StringComparer.Ordinal);
         SavedPhotoStore.ExportRaw(store, (key, sealedBytes, kept) =>
         {
+            if (expires?.Invoke(key) == true) { left.Add(key); return; }
             var bytes = writing.Open(sealedBytes);
             photos.Add(new(key, bytes, kept), bytes.Length);
             writing.Progress?.Moved(bytes.Length);
-        }, (reference, photo, sealedOwner) => references.Add(new(reference, photo, Encoding.UTF8.GetString(writing.Open(sealedOwner))), 128), snapshots, writing.Token);
+        }, (reference, photo, sealedOwner) =>
+        {
+            if (!left.Contains(photo)) references.Add(new(reference, photo, Encoding.UTF8.GetString(writing.Open(sealedOwner))), 128);
+        }, snapshots, writing.Token);
         photos.Complete();
         references.Complete();
     }

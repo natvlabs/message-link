@@ -33,6 +33,11 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
     private VoiceAccountsRig? voice;
     private string voiceKey = "";
     private FakeHelperProcess? messengerHelper;
+    private MessengerBackend? second;
+    public SavedPhotos Saved { get; }
+    public string SavedFile => scratch.PathOf("saved-photos.db");
+    /// <summary>What the cache holds a picture's clip under, for one that plays.</summary>
+    public string ClipKey(string name) => MessengerBackend.PlanOf(Photo(name), MediaUse.Clip)!.Key;
 
     public FakeTokens Tokens { get; } = new(Token);
     public MediaDownloadHelper Helper { get; } = new();
@@ -52,7 +57,8 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
         google = new(new GoogleArchive(new MessageArchive(scratch.PathOf("archive.db"), protector)), Tokens,
             new PrivateState(new SqlitePrivateStateStore(scratch.PathOf("state.db"), protector), Tokens), protector, slot) { HistoryIndexingEnabled = false, ReconnectPause = TimeSpan.FromMinutes(5) };
         GoogleMedia = new(google, Tokens, disk);
-        messenger = new(protector, slot, disk);
+        Saved = new(new SavedPhotoStore(scratch.PathOf("saved-photos.db"), new CopyingProtector()), () => Media);
+        messenger = new(protector, slot, disk, Tokens, Saved);
         instagram = new(protector, new Present(), new InstagramSessionStore(scratch.PathOf("Instagram"), protector), slot, disk);
         helpers = new(async (method, parameters, _) => method switch
         {
@@ -115,6 +121,18 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
         "voice" => voice!.Accounts.SignOutAsync(voiceKey),
         _ => messenger.SignOutAsync(),
     };
+
+    /// <summary>Messenger's helper says these pictures expire.</summary>
+    public void Expire(params string[] ids) => messenger.OnHelperEvent("mediaExpired", JsonSerializer.SerializeToElement(new { ids }));
+
+    /// <summary>The same from a second Messenger account, whose pictures are kept in the same cache under its own names.</summary>
+    public (string Key, Action<string> Expire) SecondMessenger()
+    {
+        var slot = new ProviderAccountSlot(new string('c', 32), scratch.Root);
+        second = new(protector, slot, disk, Tokens);
+        var key = MessengerBackend.PlanOf(Photo("x") with { Id = slot.Ids.Qualify(MessengerModels.QualifyMedia("saved")) }, MediaUse.Whole)!.Key;
+        return (key, id => second.OnHelperEvent("mediaExpired", JsonSerializer.SerializeToElement(new { ids = new[] { id } })));
+    }
 
     public void Connection(string state) => helpers.Started[^1].Emit("connection", new { state });
 
@@ -180,6 +198,7 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
         await google.StopAsync();
         google.Dispose();
         await messenger.DisposeAsync();
+        if (second is not null) await second.DisposeAsync();
         await instagram.DisposeAsync();
         if (voice is not null) await voice.DisposeAsync();
         await IdleAsync();
@@ -220,6 +239,8 @@ internal sealed class MediaDownloadHelper
         var (id, offset) = (parameters.GetProperty("id").GetString()!, parameters.GetProperty("offset").GetInt32());
         asked.Enqueue((id, offset));
         if (id.EndsWith("gone", StringComparison.Ordinal)) throw new InvalidOperationException("media_unavailable");
+        if (id.StartsWith("vanishing", StringComparison.Ordinal) && parameters.TryGetProperty("ahead", out var ahead) && ahead.GetBoolean())
+            throw new InvalidOperationException("media_expiring");
         var file = Files.GetValueOrDefault(id, MediaDownloadRig.File);
         if (holds.TryGetValue(id, out var held) && held.Offset == offset) await held.WaitAsync();
         if (id.EndsWith("expired", StringComparison.Ordinal) && offset == 0)
@@ -230,9 +251,11 @@ internal sealed class MediaDownloadHelper
         }
         var chunk = file.AsSpan(offset, Math.Min(4, file.Length - offset)).ToArray();
         return new { data = Convert.ToBase64String(chunk), total = file.Length, next = offset + chunk.Length,
+            expires = id.StartsWith("vanishing", StringComparison.Ordinal),
             videoProof = id switch
             {
                 "restricted" => "",
+                _ when id.StartsWith("vanishing", StringComparison.Ordinal) => "",
                 "movie-changing" when offset == 4 => "another-download",
                 "movie-missing" when offset == 4 => null,
                 _ => id.StartsWith("movie", StringComparison.Ordinal) ? "same-download" : null,

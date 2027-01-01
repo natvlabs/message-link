@@ -26,6 +26,7 @@ internal static class SavedPhotoChecks
             await FailureAndUnsaveInFlightAsync(root);
             await SignOutAndClearAsync(root);
             await ApartFromCacheAsync(root);
+            await ExpiringAsync(root);
         }
         finally { try { Directory.Delete(root, recursive: true); } catch (Exception) { } }
     }
@@ -69,7 +70,7 @@ internal static class SavedPhotoChecks
         Check((await photos.ReadAsync(Photo("p2") with { SourceUrl = "a later address" }))?.SequenceEqual(Bytes("p2")) == true);
         Check(await photos.ReadAsync(Photo("card") with { Link = "https://example.test/" }) is null);
         Check(await photos.UsageAsync() is { Photos: 2 });
-        Check(logs.Contains("saved photos kept outcome=done photos=2 held=0 failed=0 kb=0"));
+        Check(logs.Contains("saved photos kept outcome=done photos=2 held=0 expiring=0 failed=0 kb=0"));
         var disk = Encoding.Latin1.GetString(File.ReadAllBytes(path));
         foreach (var plain in new[] { "PHOTO-BYTES-p1", "PHOTO-BYTES-p2", chat.Id, "synthetic-thread", Scope })
             Check(!disk.Contains(plain, StringComparison.Ordinal));
@@ -82,7 +83,7 @@ internal static class SavedPhotoChecks
         var second = Message(chat.Id, "m2", Photo("p1"));
         await bookmarks.SaveAsync(Scope, chat, second);
         await photos.WhenIdleAsync();
-        Check(reader.Reads.Count == 2 && logs.Contains("saved photos kept outcome=done photos=0 held=1 failed=0 kb=0"));
+        Check(reader.Reads.Count == 2 && logs.Contains("saved photos kept outcome=done photos=0 held=1 expiring=0 failed=0 kb=0"));
 
         await bookmarks.RemoveAsync(Scope, chat.Id, first.Id);
         Check(await photos.HoldsAsync(Photo("p1")) && !await photos.HoldsAsync(Photo("p2")));
@@ -137,7 +138,7 @@ internal static class SavedPhotoChecks
         await bookmarks.SaveAsync(Scope, chat, Message(chat.Id, "m-huge", Photo("huge")));
         await photos.WhenIdleAsync();
         Check(!await photos.HoldsAsync(Photo("huge")) && await photos.UsageAsync() is { Photos: 3 } &&
-            logs.Contains("saved photos kept outcome=done photos=0 held=0 failed=1 kb=0"));
+            logs.Contains("saved photos kept outcome=done photos=0 held=0 expiring=0 failed=1 kb=0"));
         Check(SavedPhotoStore.DefaultCapacity == 1024L * 1024 * 1024);
         Console.WriteLine("PASS Saved photos: the 1 GB budget takes the photos saved longest ago first and logs it in fixed words");
     }
@@ -153,7 +154,7 @@ internal static class SavedPhotoChecks
         reader.Fail = true;
         await bookmarks.SaveAsync(Scope, chat, Message(chat.Id, "m-fail", Photo("f1")));
         await photos.WhenIdleAsync();
-        Check(reader.Reads.Count == 1 && !await photos.HoldsAsync(Photo("f1")) && logs.Contains("saved photos kept outcome=done photos=0 held=0 failed=1 kb=0"));
+        Check(reader.Reads.Count == 1 && !await photos.HoldsAsync(Photo("f1")) && logs.Contains("saved photos kept outcome=done photos=0 held=0 expiring=0 failed=1 kb=0"));
         reader.Fail = false;
 
         reader.Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -216,6 +217,39 @@ internal static class SavedPhotoChecks
         Console.WriteLine("PASS Saved photos: clearing the picture cache leaves the kept originals");
     }
 
+    // A photo its service says expires is never kept, whether that is known when it is read, said while it is, or said
+    // after it was kept. The message stays saved, and its other photos stay with it.
+    private static async Task ExpiringAsync(string root)
+    {
+        var directory = Path.Combine(root, "expiring");
+        var (photos, reader, logs) = Make(Path.Combine(directory, "saved-photos.db"));
+        Check(await photos.ForgetPhotosAsync([Photo("never")]) == SavedPhotoChange.None && !File.Exists(Path.Combine(directory, "saved-photos.db")));
+        var bookmarks = new SavedMessages(new SqlitePrivateStateStore(Path.Combine(directory, "state.db"), new UnmarkedXorProtector()), photos: photos);
+        var chat = Chat("messenger:synthetic-thread");
+        reader.Expiring.Add("known");
+        await bookmarks.SaveAsync(Scope, chat, Message(chat.Id, "m1", Photo("known"), Photo("lasting"), Photo("late")));
+        await photos.WhenIdleAsync();
+        Check(!await photos.HoldsAsync(Photo("known")) && await photos.HoldsAsync(Photo("lasting")) && await photos.HoldsAsync(Photo("late")));
+        Check(logs.Contains("saved photos kept outcome=done photos=2 held=0 expiring=1 failed=0 kb=0"));
+
+        // Another saved message showing it does not hold it here.
+        await bookmarks.SaveAsync(Scope, chat, Message(chat.Id, "m2", Photo("late")));
+        await photos.WhenIdleAsync();
+        var gone = await photos.ForgetPhotosAsync([Photo("late"), Photo("never-kept")]);
+        Check(gone is { Photos: 1, References: 2 } && await photos.ReadAsync(Photo("late")) is null && await photos.HoldsAsync(Photo("lasting")));
+        Check(logs.Contains("saved photos forgotten reason=expires photos=1 kb=0"));
+
+        reader.Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = reader.Reads.Count;
+        await bookmarks.SaveAsync(Scope, chat, Message(chat.Id, "m3", Photo("reading")));
+        await Until(() => reader.Reads.Count > reads, "the photo being read");
+        await photos.ForgetPhotosAsync([Photo("reading")]);
+        reader.Gate.TrySetResult();
+        await photos.WhenIdleAsync();
+        Check(!await photos.HoldsAsync(Photo("reading")) && (await bookmarks.ListAsync([Scope])).Count == 3);
+        Console.WriteLine("PASS Saved photos: one that expires is not kept, and a copy from before that was known goes without unsaving its message");
+    }
+
     private static (SavedPhotos Photos, Reader Reader, List<string> Logs) Make(string path, long capacity = SavedPhotoStore.DefaultCapacity)
     {
         var logs = new List<string>();
@@ -238,6 +272,7 @@ internal static class SavedPhotoChecks
     private sealed class Reader : IMediaReader
     {
         public readonly List<string> Reads = [];
+        public readonly HashSet<string> Expiring = [];
         public bool Fail;
         public int Size;
         public TaskCompletionSource? Gate;
@@ -247,6 +282,11 @@ internal static class SavedPhotoChecks
             if (Gate is { } gate) await gate.Task.WaitAsync(cancellationToken);
             if (Fail) throw new IOException("synthetic failure");
             return Size > 0 ? new byte[Size] : Bytes(attachment.Id!);
+        }
+        public async Task<byte[]?> ReadToKeepAsync(MessageAttachment attachment, CancellationToken cancellationToken)
+        {
+            var bytes = await ReadImageAsync(attachment, cancellationToken);
+            return Expiring.Contains(attachment.Id!) ? null : bytes;
         }
     }
 

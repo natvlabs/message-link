@@ -203,7 +203,7 @@ Muted conversations still count as unread. Hover over the bell to see when notif
 
 ### Saved messages {#saved-messages}
 
-**Save** keeps text, attachment details and full-size photos in Message Link even if the service removes them. **Unsave** removes the copies.
+**Save** keeps text, attachment details and full-size photos in Message Link even if the service removes them. Messenger photos that expire aren't copied. **Unsave** removes the copies.
 
 Search **View → Saved** or open Saved Messages in a chat's details for just that conversation. **Open conversation** takes you to the original message.
 

@@ -589,7 +589,8 @@ internal static class ServerCompositionChecks
                         && Typed<Func<bool>>(gated) is { } runs && RunsOnlyWhenPaired(runs)), name + ": Google's feed has no gate of its own, or runs unpaired");
                 // The backup reads the layout, and its status, key and imports are the server's.
                 Check(composed.Backup.Paths == layout.BackupPaths && ReferenceEquals(served.Backup, composed.Backup) && composed.Backup.CurrentKey is not null
-                    && composed.Backup.ImportBundle is not null, name + ": the backup");
+                    && composed.Backup.ImportBundle is not null
+                    && Equals(composed.Backup.PhotoExpires, (Func<string, bool>)core.SavedPhotos.Expires), name + ": the backup");
                 // The administration is served over every account and told of a removal, as the host's own is.
                 Check(served.Admin is MultipleAccountAdmin accountAdmin && Holds(accountAdmin, composed.Admin) && accountAdmin.Ended == served.AccountEnded
                     && composed.Admin.Ended == served.AccountEnded, name + ": a removal is not told to the host");

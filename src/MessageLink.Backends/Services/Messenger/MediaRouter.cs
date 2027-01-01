@@ -34,6 +34,16 @@ internal sealed class MediaRouter(ConversationOwners owners,
         }
     }
 
+    // Asked before anything is kept of it, so nothing here stands in for it.
+    public async Task<byte[]?> ReadToKeepAsync(MessageAttachment attachment, CancellationToken cancellationToken)
+    {
+        if (DraftMediaStore.TryRead(attachment.SourceUrl, out _) || PlanOf(attachment, MediaUse.Whole) is not { InMemory: false } plan)
+            return await ReadImageAsync(attachment, cancellationToken);
+        var answer = await AnswerAsync(plan, attachment, true, (into, token) => owners.OfMedia(attachment).CopyImageToAsync(attachment, false, into, token),
+            MediaAsk.Person, cancellationToken);
+        return answer.Expires ? null : answer.Bytes;
+    }
+
     public Task<byte[]> PrefetchLinkImageAsync(MessageAttachment attachment, CancellationToken cancellationToken)
     {
         if (!MessengerModels.IsGeneratedLinkPicture(attachment)) throw new NotSupportedException();
@@ -70,11 +80,13 @@ internal sealed class MediaRouter(ConversationOwners owners,
     private MediaPlan? PlanOf(MessageAttachment attachment, MediaUse use) => owners.MediaOwner(attachment).Plan(attachment, use);
 
     // From the disk cache, or downloaded once for everyone who wants it now (MediaDownloads).
-    private async Task<byte[]> SharedAsync(MediaPlan plan, MessageAttachment attachment, bool picture, MediaFetch fetch, MediaAsk ask, CancellationToken cancellationToken)
+    private async Task<MediaAnswer> AnswerAsync(MediaPlan plan, MessageAttachment attachment, bool picture, MediaFetch fetch, MediaAsk ask, CancellationToken cancellationToken)
     {
         var at = await MessageLink.Presentation.Services.ProfileEpochs.ReadAsync(tokens, cancellationToken);
-        return (await MediaDownloads.Of(disk).ReadAsync(at, new(plan, MediaItem.KindOf(attachment, picture), fetch), ask, cancellationToken)).Bytes;
+        return await MediaDownloads.Of(disk).ReadAsync(at, new(plan, MediaItem.KindOf(attachment, picture), fetch), ask, cancellationToken);
     }
+    private async Task<byte[]> SharedAsync(MediaPlan plan, MessageAttachment attachment, bool picture, MediaFetch fetch, MediaAsk ask, CancellationToken cancellationToken) =>
+        (await AnswerAsync(plan, attachment, picture, fetch, ask, cancellationToken)).Bytes;
 
     // What a service is lent for reading (IMediaShelf): the cache above, and the note of a still its provider sent.
     private IMediaShelf shelf => field ??= new Shelf(this);
@@ -115,7 +127,7 @@ internal sealed class MediaRouter(ConversationOwners owners,
     /// A picture already in a conversation, put in the media cache ahead of its opening (RecentPhotos): the smaller
     /// copy a conversation draws, read exactly as drawing it reads it. How many bytes were downloaded; 0 when the cache
     /// already holds it, so nothing was asked; null for a picture not warmed here: Instagram's (every request is the
-    /// user's real account), one sent from this PC, and any whose copy the cache does not keep. For a video that has no
+    /// user's real account), one sent from this PC, a Messenger photo that vanishes, and any other whose copy the cache does not keep. For a video that has no
     /// still of its own, its frame is made and kept; null where none can be made.
     /// </summary>
     public async Task<long?> PrepareImageAsync(MessageAttachment picture, CancellationToken cancellationToken = default)
@@ -126,10 +138,15 @@ internal sealed class MediaRouter(ConversationOwners owners,
         if (PlanOf(picture, MediaUse.Inline) is not { Ahead: true } plan ||
             await MessageLink.Presentation.Services.NotificationIdentity.ProfileAsync(tokens, cancellationToken) is not { } profile) return null;
         if (await disk.HoldsAsync(profile, plan.Whole ?? plan.Key, cancellationToken)) return 0;
-        var bytes = MessengerModels.IsGeneratedLinkPicture(picture)
-            ? await PrefetchLinkImageAsync(picture, cancellationToken)
-            : await ReadProviderImageAsync(picture, cancellationToken, inline: true);
-        return bytes.LongLength;
+        try
+        {
+            var bytes = MessengerModels.IsGeneratedLinkPicture(picture)
+                ? await PrefetchLinkImageAsync(picture, cancellationToken)
+                : await ReadProviderImageAsync(picture, cancellationToken, inline: true);
+            return bytes.LongLength;
+        }
+        // Nothing of it may be kept, so preparing it would download it again each time. Refused before Facebook is asked.
+        catch (InvalidOperationException failure) when (failure.Message == "media_expiring") { return null; }
     }
 
     // The client chooses what to open. Only the helper can authorize retaining the result.

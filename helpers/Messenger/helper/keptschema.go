@@ -143,6 +143,19 @@ var (
 		{name: "thread", decl: "INTEGER NOT NULL"},
 		{name: "at", decl: "INTEGER NOT NULL"},
 	}, key: "PRIMARY KEY (message, sender, thread)"}
+	// What is known to expire (expiry.go): a message whose pictures may not be kept, which can be one that hasn't come yet
+	// (no media), each id such a picture had, and an attachment a limit named before its message was known (no message).
+	// Apart from the messages and never taken out with them: the server can still hold a copy, and a row can bring the
+	// photo back without its limit. What a build from before the table keeps of one goes at the next start with it.
+	keptExpiring = keptTable{name: "expiring_photo", columns: []keptColumn{
+		{name: "message", decl: "TEXT NOT NULL"},
+		{name: "media", decl: "TEXT NOT NULL"},
+	}, key: "PRIMARY KEY (message, media)"}
+	// Videos Facebook called GIFs in a word apart from their row (noteGIF), so that one on a message that expires goes as
+	// a picture does. Never taken out either, and nothing for how one plays.
+	keptGIFs = keptTable{name: "gif_video", columns: []keptColumn{
+		{name: "id", decl: "TEXT PRIMARY KEY"},
+	}}
 	keptIdentities = keptTable{name: "thread_identity", columns: []keptColumn{
 		{name: "thread", decl: "INTEGER PRIMARY KEY"},
 		{name: "identity", decl: "BLOB NOT NULL", seal: cellBytes},
@@ -159,7 +172,7 @@ var (
 
 	// In the order the store has always made them.
 	keptTables = []*keptTable{&keptMessages, &keptMedia, &keptShares, &keptAttachments, &keptReactions, &keptDeletions, &keptEarly,
-		&keptIdentities, &keptMappings, &keptContacts}
+		&keptExpiring, &keptGIFs, &keptIdentities, &keptMappings, &keptContacts}
 
 	// What the store's plain tables and indexes beside them are. The indexes are what a deleted conversation's purge, a
 	// taken-back message's forget and a backup import's deletions look rows up by; without them each was a scan of the

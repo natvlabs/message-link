@@ -99,7 +99,10 @@ internal sealed class HelperMediaTransfer(HelperMediaRules rules)
                 || bytes.Length > rules.Chunk || next != offset + bytes.Length || next > total || bytes.Length == 0 && offset != total)
                 throw new IOException("Invalid media chunk.");
             if (destination is MediaSink sink)
+            {
                 sink.NoteVideoProof(response.TryGetProperty("videoProof", out var proof) && proof.ValueKind == JsonValueKind.String ? proof.GetString() : null);
+                sink.Expires |= response.TryGetProperty("expires", out var expires) && expires.ValueKind == JsonValueKind.True;
+            }
             await destination.WriteAsync(bytes, cancellationToken);
             offset = next;
             if (offset == total) return ready.Value;

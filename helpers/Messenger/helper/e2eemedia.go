@@ -161,6 +161,10 @@ func directions(transport *waMediaTransport.WAMediaTransport, kind string) *secu
 	if err != nil {
 		return nil
 	}
+	if kind != "image" {
+		// A video's still, in the clear beside the key. Nothing reads it, and the video may be one that expires.
+		raw = withoutThumbnail(raw)
+	}
 	return &secureMedia{transport: raw, kind: kind}
 }
 

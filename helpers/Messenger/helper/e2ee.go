@@ -462,6 +462,7 @@ func (a *adapter) applyEncrypted(evt *events.FBMessage) {
 		a.receiptOrigins.Store(evt.Info.ID, evt.Info.Sender)
 	}
 	touched := a.addEncrypted(kept, author{key, sender}, arrival{id: evt.Info.ID, text: text, replyTo: replyTo, at: at.UnixMilli(),
+		timer: encryptedTimer(evt.FBApplication.GetMetadata()),
 		share: evt.GetArmadillo().GetPayload().GetContent().GetExtendedContentMessage(), files: items})
 	if touched.empty() {
 		return
@@ -563,7 +564,7 @@ func (a *adapter) sendEncrypted(ctx context.Context, key int64, text, replyTo st
 	}
 	// The conversation shows it straight away; the copy that comes back over the connection replaces it by id.
 	at := encryptedSendTimestamp(receipt.Timestamp, started)
-	touched := a.addEncrypted(crypto.messages, author{key, a.chats.viewer()}, arrival{id: id, text: text, replyTo: replyTo, at: at})
+	touched := a.addSent(crypto.messages, author{key, a.chats.viewer()}, arrival{id: id, text: text, replyTo: replyTo, at: at})
 	a.out.write(response{Event: "changed", Result: touched})
 	a.readAfterSend(key, read, at)
 	logf("send chat=%s encrypted accepted message=%s", tag(key), tagOf(id))
