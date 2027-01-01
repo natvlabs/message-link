@@ -42,6 +42,11 @@ const slowApply = 500 * time.Millisecond
 func (a *adapter) applyTable(ctx context.Context, tbl *table.LSTable) *changes {
 	a.state.Lock()
 	defer a.state.Unlock()
+	return a.applyTableLocked(ctx, tbl)
+}
+
+// Call with the state lock held.
+func (a *adapter) applyTableLocked(ctx context.Context, tbl *table.LSTable) *changes {
 	entered := time.Now()
 	touched := a.chats.apply(tbl)
 	applied := time.Now()

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix"
@@ -119,4 +121,206 @@ func TestLookupOfSentMessageInEncryptedChatDoesNotRead(t *testing.T) {
 	if _, code := lookupSent(a, "777"); code != "unknown_message" || calls.Load() != 0 {
 		t.Fatalf("encrypted chat must not read: %q calls=%d", code, calls.Load())
 	}
+}
+
+// The group held up to 1000, live, with a photo this account sent paired but its row missing.
+func sentInLiveGroup(t *testing.T) (*adapter, *historyRecoveryBuffer) {
+	t.Helper()
+	a, events := openStreamAdapter(t)
+	a.client = &messagix.Client{}
+	a.chats.apply(&table.LSTable{
+		LSReplaceOptimsiticMessage: []*table.LSReplaceOptimsiticMessage{{OfflineThreadingId: "777", MessageId: "mid:photo"}},
+	})
+	return a, events
+}
+
+func ownPhoto(at int64) *table.LSUpsertMessage {
+	return &table.LSUpsertMessage{ThreadKey: 4, MessageId: "mid:photo", OfflineThreadingId: "777", SenderId: 5, TimestampMs: at}
+}
+
+// The lookup's page can carry someone else's message that Facebook never pushed. It is then held, so no later read
+// would announce it: this one must, once, whether the page comes in the reply or over the socket.
+func TestSentLookupAnnouncesTheSkippedMessageItsPageBrings(t *testing.T) {
+	page := func() *table.LSTable {
+		return socketPage(textRow("older", 500), textRow("mid:old", 1000), textRow("skipped", 5000), ownPhoto(6000))
+	}
+	for _, way := range []string{"reply", "socket"} {
+		t.Run(way, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a, events := sentInLiveGroup(t)
+				calls := 0
+				a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+					calls++
+					if way == "reply" {
+						return page(), nil
+					}
+					go func() {
+						time.Sleep(500 * time.Millisecond)
+						a.handle(context.Background(), page())
+					}()
+					return &table.LSTable{}, nil
+				}
+				if _, code := lookupSent(a, "777"); code != "" {
+					t.Fatalf("the sent photo wasn't found: %s", code)
+				}
+				a.handle(t.Context(), page())
+				time.Sleep(time.Hour)
+				for id, want := range map[string]int{"skipped": 1, "mid:photo": 0, "older": 0} {
+					if got := announced(t, events, id); got != want {
+						t.Errorf("announced %s %d times, want %d", id, got, want)
+					}
+				}
+				if calls != 1 {
+					t.Errorf("read %d pages, want the lookup's one", calls)
+				}
+			})
+		})
+	}
+}
+
+// The first page never came and a newer text was pushed before the next lookup. What was skipped is still news.
+func TestSentLookupRemembersWhatWasHeldWhenItBegan(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, events := sentInLiveGroup(t)
+		calls := 0
+		a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+			if calls++; calls == 1 {
+				return &table.LSTable{}, nil
+			}
+			return socketPage(textRow("skipped", 5000), ownPhoto(6000), textRow("pushed", 9000)), nil
+		}
+		lookupSent(a, "777")
+		a.handle(t.Context(), liveRow("pushed", 9000))
+		time.Sleep(sentRowGap)
+		lookupSent(a, "777")
+		if calls != 2 || announced(t, events, "skipped") != 1 || announced(t, events, "pushed") != 1 {
+			t.Fatalf("calls=%d skipped=%d pushed=%d", calls, announced(t, events, "skipped"), announced(t, events, "pushed"))
+		}
+	})
+}
+
+func TestSentLookupDoesNotAnnounceWhatIsNotNews(t *testing.T) {
+	cases := map[string]struct {
+		before func(t *testing.T, a *adapter)
+		want   int
+	}{
+		"came while the helper was closed": {func(t *testing.T, a *adapter) { a.handle(t.Context(), &messagix.ConnectedEvent{}) }, 0},
+		"older than what was held":         {func(t *testing.T, a *adapter) { a.handle(t.Context(), liveRow("newer", 9000)) }, 0},
+		"nothing was held": {func(t *testing.T, a *adapter) {
+			a.chats.apply(&table.LSTable{LSDeleteMessage: []*table.LSDeleteMessage{{ThreadKey: 4, MessageId: "mid:old"}}})
+		}, 0},
+		"before the connection is live": {func(t *testing.T, a *adapter) { a.socketLive.Store(false) }, 0},
+		"pushed already":                {func(t *testing.T, a *adapter) { a.handle(t.Context(), liveRow("message", 5000)) }, 1},
+		"streamed already":              {func(t *testing.T, a *adapter) { a.handle(t.Context(), streamedText("message", 5000)) }, 1},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a, events := sentInLiveGroup(t)
+				test.before(t, a)
+				a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+					return socketPage(textRow("message", 5000), ownPhoto(10000)), nil
+				}
+				lookupSent(a, "777")
+				if _, held := a.chats.messageByID(4, "message"); !held {
+					t.Fatal("the page wasn't applied")
+				}
+				if got := announced(t, events, "message"); got != test.want {
+					t.Fatalf("announced %d times, want %d", got, test.want)
+				}
+			})
+		})
+	}
+}
+
+// A page that comes long after the lookup isn't its answer.
+func TestSentLookupEndsWithItsPage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, events := sentInLiveGroup(t)
+		a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) { return &table.LSTable{}, nil }
+		lookupSent(a, "777")
+		time.Sleep(time.Minute)
+		a.handle(t.Context(), socketPage(textRow("message", 5000)))
+		if got := announced(t, events, "message"); got != 0 {
+			t.Fatalf("announced %d times", got)
+		}
+	})
+}
+
+// Just after a catch-up read, rows past its boundary count as its arrivals. The message looked up still isn't news. One
+// this account sent from another device goes on as before.
+func TestSentLookupRightAfterACatchUpAnnouncesOnlyOthers(t *testing.T) {
+	for _, way := range []string{"reply", "socket"} {
+		t.Run(way, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a, events := sentInLiveGroup(t)
+				a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) { return newestPage(4), nil }
+				a.handle(t.Context(), movedRow(5000))
+				synctest.Wait()
+				elsewhere := textRow("from the phone", 6500)
+				elsewhere.SenderId = 5
+				page := socketPage(textRow("skipped", 6000), elsewhere, ownPhoto(7000))
+				a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+					if way == "reply" {
+						return page, nil
+					}
+					go a.handle(context.Background(), page)
+					return &table.LSTable{}, nil
+				}
+				if _, code := lookupSent(a, "777"); code != "" {
+					t.Fatalf("the sent photo wasn't found: %s", code)
+				}
+				for id, want := range map[string]int{"skipped": 1, "from the phone": 1, "mid:photo": 0} {
+					if got := announced(t, events, id); got != want {
+						t.Errorf("announced %s %d times, want %d", id, got, want)
+					}
+				}
+			})
+		})
+	}
+}
+
+// The lookup's reply and the same page over the socket can come together. Holding the apply lock makes both wait at it.
+func TestSentLookupAndSocketPageTogetherAnnounceOnce(t *testing.T) {
+	a, events := sentInLiveGroup(t)
+	page := func() *table.LSTable { return socketPage(textRow("skipped", 5000), ownPhoto(6000)) }
+	a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) { return page(), nil }
+	a.state.Lock()
+	var done sync.WaitGroup
+	done.Go(func() { lookupSent(a, "777") })
+	waitFor(t, "the lookup to begin", func() bool {
+		a.activity.mu.Lock()
+		defer a.activity.mu.Unlock()
+		return a.activity.chats[4] != nil
+	})
+	done.Go(func() { a.handle(context.Background(), page()) })
+	time.Sleep(100 * time.Millisecond)
+	a.state.Unlock()
+	done.Wait()
+	if got := announced(t, events, "skipped"); got != 1 {
+		t.Fatalf("announced %d times", got)
+	}
+}
+
+// A message from while the helper was closed and one from after it connected, in the same page.
+func TestSentLookupAnnouncesOnlyWhatCameSinceTheHelperConnected(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, events := sentInLiveGroup(t)
+		a.socketLive.Store(false)
+		at := func(offset time.Duration) int64 { return time.Now().Add(offset).UnixMilli() }
+		a.chats.apply(&table.LSTable{LSUpsertMessage: []*table.LSUpsertMessage{textRow("restored", at(-time.Hour))}})
+		closed := textRow("while closed", at(-time.Minute))
+		a.handle(t.Context(), &messagix.ConnectedEvent{})
+		time.Sleep(time.Minute)
+		skipped := textRow("skipped", at(-2*time.Second))
+		// A later reconnect doesn't move the line.
+		a.handle(t.Context(), &messagix.ReconnectedEvent{})
+		a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+			return socketPage(closed, skipped, ownPhoto(at(-time.Second))), nil
+		}
+		lookupSent(a, "777")
+		if announced(t, events, "while closed") != 0 || announced(t, events, "skipped") != 1 {
+			t.Fatalf("while closed=%d skipped=%d", announced(t, events, "while closed"), announced(t, events, "skipped"))
+		}
+	})
 }

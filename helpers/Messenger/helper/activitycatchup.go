@@ -37,6 +37,10 @@ type activityCatchUp struct {
 	mu    sync.Mutex
 	chats map[int64]*activityChat
 	hints hintBudget
+	// When this run first connected (Unix ms). What was sent earlier may only have been missed while the helper was closed.
+	// This is this computer's clock against Facebook's message times: one that runs fast keeps the first moments quiet,
+	// one that runs slow can let in the last moments before.
+	connectedAt int64
 }
 
 type activityChat struct {
@@ -53,6 +57,10 @@ type activityChat struct {
 	liveUntil time.Time
 	hint      bool
 	waiting   *pageRead
+	// The same for a lookup of a sent message (sentrow.go). Kept apart because mark and liveUntil also decide when the
+	// next read goes out.
+	sentMark  int64
+	sentUntil time.Time
 }
 
 type pageRead struct {
@@ -83,10 +91,30 @@ type inboxPreview struct {
 	row    arrivalRow
 }
 
+// What a table brought, judged against the store as it was just before.
+type arrivalBatch struct {
+	touched  *changes
+	rows     []arrivalRow
+	previews map[int64]inboxPreview
+	skipped  bool // Whether touched announces a message that only this fetched page brought.
+}
+
+// Applies a table that can hold a page of messages. Under one lock, so two copies of a page that come together can't both
+// find the same message new.
+func (a *adapter) applyArrivals(ctx context.Context, tbl *table.LSTable) (batch arrivalBatch) {
+	a.state.Lock()
+	defer a.state.Unlock()
+	batch.rows = a.chats.arrivalRows(tbl)
+	batch.previews = a.inboxPreviews(tbl, batch.rows)
+	batch.touched = a.applyTableLocked(ctx, tbl)
+	batch.skipped = a.activity.promote(a, batch.rows, batch.touched)
+	return batch
+}
+
 // A mailbox sync can carry just the latest text and omit a photo immediately before it. Save the old
 // boundary before applying that text. A live insert, a replay or a page of history isn't a preview.
 func (a *adapter) inboxPreviews(tbl *table.LSTable, arrivals []arrivalRow) map[int64]inboxPreview {
-	if !a.socketLive.Load() || len(tbl.LSDeleteThenInsertThread) == 0 || len(tbl.LSUpsertMessage) == 0 {
+	if tbl == nil || !a.socketLive.Load() || len(tbl.LSDeleteThenInsertThread) == 0 || len(tbl.LSUpsertMessage) == 0 {
 		return nil
 	}
 	single := map[int64]arrivalRow{}
@@ -252,11 +280,10 @@ func (a *adapter) readNewest(key int64, page *pageRead) (result pageResult) {
 		return pageResult{failed: true}
 	}
 	a.observeHistoryTable(tbl)
-	arrivals := a.chats.arrivalRows(tbl)
-	touched := a.applyTable(ctx, tbl)
-	a.activity.promote(arrivals, touched)
-	if !touched.empty() {
-		a.out.write(response{Event: "changed", Result: touched})
+	batch := a.applyArrivals(ctx, tbl)
+	arrivals := batch.rows
+	if !batch.touched.empty() {
+		a.out.write(response{Event: "changed", Result: batch.touched})
 	}
 	result.rows = len(arrivals)
 	result.answered = slices.ContainsFunc(arrivals, func(row arrivalRow) bool { return row.chat == key })
@@ -299,41 +326,73 @@ func (c *activityCatchUp) pageLanded(tbl *table.LSTable, arrivals []arrivalRow, 
 	}
 }
 
-// Messages new to the store that a running or just-finished read brought past the conversation's held newest are
-// arrivals: Facebook sent them as fetched rows only because the push never came.
-func (c *activityCatchUp) promote(arrivals []arrivalRow, touched *changes) {
-	if touched == nil || len(touched.History) == 0 {
+func (c *activityCatchUp) connected() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.connectedAt == 0 {
+		c.connectedAt = time.Now().UnixMilli()
+	}
+}
+
+// Call before a sent message's lookup reads the newest page. A lookup soon after another keeps the first one's
+// boundary, since a push in between can have moved the newest held past what was skipped.
+func (c *activityCatchUp) beginSentLook(a *adapter, key int64) {
+	newest, id := a.chats.newestHeld(key)
+	if id == "" || !a.socketLive.Load() {
 		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	chat := c.chatLocked(key)
+	now := time.Now()
+	if now.After(chat.sentUntil) {
+		chat.sentMark = newest
+	}
+	chat.sentUntil = now.Add(sentRowWait + activityCatchUpLanding)
+}
+
+// Messages new to the store that a read brought past the conversation's held newest are arrivals: Facebook sent them as
+// fetched rows only because the push never came. Reports whether there were any. A sent message that was looked up isn't
+// one, whichever read brings it.
+func (c *activityCatchUp) promote(a *adapter, arrivals []arrivalRow, touched *changes) (found bool) {
+	if touched == nil || len(touched.History) == 0 {
+		return false
 	}
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, row := range arrivals {
 		chat := c.chats[row.chat]
-		if chat == nil || !row.fresh || row.id == "" || now.After(chat.liveUntil) || row.sentMs <= chat.mark {
+		if chat == nil || !row.fresh || row.id == "" || row.self && a.sentLookedUp(row.id) {
 			continue
 		}
-		touched.promoteArrival(row)
-	}
-}
-
-func (touched *changes) promoteArrival(row arrivalRow) {
-	if touched.announced[row.id] {
-		return
-	}
-	name := strconv.FormatInt(row.chat, 10)
-	ids := touched.History[name]
-	for i, id := range ids {
-		if id == row.id {
-			ids = append(ids[:i], ids[i+1:]...)
-			break
+		if !now.After(chat.liveUntil) && row.sentMs > chat.mark || row.sentMs > c.connectedAt && chat.skipped(row, now) {
+			found = touched.promoteArrival(row) || found
 		}
 	}
-	if len(ids) == 0 {
+	return found
+}
+
+// Whether a row that no catch-up read asked for is a message Facebook skipped: past a gap still waiting for its read,
+// or past what was held when a sent message was looked up. Once held, the gap's own read would no longer announce it.
+func (chat *activityChat) skipped(row arrivalRow, now time.Time) bool {
+	return !row.self && (chat.pending != 0 && row.sentMs > chat.pending || !now.After(chat.sentUntil) && row.sentMs > chat.sentMark)
+}
+
+// Whether the message was filed as history and no longer is.
+func (touched *changes) promoteArrival(row arrivalRow) bool {
+	name := strconv.FormatInt(row.chat, 10)
+	ids := touched.History[name]
+	at := slices.Index(ids, row.id)
+	if at < 0 || touched.announced[row.id] {
+		return false
+	}
+	if len(ids) == 1 {
 		delete(touched.History, name)
 	} else {
-		touched.History[name] = ids
+		touched.History[name] = slices.Delete(ids, at, at+1)
 	}
+	return true
 }
 
 func sleepFor(ctx context.Context, wait time.Duration) bool {

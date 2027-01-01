@@ -256,7 +256,7 @@ func (a *adapter) confirmHistoryStall(ctx context.Context, ticket historyRecover
 	}
 	// A late socket answer can cancel the watchdog while a valid direct response is already returning. That cancels
 	// further diagnostic waiting, not persistence of received data. Only helper shutdown cancels this apply.
-	touched := a.applyTable(a.lifetime, tbl)
+	touched := a.applyArrivals(a.lifetime, tbl).touched
 	a.observeHistoryTable(tbl)
 	if !touched.empty() {
 		a.out.write(response{Event: "changed", Result: touched})

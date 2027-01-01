@@ -3,12 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"go.mau.fi/mautrix-meta/pkg/messagix"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
 )
 
@@ -436,5 +438,168 @@ func TestActivityCatchUpIsAnsweredOnlyByItsPage(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A conversation read a moment ago, whose newest text came with a message before it skipped. The next read is due at 30
+// seconds, past the time the last one's rows still count as its own.
+func waitingGap(t *testing.T) (a *adapter, events *historyRecoveryBuffer, calls *atomic.Int32) {
+	t.Helper()
+	a, events = openStreamAdapter(t)
+	calls = &atomic.Int32{}
+	a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+		if calls.Add(1) == 1 {
+			return newestPage(4), nil
+		}
+		return socketPage(textRow("skipped", 6000), textRow("preview", 9000)), nil
+	}
+	a.handle(t.Context(), movedRow(5000))
+	time.Sleep(activityCatchUpLanding + time.Second)
+	a.handle(t.Context(), previewOf("preview", 9000))
+	synctest.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("read %d pages, want the second one still waiting", calls.Load())
+	}
+	return a, events, calls
+}
+
+// Opening the conversation while its read waits brings the skipped message first. The read then finds it held, so the
+// page that brought it has to announce it. The read still goes out when it was due.
+func TestActivityCatchUpAnnouncesWhatAnotherReadBringsWhileItsOwnWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, events, calls := waitingGap(t)
+		own := textRow("own", 7000)
+		own.SenderId = 5
+		a.handle(t.Context(), socketPage(textRow("older", 500), textRow("before", 4000), textRow("skipped", 6000), own, textRow("preview", 9000)))
+		want := map[string]int{"skipped": 1, "preview": 1, "own": 0, "older": 0, "before": 0}
+		for id, count := range want {
+			if got := announced(t, events, id); got != count {
+				t.Errorf("announced %s %d times while the read waited, want %d", id, got, count)
+			}
+		}
+		time.Sleep(activityCatchUpGap - activityCatchUpLanding - 2*time.Second)
+		if calls.Load() != 1 {
+			t.Error("the waiting read went out early")
+		}
+		time.Sleep(time.Hour)
+		if calls.Load() != 2 {
+			t.Errorf("read %d pages, want 2", calls.Load())
+		}
+		if got := announced(t, events, "skipped"); got != 1 {
+			t.Errorf("announced %d times after the read", got)
+		}
+	})
+}
+
+// The newest message held is already past the gap, so the lookup's own boundary isn't enough.
+func TestActivityCatchUpAnnouncesWhatASentLookupBringsWhileItsOwnWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, events, calls := waitingGap(t)
+		a.client = &messagix.Client{}
+		a.chats.apply(&table.LSTable{
+			LSReplaceOptimsiticMessage: []*table.LSReplaceOptimsiticMessage{{OfflineThreadingId: "777", MessageId: "mid:photo"}},
+		})
+		scheduled := a.fetch
+		a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+			return socketPage(textRow("skipped", 6000), textRow("preview", 9000), ownPhoto(10000)), nil
+		}
+		lookupSent(a, "777")
+		a.fetch = scheduled
+		if got := announced(t, events, "skipped"); got != 1 {
+			t.Errorf("announced the skipped message %d times", got)
+		}
+		if got := announced(t, events, "mid:photo"); got != 0 {
+			t.Errorf("announced this account's own message %d times", got)
+		}
+		time.Sleep(time.Hour)
+		if calls.Load() != 2 || announced(t, events, "skipped") != 1 {
+			t.Errorf("reads=%d skipped announced %d times", calls.Load(), announced(t, events, "skipped"))
+		}
+	})
+}
+
+// What came while the helper was closed isn't news, whatever gap is waiting.
+func TestActivityCatchUpWaitingGapLeavesWhatCameBeforeTheConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, events, _ := waitingGap(t)
+		a.handle(t.Context(), &messagix.ConnectedEvent{})
+		a.handle(t.Context(), socketPage(textRow("while closed", 6000)))
+		if got := announced(t, events, "while closed"); got != 0 {
+			t.Fatalf("announced %d times", got)
+		}
+	})
+}
+
+// Other reads can take the skipped message in from their own reply, and the waiting read then finds it held. They announce
+// it too, and say nothing about a page with no skipped message in it.
+func TestActivityCatchUpAnnouncesWhatAnyReplyBringsWhileItsOwnWaits(t *testing.T) {
+	const expired, renewed = "https://scontent.xx.fbcdn.net/expired", "https://scontent.xx.fbcdn.net/fresh"
+	photo := func(source string) []*table.LSInsertBlobAttachment {
+		return []*table.LSInsertBlobAttachment{{ThreadKey: 4, MessageId: "mid:old", AttachmentFbid: "photo",
+			AttachmentType: table.AttachmentTypeImage, AttachmentMimeType: "image/jpeg", PreviewUrl: source, PlayableUrl: source}}
+	}
+	reads := map[string]func(t *testing.T, a *adapter){
+		"renewing an attachment": func(t *testing.T, a *adapter) {
+			if source, ok := a.refreshMediaSource(t.Context(), "photo", expired); !ok || source != renewed {
+				t.Error("the attachment wasn't renewed")
+			}
+		},
+		"refreshing a page": func(t *testing.T, a *adapter) {
+			if !a.refreshPage(t.Context(), 4, 0, 30) {
+				t.Error("the page wasn't refreshed")
+			}
+		},
+		"confirming a stall": func(t *testing.T, a *adapter) {
+			a.historyConnectionInterrupted()
+			a.historyConnectionResumed()
+			a.chats.apply(&table.LSTable{
+				LSDeleteThenInsertThread: []*table.LSDeleteThenInsertThread{{ThreadKey: 9, ThreadType: table.GROUP_THREAD}},
+				LSUpsertMessage: []*table.LSUpsertMessage{{ThreadKey: 9, MessageId: "a", SenderId: 6, TimestampMs: 1000},
+					{ThreadKey: 9, MessageId: "b", SenderId: 6, TimestampMs: 2000}}})
+			a.historyUnanswered(t.Context(), 9, pageAnchor{id: "b", at: 2000}, a.historyRecoveryAttempt(), &table.LSTable{})
+			a.historyUnanswered(t.Context(), 4, pageAnchor{id: "mid:new", at: 5000}, a.historyRecoveryAttempt(), &table.LSTable{})
+			time.Sleep(historyRecoveryGrace + time.Second)
+		},
+	}
+	for name, read := range reads {
+		for _, skipped := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s skipped=%v", name, skipped), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					a, events, calls := waitingGap(t)
+					a.chats.apply(&table.LSTable{LSInsertBlobAttachment: photo(expired)})
+					scheduled, asked := a.fetch, 0
+					a.fetch = func(context.Context, int64, pageAnchor) (*table.LSTable, error) {
+						asked++
+						page := socketPage(textRow("older", 500), textRow("mid:new", 5000), textRow("preview", 9000))
+						if skipped {
+							page.LSUpsertMessage = append(page.LSUpsertMessage, textRow("skipped", 6000))
+						}
+						page.LSInsertBlobAttachment = photo(renewed)
+						return page, nil
+					}
+					before, _ := changedFor4(t, events)
+					read(t, a)
+					after, _ := changedFor4(t, events)
+					want := 0
+					if skipped {
+						want = 1
+					}
+					if got := announced(t, events, "skipped"); got != want || announced(t, events, "older") != 0 {
+						t.Errorf("announced the skipped message %d times, want %d", got, want)
+					}
+					if !skipped && name != "confirming a stall" && len(after) != len(before) {
+						t.Error("a page with nothing skipped was reported")
+					}
+					if asked != 1 || calls.Load() != 1 {
+						t.Errorf("asked %d times, and the waiting read ran %d times", asked, calls.Load()-1)
+					}
+					a.fetch = scheduled
+					time.Sleep(time.Hour)
+					if calls.Load() != 2 || announced(t, events, "skipped") != 1 {
+						t.Errorf("reads=%d skipped announced %d times", calls.Load(), announced(t, events, "skipped"))
+					}
+				})
+			})
+		}
 	}
 }
