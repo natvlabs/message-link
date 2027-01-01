@@ -34,6 +34,7 @@ internal static class PushChecks
         await ResolveFailureAsync();
         await AnnouncedAgainAsync();
         await HermesAsync();
+        await HermesLateAsync();
         await BurstWakeAsync();
         await HeartbeatAsync();
         Sealing();
@@ -165,6 +166,11 @@ internal static class PushChecks
         Check(said is { Kind: "message", Title: "Dad", Group: false, Text: "Running late, start without me" } && said.ChatId == dad && said.MessageId == message.Id, "what the push says");
         // Its words are the whole message, so the phone may keep them as the message before it reads it.
         Check(said.Whole, "a plain message's push holds it whole");
+
+        // Nor one over ten minutes old, though told as new just now: a reconnect's backlog.
+        var missed = world.Add(dad, (id, at) => message with { Id = id, Timestamp = at.AddMinutes(-12) })!;
+        await Handled(events.Append(new RealtimeEvent(RealtimeKind.MessageChanged, dad, [missed.Id], IsNewMessage: true)), "the backlog");
+        Check(transport.Sent.Count == 1, $"a message over ten minutes old never pushes, got {transport.Sent.Count}");
 
         // Not again for a receipt, nor for a conversation muted at the service (as Messenger reports one), muted in
         // Message Link (a chatpref row, as the PC and the phone write one), snoozed in Message Link, filed as spam, or in
@@ -933,6 +939,85 @@ internal static class PushChecks
             await Judged(start, 3, "the refusal");
             Check(Opened().Length == pushed, "a refusal's line never pushes");
             Console.WriteLine("PASS Hermes's replies notify once, whole, like any message, one read as it filled in too; its filling in, its \"system\" lines and a repeat's prompt never push, and a prompt typed at the PC syncs as a send");
+        }
+        finally
+        {
+            await backend.CloseAsync();
+            backend.Dispose();
+            Directory.Delete(folder, true);
+        }
+    }
+
+    // A Hermes reply keeps the time of its first words, and is told as new only once whole: one that took over ten
+    // minutes pushes once when it ends, even read as it filled in, and a read withdraws it. One said before a tool and read
+    // past while the tool ran stays quiet. Its prompt, as old, still syncs nothing when it changes.
+    private static async Task HermesLateAsync()
+    {
+        var folder = Directory.CreateTempSubdirectory("messages-push-hermes-late").FullName;
+        var fake = new HermesChecks.FakeHermes { HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var clock = new SharedRig.StoreClock { Now = DateTimeOffset.UtcNow.AddMinutes(-12) };
+        var backend = new MessageLink.App.Services.Hermes.HermesBackend(new HermesChecks.Protector(), new MessageLink.App.Services.Hermes.HermesStore(Path.Combine(folder, "hermes"), new HermesChecks.Protector()),
+            new HttpClient(fake) { Timeout = Timeout.InfiniteTimeSpan }, clock, _ => { }) { AcceptWait = TimeSpan.FromSeconds(2), FillEvery = TimeSpan.Zero, HoldUpTo = 0 };
+        try
+        {
+            await backend.ConfigureAsync("http://hermes.test:8642", [new("mltest", "key-one")]);
+            using var events = new EventLog(backend);
+            var registry = await PushRegistry.LoadAsync(folder, new CopyingProtector(), _ => { }, id => id == "phone");
+            using var phone = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+            var key = WebPushEncryption.Point(phone);
+            var auth = RandomNumberGenerator.GetBytes(16);
+            await registry.SetAsync(new("phone", "token-phone", "com.natvlabs.messagelink", key, auth, DateTimeOffset.UtcNow, BackgroundSync: true));
+            var transport = new KeptTransport();
+            await using var notifier = new PushNotifier(events, backend, backend, registry, transport, _ => false, _ => { }, new Rows(NotificationIdentity.ProfileOf(LocalKey)!), () => LocalKey);
+            await Until(() => events.SubscriberCount == 1, "the notifier's feed");
+            events.Start();
+            const string chat = "hermes:mltest";
+            PushMessage[] Opened() { lock (transport.Sent) return [.. transport.Sent.Select(sent => JsonSerializer.Deserialize<PushMessage>(PushCryptoChecks.Open(sent.Push, phone, key, auth), ProtocolJson.Options)!)]; }
+            string Kinds() => string.Join(",", Opened().Select(p => p.Kind));
+            // Told again by the check, after all the backend told: once the notifier is through it, a second push would
+            // have been counted.
+            async Task ToldAgain(ChatMessage message, string what)
+            {
+                var seq = events.Append(new RealtimeEvent(RealtimeKind.MessageChanged, chat, [message.Id], IsNewMessage: false));
+                await Until(() => notifier.Through >= seq && notifier.Settled, what);
+            }
+            await backend.SendTextAsync(chat, "Take your time");
+            ChatMessage? reply = null;
+            await Until(() => (reply = backend.GetMessagesAsync(chat).Result.Items.Last()) is { IsOutgoing: false, Text: "Hello" }, "the reply's first words");
+            await backend.MarkReadAsync(chat, reply!.Id);
+            clock.Now = DateTimeOffset.UtcNow;
+            fake.HoldBeforeEnd.SetResult();
+            await Until(() => Opened().Length > 0, "the push of a reply whose first words are over ten minutes old");
+            await ToldAgain(reply!, "the whole reply told again");
+            Check(Opened() is [{ Kind: "message", Text: "Hello there" } push] && push.MessageId == reply!.Id && push.At == reply.Timestamp && push.At < DateTimeOffset.UtcNow.AddMinutes(-10),
+                "a reply whose first words are over ten minutes old pushes once when it ends, with its own time: " + Kinds());
+            await ToldAgain(backend.GetMessagesAsync(chat).Result.Items.Last(m => m.IsOutgoing), "the old prompt's change");
+            Check(Opened().Length == 1, "an old prompt that changes syncs nothing: " + Kinds());
+            await backend.MarkReadAsync(chat, reply!.Id);
+            await Until(() => Opened().Length > 1, "the withdrawal");
+            await ToldAgain(reply, "the read");
+            Check(Opened() is [_, { Kind: "read" } read] && read.ChatId == chat && read.At == reply.Timestamp, "a read withdraws it, through its own time: " + Kinds());
+            // The answer said before a tool and read past while it ran (HermesRunChecks): told as new when the tool ends,
+            // and already read.
+            fake.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            fake.Script = _ => [HermesChecks.FakeHermes.Delta("Saved it."), HermesChecks.FakeHermes.Tool("memory", "save"), "HOLD", HermesChecks.FakeHermes.ToolDone("memory"), HermesChecks.FakeHermes.Completed("Saved it.")];
+            clock.Now = DateTimeOffset.UtcNow.AddMinutes(-11);
+            await backend.SendTextAsync(chat, "Remember this");
+            ChatMessage? passage = null;
+            await Until(() => (passage = backend.GetMessagesAsync(chat).Result.Items.Last()) is { IsOutgoing: false, Text: "Saved it." }
+                && backend.Threads.HoldAsync(book => Task.FromResult(book.Thread("mltest").Messages.Any(m => m.Run?.ClosedId is not null))).Result, "the passage closed by the tool");
+            clock.Now = clock.Now.AddSeconds(1);
+            await backend.NewConversationAsync(chat);
+            using var feed = events.Subscribe();
+            clock.Now = DateTimeOffset.UtcNow;
+            fake.HoldBeforeEnd.SetResult();
+            EventItem? told;
+            using (var bounded = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+                do told = await feed.ReadAsync(bounded.Token); while (told?.Event is not { IsNewMessage: true });
+            Check(told.Event.Ids!.Contains(passage!.Id), "the passage told as new when the tool ends");
+            await Until(() => notifier.Through >= told.Seq && notifier.Settled, "the passage judged");
+            Check(Opened().Length == 2, "a late reply already read pushes nothing: " + Kinds());
+            Console.WriteLine("PASS A Hermes reply whose first words are over ten minutes old pushes once when it ends, one read as it filled in too, and a read withdraws it; one already read past stays quiet, and its prompt, as old, syncs nothing when it changes");
         }
         finally
         {
