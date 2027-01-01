@@ -1369,6 +1369,12 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     /** Counts shares handed to a conversation (PendingShares.handings). */
     val handings get() = pending.handings
 
+    /** New chat, and the text link that may open it. */
+    val newChat get() = pending.newChat
+
+    /** Opens [id], picked in the New chat [form], with its text link's words waiting; false when none go there (PendingShares.openPicked). */
+    fun openPicked(id: String, form: NewChat.Form) = pending.openPicked(id, form)
+
     /** Takes in what another app shared (PendingShares.receive). */
     fun receiveShare(text: String, to: String? = null, files: suspend () -> TakenIn<android.net.Uri> = { TakenIn(emptyList()) }) = pending.receive(text, to, files)
 
@@ -1404,32 +1410,13 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
     /** Everything shared to [chatId], once and in the order it came. */
     fun takeShared(chatId: String): List<Shared> = pending.take(chatId)
 
-    /** A number another app asked to text (the dialer's Message, an sms: link), with any words it filled in; null when there is none. */
-    class Texting(val number: String, val body: String)
-
-    var texting by mutableStateOf<Texting?>(null)
-        private set
-
-    fun receiveTexting(number: String, body: String) {
-        if (number.isNotBlank()) texting = Texting(number, body)
-    }
-
-    fun textingDone() { texting = null }
-
     /**
-     * Opens the Google Messages conversation with [to]'s number, the one already here or a new one (the server looks for it before starting one), with its
-     * words waiting in the composer as a share's do. False when it could not be opened: no Google Messages account, the server said no, or the list never
-     * showed it. Words that came with one never shown are asked about, as a share whose conversation is gone is.
+     * Opens the Google Messages conversation with the number of the text link that waits (PendingShares.openLink), the one already here or a new one (the server
+     * looks for it before starting one), once connected. New chat takes the link when that can't open: the demo, no Google Messages account, the server said no.
      */
-    suspend fun openTexting(to: Texting): Boolean {
-        val google = directories().firstOrNull { it.service == Service.GoogleMessages && it.contacts?.canStart == true } ?: return false
-        val started = startChat(ContactPerson(accountId = google.accountId, id = to.number, name = to.number, phone = to.number))
-        val opened = (started as? LiveInbox.Started.Opened)?.id ?: return false
-        val sent = to.body.takeIf { it.isNotBlank() }?.let { Shared(it, emptyList(), null) }
-        // Listed as it was started (LiveInbox.opened), so found at once; one already in a merge opens as the merge.
-        val id = listedWithin(PendingShares.WAIT_MS) { listIdOf(opened) }
-        if (id != null) requestOpen(id, OpenRequest.Via.Texting, sent) else unplaced.add(sent ?: return false)
-        return true
+    suspend fun openTexting(connected: Boolean) = pending.openLink(ready = mode !is Mode.Live || connected) { number ->
+        val google = if (mode is Mode.Live) directories().firstOrNull { it.service == Service.GoogleMessages && it.contacts?.canStart == true } else null
+        google?.let { startChat(ContactPerson(accountId = it.accountId, id = number, name = number, phone = number)) as? LiveInbox.Started.Opened }?.id
     }
 
     /** The composer changed: typing for the person on the other side, as the PC sends it (LiveInbox.composing). */

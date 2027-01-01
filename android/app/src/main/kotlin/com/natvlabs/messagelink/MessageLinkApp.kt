@@ -98,8 +98,9 @@ fun MessageLinkApp() {
                 )
             },
         )
-        var newChat by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-        var newChatTyped by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+        val newChat = store.newChat
+        // What was typed in each New chat, by its id: one opened by hand waits under a text link's.
+        val newChatSheets = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         // A conversation asked for from outside the app opens without the slide (the open-request effect below).
         var instant by remember { mutableStateOf(false) }
         val settle = rememberCoroutineScope()
@@ -133,8 +134,7 @@ fun MessageLinkApp() {
         LaunchedEffect(store.mode == Mode.NotJoined) {
             if (store.mode != Mode.NotJoined) return@LaunchedEffect
             while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-            newChat = false
-            newChatTyped = ""
+            newChat.clear()
         }
 
         // Google Sans asked for at once, behind the splash, so the first screen is drawn in it.
@@ -173,7 +173,7 @@ fun MessageLinkApp() {
                             store = store,
                             selectedId = if (twoPane) (backStack.lastOrNull() as? ConversationKey)?.id else null,
                             onOpen = { pick(it.id) },
-                            onNewChat = { newChat = true },
+                            onNewChat = { newChat.open() },
                             onClose = { if (backStack.lastOrNull() is ConversationKey) backStack.removeAt(backStack.lastIndex) },
                             onSettings = { backStack.add(SettingsKey) },
                         )
@@ -188,17 +188,24 @@ fun MessageLinkApp() {
             )
             // Moves the playing voicemail along, wherever it is shown.
             Playbacks.Driver()
-            if (newChat) NewChatSheet(store, onPick = { store.promote(it); pick(it); newChat = false; newChatTyped = "" }, onDismiss = { newChat = false; newChatTyped = "" }, typed = newChatTyped)
-            // A number the dialer's Message (or an sms: link) asked to text: its Google Messages conversation once connected, or New chat with the number
-            // typed in when that cannot open (the sample, no Google Messages account, the server said no).
-            val connected = store.link is com.natvlabs.messagelink.protocol.Link.Connected
-            LaunchedEffect(store.texting, connected) {
-                val to = store.texting ?: return@LaunchedEffect
-                if (store.mode is Mode.Live && !connected) return@LaunchedEffect
-                val opened = store.mode is Mode.Live && store.openTexting(to)
-                store.textingDone()
-                if (!opened) { newChatTyped = to.number; newChat = true }
+            newChat.form?.let { form ->
+                androidx.compose.runtime.key(form.id) {
+                    newChatSheets.SaveableStateProvider(form.id) {
+                        androidx.compose.runtime.DisposableEffect(form) { onDispose { if (!newChat.holds(form)) newChatSheets.removeState(form.id) } }
+                        NewChatSheet(
+                            store,
+                            onPick = { if (newChat.close(form)) { store.promote(it); if (!store.openPicked(it, form)) pick(it) } },
+                            // A link's words were for one person, not a group, and a first message has just said what the person wrote.
+                            onMade = { if (newChat.close(form)) { store.promote(it); pick(it) } },
+                            onDismiss = { newChat.close(form) },
+                            typed = form.typed,
+                        )
+                    }
+                }
             }
+            // A number the dialer's Message (or an sms: link) asked to text, asked about again once connected and when another link takes its place.
+            val connected = store.link is com.natvlabs.messagelink.protocol.Link.Connected
+            LaunchedEffect(newChat.link, connected) { store.openTexting(connected) }
             // An open conversation that became part of a merge (merged from its own screen, or on the PC) follows it in place: its own row is gone, and
             // its screen would draw nothing until backed out of.
             // Any conversation on the stack, not only the top one: Settings over it while the PC merges it would leave it blank when Settings closed,

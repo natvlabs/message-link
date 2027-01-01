@@ -52,10 +52,11 @@ import kotlinx.coroutines.launch
  * New chat: the PC's people search ("Search people, phone numbers, or handles") in a sheet, on the list's grid. Before anything is typed it offers New
  * group, the people the phone ranks first, and the conversations here; typing matches those at once and, once typing stops, asks each service for the
  * people it knows (sparingly: RemoteSearchRules). Picking somebody opens the conversation with them, the one already here or a new one; Instagram, which
- * opens a conversation only by sending, asks for the first message, which the person writes and sends themselves.
+ * opens a conversation only by sending, asks for the first message, which the person writes and sends themselves. [onPick] gets a conversation picked,
+ * [onMade] one just made here: a group, or a conversation its first message opened.
  */
 @Composable
-fun NewChatSheet(store: InboxStore, onPick: (String) -> Unit, onDismiss: () -> Unit, typed: String = "") {
+fun NewChatSheet(store: InboxStore, onPick: (String) -> Unit, onMade: (String) -> Unit, onDismiss: () -> Unit, typed: String = "") {
     val state = rememberSaveable(saver = NewChatState.Saver) { NewChatState(typed) }
     val query = state.query
     val group = state.group
@@ -108,7 +109,7 @@ fun NewChatSheet(store: InboxStore, onPick: (String) -> Unit, onDismiss: () -> U
                     val made = store.createGroup(accountId, people, title)
                     making = false
                     state.finishGroup(made)
-                    if (made is LiveInbox.Started.Opened) onPick(made.id)
+                    if (made is LiveInbox.Started.Opened) onMade(made.id)
                 }
             }
             return@ModalBottomSheet
@@ -121,7 +122,7 @@ fun NewChatSheet(store: InboxStore, onPick: (String) -> Unit, onDismiss: () -> U
         if (busy || searching) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = Grid.margin, vertical = 3.dp)) else Spacer(Modifier.height(16.dp))
         problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = Grid.margin + 8.dp, vertical = 4.dp)) }
         state.firstContact?.let { contact ->
-            FirstMessage(store, state, contact, onSent = onPick, onCancel = { state.firstContact = null })
+            FirstMessage(store, state, contact, onSent = onMade, onCancel = { state.firstContact = null })
             return@ModalBottomSheet
         }
         val words = query.trim()

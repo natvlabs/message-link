@@ -34,6 +34,8 @@ class PendingShares(scope: CoroutineScope, private val port: SharePort) {
     private val shares = SharesInTurn(scope)
     private val keptOnce = KeptShares()
 
+    val newChat = NewChat { port.serverTurn }
+
     /** Counts shares handed to a conversation, so one already open takes a second into its composer. */
     var handings by mutableStateOf(0)
         private set
@@ -48,6 +50,38 @@ class PendingShares(scope: CoroutineScope, private val port: SharePort) {
         requests.ask(requestFor(chatId, via, sent))
         port.warm(chatId)
     }
+
+    /**
+     * Opens the conversation with the number of the text link that waits ([NewChat.link]), which [start] gives the id of, with the link's words waiting in its
+     * composer. Nothing until the app is [ready] to ask. New chat takes the link when [start] gives none, or the list never shows it and there are no words;
+     * words that came with one never shown are asked about, as a share whose conversation is gone is.
+     */
+    suspend fun openLink(ready: Boolean, start: suspend (String) -> String?) {
+        val link = newChat.link ?: return
+        if (!ready) return
+        val started = start(link.number)
+        // Listed as it was started (LiveInbox.opened), so found at once; one already in a merge opens as the merge.
+        val id = started?.let { listedWithin(WAIT_MS) { port.listIdOf(it) } }
+        if (!newChat.take(link)) return
+        val sent = wordsOf(link.words)
+        when {
+            id != null -> requestOpen(id, OpenRequest.Via.Texting, sent)
+            started != null && sent != null -> unplaced.add(sent)
+            else -> newChat.openFor(link)
+        }
+    }
+
+    /**
+     * Opens [chatId], picked in the New chat [form], with its text link's words waiting in its composer. False, with nothing asked for, when none go there: it
+     * has none, or it is a Hermes thread, which nothing from another app reaches.
+     */
+    fun openPicked(chatId: String, form: NewChat.Form): Boolean {
+        val sent = wordsOf(form.words)?.takeUnless { port.isHermes(chatId) } ?: return false
+        requestOpen(chatId, OpenRequest.Via.Texting, sent)
+        return true
+    }
+
+    private fun wordsOf(link: String) = link.takeIf { it.isNotBlank() }?.let { InboxStore.Shared(it, emptyList(), null) }
 
     private fun requestFor(chatId: String, via: OpenRequest.Via, sent: InboxStore.Shared?) =
         OpenRequest(chatId, via, android.os.SystemClock.uptimeMillis(), listed = port.listed, sent)
@@ -110,6 +144,7 @@ class PendingShares(scope: CoroutineScope, private val port: SharePort) {
     /** The phone left its server or took one: what was to go to a conversation is asked about again, and nothing asked for opens. */
     fun serverChanged() {
         port.serverTurn++
+        newChat.serverChanged()
         unplaced.serverChanged()
         // As ones brought back, which take no other's place.
         (handed.clear() + listOfNotNull(requests.clear())).forEach { unplaced.add(it, back = it.kept()) }
