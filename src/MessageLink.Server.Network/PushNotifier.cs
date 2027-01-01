@@ -146,8 +146,9 @@ internal sealed class DevicePush(Func<PushSetup?> setupNow, PushRegistry registr
 /// A conversation archived at its service, or a merge, is judged as the inbox will show it once the arrival returns it
 /// there (the server's incoming unarchive). Not for an outgoing, hidden,
 /// deleted, edited or system message, a Hermes repeat's prompt ("scheduled"), spam, a merged row, or one older than a
-/// few minutes. A row that cannot be read leaves the push to go. Each message is judged once, at its first announcement
-/// as new; announced again (a preview card attached), it pushes nothing, as the PC claims each notification once.</para>
+/// few minutes (a Hermes reply by when it was told whole, unless it was read by then). A row that cannot be read leaves the
+/// push to go. Each message is judged once, at its first announcement as new; announced again (a preview card attached),
+/// it pushes nothing, as the PC claims each notification once.</para>
 /// <para><b>Read privately.</b> The service is not told and goes on saying unread; the read is a mark in the clients'
 /// read-here row (ReadHereMarks), by which a phone judges its own notifications. Once a mark reaches the newest message a
 /// phone was told of, a quiet sync wakes it to read the row. Never the "read" push, which says the service has nothing
@@ -299,7 +300,7 @@ internal sealed class PushNotifier : IAsyncDisposable
                     {
                         // A change to messages already there can also be their reading, which withdraws the phone's
                         // notification even when judging them failed.
-                        try { await NewMessagesAsync(chatId, change.Ids ?? [], change.IsNewMessage == true, token).ConfigureAwait(false); }
+                        try { await NewMessagesAsync(chatId, change.Ids ?? [], change.IsNewMessage == true, change.ReceivedAt, token).ConfigureAwait(false); }
                         finally { if (change.IsNewMessage != true && !token.IsCancellationRequested) await MaybeReadAsync(chatId, token).ConfigureAwait(false); }
                     }
                     else if (change.Kind == RealtimeKind.MessageChanged && change.ChatId is { } changed) await MaybeReadAsync(changed, token).ConfigureAwait(false);
@@ -356,7 +357,7 @@ internal sealed class PushNotifier : IAsyncDisposable
         }
     }
 
-    private async Task NewMessagesAsync(string chatId, IReadOnlyList<string> ids, bool notifyIncoming, CancellationToken token)
+    private async Task NewMessagesAsync(string chatId, IReadOnlyList<string> ids, bool notifyIncoming, DateTimeOffset? receivedAt, CancellationToken token)
     {
         var registered = registry.All();
         // A device removed since it was told of a conversation is not remembered for it.
@@ -382,8 +383,11 @@ internal sealed class PushNotifier : IAsyncDisposable
                 continue;
             }
             var now = DateTimeOffset.UtcNow;
+            // A Hermes reply keeps the time of its first words and is told as new once, when it is whole, so its age
+            // counts from then. Another service can tell a reconnect's backlog as new, so there the message's time counts.
+            var since = notifyIncoming && !message.IsOutgoing && HermesIds.Owns(chatId) ? receivedAt ?? message.Timestamp : message.Timestamp;
             if (message.ChatId != chatId || message.IsHidden || message.IsDeleted || message.Type is "system" or "scheduled" || message.EditedAt is not null ||
-                message.Timestamp < now - Fresh || message.Timestamp > now.AddMinutes(1)) continue;
+                since < now - Fresh || message.Timestamp > now.AddMinutes(1)) continue;
             if (message.IsOutgoing)
             {
                 // The PC's own sends are not incoming alerts. Still sync muted or snoozed chats: those choices govern
@@ -405,7 +409,9 @@ internal sealed class PushNotifier : IAsyncDisposable
             // Remembered once judged, whatever the outcome (a muted conversation's too); one whose resolve or judging
             // failed is not, so its next announcement can still push it.
             Judged(chatId, id);
-            if (chat is null) continue;
+            // An old Hermes reply read before its end was told (said before a tool, and read past while it ran) is no
+            // news. One read only as it filled in is unread again once whole (HermesBackend.EndTurnAsync).
+            if (chat is null || message.Timestamp < now - Fresh && chat.ReadUpTo >= message.Timestamp) continue;
             var push = new PushMessage(1, "message", chatId, message.Id, Cut(chat.Title, NameLimit), chat.Type == "group", Cut(message.SenderName, NameLimit),
                 Cut(Words(message), TextLimit), message.Timestamp,
                 Whole: message.Attachments.Count == 0 && !string.IsNullOrWhiteSpace(message.Text) && message.Text.Length <= TextLimit,
