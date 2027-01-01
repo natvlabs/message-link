@@ -7,7 +7,7 @@ require (
 	golang.org/x/sys v0.51.0
 	gvisor.dev/gvisor v0.0.0-20261117040555-0303b2605d5e
 	messagelink.local/localdoor v0.0.0
-	tailscale.com v1.106.7
+	tailscale.com v1.106.8
 )
 
 require (
