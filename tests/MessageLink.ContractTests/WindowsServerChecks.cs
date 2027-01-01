@@ -514,6 +514,13 @@ internal static class WindowsServerChecks
         Check(run > 0 && shutdown.IndexOf("ServerPageWindow.CloseOpen(", run, StringComparison.Ordinal) is > 0 and var closes
             && closes < shutdown.IndexOf("await StopLocalAsync(budget)", run, StringComparison.Ordinal)
             && closes < shutdown.IndexOf("ReturnHeldSendsAsync(", run, StringComparison.Ordinal), "the server page's window stays open while the app quits");
+        // Words still waiting here go back to their drafts at every shutdown, Undo send on or not (HeldSends finds what there is):
+        // nothing the app asks first may skip it.
+        var leaving = Source("src", "MessageLink.App", "MainWindow.xaml.cs");
+        var back = leaving.IndexOf("internal async Task ReturnHeldSendsAsync(", StringComparison.Ordinal);
+        Check(shutdown.Contains("if (window is { } main) await main.ReturnHeldSendsAsync(\"shutdown\", ending: true)", StringComparison.Ordinal)
+            && back > 0 && !leaving[back..leaving.IndexOf("HeldSends.ReturnToDraftsAsync(", back, StringComparison.Ordinal)].Contains("return", StringComparison.Ordinal),
+            "a shutdown can skip the words still waiting here");
         Console.WriteLine("PASS The own server's page is opened once it listens where the server says now (page.json read again, the last run's port never taken), so a server just starting shows no \"can't reach this page\"; Quit closes its window first");
     }
 

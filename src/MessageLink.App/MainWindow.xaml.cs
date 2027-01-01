@@ -228,11 +228,11 @@ public sealed partial class MainWindow : Window
     }
     // Undo send at quit (HeldSends): a message still in its wait goes back to its conversation's draft, before the drafts
     // are written below and before any window closes. Every quit path calls this first; App's shutdown calls it once more
-    // with from=shutdown for anything they missed. The line says how many went back and how many drafts were written.
-    internal async Task ReturnHeldSendsAsync(string from)
+    // with from=shutdown for anything they missed, and for words waiting for an upload (ending). The line says how many went
+    // back and how many drafts were written.
+    internal async Task ReturnHeldSendsAsync(string from, bool ending = false)
     {
-        if (!outbox.IsHolding) return;
-        var outcome = await HeldSends.ReturnToDraftsAsync(outbox, [Composer, .. conversationWindows.Composers]);
+        var outcome = await HeldSends.ReturnToDraftsAsync(outbox, [Composer, .. conversationWindows.Composers], ending);
         if (outcome.Returned > 0) AppLog.Write($"quit undo-send returned={outcome.Returned} saved={outcome.Saved} from={from}");
     }
 

@@ -8,19 +8,23 @@ namespace MessageLink.Presentation.Services;
 // before its drafts are written and its windows closed (MainWindow.ReturnHeldSendsAsync): the tray's Quit and the close
 // button through their confirmation, MessageLink.exe --quit (which tools\Stop-MessageLink.ps1 uses), and the end of a
 // Windows session or a Store update's close through the session flush; App's shutdown asks once more for anything those missed.
-// Held sends are text only (a composer's text or reply), so there are never attachments to put back.
+// Words waiting for an upload (sent with photos that go before them, or during the upload) go back only from that last one, once
+// the run is certainly ending: Windows can still cancel a session end it asked about, and the upload then finishes and lets them go.
+// Both are text only (a composer's text or reply), so there are never attachments to put back.
 public static class HeldSends
 {
     public sealed record Outcome(int Returned, int Saved);
 
     // Each one goes to the composer showing its conversation now; else the composer that sent it, if it is still open;
     // else the first one given, the main window's, which reads the conversation's saved draft and adds to it.
-    public static async Task<Outcome> ReturnToDraftsAsync(Outbox outbox, IReadOnlyList<ComposerViewModel> composers)
+    // ending: the run is certainly ending, so words waiting for an upload go back too, to the draft and account they left (WordsLeaving).
+    // Every one is in its draft before any draft is written, and each draft is written once: a slow write holds back no other words.
+    public static async Task<Outcome> ReturnToDraftsAsync(Outbox outbox, IReadOnlyList<ComposerViewModel> composers, bool ending = false)
     {
-        // Held sends, and words queued behind photos still uploading (Enter during an upload): neither has reached the
-        // provider. Both are taken before the first await, so nothing lets one go meanwhile.
-        IReadOnlyList<Outbox.UndoneSend> taken = [.. outbox.TakeHeld().Concat(outbox.TakeQueued()).OrderBy(undone => undone.Message.CreatedAt)];
-        var saved = 0;
+        // Taken before the first await, so nothing lets one go meanwhile.
+        var taken = outbox.TakeHeld();
+        int returned = taken.Count, saved = 0;
+        var back = new List<(ComposerViewModel By, ComposerDrafts.PutBack Place)>();
         foreach (var held in taken)
         {
             var composer = composers.FirstOrDefault(open => open.ChatId == held.Message.ChatId)
@@ -32,10 +36,23 @@ public static class HeldSends
             // Nor does another account's box take words its own draft holds, whichever composer it is.
             var otherAccount = owner?.WaitingAsOtherAccount(held.Message) == true;
             if (owner?.ForgetWaiting(held.Message) == true && (otherAccount || !owner.SharesDraftsWith(composer))) { saved++; continue; }
-            // One draft that will not write must not keep the rest from theirs.
-            try { if (await composer.ReturnHeldAsync(held.Message)) saved++; }
+            // One draft that can't be read must not keep the rest from theirs.
+            try { if (await composer.Drafts.PutHeldBackAsync(held.Message)) back.Add((composer, new(held.Message.ChatId))); }
             catch (Exception) { }
         }
-        return new(taken.Count, saved);
+        if (ending)
+            foreach (var composer in composers.DistinctBy(open => open.Drafts))
+            {
+                var places = await composer.Drafts.TakeBackLeavingAsync();
+                returned += places.Count;
+                back.AddRange(places.Select(place => (composer, place)));
+            }
+        foreach (var draft in back.GroupBy(words => (words.By.Drafts, words.Place)))
+        {
+            // Nor one that will not write.
+            try { if (await draft.Key.Drafts.SavePutBackAsync(draft.First().By, draft.Key.Place)) saved += draft.Count(); }
+            catch (Exception) { }
+        }
+        return new(returned, saved);
     }
 }

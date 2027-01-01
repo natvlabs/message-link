@@ -236,7 +236,7 @@ internal sealed partial class HistoryLayoutProbe
             for (var i = 0; i < count; i++) await PasteGeneratedPhotoAsync(transfers, pixels);
             var before = history.Messages.Count;
             var left = 0; var returned = 0;
-            var sending = transfers.SendPhotoAsync(words, () => left++, () => returned++);
+            var sending = transfers.SendPhotoAsync(words, _ => left++, () => returned++);
             await WaitPhotoSendAsync(() => backend.Each.Count == 1 && history.Messages.Count == before + count + 1);
             var rows = history.Messages.Skip(before).ToArray();
             Check(!transfers.ShowPhotoPreview && outbox.ForChat(backend.Chat.Id).Count == count + 1 && backend.Submissions == 1 &&

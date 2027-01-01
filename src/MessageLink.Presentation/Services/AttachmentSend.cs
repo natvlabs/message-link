@@ -43,8 +43,9 @@ public interface IAttachmentSendView
     void Drawn(IReadOnlyCollection<string> ids);
     /// <summary>These attachments were submitted (accepted, or refused onto their row with Retry): they leave the draft.</summary>
     void Submitted(IReadOnlyCollection<string> ids);
-    /// <summary>The words leave the composer, in the turn their message (a caption's photo, or their own bubble) is drawn.</summary>
-    void TextLeaving();
+    /// <summary>The words leave the composer, in the turn the photo that carries them, or the first of those they follow, is drawn. <paramref name="withhold"/> stops words that
+    /// follow the photos and says whether they certainly never went (WordsLeaving.Take); null for a caption, which goes with its photo.</summary>
+    void TextLeaving(Func<bool>? withhold);
     /// <summary>Words that left and were not submitted come back to the composer.</summary>
     void TextReturned();
 }
@@ -93,7 +94,8 @@ public sealed class AttachmentSend(IAttachmentBackend backend, IAccessTokenStore
         // Words sent as their own message after the photos (no caption here): out of the box as the first photo is drawn
         // and drawn under the photos, then submitted once they are accepted. Left in the box through the upload, they would be
         // typed onto, and a box that no longer matched would keep a second copy of words already sent.
-        var separate = false; var separateTaken = false; var separateSent = false; TaskCompletionSource<bool>? separateReady = null; string? separateId = null;
+        // withdrawn: quitting took them back to their draft, so they are neither drawn, sent nor given back from here on.
+        var separate = false; var separateTaken = false; var separateSent = false; var withdrawn = false; TaskCompletionSource<bool>? separateReady = null; string? separateId = null;
         // allAccepted is set only where the send reached its end without a failure.
         var allAccepted = false; Task<bool>? separateAccepted = null;
         try
@@ -200,7 +202,7 @@ public sealed class AttachmentSend(IAttachmentBackend backend, IAccessTokenStore
                     { view.Notice("Connection changed. Unsent attachments were kept in this conversation."); return false; }
                     var index = piece.Item; var photo = batch[index]; var file = files[index];
                     var useCaption = piece.Captioned;
-                    if (useCaption) view.TextLeaving();
+                    if (useCaption) view.TextLeaving(null);
                     TakeSeparateText();
                     view.Drawn([photo.Id]);
                     var sendingPhoto = outbox.SendOperationAsync(target, (photo.Seconds is not null ? "Voice message" : photo.File is not null ? (photo.File.MimeType.StartsWith("video/") ? "Video" : "Attachment") : photo.IsGif ? "GIF" : "Photo") + (useCaption ? "\n" + System.Net.WebUtility.HtmlEncode(text) : ""),
@@ -237,6 +239,7 @@ public sealed class AttachmentSend(IAttachmentBackend backend, IAccessTokenStore
                 // Text is submitted once, after every attachment has an accepted receipt.
                 // Its bubble was drawn with the photos (DrawSeparateText); this lets it go. The finally gives back words that
                 // are not let go. A rejected text is then restorable from the outbox like any other.
+                if (withdrawn) return false;
                 if (separateReady is null)
                 { view.Notice("The send didn't finish. Check the conversation: anything that wasn't sent is still in the message box."); return false; }
                 if (!await at.StillAsync())
@@ -271,16 +274,18 @@ public sealed class AttachmentSend(IAttachmentBackend backend, IAccessTokenStore
 
         // Words the outbox no longer holds were dealt with elsewhere: taken back to their draft for quitting (HeldSends), or removed
         // from the conversation. Given back again they would be in the draft twice, and counted as sent the view would clear them from it.
-        bool WordsHeld() => separateId is null || outbox.Find(separateId) is not null;
+        bool WordsHeld() => !withdrawn && (separateId is null || outbox.Find(separateId) is not null);
+        // Out of the box from the first photo on, they are in the outbox only from the last.
+        bool Withdraw() => withdrawn = separateId is null || outbox.Withhold(separateId);
         void TakeSeparateText()
         {
             if (!separate || separateTaken) return;
-            separateTaken = true; view.TextLeaving();
+            separateTaken = true; view.TextLeaving(Withdraw);
         }
         void DrawSeparateText()
         {
             TakeSeparateText();
-            if (!separate || separateReady is not null) return;
+            if (!separate || withdrawn || separateReady is not null) return;
             var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             // Refused when a hundred sends are pending: still out of the box, so the finally gives it back.
             try { (separateId, separateAccepted) = outbox.SendAfter(target, text, ready.Task); separateReady = ready; }

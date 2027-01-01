@@ -35,7 +35,7 @@ public enum SendEnd
     Confirmed,
     /// <summary>Taken back before it reached the provider: Undo send, or quitting during its wait.</summary>
     Undone,
-    /// <summary>Not sent, because what it waited for was not (a photo before it), or the photo set it was part of stopped.</summary>
+    /// <summary>Not sent, because what it waited for was not (a photo before it), the photo set it was part of stopped, or the app quit during its wait.</summary>
     Withheld,
     /// <summary>A refused send taken out: removed, given back to edit, or forgotten.</summary>
     Removed,
@@ -121,7 +121,7 @@ public sealed class Outbox(IMessageSender sender, IReadOnlyList<TimeSpan>? follo
     private static readonly Dictionary<SendEnd, OutgoingState[]> Ends = new()
     {
         [SendEnd.Confirmed] = [OutgoingState.Sending, OutgoingState.Pending, OutgoingState.Unconfirmed, OutgoingState.Unknown],
-        [SendEnd.Undone] = [OutgoingState.Held, OutgoingState.Sending],
+        [SendEnd.Undone] = [OutgoingState.Held],
         [SendEnd.Withheld] = [OutgoingState.Sending],
         [SendEnd.Removed] = [OutgoingState.Rejected],
         [SendEnd.Cleared] = Enum.GetValues<OutgoingState>(),
@@ -476,15 +476,14 @@ public sealed class Outbox(IMessageSender sender, IReadOnlyList<TimeSpan>? follo
         // Watched before it can start: with ready already true and a service that answers at once, it could be accepted,
         // confirmed and gone before a watch begun afterwards, which would then call it not accepted.
         accepted = AcceptedAsync(item.LocalId);
-        var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        queued[item.LocalId] = taken;
+        queued.Add(item.LocalId);
         _ = RunAsync(item, version, async ct =>
         {
             try
             {
-                await Task.WhenAny(ready, taken.Task).WaitAsync(ct);
-                // Taken back for quitting (TakeQueued), or nothing before it was accepted: it is not sent.
-                if (taken.Task.IsCompleted || !queued.Remove(item.LocalId) || !await ready) throw new WithheldException();
+                var go = await ready.WaitAsync(ct);
+                // Stopped meanwhile (Withhold), or what goes before it was not accepted: it is not sent.
+                if (!queued.Remove(item.LocalId) || !go) throw new WithheldException();
             }
             finally { queued.Remove(item.LocalId); }
             Restart(item.LocalId);
@@ -494,25 +493,17 @@ public sealed class Outbox(IMessageSender sender, IReadOnlyList<TimeSpan>? follo
     }
     private sealed class WithheldException : Exception;
     // Words still waiting for what goes before them (SendWhenReady), by local id, until they are let go to the provider.
-    private readonly Dictionary<string, TaskCompletionSource> queued = [];
+    private readonly HashSet<string> queued = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Takes back, for quitting, every text still waiting for the photos before it (<see cref="SendWhenReady"/>,
-    /// <see cref="SendAfter"/>): none of it has reached the provider, and otherwise the end of a Windows session during an
-    /// upload would leave those words in neither the conversation nor the draft. Raises nothing but the sends' own ends;
-    /// the caller puts the words back (HeldSends). Oldest first. Synchronous, so nothing can let one go meanwhile.
+    /// Stops words still waiting for what goes before them (<see cref="SendWhenReady"/>, <see cref="SendAfter"/>). True when
+    /// they certainly never went, stopped now or withheld already; false once they were let go to the provider, or ended
+    /// some other way. Synchronous, so nothing can let them go meanwhile.
     /// </summary>
-    public IReadOnlyList<UndoneSend> TakeQueued()
+    public bool Withhold(string localId)
     {
-        var back = new List<UndoneSend>();
-        foreach (var (localId, taken) in queued.ToArray())
-        {
-            queued.Remove(localId);
-            taken.TrySetResult();
-            if (!messages.TryGetValue(localId, out var item) || !End(localId, SendEnd.Undone)) continue;
-            back.Add(new(item, taken));
-        }
-        return [.. back.OrderBy(undone => undone.Message.CreatedAt)];
+        if (queued.Remove(localId)) End(localId, SendEnd.Withheld);
+        return EndOf(localId) == SendEnd.Withheld;
     }
 
     /// <summary>
@@ -855,7 +846,7 @@ public sealed class Outbox(IMessageSender sender, IReadOnlyList<TimeSpan>? follo
         foreach (var item in open)
         {
             // Words still waiting for the photos before them have not been sent: a look-alike is someone else's.
-            if (item.Attachments is { Count: > 0 } || item.ConfirmedId is not null || queued.ContainsKey(item.LocalId) ||
+            if (item.Attachments is { Count: > 0 } || item.ConfirmedId is not null || queued.Contains(item.LocalId) ||
                 item.State is not (OutgoingState.Sending or OutgoingState.Pending or OutgoingState.Unconfirmed or OutgoingState.Unknown)) continue;
             // Its copy known by the receipt is the lookups' to confirm, in place.
             if (item.PendingId is { } pendingId &&

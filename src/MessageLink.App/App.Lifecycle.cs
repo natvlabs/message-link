@@ -141,9 +141,9 @@ public partial class App
         {
             // A message still in its Undo send wait is not sent: it goes back to its conversation's draft. Every
             // quit path has done this already; this catches one that did not (the main window closed some other way), on
-            // the sends bound. Written before the stores are released with the services below.
-            if (window is { } main && services?.GetService<MessageLink.Presentation.Services.Outbox>() is { IsHolding: true })
-                await main.ReturnHeldSendsAsync("shutdown").WaitAsync(budget.Sends);
+            // the sends bound. Words waiting for an upload go back here alone, now that nothing can cancel the close.
+            // Written before the stores are released with the services below.
+            if (window is { } main) await main.ReturnHeldSendsAsync("shutdown", ending: true).WaitAsync(budget.Sends);
         }
         catch (Exception failure) { AppLog.Write($"shutdown undo-send error={failure.GetType().Name}"); }
         // A client of a server writes the read-here marks at most once in two seconds (ReadHereMarks.DefaultWriteDelay): those still waiting are written now,
