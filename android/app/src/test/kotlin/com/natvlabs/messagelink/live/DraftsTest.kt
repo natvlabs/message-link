@@ -1,6 +1,7 @@
 package com.natvlabs.messagelink.live
 
 import com.natvlabs.messagelink.model.DraftReply
+import com.natvlabs.messagelink.model.DraftStanding
 import com.natvlabs.messagelink.protocol.ChatMessage
 import com.natvlabs.messagelink.protocol.ChatSummary
 import com.natvlabs.messagelink.protocol.RowJson
@@ -39,13 +40,14 @@ class DraftsTest {
         val rows = HashMap<String, JsonElement>()
         val writes = ArrayList<Pair<String, JsonElement?>>()
         var pendingKeys = emptySet<String>()
+        var refusedKeys = emptySet<String>()
         override fun row(key: String) = rows[key]
         override fun set(key: String, value: JsonElement?) {
             writes += key to value
             if (value == null) rows.remove(key) else rows[key] = value
         }
         override fun pending(key: String) = key in pendingKeys
-        override fun refused(key: String) = false
+        override fun refused(key: String) = key in refusedKeys
         override suspend fun flush() {}
     }
 
@@ -64,6 +66,10 @@ class DraftsTest {
         override fun realOf(shown: String) = shown
         var onRedraw: (String) -> Unit = {}
         override fun redraw(id: String) { redrawn += id; onRedraw(id) }
+        var open: String? = null
+        override fun isOpen(id: String) = id == open
+        override val rowsWhole = true
+        override var rowsCurrent = true
         override fun redrawAll() {}
         override suspend fun ready() {}
         var keeps = true
@@ -75,6 +81,8 @@ class DraftsTest {
         val inbox = Inbox(rows)
         val drafts = Drafts(rows, inbox, scope, clock = { EPOCH + scope.testScheduler.currentTime })
         fun shown(id: String) = drafts.shown(id, inbox.view())
+        /** The composer of merge [id] has the draft shown, and says so, as it does when it opens on one or takes another device's. */
+        fun take(id: String) { shown(id).from?.let { drafts.taken(id, it) } }
         fun written(chatId: String) = inbox.view().draftRow(chatId)
     }
 
@@ -182,6 +190,7 @@ class DraftsTest {
         w.inbox.merges = mapOf(merge to listOf(sam, samOnVoice))
         w.inbox.route = sam
         w.rows.rows[key(samOnVoice)] = DraftRows.value("Saved earlier")!!
+        w.take(merge)
         w.drafts.set(merge, "", route = ComposerRoute.Waiting)
         advanceTimeBy(500)
         assertNull(w.written(samOnVoice))
@@ -195,6 +204,7 @@ class DraftsTest {
         w.inbox.merges = mapOf(merge to listOf(sam, samOnVoice))
         w.inbox.route = sam
         w.rows.rows[key(sam)] = DraftRows.value("Saved earlier")!!
+        w.take(merge)
         var drawn: String? = null
         w.inbox.onRedraw = { drawn = w.shown(it).text }
         w.drafts.set(merge, "", route = ComposerRoute.Via(samOnVoice))
@@ -271,24 +281,23 @@ class DraftsTest {
         assertEquals("Yes", w.written(samOnVoice)?.text)
     }
 
-    /** Once the shared row holds the words, it is the draft again: another device's words show, but not in the conversation on screen. */
+    /** Once the shared row holds the words, it is the draft again: another device's words show, in the conversation on screen too. */
     @Test
     fun anotherDevicesDraftTakesOverOnceTheRowHasTheWords() = runTest {
         val w = World(this)
         w.drafts.set(sam, "Typed here")
         // Not yet written: what is typed here stays.
-        w.drafts.letGo(visible = null)
+        w.drafts.letGo()
         assertEquals("Typed here", w.shown(sam).text)
         advanceTimeBy(500)
 
         w.rows.rows[key(sam)] = DraftRows.value("Typed on the PC")!!
-        w.drafts.letGo(visible = sam)
-        assertEquals("the open conversation's box is the device being typed on", "Typed here", w.shown(sam).text)
         w.rows.pendingKeys = setOf(key(sam))
-        w.drafts.letGo(visible = null)
+        w.drafts.letGo()
         assertEquals("a write still on its way", "Typed here", w.shown(sam).text)
         w.rows.pendingKeys = emptySet()
-        w.drafts.letGo(visible = null)
+        w.inbox.open = sam
+        w.drafts.letGo()
         assertEquals("Typed on the PC", w.shown(sam).text)
         assertTrue(sam in w.inbox.redrawn)
     }
@@ -306,7 +315,7 @@ class DraftsTest {
         val saved = w.rows.rows[key(sam)]
         assertEquals(DraftRows.value("On my way", "m1", "Dinner?"), saved)
 
-        w.drafts.letGo(visible = null)
+        w.drafts.letGo()
         w.drafts.left(sam)
         advanceTimeBy(5_000)
         assertEquals(saved, w.rows.rows[key(sam)])
@@ -327,8 +336,7 @@ class DraftsTest {
         assertNull("erased on every device", w.written(dad))
         for (id in listOf(sam, dad)) {
             w.rows.rows[key(id)] = newer
-            w.drafts.letGo(visible = id)
-            w.drafts.letGo(visible = null)
+            w.drafts.letGo()
             w.drafts.left(id)
             assertEquals(newer, w.rows.rows[key(id)])
             assertEquals("Typed on the PC", w.shown(id).text)
@@ -351,6 +359,100 @@ class DraftsTest {
         assertEquals("Early too", w.written(dad)?.text)
     }
 
+    /**
+     * The open conversation's box is told when its draft is the server's row and nothing from here waits, as of which word from here: not before the pause,
+     * nor while the write is on its way or the rows are behind, and apart when the server refused it. Any other conversation's says nothing.
+     */
+    @Test
+    fun theOpenDraftSaysHowItStands() = runTest {
+        val w = World(this)
+        fun standing() = w.shown(sam).standing
+        assertNull("not open", standing())
+        w.inbox.open = sam
+        assertEquals(DraftStanding(DraftStanding.State.Shared, 0), standing())
+        w.drafts.set(sam, "Typed here")
+        w.rows.pendingKeys = setOf(key(sam))
+        assertEquals(DraftStanding(DraftStanding.State.Waiting, 1), standing())
+        advanceTimeBy(500)
+        w.drafts.letGo()
+        assertEquals("on its way", DraftStanding.State.Waiting, standing()?.state)
+        w.rows.pendingKeys = emptySet()
+        w.drafts.letGo()
+        assertEquals(DraftStanding(DraftStanding.State.Shared, 1), standing())
+        w.inbox.rowsCurrent = false
+        assertEquals("no connection", DraftStanding.State.Waiting, standing()?.state)
+        w.inbox.rowsCurrent = true
+        w.rows.refusedKeys = setOf(key(sam))
+        assertEquals(DraftStanding.State.Refused, standing()?.state)
+        w.rows.refusedKeys = emptySet()
+        w.inbox.profile = null
+        assertNull("whose draft it is is not known", standing())
+    }
+
+    /** Drawn as they are taken out, words or a reply alone still in the row are not the draft as it stands: the taking out is on its way. */
+    @Test
+    fun aDraftTakenOutIsDrawnAsWaiting() = runTest {
+        val w = World(this)
+        w.inbox.open = sam
+        val drawn = ArrayList<DraftStanding?>()
+        w.inbox.onRedraw = { drawn += w.shown(it).standing }
+        for (draft in listOf(DraftRows.value("On my way"), DraftRows.value("", "m1", "Dinner?"))) {
+            w.rows.rows[key(sam)] = draft!!
+            drawn.clear()
+            w.drafts.set(sam, "")
+            assertEquals(listOf(DraftStanding.State.Waiting), drawn.map { it?.state })
+            advanceTimeBy(3_000)
+            assertEquals(DraftStanding.State.Shared, drawn.last()?.state)
+            assertNull(w.written(sam))
+        }
+    }
+
+    /** Typed back to what the row holds already, nothing is written and no answer comes: the draft is the row's again all the same. */
+    @Test
+    fun wordsTheRowHoldsAlreadyAreSharedAtOnce() = runTest {
+        val w = World(this)
+        w.inbox.open = sam
+        w.rows.rows[key(sam)] = DraftRows.value("On my way")!!
+        w.drafts.set(sam, "On my way")
+        advanceTimeBy(500)
+        assertTrue(w.rows.writes.isEmpty())
+        assertEquals(DraftStanding(DraftStanding.State.Shared, 1), w.shown(sam).standing)
+    }
+
+    /**
+     * In an open merge the draft written here is the one shown once the row has it, though another of its conversations holds one too. Sent from another
+     * device it gives way to that one, and once the composer has that, what is typed on it leaves no copy behind. Sent from here, the other one is not the
+     * emptied box's to take.
+     */
+    @Test
+    fun anOpenMergeShowsTheDraftWrittenHereFirst() = runTest {
+        val w = World(this)
+        w.inbox.merges = mapOf(merge to listOf(sam, samOnVoice))
+        w.inbox.open = merge
+        val here = ComposerRoute.Via(samOnVoice)
+        w.drafts.route(merge, here)
+        w.drafts.clear(merge)
+        w.rows.rows[key(sam)] = DraftRows.value("Another")!!
+        assertEquals("sent from here", DraftStanding.State.Waiting, w.shown(merge).standing?.state)
+
+        w.drafts.set(merge, "Typed here", route = here)
+        advanceTimeBy(3_000)
+        w.drafts.letGo()
+        assertEquals("Typed here", w.shown(merge).text)
+        assertEquals(samOnVoice, w.shown(merge).from)
+        assertEquals(DraftStanding.State.Shared, w.shown(merge).standing?.state)
+
+        w.rows.rows.remove(key(samOnVoice))
+        w.drafts.letGo()
+        assertEquals("Another", w.shown(merge).text)
+        assertEquals(DraftStanding.State.Shared, w.shown(merge).standing?.state)
+        w.take(merge)
+        w.drafts.set(merge, "Another, longer", route = here)
+        advanceTimeBy(3_000)
+        assertEquals("Another, longer", w.written(samOnVoice)?.text)
+        assertNull("the row it moved from goes", w.written(sam))
+    }
+
     /** A reply chosen with no words is the shared row's again too, once the row has it: used or canceled on another device, it goes here as well. */
     @Test
     fun aReplyAloneFollowsTheRowOnceTheRowHasIt() = runTest {
@@ -359,14 +461,14 @@ class DraftsTest {
         w.drafts.set(sam, "", reply)
         w.drafts.set(dad, "", DraftReply("m2", "Lunch?", dad))
         advanceTimeBy(500)
-        w.drafts.letGo(visible = null)
+        w.drafts.letGo()
         assertEquals("the row holds it", reply, w.shown(sam).reply)
 
         w.drafts.set(sam, "", reply)
         advanceTimeBy(3_000)
         w.rows.rows.remove(key(sam))
         w.rows.rows[key(dad)] = DraftRows.value("Typed on the PC", "m3", "Coffee?")!!
-        w.drafts.letGo(visible = null)
+        w.drafts.letGo()
         assertEquals(ShownDraft(null, null), w.shown(sam))
         assertEquals(ShownDraft("Typed on the PC", DraftReply("m3", "Coffee?", dad)), w.shown(dad))
     }
@@ -382,10 +484,11 @@ class DraftsTest {
         w.inbox.route = samOnVoice
         val here = ComposerRoute.Via(samOnVoice)
         fun visit(change: () -> Unit) {
+            w.take(merge)
             w.drafts.route(merge, here)
             change()
             advanceTimeBy(3_000)
-            w.drafts.letGo(visible = null)
+            w.drafts.letGo()
             w.drafts.left(merge)
         }
         visit { w.drafts.set(merge, "Sent from here", route = here); w.drafts.clear(merge) }
@@ -411,6 +514,7 @@ class DraftsTest {
         val here = ComposerRoute.Via(samOnVoice)
         w.rows.rows[key(sam)] = DraftRows.value("The one shown")!!
         w.rows.rows[key(dad)] = DraftRows.value("Another")!!
+        w.take(merge)
         w.drafts.route(merge, here)
         w.drafts.clear(merge)
         w.drafts.set(merge, "", route = here)
@@ -427,7 +531,7 @@ class DraftsTest {
         val pat = "messenger:account:" + "a".repeat(32) + ":pat"
         w.drafts.set(pat, "Typed here")
         advanceTimeBy(500)
-        w.drafts.letGo(visible = null)
+        w.drafts.letGo()
         assertEquals("Typed here", w.shown(pat).text)
         w.drafts.giveBack(pat, pat, "Not sent")
         assertEquals(DraftRows.value("Typed here\nNot sent"), w.rows.rows[key(pat)])

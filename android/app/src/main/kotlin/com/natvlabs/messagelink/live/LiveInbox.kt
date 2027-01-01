@@ -88,6 +88,7 @@ import com.natvlabs.messagelink.protocol.UploadReceived
 import com.natvlabs.messagelink.protocol.UploadRef
 import com.natvlabs.messagelink.model.OutgoingFile
 import com.natvlabs.messagelink.model.DraftReply
+import com.natvlabs.messagelink.model.DraftStanding
 import com.natvlabs.messagelink.protocol.ProtocolSession
 import com.natvlabs.messagelink.protocol.Opening
 import com.natvlabs.messagelink.protocol.FeedPosition
@@ -271,6 +272,9 @@ class LiveInbox(
             override fun held(chatId: String) = heldMessages(chatId)
             override fun shownId(real: String) = aliases[real] ?: real
             override fun realOf(shown: String) = this@LiveInbox.realOf(shown)
+            override fun isOpen(id: String) = id == visible
+            override val rowsWhole get() = !replica.partial
+            override val rowsCurrent get() = pendingReady && rowsWhole && (catchUp.isLevel || rowsRead)
             override fun redraw(id: String) = publishDraft(id)
             override fun redrawAll() = publish("draft")
             // A local wait, only while words are waiting to go back: nothing is asked of the server by it.
@@ -284,6 +288,15 @@ class LiveInbox(
         },
         scope,
     )
+    // The shared rows were read whole on this connection: they are the server's now, though the list behind them can take most of a minute more.
+    private var rowsRead = false
+    private fun openRow() = visible?.let { id -> published.value.firstOrNull { it.id == id } }
+    // The drafts the shared rows hold now are theirs, and the open conversation's box is told how its draft stands, where no drawing of the whole list
+    // follows to say it. A replay's changes are drawn as one, once it is through.
+    private fun draftsMoved() {
+        drafts.letGo()
+        if (!catchUp.holding) openRow()?.let { publishDraft(it.id) }
+    }
     private var profile: String? = null
     private var messengerScope: String? = null
     /** Each account's one-way scope, which its saved messages are filed under (HostIdentity.SavedScopes): account id to scope. */
@@ -604,6 +617,8 @@ class LiveInbox(
 
     private fun keepPending(kept: List<SharedWriter.Kept>) {
         if (pendingReady) keptQueue?.later(kept)
+        // An answered write can be all the open draft waited for. Its next turn: this is said in the middle of the write.
+        if (openRow()?.draftStanding?.state == DraftStanding.State.Waiting) scope.launch { draftsMoved() }
     }
 
     // Where the kept rows stood in the server's feed, and what was still owed a read then: the session resumes from there, and the catch-up reads those.
@@ -744,7 +759,7 @@ class LiveInbox(
                 }
                 is SessionEvent.Event -> catchUp.event(event.frame, ::frame)
                 // The host's typing.canSend stands across a lost connection: a resumed feed brings no State, and cleared here typing stopped for good.
-                SessionEvent.Lost -> { threadCopy.connectionChanged(); catchUp.lost(); null }
+                SessionEvent.Lost -> { threadCopy.connectionChanged(); catchUp.lost(); rowsRead = false; null }
             }
         } catch (e: java.io.IOException) {
             // The connection went while this was read, and the event may be half done: everything is read again, after a read under way or at the next
@@ -830,7 +845,7 @@ class LiveInbox(
                 if (next != profile) {
                     profile = next
                     replica.sync()
-                    drafts.letGo(visible)
+                    drafts.letGo()
                     stated = null
                     stateClient()
                 }
@@ -840,7 +855,7 @@ class LiveInbox(
                 val change = WireJson.decodeFromJsonElement(SharedChange.serializer(), frame.payload ?: return null)
                 if (!replica.apply(change)) replica.sync()
                 writer.moved(change.rows.map { it.key })
-                drafts.letGo(visible)
+                drafts.letGo()
                 stateClient()
                 lifecycle.dismissOwed(shared(), replica.version)
             }
@@ -931,7 +946,7 @@ class LiveInbox(
         // The shared rows first (one quick read): merges and labels then apply from the first page, and a copy kept after it carries them. A replay
         // brought every change to them already.
         val protocol = (session.status.value as? Link.Connected)?.version ?: replica.sharedProtocol
-        if (whole || replica.needsSnapshot(protocol)) { replica.sync(protocol); drafts.letGo(visible) }
+        if (whole || replica.needsSnapshot(protocol)) { replica.sync(protocol); rowsRead = true; draftsMoved() }
         // The kept list's own revision is what the feed reads on from.
         recalledList.await()
         readFeed()
@@ -1353,6 +1368,7 @@ class LiveInbox(
         dropWindow()
         lookingChanged()
         staying = id
+        draftsMoved()
         val conversation = conversationOf(id)
         val visit = threadCopy.open(conversation)
         trimHeld()
@@ -1441,7 +1457,7 @@ class LiveInbox(
             dropWindow()
         }
         routeLooks.left(id)
-        drafts.letGo(visible)
+        drafts.letGo()
         // Still drawn as the screen leaves it: the diary's thread lines follow it through this last change.
         leaving = id
         try {
@@ -2792,6 +2808,9 @@ class LiveInbox(
     /** What merge [mergeId]'s composer sends with changed to [route] (Drafts.route). */
     fun composerRoute(mergeId: String, route: ComposerRoute) = scope.launch { drafts.route(mergeId, route) }
 
+    /** Merge [mergeId]'s composer has the draft [member] holds (Drafts.taken). */
+    fun draftTaken(mergeId: String, member: String) = scope.launch { drafts.taken(mergeId, member) }
+
     /** Shares the draft of [id] now (Drafts.keep). */
     fun keepDraft(id: String) = scope.launch { drafts.keep(id) }
 
@@ -3067,7 +3086,7 @@ class LiveInbox(
         val draft = drafts.shown(id, view, members)
         // Its words may be all that kept it in the list (RowDrawing).
         if (draft.text == null && old.draft != null && old.messages.isEmpty()) return publish(listOf(id), "draft")
-        val row = old.copy(draft = draft.text, draftReply = draft.reply)
+        val row = old.copy(draft = draft.text, draftReply = draft.reply, draftStanding = draft.standing, draftFrom = draft.from)
         if (row != old) {
             val next = ArrayList(before).also { it[index] = row }
             buildOpenRows(next)

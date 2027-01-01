@@ -75,6 +75,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -138,6 +139,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.natvlabs.messagelink.InboxStore
 import com.natvlabs.messagelink.contacts.SharedContact
 import com.natvlabs.messagelink.ui.ChatActionsSheet
@@ -368,12 +371,14 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     // Words about a change made from here that did not go as asked; beside the list (two panes) the list shows them.
     val snackbars = remember { SnackbarHostState() }
     // The composer's words with its cursor (an emoji goes in at it), kept across a turn of the phone.
-    val field = rememberSaveable(chatId, saver = TextFieldState.Saver) { TextFieldState(chat.draft ?: "") }
+    var fresh = false
+    val field = rememberSaveable(chatId, saver = TextFieldState.Saver) { fresh = true; TextFieldState(chat.draft ?: "") }
     // Its words are read where they are used (a send, a share), never here: read here, every keystroke would compose the whole screen again.
     // Editing a message of this account's, as the PC does, the box is the edit and never the draft, so nothing here is shared, noted as typing or sent. The
     // edit is held by the store and the box by the saved state, so a turn of the phone keeps the two together, and [editMarkSaved] tells them apart after
     // Android ended the app. The box alone surviving would be an edit's words ready to go out as a new message.
     var editMarkSaved by rememberSaveable(chatId) { mutableStateOf<String?>(null) }
+    var sharedSaved by rememberSaveable(chatId) { mutableStateOf<String?>(null) }
     // The conversation's composer (ComposerSession), held by the store; this screen's visit begins with the reply and route saved with the draft.
     val composer = remember(chatId) {
         store.composerOf(chatId).also { session ->
@@ -383,7 +388,10 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                 override var editMark: String?
                     get() = editMarkSaved
                     set(value) { editMarkSaved = value }
-            })
+                override var shared: String?
+                    get() = sharedSaved
+                    set(value) { sharedSaved = value }
+            }, fresh)
         }
     }
     composer.drawn(chat)
@@ -415,6 +423,9 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
     }
     fun saveEdit() { composer.saveEdit()?.let { words -> scope.launch { snackbars.showSnackbar(words) } } }
     LaunchedEffect(field) { snapshotFlow { field.text.toString() to reply }.drop(1).collect { (now, answering) -> composer.changed(now, answering) } }
+    // After the two above: an edit Android ended the app in has gone from the box, and what the draft puts in is seen as it changes.
+    LaunchedEffect(chatId, chat.draft, chat.draftReply, chat.draftStanding, chat.draftFrom) { composer.draftMoved() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { composer.behind() }
     // What another app shared to this conversation waits in the composer for Send.
     LaunchedEffect(chatId, store.sharing, store.handings) {
         // All of it before any problem is said, and each said past this effect, which another share starts again.
@@ -1122,7 +1133,7 @@ fun ConversationScreen(store: InboxStore, chatId: String, showBack: Boolean, onB
                             routeAsk = routeAsk,
                             onRouteSend = { keep -> send(keep) },
                             onRouteCancel = { routeAsk = null },
-                            modifier = Modifier.background(surface).navigationBarsPadding().imePadding(),
+                            modifier = Modifier.onFocusChanged { composer.caret(it.hasFocus) }.background(surface).navigationBarsPadding().imePadding(),
                             attached = attached,
                             onPhotos = { if (!refusesFiles()) photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
                             onFiles = { if (!refusesFiles()) files.launch(arrayOf("*/*")) },

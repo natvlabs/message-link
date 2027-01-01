@@ -224,6 +224,21 @@ data class SendNote(val operationId: String, val at: java.time.Instant, val refu
 data class DraftReply(val messageId: String, val preview: String?, val chatId: String? = null)
 
 /**
+ * How the open conversation's draft stands with the server's row, as of the composer's [edit]th word on it (ComposerPort.setDraft): what tells a box whose
+ * words another device has sent or changed from one whose words are still on their way.
+ */
+data class DraftStanding(val state: State, val edit: Int) {
+    enum class State {
+        /** Words from here are still to be shared, or the server's row is not known as it is now. */
+        Waiting,
+        /** The server took no words from here: they are on this phone alone. */
+        Refused,
+        /** The draft is the server's row as it is now, and nothing from here waits. */
+        Shared,
+    }
+}
+
+/**
  * A message being edited: its id and words as they were, what the box held until the edit ends, and where saving it stands ([finished]: nothing more to do
  * but put the box back). [setAsideVia]: the conversation of a merge the set-aside words go through, when what put them there named one (a Send later taken back).
  */
@@ -277,6 +292,10 @@ data class Chat(
     val draft: String? = null,
     /** The message the draft answers; it may hold no words yet, and then the list shows no draft (as on the PC). */
     val draftReply: DraftReply? = null,
+    /** How the draft stands with the server's row; null when it is not open on screen, or whose draft it is is not known. */
+    val draftStanding: DraftStanding? = null,
+    /** In a merge, the conversation whose shared draft this is; null with none, or while it is held on this phone. */
+    val draftFrom: String? = null,
     /** Who is typing, the first of them the one the open thread's typing bubble shows; empty when nobody is. */
     val typing: List<Person> = emptyList(),
     val messages: List<Message>,

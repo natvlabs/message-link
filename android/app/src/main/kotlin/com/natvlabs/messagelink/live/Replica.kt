@@ -93,6 +93,10 @@ class Replica(private val call: suspend (String, kotlinx.serialization.json.Json
     /** A change of this phone's, shown at once; the server's answer settles it ([settle]) or replaces it ([replace]). */
     fun putLocal(key: String, value: JsonElement?) = synchronized(rows) { local[key] = value; version++ }
 
+    /** Some rows are missing: they were let go to be read again, and that read has not come whole. */
+    @Volatile var partial = false
+        private set
+
     /** Lets go of this phone's change to [key]: the server's row is what shows. */
     fun dropLocal(key: String) = synchronized(rows) { local.remove(key); version++ }
 
@@ -126,13 +130,14 @@ class Replica(private val call: suspend (String, kotlinx.serialization.json.Json
         var snapshot = false
         while (true) {
             val page = read(Methods.StateSync, paramsOf(StateSyncParams(since, snapshot = snapshot)), StateSyncResult.serializer())
-            if (page.reset && !snapshot) synchronized(rows) { rows.clear(); revs.clear(); version++ }
+            if (page.reset && !snapshot) synchronized(rows) { partial = true; rows.clear(); revs.clear(); version++ }
             apply(page.rows)
             since = SharedPosition(page.epoch, page.rev)
             position = since
             if (!page.more) break
             snapshot = snapshot || page.reset
         }
+        partial = false
         sharedProtocol = protocol
     }
 
