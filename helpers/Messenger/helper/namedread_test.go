@@ -365,6 +365,7 @@ func TestReplayedNameIsReadWhenItNeverWas(t *testing.T) {
 		rig := newNamedRig(t)
 		rig.page = photoPage("one")
 		rig.handle(t.Context(), photoIn(4, "one"))
+		rig.want(1, "the first")
 		two := photoIn(4, "two")
 		two.Unshown[0].SentMs++
 		rig.handle(t.Context(), two)
