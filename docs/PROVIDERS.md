@@ -555,8 +555,7 @@ When all five are yes and the helper has a starting position, it subscribes to d
 the same session (adapted from mautrix/meta#859 at `298175d15daf`). This stream can identify a new message or reader
 when database 1 reports only a count. The socket only receives. The first connection, its cursors, the inbox interval
 and sending are unchanged. The helper uses the older available position from the open mailbox preload and the initial
-inbox sync. It never saves the stream position. **Live behavior is unconfirmed.** The tests use invented frames,
-folder names and region hints.
+inbox sync. It never saves the stream position. The tests use invented frames, folder names and region hints.
 
 - **Shown:** plain text from other people in ordinary inbox conversations the helper already lists, how far others have
   read, and removals of messages the stream itself brought.
@@ -581,6 +580,18 @@ one. `subscribed` says Facebook accepted the stream, `unavailable` that the page
 `fallback` or `stopped` that only the first connection is in use. Counts come with a later state change, so a quiet log
 doesn't mean a quiet stream. The first unrecognized folder produces `state=skipped reason=folder` without its name.
 An `arrival age` line with `source=stream group=237` marks each batch of texts.
+
+**Seen live on server 0.1.544 (2027-01-01, one account, 18 hours of logs).** Facebook accepted the stream. All the
+live traffic was in one ordinary group:
+
+- All 21 plain texts from other people came over the stream, each less than a second old.
+- 35 read receipts arrived live, with `when=true` on their `read receipt` lines. The stream's own count confirms the
+  first 27. The other 8 came after its last state line. Receipts from inbox reads said `when=false`.
+- Five photos and other messages that aren't plain text came over the first connection, 0 to 24 seconds old.
+- The socket closed three times. Each time the stream was subscribed again in about 10 seconds without a catch-up.
+
+Not yet seen: the stream in any other conversation, a removal, a refusal or the fallback. How long a receipt takes
+isn't logged.
 
 ## Google Voice
 
