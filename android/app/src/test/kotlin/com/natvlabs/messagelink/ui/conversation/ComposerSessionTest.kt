@@ -33,6 +33,7 @@ class ComposerSessionTest {
     private class Box(override var text: String) : ComposerBox {
         override fun put(text: String) { this.text = text }
         override var editMark: String? = null
+        override var shared: String? = null
     }
 
     private class Port(var chat: Chat) : ComposerPort {
@@ -57,6 +58,7 @@ class ComposerSessionTest {
         val left = ArrayList<String>()
         override fun setDraft(id: String, text: String, reply: DraftReply?, route: ComposerRoute?) { drafts += text to reply; draftRoutes += route }
         override fun composerRoute(id: String, route: ComposerRoute) { routeChanges += route }
+        override fun draftTaken(id: String, from: String) {}
         override fun keepDraft(id: String) { kept += id }
         override fun composerLeft(id: String) { left += id }
         override fun composing(chatId: String, via: Member, text: String) { typing += text }

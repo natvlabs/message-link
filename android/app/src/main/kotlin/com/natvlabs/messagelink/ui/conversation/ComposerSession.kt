@@ -6,6 +6,7 @@ import com.natvlabs.messagelink.live.FileRefusal
 import com.natvlabs.messagelink.live.WordsBack
 import com.natvlabs.messagelink.model.Chat
 import com.natvlabs.messagelink.model.DraftReply
+import com.natvlabs.messagelink.model.DraftStanding
 import com.natvlabs.messagelink.model.Member
 import com.natvlabs.messagelink.model.Message
 import com.natvlabs.messagelink.model.MessageEdit
@@ -23,6 +24,8 @@ interface ComposerPort {
     fun setDraft(id: String, text: String, reply: DraftReply? = null, route: ComposerRoute? = null)
     /** What merge [id]'s composer sends with changed to [route]: words typed while it had none are filed under the one it has now. */
     fun composerRoute(id: String, route: ComposerRoute)
+    /** Merge [id]'s box has the draft its conversation [from] holds: what is written on it moves that one, and no other (Drafts.taken). */
+    fun draftTaken(id: String, from: String)
     /** Shares the draft of [id] at once; an open composer's route still holds (Drafts.keep). */
     fun keepDraft(id: String)
     /** [id]'s composer is on no screen now: its draft is shared at once, and goes by no composer's route (Drafts.left). */
@@ -40,13 +43,15 @@ interface ComposerPort {
 }
 
 /**
- * The composer's box as the screen keeps it in its saved state, which outlives Android ending the app: its words, and the message whose edit they are
- * ([editMark]), so an edit's words left in the box after the app ended are told from the draft.
+ * The composer's box as the screen keeps it in its saved state, which outlives Android ending the app: its words, the message whose edit they are
+ * ([editMark]), so an edit's words left in the box after the app ended are told from the draft, and the words the server last had from the box or gave it
+ * ([shared]; null from a change here until the server has it), so words nobody has changed since are told from ones only this box may have.
  */
 interface ComposerBox {
     val text: String
     fun put(text: String)
     var editMark: String?
+    var shared: String?
 }
 
 /**
@@ -103,10 +108,20 @@ class ComposerSession(
     private var shown: Chat? = null
     // Words the app put in (a draft given back, a share, a message taken back to edit) are shared as the draft but are not the person typing.
     private var putIn: String? = null
-    // The words an edit set aside, as they came back: no change to the draft either.
-    private var editEnded: String? = null
+    // Words put in that are the draft already (what an edit set aside, another device's draft): no change to it either.
+    private var drafted: String? = null
     // What the box held at the last change seen, to tell typing from words put in.
     private var typed = ""
+    // Someone is writing in the box: another device's draft waits until they leave it, as the PC's waits for the caret.
+    private var writing = false
+    private var caretIn = false
+    // How many times the drafts were told of a change here: a conversation drawn before the last of them says nothing of the box.
+    private var told = 0
+    // The draft the box last agreed with: the words this run last told the drafts or took from them (null: none the box can give up), which the server may
+    // not have yet ([ComposerBox.shared] says which it has), the message it answers, and the reply the composer had then.
+    private var agreedWords: String? = null
+    private var agreedReply: String? = null
+    private var replyThen: DraftReply? = null
     // The files each route already took, by the file itself: a chip added asks about itself alone, rather than every chip before it being asked again.
     private val filesTaken = HashMap<Triple<String?, Service, Route?>, MutableSet<OutgoingFile>>()
 
@@ -118,17 +133,109 @@ class ComposerSession(
 
     /**
      * A screen showing [chat] with [box]: the reply saved with the draft (unless its conversation takes no message now, so the composer and its Cancel
-     * stay) and its route, from the first frame.
+     * stay) and its route, from the first frame. [fresh]: the box was just filled with the draft [chat] has; not one brought back with the words it had.
      */
-    fun visit(chat: Chat, box: ComposerBox) {
+    fun visit(chat: Chat, box: ComposerBox, fresh: Boolean = false) {
         this.box = box
         shown = chat
         putIn = null
-        editEnded = null
+        drafted = null
         typed = box.text
+        writing = false
+        caretIn = false
         filesTaken.clear()
-        reply.value = chat.draftReply?.takeIf { memberOf(it, chat)?.blocked == null }
+        reply.value = answerable(chat)
         takeRoute(automatic(chat), picked = false)
+        // A box brought back may hold words from before the draft drawn now. This run knows what it last told the drafts, which outlive a screen; after
+        // Android ended the app, only what the server had by then is known to be shared. The draft drawn says nothing of its words though it is the same:
+        // it can be the phone's old copy, and the words typed back to it since.
+        agreed(if (fresh) chat.draft.orEmpty() else agreedWords ?: box.shared, chat.draftReply)
+        if (agreedWords == chat.draft.orEmpty()) takenFrom(chat)
+    }
+
+    // The message the draft answers, unless its conversation takes no message now.
+    private fun answerable(chat: Chat): DraftReply? = chat.draftReply?.takeIf { memberOf(it, chat)?.blocked == null }
+
+    // ---- Another device's draft ----
+
+    // The box and the shared draft hold the same, as far as this phone knows: [words], answering [answering].
+    private fun agreed(words: String?, answering: DraftReply?) {
+        agreedWords = words
+        agreedReply = answering?.messageId
+        replyThen = edit.value.let { if (it == null) reply.value else it.setAsideReply }
+    }
+
+    // The box (or what an edit set aside) has the draft as [chat] shows it: a merge's is then this composer's to move from the conversation that holds it.
+    private fun holds(chat: Chat) {
+        agreed(chat.draft.orEmpty(), chat.draftReply)
+        takenFrom(chat)
+    }
+
+    private fun takenFrom(chat: Chat) { chat.draftFrom?.let { port.draftTaken(chatId, it) } }
+
+    /**
+     * The conversation was drawn with its draft as it stands now: words nobody has changed here since they were shared give way to what the shared draft
+     * holds, or Send would repeat what another device sent and the next key would write over its longer draft (the PC's ApplyRemoteDraftsAsync). Words
+     * changed here stand, and so does everything while the server's row is not known or a write from here waits. While someone is writing in the box it
+     * waits too ([caret], [behind]); what an edit set aside never does. Attached files and a Send later time stay.
+     */
+    fun draftMoved() {
+        val chat = latest() ?: return
+        val box = box ?: return
+        val standing = chat.draftStanding ?: return
+        if (standing.edit < told) return
+        val now = chat.draft.orEmpty()
+        val editing = edit.value
+        val words = editing?.setAside ?: box.text
+        val answering = if (editing == null) reply.value else editing.setAsideReply
+        when {
+            standing.state == DraftStanding.State.Refused -> agreedWords = null
+            now == agreedWords && chat.draftReply?.messageId == agreedReply -> takenFrom(chat)
+            standing.state != DraftStanding.State.Shared -> {}
+            now == words && chat.draftReply?.messageId == answering?.messageId -> holds(chat)
+            words != agreedWords || answering != replyThen -> {}
+            editing != null -> {
+                edit.value = editing.copy(setAside = now, setAsideReply = answerable(chat), setAsideVia = null)
+                holds(chat)
+            }
+            !writing -> take(chat, now)
+        }
+        // Nothing from here waits, so the server has had what the box last agreed with, whatever it holds by now; refused, there is none.
+        if (standing.state != DraftStanding.State.Waiting) box.shared = agreedWords
+    }
+
+    private fun take(chat: Chat, words: String) {
+        val answering = answerable(chat)
+        if (box?.text != words || reply.value != answering) {
+            drafted = words
+            putText(words)
+            reply.value = answering
+            val member = memberOf(answering, chat)
+            if (member != null) hold(member) else if (!picked) takeRoute(automatic(chat), picked = false)
+        }
+        holds(chat)
+    }
+
+    /** The caret came to the box or left it. */
+    fun caret(inBox: Boolean) {
+        caretIn = inBox
+        writing = inBox
+        if (!inBox) draftMoved()
+    }
+
+    /** The app went behind: nobody is writing now, though the box keeps the caret for their return, until they type again. */
+    fun behind() {
+        writing = false
+        draftMoved()
+    }
+
+    // The draft is [words] now, by this composer's word, and the server does not have it yet. Nothing the box can give up where the drafts can't file it: it
+    // would be on this phone alone.
+    private fun tell(words: String, answering: DraftReply?) {
+        told++
+        box?.shared = null
+        port.setDraft(chatId, words, answering, draftRoute())
+        agreed(words.takeIf { latest()?.draftStanding != null }, answering)
     }
 
     // The screens showing this conversation now. Counted rather than flagged: a screen made again (a turn of the phone, one pane to two) can show it before
@@ -227,7 +334,7 @@ class ComposerSession(
         val ended = edit.value ?: return
         edit.value = null
         box?.editMark = null
-        editEnded = ended.setAside
+        drafted = ended.setAside
         putText(ended.setAside)
         reply.value = ended.setAsideReply
         val now = port.chat(chatId) ?: latest() ?: return
@@ -241,8 +348,13 @@ class ComposerSession(
     fun settleEdit(chat: Chat) {
         val session = edit.value
         val mark = box?.editMark
-        if (session != null && mark != session.messageId) { edit.value = null; box?.editMark = null }
-        else if (session == null && mark != null) { box?.editMark = null; editEnded = chat.draft.orEmpty(); putText(chat.draft.orEmpty()) }
+        if (session != null && mark != session.messageId) { edit.value = null; box?.editMark = null; agreed(agreedWords, chat.draftReply) }
+        else if (session == null && mark != null) {
+            box?.editMark = null
+            drafted = chat.draft.orEmpty()
+            putText(chat.draft.orEmpty())
+            holds(chat)
+        }
     }
 
     /** Save: the words why not when an edit can't be saved; an edit that changed nothing just ends. */
@@ -258,13 +370,15 @@ class ComposerSession(
 
     /**
      * The box or the reply changed to [now] and [answering]: shared as the draft (every device's), and the words noted as typing as they change, typed
-     * here or put in by the keyboard. The edit going in, and the words set aside coming back, are no change to the draft: only what is typed outside an
-     * edit is.
+     * here or put in by the keyboard. The edit going in, and the draft itself coming back (set aside by an edit, or as another device left it), are
+     * no change to it: only what is typed outside an edit is.
      */
     fun changed(now: String, answering: DraftReply?) {
-        if (edit.value != null || now == putIn && now == editEnded) { editEnded = null; typed = now; return }
-        port.setDraft(chatId, now, answering, draftRoute())
-        if (now != typed && now != putIn) sender()?.let { port.composing(chatId, it, now) }
+        val came = drafted
+        drafted = null
+        if (edit.value != null || now == putIn && now == came) { typed = now; return }
+        tell(now, answering)
+        if (now != typed && now != putIn) { writing = caretIn; sender()?.let { port.composing(chatId, it, now) } }
         typed = now
     }
 
@@ -396,7 +510,7 @@ class ComposerSession(
         edit.value?.let { editing ->
             val next = editing.takingBack(words, answered?.takeIf { memberOf(it, chat)?.blocked == null }, chatOf)
             edit.value = next
-            port.setDraft(chatId, next.setAside, next.setAsideReply, draftRoute())
+            tell(next.setAside, next.setAsideReply)
             port.keepDraft(chatId)
             return null
         }

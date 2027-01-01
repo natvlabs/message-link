@@ -1,17 +1,21 @@
 package com.natvlabs.messagelink.live
 
 import com.natvlabs.messagelink.protocol.Connection
+import com.natvlabs.messagelink.protocol.ErrorCodes
 import com.natvlabs.messagelink.protocol.Incoming
 import com.natvlabs.messagelink.protocol.Methods
 import com.natvlabs.messagelink.protocol.PROTOCOL
+import com.natvlabs.messagelink.protocol.ProtocolError
 import com.natvlabs.messagelink.protocol.ProtocolSession
 import com.natvlabs.messagelink.protocol.SharedChange
 import com.natvlabs.messagelink.protocol.SharedKeys
 import com.natvlabs.messagelink.protocol.SharedPosition
 import com.natvlabs.messagelink.protocol.SharedRow
 import com.natvlabs.messagelink.protocol.SharedWriteResult
+import com.natvlabs.messagelink.protocol.StateGetResult
 import com.natvlabs.messagelink.protocol.StatePutParams
 import com.natvlabs.messagelink.protocol.StatePutResult
+import com.natvlabs.messagelink.protocol.StateSyncResult
 import com.natvlabs.messagelink.protocol.WireJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +82,76 @@ class SharedWriterTest {
         assertEquals(true, writer.keep().single { it.opId == "3" }.cas)
     }
 
+    /** A put the server will never take is refused like a row it turned down: the server's row shows, and the words written are known to be here alone. */
+    @Test
+    fun aPutTheServerWillNeverTakeIsRefused() = runBlocking {
+        val host = Host(key, 4, JsonPrimitive("theirs")).apply { invalid = true }
+        val (session, replica) = phoneOver(host)
+        val writer = SharedWriter(session, replica, scope, {}, {}, {})
+        writer.set(key, JsonPrimitive("mine"))
+        withTimeout(5_000) { while (writer.pending(key)) { writer.flush(); delay(20) } }
+        assertEquals(true, writer.refused(key))
+        assertEquals(JsonPrimitive("theirs"), replica[key])
+        host.invalid = false
+        writer.set(key, JsonPrimitive("mine, shorter"))
+        assertFalse("asked again", writer.refused(key))
+        session.stop()
+    }
+
+    /**
+     * A word written while the server's row is read back after a refusal, or while the refused one was on its way, is a later one: it shows, goes, and is not
+     * refused.
+     */
+    @Test
+    fun aNewerWordOutlivesARowTurnedDown() = newerThanRefused { refusing = true }
+
+    /** As over a row turned down, when it is the whole put the server will never take. */
+    @Test
+    fun aNewerWordOutlivesAnInvalidPut() = newerThanRefused { invalid = true }
+
+    private fun newerThanRefused(answer: Host.() -> Unit) = runBlocking {
+        for (reading in listOf(true, false)) {
+            val host = Host(key, 4, JsonPrimitive("theirs")).apply { answer(); if (reading) heldRead = true else held = true }
+            val (session, replica) = phoneOver(host)
+            val writer = SharedWriter(session, replica, scope, {}, {}, {})
+            writer.set(key, JsonPrimitive("mine"))
+            val flushing = launch { writer.flush() }
+            withTimeout(5_000) { while (!host.waits) delay(5) }
+            writer.set(key, JsonPrimitive("newer"))
+            assertEquals(JsonPrimitive("newer"), replica[key])
+            host.invalid = false
+            host.refusing = false
+            host.release()
+            withTimeout(5_000) { flushing.join(); writer.flush() }
+            assertEquals(JsonPrimitive("newer"), replica[key])
+            assertEquals(JsonPrimitive("newer"), host.rows[key]?.second)
+            assertFalse(writer.refused(key))
+            assertFalse(writer.pending(key))
+            session.stop()
+        }
+    }
+
+    /** Rows let go of to be read again are missing until the whole read is in: a draft not there yet is no draft another device sent. */
+    @Test
+    fun rowsBeingReadAgainArePartialUntilTheyAreIn() = runBlocking {
+        val pages = ArrayDeque(listOf(
+            StateSyncResult("e2", 1, rows = listOf(SharedRow("labels:K", 1, JsonPrimitive("first"), false)), more = true, reset = true),
+            StateSyncResult("e2", 2, rows = listOf(SharedRow("draft:K", 2, JsonPrimitive("words"), false))),
+        ))
+        var between: Boolean? = null
+        lateinit var replica: Replica
+        replica = Replica { _, _ ->
+            if (pages.size == 1) between = replica.partial
+            WireJson.encodeToJsonElement(StateSyncResult.serializer(), pages.removeFirst())
+        }
+        replica.seed(mapOf("draft:K" to JsonPrimitive("words")), SharedPosition("e", 9), mapOf("draft:K" to 9L))
+        assertFalse(replica.partial)
+        replica.sync()
+        assertEquals(true, between)
+        assertFalse(replica.partial)
+        assertEquals(JsonPrimitive("words"), replica["draft:K"])
+    }
+
     // ---- Against a host: private reading's "not private" (a change, never made again) and "private" (a plain write) on one row ----
 
     /**
@@ -90,30 +164,43 @@ class SharedWriterTest {
         val writes: MutableList<Pair<JsonElement?, Long?>> = Collections.synchronizedList(mutableListOf())
         lateinit var inbox: Connection.Inbox
         @Volatile var held = false
-        private var waiting: (() -> Unit)? = null
+        /** Every put is answered as one the server will never take. */
+        @Volatile var invalid = false
+        /** Every put's row is turned down. */
+        @Volatile var refusing = false
+        /** A read of the rows waits as a put [held] does. */
+        @Volatile var heldRead = false
+        @Volatile private var waiting: (() -> Unit)? = null
+        val waits get() = waiting != null
 
         override fun send(text: String): Boolean {
             val frame = WireJson.parseToJsonElement(text).jsonObject
             if (frame["t"]?.jsonPrimitive?.content != "req") return true
             val id = frame["id"]!!.jsonPrimitive.content
-            val answer: JsonElement = when (frame["method"]!!.jsonPrimitive.content) {
+            val method = frame["method"]!!.jsonPrimitive.content
+            var error: ProtocolError? = null
+            val answer: JsonElement? = when (method) {
                 Methods.EventsSubscribe -> buildJsonObject { put("epoch", "e"); put("head", 0); put("resync", false) }
-                Methods.StatePut -> put(WireJson.decodeFromJsonElement(StatePutParams.serializer(), frame["params"]!!))
+                Methods.StatePut -> if (invalid) { error = ProtocolError(ErrorCodes.InvalidRequest); null }
+                    else put(WireJson.decodeFromJsonElement(StatePutParams.serializer(), frame["params"]!!))
+                Methods.StateGet -> WireJson.encodeToJsonElement(StateGetResult.serializer(),
+                    StateGetResult(rows.map { (key, row) -> SharedRow(key, row.first, row.second, row.second == null) }))
                 else -> return true
             }
-            val reply = { inbox.pending.remove(id)?.complete(Incoming.Response(id, answer, null)); Unit }
-            if (held && frame["method"]!!.jsonPrimitive.content == Methods.StatePut) waiting = reply else reply()
+            val reply = { inbox.pending.remove(id)?.complete(Incoming.Response(id, answer, error)); Unit }
+            if (held && method == Methods.StatePut || heldRead && method == Methods.StateGet) waiting = reply else reply()
             return true
         }
 
-        /** Lets a held put's answer go. */
-        fun release() { held = false; waiting?.invoke(); waiting = null }
+        /** Lets a held put's or read's answer go. */
+        fun release() { held = false; heldRead = false; waiting?.invoke(); waiting = null }
 
         private fun put(params: StatePutParams): JsonElement = synchronized(rows) {
             val results = params.writes.map { write ->
                 writes += write.value to write.ifRev
                 val (rev, value) = rows[write.key] ?: (0L to null)
-                if (write.ifRev != null && write.ifRev != rev) SharedWriteResult(write.key, "conflict", current = SharedRow(write.key, rev, value, value == null))
+                if (refusing) SharedWriteResult(write.key, "refused")
+                else if (write.ifRev != null && write.ifRev != rev) SharedWriteResult(write.key, "conflict", current = SharedRow(write.key, rev, value, value == null))
                 else {
                     rows[write.key] = rev + 1 to write.value
                     SharedWriteResult(write.key, "written", rev + 1)

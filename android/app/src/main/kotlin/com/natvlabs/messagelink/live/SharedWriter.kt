@@ -212,7 +212,7 @@ class SharedWriter(
                     if (e.error.code == ErrorCodes.InvalidRequest) {
                         // Not a put the server will ever take (its shape, or this id was used for another): the server's row stands.
                         log("shared put refused code=${e.error.code}")
-                        readBack(next.key)
+                        turnedDown(next.key)
                         continue
                     }
                     // Unavailable, busy or failing for now: sent again, unchanged and under the same id, on a later connection.
@@ -229,8 +229,7 @@ class SharedWriter(
                     "conflict" -> lost(next, result.current)
                     "refused" -> {
                         log("shared put refused key_kind=${kindOf(next.key)}")
-                        refusals += next.key
-                        readBack(next.key)
+                        turnedDown(next.key)
                     }
                     // An answer that says nothing of this row: asked again later.
                     else -> {
@@ -280,12 +279,8 @@ class SharedWriter(
             saved(keep())
             return
         }
-        if (list.getOrNull(1)?.let { !it.cas && !it.create } == true) {
-            // A plain write waits behind it: the person's later word, which goes whatever the server holds (private reading's "private" after a refused
-            // "not private"). What this one would have made is written over by it, so it is neither made again nor dropped, and nothing is said.
-            list.removeFirst()
+        if (outwritten(failed.key)) {
             log("shared put lost key_kind=${kindOf(failed.key)} replays=0 behind=set")
-            saved(keep())
             return
         }
         val changes = list.flatMap { it.changes }
@@ -332,11 +327,23 @@ class SharedWriter(
         }
     }
 
-    // Refused for this row: the server's row (or none) is what stands, and nothing of this phone's for it is sent. When the server's row cannot be read
-    // now, the replica keeps what it had rather than taking it for gone.
-    private suspend fun readBack(key: String) {
+    // A plain write waiting behind [key]'s first is the person's later word, which goes whatever the server holds (private reading's "private" after a
+    // refused "not private"). What the first would have made is written over by it, so the first goes alone, neither made again nor dropped, and nothing is said.
+    private fun outwritten(key: String): Boolean {
+        val list = queue[key] ?: return false
+        if (list.getOrNull(1)?.let { !it.cas && !it.create } != true) return false
+        list.removeFirst()
+        saved(keep())
+        return true
+    }
+
+    // Refused for this row: the server's row (or none) is what stands, and nothing of this phone's for it is sent but a later plain write, made by the
+    // time the row is read. When the server's row cannot be read now, the replica keeps what it had rather than taking it for gone.
+    private suspend fun turnedDown(key: String) {
         val row = try { replica.fetch(listOf(key)).firstOrNull() } catch (e: Exception) { null }
-        if (row != null) replica.replace(row, key)
+        if (row != null) replica.replace(row, key, dropLocal = false)
+        if (outwritten(key)) return
+        refusals += key
         dropAll(key)
     }
 

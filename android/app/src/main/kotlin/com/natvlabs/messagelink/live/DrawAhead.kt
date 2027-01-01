@@ -25,7 +25,9 @@ internal class DrawAhead(private val keptMillis: Long = 5_000L) {
             val mine = rest.filter { it.listId == chat.id }.flatMap { it.messages }.distinctBy { it.id }
             if (mine.isEmpty()) chat else {
                 val (scheduled, messages) = chat.messages.partition { it.scheduledFor != null }
-                chat.copy(messages = messages + mine + scheduled, draft = null, draftReply = null)
+                chat.copy(messages = messages + mine + scheduled, draft = null, draftReply = null, draftFrom = null,
+                    // Older than any word from the composer: the draft it stands for has not gone yet.
+                    draftStanding = chat.draftStanding?.copy(edit = -1))
             }
         }
     }

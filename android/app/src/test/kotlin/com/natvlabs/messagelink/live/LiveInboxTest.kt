@@ -2768,17 +2768,17 @@ class LiveInboxTest {
         other.setDraft(tommy, "")
         other.keepDraft(tommy)
         phone.until("the draft gone") { list -> list.single { it.id == tommy }.draft == null }
-        // The conversation open here keeps its words until it is left: they are what is in its box.
+        // The conversation open here follows too, and says when the draft is the server's row, for its box to go by (ComposerSession.draftMoved).
         phone.open(tommy)
         phone.setDraft(tommy, "Mine, in the box")
         phone.keepDraft(tommy)
         other.until("the open one's draft") { list -> list.single { it.id == tommy }.draft == "Mine, in the box" }
         other.setDraft(tommy, "Theirs")
         other.keepDraft(tommy)
-        delay(500)
-        assertEquals("Mine, in the box", phone.chats.value.single { it.id == tommy }.draft)
+        phone.until("the other's in the open one") { list ->
+            list.single { it.id == tommy }.let { it.draft == "Theirs" && it.draftStanding?.state == com.natvlabs.messagelink.model.DraftStanding.State.Shared }
+        }
         phone.close(tommy)
-        phone.until("the other's once left") { list -> list.single { it.id == tommy }.draft == "Theirs" }
         // One typed and not yet shared is never let go of, whatever arrives.
         phone.setDraft(tommy, "Still being typed")
         other.setDraft("google-direct:dad", "Something else entirely")

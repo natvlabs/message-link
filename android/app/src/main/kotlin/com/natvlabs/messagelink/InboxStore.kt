@@ -1491,6 +1491,10 @@ class InboxStore(application: Application) : AndroidViewModel(application), com.
         live?.composerRoute(id, route)
     }
 
+    override fun draftTaken(id: String, from: String) {
+        live?.draftTaken(id, from)
+    }
+
     // ---- Star: the PC's Saved Messages, on the server's shared rows ----
 
     /** A message to show when its conversation opens (from Saved Messages or a search result). */

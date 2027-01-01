@@ -2,6 +2,7 @@ package com.natvlabs.messagelink.live
 
 import com.natvlabs.messagelink.protocol.ChatMessage
 import com.natvlabs.messagelink.model.DraftReply
+import com.natvlabs.messagelink.model.DraftStanding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -41,6 +42,12 @@ internal interface DraftHost {
     /** The id the thread shows a message of the server's under, and back. */
     fun shownId(real: String): String
     fun realOf(shown: String): String
+    /** Whether [id] is the conversation open on screen. */
+    fun isOpen(id: String): Boolean
+    /** Whether the shared rows are all here: while they are read anew, one not come yet looks gone. */
+    val rowsWhole: Boolean
+    /** Whether the shared rows are the server's as they are now, with this phone's kept writes over them. */
+    val rowsCurrent: Boolean
     /** Only [id]'s draft changed: its row drawn again. */
     fun redraw(id: String)
     /** The whole list drawn again. */
@@ -73,8 +80,11 @@ internal interface DraftReturns {
     suspend fun ready()
 }
 
-/** A row's draft as the list shows it: its words, and the message they answer. */
-data class ShownDraft(val text: String?, val reply: DraftReply?)
+/**
+ * A row's draft as the list shows it: its words, and the message they answer; with the open conversation's [standing], and [from], the conversation of a
+ * merge whose shared row it is (null while it is held here).
+ */
+data class ShownDraft(val text: String?, val reply: DraftReply?, val standing: DraftStanding? = null, val from: String? = null)
 
 /**
  * Words put back in a draft ([Drafts.wordsBack]): the list id, the whole draft now, the message it answers, and [via], the conversation they were sent
@@ -111,8 +121,11 @@ internal class Drafts(
     private val replies = HashMap<String, DraftReply?>()
     // Drafts whose words have reached the writer, so the shared row (or the write on its way to it) holds them too, unlike one typed before the phone knew whose it was.
     private val filed = HashSet<String>()
-    // The member each merge's draft was last filed under by this phone, while it holds the draft or the merge's composer is open ([settle]).
-    private val filedUnder = HashMap<String, String>()
+    // The member whose draft each merge's composer has: the one this phone last filed it under, or took it from ([taken]). Kept while the phone holds the
+    // draft or the composer is open ([settle]).
+    private val filedUnder = HashMap<String, Filed>()
+    /** [emptied]: what this phone last filed was the draft's end (sent or erased), which says nothing of a draft another member holds. */
+    private class Filed(val member: String, val emptied: Boolean)
     // The route each merge's open composer last said it sends with. None said: the draft goes by the merge's route as the list knows it.
     private val composerRoutes = HashMap<String, ComposerRoute>()
 
@@ -130,7 +143,6 @@ internal class Drafts(
         if (text.isBlank()) words.remove(id) else words[id] = text
         hold(id, text, reply)
         if (route != null && isMerge(id)) composerRoutes[id] = route
-        host.redraw(id)
         writes.remove(id)?.cancel()
         writes[id] = scope.launch {
             delay(PAUSE_MS)
@@ -139,7 +151,12 @@ internal class Drafts(
             writes.remove(id)
             write(id, text, reply, typed = true)
         }
+        // Drawn once the write is owed: words taken out are still in the shared row, which would otherwise be drawn as the draft as it stands.
+        host.redraw(id)
     }
+
+    /** [mergeId]'s composer has the draft [member] holds now, so what becomes of it there moves or clears that one. No other member's draft is its own. */
+    fun taken(mergeId: String, member: String) { filedUnder[mergeId] = Filed(member, emptied = false) }
 
     /**
      * Shares the draft of [id] now (unmerged, or words must not live in memory alone, as a Send later taken back mid-edit): words that waited for a
@@ -209,27 +226,53 @@ internal class Drafts(
     }
 
     /** [id]'s draft as the list shows it: the words typed here, else the shared row's (a merge's from the member that has words). */
-    fun shown(id: String, view: SharedView, members: List<String> = host.membersOf(id)): ShownDraft =
-        ShownDraft(words[id] ?: members.firstNotNullOfOrNull { view.draft(it)?.text }, replyOf(id, members, view))
+    fun shown(id: String, view: SharedView, members: List<String> = host.membersOf(id)): ShownDraft {
+        val text = words[id] ?: filedFirst(id, members).firstNotNullOfOrNull { view.draft(it)?.text }
+        val reply = replyOf(id, members, view)
+        return ShownDraft(text, reply, if (host.isOpen(id)) standing(id, members, view, empty = text == null && reply == null) else null,
+            from = if (isMerge(id) && id !in replies) sourceOf(filedFirst(id, members), view)?.first else null)
+    }
+
+    // How the open conversation's draft stands, for its box to tell words another device sent or changed from ones still on their way (ComposerSession.draftMoved).
+    private fun standing(id: String, members: List<String>, view: SharedView, empty: Boolean): DraftStanding? {
+        val keys = keysOf(members) ?: return null
+        val state = when {
+            keys.any(writer::refused) -> DraftStanding.State.Refused
+            !host.rowsCurrent || id in writes || id in replies || keys.any(writer::pending) -> DraftStanding.State.Waiting
+            // Sent or erased here, and a draft another of the merge's conversations holds shows now: that is not this box's to take.
+            !empty && filedUnder[id]?.let { it.emptied && view.draftRow(it.member) == null } == true -> DraftStanding.State.Waiting
+            else -> DraftStanding.State.Shared
+        }
+        return DraftStanding(state, edits[id] ?: 0)
+    }
+
+    // The rows the drafts of [members] are in; null while whose they are is not known.
+    private fun keysOf(members: List<String>): List<String>? {
+        val me = host.profile ?: return null
+        return members.map { DraftRows.key(me, it, host.messengerScope) ?: return null }.ifEmpty { null }
+    }
 
     // The words held here outrank the shared row only until the row has them. After that the row is the draft: another device sending those words, or writing longer ones,
-    // has to show here, or Send would repeat what went and the next keystroke would write over what the other device wrote. Not the
-    // open conversation's, whose box is the device being typed on, nor any that may still be on its way.
-    /** The shared rows have changed: each draft they now hold is theirs again, but [visible]'s. */
-    fun letGo(visible: String?) {
-        val held = words.keys + replies.keys
-        if (held.isEmpty()) return
-        val me = host.profile ?: return
-        for (id in held) {
-            if (id == visible || id !in filed) continue
-            val keys = host.membersOf(id).map { DraftRows.key(me, it, host.messengerScope) }
-            if (keys.isEmpty() || keys.any { it == null || writer.pending(it) || writer.refused(it) }) continue
-            words.remove(id)
-            replies.remove(id)
-            filedUnder.remove(id)
-            filed.remove(id)
-            host.redraw(id)
-        }
+    // has to show here, or Send would repeat what went and the next keystroke would write over what the other device wrote. The open conversation's too: what its
+    // box does about it is the composer's to say. Not any that may still be on its way.
+    /** The shared rows have changed, or a write of this phone's was answered: each draft the rows now hold is theirs again. */
+    fun letGo() {
+        (words.keys + replies.keys).forEach(::release)
+        // Gone from the member it was filed under: one written there afresh is another device's, and not the open composer's to move.
+        if (!host.rowsWhole) return
+        val view = host.view()
+        filedUnder.values.removeIf { !it.emptied && view.draftRow(it.member) == null }
+    }
+
+    private fun release(id: String) {
+        if (id !in filed) return
+        val keys = keysOf(host.membersOf(id)) ?: return
+        if (keys.any { writer.pending(it) || writer.refused(it) }) return
+        words.remove(id)
+        replies.remove(id)
+        filed.remove(id)
+        settle(id)
+        host.redraw(id)
     }
 
     // Words can go back to a draft only once it is known whose draft it is and what the conversation's draft holds now, and the draft can be kept.
@@ -251,15 +294,15 @@ internal class Drafts(
         return now ?: if (isMerge(listId)) chatId else listId
     }
 
-    private fun canFile(id: String): Boolean {
-        val me = host.profile ?: return false
-        return host.membersOf(id).let { members -> members.isNotEmpty() && members.all { DraftRows.key(me, it, host.messengerScope) != null } }
-    }
+    private fun canFile(id: String): Boolean = keysOf(host.membersOf(id)) != null
 
     // [reply]: the message the words answered, kept with them unless the draft answers one already.
     private fun file(id: String, text: String, reply: DraftReply?, via: String?) {
         val view = host.view()
-        val now = shown(id, view).text
+        val drawn = shown(id, view)
+        // The words join the draft shown, so it moves with them.
+        drawn.from?.let { taken(id, it) }
+        val now = drawn.text
         // Already the draft: a send the app ended before clearing it for.
         val merged = if (now.isNullOrBlank() || now.trim() == text.trim()) text else now.trimEnd() + "\n" + text
         words[id] = merged
@@ -277,9 +320,15 @@ internal class Drafts(
     // of its conversations whose draft has words, else the first with a reply.
     private fun replyOf(id: String, members: List<String>, view: SharedView): DraftReply? {
         if (replies.containsKey(id)) return replies[id]
-        val (chatId, row) = sourceOf(members, view) ?: return null
+        val (chatId, row) = sourceOf(filedFirst(id, members), view) ?: return null
         val replyId = row.replyId ?: return null
         return DraftReply(host.shownId(replyId), row.replyPreview, chatId)
+    }
+
+    // A merge's members with the one its open composer last filed under first: the draft written here is the one shown, though another member holds one too.
+    private fun filedFirst(id: String, members: List<String>): List<String> {
+        val last = filedUnder[id]?.member ?: return members
+        return if (last in members) listOf(last) + (members - last) else members
     }
 
     // The conversation whose draft row a merge shows (the PC keeps one a member): the first with words, else the first with a reply.
@@ -313,10 +362,13 @@ internal class Drafts(
         val chatId = if (!isMerge(id)) id else answering?.chatId ?: (said as? ComposerRoute.Via)?.chatId?.takeIf { it in host.membersOf(id) } ?: host.filingRoute(id) ?: return
         val key = DraftRows.key(me, chatId, scopeOf) ?: return
         filed += id
-        // Moved to another of the merge's conversations (a reply came or went, the route moved): the row the shown draft came from goes, as its words
-        // and reply are in this one now. The PC keeps a draft a member, so the other members' rows stay.
+        // Moved to another of the merge's conversations (a reply came or went, the route moved): the row the draft came from goes, as its words
+        // and reply are in this one now. The PC keeps a draft a member, so the other members' rows stay. An open composer says whose draft it has; with
+        // none open, the draft is the one the list shows.
         val left = if (!isMerge(id)) emptyList() else {
-            val from = filedUnder.put(id, chatId) ?: sourceOf(host.membersOf(id), host.view())?.first
+            val last = filedUnder.put(id, Filed(chatId, emptied = text.isBlank() && answering == null))
+            val from = if (last != null) last.member.takeIf { !last.emptied }
+                else if (id in composerRoutes) null else sourceOf(host.membersOf(id), host.view())?.first
             listOfNotNull(from).filter { it != chatId }.mapNotNull { DraftRows.key(me, it, scopeOf) }.filter { writer.row(it) != null }
         }
         settle(id)
@@ -325,7 +377,11 @@ internal class Drafts(
         if (writer.row(key) != value) {
             written[id] = clock()
             writer.set(key, value)
-        } else if (left.isEmpty()) return
+        } else if (left.isEmpty()) {
+            // The row holds it already, so no answer will come to say so.
+            release(id)
+            return host.redraw(id)
+        }
         // Words just erased were drawn as a shared row still had them until now, and with no connection nothing else says that it changed.
         if (text.isBlank()) host.redraw(id)
         scope.launch { writer.flush() }
