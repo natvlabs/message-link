@@ -52,6 +52,7 @@
     <Compile Include="../../src/MessageLink.App/Services/PictureFolders.cs" Link="PictureFolders.cs" />
     <Compile Include="../../src/MessageLink.App/Services/RunMarker.cs" Link="RunMarker.cs" />
     <Compile Include="../../src/MessageLink.App/Services/SessionEnd.cs" Link="SessionEnd.cs" />
+    <Compile Include="../../src/MessageLink.App/Services/TimeZoneChange.cs" Link="TimeZoneChange.cs" />
     <Compile Include="../../src/MessageLink.App/Services/StartupRegistration.cs" Link="StartupRegistration.cs" />
     <!-- The record a new copy writes when it joins a server elsewhere. -->
     <Compile Include="../../src/MessageLink.App/Services/OwnServerSwitch.cs" Link="OwnServerSwitch.cs" />

@@ -23,8 +23,8 @@ public sealed partial class MainWindow
     // Raised by ChatList_SelectionChanged with the task that opens the selected conversation.
     private event Action<Task>? SelectionOpening;
 
-    // Shared subclass for window messages other features register (session end, hotkey, power and lock). Null when
-    // Windows refused the subclass; every user must tolerate that.
+    // Shared subclass for window messages other features register (session end, hotkey, power and lock, time zone).
+    // Null when Windows refused the subclass; every user must tolerate that.
     internal WindowMessages? ShellMessages { get; private set; }
     internal bool StartedInBackground { get; private set; }
 
@@ -39,6 +39,7 @@ public sealed partial class MainWindow
     {
         ShellMessages = WindowMessages.Install(hwnd);
         if (ShellMessages is null) AppLog.Write("window messages unavailable");
+        else TimeZoneChange.Follow(ShellMessages);
         // Kept (disposed) rather than cleared, so a feature removing its messages as the window closes finds it.
         Closed += (_, _) => ShellMessages?.Dispose();
     }
