@@ -1,5 +1,7 @@
 package com.natvlabs.messagelink.push
 
+import com.natvlabs.messagelink.live.serviceOf
+import com.natvlabs.messagelink.model.Service
 import com.natvlabs.messagelink.protocol.ChatSummary
 import com.natvlabs.messagelink.protocol.PushMessage
 import java.time.Instant
@@ -66,16 +68,24 @@ internal class ConversationNotifications(private val shade: Shade, private val m
      * lost one.
      */
     fun rowsSeen(rows: List<ChatSummary>, kept: Map<String, ChatSummary> = emptyMap()): Int {
-        val read = rows.filter { it.unreadCount == 0 && it.lastActivity != null }
+        val read = rows.filter { saysRead(it) && it.lastActivity != null }
         if (read.isEmpty()) return 0
         val showing = shade.showing()
         if (showing.isEmpty()) return 0
         val known = kept + rows.associateBy { it.id }
         val through = HashMap<String, Long>()
         for (row in read) for (id in merges.of(row.id))
-            if (id == row.id || known[id]?.unreadCount == 0) through.merge(id, row.lastActivity!!.toEpochMilli(), ::maxOf)
+            if (id == row.id || known[id]?.let(::saysRead) == true) through.merge(id, row.lastActivity!!.toEpochMilli(), ::maxOf)
         return clear(showing, through)
     }
+
+    /**
+     * Whether [row] says its conversation was read. Messenger counts nothing unread until Facebook has said how far reading went, as in a new chat: with no
+     * read time, and somebody else's message the last, its zero says nothing. What was taken back or edited there, the server's own "read" push takes away
+     * (PushNotifier.UnsaidAsync).
+     */
+    private fun saysRead(row: ChatSummary) =
+        row.unreadCount == 0 && !(serviceOf(row.id) == Service.Messenger && row.readUpTo == null && row.preview?.isOutgoing == false)
 
     /**
      * Takes away the message, missed-call and voicemail notifications of conversations read privately, here or on another device: [marks] are the shared

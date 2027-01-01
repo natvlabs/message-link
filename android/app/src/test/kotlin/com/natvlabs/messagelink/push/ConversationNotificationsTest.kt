@@ -1,5 +1,6 @@
 package com.natvlabs.messagelink.push
 
+import com.natvlabs.messagelink.protocol.ChatMessage
 import com.natvlabs.messagelink.protocol.ChatSummary
 import com.natvlabs.messagelink.protocol.PushMessage
 import com.natvlabs.messagelink.protocol.WireJson
@@ -125,6 +126,30 @@ class ConversationNotificationsTest {
         val shade = FakeShade().apply { show(google, 10) }
         assertEquals(1, ConversationNotifications(shade, Merges.none).rowsSeen(listOf(row(google, 10, markedUnread = true))))
         assertTrue(!shade.has(google))
+    }
+
+    /** A Messenger row with nothing unread whose read time Facebook has not said, [mine] when its newest message is the account's own. */
+    private fun unsaid(at: Long, mine: Boolean = false) = row(messenger, at).copy(preview = ChatMessage(text = "hi", isOutgoing = mine))
+
+    @Test
+    fun `a Messenger chat with nothing unread and no read time keeps its notification`() {
+        val shade = FakeShade().apply { show(messenger, 20) }
+        val notifications = ConversationNotifications(shade, merges)
+        assertEquals(0, notifications.rowsSeen(listOf(unsaid(20))))
+        assertEquals("nor does a merge's other member read it", 0, notifications.rowsSeen(listOf(row(google, 30)), mapOf(messenger to unsaid(20))))
+        assertEquals("a read time does", 1, notifications.rowsSeen(listOf(unsaid(20).copy(readUpTo = Instant.ofEpochMilli(20)))))
+    }
+
+    @Test
+    fun `a Messenger chat with no read time clears once answered, or once its last message is gone`() {
+        for (row in listOf(unsaid(20, mine = true), row(messenger, 20)))
+            assertEquals(1, ConversationNotifications(FakeShade().apply { show(messenger, 20) }, Merges.none).rowsSeen(listOf(row)))
+    }
+
+    @Test
+    fun `every other service's row with nothing unread clears, with no read time too, as after a message is taken back`() {
+        for (id in listOf("instagram:4", "google-direct:1", "gvoice:3", "hermes:5"))
+            assertEquals(id, 1, ConversationNotifications(FakeShade().apply { show(id, 20) }, Merges.none).rowsSeen(listOf(unsaid(20).copy(id = id))))
     }
 
     @Test
