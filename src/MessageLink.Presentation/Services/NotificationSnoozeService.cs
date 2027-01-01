@@ -37,9 +37,9 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
     // The timer's own passes come a little early or late.
     private static readonly TimeSpan Jitter = TimeSpan.FromSeconds(5);
     // How long, with the PC awake, a reminder keeps trying when the conversation cannot be read yet, mostly at a start that has
-    // not finished connecting. After that the snooze is cleared, because a conversation silenced forever is worse than a
-    // reminder that never came.
-    private static readonly TimeSpan Grace = TimeSpan.FromMinutes(30);
+    // not finished connecting, or its record can't be. After that the snooze is cleared, because a conversation silenced forever
+    // is worse than a reminder that never came.
+    private static readonly TimeSpan Grace = ReminderSchedule.Grace;
     // How often a snooze later than that asks a connected service that refuses.
     private const int LateReads = 3;
     private readonly TimeProvider time = clock ?? TimeProvider.System;
@@ -55,6 +55,8 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
     // been connected, when it was last judged, how often they refused and whether Instagram has been asked.
     private sealed class Wait { public readonly AwakeTime Tried = new(), Connected = new(); public DateTimeOffset Asked; public int Refusals; public bool InstagramAsked; }
     private readonly Dictionary<string, Wait> waits = new(StringComparer.Ordinal);
+    // Those whose look failed, by the same identity: each is logged once.
+    private readonly HashSet<string> failed = new(StringComparer.Ordinal);
 
     // Raised with a conversation's id when its snooze ends, or its moment passes with nothing to show here, so the list can stop showing it as snoozed.
     public event EventHandler<string>? Cleared;
@@ -149,6 +151,7 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
         var lead = windows is null ? TimeSpan.Zero : ReminderSchedule.Lead;
         var kept = all.Select(snooze => NotificationObserver.SnoozeReminderId(snooze.Profile, snooze.ChatId, snooze.Until)).ToHashSet(StringComparer.Ordinal);
         leftToOthers.IntersectWith(kept);
+        failed.IntersectWith(kept);
         foreach (var ended in waits.Keys.Where(id => !kept.Contains(id)).ToArray()) waits.Remove(ended);
         foreach (var snooze in all)
         {
@@ -158,74 +161,88 @@ public sealed class NotificationSnoozeService(IChatSnoozes snoozes, IChatReader 
             profile ??= await NotificationIdentity.ProfileAsync(tokens, cancellationToken);
             if (profile is null || snooze.Profile != profile) continue;
             var scheduledId = NotificationObserver.SnoozeReminderId(profile, snooze.ChatId, snooze.Until);
-            var late = now - snooze.Until > Grace;
-            if (leftToOthers.Contains(scheduledId))
-            {
-                if (late) await EndAsync(snooze, cancellationToken);
-                continue;
-            }
-            if (!waits.TryGetValue(scheduledId, out var wait)) waits[scheduledId] = wait = new();
-            // What is behind a merged one. Unreadable, it is asked again at the next pass, and reading the conversation says so too.
-            try { if (merges is not null) await merges.EnsureLoadedAsync(); }
-            catch (Exception) { }
-            // Looked at before the schedule is asked, so its wait and this one run together.
-            var current = Connected(snooze.ChatId);
-            if (!current) wait.Connected.Reset();
-            var settled = connected is null || current && wait.Connected.Look(now) >= ReminderSchedule.Settle;
-            if (windows is not null)
-            {
-                var handOff = await windows.TakeBackAsync(scheduledId, snooze.Until, messageReminder: false, token: cancellationToken);
-                if (handOff is ReminderHandOff.LeftToWindows or ReminderHandOff.NotSure) continue;
-                // Shown already, by Windows while Message Link was closed mostly: the snooze is over, and nothing more is raised.
-                if (handOff == ReminderHandOff.AlreadyShown) { await EndAsync(snooze, cancellationToken); continue; }
-                // Taken back: raised here at its moment.
-                if (snooze.Until > now) continue;
-            }
-            var missed = now - snooze.Until > ReminderSchedule.DeliveryWindow;
-            var over = wait.Tried.Look(now) >= Grace;
-            ChatSummary? copy = null;
-            var mayAsk = true;
-            if (missed)
-            {
-                var instagram = Sources(snooze.ChatId).Any(LocalPreferenceChatReader.ArchivesHere);
-                if (instagram) copy = Copy(snooze.ChatId);
-                // Instagram has said what it will: only a copy can still tell.
-                if (copy is null && wait.InstagramAsked)
-                {
-                    if (over) await EndAsync(snooze, cancellationToken);
-                    continue;
-                }
-                // What has just connected may still be catching up. Instagram isn't read again and again for a service beside it that is away.
-                if (!over && !settled && (current || instagram && copy is null)) continue;
-                // A pass another snooze asked for, soon after the last look at this one, isn't another try.
-                if ((now - wait.Asked).Duration() < Interval - Jitter) continue;
-                wait.Asked = now;
-                mayAsk = !wait.InstagramAsked;
-                // A copy with nothing unread is judged as it is.
-                wait.InstagramAsked |= instagram && copy is not { UnreadCount: 0 };
-            }
-            var judged = true;
+            // One that fails must not keep the others from their moment. It is looked at again at the next pass.
             try
             {
-                var chat = copy ?? await chats.GetChatAsync(snooze.ChatId, cancellationToken);
-                switch (await observer.RemindAsync(chat, snooze.Until, cancellationToken, time.GetUtcNow(), mayAsk))
+                var late = now - snooze.Until > Grace;
+                if (leftToOthers.Contains(scheduledId))
                 {
-                    case ReminderOutcome.Shown:
-                        delivered++;
-                        windows?.Delivered(scheduledId, messageReminder: false);
-                        break;
-                    case ReminderOutcome.Off when !late:
-                        leftToOthers.Add(scheduledId);
-                        Cleared?.Invoke(this, snooze.ChatId);
-                        continue;
-                    case ReminderOutcome.Nothing: judged = !missed || current; break;
-                    case ReminderOutcome.NotYet: judged = false; break;
+                    if (late) await EndAsync(snooze, cancellationToken);
+                    continue;
                 }
+                if (!waits.TryGetValue(scheduledId, out var wait)) waits[scheduledId] = wait = new();
+                // What is behind a merged one. Unreadable, it is asked again at the next pass, and reading the conversation says so too.
+                try { if (merges is not null) await merges.EnsureLoadedAsync(); }
+                catch (Exception) { }
+                // Looked at before the schedule is asked, so its wait and this one run together.
+                var current = Connected(snooze.ChatId);
+                if (!current) wait.Connected.Reset();
+                var settled = connected is null || current && wait.Connected.Look(now) >= ReminderSchedule.Settle;
+                if (windows is not null)
+                {
+                    ReminderHandOff handOff;
+                    try { handOff = await windows.TakeBackAsync(scheduledId, snooze.Until, messageReminder: false, token: cancellationToken); }
+                    catch (Exception) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        // Its record can't be read, so nothing says whether it was shown: given up like one that can't be judged.
+                        if (snooze.Until > now || wait.Tried.Look(now) < Grace) throw;
+                        await EndAsync(snooze, cancellationToken);
+                        continue;
+                    }
+                    if (handOff is ReminderHandOff.LeftToWindows or ReminderHandOff.NotSure) continue;
+                    // Shown already, by Windows while Message Link was closed mostly: the snooze is over, and nothing more is raised.
+                    if (handOff == ReminderHandOff.AlreadyShown) { await EndAsync(snooze, cancellationToken); continue; }
+                    // Taken back: raised here at its moment.
+                    if (snooze.Until > now) continue;
+                }
+                var missed = now - snooze.Until > ReminderSchedule.DeliveryWindow;
+                var over = wait.Tried.Look(now) >= Grace;
+                ChatSummary? copy = null;
+                var mayAsk = true;
+                if (missed)
+                {
+                    var instagram = Sources(snooze.ChatId).Any(LocalPreferenceChatReader.ArchivesHere);
+                    if (instagram) copy = Copy(snooze.ChatId);
+                    // Instagram has said what it will: only a copy can still tell.
+                    if (copy is null && wait.InstagramAsked)
+                    {
+                        if (over) await EndAsync(snooze, cancellationToken);
+                        continue;
+                    }
+                    // What has just connected may still be catching up. Instagram isn't read again and again for a service beside it that is away.
+                    if (!over && !settled && (current || instagram && copy is null)) continue;
+                    // A pass another snooze asked for, soon after the last look at this one, isn't another try.
+                    if ((now - wait.Asked).Duration() < Interval - Jitter) continue;
+                    wait.Asked = now;
+                    mayAsk = !wait.InstagramAsked;
+                    // A copy with nothing unread is judged as it is.
+                    wait.InstagramAsked |= instagram && copy is not { UnreadCount: 0 };
+                }
+                var judged = true;
+                try
+                {
+                    var chat = copy ?? await chats.GetChatAsync(snooze.ChatId, cancellationToken);
+                    switch (await observer.RemindAsync(chat, snooze.Until, cancellationToken, time.GetUtcNow(), mayAsk))
+                    {
+                        case ReminderOutcome.Shown:
+                            delivered++;
+                            windows?.Delivered(scheduledId, messageReminder: false);
+                            break;
+                        case ReminderOutcome.Off when !late:
+                            leftToOthers.Add(scheduledId);
+                            Cleared?.Invoke(this, snooze.ChatId);
+                            continue;
+                        case ReminderOutcome.Nothing: judged = !missed || current; break;
+                        case ReminderOutcome.NotYet: judged = false; break;
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception) { judged = false; }
+                if (!judged && !over && !(late && current && ++wait.Refusals >= LateReads)) continue;
+                await EndAsync(snooze, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception) { judged = false; }
-            if (!judged && !over && !(late && current && ++wait.Refusals >= LateReads)) continue;
-            await EndAsync(snooze, cancellationToken);
+            catch (Exception failure) { if (failed.Add(scheduledId)) windows?.Log($"reminder failed kind=snooze error={failure.GetType().Name}"); }
         }
         Describe(all, now);
         return delivered;
