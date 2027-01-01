@@ -226,7 +226,7 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
     /// Built from the saved copy alone, so raising it asks no service anything and marks nothing read. It was asked for by
     /// name, so it is raised while the window has focus and when that service's own notifications are off; what it shows
     /// follows "Show in notifications", and Pause, being away or being late sends it to Notification Center without a banner. Its
-    /// identity is claimed before it is shown, so a reminder is never raised twice, even across a crash.
+    /// identity is claimed before it is shown, so a reminder is never raised twice, even across a crash. Only Windows refusing it gives the claim back.
     /// </remarks>
     public async Task<ReminderOutcome> RemindAboutMessageAsync(ChatSummary chat, ChatMessage message, string sourceScope, DateTimeOffset remindAt,
         CancellationToken token = default, DateTimeOffset? now = null)
@@ -255,12 +255,15 @@ public sealed class NotificationObserver(IChatReader chats, IMessageSender messa
         var photo = await PhotoAsync(id, chat, null, token);
         var content = new NotificationContent(record, Clip(title, 100), Clip(preview, 240), chat.Network, Silent: away is not null,
             Attribution: caughtUp is not null ? $"Reminder for {remindAt.ToLocalTime():t}" : "Reminder", Sound: options.SoundFor(serviceKey), Photo: photo, CustomSound: options.CustomSoundFor(serviceKey));
-        // Windows refusing it (notifications unavailable in this process) is the same as notifications being off: the
-        // identity is claimed, and raising it again later would be a second reminder rather than a late first one.
+        // Windows refusing it (notifications unavailable in this process) is the same as notifications being off: nothing was
+        // shown, so the claim is given back. Otherwise the next run would take the reminder for shown, and end it for a device that
+        // can show it. MessageReminders doesn't try it again in this run. A claim that can't be given back stays.
         try { await presenter.ShowMessageAsync(content); }
         catch (Exception)
         {
             photos?.Release(id);
+            try { await store.UpdateAsync(id, prior => (ReminderSchedule.Refused(prior, remindAt), true), token); }
+            catch (Exception) { }
             RecordDelivery("message reminder not shown (Windows notifications unavailable)");
             return ReminderOutcome.Off;
         }

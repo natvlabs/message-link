@@ -40,6 +40,11 @@ internal static partial class ReminderScheduleChecks
         await ChangeDuringRefreshAsync();
         await RefusedReplacementAsync();
         await RefusedRemovalAsync();
+        await FailingMessageReminderAsync();
+        await FailingSnoozeAsync();
+        await LocalNotificationsOffAsync();
+        await CrashWhileShowingAsync();
+        await UnreadableRecordRefreshAsync();
         await SnoozeServiceOffAsync();
         await BackAfterRemovalAsync();
         await GoneByAccountAsync();
@@ -281,6 +286,130 @@ internal static partial class ReminderScheduleChecks
         await pc.MoveAsync(run, TimeSpan.FromMinutes(1));
         Check(pc.Windows.Held.Count == 2 && pc.Windows.Held[first].Content.Title == "Message Link");
         Console.WriteLine("PASS A refused removal leaves other reminders free to refresh and retries the failed one");
+    }
+
+    private const string LaterChat = "messenger:reminder-schedule-later";
+
+    // One reminder's record can't be read: the later one still comes and is ended. The first is asked about again, and once it can be read it is
+    // only ended, since Windows showed it.
+    private static async Task FailingMessageReminderAsync()
+    {
+        var pc = new Pc();
+        using var run = pc.Launch();
+        await pc.SetAsync(Moment);
+        await pc.SetAsync(Moment.AddMinutes(1), LaterChat);
+        await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
+        var unreadable = pc.Windows.Held.Single(held => held.Value.Content.Record.ChatId == Chat).Key;
+        pc.Records.Unreadable.Add(unreadable);
+        await pc.MoveAsync(run, TimeSpan.FromMinutes(59));
+        for (var pass = 0; pass < 6; pass++) await pc.MoveAsync(run, TimeSpan.FromSeconds(30));
+        pc.Windows.DeliverDue();
+        async Task<SavedMessage> SavedAsync(string chat) => (await pc.Saved.GetAsync("scope-a", chat, "incoming-1"))!;
+        Check(pc.Presenter.Shown.Count == 1 && pc.Presenter.Shown[0].Record.ChatId == LaterChat && await SavedAsync(LaterChat) is { RemindAt: null },
+            $"{pc.Presenter.Shown.Count} shown behind a reminder whose record can't be read");
+        Check(await SavedAsync(Chat) is { RemindAt: not null } && pc.Windows.Shown.Count == 1);
+        Check(pc.Logged("reminder failed kind=message error=InvalidDataException") == 1, "the failure isn't logged once");
+        pc.Records.Unreadable.Clear();
+        for (var pass = 0; pass < 4; pass++) await pc.MoveAsync(run, TimeSpan.FromSeconds(30));
+        Check(await SavedAsync(Chat) is { RemindAt: null } && pc.Presenter.Shown.Count == 1 && pc.Windows.Shown.Count == 1);
+        pc.CheckLogPrivate();
+        Console.WriteLine("PASS Message reminders: one whose record can't be read doesn't hold back the next, and is ended once it can be read, not shown twice");
+    }
+
+    // The same for snoozes, whether the record can't be read or the snooze can't be ended. One whose record never can be is given up after
+    // half an hour like one whose conversation can't be read, and its service isn't asked.
+    private static async Task FailingSnoozeAsync()
+    {
+        foreach (var unreadable in new[] { true, false })
+        {
+            var pc = new Pc();
+            var reads = new Answers(Summary(Chat) with { UnreadCount = 1, Preview = Message("incoming-1", Chat, Start.AddMinutes(-3), Words, false) });
+            reads.Members[LaterChat] = Summary(LaterChat) with { UnreadCount = 1, Preview = Message("incoming-2", LaterChat, Start.AddMinutes(-3), Words, false) };
+            var snoozes = new Snoozes();
+            var profile = (await NotificationIdentity.ProfileAsync(pc.Tokens))!;
+            await snoozes.SetAsync(profile, Chat, Moment);
+            await snoozes.SetAsync(profile, LaterChat, Moment.AddMinutes(1));
+            var service = new NotificationSnoozeService(snoozes, reads, pc.Observer(), pc.Tokens, null, pc.Schedule(), pc.Clock,
+                localChat: id => reads.Members.GetValueOrDefault(id) ?? reads.Chat);
+            await service.DeliverDueAsync();
+            Check(pc.Windows.Held.Count == 2);
+            if (unreadable) pc.Records.Unreadable.Add(NotificationObserver.SnoozeReminderId(profile, Chat, Moment)); else snoozes.Stuck = Chat;
+            pc.Clock.Advance(Moment - pc.Clock.GetUtcNow());
+            async Task LookAsync(int passes) { for (var pass = 0; pass < passes; pass++) { await service.DeliverDueAsync(); pc.Clock.Advance(TimeSpan.FromSeconds(30)); } }
+            await LookAsync(8);
+            var shown = pc.Presenter.Shown.Select(content => content.Record.ChatId).ToArray();
+            Check(shown.SequenceEqual(unreadable ? [LaterChat] : [Chat, LaterChat]) && (await snoozes.ListAsync()).Single().ChatId == Chat,
+                $"unreadable={unreadable}: {shown.Length} shown behind a snooze that fails");
+            Check(reads.Chats == shown.Length && pc.Logged("reminder failed kind=snooze error=" + (unreadable ? "InvalidDataException" : "IOException")) == 1,
+                $"unreadable={unreadable}: {reads.Chats} reads, or the failure isn't logged once");
+            snoozes.Stuck = null;
+            await LookAsync(50);
+            Check((await snoozes.ListAsync()).Count == (unreadable ? 1 : 0), $"unreadable={unreadable}: given up too early, or never ended");
+            await LookAsync(6);
+            Check((await snoozes.ListAsync()).Count == 0 && pc.Presenter.Shown.Count == shown.Length && reads.Chats == shown.Length);
+            pc.CheckLogPrivate();
+        }
+        Console.WriteLine("PASS Snooze reminders: one that fails doesn't hold back the next, isn't shown twice, and one whose record can never be read is ended after half an hour");
+    }
+
+    // This PC's own reminders, shared with no other device: nothing else can show one, so it ends at its time.
+    private static async Task LocalNotificationsOffAsync()
+    {
+        var pc = new Pc();
+        pc.Preferences.Enabled = false;
+        using var run = pc.Launch();
+        await pc.SetAsync(Moment);
+        await pc.MoveAsync(run, Moment - pc.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
+        Check(pc.Presenter.Shown.Count == 0 && await pc.Saved.GetAsync("scope-a", Chat, "incoming-1") is { RemindAt: null, RemindedAt: not null } && pc.Logged("message-reminder not_shown") == 1);
+        Console.WriteLine("PASS Message reminders: with notifications off, one shared with no other device ends at its time");
+    }
+
+    // Claimed and handed to Windows, with no answer yet when the run ends: it may have been shown, so the next run only ends it.
+    private static async Task CrashWhileShowingAsync()
+    {
+        var pc = new Pc();
+        await pc.SetAsync(Moment);
+        pc.Clock.Advance(Moment - pc.Clock.GetUtcNow());
+        pc.Presenter.Hangs = true;
+        var reminder = (await pc.Saved.GetAsync("scope-a", Chat, "incoming-1"))!;
+        var showing = pc.Observer().RemindAboutMessageAsync(reminder.Chat, reminder.Message, "scope-a", Moment);
+        Check(!showing.IsCompleted && pc.Presenter.Shown.Count == 0);
+        pc.Presenter.Hangs = false;
+        using var run = pc.Launch();
+        for (var pass = 0; pass < 6; pass++) await pc.MoveAsync(run, TimeSpan.FromSeconds(30));
+        Check(pc.Presenter.Shown.Count == 0 && await pc.Saved.GetAsync("scope-a", Chat, "incoming-1") is { RemindAt: null });
+        Console.WriteLine("PASS Message reminders: a run that ends while Windows is being asked to show one doesn't show it again at the next start");
+    }
+
+    // A settings change reaches every other reminder Windows holds when one's record can't be read, or can't be released once Windows let it go.
+    private static async Task UnreadableRecordRefreshAsync()
+    {
+        foreach (var unwritable in new[] { false, true })
+        foreach (var off in new[] { true, false })
+        {
+            var pc = new Pc();
+            using var run = pc.Launch();
+            await pc.SetAsync(Moment);
+            await pc.SetAsync(Moment.AddMinutes(1), LaterChat);
+            await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
+            string IdOf(string chat) => pc.Windows.Held.Single(held => held.Value.Content.Record.ChatId == chat).Key;
+            string first = IdOf(Chat), later = IdOf(LaterChat);
+            (unwritable ? pc.Records.Unwritable : pc.Records.Unreadable).Add(first);
+            // Off: none is wanted. Otherwise only the first is cancelled, and the later one has to hide its title.
+            if (off) pc.Preferences.Enabled = false;
+            else
+            {
+                pc.Preferences.Options = NotificationOptions.Default with { Detail = NotificationDetail.None };
+                await pc.SetAsync(null);
+            }
+            run.Reminders.Reschedule(rebuildAll: true);
+            await pc.MoveAsync(run, TimeSpan.FromSeconds(1));
+            Check(off ? !pc.Windows.Held.ContainsKey(later) : pc.Windows.Held[later].Content.Title == "Message Link",
+                $"unwritable={unwritable} off={off}: the settings change didn't reach the reminder behind one that fails");
+            Check(pc.Logged("reminder reconcile failed kind=message error=" + (unwritable ? "IOException" : "InvalidDataException")) >= 1);
+            pc.CheckLogPrivate();
+        }
+        Console.WriteLine("PASS Reminder schedule: a settings change reaches the other reminders Windows holds when one's record can't be read or changed");
     }
 
     private static async Task SnoozeServiceOffAsync()
@@ -1077,7 +1206,14 @@ internal static partial class ReminderScheduleChecks
     private sealed class Presenter : INotificationPresenter
     {
         public readonly List<NotificationContent> Shown = [];
-        public Task ShowMessageAsync(NotificationContent content) { lock (Shown) Shown.Add(content); return Task.CompletedTask; }
+        // Windows hasn't answered yet.
+        public bool Hangs;
+        public Task ShowMessageAsync(NotificationContent content)
+        {
+            if (Hangs) return new TaskCompletionSource().Task;
+            lock (Shown) Shown.Add(content);
+            return Task.CompletedTask;
+        }
         public Task ShowResultAsync(NotificationRecord record, string status) => Task.CompletedTask;
         public Task RemoveAsync(string id) => Task.CompletedTask;
     }
@@ -1085,13 +1221,16 @@ internal static partial class ReminderScheduleChecks
     private sealed class Records : INotificationStore
     {
         private readonly Dictionary<string, NotificationRecord> records = [];
+        public readonly HashSet<string> Unreadable = new(StringComparer.Ordinal), Unwritable = new(StringComparer.Ordinal);
         public NotificationRecord? Get(string id) { lock (records) return records.GetValueOrDefault(id); }
         public Task<T> UpdateAsync<T>(string id, Func<NotificationRecord?, (NotificationRecord? Record, T Result)> mutation, CancellationToken cancellationToken = default)
         {
+            if (Unreadable.Contains(id)) return Task.FromException<T>(new InvalidDataException("Synthetic unreadable record."));
             lock (records)
             {
                 records.TryGetValue(id, out var prior);
                 var (next, result) = mutation(prior);
+                if (next != prior && Unwritable.Contains(id)) return Task.FromException<T>(new IOException("Synthetic record write failure."));
                 if (next is not null) records[id] = next;
                 return Task.FromResult(result);
             }
@@ -1101,11 +1240,14 @@ internal static partial class ReminderScheduleChecks
     private sealed class Snoozes : IChatSnoozes
     {
         public bool FailList;
+        // A conversation whose snooze can't be changed.
+        public string? Stuck;
         private readonly Dictionary<(string, string), DateTimeOffset> items = [];
         public Task<DateTimeOffset?> GetAsync(string profile, string chatId, CancellationToken cancellationToken = default)
         { lock (items) return Task.FromResult<DateTimeOffset?>(items.TryGetValue((profile, chatId), out var until) ? until : null); }
         public Task SetAsync(string profile, string chatId, DateTimeOffset? until, CancellationToken cancellationToken = default)
         {
+            if (chatId == Stuck) throw new IOException("Synthetic snooze write failure.");
             lock (items) { if (until is { } value) items[(profile, chatId)] = value; else items.Remove((profile, chatId)); }
             return Task.CompletedTask;
         }

@@ -16,7 +16,9 @@ namespace MessageLink.Presentation.Services;
 /// the first did not). The mark reaches the other devices as the time going from pending to raised, which would take their pending entry away before their own alarm
 /// is due; so an entry that goes that way, raised by another device at the very time it waited for, stays here as an <i>owed</i> one until this device has raised
 /// it (its own notification identity makes that at most once, as for any reminder) or the row says otherwise: a time set again, a cancel, an unsave. A device that
-/// was not running when it was raised raises nothing for it afterwards. Nothing here sends or marks read anywhere: a reminder is built from the saved copy.</para>
+/// was not running when it was raised raises nothing for it afterwards. A device that can't show one (notifications off, or refused by Windows) doesn't mark it:
+/// another may have been asleep or off, and would take the mark as proof that it was shown. It marks it only once no device has for <see cref="ReminderSchedule.Grace"/>,
+/// as a snooze is ended, and doesn't raise it late if notifications are turned on meanwhile. Nothing here sends or marks read anywhere: a reminder is built from the saved copy.</para>
 /// </remarks>
 public sealed class MessageReminders : IDisposable
 {
@@ -36,13 +38,16 @@ public sealed class MessageReminders : IDisposable
     private DateTimeOffset readAt;
     private static readonly TimeSpan Reread = TimeSpan.FromMinutes(10);
     // Shared rows only. Owed: entries of `due` whose time another device raised (the row says so) and this device has not yet; Raised: the times this
-    // device has raised and marked itself, so the row's mark of them is not mistaken for another device's.
+    // device has raised and marked itself, so the row's mark of them is not mistaken for another device's. LeftToOthers: the times it could not show, which
+    // are in Raised too, since nothing more is raised for them here.
     private readonly List<SavedMessage> owed = [];
-    private readonly HashSet<string> raisedHere = new(StringComparer.Ordinal);
+    private readonly HashSet<string> raisedHere = new(StringComparer.Ordinal), leftToOthers = new(StringComparer.Ordinal);
     private static readonly TimeSpan OwedKept = TimeSpan.FromMinutes(10);
     // When this device began running: a time raised elsewhere from then on is one it was running for.
     private readonly DateTimeOffset runningSince;
     private const int RaisedLimit = 1000;
+    // The reminders whose look failed: each is logged once.
+    private readonly HashSet<string> failed = new(StringComparer.Ordinal);
     private static string RaisedKey(SavedMessage entry) => entry.Scope + "\n" + entry.Chat.Id + "\n" + entry.Message.Id + "\n" + entry.RemindAt!.Value.UtcTicks;
 
     /// <param name="gone">Whether the server has said it doesn't have a conversation's account
@@ -129,45 +134,60 @@ public sealed class MessageReminders : IDisposable
         }
         foreach (var entry in due.Where(entry => entry.RemindAt!.Value - Lead <= now).ToArray())
         {
-            var at = entry.RemindAt!.Value;
-            var owedNow = IsOwed(entry);
-            // Read again: unsaved, moved or cancelled since the list was read means nothing is due. An owed time (another device raised it) is still owed only while
-            // the row says it was raised at that very time and nothing has been set since.
-            if (await saved.GetAsync(entry.Scope, entry.Chat.Id, entry.Message.Id) is not { } item || (owedNow ? item.RemindAt is not null || item.RemindedAt != at : item.RemindAt != at))
+            // One that fails must not keep the others from their time. It is looked at again at the next pass.
+            try
             {
-                dirty = true;
-                if (owedNow) owed.RemoveAll(other => Same(other, entry));
-                continue;
+                var at = entry.RemindAt!.Value;
+                var owedNow = IsOwed(entry);
+                var late = now - at > ReminderSchedule.Grace;
+                // Read again: unsaved, moved or cancelled since the list was read means nothing is due. An owed time (another device raised it) is still owed only while
+                // the row says it was raised at that very time and nothing has been set since.
+                if (await saved.GetAsync(entry.Scope, entry.Chat.Id, entry.Message.Id) is not { } item || (owedNow ? item.RemindAt is not null || item.RemindedAt != at : item.RemindAt != at))
+                {
+                    dirty = true;
+                    if (owedNow) owed.RemoveAll(other => Same(other, entry));
+                    continue;
+                }
+                // The account that saved it must be the one signed in now; otherwise it waits for that account.
+                if (!scopes.TryGetValue(item.Chat.AccountId, out var scope) || scope != item.Scope) continue;
+                // Shared rows only: this device raised this very time already, and its mark lost (another device rewrote the row meanwhile, with the same time) so the
+                // entry is pending again. Only the mark is made again; raising it a second time would show it twice. One left to the other devices is marked
+                // once none has raised it in time.
+                if (!owedNow && saved.IsShared && raisedHere.Contains(RaisedKey(entry)))
+                {
+                    if (!late && leftToOthers.Contains(RaisedKey(entry))) continue;
+                    await saved.MarkRemindedAsync(entry.Scope, entry.Chat.Id, entry.Message.Id, at);
+                    continue;
+                }
+                var tag = ScheduledSends.Tag(entry.Chat.Id + "\n" + entry.Message.Id);
+                string? id = null;
+                var shown = false;
+                if (windows is not null)
+                {
+                    id = await observer.MessageReminderIdAsync(item.Scope, item.Message.ChatId, item.Message.Id, at);
+                    if (id is null) continue;
+                    var handOff = await windows.TakeBackAsync(id, at, messageReminder: true, raisedElsewhere: owedNow);
+                    if (handOff is ReminderHandOff.LeftToWindows or ReminderHandOff.NotSure) continue;
+                    shown = handOff == ReminderHandOff.AlreadyShown;
+                    // Taken back: raised here at its moment.
+                    if (!shown && at > now) continue;
+                }
+                var outcome = shown ? ReminderOutcome.AlreadyShown
+                    : await observer.RemindAboutMessageAsync(item.Chat, item.Message, item.Scope, at, now: clock.GetUtcNow());
+                if (outcome == ReminderOutcome.NotYet) continue;
+                if (outcome == ReminderOutcome.Off && saved.IsShared && !owedNow && !late)
+                {
+                    DoneHere(entry);
+                    leftToOthers.Add(RaisedKey(entry));
+                    log?.Invoke($"message-reminder left_to_others id={tag}");
+                    continue;
+                }
+                await RaisedAsync(entry, at, owedNow);
+                log?.Invoke($"message-reminder {(outcome == ReminderOutcome.Off ? "not_shown" : "delivered")} id={tag} " +
+                    $"late_min={(long)Math.Max(0, (now - at).TotalMinutes)}{(outcome == ReminderOutcome.AlreadyShown ? " already=1" : "")}{(owedNow ? " via=other_device" : "")}");
+                if (outcome == ReminderOutcome.Shown && id is not null) windows!.Delivered(id, messageReminder: true);
             }
-            // The account that saved it must be the one signed in now; otherwise it waits for that account.
-            if (!scopes.TryGetValue(item.Chat.AccountId, out var scope) || scope != item.Scope) continue;
-            // Shared rows only: this device raised this very time already, and its mark lost (another device rewrote the row meanwhile, with the same time) so the
-            // entry is pending again. Only the mark is made again; raising it a second time would show it twice.
-            if (!owedNow && saved.IsShared && raisedHere.Contains(RaisedKey(entry)))
-            {
-                await saved.MarkRemindedAsync(entry.Scope, entry.Chat.Id, entry.Message.Id, at);
-                continue;
-            }
-            var tag = ScheduledSends.Tag(entry.Chat.Id + "\n" + entry.Message.Id);
-            string? id = null;
-            var shown = false;
-            if (windows is not null)
-            {
-                id = await observer.MessageReminderIdAsync(item.Scope, item.Message.ChatId, item.Message.Id, at);
-                if (id is null) continue;
-                var handOff = await windows.TakeBackAsync(id, at, messageReminder: true, raisedElsewhere: owedNow);
-                if (handOff is ReminderHandOff.LeftToWindows or ReminderHandOff.NotSure) continue;
-                shown = handOff == ReminderHandOff.AlreadyShown;
-                // Taken back: raised here at its moment.
-                if (!shown && at > now) continue;
-            }
-            var outcome = shown ? ReminderOutcome.AlreadyShown
-                : await observer.RemindAboutMessageAsync(item.Chat, item.Message, item.Scope, at, now: clock.GetUtcNow());
-            if (outcome == ReminderOutcome.NotYet) continue;
-            await RaisedAsync(entry, at, owedNow);
-            log?.Invoke($"message-reminder {(outcome == ReminderOutcome.Off ? "not_shown" : "delivered")} id={tag} " +
-                $"late_min={(long)Math.Max(0, (now - at).TotalMinutes)}{(outcome == ReminderOutcome.AlreadyShown ? " already=1" : "")}{(owedNow ? " via=other_device" : "")}");
-            if (outcome == ReminderOutcome.Shown && id is not null) windows!.Delivered(id, messageReminder: true);
+            catch (Exception failure) { if (failed.Add(RaisedKey(entry))) log?.Invoke($"reminder failed kind=message error={failure.GetType().Name}"); }
         }
         await ReadAsync();
         WakeNext(now);
@@ -211,11 +231,7 @@ public sealed class MessageReminders : IDisposable
     // part is done.
     private async Task RaisedAsync(SavedMessage entry, DateTimeOffset at, bool owedNow)
     {
-        if (saved.IsShared)
-        {
-            if (raisedHere.Count >= RaisedLimit) raisedHere.Clear();
-            raisedHere.Add(RaisedKey(entry));
-        }
+        if (saved.IsShared) DoneHere(entry);
         if (owedNow)
         {
             owed.RemoveAll(other => Same(other, entry));
@@ -223,6 +239,12 @@ public sealed class MessageReminders : IDisposable
             return;
         }
         await saved.MarkRemindedAsync(entry.Scope, entry.Chat.Id, entry.Message.Id, at);
+    }
+
+    private void DoneHere(SavedMessage entry)
+    {
+        if (raisedHere.Count >= RaisedLimit) { raisedHere.Clear(); leftToOthers.Clear(); }
+        raisedHere.Add(RaisedKey(entry));
     }
 
     // Windows' schedule made to match the reminders to come, each shaped as Windows would show it.

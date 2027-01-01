@@ -28,6 +28,10 @@ internal static class ProtocolSharedSavedChecks
         await RemindersAsync();
         await OwedAsync();
         await SleptThroughAsync();
+        await LeftToAnotherAsync();
+        await RefusedThenRestartedAsync();
+        await NobodyCanShowAsync();
+        await EndedElsewhereAfterShownAsync();
         await ChangedMeanwhileAsync();
         await StaleMarkAsync();
         await LargeStaleMarkAsync();
@@ -112,8 +116,15 @@ internal static class ProtocolSharedSavedChecks
     private sealed class Presenter : INotificationPresenter
     {
         public readonly List<NotificationContent> Shown = [];
+        // Windows refuses each one, as in a process it did not register.
+        public bool Refuses;
         public int Count { get { lock (Shown) return Shown.Count; } }
-        public Task ShowMessageAsync(NotificationContent content) { lock (Shown) Shown.Add(content); return Task.CompletedTask; }
+        public Task ShowMessageAsync(NotificationContent content)
+        {
+            if (Refuses) throw new InvalidOperationException("Synthetic refusal.");
+            lock (Shown) Shown.Add(content);
+            return Task.CompletedTask;
+        }
         public Task ShowResultAsync(NotificationRecord record, string status) => Task.CompletedTask;
         public Task RemoveAsync(string id) => Task.CompletedTask;
     }
@@ -290,13 +301,15 @@ internal static class ProtocolSharedSavedChecks
     private sealed class Remind : IDisposable
     {
         private readonly ManualClock clock;
-        public readonly Notifications Notifications = new();
+        public readonly Notifications Notifications;
         private readonly List<string> log = [];
         public readonly MessageReminders Reminders;
 
-        public Remind(SavedMessages saved, ManualClock clock, ReminderScheduleChecks.FakeWindows? windows = null)
+        // `earlier`: what an earlier run of the same PC left, its notification records among them.
+        public Remind(SavedMessages saved, ManualClock clock, ReminderScheduleChecks.FakeWindows? windows = null, Notifications? earlier = null)
         {
             this.clock = clock;
+            Notifications = earlier ?? new();
             Reminders = new MessageReminders(saved, _ => Task.FromResult(Accounts), Notifications.Observer, clock, log: Log,
                 windows: windows is null ? null : new ReminderSchedule(windows, Notifications.Records, Notifications.Preferences, clock, Log));
         }
@@ -439,6 +452,168 @@ internal static class ProtocolSharedSavedChecks
             Check(b.Shown == 0 && b.AllLog.Count(line => line.Contains("evidence=other_device", StringComparison.Ordinal)) == 1, $"marked first {markedFirst}: B showed {b.Shown}");
         }
         Console.WriteLine("PASS A reminder another device raised isn't raised again by a PC that slept through it, whether its mark arrives before that PC looks or while it waits");
+    }
+
+    // The PC that is awake at the moment can't show the reminder, and the one that can sleeps through it. The first leaves the row as it is, so
+    // the second raises it once awake; turned on again meanwhile, the first doesn't raise a moment it let pass.
+    private static async Task LeftToAnotherAsync()
+    {
+        foreach (var refused in new[] { false, true })
+        {
+            var clockA = new ManualClock(Start);
+            var clockB = new ManualClock(Start);
+            using var pair = new Pair(clockA);
+            await pair.ReadyAsync();
+            var chat = SavedChat();
+            var message = SavedMessage(chat.Id, "m1", "remind me");
+            var at = Start.AddHours(1);
+            await pair.SavedA.SetReminderAsync(Scope, chat, message, at);
+            await Until(async () => (await HeldAsync(pair.SavedB, chat, message)) is { RemindAt: { } due } && due == at, "the reminder time reaching B");
+            await pair.SettledAsync();
+            var windows = new ReminderScheduleChecks.FakeWindows(clockB);
+            using var a = new Remind(pair.SavedA, clockA);
+            using var b = new Remind(pair.SavedB, clockB, windows);
+            a.Notifications.Preferences.Enabled = refused;
+            a.Notifications.Presenter.Refuses = refused;
+            a.Reminders.Start(TimeSpan.Zero);
+            b.Reminders.Start(TimeSpan.Zero);
+            await a.TickAsync(); await b.TickAsync();
+            Check(windows.Held.Count == 1, "B's Windows holds nothing");
+            var putsA = pair.A.Lines.Count("^shared put ");
+            clockA.Advance(TimeSpan.FromHours(1));
+            await a.Reminders.Idle;
+            await a.TickAsync(TimeSpan.FromMinutes(1));
+            a.Notifications.Preferences.Enabled = true;
+            a.Notifications.Presenter.Refuses = false;
+            a.Reminders.Reschedule(rebuildAll: true);
+            for (var pass = 0; pass < 19; pass++) await a.TickAsync(TimeSpan.FromMinutes(1));
+            await pair.SettledAsync();
+            Check(a.Shown == 0 && await HeldAsync(pair.SavedA, chat, message) is { RemindAt: { } left, RemindedAt: null } && left == at && pair.A.Lines.Count("^shared put ") == putsA,
+                $"refused={refused}: a PC that couldn't show the reminder ended it, or raised it late ({a.Shown} shown)");
+            clockB.Now += TimeSpan.FromMinutes(80);
+            windows.DropDue();
+            for (var pass = 0; pass < 5; pass++) await b.TickAsync(TimeSpan.FromMinutes(1));
+            Check(b.Shown == 1 && b.Delivered == 1, $"refused={refused}: B showed {b.Shown}");
+            await Until(async () => (await HeldAsync(pair.SavedA, chat, message)) is { RemindAt: null, RemindedAt: { } done } && done == at, "B's mark reaching A");
+            for (var pass = 0; pass < 15; pass++) { await a.TickAsync(TimeSpan.FromMinutes(1)); await b.TickAsync(TimeSpan.FromMinutes(1)); }
+            Check(a.Shown == 0 && b.Shown == 1, $"refused={refused}: A showed {a.Shown}, B {b.Shown}");
+        }
+        Console.WriteLine("PASS A PC that can't show a reminder, its notifications off or refused by Windows, leaves it for one that slept through the moment, which raises it once");
+    }
+
+    // Windows refuses it on the PC that is awake, and Message Link restarts there within the half hour. Nothing was shown, so the next run doesn't take it
+    // for shown: refused again, it is still left for the PC that slept; shown this time, it is the first and only one there.
+    private static async Task RefusedThenRestartedAsync()
+    {
+        foreach (var refusedAgain in new[] { true, false })
+        {
+            var clockA = new ManualClock(Start);
+            var clockB = new ManualClock(Start);
+            using var pair = new Pair(clockA);
+            await pair.ReadyAsync();
+            var chat = SavedChat();
+            var message = SavedMessage(chat.Id, "m1", "remind me");
+            var at = Start.AddHours(1);
+            await pair.SavedA.SetReminderAsync(Scope, chat, message, at);
+            await Until(async () => (await HeldAsync(pair.SavedB, chat, message)) is { RemindAt: { } due } && due == at, "the reminder time reaching B");
+            await pair.SettledAsync();
+            ReminderScheduleChecks.FakeWindows windowsA = new(clockA), windowsB = new(clockB);
+            var kept = new Notifications();
+            kept.Presenter.Refuses = true;
+            using var b = new Remind(pair.SavedB, clockB, windowsB);
+            b.Reminders.Start(TimeSpan.Zero);
+            await b.TickAsync();
+            using (var first = new Remind(pair.SavedA, clockA, windowsA, kept))
+            {
+                first.Reminders.Start(TimeSpan.Zero);
+                await first.TickAsync();
+                clockA.Advance(TimeSpan.FromHours(1));
+                await first.Reminders.Idle;
+                for (var pass = 0; pass < 5; pass++) await first.TickAsync(TimeSpan.FromMinutes(1));
+                Check(first.AllLog.Count(line => line.StartsWith("message-reminder left_to_others", StringComparison.Ordinal)) == 1);
+            }
+            kept.Presenter.Refuses = refusedAgain;
+            using var a = new Remind(pair.SavedA, clockA, windowsA, kept);
+            a.Reminders.Start(TimeSpan.Zero);
+            for (var pass = 0; pass < 5; pass++) await a.TickAsync(TimeSpan.FromMinutes(1));
+            await pair.SettledAsync();
+            Check(a.Shown == (refusedAgain ? 0 : 1) && await HeldAsync(pair.SavedA, chat, message) is { } row && (refusedAgain ? row.RemindAt == at : row is { RemindAt: null }),
+                $"refusedAgain={refusedAgain}: the next run took a refused reminder for shown ({a.Shown} shown)");
+            clockB.Now += TimeSpan.FromMinutes(72);
+            windowsB.DropDue();
+            for (var pass = 0; pass < 5; pass++) { await a.TickAsync(TimeSpan.FromMinutes(1)); await b.TickAsync(TimeSpan.FromMinutes(1)); }
+            if (refusedAgain) Check(b.Shown == 1, $"B showed {b.Shown}");
+            await Until(async () => (await HeldAsync(pair.SavedA, chat, message)) is { RemindAt: null, RemindedAt: { } done } && done == at, "the reminder ended");
+            for (var pass = 0; pass < 30; pass++) { await a.TickAsync(TimeSpan.FromMinutes(1)); await b.TickAsync(TimeSpan.FromMinutes(1)); }
+            Check(a.Shown + b.Shown == 1, $"refusedAgain={refusedAgain}: A showed {a.Shown}, B {b.Shown}");
+        }
+        Console.WriteLine("PASS A reminder Windows refused isn't taken for shown after a restart: it is tried once more, and otherwise still left for another PC");
+    }
+
+    // No device can show it: it is left for as long as a snooze is, then marked, so it isn't pending forever.
+    private static async Task NobodyCanShowAsync()
+    {
+        var clock = new ManualClock(Start);
+        using var pair = new Pair(clock);
+        await pair.ReadyAsync();
+        var chat = SavedChat();
+        var message = SavedMessage(chat.Id, "m1", "remind me");
+        var at = Start.AddHours(1);
+        await pair.SavedA.SetReminderAsync(Scope, chat, message, at);
+        await Until(async () => (await HeldAsync(pair.SavedB, chat, message)) is { RemindAt: { } due } && due == at, "the reminder time reaching B");
+        using var a = new Remind(pair.SavedA, clock);
+        using var b = new Remind(pair.SavedB, clock);
+        a.Notifications.Preferences.Enabled = b.Notifications.Preferences.Enabled = false;
+        a.Reminders.Start(TimeSpan.Zero);
+        b.Reminders.Start(TimeSpan.Zero);
+        await a.TickAsync(); await b.TickAsync();
+        async Task PassAsync(TimeSpan by) { clock.Advance(by); await a.Reminders.Idle; await b.Reminders.Idle; }
+        await PassAsync(TimeSpan.FromHours(1));
+        for (var pass = 0; pass < 29; pass++) await PassAsync(TimeSpan.FromMinutes(1));
+        await pair.SettledAsync();
+        Check((await pair.HostSavedAsync()).Single() is { RemindAt: { } left, RemindedAt: null } && left == at, "ended within half an hour");
+        for (var pass = 0; pass < 2; pass++) await PassAsync(TimeSpan.FromMinutes(1));
+        foreach (var saved in new[] { pair.SavedA, pair.SavedB })
+            await Until(async () => (await HeldAsync(saved, chat, message)) is { RemindAt: null, RemindedAt: { } done } && done == at, "the reminder ended everywhere");
+        // Turned on after that: it is over.
+        a.Notifications.Preferences.Enabled = b.Notifications.Preferences.Enabled = true;
+        for (var pass = 0; pass < 15; pass++) await PassAsync(TimeSpan.FromMinutes(1));
+        Check(a.Shown == 0 && b.Shown == 0, $"A showed {a.Shown}, B {b.Shown}");
+        Console.WriteLine("PASS A reminder no device can show is ended after half an hour, and isn't raised when notifications are turned on later");
+    }
+
+    // B showed it while it couldn't reach the server, so its mark is late, and A, which can't show one, ends it meanwhile.
+    private static async Task EndedElsewhereAfterShownAsync()
+    {
+        var clockA = new ManualClock(Start);
+        var clockB = new ManualClock(Start);
+        using var pair = new Pair(clockA);
+        await pair.ReadyAsync();
+        var chat = SavedChat();
+        var message = SavedMessage(chat.Id, "m1", "remind me");
+        var at = Start.AddHours(1);
+        await pair.SavedA.SetReminderAsync(Scope, chat, message, at);
+        await Until(async () => (await HeldAsync(pair.SavedB, chat, message)) is { RemindAt: { } due } && due == at, "the reminder time reaching B");
+        await pair.SettledAsync();
+        using var a = new Remind(pair.SavedA, clockA);
+        using var b = new Remind(pair.SavedB, clockB);
+        a.Notifications.Preferences.Enabled = false;
+        a.Reminders.Start(TimeSpan.Zero);
+        b.Reminders.Start(TimeSpan.Zero);
+        await a.TickAsync(); await b.TickAsync();
+        await pair.CutOffBAsync();
+        clockB.Advance(TimeSpan.FromHours(1));
+        await b.Reminders.Idle;
+        Check(b.Shown == 1);
+        clockA.Advance(TimeSpan.FromHours(1));
+        await a.Reminders.Idle;
+        for (var pass = 0; pass < 31; pass++) { await a.TickAsync(TimeSpan.FromMinutes(1)); await b.TickAsync(TimeSpan.FromMinutes(1)); }
+        await Until(async () => (await pair.HostSavedAsync()).Single() is { RemindAt: null, RemindedAt: { } done } && done == at, "A ending it");
+        pair.ReconnectB();
+        await pair.SettledAsync();
+        for (var pass = 0; pass < 15; pass++) { await a.TickAsync(TimeSpan.FromMinutes(1)); await b.TickAsync(TimeSpan.FromMinutes(1)); }
+        Check(a.Shown == 0 && b.Shown == 1 && b.Delivered == 1, $"A showed {a.Shown}, B {b.Shown}");
+        Console.WriteLine("PASS A reminder a PC showed out of reach of the server isn't repeated there after another, which couldn't show it, has ended it");
     }
 
     // The owed time is only owed while the row says what it said: set again, cancelled or unsaved, a device raises

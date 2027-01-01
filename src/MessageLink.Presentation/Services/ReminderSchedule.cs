@@ -93,6 +93,9 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
     public static readonly TimeSpan DeliveryWindow = TimeSpan.FromMinutes(5);
     /// <summary>How long this PC has to be awake before what it knows is believed, after being off or asleep.</summary>
     public static readonly TimeSpan Settle = TimeSpan.FromSeconds(90);
+    /// <summary>How long a reminder of either kind that this PC can't show is left for another device before it is ended, and how long, with the PC
+    /// awake, a snooze that can't be judged keeps trying.</summary>
+    public static readonly TimeSpan Grace = TimeSpan.FromMinutes(30);
     private readonly TimeProvider clock = clock ?? TimeProvider.System;
     // Message reminders and snooze reminders reconcile and take back from their own timers; one at a time here.
     private readonly SemaphoreSlim gate = new(1, 1);
@@ -133,8 +136,8 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
             var now = clock.GetUtcNow();
             var pending = windows.Pending().Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
             var result = ReminderScheduleResult.Complete;
-            // Windows can refuse to remove one reminder. Keep its claim and retry the rebuild, but
-            // still apply the privacy change to every other reminder in this pass.
+            // Windows can refuse to remove one reminder, and a record can be unreadable. Leave that one
+            // and retry the rebuild, but still apply the privacy change to every other reminder in this pass.
             void Failed(Exception failure)
             {
                 result = ReminderScheduleResult.RetryAll;
@@ -159,7 +162,10 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
             {
                 if (enabled && ids.Contains(id)) continue;
                 // A reminder of the other kind is the other reconcile's; one with no record can only say it has expired.
-                var record = await ReadAsync(id, token);
+                NotificationRecord? record;
+                try { record = await ReadAsync(id, token); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception failure) { Failed(failure); continue; }
                 if (record is not null && record.IsReminder != messageReminders) continue;
                 var held = pending.Contains(id);
                 if (enabled && record is not null && owed?.Invoke(record) == true &&
@@ -179,7 +185,9 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
                 deferred.Remove(id);
                 try { if (!held || !windows.Remove(id)) continue; }
                 catch (Exception failure) { Failed(failure); continue; }
-                await ReleaseAsync(id, token);
+                try { await ReleaseAsync(id, token); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception failure) { Failed(failure); continue; }
                 log?.Invoke($"reminder unscheduled kind={Kind(messageReminders)} id={Tag(id)} reason={(enabled ? "gone" : "notifications_off")}");
             }
             if (!enabled) return result;
@@ -293,6 +301,10 @@ public sealed class ReminderSchedule(IScheduledNotifications windows, INotificat
 
     /// <summary>Whether the app may raise the reminder this record is for: nobody has claimed it, or it was taken back from Windows.</summary>
     internal static bool Unclaimed(NotificationRecord? record) => record is null or { ScheduledFor: not null, TakenBack: true };
+
+    /// <summary>The app's claim given back after Windows refused to show the reminder: nothing was shown, so it may be raised again.</summary>
+    internal static NotificationRecord? Refused(NotificationRecord? record, DateTimeOffset at) =>
+        record is { ScheduledFor: null } ? record with { ScheduledFor = at, TakenBack = true } : record;
 
     /// <summary>The record after its notification was clicked: one Windows held was shown, so nobody raises it again.</summary>
     internal static NotificationRecord? Clicked(NotificationRecord? record) =>
