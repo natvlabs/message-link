@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // The store now rather than when the screen starts: it reads the kept list and opens the connection while Compose sets up the first frame.
         store.appVersion
+        store.newChat.restore(savedInstanceState?.getString(KEPT_NEW_CHAT))
         setContent { MessageLinkApp() }
         holdSplash()
         // Before a new share, which comes after them.
@@ -51,6 +52,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         store.keptShares()?.let { outState.putString(KEPT_SHARES, it) }
+        outState.putString(KEPT_NEW_CHAT, store.newChat.kept())
     }
 
     // A share from another app while Message Link is open comes here (singleTask).
@@ -113,7 +115,7 @@ class MainActivity : ComponentActivity() {
             val number = asked.number ?: return
             TextingLinks.learn(this, intent)
             val body = asked.body ?: intent.getStringExtra("sms_body") ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-            store.receiveTexting(number, body.orEmpty())
+            store.newChat.arrived(number, body.orEmpty())
             return
         }
         if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
@@ -212,6 +214,7 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val SPLASH_MS = 1500L
         const val KEPT_SHARES = "kept-shares"
+        const val KEPT_NEW_CHAT = "kept-new-chat"
         val TEXTING = setOf("sms", "smsto", "mms", "mmsto")
     }
 }
