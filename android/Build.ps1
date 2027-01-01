@@ -36,6 +36,9 @@ function Get-Source {
 }
 $source = Get-Source
 
+# Nothing is recorded, copied or installed unless the finished app passes this.
+$checkPaths = Join-Path $here '..\tools\Test-AndroidPaths.ps1'
+
 # The app's Tailscale node first, when its Go source changed.
 & (Join-Path $here 'Build-Tailnet.ps1')
 if (-not $?) { throw 'The Tailscale node did not build.' }
@@ -64,6 +67,7 @@ if ($Play -or $Release) {
 }
 if ($Play) {
     $bundle = Get-Item (Join-Path $here 'app\build\outputs\bundle\release\app-release.aab')
+    & $checkPaths -Archive $bundle.FullName
     # What tools\Publish-AndroidRelease.ps1 checks before an upload: which commit this file came from, and that nothing else went into it.
     $after = Get-Source
     $record = [ordered]@{
@@ -83,6 +87,7 @@ if (-not $Release) {
     if ($LASTEXITCODE -ne 0) { throw 'Gradle build failed.' }
 }
 $apk = Get-Item (Join-Path $here "app\build\outputs\apk\$variant\app-$variant.apk")
+& $checkPaths -Archive $apk.FullName -Abi $(if ($variant -eq 'phone') { 'arm64-v8a' } else { 'arm64-v8a', 'x86_64' })
 "APK {0} ({1:N1} MB, version 0.1.{2})" -f $apk.FullName, ($apk.Length / 1MB), $count
 if ($Drive) {
     $setting = Join-Path $local 'drive-folder.txt'

@@ -17,6 +17,10 @@ nothing off the device.
 - `-Release` is the regular package, used to test onboarding as a new user would.
 - `Build.ps1` runs `Build-Tailnet.ps1`. After a change in `android/tailnet` or `helpers/Tailnet/localdoor`, also run
   `helpers\Tailnet\Build.ps1` for the PC's copy.
+- gomobile (October 2026) writes the full path of each local Go module into `libgojni.so`, `-trimpath` or not: its
+  generated `go.mod` replaces them by absolute path. `Build-Tailnet.ps1` stages the modules in a temporary folder and
+  gives Go a module file with relative replacements through `-modfile`. `tools\Test-AndroidPaths.ps1` refuses a library,
+  app or bundle that still holds a local path, including a `tailnet.aar` kept from an earlier build, which is rebuilt.
 - The tools, each checked against its published checksum, with only `android-sdk-license` accepted: Temurin JDK 21, the
   Android SDK in `.local\toolchains\android-sdk` (command-line tools, platform 36, build tools 36.0.0, platform-tools,
   the emulator and its Android 17 image), Gradle, gomobile and gobind. The NDK (r28c) is in

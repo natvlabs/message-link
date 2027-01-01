@@ -125,7 +125,8 @@ reading of the harness's fixtures (account health, shared rows, saved messages, 
 
 **How to run it.** `android\Build.ps1`, then `android\Test-Protocol.ps1`, which also compiles the tests that need a
 device. `-WriteFixture` rewrites the shared-rows fixture after a deliberate change. `docs/android.md` covers the tools,
-the emulator and the device tests.
+the emulator and the device tests. After changing `tools\Test-AndroidPaths.ps1`, which keeps local paths out of the
+native libraries, run `powershell -NoProfile -File tests/android-paths.ps1`.
 
 **What it leaves out.** The Tailscale node's native half, which a JVM can't load, and loopback. Loopback is `::1` on
 Android and 127.0.0.1 on the JVM, so a JVM pass proves nothing about it. Screens are reviewed on the emulator by hand.

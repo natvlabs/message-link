@@ -165,6 +165,7 @@ function Confirm-Bundle($File) {
     if ($hash -ne $built.sha256) { throw 'The bundle does not match its build record.' }
     if ($built.clean -isnot [bool] -or -not $built.clean) { throw 'The bundle was built with uncommitted changes, or the source moved during the build.' }
     if ($built.commit -notmatch '^[0-9a-f]{40}$' -or [int]$built.versionCode -lt 1) { throw 'The build record has no commit or version code.' }
+    & (Join-Path $PSScriptRoot 'Test-AndroidPaths.ps1') -Archive $Bundle
     Get-GitLine fetch --quiet --no-write-fetch-head origin '+refs/heads/main:refs/remotes/origin/main'
     & git -C $Repository merge-base --is-ancestor $built.commit refs/remotes/origin/main
     if ($LASTEXITCODE -ne 0) { throw "The bundle's commit $($built.commit) is not on main." }
