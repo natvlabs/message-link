@@ -175,6 +175,13 @@ public sealed class LocalSearchCatalog
         lock (sync) return chats.GetValueOrDefault(id);
     }
 
+    /// <summary>The conversations a person filter takes in by the names the list shows.</summary>
+    public IReadOnlyList<string> ChatsOf(string person)
+    {
+        var request = new SearchRequest("", SearchKind.Messages, Filters: new(Person: person));
+        lock (sync) return [.. chats.Values.Where(chat => MessageSearch.MatchesChat(chat, request)).Select(chat => chat.Id)];
+    }
+
     public IReadOnlyList<SearchHit> Search(SearchRequest request, CancellationToken token)
     {
         lock (sync)

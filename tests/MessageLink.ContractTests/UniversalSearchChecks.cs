@@ -1,3 +1,4 @@
+using MessageLink.App.Services.GoogleMessages;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
@@ -218,6 +219,23 @@ internal static class UniversalSearchChecks
         Check(firstPage.Items.Count == 30 && paged.Distinct().Count() == paged.Length && paged.Length == 46 && !paged.Contains("same-0") && secondPage.OldestCursor is null);
         Pass("a message arriving or going between pages neither repeats nor skips a local result");
 
+        await ShownNamesAsync();
+        Pass("a Google conversation is found by the name the list shows, and once, under that name, by its number or its messages");
+        await RemovedNamesAsync();
+        Pass("a deleted or spam Google conversation is not found by the name it was shown with");
+        await MergeNamesAsync();
+        Pass("a merged conversation is found by the name it was given, once, and not beside a member already found");
+        await PagedNamesAsync();
+        Pass("conversations the archive and the list both hold come once across pages, newest first, none missing");
+        await MovedNamesAsync();
+        Pass("a conversation whose time moves between pages, in the list or the archive, is neither lost nor repeated");
+        await BlockedMemberAsync();
+        Pass("a merge found by its name shows nothing of a blocked member, and is not found with only blocked ones left");
+        await ShownTimesAsync();
+        Pass("results are in the order of the times they show where the archive and the list disagree");
+        await PersonNamesAsync();
+        Pass("a person filter takes in Google conversations by the name shown, the same ones on every page");
+
         var index = new TextSearchIndex();
         for (var i = 0; i < 5000; i++) index.Set("replace", "word" + i);
         Check(index.Query("word4999").SequenceEqual(["replace"]) && index.Query("word100").Count == 0);
@@ -237,6 +255,221 @@ internal static class UniversalSearchChecks
         Pass("Devanagari, styled-letter, Greek and Roman-numeral names are found by their own words");
         Console.WriteLine($"{count} universal search checks passed.");
         void Pass(string text) { count++; Console.WriteLine("PASS Universal search: " + text); }
+    }
+
+    // ---- Names the list shows ----
+
+    // A Google conversation as the archive holds it, under its number, and as the list shows it, under the name set here.
+    private static GoogleChat Kept(string id, string title, int minutes = 0) =>
+        new(id, title, [new("+12025550100", title, false, "p-" + id)], "", At.AddMinutes(minutes), false, false);
+    private static ChatSummary Shown(GoogleChat chat, string name)
+    {
+        var row = GoogleModels.Map(chat);
+        return row with { Title = name, Participants = [.. row.Participants.Select(p => p with { DisplayName = name })] };
+    }
+    private static async Task<(LocalSearchCatalog Catalog, int Generation)> ListAsync(FakeTokens tokens, params ChatSummary[] rows)
+    {
+        var catalog = new LocalSearchCatalog();
+        var generation = catalog.SetProfile(await ProfileEpochs.ReadAsync(tokens));
+        catalog.Observe(rows, generation);
+        return (catalog, generation);
+    }
+    private static async Task<List<SearchHit>> EveryPageAsync(ISearchBackend search, SearchRequest request)
+    {
+        var found = new List<SearchHit>(); string? cursor = null;
+        do
+        {
+            var page = await search.SearchAsync(request, cursor);
+            Check(page.Items.Count <= 30 && (page.Items.Count == 30 || !page.HasMore), $"a page of {page.Items.Count} more={page.HasMore}");
+            found.AddRange(page.Items); cursor = page.OldestCursor;
+        } while (cursor is not null);
+        return found;
+    }
+    private static string Titles(IEnumerable<SearchHit> hits) => string.Join(",", hits.Select(hit => hit.Chat.Id + "=" + hit.Chat.Title));
+
+    private static async Task ShownNamesAsync()
+    {
+        var tokens = new FakeTokens("names");
+        GoogleChat named = Kept("named", "(202) 555-0100"), unlisted = Kept("unlisted", "(202) 555-0101", -1);
+        GoogleMessage[] said = [new("1", "named", "p-named", "Hello there", At, "INCOMING_COMPLETE"), new("2", "unlisted", "p-unlisted", "Hello again", At.AddMinutes(-1), "INCOMING_COMPLETE")];
+        var (catalog, _) = await ListAsync(tokens, Shown(named, "Harbor Aunt"));
+        var search = new UniversalSearchBackend(new GoogleArchive([named, unlisted], said), catalog, tokens);
+        foreach (var kind in new[] { SearchKind.Conversations, SearchKind.Participants })
+        {
+            var byName = Titles(await EveryPageAsync(search, new("harbor", kind)));
+            Check(byName == "google-direct:named=Harbor Aunt", $"{kind} by the name shown: {byName}");
+            var byNumber = Titles(await EveryPageAsync(search, new("202 555", kind)));
+            Check(byNumber == "google-direct:named=Harbor Aunt,google-direct:unlisted=(202) 555-0101", $"{kind} by number: {byNumber}");
+        }
+        var messages = Titles(await EveryPageAsync(search, new("hello", SearchKind.Messages)));
+        Check(messages == "google-direct:named=Harbor Aunt,google-direct:unlisted=(202) 555-0101", "messages: " + messages);
+    }
+
+    private static async Task RemovedNamesAsync()
+    {
+        var tokens = new FakeTokens("names");
+        var named = Kept("named", "(202) 555-0100");
+        var row = Shown(named, "Harbor Aunt");
+        foreach (var removed in new[] { "deleted", "spam" })
+        {
+            var (catalog, generation) = await ListAsync(tokens, row);
+            var search = new UniversalSearchBackend(new GoogleArchive([named with { Hidden = removed == "deleted", Spam = removed == "spam" }]), catalog, tokens);
+            Check((await search.SearchAsync(new("harbor", SearchKind.Conversations))).Items.Count == 1, "listed");
+            if (removed == "deleted") catalog.Invalidate(new(RealtimeKind.ChatDeleted, row.Id));
+            else catalog.Observe([row with { IsSpam = true }], generation);
+            foreach (var words in new[] { "harbor", "202" })
+                Check((await search.SearchAsync(new(words, SearchKind.Conversations))).Items.Count == 0, $"{removed} found by {words}");
+        }
+    }
+
+    private static async Task MergeNamesAsync()
+    {
+        var tokens = new FakeTokens("names");
+        var texts = Kept("texts", "Robin Vale");
+        var other = Chat("messenger:robin", "Messenger", "rv handle");
+        var merges = new MergedConversations(new PrivateState(new MemoryState(), tokens));
+        var id = await merges.MergeAsync("", [GoogleModels.Map(texts), other]);
+        var (catalog, _) = await ListAsync(tokens, GoogleModels.Map(texts), other);
+        var search = new UniversalSearchBackend(new GoogleArchive([texts]), catalog, tokens, merges);
+        // Left with its first member's name, the merge adds nothing to that member.
+        var member = Titles(await EveryPageAsync(search, new("robin", SearchKind.Conversations)));
+        Check(member == "google-direct:texts=Robin Vale", "a member's name: " + member);
+        await merges.SetAsync(id, group => group with { Title = "Lighthouse Robin" });
+        foreach (var kind in new[] { SearchKind.Conversations, SearchKind.Participants })
+        {
+            var given = await EveryPageAsync(search, new("lighthouse", kind));
+            Check(Titles(given) == id + "=Lighthouse Robin", $"{kind} by the merge's name: {Titles(given)}");
+            // What opening a result asks: the conversation the list shows.
+            Check(merges.DisplayId(given.Single().Chat.Id) == id && given[0].Chat.MemberChatIds.Count == 2 && given[0].Message is null);
+        }
+        member = Titles(await EveryPageAsync(search, new("robin", SearchKind.Conversations)));
+        Check(member == "google-direct:texts=Robin Vale", "a name the merge and a member share: " + member);
+        // A member only the archive holds is the merge's own, already found.
+        var (without, _) = await ListAsync(tokens, other);
+        var older = Titles(await EveryPageAsync(new UniversalSearchBackend(new GoogleArchive([texts]), without, tokens, merges), new("robin", SearchKind.Conversations)));
+        Check(older == id + "=Lighthouse Robin", "a member the list has not shown: " + older);
+        // Words in messages and another profile's merges are not names to find here.
+        Check((await search.SearchAsync(new("lighthouse", SearchKind.Messages))).Items.Count == 0);
+        tokens.Value = "someone else";
+        Check((await search.SearchAsync(new("lighthouse", SearchKind.Conversations))).Items.Count == 0, "another profile's merge was found");
+    }
+
+    private static async Task PagedNamesAsync()
+    {
+        var tokens = new FakeTokens("names");
+        // Every other one named here, the rest as Google has them, among as many on Messenger; five the list has not shown.
+        var kept = Enumerable.Range(0, 52).Select(i => Kept($"g{i:00}", i % 2 == 0 ? "Crew " + i : "(202) 555-0100", i * 2)).ToArray();
+        var rows = kept.Skip(5).Select(chat => Shown(chat, "Crew " + chat.Id)).ToArray();
+        // The list read this one, which both call that, again since: first by the list's time, among the last by the archive's.
+        rows[1] = rows[1] with { LastActivity = At.AddMinutes(900) };
+        var others = Enumerable.Range(0, 47).Select(i => Chat($"messenger:m{i:00}", "Messenger", "Crew") with { LastActivity = At.AddMinutes(i * 2 + 1) }).ToArray();
+        var merges = new MergedConversations(new PrivateState(new MemoryState(), tokens));
+        ChatSummary[] pair = [Chat("messenger:x", "Messenger", "One") with { LastActivity = At.AddMinutes(20).AddSeconds(30) }, Chat("instagram:x", "Instagram", "Two")];
+        var merged = await merges.MergeAsync("Crew together", pair);
+        var (catalog, _) = await ListAsync(tokens, [.. rows, .. others, .. pair]);
+        var archive = new GoogleArchive(kept);
+        var found = await EveryPageAsync(new UniversalSearchBackend(archive, catalog, tokens, merges), new("crew", SearchKind.Conversations));
+        // Of the five not shown, the three Google itself calls that.
+        var expected = rows.Concat(others).Select(row => row.Id).Append(merged).Concat(["google-direct:g00", "google-direct:g02", "google-direct:g04"]).Order(StringComparer.Ordinal).ToArray();
+        Check(found.Select(hit => hit.Chat.Id).Order(StringComparer.Ordinal).SequenceEqual(expected), $"{found.Count} found of {expected.Length}, {found.DistinctBy(hit => hit.Chat.Id).Count()} different");
+        Check(found.Select(hit => hit.Chat.LastActivity).SequenceEqual(found.Select(hit => hit.Chat.LastActivity).OrderDescending()), "order");
+        // The archive is paged as its results are reached, not read through for the first page.
+        archive.Reads = 0;
+        await new UniversalSearchBackend(archive, catalog, tokens, merges).SearchAsync(new("google", SearchKind.Conversations));
+        Check(archive.Reads <= 5, $"the first page read the archive {archive.Reads} times");
+    }
+
+    private static async Task MovedNamesAsync()
+    {
+        var tokens = new FakeTokens("names");
+        var request = new SearchRequest("crew", SearchKind.Conversations);
+        DateTimeOffset newest = At.AddMinutes(900), oldest = At.AddMinutes(-900);
+        var wrong = new List<string>();
+        var others = Enumerable.Range(0, 47).Select(i => Chat($"messenger:m{i:00}", "Messenger", "Crew") with { LastActivity = At.AddMinutes(i) }).ToArray();
+        // One Google conversation, alone or as the member of a merge that takes its name, by the archive's time and by the
+        // list's before and after the first page.
+        foreach (var merge in new[] { false, true })
+            foreach (var kept in new[] { newest, oldest })
+                foreach (var before in new[] { newest, oldest })
+                    foreach (var after in new[] { newest, oldest })
+                    {
+                        var google = Kept("moving", "Crew lead") with { At = kept };
+                        var row = Shown(google, merge ? "Skipper" : "Crew boss") with { LastActivity = before };
+                        var partner = Chat("instagram:partner", "Instagram", "Partner") with { LastActivity = oldest };
+                        var merges = new MergedConversations(new PrivateState(new MemoryState(), tokens));
+                        var id = merge ? await merges.MergeAsync("Crew pair", [row, partner]) : row.Id;
+                        var (catalog, generation) = await ListAsync(tokens, [row, partner, .. others]);
+                        var search = new UniversalSearchBackend(new GoogleArchive([google]), catalog, tokens, merges);
+                        var first = await search.SearchAsync(request);
+                        catalog.Observe([row with { LastActivity = after }], generation);
+                        merges.Observe([row with { LastActivity = after }]);
+                        var second = await search.SearchAsync(request, first.OldestCursor);
+                        var found = first.Items.Concat(second.Items).Select(hit => hit.Chat.Id).ToArray();
+                        if (!found.Order(StringComparer.Ordinal).SequenceEqual(others.Select(other => other.Id).Append(id).Order(StringComparer.Ordinal)) || second.HasMore)
+                            wrong.Add($"merge={merge} archive={(kept == newest ? "new" : "old")} list={(before == newest ? "new" : "old")} then {(after == newest ? "new" : "old")}: given {found.Count(one => one == id)} times of {found.Length}");
+                    }
+        Check(wrong.Count == 0, string.Join("; ", wrong));
+    }
+
+    private static async Task BlockedMemberAsync()
+    {
+        var tokens = new FakeTokens("names");
+        ChatSummary wanted = Chat("messenger:wanted", "Messenger", "One"), blocked = GoogleModels.Map(Kept("blocked", "Two", 60));
+        wanted = wanted with { Preview = Message(wanted.Id, "kind", 0) with { Text = "Kind words" } };
+        blocked = blocked with { Preview = Message(blocked.Id, "unwanted", 60) with { Text = "Unwanted words" } };
+        var merges = new MergedConversations(new PrivateState(new MemoryState(), tokens));
+        await merges.MergeAsync("Lighthouse", [wanted, blocked]);
+        merges.Observe([wanted, blocked with { IsSpam = true }]);
+        var (catalog, _) = await ListAsync(tokens, wanted);
+        var search = new UniversalSearchBackend(new GoogleArchive([]), catalog, tokens, merges);
+        var row = (await search.SearchAsync(new("lighthouse", SearchKind.Conversations))).Items.Single().Chat;
+        Check(row.Preview?.Text == "Kind words" && row.LastActivity == wanted.LastActivity, $"shown with {row.Preview?.Text} at {row.LastActivity:t}");
+        merges.Observe([wanted with { IsSpam = true }]);
+        Check((await search.SearchAsync(new("lighthouse", SearchKind.Conversations))).Items.Count == 0, "found with only blocked members");
+    }
+
+    private static async Task ShownTimesAsync()
+    {
+        var tokens = new FakeTokens("names");
+        GoogleChat upper = Kept("upper", "(202) 555-0100", 20), lower = Kept("lower", "(202) 555-0101", 10);
+        // The list read the lower one again since the archive did.
+        var (catalog, _) = await ListAsync(tokens, Shown(upper, "Upper"), Shown(lower, "Lower") with { LastActivity = At.AddMinutes(30) });
+        var found = await EveryPageAsync(new UniversalSearchBackend(new GoogleArchive([upper, lower]), catalog, tokens), new("202", SearchKind.Conversations));
+        Check(Titles(found) is "google-direct:upper=Upper,google-direct:lower=Lower" && found.All(hit => hit.Chat.Participants.Single().DisplayName == hit.Chat.Title), Titles(found));
+        Check(found.Select(hit => hit.Chat.LastActivity).SequenceEqual(found.Select(hit => hit.Chat.LastActivity).OrderDescending()), "shown out of order: " + string.Join(",", found.Select(hit => hit.Chat.LastActivity)));
+    }
+
+    private static async Task PersonNamesAsync()
+    {
+        var tokens = new FakeTokens("names");
+        GoogleChat named = Kept("named", "(202) 555-0100"), late = Kept("late", "(202) 555-0101"), stranger = Kept("stranger", "(202) 555-0102");
+        var said = Enumerable.Range(0, 120).Select(i => new GoogleMessage("m" + i, (i % 3) switch { 0 => "named", 1 => "late", _ => "stranger" }, "p", "Hello", At.AddMinutes(i), "INCOMING_COMPLETE")).ToArray();
+        var (catalog, generation) = await ListAsync(tokens, Shown(named, "Harbor Aunt"), GoogleModels.Map(stranger));
+        var merges = new MergedConversations(new PrivateState(new MemoryState(), tokens));
+        var search = new UniversalSearchBackend(new GoogleArchive([named, late, stranger], said), catalog, tokens, merges);
+        var request = new SearchRequest("hello", SearchKind.Messages, Filters: new(Person: "harbor"));
+        var first = await search.SearchAsync(request);
+        // Another conversation takes the name between pages: this search goes on with the ones it began with.
+        catalog.Observe([Shown(late, "Harbor Uncle")], generation);
+        var second = await search.SearchAsync(request, first.OldestCursor);
+        var found = first.Items.Concat(second.Items).ToArray();
+        Check(found.Length == 40 && found.All(hit => hit.Chat.Title == "Harbor Aunt") && found.DistinctBy(hit => hit.Message!.Id).Count() == 40 && !second.HasMore,
+            $"{found.Length} messages from {string.Join(",", found.Select(hit => hit.Chat.Id).Distinct())}");
+        Check((await EveryPageAsync(search, request)).Count == 80, "a new search takes in both");
+    }
+
+    // The Google archive's own matching (GoogleDirectory.Search), a few results a page.
+    private sealed class GoogleArchive(GoogleChat[] chats, GoogleMessage[]? messages = null) : ISearchBackend
+    {
+        public int Reads { get; set; }
+        public Task<Page<SearchHit>> SearchAsync(SearchRequest request, string? cursor = null, CancellationToken cancellationToken = default)
+        {
+            Reads++;
+            var hits = GoogleDirectory.Search(chats, messages ?? [], request);
+            var offset = cursor is null ? 0 : int.Parse(cursor);
+            var page = hits.Skip(offset).Take(7).ToArray(); var more = hits.Count > offset + page.Length;
+            return Task.FromResult(new Page<SearchHit>(page, more, more ? (offset + page.Length).ToString() : null, null));
+        }
     }
 
     private static ChatSummary Chat(string id, string network, string title) => new(id, network + ":account", title, network, "single", At, 0,
