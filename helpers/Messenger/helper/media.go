@@ -357,7 +357,9 @@ func (a *adapter) refreshMediaSource(ctx context.Context, id, failedSource strin
 		return "", false
 	}
 	a.observeHistoryTable(tbl)
-	a.applyTable(ctx, tbl)
+	if batch := a.applyArrivals(ctx, tbl); batch.skipped {
+		a.out.write(response{Event: "changed", Result: batch.touched})
+	}
 	deadline := time.NewTimer(2 * time.Second)
 	defer deadline.Stop()
 	poll := time.NewTicker(50 * time.Millisecond)

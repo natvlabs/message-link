@@ -197,11 +197,8 @@ func (a *adapter) handle(ctx context.Context, evt any) {
 	defer func() { _ = recover() }()
 	if tbl, ok := evt.(*table.LSTable); ok {
 		a.observeHistoryTable(tbl)
-		// Which messages are new is a question about the store before this table is applied.
-		arrivals := a.chats.arrivalRows(tbl)
-		previews := a.inboxPreviews(tbl, arrivals)
-		touched := a.applyTable(ctx, tbl)
-		a.activity.promote(arrivals, touched)
+		batch := a.applyArrivals(ctx, tbl)
+		arrivals, previews, touched := batch.rows, batch.previews, batch.touched
 		a.activity.pageLanded(tbl, arrivals, previews)
 		a.noteActivity(tbl, previews, touched)
 		a.ordinaryTyping(tbl)
@@ -243,6 +240,7 @@ func (a *adapter) handle(ctx context.Context, evt any) {
 			a.activity.hint(a)
 		}
 	case *messagix.ConnectedEvent:
+		a.activity.connected()
 		a.socketLive.Store(true)
 		a.startPush()
 		a.record("connected", summary{})
@@ -745,7 +743,9 @@ func (a *adapter) refreshPage(ctx context.Context, key int64, before int64, coun
 			return false
 		}
 		a.observeHistoryTable(tbl)
-		a.applyTable(ctx, tbl)
+		if batch := a.applyArrivals(ctx, tbl); batch.skipped {
+			a.out.write(response{Event: "changed", Result: batch.touched})
+		}
 		// Facebook answers over the socket a moment after the reply, and the answer changes no count — these messages
 		// are already known — so waiting for the conversation to grow would not wait at all.
 		if !a.waitForAnswer(ctx, key, revision) {

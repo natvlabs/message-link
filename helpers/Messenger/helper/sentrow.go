@@ -66,6 +66,12 @@ func (a *adapter) sentRowMayAsk(id string) bool {
 	return true
 }
 
+func (a *adapter) sentLookedUp(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.sentLooks[id] != nil
+}
+
 // A sent message whose id is paired but whose row is absent, fetched with one read of the conversation's newest page.
 // False when nothing applies (not a message this account sent, an encrypted conversation whose messages are drawn by
 // the helper itself, or the bound is spent) or the row still did not come.
@@ -77,13 +83,15 @@ func (a *adapter) findSentRow(ctx context.Context, key int64, id string) (viewMe
 	readCtx, cancel := context.WithTimeout(ctx, sentRowWait)
 	defer cancel()
 	revision := a.chats.revision(key)
+	a.activity.beginSentLook(a, key)
 	tbl, err := a.fetchFrom(readCtx, key, pageAnchor{at: time.Now().Add(sentRowAhead).UnixMilli(), id: real})
 	if err != nil {
 		logf("sent row chat=%s message=%s fetch failed", tag(key), tagOf(real))
 		return viewMessage{}, false
 	}
 	a.observeHistoryTable(tbl)
-	if touched := a.applyTable(readCtx, tbl); !touched.empty() {
+	// The page can also bring someone else's message that was never pushed.
+	if touched := a.applyArrivals(readCtx, tbl).touched; !touched.empty() {
 		a.out.write(response{Event: "changed", Result: touched})
 	}
 	// The page can arrive over the socket a moment after the reply, as for any history ask.
