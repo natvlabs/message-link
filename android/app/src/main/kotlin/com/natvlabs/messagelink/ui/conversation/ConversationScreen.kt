@@ -1741,7 +1741,7 @@ private fun TypingBubble(group: Boolean, person: com.natvlabs.messagelink.model.
         }
         TypingDots(MaterialTheme.colorScheme.onSurfaceVariant)
         if (saying != null) Text(
-            saying, Modifier.align(Alignment.CenterVertically).padding(start = 8.dp).testTag("typing-saying"),
+            flowing(saying), Modifier.align(Alignment.CenterVertically).padding(start = 8.dp).testTag("typing-saying"),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }

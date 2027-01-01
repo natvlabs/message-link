@@ -16,6 +16,8 @@ internal static class HermesRunChecks
         await StartTimeoutsAsync();
         await ResumedAsync();
         await NarrationAsync();
+        await PausedAsync();
+        await WaitingLineAsync();
         await GoneAsync();
         await TruncatedAsync();
         await ServerRestartAsync();
@@ -23,7 +25,7 @@ internal static class HermesRunChecks
         await LostAsync();
         await StartLostAsync();
         await StopAsync();
-        Console.WriteLine("PASS Hermes runs: a cut stream resumes from its cursor; narration before a tool shows only in the typing line, and a passage shown stays; dropped events are polled and the whole output replaces what showed; a server restart follows the run again; an unknown run is resolved; a lost or outlasted run is uncertain; a start the server never heard back from is uncertain at the next start; Stop asks exactly the run shown");
+        Console.WriteLine("PASS Hermes runs: a cut stream resumes from its cursor; narration before a tool shows only in the typing line, and a passage shown stays; the last words show while Hermes is quiet; dropped events are polled and the whole output replaces what showed; a server restart follows the run again; an unknown run is resolved; a lost or outlasted run is uncertain; a start the server never heard back from is uncertain at the next start; Stop asks exactly the run shown");
     }
 
     private static void Check(bool value, string? what = null, [CallerLineNumber] int line = 0)
@@ -92,6 +94,75 @@ internal static class HermesRunChecks
         Check(rig.Hermes.Turns == 1 && Reads(rig) is [{ Resume: null }, { Resume: "0" }, ..], "sent once; read again after the first event: " + string.Join(",", Reads(rig).Select(r => r.Resume ?? "-")));
         await Until(() => rig.Log.Any(l => l.StartsWith("hermes reply outcome=stop kind=message", StringComparison.Ordinal)), "ended as a whole reply");
         await Until(async () => (await rig.Backend.RepliesAsync()).Count == 0, "no run open after it");
+    }
+
+    // Hermes says something and then nothing for a while (it writes a long tool call): the last words still show, in the
+    // typing line and in a reply, without waiting for its next event.
+    private static async Task PausedAsync()
+    {
+        await using var rig = await Rig.StartAsync(clock: new());
+        await rig.Backend.CloseAsync();
+        (rig.HoldUpTo, rig.FillEvery) = (40, TimeSpan.FromMilliseconds(300));
+        rig.Boot();
+        rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        // A reply often opens with blank lines, which don't put off its first words.
+        rig.Hermes.Script = _ => [FakeHermes.Delta("\n\n"), FakeHermes.Delta("Let"), FakeHermes.Delta(" me check the logs."), "HOLD",
+            FakeHermes.Tool("terminal", "ping"), FakeHermes.ToolDone("terminal"), FakeHermes.Delta("All fine."), FakeHermes.Completed("All fine.")];
+        string[] Said() => [.. rig.Typing.Select(t => t.Participants.SingleOrDefault()?.Saying).OfType<string>()];
+        await rig.Backend.SendTextAsync("hermes:mltest", "status?");
+        await Until(() => rig.Clock!.HasTimerDueIn(rig.Backend.SayEvery), "the rest due 100 ms after the first words");
+        Check(Said() is ["Let"], "the first words at once");
+        rig.Clock!.Advance(rig.Backend.SayEvery);
+        await Until(() => Said() is ["Let", "Let me check the logs."], "the rest while Hermes is quiet");
+        rig.Hermes.HoldBeforeEnd.SetResult();
+        await Until(() => rig.Typing.LastOrDefault()?.Participants.Count == 0, "the typing line ends");
+        rig.Clock!.Advance(TimeSpan.FromSeconds(1));
+        Check((await Replies(rig)).Single().Text == "All fine." && rig.Typing.Last().Participants.Count == 0, "nothing said after the answer");
+
+        // A tool that starts before the last words are due brings them itself, and nothing takes its line back after.
+        rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Hermes.Script = _ => [FakeHermes.Delta("Now"), FakeHermes.Delta(" the backups."), FakeHermes.Tool("terminal", "ls"), "SEEN", "HOLD",
+            FakeHermes.ToolDone("terminal"), FakeHermes.Completed("Also fine.")];
+        bool UsingTool() => rig.Typing.LastOrDefault()?.Participants.SingleOrDefault() is { Status: "Using terminal: ls", Saying: "Now the backups." };
+        await rig.Backend.SendTextAsync("hermes:mltest", "and those?");
+        await Until(UsingTool, "the tool and the whole line");
+        var told = rig.Typing.Count;
+        rig.Clock!.Advance(TimeSpan.FromSeconds(1));
+        rig.Hermes.HoldBeforeEnd.SetResult();
+        await Until(() => rig.Typing.LastOrDefault()?.Participants.Count == 0, "the typing line ends after the tool");
+        Check(rig.Typing.Skip(told).Count(t => t.Participants.Count > 0) == 1, "nothing between the tool's line and its end");
+
+        rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        const string passage = "The first half is done, and here is what it found:";
+        rig.Hermes.Script = _ => [FakeHermes.Delta(passage), FakeHermes.Delta(" two faults."), "HOLD", FakeHermes.Completed()];
+        await rig.Backend.SendTextAsync("hermes:mltest", "and now?");
+        await Until(() => rig.Clock!.HasTimerDueIn(rig.FillEvery), "the rest of the reply due");
+        Check((await Replies(rig)).Last().Text == passage, "the reply begun");
+        rig.Clock!.Advance(rig.FillEvery);
+        await Until(async () => (await Replies(rig)).Last().Text == passage + " two faults.", "its last words while Hermes is quiet");
+        rig.Hermes.HoldBeforeEnd.SetResult();
+        await Until(async () => (await rig.Backend.RepliesAsync()).Count == 0, "the run ended");
+
+        // The connection breaks with words still waiting: they show then, with no time passing, and the approval Hermes
+        // holds by the time it is read again keeps its line.
+        rig.Hermes.HoldBeforeEnd = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Hermes.Script = _ => [FakeHermes.Delta(passage), FakeHermes.Delta(" one fault."), "SEEN", "CUT", "HOLD", HermesApprovalChecks.Request(), "STALL"];
+        await rig.Backend.SendTextAsync("hermes:mltest", "and then?");
+        await Until(async () => (await Replies(rig)).LastOrDefault()?.Text == passage + " one fault.", "the words that waited as the connection broke");
+        rig.Hermes.HoldBeforeEnd.SetResult();
+        await Until(() => rig.Typing.LastOrDefault()?.Participants.SingleOrDefault()?.Status == HermesBackend.WaitingStatus, "waiting for approval");
+    }
+
+    // The connection breaks, and Hermes says more and asks for approval meanwhile. The run's status tells of the request
+    // first; the words read again after it don't take its line away.
+    private static async Task WaitingLineAsync()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Hermes.Script = _ => [FakeHermes.Delta("The first half"), "SEEN", "CUT", FakeHermes.Delta(" is done."), HermesApprovalChecks.Request(), "STALL"];
+        await rig.Backend.SendTextAsync("hermes:mltest", "go on");
+        await Until(async () => (await rig.SavedAsync())!.Messages.Any(m => m.Run?.Seq == 2), "read past the request");
+        await Until(() => rig.Typing.LastOrDefault()?.Participants.SingleOrDefault()?.Status == HermesBackend.WaitingStatus, "still waiting for approval");
+        Check((await Replies(rig)).First().Text == "The first half is done.", "the words above it whole");
     }
 
     // Hermes narrates before a tool ("Let me check."): only the typing line says it, over the tool too, and the answer is

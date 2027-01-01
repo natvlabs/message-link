@@ -2049,11 +2049,15 @@ class LiveInbox(
         override fun clock() = typingClock()
     })
 
+    /** The wait to draw each conversation's typing away. One each: Hermes's words bring a frame every 100 ms, and each stands for a minute. */
+    private val typingEnds = HashMap<String, Job>()
+
     private fun typed(update: TypingUpdate) {
+        typingEnds.remove(update.chatId)?.cancel()
         val until = typingNotes.heard(update, Instant.now())
         // Drawn away when it runs out, if no later frame said so first.
         until ?: return
-        scope.launch {
+        typingEnds[update.chatId] = scope.launch {
             delay(java.time.Duration.between(Instant.now(), until).toMillis().coerceIn(0, 60_000) + 50)
             publish(listOf(update.chatId), "typing")
         }

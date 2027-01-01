@@ -23,6 +23,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
@@ -396,5 +397,55 @@ class StreamReveal(private var words: String, length: Int) {
             while (end in 1 until text.length && !text[end - 1].isWhitespace() && !text[end].isWhitespace()) end++
             return end
         }
+    }
+}
+
+/** [saying], the line beside the dots, as it is drawn now ([SayingReveal]): whole when it is first drawn and with the phone's animations off. */
+@Composable
+internal fun flowing(saying: String): String {
+    val reveal = remember { SayingReveal(saying) }
+    LaunchedEffect(saying) {
+        reveal.take(saying)
+        if (!ValueAnimator.areAnimatorsEnabled()) reveal.finish()
+        var last = -1L
+        while (reveal.moving) withFrameMillis { now ->
+            if (last >= 0) reveal.advance(now - last)
+            last = now
+        }
+    }
+    return reveal.visible
+}
+
+/**
+ * The line beside the dots as it is drawn: its words come out a few at a time at an even pace rather than in the server's lumps, which come about every
+ * 100 ms. Words that carry on from those showing go on from there; another sentence starts over. The first word is there at once, and words always show
+ * whole. The PC's SayingReveal is held to the same cases.
+ */
+@Stable
+internal class SayingReveal(text: String) {
+    private var words by mutableStateOf(text)
+    private var shown by mutableFloatStateOf(text.length.toFloat())
+    // Characters a millisecond.
+    private var rate = 0f
+
+    val visible get() = if (words.isEmpty()) "" else words.substring(0, StreamReveal.wordEnd(words, maxOf(1, shown.toInt())))
+
+    /** Whether some words are still to come out: frames are wanted. */
+    val moving get() = shown < words.length
+
+    fun take(text: String) {
+        if (text == words) return
+        shown = minOf(shown, words.commonPrefixWith(text).length.toFloat())
+        words = text
+        rate = (words.length - shown) / LEAD_MILLIS
+    }
+
+    fun advance(elapsedMillis: Long) { shown = minOf(words.length.toFloat(), shown + rate * elapsedMillis) }
+
+    fun finish() { shown = words.length.toFloat() }
+
+    companion object {
+        /** How long what has just come takes to be drawn: a little longer than the time between lumps, so the line moves without stopping. */
+        const val LEAD_MILLIS = 150f
     }
 }

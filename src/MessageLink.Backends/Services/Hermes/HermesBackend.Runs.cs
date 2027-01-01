@@ -182,12 +182,41 @@ internal sealed partial class HermesBackend : IHermesReplies
             return (messages.FirstOrDefault(m => m.Id == replyId), closedId is null ? null : messages.FirstOrDefault(m => m.Id == closedId)?.Text);
         }).ConfigureAwait(false);
         var fold = new HermesTurn(carried: run.Turn.Through is not null || run.Turn.Handoff is not null, run.Run.Retry, resumed ? reply?.Text ?? "" : null, closedText, HoldUpTo);
-        long shownAt = 0L, saidAt = 0L;
+        // Words that came and aren't shown yet: in the typing line (Said) or in the reply (ReplyGrew), never both. Shown
+        // once they are due, whether or not Hermes says more: it can go quiet for many seconds over a tool call.
+        var behind = TurnAction.None;
+        long? shownAt = null, saidAt = null;
+        // The line beside the dots as it was last sent.
+        string? said = null;
         var approvals = new List<Held>(rehold);
         var cursor = run.Run.Seq;
         var (gone, ended, left, step) = (false, false, false, 0);
         var deadline = run.Asked + FollowFor;
         Typing(chatId, approvals.Count > 0 ? WaitingStatus : null, stopped: false);
+        bool Waiting() => approvals.Any(a => held.ContainsKey(a.MessageId));
+        TimeSpan? Due()
+        {
+            if (behind == TurnAction.None) return null;
+            var (last, every) = behind == TurnAction.Said ? (saidAt, SayEvery) : (shownAt, FillEvery);
+            return last is { } at && every - clock.GetElapsedTime(at) is { Ticks: > 0 } wait ? wait : TimeSpan.Zero;
+        }
+        async Task ShowAsync()
+        {
+            var what = behind;
+            behind = TurnAction.None;
+            if (what == TurnAction.Said)
+            {
+                if (Waiting()) return;
+                saidAt = clock.GetTimestamp();
+                Typing(chatId, null, stopped: false, said = fold.Saying);
+                return;
+            }
+            shownAt = clock.GetTimestamp();
+            reply = reply is null ? new(replyId, clock.GetUtcNow(), false, fold.ReplySoFar, State: HermesMessageState.Streaming) : reply with { Text = fold.ReplySoFar };
+            // Shown, not saved: the words and the cursor go with whatever save comes next.
+            await threads.FillAsync(profile, run.OutgoingId, runId, cursor, reply).ConfigureAwait(false);
+            if (!Waiting()) Typing(chatId, null, stopped: true);
+        }
         // What Hermes holds now: held here too, and what it has dropped let go. Asked on every look at the status, and
         // before the events when they may have passed a request by: followed again after a restart, or after a gap in
         // them.
@@ -218,8 +247,9 @@ internal sealed partial class HermesBackend : IHermesReplies
                     bounded.CancelAfter(deadline - clock.GetUtcNow() is { Ticks: > 0 } remaining ? remaining : TimeSpan.Zero);
                     try
                     {
-                        await foreach (var piece in client.RunEventsAsync(now.Address, profile, now.Key, runId, cursor, EventsIdle, bounded.Token).ConfigureAwait(false))
+                        await foreach (var heard in OrDueAsync(client.RunEventsAsync(now.Address, profile, now.Key, runId, cursor, EventsIdle, bounded.Token), Due).ConfigureAwait(false))
                         {
+                            if (heard is not { } piece) { await ShowAsync().ConfigureAwait(false); continue; }
                             progressed = true;
                             if (piece.Seq > cursor) cursor = piece.Seq;
                             switch (piece)
@@ -250,38 +280,33 @@ internal sealed partial class HermesBackend : IHermesReplies
                                         }).ConfigureAwait(false);
                                         reply = null;
                                     }
+                                    // Anything but more words takes the place of those not shown yet.
+                                    behind = TurnAction.None;
                                     switch (taken.Action)
                                     {
                                         case TurnAction.Progress:
                                             // Hermes's tool line never replaces the wait for an answer: the tool it
                                             // names is the one waiting.
-                                            if (!approvals.Any(a => held.ContainsKey(a.MessageId))) Typing(chatId, taken.Status, stopped: false, fold.Saying);
+                                            if (!Waiting()) Typing(chatId, taken.Status, stopped: false, said = fold.Saying);
                                             break;
                                         case TurnAction.Said:
-                                            var spoke = clock.GetTimestamp();
-                                            if (approvals.Any(a => held.ContainsKey(a.MessageId)) || saidAt != 0 && clock.GetElapsedTime(saidAt, spoke) < FillEvery) break;
-                                            saidAt = spoke;
-                                            Typing(chatId, null, stopped: false, fold.Saying);
+                                            // Blank lines and Markdown marks change nothing in the line, so they don't
+                                            // put off the words after them.
+                                            if (fold.Saying != said) behind = TurnAction.Said;
                                             break;
                                         case TurnAction.Approval:
+                                            said = null;
                                             // The request is saved before the cursor passes it, so a stop between the
                                             // two reads it again (and shows it once).
                                             if (await HoldAsync(profile, chatId, (HermesApprovalRequest)piece).ConfigureAwait(false) is { } entry && !approvals.Contains(entry)) approvals.Add(entry);
                                             await EditAsync(profile, run.OutgoingId, m => m.Run?.Id == runId ? m with { Run = m.Run with { Seq = cursor } } : m).ConfigureAwait(false);
                                             break;
                                         case TurnAction.ReplyStarted or TurnAction.ReplyGrew:
-                                            var at = clock.GetTimestamp();
-                                            if (taken.Action == TurnAction.ReplyStarted || clock.GetElapsedTime(shownAt, at) >= FillEvery)
-                                            {
-                                                reply = reply is null ? new(replyId, clock.GetUtcNow(), false, fold.ReplySoFar, State: HermesMessageState.Streaming) : reply with { Text = fold.ReplySoFar };
-                                                // Shown, not saved: the words and the cursor go with whatever save
-                                                // comes next.
-                                                await threads.FillAsync(profile, run.OutgoingId, runId, cursor, reply).ConfigureAwait(false);
-                                                shownAt = at;
-                                            }
-                                            Typing(chatId, null, stopped: true);
+                                            if (taken.Action == TurnAction.ReplyStarted) shownAt = null;
+                                            behind = TurnAction.ReplyGrew;
                                             break;
                                     }
+                                    if (Due() == TimeSpan.Zero) await ShowAsync().ConfigureAwait(false);
                                     if (piece is HermesFinished) ended = true;
                                     break;
                                 }
@@ -293,6 +318,9 @@ internal sealed partial class HermesBackend : IHermesReplies
                     // The deadline ended the stream: the status below says how the run stands, and the deadline then
                     // that it is lost.
                     catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
+                    // Words still waiting when the connection broke show now: the status below can go on for a while, and can
+                    // hold an approval, which comes after them.
+                    if (behind != TurnAction.None) await ShowAsync().ConfigureAwait(false);
                     await threads.FillAsync(profile, run.OutgoingId, runId, cursor, null).ConfigureAwait(false);
                 }
                 if (ended) break;
@@ -317,7 +345,7 @@ internal sealed partial class HermesBackend : IHermesReplies
                 if (progressed) step = 0;
                 await Task.Delay(FollowSteps[Math.Min(step++, FollowSteps.Count - 1)], clock, stop.Token).ConfigureAwait(false);
                 // Said again on each wait, which is never longer than the two minutes a client keeps the line.
-                Typing(chatId, approvals.Any(a => held.ContainsKey(a.MessageId)) ? WaitingStatus : null, stopped: false, fold.Saying);
+                Typing(chatId, Waiting() ? WaitingStatus : null, stopped: false, fold.Saying);
             }
         }
         finally
@@ -353,6 +381,37 @@ internal sealed partial class HermesBackend : IHermesReplies
             + (resumed ? " resumed=1" : "") + (fold.Error is null ? "" : $" code={fold.Error}") + (fold.ProviderStatus is { } s ? $" status={s.ToString(CultureInfo.InvariantCulture)}" : ""));
         stopsTaken.TryRemove(runId, out _);
         return outcome.Retry ? moved : null;
+    }
+
+    // The run's events as they come, and null each time `due` runs out before the next one does (null: nothing is due).
+    // One loop takes both, so nothing shown late can land after what replaced it.
+    private async IAsyncEnumerable<HermesStreamEvent?> OrDueAsync(IAsyncEnumerable<HermesStreamEvent> events, Func<TimeSpan?> due)
+    {
+        using var leaving = new CancellationTokenSource();
+        await using var reading = events.GetAsyncEnumerator(leaving.Token);
+        var next = reading.MoveNextAsync().AsTask();
+        try
+        {
+            while (true)
+            {
+                while (!next.IsCompleted && due() is { } left)
+                {
+                    using var waiting = new CancellationTokenSource();
+                    var came = await Task.WhenAny(next, Task.Delay(left, clock, waiting.Token)).ConfigureAwait(false) == next;
+                    waiting.Cancel();
+                    if (!came) yield return null;
+                }
+                if (!await next.ConfigureAwait(false)) yield break;
+                yield return reading.Current;
+                next = reading.MoveNextAsync().AsTask();
+            }
+        }
+        finally
+        {
+            // Left while a read is still open (showing the words failed): an enumerator can't be disposed until it ends.
+            leaving.Cancel();
+            try { await next.ConfigureAwait(false); } catch (Exception) { }
+        }
     }
 
     // The run's status, bounded: (true, null) when Hermes answered that it has no such run, (false, null) when it
