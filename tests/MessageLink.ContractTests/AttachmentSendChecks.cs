@@ -2,6 +2,7 @@ using MessageLink.Core.Backend;
 using MessageLink.Core.Messaging;
 using MessageLink.Core.Services;
 using MessageLink.Presentation.Services;
+using MessageLink.Presentation.ViewModels;
 
 // The composer's attachment send (AttachmentSend): the three paths a staged set takes, where the words go, and what
 // stops a set. A synthetic service records what reached it, in order; nothing here reaches a real one.
@@ -16,7 +17,7 @@ internal static class AttachmentSendChecks
     }
 
     // Outbox is interface-thread owned. Without a synchronization context a send taken back for quitting resumes on a
-    // pool thread and can withdraw itself before TakeQueued has recorded that it was taken.
+    // pool thread and can withdraw itself while quitting stops it.
     private static async Task RunOnUiAsync()
     {
         await CaptionAsync();
@@ -27,6 +28,8 @@ internal static class AttachmentSendChecks
         await ConnectionChangedAsync();
         await FailedReadAfterPhotosAsync();
         await TakenForQuitAsync();
+        await SessionEndDuringPhotosAsync();
+        await SessionEndDuringCaptionedPhotoAsync();
         await RefusedWordsAsync();
         await RefusedAsync();
         await UncertainCaptionAsync();
@@ -146,7 +149,7 @@ internal static class AttachmentSendChecks
         Console.WriteLine("PASS Attachment send: a failed account read after photos drawn at once gives the words back unsent");
     }
 
-    // Quitting takes words queued behind photos back to their draft (HeldSends, Outbox.TakeQueued) while the last photo goes;
+    // Quitting takes words queued behind photos back to their draft (HeldSends, WordsLeaving.TakeBack) while the last photo goes;
     // the send then neither gives them back a second time (its account read failing) nor counts them as sent, which would clear
     // them from the draft again (the photos all accepted).
     private static async Task TakenForQuitAsync()
@@ -155,14 +158,72 @@ internal static class AttachmentSendChecks
         {
             var (service, tokens, view) = Setup(atOnce: true);
             using var outbox = new Outbox(service, []);
-            var taken = 0;
+            var taken = false;
             // At the account read after the photos, when the words are queued behind them.
-            service.AfterPhoto = index => { if (index == 1) { tokens.Broken = broken; tokens.NextRead = () => taken = outbox.TakeQueued().Count; } };
+            service.AfterPhoto = index => { if (index == 1) { tokens.Broken = broken; tokens.NextRead = () => taken = view.Withhold!(); } };
             var sending = Send(service, tokens, outbox, view, [await Picture(tokens, "a"), await Picture(tokens, "b")], "Synthetic words");
-            Check(!await sending.TextHandled && !await sending.Accepted && taken == 1, broken ? "read failed" : "read succeeded");
+            Check(!await sending.TextHandled && !await sending.Accepted && taken, broken ? "read failed" : "read succeeded");
             Check(service.Calls.SequenceEqual(["photo:a", "photo:b"]) && !view.Events.Contains("returned"), broken ? "read failed" : "read succeeded");
         }
         Console.WriteLine("PASS Attachment send: words taken back to their draft for quitting are neither given back again nor counted as sent");
+    }
+
+    // The Windows session ends while photos go one at a time, during the first (the words are out of the box, with nothing drawn for
+    // them yet) or the last: the words and a text queued behind them go back to the draft once, in order, and never go,
+    // whatever becomes of the photo.
+    private static async Task SessionEndDuringPhotosAsync()
+    {
+        foreach (var during in new[] { 0, 1 })
+            foreach (var accepted in new[] { true, false })
+            {
+                var what = $"photo={during} accepted={accepted}";
+                var (service, tokens, view) = Setup();
+                var state = new PrivateState(new MemoryState(), new FakeTokens("synthetic-photo-quit-token"));
+                using var outbox = new Outbox(service, []);
+                using var composer = new ComposerViewModel(service, outbox, privateState: state) { IsLive = true };
+                await composer.SelectAsync(Chat);
+                var answer = new TaskCompletionSource<SendReceipt>(TaskCreationOptions.RunContinuationsAsynchronously);
+                service.Answer = index => index == during ? answer.Task : null;
+                composer.Text = "Synthetic words";
+                using var words = composer.LeaveWords()!;
+                view.Words = words;
+                var sending = Send(service, tokens, outbox, view, [await Picture(tokens, "a"), await Picture(tokens, "b")], words.Text);
+                await Until(() => service.Calls.Count == during + 1, "the photo to start");
+                Check(composer.Text == "", what);
+                var queued = new UploadQueue(outbox, Chat, sending.Accepted).SendAsync(composer, "Queued words");
+
+                var outcome = await HeldSends.ReturnToDraftsAsync(outbox, [composer], ending: true);
+                if (accepted) answer.SetResult(new(Chat, "pending:held")); else answer.SetException(new SendException(false, $"Synthetic refusal"));
+                await Within(Task.WhenAll(sending.TextHandled, sending.Accepted, queued), "the send to end");
+                Check(outcome == new HeldSends.Outcome(2, 2), $"{what} returned={outcome.Returned} saved={outcome.Saved}");
+                var both = "Synthetic words" + Environment.NewLine + "Queued words";
+                Check(composer.Text == both, what + ": the box");
+                using var next = new ComposerViewModel(service, outbox, privateState: state);
+                await next.SelectAsync(Chat);
+                Check(next.Text == both, what + ": the saved draft");
+                Check(!await sending.TextHandled && !service.Calls.Any(call => call.StartsWith("text:", StringComparison.Ordinal)) && !view.Notices.Any(n => n.StartsWith("The send didn't finish.", StringComparison.Ordinal)), what + ": the words went");
+            }
+        Console.WriteLine("PASS Attachment send: a Windows session ending during the first or last photo puts the words after them back in the draft, once and unsent");
+    }
+
+    // A caption goes with its photo in one send, so from the moment that starts it may have arrived: never given back.
+    private static async Task SessionEndDuringCaptionedPhotoAsync()
+    {
+        var (service, tokens, view) = Setup(captions: true);
+        using var outbox = new Outbox(service, []);
+        using var composer = new ComposerViewModel(service, outbox) { IsLive = true };
+        await composer.SelectAsync(Chat);
+        var answer = new TaskCompletionSource<SendReceipt>(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.Answer = _ => answer.Task;
+        composer.Text = "Synthetic words";
+        using var words = composer.LeaveWords()!;
+        view.Words = words;
+        var sending = Send(service, tokens, outbox, view, [await Picture(tokens, "a")], words.Text);
+        await Until(() => service.Calls.Count == 1, "the photo to start");
+        Check(await HeldSends.ReturnToDraftsAsync(outbox, [composer], ending: true) == new HeldSends.Outcome(0, 0) && composer.Text == "");
+        answer.SetResult(new(Chat, "pending:held"));
+        Check(await sending.TextHandled && composer.Text == "" && service.Calls.SequenceEqual(["photo:a+caption"]));
+        Console.WriteLine("PASS Attachment send: a caption on its way with its photo is not put back in the draft when the Windows session ends");
     }
 
     // The outbox is too full to hold the words behind photos drawn at once: they go back to the box, and the upload's
@@ -256,8 +317,11 @@ internal static class AttachmentSendChecks
         public void Advise(string text) { Called?.Invoke(); Events.Add("advise"); }
         public void Drawn(IReadOnlyCollection<string> ids) { Called?.Invoke(); Events.Add("drawn:" + string.Join(",", ids)); }
         public void Submitted(IReadOnlyCollection<string> ids) { Called?.Invoke(); Events.Add("submitted:" + string.Join(",", ids)); }
-        public void TextLeaving() { Called?.Invoke(); Events.Add("leaving"); }
-        public void TextReturned() { Called?.Invoke(); Events.Add("returned"); }
+        // A composer's words, where a check has one: taken and given back as the window does.
+        public WordsLeaving? Words;
+        public Func<bool>? Withhold;
+        public void TextLeaving(Func<bool>? withhold) { Called?.Invoke(); Events.Add("leaving"); Withhold = withhold; Words?.Take(withhold); }
+        public void TextReturned() { Called?.Invoke(); Events.Add("returned"); Words?.GiveBack(); }
     }
 
     private sealed class Service : IMessageSender, IAttachmentBackend, IAttachmentBatchBackend
@@ -267,6 +331,8 @@ internal static class AttachmentSendChecks
         public int AlbumQuestions;
         public Func<int, Exception?>? Fail;
         public Action<int>? AfterPhoto;
+        // A photo's answer, for one that is still going; null answers at once.
+        public Func<int, Task<SendReceipt>?>? Answer;
         public List<string> Calls { get; } = [];
         private int photos;
 
@@ -289,6 +355,7 @@ internal static class AttachmentSendChecks
             Calls.Add("photo:" + file.Name + (caption is null ? "" : "+caption"));
             if (Fail?.Invoke(index) is { } failure) return Task.FromException<SendReceipt>(failure);
             AfterPhoto?.Invoke(index);
+            if (Answer?.Invoke(index) is { } answer) return answer;
             return Task.FromResult(new SendReceipt(chatId, "pending:" + file.Name));
         }
         public bool CanSave(MessageAttachment attachment) => false;

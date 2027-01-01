@@ -163,7 +163,7 @@ public sealed partial class AttachmentTransfers
     }
 
     // The send's rules are AttachmentSend's (Presentation, run by the harness); this keeps the draft in step with it.
-    public async Task<bool> SendPhotoAsync(string text, Action? textLeaving = null, Action? textReturned = null)
+    public async Task<bool> SendPhotoAsync(string text, Action<Func<bool>?>? textLeaving = null, Action? textReturned = null)
     {
         if (!CanSendPhoto || currentChat is null) return false;
         var target = currentChat;
@@ -178,13 +178,13 @@ public sealed partial class AttachmentTransfers
     }
 
     // The draft's side of a send: its notices, the strips handing tiles to their rows, and the photos leaving the draft.
-    private sealed class SendView(AttachmentTransfers transfers, StagedAttachments<Photo>.Departure departure, Action? textLeaving, Action? textReturned) : IAttachmentSendView
+    private sealed class SendView(AttachmentTransfers transfers, StagedAttachments<Photo>.Departure departure, Action<Func<bool>?>? textLeaving, Action? textReturned) : IAttachmentSendView
     {
         public void Notice(string text) => transfers.Status = text;
         public void Advise(string text) => transfers.Advisory(text);
         public void Drawn(IReadOnlyCollection<string> ids) => departure.Drawn(ids);
         public void Submitted(IReadOnlyCollection<string> ids) => departure.Taken(ids);
-        public void TextLeaving() => textLeaving?.Invoke();
+        public void TextLeaving(Func<bool>? withhold) => textLeaving?.Invoke(withhold);
         public void TextReturned() => textReturned?.Invoke();
     }
 
@@ -192,14 +192,15 @@ public sealed partial class AttachmentTransfers
     /// Enter during an upload (AttachmentBatchRules.WhileUploading), from any window.
     /// Words to send after the attachment uploading to <paramref name="chatId"/> now: drawn under it at once, submitted
     /// once it and everything queued before were accepted, and withheld otherwise (After then says false, and the caller
-    /// gives the words back). Null when nothing is uploading there. Throws, before anything is added, when a hundred sends
-    /// are already pending. Nothing here sends by itself: the words are what the user pressed Enter on.
+    /// gives the words back). Withhold stops them while they wait (WordsLeaving.Take). Null when nothing is uploading there.
+    /// Throws, before anything is added, when a hundred sends are already pending. Nothing here sends by itself: the words
+    /// are what the user pressed Enter on.
     /// </summary>
-    public (string LocalId, Task<bool> After, Task<bool> Accepted)? QueueAfterUpload(string chatId, string text)
+    public (Task<bool> After, Func<bool> Withhold)? QueueAfterUpload(string chatId, string text)
     {
         if (staged.SendTo(chatId) is not { Tail: { } after } upload) return null;
         var (localId, accepted) = outbox.SendAfter(chatId, text, after);
         upload.Tail = accepted;
-        return (localId, after, accepted);
+        return (after, () => outbox.Withhold(localId));
     }
 }

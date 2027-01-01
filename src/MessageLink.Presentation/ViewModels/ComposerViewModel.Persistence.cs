@@ -7,6 +7,7 @@ namespace MessageLink.Presentation.ViewModels;
 public sealed partial class ComposerViewModel : IDraftBox
 {
     private readonly ComposerDrafts book;
+    internal ComposerDrafts Drafts => book;
     // Drafts made for this composer alone (none were given): a conversation it lets go of is forgotten there, since no
     // other composer would open it from them.
     private readonly bool alone;

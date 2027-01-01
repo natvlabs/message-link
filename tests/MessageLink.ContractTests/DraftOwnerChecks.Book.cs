@@ -10,7 +10,7 @@ internal static partial class DraftOwnerChecks
     {
         await TwoWindowsShowOneDraftAsync();
         // Two composers at work at once are on the one interface thread, as the app's are.
-        using (var ui = new UiThread()) await ui.Run(async () => { await AccountSwitchWithTwoWindowsAsync(); await WordsComeBackToTheirAccountAsync(); await FailedReadThenSecondWindowAsync(); return true; });
+        using (var ui = new UiThread()) await ui.Run(async () => { await AccountSwitchWithTwoWindowsAsync(); await WordsComeBackToTheirAccountAsync(); await SessionEndKeepsWordsWithTheirAccountAsync(); await FailedReadThenSecondWindowAsync(); return true; });
         await HeldSendReturnsToAConversationNoBoxHoldsAsync();
         await SavedReplyStaysWhenReadLateAsync();
         await EditedRefusalJoinsTheSavedDraftAsync();
@@ -162,6 +162,37 @@ internal static partial class DraftOwnerChecks
             f.Identity.Messenger = A; await f.Owners.RefreshAsync();
             await Until(() => main.IsReady && window.IsReady && main.Text == both && window.Text == both);
         }
+    }
+
+    // Words queued behind an upload as A, and the Windows session ends once B is signed in to the same thread, before the upload does: into A's saved draft, in
+    // order, with nothing more saved, and never B's.
+    private static async Task SessionEndKeepsWordsWithTheirAccountAsync()
+    {
+        var f = Fixture();
+        var profile = (await f.State.ProfileAsync())!;
+        async Task<string?> Row(string account) => (await f.State.ReadAsync<Draft>(DraftOwners.FileUnder(profile, Group, account), "draft", Group))?.Text;
+        f.Identity.Messenger = A; await f.Owners.RefreshAsync();
+        using var main = f.Composer(new ComposerDrafts(f.Owners));
+        await main.SelectAsync(Group);
+        var uploading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var queue = new UploadQueue(f.Outbox, Group, uploading.Task);
+        var queued = Task.WhenAll(queue.SendAsync(main, "Queued as A"), queue.SendAsync(main, "Then this"));
+        main.Text = "Left by A";
+        f.Identity.Messenger = B; await f.Owners.RefreshAsync();
+        await Until(() => main.IsReady && main.Text == "");
+        main.Text = "Written as B";
+        BookCheck(await main.FlushDraftsAsync());
+
+        var outcome = await HeldSends.ReturnToDraftsAsync(f.Outbox, [main], ending: true);
+        BookCheck(main.Text == "Written as B" && await Row(B) == "Written as B", "A's words reached B's draft");
+        var all = string.Join(Environment.NewLine, "Left by A", "Queued as A", "Then this");
+        BookCheck(await Row(A) == all && outcome == new HeldSends.Outcome(2, 2), "A's saved draft doesn't hold its words");
+        uploading.SetResult(false);
+        await Within(queued, "the queued texts to end");
+        BookCheck(await main.FlushDraftsAsync() && await Row(A) == all && await Row(B) == "Written as B" && f.Sender.Sends == 0);
+        f.Identity.Messenger = A; await f.Owners.RefreshAsync();
+        await Until(() => main.IsReady && main.Text == all);
+        Console.WriteLine("PASS Words waiting for an upload when the Windows session ends go back to the account that wrote them, whoever is signed in by then");
     }
 
     // The first window could not read the saved draft, and words were typed there. The second window reads it: the two are joined in both,
@@ -428,8 +459,8 @@ internal static partial class DraftOwnerChecks
         BookCheck(await main.FlushDraftAsync(X) && (await f.State.ReadAsync<Draft>((await f.State.ProfileAsync())!, "draft", X))?.Text == "Sent from its own window");
     }
 
-    private static void BookCheck(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
-    { if (!value) throw new Exception($"Draft book assertion failed at DraftOwnerChecks.Book.cs:{line}"); }
+    private static void BookCheck(bool value, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    { if (!value) throw new Exception($"Draft book assertion failed at DraftOwnerChecks.Book.cs:{line}{(what is null ? "" : ": " + what)}"); }
 
     // A window's composer as the drafts see it, doing with its box only what a composer does.
     private sealed class Box : IDraftBox

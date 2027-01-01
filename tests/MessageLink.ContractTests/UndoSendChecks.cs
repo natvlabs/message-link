@@ -30,6 +30,10 @@ internal static class UndoSendChecks
         await ReleaseAndOffAsync();
         await ComposerAsync();
         await QuitReturnsToDraftsAsync();
+        await SessionEndReturnsWaitingWordsAsync();
+        await SlowStoreKeepsEveryTextAsync();
+        await CancelledSessionEndKeepsWaitingAsync();
+        await FailedUploadGivesBackOnceAsync();
     }
 
     private static async Task WaitsThenSendsOnceAsync()
@@ -93,17 +97,16 @@ internal static class UndoSendChecks
             var sender = new CountingSender();
             using var outbox = new Outbox(sender, [], Step);
             var photos = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var (_, accepted) = outbox.SendAfter("messenger:1", "Queued behind a photo", photos.Task);
-            var taken = outbox.TakeQueued();
-            Check(taken.Count == 1 && taken[0].Message.Text == "Queued behind a photo" && outbox.ForChat("messenger:1").Count == 0);
+            var (queued, accepted) = outbox.SendAfter("messenger:1", "Queued behind a photo", photos.Task);
+            Check(outbox.Withhold(queued) && outbox.ForChat("messenger:1").Count == 0);
             photos.SetResult(true);
             Check(!await Within(accepted));
             // Fixed: nothing signals that a taken-back message was not sent after the photos were accepted.
             await Task.Delay(100);
-            Check(sender.Sends == 0 && outbox.TakeQueued().Count == 0 && !outbox.HasUnsettled);
+            Check(sender.Sends == 0 && outbox.Withhold(queued) && !outbox.HasUnsettled);
             // One already let go is not taken back: it is the provider's now.
             var ready = outbox.SendAfter("messenger:1", "Let go", Task.FromResult(true));
-            Check(await Within(ready.Accepted) && outbox.TakeQueued().Count == 0 && sender.Sends == 1);
+            Check(await Within(ready.Accepted) && !outbox.Withhold(ready.LocalId) && sender.Sends == 1);
         }
         {
             // With no wait chosen, or with no composer asking (the console's sends), nothing waits.
@@ -187,6 +190,152 @@ internal static class UndoSendChecks
         Console.WriteLine("PASS Undo send: quitting puts each held message back in its conversation's saved draft, after what was there, with its reply, and sends nothing");
     }
 
+    // The Windows session ends with no Undo send and two texts waiting for an upload: both go back to the saved draft, once
+    // and in order, whether the upload is still going, is cut off by the close or is accepted after all. Nothing is sent.
+    private static async Task SessionEndReturnsWaitingWordsAsync()
+    {
+        foreach (var upload in new bool?[] { null, false, true })
+        {
+            var sender = new CountingSender();
+            var state = new PrivateState(new MemoryState(), new FakeTokens("synthetic-session-end-token"));
+            using var outbox = new Outbox(sender, [], Step);
+            using var main = new ComposerViewModel(sender, outbox, privateState: state) { IsLive = true };
+            await main.SelectAsync("messenger:1");
+            var uploading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var queue = new UploadQueue(outbox, "messenger:1", uploading.Task);
+            var first = queue.SendAsync(main, "First waiting");
+            var second = queue.SendAsync(main, "Second waiting");
+            main.Text = "Typed since";
+            Check(outbox.Unsettled.Count == 2 && !outbox.IsHolding);
+
+            var returning = HeldSends.ReturnToDraftsAsync(outbox, [main], ending: true);
+            if (upload is { } accepted) uploading.SetResult(accepted);
+            var outcome = await returning;
+            uploading.TrySetResult(false);
+            await Within(Task.WhenAll(first, second), "the waiting texts to end");
+
+            var words = string.Join(Environment.NewLine, "Typed since", "First waiting", "Second waiting");
+            Check(outcome == new HeldSends.Outcome(2, 2), $"upload={upload} returned={outcome.Returned} saved={outcome.Saved}");
+            Check(main.Text == words, $"upload={upload}: the box doesn't hold each text once");
+            Check(!outbox.HasUnsettled && await HeldSends.ReturnToDraftsAsync(outbox, [main], ending: true) == new HeldSends.Outcome(0, 0));
+            // What the next launch finds, with nothing saved since.
+            using var next = new ComposerViewModel(sender, outbox, privateState: state);
+            await next.SelectAsync("messenger:1");
+            Check(next.Text == words, $"upload={upload}: the saved draft doesn't hold each text once");
+            // Fixed: nothing signals that a text given back was not sent afterwards.
+            await Task.Delay(50);
+            Check(sender.Sends == 0);
+        }
+        Console.WriteLine("PASS Undo send: a Windows session ending during an upload puts each waiting text in its draft once, in order, and sends nothing");
+    }
+
+    // Two conversations with words to give back and a store that is slow to write: every text is in its draft before the first
+    // write is answered, so nothing after it depends on that one, and each conversation is written once.
+    private static async Task SlowStoreKeepsEveryTextAsync()
+    {
+        foreach (var hold in new[] { TimeSpan.Zero, TimeSpan.FromMinutes(5) })
+        {
+            var sender = new CountingSender();
+            var store = new SlowStore();
+            var state = new PrivateState(store, new FakeTokens("synthetic-slow-store-token"));
+            var drafts = new ComposerDrafts();
+            using var outbox = new Outbox(sender, [], Step) { Hold = hold };
+            using var main = new ComposerViewModel(sender, outbox, privateState: state, draftIndex: drafts) { IsLive = true };
+            using var window = new ComposerViewModel(sender, outbox, privateState: state, draftIndex: drafts) { IsLive = true };
+            await main.SelectAsync("messenger:1"); await window.SelectAsync("messenger:2");
+            var uploading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var ended = new List<Task>();
+            foreach (var (composer, id) in new[] { (main, "messenger:1"), (window, "messenger:2") })
+            {
+                var queue = new UploadQueue(outbox, id, uploading.Task);
+                foreach (var text in new[] { "First", "Second" })
+                {
+                    if (hold == TimeSpan.Zero) { ended.Add(queue.SendAsync(composer, text)); continue; }
+                    composer.Text = text; ended.Add(composer.SendCommand.ExecuteAsync(null));
+                }
+            }
+            Check(await main.FlushDraftsAsync());
+            store.Writes.Clear(); store.Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            var returning = HeldSends.ReturnToDraftsAsync(outbox, [main, window], ending: true);
+            await Until(() => store.Writes.Count > 0, "the first write to start");
+            var words = "First" + Environment.NewLine + "Second";
+            Check(main.Text == words && window.Text == words, $"hold={hold > TimeSpan.Zero}: a text waited for another's write");
+            Check(!returning.IsCompleted && store.Writes.Count == 1);
+            store.Gate.SetResult();
+            Check(await returning == new HeldSends.Outcome(4, 4));
+            uploading.SetResult(false);
+            await Within(Task.WhenAll(ended), "the texts to end");
+            Check(store.Writes.Count == 2 && store.Writes.Distinct().Count() == 2, $"hold={hold > TimeSpan.Zero}: {store.Writes.Count} writes for two conversations");
+            using var next = new ComposerViewModel(sender, outbox, privateState: state);
+            await next.SelectAsync("messenger:1"); Check(next.Text == words);
+            await next.SelectAsync("messenger:2"); Check(next.Text == words && sender.Sends == 0);
+        }
+        Console.WriteLine("PASS Undo send: with a slow store, every text a quit gives back is in its draft before the first write ends, and each conversation is written once");
+    }
+
+    // Draft writes wait for Gate, once there is one.
+    private sealed class SlowStore : IPrivateStateStore
+    {
+        private readonly MemoryState inner = new();
+        public readonly List<string> Writes = [];
+        public TaskCompletionSource? Gate;
+        public Task<byte[]?> ReadAsync(string key, CancellationToken cancellationToken = default) => inner.ReadAsync(key, cancellationToken);
+        public async Task WriteAsync(string key, byte[] value, CancellationToken cancellationToken = default)
+        {
+            Writes.Add(key);
+            if (Gate is { } gate) await gate.Task;
+            await inner.WriteAsync(key, value, cancellationToken);
+        }
+        public Task DeleteAsync(string key, CancellationToken cancellationToken = default) => inner.DeleteAsync(key, cancellationToken);
+        public Task<IReadOnlyList<string>> KeysAsync(string prefix, CancellationToken cancellationToken = default) => inner.KeysAsync(prefix, cancellationToken);
+    }
+
+    // Windows asks before it ends the session, and may not end it. A held message goes back when it asks; words waiting for
+    // an upload keep waiting, and go once the upload is accepted.
+    private static async Task CancelledSessionEndKeepsWaitingAsync()
+    {
+        var sender = new CountingSender();
+        using var outbox = new Outbox(sender, [], Step) { Hold = TimeSpan.FromMinutes(5) };
+        using var main = new ComposerViewModel(sender, outbox) { IsLive = true };
+        using var window = new ComposerViewModel(sender, outbox) { IsLive = true };
+        await main.SelectAsync("messenger:1");
+        await window.SelectAsync("messenger:2");
+        window.Text = "Held words";
+        var held = window.SendCommand.ExecuteAsync(null);
+        var uploading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var queue = new UploadQueue(outbox, "messenger:1", uploading.Task);
+        var waiting = Task.WhenAll(queue.SendAsync(main, "First waiting"), queue.SendAsync(main, "Second waiting"));
+        Check(await HeldSends.ReturnToDraftsAsync(outbox, [main, window]) == new HeldSends.Outcome(1, 1));
+        await held;
+        Check(window.Text == "Held words" && main.Text == "" && outbox.ForChat("messenger:1").Count == 2 && sender.Sends == 0);
+        uploading.SetResult(true);
+        await Within(waiting, "the waiting texts to be let go");
+        await Until(() => sender.Sends == 2, "both waiting texts to be sent");
+        Check(await HeldSends.ReturnToDraftsAsync(outbox, [main, window], ending: true) == new HeldSends.Outcome(0, 0) && main.Text == "");
+        Console.WriteLine("PASS Undo send: a session end Windows cancels leaves words waiting for an upload to be sent once it is accepted");
+    }
+
+    // An upload that fails gives each text back once, and a session ending in the turn the first comes back doesn't put it in
+    // the draft again.
+    private static async Task FailedUploadGivesBackOnceAsync()
+    {
+        var sender = new CountingSender();
+        using var outbox = new Outbox(sender, [], Step);
+        using var main = new ComposerViewModel(sender, outbox) { IsLive = true };
+        await main.SelectAsync("messenger:1");
+        var uploading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? quitting = null;
+        var queue = new UploadQueue(outbox, "messenger:1", uploading.Task, () => quitting ??= HeldSends.ReturnToDraftsAsync(outbox, [main], ending: true));
+        var waiting = Task.WhenAll(queue.SendAsync(main, "First waiting"), queue.SendAsync(main, "Second waiting"));
+        uploading.SetResult(false);
+        await Within(waiting, "the waiting texts to come back");
+        await quitting!;
+        Check(main.Text == "First waiting" + Environment.NewLine + "Second waiting" && sender.Sends == 0 && !outbox.HasUnsettled);
+        Check(await HeldSends.ReturnToDraftsAsync(outbox, [main], ending: true) == new HeldSends.Outcome(0, 0));
+        Console.WriteLine("PASS Undo send: an upload that fails gives each waiting text back once, in order");
+    }
+
     private static async Task ComposerAsync()
     {
         var sender = new CountingSender();
@@ -212,8 +361,8 @@ internal static class UndoSendChecks
         Console.WriteLine("PASS Undo send: the composer that sent a held message gets its words back after anything typed since, and no other composer does");
     }
 
-    private static void Check(bool value, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
-    { if (!value) throw new Exception($"Undo send assertion failed at UndoSendChecks.cs:{line}"); }
+    private static void Check(bool value, string? what = null, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    { if (!value) throw new Exception($"Undo send assertion failed at UndoSendChecks.cs:{line}{(what is null ? "" : ": " + what)}"); }
 
     private sealed class CountingSender : IMessageSender
     {

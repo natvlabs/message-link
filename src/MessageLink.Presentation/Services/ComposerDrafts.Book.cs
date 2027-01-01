@@ -353,14 +353,14 @@ public sealed partial class ComposerDrafts
         return parked.Count == 0;
     }
 
-    private async Task SaveParkedAsync()
+    private async Task SaveParkedAsync(IDraftBox? by = null)
     {
         if (parked.Count == 0) return;
         await draftGate.WaitAsync();
         bool saved;
         try { saved = await SaveParkedLockedAsync(); }
         finally { draftGate.Release(); }
-        ReportSave(null, saved ? null : FailedStatus);
+        ReportSave(by, saved ? null : FailedStatus);
     }
 
     // The saved draft of a conversation as the account it is opened as. Drafts saved before they were filed by account are
@@ -535,11 +535,17 @@ public sealed partial class ComposerDrafts
     internal void Restore(IDraftBox by, string id, string submitted)
     {
         if (string.IsNullOrEmpty(submitted)) return;
+        PutWordsBack(id, submitted);
+        _ = FlushAsync(id, by);
+    }
+
+    // Words that come back, in the draft held here and not saved yet.
+    private void PutWordsBack(string id, string words)
+    {
         // After the words a box shows, another conversation's included: put in their place, they would seem to have gone.
         foreach (var box in BoxesOf(id)) TakeOver(box);
-        SetWords(id, Follow(WordsOf(id), submitted));
+        SetWords(id, Follow(WordsOf(id), words));
         NoteChanged(id);
-        _ = FlushAsync(id, by);
     }
 
     /// <summary>
@@ -594,13 +600,17 @@ public sealed partial class ComposerDrafts
     /// read first, so they join it rather than replace it), with the message they replied to; then that draft is written, since nothing after a quit writes it.
     /// False when it could not be read (left as it is) or written.
     /// </summary>
-    internal async Task<bool> ReturnHeldAsync(IDraftBox by, OutgoingMessage message)
+    internal async Task<bool> ReturnHeldAsync(IDraftBox by, OutgoingMessage message) =>
+        await PutHeldBackAsync(message) && await FlushAsync(message.ChatId, by);
+
+    /// <summary><see cref="ReturnHeldAsync"/> without the write (<see cref="SavePutBackAsync"/>). False when the saved draft could not be read.</summary>
+    internal async Task<bool> PutHeldBackAsync(OutgoingMessage message)
     {
         var id = message.ChatId;
         if (!await LoadForReturnAsync(id)) return false;
         GiveBackReply(id, DraftReply.Of(message.ReplyToId));
-        SetWords(id, Follow(WordsOf(id), message.Text));
-        return await FlushAsync(id, by);
+        PutWordsBack(id, message.Text);
+        return true;
     }
 
     /// <summary>

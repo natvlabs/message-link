@@ -194,12 +194,12 @@ public sealed partial class ConversationView
             if (words is null) return;
             // Sent from this composer: a merged conversation's filter shows every service again if it hides this one.
             if (Transfers.CanSendPhoto) History.ShowAllForOwnSend(target);
-            if (await Transfers.SendPhotoAsync(words.Text, () =>
+            if (await Transfers.SendPhotoAsync(words.Text, withhold =>
                 {
                     // What was typed after Send stays; the caret stays after it rather than jumping to the start.
-                    if (words.Take() && ComposeBox.Text is { Length: > 0 } left) ComposeBox.SelectionStart = left.Length;
+                    if (words.Take(withhold) && ComposeBox.Text is { Length: > 0 } left) ComposeBox.SelectionStart = left.Length;
                 },
-                words.GiveBack))
+                () => words.GiveBack()))
             { words.Take(); await Composer.FlushDraftsAsync(); }
         }
         else await Composer.SendOrQueueAsync();
@@ -208,21 +208,21 @@ public sealed partial class ConversationView
     // The words leave the box now and are drawn under the upload; they go once it, and anything queued before them, has
     // been accepted (AttachmentTransfers.QueueAfterUpload). If it was not, they were never submitted and come back here,
     // after anything typed since, or into this conversation's draft if another is open; never resent by themselves.
+    // Words a quit took back to the draft meanwhile (HeldSends) are there already.
     // app.log: "upload enter outcome=queued", then "outcome=withheld" when they come back.
     private async Task QueueAfterUploadAsync(string target)
     {
         using var words = Composer.LeaveWords();
         if (words is null) return;
-        (string LocalId, Task<bool> After, Task<bool> Accepted)? queued;
+        (Task<bool> After, Func<bool> Withhold)? queued;
         try { queued = Transfers.QueueAfterUpload(target, words.Text); }
         catch (InvalidOperationException) { Composer.Status = "Review pending sends before sending more messages."; return; }
         if (queued is not { } row) return;
         History.ShowAllForOwnSend(target);
-        words.Take();
+        words.Take(row.Withhold);
         _ = Composer.FlushDraftAsync(target);
         AppLog.Write("upload enter outcome=queued");
-        if (await row.After) return;
-        words.GiveBack();
+        if (await row.After || !words.GiveBack()) return;
         if (!closed && Composer.ChatId == target) Composer.Status = AttachmentBatchRules.QueuedTextKept;
         AppLog.Write("upload enter outcome=withheld");
     }
