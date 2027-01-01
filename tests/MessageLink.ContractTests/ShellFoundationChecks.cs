@@ -11,6 +11,7 @@ internal static class ShellFoundationChecks
     public static Task RunAsync()
     {
         Messages();
+        TimeZone();
         Background();
         FirstShow();
         return Task.CompletedTask;
@@ -69,6 +70,41 @@ internal static class ShellFoundationChecks
             Check(SendMessage(window, Other, 0, 0) == 0 && afterDispose == 1 && reachedBelow == 4);
             messages.Dispose();
             Console.WriteLine("PASS Disposing takes the subclass off the window, and its handlers are no longer called");
+        }
+        finally
+        {
+            messages?.Dispose();
+            RemoveWindowSubclass(window, below, 99);
+            DestroyWindow(window);
+            GC.KeepAlive(below);
+        }
+    }
+
+    // This PC's zone is never changed for a check, so what is shown is that .NET reads Windows' zone again: the same
+    // object until the message, another one after it.
+    private static void TimeZone()
+    {
+        var window = CreateWindowEx(0, "STATIC", "", 0, 0, 0, 0, 0, MessageOnly, 0, 0, 0);
+        Check(window != 0);
+        var reachedBelow = 0;
+        SubclassProc below = (handle, message, wParam, lParam, id, data) =>
+        {
+            if (message == TimeZoneChange.WM_TIMECHANGE) { reachedBelow++; return 0; }
+            return DefSubclassProc(handle, message, wParam, lParam);
+        };
+        WindowMessages? messages = null;
+        try
+        {
+            Check(SetWindowSubclass(window, below, 99, 0));
+            messages = WindowMessages.Install(window);
+            Check(messages is not null);
+            TimeZoneChange.Follow(messages!);
+            var held = TimeZoneInfo.Local;
+            SendMessage(window, Other, 0, 0);
+            Check(ReferenceEquals(held, TimeZoneInfo.Local));
+            Check(SendMessage(window, TimeZoneChange.WM_TIMECHANGE, 0, 0) == 0);
+            Check(!ReferenceEquals(held, TimeZoneInfo.Local) && reachedBelow == 1);
+            Console.WriteLine("PASS Windows saying the time changed makes the app read the PC's time zone again, and the message goes on to the window");
         }
         finally
         {
