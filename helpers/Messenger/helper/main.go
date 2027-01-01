@@ -153,6 +153,8 @@ type adapter struct {
 	adoptLegacy bool
 	// Stands in for the anchored fetch in tests, so an attempted refresh can be told from a skipped one.
 	fetch func(ctx context.Context, key int64, anchor pageAnchor) (*table.LSTable, error)
+	// Stands in for the library's word on its inbox read in tests; nil means the client is asked (namedread.go).
+	mailboxRead func() (running <-chan struct{}, backingOff bool)
 	// Pages whose refresh is already running, so the same page asked for twice does not start two.
 	refreshing      map[int64]map[int64]bool
 	recentCatchUp   *recentCatchUp
@@ -235,10 +237,18 @@ func (a *adapter) handle(ctx context.Context, evt any) {
 		}
 	case *messagix.OpenStreamStatusEvent:
 		logOpenStream(evt)
+		// A folder it doesn't know changes nothing about the subscription.
+		if evt.State != messagix.OpenStreamSkipped {
+			a.activity.setStreaming(a, evt.State == messagix.OpenStreamSubscribed)
+		}
 	case *messagix.MailboxChangeEvent:
 		if a.socketLive.Load() && !a.mediaCheck && !a.offline && ctx.Err() == nil {
-			a.activity.hint(a)
+			a.activity.bump(a)
 		}
+	case *messagix.MailboxEchoEvent:
+		logIgnoredBump("resubscribe")
+	case *messagix.MailboxReadEvent:
+		logf("inbox read result=%s chats=%d receipts=%d ms=%d", evt.Result, evt.Chats, evt.Receipts, evt.Took.Milliseconds())
 	case *messagix.ConnectedEvent:
 		a.activity.connected()
 		a.socketLive.Store(true)
@@ -351,6 +361,7 @@ func (a *adapter) login(ctx context.Context, r request) (any, string) {
 	if client.OpenIgnition != nil {
 		logOpenIgnition(*client.OpenIgnition)
 	}
+	logEncryptedListPosition(client.GetSyncGroupKeyStore(95))
 	a.chats.setSelf(viewer)
 	a.adoptLegacy = p.AdoptLegacy
 	// Everything kept from earlier runs, before anything new arrives. Facebook will not serve the history of a

@@ -1,6 +1,7 @@
 package messagix
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -28,6 +29,9 @@ type fakeMailbox struct {
 	answer       chan struct{}
 	events       chan *table.LSTable
 	hints        int
+	echoes       int
+	reads        chan MailboxReadEvent
+	status       int // What the snapshot request is answered with. 0 is OK.
 }
 
 func i64(value string) []any { return []any{19, value} }
@@ -59,7 +63,7 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 
 func startFakeMailbox(t *testing.T) *fakeMailbox {
 	t.Helper()
-	fake := &fakeMailbox{snapshot: [][]any{movedThread("4", "9000")}, resubscribed: make(chan struct{}, 1), answer: make(chan struct{}), events: make(chan *table.LSTable, 10)}
+	fake := &fakeMailbox{snapshot: [][]any{movedThread("4", "9000")}, resubscribed: make(chan struct{}, 1), answer: make(chan struct{}), events: make(chan *table.LSTable, 10), reads: make(chan MailboxReadEvent, 10)}
 	server := httptest.NewServer(http.HandlerFunc(fake.serveSocket))
 	t.Cleanup(server.Close)
 
@@ -76,13 +80,17 @@ func startFakeMailbox(t *testing.T) *fakeMailbox {
 			},
 			"payload": lightspeedPayload(append([][]any{mailboxTransaction("before", "snapshot")}, fake.snapshot...)...),
 		}}}})
-		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+		return &http.Response{StatusCode: cmp.Or(fake.status, http.StatusOK), Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
 	}))
 	client.eventHandler = func(_ context.Context, evt any) {
 		if tbl, ok := evt.(*table.LSTable); ok {
 			fake.events <- tbl
 		} else if _, ok := evt.(*MailboxChangeEvent); ok {
 			fake.hints++
+		} else if _, ok := evt.(*MailboxEchoEvent); ok {
+			fake.echoes++
+		} else if evt, ok := evt.(*MailboxReadEvent); ok {
+			fake.reads <- *evt
 		}
 	}
 
@@ -381,4 +389,78 @@ func TestMailboxSnapshotIsPassedOnOnceWhenResubscribingFails(t *testing.T) {
 	default:
 	}
 	close(fake.answer)
+}
+
+// A history request made during a read or its resubscribe can lose its page, so the helper has to be able to wait it out.
+func TestMailboxReadIsReportedUntilResubscribed(t *testing.T) {
+	fake := startFakeMailbox(t)
+	if running, backingOff := fake.client.MailboxRead(); running != nil || backingOff {
+		t.Fatal("reported a read before there was one")
+	}
+	go fake.client.resnapshotMailbox(fake.client.mailboxResnapshot.timerGen)
+	<-fake.resubscribed
+	running, backingOff := fake.client.MailboxRead()
+	if running == nil || backingOff {
+		t.Fatal("the read must be reported while its resubscribe is unanswered")
+	}
+	select {
+	case <-running:
+		t.Fatal("the read was reported as over too soon")
+	default:
+	}
+	fake.answer <- struct{}{}
+	select {
+	case <-running:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the end of the read was never reported")
+	}
+	if running, _ = fake.client.MailboxRead(); running != nil {
+		t.Fatal("still reported after it ended")
+	}
+}
+
+func TestMailboxReadSaysWhatItBroughtInCounts(t *testing.T) {
+	fake := startFakeMailbox(t)
+	defer fake.client.mailboxResnapshot.stop()
+	read := func() MailboxReadEvent {
+		t.Helper()
+		select {
+		case evt := <-fake.reads:
+			evt.Took = 0
+			return evt
+		case <-time.After(5 * time.Second):
+			t.Fatal("the read wasn't reported")
+			return MailboxReadEvent{}
+		}
+	}
+	fake.seenAfter(t, movedThread("4", "9000"), readReceipt("4", "7", "8000"))
+	if got := read(); got != (MailboxReadEvent{Result: MailboxReadOK, Chats: 1, Receipts: 1}) {
+		t.Fatalf("got %+v", got)
+	}
+	fake.seenAfter(t, movedThread("4", "9000"), readReceipt("4", "7", "8000"))
+	if got := read(); got != (MailboxReadEvent{Result: MailboxReadOK}) {
+		t.Fatalf("a quiet read must be reported too, got %+v", got)
+	}
+	for _, want := range []MailboxReadResult{MailboxReadFailed, MailboxReadRateLimited} {
+		fake.status = map[MailboxReadResult]int{MailboxReadFailed: http.StatusNotFound, MailboxReadRateLimited: http.StatusTooManyRequests}[want]
+		fake.client.resnapshotMailbox(fake.client.mailboxResnapshot.timerGen)
+		if got := read(); got != (MailboxReadEvent{Result: want}) {
+			t.Fatalf("got %+v, want %s", got, want)
+		}
+		if _, backingOff := fake.client.MailboxRead(); backingOff != (want == MailboxReadRateLimited) {
+			t.Fatalf("after %s the rate limit wait was reported as %v", want, backingOff)
+		}
+	}
+}
+
+func TestMailboxEchoIsReported(t *testing.T) {
+	fake := startFakeMailbox(t)
+	defer fake.client.mailboxResnapshot.stop()
+	fake.client.configs.MessengerOpenWrite = true
+	fake.seenAfter(t, movedThread("4", "9000"))
+	fake.bump(t, "snapshot", "1")
+	fake.bump(t, "live", "2")
+	if fake.echoes != 1 || fake.hints != 1 {
+		t.Fatalf("got %d echoes and %d changes, want one of each", fake.echoes, fake.hints)
+	}
 }

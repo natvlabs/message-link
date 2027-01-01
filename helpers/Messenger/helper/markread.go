@@ -85,10 +85,16 @@ func (a *adapter) writeThreadRead(ctx context.Context, key, watermark int64) str
 		return "not_connected"
 	}
 	task := a.chats.threadReadTask(key, watermark)
+	answered := func(bool) {}
+	if task.SyncGroup == 1 { // Only that database's bumps reach the hints.
+		answered = a.activity.ownAction("read_mark")
+	}
 	tbl, err := a.request(ctx, func() []socket.Task {
 		return []socket.Task{task}
 	})
-	if err != nil || tbl == nil || len(tbl.LSHandleFailedTask) > 0 {
+	accepted := err == nil && tbl != nil && len(tbl.LSHandleFailedTask) == 0
+	answered(accepted)
+	if !accepted {
 		logf("mark read chat=%s failed", tag(key))
 		return "mark_read_failed"
 	}

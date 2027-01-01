@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
+	"go.mau.fi/mautrix-meta/pkg/messagix/socket"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
 )
 
@@ -104,13 +105,21 @@ func logf(format string, args ...any) {
 	}
 }
 
-func logOpenIgnition(inputs httpclient.OpenIgnitionInputs) {
-	yesNo := func(present bool) string {
-		if present {
-			return "yes"
-		}
-		return "no"
+func yesNo(yes bool) string {
+	if yes {
+		return "yes"
 	}
+	return "no"
+}
+
+// Whether the page gave the encrypted conversation list a position of its own, to judge upstream mautrix/meta#825 by:
+// without that change the first request for it starts at the ordinary list's.
+func logEncryptedListPosition(position *socket.KeyStoreData) {
+	logf("login encrypted list own_position=%s", yesNo(position != nil &&
+		(position.ParentThreadKey != -1 || position.MinThreadKey != 0 || position.MinLastActivityTimestampMs != endOfTime)))
+}
+
+func logOpenIgnition(inputs httpclient.OpenIgnitionInputs) {
 	logf("open ignition open_write=%s start=%s ignition=%s device_id=%s app_id=%s",
 		yesNo(inputs.OpenWrite), yesNo(inputs.Start), yesNo(inputs.Ignition), yesNo(inputs.DeviceID), yesNo(inputs.AppID))
 }

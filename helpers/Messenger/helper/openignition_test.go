@@ -8,6 +8,7 @@ import (
 	"github.com/rs/zerolog"
 	"go.mau.fi/mautrix-meta/pkg/messagix"
 	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
+	"go.mau.fi/mautrix-meta/pkg/messagix/socket"
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 )
 
@@ -107,5 +108,24 @@ func TestOpenIgnitionInputsArePerWebPage(t *testing.T) {
 	client.OpenIgnition = parser.OpenIgnition
 	if _, _, err := client.LoadMessagesPage(t.Context()); err == nil || client.OpenIgnition != nil {
 		t.Fatal("failed load left previous inputs available")
+	}
+}
+
+// Upstream's first list request reuses the ordinary list's position for the encrypted one (mautrix/meta#825).
+func TestLoginSaysWhetherTheEncryptedListHasItsOwnPosition(t *testing.T) {
+	started := socket.KeyStoreData{ParentThreadKey: -1, MinLastActivityTimestampMs: endOfTime}
+	moved := started
+	moved.MinThreadKey, moved.MinLastActivityTimestampMs = 987654, 1234567
+	for want, position := range map[string]*socket.KeyStoreData{"no": &started, "yes": &moved} {
+		read := captureHelperLog(t)
+		logEncryptedListPosition(position)
+		if _, line, _ := strings.Cut(read(), " "); line != "login encrypted list own_position="+want+"\n" {
+			t.Errorf("unexpected diagnostic %q", line)
+		}
+	}
+	read := captureHelperLog(t)
+	logEncryptedListPosition(nil)
+	if _, line, _ := strings.Cut(read(), " "); line != "login encrypted list own_position=no\n" {
+		t.Errorf("unexpected diagnostic %q", line)
 	}
 }
