@@ -1,6 +1,7 @@
 # Offline rehearsals of tools\Publish-AndroidRelease.ps1 against a fake Google Play on this PC. The key is made for the run and kept in
 # memory, and the repository is a scratch one. Nothing reaches Google.
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $script = Join-Path $PSScriptRoot '..\tools\Publish-AndroidRelease.ps1'
 $root = Join-Path ([IO.Path]::GetTempPath()) "android-release-$([Guid]::NewGuid().ToString('N'))"
 $account = 'play-publisher@example-project.iam.gserviceaccount.com'
@@ -94,6 +95,18 @@ function Write-Record([hashtable]$Change = @{}) {
     [IO.File]::WriteAllText("$bundle.json", ($record | ConvertTo-Json))
 }
 
+# A bundle with the given text in both Tailscale node libraries. Returns its checksum.
+function Write-Bundle([string]$Path, [string]$Text) {
+    $zip = [IO.Compression.ZipFile]::Open($Path, 'Create')
+    try {
+        foreach ($abi in 'arm64-v8a', 'x86_64') {
+            $writer = New-Object IO.StreamWriter $zip.CreateEntry("base/lib/$abi/libgojni.so").Open()
+            try { $writer.Write($Text) } finally { $writer.Dispose() }
+        }
+    } finally { $zip.Dispose() }
+    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLower()
+}
+
 # Runs the script once from a fresh fake, and checks its exit code, what it said and whether it published.
 $script:failures = 0
 function Test-Run([string]$Name, [hashtable]$Arguments, [int]$Exit, [string]$Says, [bool]$Commits = $false, [hashtable]$Tracks = @{}, [string]$Fault = '', [int]$UploadCode = 4300, [string]$HeldHash = $hash) {
@@ -126,8 +139,7 @@ try {
     $unmerged = Invoke-Git rev-parse HEAD
 
     $bundle = Join-Path $root 'app-release.aab'
-    [IO.File]::WriteAllBytes($bundle, [byte[]](1..255 * 40))
-    $hash = (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash.ToLower()
+    $hash = Write-Bundle $bundle 'built from relative modules'
     $notes = Join-Path $root 'notes.txt'
     [IO.File]::WriteAllText($notes, "Faster search.`r`nFixes.`r`n")
     Write-Record
@@ -167,6 +179,11 @@ try {
     Write-Record @{ commit = $unmerged }; Test-Run 'commit not on main' $send 1 'is not on main'
     Write-Record @{ sha256 = 'e' * 64 }; Test-Run 'record of another build' $send 1 'does not match its build record'
     Remove-Item -LiteralPath "$bundle.json"; Test-Run 'no build record' $send 1 'No build record'
+    $leaky = Join-Path $root 'leaky.aab'
+    $leakyHash = Write-Bundle $leaky "`n=>`tC:\sample\checkout\door`t(devel)`t`n"
+    Write-Record @{ sha256 = $leakyHash }; Move-Item -LiteralPath "$bundle.json" -Destination "$leaky.json"
+    Test-Run 'bundle that holds a local path' @{ Bundle = $leaky; Sha256 = $leakyHash; Notes = $notes; Submit = $true } 1 'holds 1 local path'
+    if ($play.Calls.Count) { $script:failures++; Write-Host 'FAIL a bundle with a local path reached Google' }
     Write-Record
     [IO.File]::WriteAllText($notes, 'x' * 501); Test-Run 'notes too long' $send 1 'These have 501'
 

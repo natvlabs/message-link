@@ -214,6 +214,7 @@ Each `-Submit` publishes to testers and needs its own approval, naming the versi
 1. Build from a clean checkout of a commit on `main` with `powershell -NoProfile -File android\Build.ps1 -Play`. It
    prints the version code and SHA-256, and writes the build record `app-release.aab.json` beside the bundle in
    `android\app\build\outputs\bundle\release`. Keep the two files together. The next build replaces them.
+   The build and the upload both refuse a bundle whose native libraries hold a path from the PC that built it.
 2. See what each track holds. This only reads:
    `powershell -NoProfile -File tools\Publish-AndroidRelease.ps1`
 3. Write the release notes as a UTF-8 text file of at most 500 characters, then rehearse the upload:
