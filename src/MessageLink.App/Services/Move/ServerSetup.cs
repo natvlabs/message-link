@@ -31,7 +31,7 @@ internal sealed record PastedServer(string Address, string Fingerprint, string C
 
 internal enum ConnectOutcome
 {
-    Connected, BadAddress, BadFingerprint, NeedsCode, CodeRefused, Paced, WrongCertificate, NotReached, TooOld, NotSaved,
+    Connected, BadAddress, BadFingerprint, NeedsCode, CodeRefused, Full, Paced, WrongCertificate, NotReached, Interrupted, TooOld, NotSaved,
 }
 
 /// <summary>What <see cref="ServerSetup.ConnectAsync"/> found, and the sentence a person is told.</summary>
@@ -46,9 +46,11 @@ internal sealed record ConnectResult(ConnectOutcome Outcome, SavedServer? Server
         ConnectOutcome.BadFingerprint => "That fingerprint doesn't look right. It's 64 letters and numbers, shown with the pairing code.",
         ConnectOutcome.NeedsCode => "Enter a pairing code from the server's page.",
         ConnectOutcome.CodeRefused => "The server didn't accept that pairing code. Make a new one and try again.",
+        ConnectOutcome.Full => "The server has reached its limit of devices. Remove one you no longer use on the server's page, then make a new pairing code and try again.",
         ConnectOutcome.Paced => "The server asked to wait before another try. Try again in a minute.",
         ConnectOutcome.WrongCertificate => "That isn't the server with this fingerprint. Check the address and the fingerprint.",
         ConnectOutcome.NotReached => "Message Link couldn't reach the server. Check the address, and that the server is running.",
+        ConnectOutcome.Interrupted => "Message Link reached the server, but joining didn't finish. Make a new pairing code on the server's page, then try again.",
         ConnectOutcome.TooOld => "This version of Message Link can't talk to that server. Update the server, then try again.",
         _ => "Connected, but this PC couldn't save the server's details. Try again.",
     };
@@ -329,7 +331,10 @@ internal static class ServerSetup
                 cap.CancelAfter(limit ?? TimeSpan.FromSeconds(20));
                 claimed = await claim(code, cap.Token).ConfigureAwait(false);
             }
-            catch (PairingRefusedException) { return Done(ConnectOutcome.CodeRefused); }
+            catch (PairingRefusedException refused) { return Done(refused.Full ? ConnectOutcome.Full : ConnectOutcome.CodeRefused); }
+            catch (PairingInterruptedException) { return Done(ConnectOutcome.Interrupted); }
+            // The limit above. Opening the connection has a shorter one of its own, so the server had taken the code.
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return Done(ConnectOutcome.Interrupted); }
             catch (PairingPacedException) { return Done(ConnectOutcome.Paced); }
             catch (CertificateMismatchException) { return Done(ConnectOutcome.WrongCertificate); }
             catch (Exception refused) when (TooOld(refused)) { return Done(ConnectOutcome.TooOld); }

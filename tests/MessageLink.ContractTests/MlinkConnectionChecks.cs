@@ -28,6 +28,7 @@ internal static class MlinkConnectionChecks
         await PrivateFileAsync();
         await JoinWithCodeAsync();
         await JoinRoutesAsync();
+        await JoinTurnedAwayAsync();
         await JoinByAskingAsync();
         await LoopbackAsync();
         await ThisPcAsync();
@@ -80,12 +81,13 @@ internal static class MlinkConnectionChecks
         ConnectWait = Waits.Patience, StartWait = Waits.Patience, AppProtector = new UnmarkedXorProtector(), Join = new JoinOptions("Test terminal") { ConnectTimeout = Waits.Patience },
     };
 
-    private static async Task<(NetworkServer Host, ManualClock Clock, List<string> Log)> HostAsync(string folder, bool page = false)
+    private static async Task<(NetworkServer Host, ManualClock Clock, List<string> Log)> HostAsync(string folder, bool page = false, bool atHome = true)
     {
         var clock = new ManualClock(new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero));
         var log = new List<string>();
         var options = new NetworkServerOptions(folder, new UnmarkedXorProtector(), line => { lock (log) log.Add(line); }) { BindAddress = "127.0.0.1", Port = 0, Time = clock };
         if (page) options = NetworkRig.WithPassword(options);
+        if (!atHome) options = options with { HomeCheck = _ => false };
         return (await NetworkServer.StartAsync(All(new Fake()), new OperationJournal(), "9.9.9", options), clock, log);
     }
 
@@ -356,6 +358,36 @@ internal static class MlinkConnectionChecks
         Console.WriteLine("PASS mlink join tries the link's next address only when the first never reached the server's upgrade; a failure after it is said at once (a version refused, or a server older than mlink accepts: update Message Link or the server; otherwise a new link)");
     }
 
+    // ---- Turned away for something other than the code: said as what it is ----
+
+    private static async Task JoinTurnedAwayAsync()
+    {
+        using var scratch = new Scratch();
+        var options = new JoinOptions("Test terminal") { ConnectTimeout = Waits.Patience };
+
+        // The server took the code and has no room: a new code alone would end the same way.
+        var (full, _, _) = await HostAsync(scratch.Sub("full"));
+        await using (full)
+        {
+            for (var i = 0; i < DeviceRegistry.MaxDevices; i++) Check(await full.Devices.AddAsync("Device " + i) is not null);
+            var terminal = new Terminal(scratch.Sub("full-home"));
+            var link = JoinLink.Build(null, $"127.0.0.1:{full.Port}", full.Fingerprint, full.IssuePairingCode(), null);
+            Check(await JoinCommand.RunAsync(terminal.Context, link, options, CancellationToken.None) == 1 && !terminal.Store.Exists
+                && terminal.Text.Contains("The server has reached its limit of devices. Remove one you no longer use on the server's page, then make a new link and try again.", StringComparison.Ordinal)
+                && terminal.Log().Any(line => line.StartsWith("mlink join flow=code outcome=full", StringComparison.Ordinal)), terminal.Text);
+        }
+        // Asked from away: the home network and Tailscale are both ways in, and so is the link.
+        var (away, _, _) = await HostAsync(scratch.Sub("away"), page: true, atHome: false);
+        await using (away)
+        {
+            var terminal = new Terminal(scratch.Sub("away-home"));
+            Check(await JoinCommand.RunAsync(terminal.Context, $"127.0.0.1:{away.Port}", options, CancellationToken.None) == 1 && !terminal.Store.Exists
+                && terminal.Text.Contains("The server takes requests to join only from its home network or through Tailscale. Ask from there, or use the join link from the server's page instead.", StringComparison.Ordinal)
+                && terminal.Log().Any(line => line.StartsWith("mlink join flow=ask outcome=not_home", StringComparison.Ordinal)), terminal.Text);
+        }
+        Console.WriteLine("PASS mlink join says a server with no room for another device is full, rather than blaming the code, and says a request from away can come through Tailscale too");
+    }
+
     // Takes connections on 127.0.0.1 and closes each at once, counting them.
     private sealed class Listener : IAsyncDisposable
     {
@@ -398,6 +430,9 @@ internal static class MlinkConnectionChecks
         private readonly int? answers;
         private int upgrades;
         public int Upgrades => Volatile.Read(ref upgrades);
+        private int heard;
+        /// <summary>What the clients sent after their hello was answered.</summary>
+        public int Heard => Volatile.Read(ref heard);
         public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
         public string Fingerprint => Convert.ToHexStringLower(certificate.GetCertHash(HashAlgorithmName.SHA256));
 
@@ -453,7 +488,7 @@ internal static class MlinkConnectionChecks
                         byte[] frame = hello.Length < 126 ? [0x81, (byte)hello.Length, .. hello] : [0x81, 126, (byte)(hello.Length >> 8), (byte)hello.Length, .. hello];
                         await ssl.WriteAsync(frame, stop.Token);
                         await ssl.FlushAsync(stop.Token);
-                        while (await ssl.ReadAsync(buffer, stop.Token) > 0) { }
+                        while (await ssl.ReadAsync(buffer, stop.Token) > 0) Interlocked.Increment(ref heard);
                     }
                     catch (Exception) { }
                 });

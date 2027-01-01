@@ -36,6 +36,7 @@ internal static class ProtocolNetworkChecks
         await PairingAsync();
         await PairingTokenLostAsync();
         await PairingConnectionAsync();
+        await PairingEndingsAsync();
         await PinningAsync();
         await RefusalsAsync();
         await PlainHttpAsync();
@@ -626,6 +627,83 @@ internal static class ProtocolNetworkChecks
             Check(ex is BackendException { Failure: BackendFailure.InvalidResponse } && wire.Host.Pairing.Open && wire.Host.Devices.Count == 1, "a token connection paired: " + ex?.GetType().Name);
         }
         Console.WriteLine("PASS A connection let in with the pairing code may only say hello and claim, with that same code; anything else is forbidden and closes it, a client older than the server answers is refused at its hello, and the code is spent");
+    }
+
+    // How a claim the server took without pairing ends: a full device list apart from a code that no longer matched, and
+    // a lost connection apart from a server that was never reached. A run's own connector asks once after the first and
+    // tries again after the second.
+    private static async Task PairingEndingsAsync()
+    {
+        await using (var wire = await Wire.StartAsync())
+        {
+            for (var i = 0; i < DeviceRegistry.MaxDevices; i++) Check(await wire.Host.Devices.AddAsync("Device " + i) is not null);
+            wire.Host.IssuePairingCode();
+            Check(await Catch(() => NetworkEndpoint.ClaimAsync(wire.Socket, wire.Pin, wire.Code(), "x", "0.0.0-test")) is PairingRefusedException { Full: true }, "a full device list was not told apart");
+            Check(wire.Log.Has("^server pairing refused reason=full$") && !wire.Host.Pairing.Open, "the code was not taken");
+            wire.Pace();
+            Check(await Catch(() => NetworkEndpoint.ClaimAsync(wire.Socket, wire.Pin, "22222-22222", "x", "0.0.0-test")) is PairingRefusedException { Full: false }, "a wrong code was taken for a full device list");
+
+            using var client = new Folder();
+            var lines = new Lines();
+            wire.Pace();
+            wire.Host.IssuePairingCode();
+            var connector = RemoteServer.Connector(new RemoteSettings(wire.Socket, wire.Pin, wire.Code()), new ClientToken(client.Path, new UnmarkedXorProtector(), RemoteServer.TokenFile),
+                new ServerBinding(Path.Combine(client.Path, RemoteServer.ServerFile), new UnmarkedXorProtector()), "0.0.0-test", "x", lines.Add);
+            for (var i = 0; i < 3; i++) Check(await Catch(() => connector(CancellationToken.None)) is DeviceNotPairedException);
+            Check(lines.Count("^protocol paired outcome=") == 1 && lines.Has("^protocol paired outcome=refused$") && wire.Log.Count("^server pairing refused reason=full$") == 2, string.Join(" | ", lines.All()));
+        }
+
+        // The door answers the upgrade, then the connection drops.
+        await using (var closing = new MlinkConnectionChecks.Upgrading(refuseVersion: false))
+        {
+            var socket = new Uri($"wss://127.0.0.1:{closing.Port}{NetworkEndpoint.Target}");
+            var pin = Convert.FromHexString(closing.Fingerprint);
+            Check(await Catch(() => NetworkEndpoint.ClaimAsync(socket, pin, "22222-22222", "x", "0.0.0-test")) is PairingInterruptedException && closing.Upgrades == 1, "a lost connection was not told apart");
+            using var client = new Folder();
+            var lines = new Lines();
+            var connector = RemoteServer.Connector(new RemoteSettings(socket, pin, "22222-22222"), new ClientToken(client.Path, new UnmarkedXorProtector(), RemoteServer.TokenFile),
+                new ServerBinding(Path.Combine(client.Path, RemoteServer.ServerFile), new UnmarkedXorProtector()), "0.0.0-test", "x", lines.Add);
+            for (var i = 0; i < 2; i++) Check(await Catch(() => connector(CancellationToken.None)) is PairingInterruptedException);
+            Check(closing.Upgrades == 3 && lines.All().SequenceEqual(["protocol paired outcome=failed reason=connection"]), string.Join(" | ", lines.All()));
+        }
+
+        // It greets and then never answers the claim. Given up by its caller, a claim ends as cancelled, not as lost.
+        var grace = ProtocolClient.CancelGrace;
+        ProtocolClient.CancelGrace = TimeSpan.FromMilliseconds(100);
+        try
+        {
+            await using var quiet = new MlinkConnectionChecks.Upgrading(refuseVersion: false, answers: ProtocolVersion.Current);
+            var socket = new Uri($"wss://127.0.0.1:{quiet.Port}{NetworkEndpoint.Target}");
+            var pin = Convert.FromHexString(quiet.Fingerprint);
+            Check(await Catch(() => NetworkEndpoint.ClaimAsync(socket, pin, "22222-22222", "x", "0.0.0-test", connectTimeout: TimeSpan.FromSeconds(2))) is PairingInterruptedException, "a server that went quiet was not told apart");
+            using var giveUp = new CancellationTokenSource();
+            var waiting = NetworkEndpoint.ClaimAsync(socket, pin, "22222-22222", "x", "0.0.0-test", giveUp.Token);
+            await Until(() => quiet.Upgrades == 2, "the second upgrade");
+            giveUp.Cancel();
+            Check(await Catch(() => waiting) is OperationCanceledException, "a claim given up did not end as cancelled");
+        }
+        finally { ProtocolClient.CancelGrace = grace; }
+
+        // A caller whose own limit ran out still waits a moment for the answer: a connection that drops then was lost,
+        // whoever had given up by that time.
+        await using (var dropping = new MlinkConnectionChecks.Upgrading(refuseVersion: false, answers: ProtocolVersion.Current))
+        {
+            using var limit = new CancellationTokenSource();
+            var waiting = NetworkEndpoint.ClaimAsync(new Uri($"wss://127.0.0.1:{dropping.Port}{NetworkEndpoint.Target}"), Convert.FromHexString(dropping.Fingerprint), "22222-22222", "x", "0.0.0-test",
+                limit.Token, connectTimeout: Waits.Patience);
+            await Until(() => dropping.Heard > 0, "the claim");
+            limit.Cancel();
+            await dropping.DisposeAsync();
+            var ended = await Catch(() => waiting);
+            Check(ended is PairingInterruptedException, "a connection lost after the limit was not told apart: " + ended?.GetType().Name);
+        }
+
+        // Nothing listens: the code was never presented.
+        await using var gone = await Wire.StartAsync();
+        var (goneSocket, gonePin) = (gone.Socket, gone.Pin);
+        await gone.Host.DisposeAsync();
+        Check(await Catch(() => NetworkEndpoint.ClaimAsync(goneSocket, gonePin, "22222-22222", "x", "0.0.0-test")) is not (null or PairingInterruptedException or PairingRefusedException), "a server never reached was said to have taken the code");
+        Console.WriteLine("PASS A claim the server took says whether its device list is full or the connection was lost, apart from a code it refused and a server never reached; a run's own connector asks a full server once and tries a lost connection again");
     }
 
     // ---- Pinning ----

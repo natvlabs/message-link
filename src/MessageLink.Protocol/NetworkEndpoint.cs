@@ -223,9 +223,20 @@ public sealed record PairClaimParams(string Code, string DeviceName);
 /// hash of it; this is the one time it crosses.</param>
 public sealed record PairClaimed(string DeviceId, string Token);
 
-/// <summary>The server turned the pairing code away: wrong, used or expired. Nothing about the code is in the
+/// <summary>The server turned this device away for good: its pairing code is wrong, used or expired, or
+/// (<paramref name="full"/>) was taken by a server with no room for another device. Nothing about the code is in the
 /// message.</summary>
-public sealed class PairingRefusedException() : UnauthorizedAccessException("The server did not accept the pairing code.");
+public sealed class PairingRefusedException(bool full = false)
+    : UnauthorizedAccessException(full ? "The server has as many devices as it keeps." : "The server did not accept the pairing code.")
+{
+    /// <summary>The server's device list is full: the code was right, and no new one helps until a device is
+    /// removed.</summary>
+    public bool Full { get; } = full;
+}
+
+/// <summary>The connection ended, or the server went quiet, after it answered the upgrade that carried the pairing code.
+/// The address is right, and the code is spent whether or not the device was added.</summary>
+public sealed class PairingInterruptedException(Exception cause) : IOException("The connection to the server was lost while pairing.", cause);
 
 /// <summary>The server refused this device's token because it was restored from a backup made before the device joined,
 /// or the restore forgot the device: it asks to join again.</summary>
@@ -338,9 +349,12 @@ public static class NetworkEndpoint
     /// <summary>
     /// Pairs this device: opens the socket with <paramref name="code"/> in place of a token, claims a token for
     /// <paramref name="deviceName"/>, and returns it. Throws <see cref="PairingRefusedException"/> when the server
-    /// turned the code away (a definite answer: the code is spent or wrong, and asking again with it will not help),
-    /// <see cref="CertificateMismatchException"/> before anything is sent to a host that is not the pinned one, and
-    /// anything else for a connection that failed (which may be tried again).
+    /// turned the code away or has no room for another device (a definite answer: the code is spent or wrong, and asking
+    /// again with it will not help),
+    /// <see cref="CertificateMismatchException"/> before anything is sent to a host that is not the pinned one,
+    /// <see cref="BackendException"/> with <see cref="ProtocolClient.VersionSentence"/> when the two share no version,
+    /// <see cref="PairingInterruptedException"/> for any other failure once the server took the code, and anything else
+    /// for a connection that failed before that (which may be tried again).
     /// </summary>
     public static async Task<(string DeviceId, byte[] Token)> ClaimAsync(Uri socket, byte[] fingerprint, string code, string deviceName, string appVersion,
         CancellationToken cancellationToken = default, TimeSpan? connectTimeout = null, ServerDialer? dialer = null)
@@ -361,7 +375,15 @@ public static class NetworkEndpoint
             if (token is not { Length: ClientToken.Length } || string.IsNullOrEmpty(claimed.DeviceId)) throw new InvalidDataException("The server's pairing answer could not be read.");
             return (claimed.DeviceId, token);
         }
-        catch (BackendException refused) when (refused.Failure == BackendFailure.Forbidden) { throw new PairingRefusedException(); }
+        // Forbidden is both a code that no longer matched and a full device list. The protocol gives them no code of their
+        // own, so the sentence tells them apart, as Android's CodePairing does: only the first names the pairing code.
+        catch (BackendException refused) when (refused.Failure == BackendFailure.Forbidden)
+        {
+            throw new PairingRefusedException(full: !refused.Message.Contains("pairing code", StringComparison.OrdinalIgnoreCase));
+        }
+        // The caller giving up is its own ending; a connection that drops while it still waits for the answer is not.
+        catch (Exception lost) when ((lost is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            && lost is not BackendException { Failure: BackendFailure.InvalidResponse, Message: ProtocolClient.VersionSentence }) { throw new PairingInterruptedException(lost); }
         finally { channel.Close(); }
     }
 
