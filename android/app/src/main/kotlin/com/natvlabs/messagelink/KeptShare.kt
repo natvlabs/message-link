@@ -26,7 +26,12 @@ data class KeptShare(
     val tried: Boolean = false,
     /** Its files were still being read as it came: once read it takes the place of one asked about and left, as it would have. */
     val coming: Boolean = false,
-)
+    /** [SharePort.serverTurn] as [to] was kept; null from before it was, when [to] may be on a server this phone has left. */
+    val turn: Int? = null,
+) {
+    /** To be asked about again, taking no other's place: [to] was on a server this phone has left. A group asked for with it is still not made again. */
+    fun withoutPlace() = if (to == null) this else copy(to = null, placed = false, coming = false, turn = null)
+}
 
 /** The shares Android kept, given back once: a change of theme makes the activity again, with the same saved state, while the store still holds them. */
 class KeptShares {
