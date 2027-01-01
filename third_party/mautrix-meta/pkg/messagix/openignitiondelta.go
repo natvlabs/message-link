@@ -3,6 +3,7 @@ package messagix
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +16,6 @@ import (
 type openDelta struct {
 	OpenStreamUpdateEvent
 	seqID         int64
-	skipped       int
 	unknownFolder bool
 }
 
@@ -76,7 +76,7 @@ type openPayload struct {
 }
 
 // decodeOpenDelta reads one update. An error means it named something that can't be told, so the caller must recover it
-// another way. A payload it understands but can't carry safely only counts as skipped: the main connection brings it.
+// another way. A payload it understands but can't carry safely is only reported as skipped: the main connection brings it.
 func decodeOpenDelta(raw string, cursor int64, now time.Time) (*openDelta, error) {
 	list := gjson.Get(raw, "data.mi_realtime_messaging_payloads")
 	if !gjson.Valid(raw) || !list.IsArray() {
@@ -95,14 +95,60 @@ func decodeOpenDelta(raw string, cursor int64, now time.Time) (*openDelta, error
 		if int64(seqID) < cursor {
 			continue
 		}
-		if !readable || payload.ThreadKey <= 0 || !delta.add(&payload, item, now) {
-			delta.skipped++
+		reason := OpenStreamSkipUnreadable
+		if readable && payload.ThreadKey <= 0 {
+			reason = OpenStreamSkipIncomplete
+		} else if readable {
+			reason = delta.add(&payload, item, now)
+		}
+		if reason != "" {
+			delta.Skips = append(delta.Skips, OpenStreamSkip{Kind: openKind(item), Reason: reason})
 		}
 	}
 	return delta, nil
 }
 
-func (d *openDelta) add(p *openPayload, raw gjson.Result, now time.Time) bool {
+// openKinds is every type name that may be reported. Anything else is "other". The names come from mautrix/meta#859.
+var openKinds = map[string]OpenStreamKind{
+	"FBMessageTextContent":       "text",
+	"FBMessageImagesContent":     "photo",
+	"FBMessageVideosContent":     "video",
+	"FBMessageMultiMediaContent": "album",
+	"FBMessageAudiosContent":     "audio",
+	"FBMessageFilesContent":      "file",
+	"FBMessageGifsContent":       "gif",
+	"FBMessageStickerContent":    "sticker",
+	"FBMessageXMAContent":        "card",
+	"FBMessageXMATContent":       "notice",
+
+	"FBReadReceiptMessagingPayload":                    "receipt",
+	"FBMarkReadMessagingPayload":                       "mark_read",
+	"FBCreateReactionMessagingPayload":                 "reaction",
+	"FBDeleteReactionMessagingPayload":                 "reaction_removed",
+	"FBEditMessageMessagingPayload":                    "edit",
+	"FBReplaceMessageMessagingPayload":                 "replacement",
+	"FBRecallMessageMessagingPayload":                  "removal",
+	"FBMessageDeleteMessagingPayload":                  "removal",
+	"FBChangeThreadNameMessagingPayload":               "chat_name",
+	"FBChangeThreadImageMessagingPayload":              "chat_picture",
+	"FBChangeMuteSettingsMessagingPayload":             "mute",
+	"FBParticipantLeftGroupThreadMessagingPayload":     "member_left",
+	"FBParticipantsAddedToGroupThreadMessagingPayload": "member_added",
+}
+
+func openKind(raw gjson.Result) OpenStreamKind {
+	name := raw.Get("__typename").Str
+	if name == "FBNewMessageMessagingPayload" {
+		name = raw.Get("message.content.__typename").Str
+	}
+	if kind, ok := openKinds[name]; ok {
+		return kind
+	}
+	return OpenStreamOtherKind
+}
+
+// add returns why the payload was left out, or nothing if it was carried whole.
+func (d *openDelta) add(p *openPayload, raw gjson.Result, now time.Time) OpenStreamSkipReason {
 	// A time far ahead would outrank everything that follows it.
 	latest := openInt(now.Add(24 * time.Hour).UnixMilli())
 	switch p.Type {
@@ -111,15 +157,20 @@ func (d *openDelta) add(p *openPayload, raw gjson.Result, now time.Time) bool {
 			switch strings.ToUpper(list.Folder.System) {
 			case "INBOX":
 			case "PENDING", "INTEROP", "ARCHIVED":
-				return false
+				return OpenStreamSkipFolder
 			default:
 				d.unknownFolder = true
-				return false
+				return OpenStreamSkipFolder
 			}
 		}
 		text, plain := p.plainText(raw)
 		if !plain || p.Message.SentMs > latest {
-			return false
+			reason := p.unshown(raw, latest)
+			if reason == OpenStreamSkipNamed {
+				d.Unshown = append(d.Unshown, OpenStreamUnshown{ThreadKey: int64(p.ThreadKey), SenderID: int64(p.Message.Sender),
+					MessageID: p.Message.ID, SentMs: int64(p.Message.SentMs)})
+			}
+			return reason
 		}
 		d.Messages = append(d.Messages, &table.LSInsertMessage{
 			Text:               text,
@@ -132,7 +183,7 @@ func (d *openDelta) add(p *openPayload, raw gjson.Result, now time.Time) bool {
 		})
 	case "FBReadReceiptMessagingPayload":
 		if p.Receipt.Person <= 0 || p.Receipt.UpToMs <= 0 || p.Receipt.UpToMs > latest {
-			return false
+			return OpenStreamSkipIncomplete
 		}
 		d.Receipts = append(d.Receipts, &table.LSUpdateReadReceipt{
 			ReadWatermarkTimestampMs: int64(p.Receipt.UpToMs),
@@ -146,13 +197,36 @@ func (d *openDelta) add(p *openPayload, raw gjson.Result, now time.Time) bool {
 			id = p.MessageID
 		}
 		if id == "" {
-			return false
+			return OpenStreamSkipIncomplete
 		}
 		d.Removed = append(d.Removed, &table.LSDeleteMessage{ThreadKey: int64(p.ThreadKey), MessageId: id})
 	default:
-		return false
+		return OpenStreamSkipUnsupported
 	}
-	return true
+	return ""
+}
+
+// unshown says whether a message that isn't plain text may be named, and if not why.
+func (p *openPayload) unshown(raw gjson.Result, latest openInt) OpenStreamSkipReason {
+	m := p.Message
+	if m == nil || raw.Get("message.content.__typename").Str == "" {
+		return OpenStreamSkipUnreadable
+	}
+	if m.ID == "" || m.Sender <= 0 || m.SentMs <= 0 || m.SentMs > latest {
+		return OpenStreamSkipIncomplete
+	}
+	if p.Bump != nil && p.Bump.Parent != 0 {
+		return OpenStreamSkipParent
+	}
+	if limited(raw) {
+		return OpenStreamSkipLimits
+	}
+	// Facebook's own lines, such as a new group name or a poll, aren't anyone's message.
+	content := raw.Get("message.content")
+	if openKind(raw) == "notice" || content.Get("admin_text_type").Str != "" || strings.Contains(raw.Get("message.message_rendering_type").Str, "ADMIN") {
+		return OpenStreamSkipNotice
+	}
+	return OpenStreamSkipNamed
 }
 
 // plainText returns the text of a message that is nothing but text in the inbox, with no limit on how long it stays.
@@ -179,14 +253,40 @@ func (p *openPayload) plainText(raw gjson.Result) (string, bool) {
 // restricted looks for any sign that a message disappears, whatever Meta calls it.
 func restricted(object gjson.Result) (found bool) {
 	object.ForEach(func(key, value gjson.Result) bool {
-		name := strings.ToLower(key.Str)
-		for _, word := range []string{"expir", "ephemeral", "disappear", "view_once", "raven", "vanish"} {
-			if strings.Contains(name, word) {
-				empty := value.Type == gjson.Null || value.Type == gjson.False || value.Raw == "0" || value.Raw == `"0"` || value.Raw == `""` || value.Raw == "[]" || value.Raw == "{}"
-				found = found || !empty
-			}
+		found = hintsAtLimit(key.Str) && !emptyValue(value)
+		return !found
+	})
+	return found
+}
+
+// limited looks for the same signs at any depth, and for how often something may be seen.
+func limited(value gjson.Result) (found bool) {
+	value.ForEach(func(key, value gjson.Result) bool {
+		name := plainName(key.Str)
+		switch {
+		case strings.Contains(name, "viewmode"): // 0 is Instagram's view once.
+			found = value.Type != gjson.Null
+		case value.IsObject() || value.IsArray():
+			found = limited(value) || hintsAtLimit(name) && !emptyValue(value)
+		case strings.HasSuffix(name, "urlexpirationtimestampseconds"): // When the link stops working, not the message.
+		case hintsAtLimit(name):
+			found = !emptyValue(value)
+		case strings.Contains(name, "type"):
+			found = hintsAtLimit(value.Str)
 		}
 		return !found
 	})
 	return found
+}
+
+func hintsAtLimit(name string) bool {
+	name = plainName(name)
+	return slices.ContainsFunc([]string{"expir", "ephemeral", "disappear", "viewonce", "viewlimit", "raven", "vanish"}, func(word string) bool { return strings.Contains(name, word) })
+}
+
+// plainName spells a name one way, since Meta writes both view_mode and viewMode.
+func plainName(name string) string { return strings.ReplaceAll(strings.ToLower(name), "_", "") }
+
+func emptyValue(value gjson.Result) bool {
+	return value.Type == gjson.Null || value.Type == gjson.False || slices.Contains([]string{"0", `"0"`, `""`, "[]", "{}"}, value.Raw)
 }

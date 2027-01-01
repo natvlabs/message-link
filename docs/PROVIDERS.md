@@ -533,6 +533,26 @@ the read), it stops trying for the rest of the helper session. Confirmed inbox c
 catch-up. The `mailbox hint` line counts reads in the last hour, consecutive misses and errors, and gives the
 read time in milliseconds.
 
+On server 0.1.544 five messages that weren't plain text took 5, 0, 5, 10 and 24 seconds (2027-01-01). A chat quiet for
+over five minutes is never picked. Hints were also spent on bumps that had another cause, until five misses ended them.
+All 11 misses followed a read receipt the additional stream (below) had just brought (6, the bump 21 to 39 ms later),
+this account's own reaction (3, 8 to 17 ms after Facebook accepted it) or its own read mark (2, as much as 50 to 70 ms
+before the acceptance was logged). The bump of a new message came about 80 to 120 ms before the stream's own update.
+
+So while that stream is subscribed, a bump waits 0.5 seconds before any hint (`bumphold.go`):
+
+- If the stream names a message it can't show, that chat is read instead (`namedread.go`, described below).
+- One receipt, own reaction or own read mark explains one bump, which then gets no hint
+  (`mailbox bump ignored reason=receipt|reaction|read_mark`). A second bump still gets one. An action explains none once
+  Facebook refuses it, or after 3 seconds without an answer.
+- A bump around a streamed text always keeps its hint, because that read confirms the text. If none is held yet, the next
+  one within 0.5 seconds keeps it, even if a receipt comes in between.
+- Any other bump gets its hint after the wait, unless an inbox read or a rate limit wait has begun since.
+
+Without the stream every bump is hinted at once, as before. `reason=resubscribe` marks the echo messagix filters out.
+Every finished inbox read writes `inbox read result= chats= receipts= ms=`, a quiet one included. The counts are what it
+passed on.
+
 "Seen" markers in these groups moved only with a new message or a page. messagix kept only the inbox rows of
 conversations whose last activity had moved, and reading doesn't move it. In 4.5 days of logs, 241 inbox updates carried
 468 receipts, 193 of them news. In 177 other quiet moments an update came and nothing in it was passed on. The vendored
@@ -562,6 +582,19 @@ inbox sync. It never saves the stream position. The tests use invented frames, f
 - **Left to the first connection:** photos and every other kind of message, edits, reactions, this account's own
   messages, encrypted, Marketplace, archived and pending conversations, and anything that hints it can expire or
   disappear. #859 drops those limits on attachments, so a disappearing photo could have stayed.
+- **Named but not shown:** for a new inbox message that isn't plain text, the decoder passes on the conversation,
+  sender, message id and time, and nothing it says or carries. Facebook's own notices aren't named, nor is anything
+  with a sign of expiry or a viewing limit at any depth. Only the expiry of a media link is ignored. If another
+  participant sent it, it isn't held and it is newer than the newest message held, the helper reads that
+  conversation's newest page at once. The page decides what is shown and announced.
+  - **Limits:** these reads share the hints' budget. A page without the named message is a miss, even if the message
+    came another way meanwhile. The stream can name a message again after it reconnects. The latest 64 messages a
+    read was made for get no second one (`left reason=tried`).
+  - **Waiting:** one named message can wait for the 10-second spacing and for a running inbox read to end, since a page
+    asked for during its resubscribe can be lost. It is then checked once more, and read or given up. Others in the same
+    conversation join it. Those in another conversation are left to the inbox read, as are all during a rate limit wait.
+  - **Not confirmed live:** nobody has yet seen Facebook name a photo, sticker or card on this stream. The type names
+    come from #859. If it doesn't, such messages arrive as before, except that a hint starts 0.5 seconds later.
 - **A streamed text proves nothing about what came before it.** It can follow a photo the stream left out. Until the
   first connection brings the same message, catch-up reads, page counts and the kept store act as if it weren't there.
   When texts arrive out of order, the catch-up page can still announce an earlier unread text. A text already
@@ -573,13 +606,28 @@ inbox sync. It never saves the stream position. The tests use invented frames, f
   from its own position because the inbox can omit receipts and removals.
 - **Accounts that qualify only through flags 30559 or 30561** don't get the inbox reads that answer a sequence
   bump, because those still follow `MessengerOpenWrite`, which ignores the two flags. What the stream leaves out there
-  arrives as it did before.
+  arrives as it did before, except that a named message's page is read.
 
 The `open stream state= reason= catchup= messages= receipts= removed= skipped=` line gives counts since the previous
 one. `subscribed` says Facebook accepted the stream, `unavailable` that the page gave no position to start from, and
 `fallback` or `stopped` that only the first connection is in use. Counts come with a later state change, so a quiet log
 doesn't mean a quiet stream. The first unrecognized folder produces `state=skipped reason=folder` without its name.
 An `arrival age` line with `source=stream group=237` marks each batch of texts.
+
+These lines say what came of the rest, in fixed words, ages and one-way tags:
+
+- `open stream skipped kind= reason=` as each item is left out. `kind=other` is any type not known by name.
+  `reason=named` means the message was named. Otherwise it is `limits`, `notice`, `folder`, `parent`, `incomplete`,
+  `unreadable` or `unsupported`.
+- `named message chat= outcome= age_ms=` for each named message: `read`, `waiting`, `held`, `left reason=` or
+  `blocked limit=`, where the limit is `spacing`, `waiting`, `hour`, `misses`, `errors`, `backoff`, `inbox`, `catchup`,
+  `refresh` or `offline`. One that waited gets a second line.
+- `named read chat= arrived=yes|no age_ms=` with the budget's counts when the read ends. The first one confirms that
+  Facebook names such messages.
+- `open stream receipt chat= age_ms=` is how long ago the person read, by Facebook's time for it.
+
+`login encrypted list own_position=yes|no` says whether the page gave the encrypted conversation list (sync group 95) a
+position of its own. Without one, mautrix/meta#825 would change where its first request starts. Nothing acts on it.
 
 **Seen live on server 0.1.544 (2027-01-01, one account, 18 hours of logs).** Facebook accepted the stream. All the
 live traffic was in one ordinary group:
@@ -590,8 +638,8 @@ live traffic was in one ordinary group:
 - Five photos and other messages that aren't plain text came over the first connection, 0 to 24 seconds old.
 - The socket closed three times. Each time the stream was subscribed again in about 10 seconds without a catch-up.
 
-Not yet seen: the stream in any other conversation, a removal, a refusal or the fallback. How long a receipt takes
-isn't logged.
+Not yet seen: the stream in any other conversation, a removal, a refusal or the fallback. That version didn't log how
+long a receipt takes.
 
 ## Google Voice
 

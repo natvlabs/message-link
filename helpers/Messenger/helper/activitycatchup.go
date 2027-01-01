@@ -37,6 +37,7 @@ type activityCatchUp struct {
 	mu    sync.Mutex
 	chats map[int64]*activityChat
 	hints hintBudget
+	bumps bumpHolder
 	// When this run first connected (Unix ms). What was sent earlier may only have been missed while the helper was closed.
 	// This is this computer's clock against Facebook's message times: one that runs fast keeps the first moments quiet,
 	// one that runs slow can let in the last moments before.
@@ -66,24 +67,33 @@ type activityChat struct {
 type pageRead struct {
 	newest int64
 	id     string
-	landed chan bool // Whether the socket page brought a new message past the anchor.
+	named  string    // The message this read is for, when the stream named one (namedread.go).
+	landed chan bool // What brought says of the socket page.
 }
 
 func (chat *activityChat) beginRead(newest int64, id string) *pageRead {
-	chat.waiting = &pageRead{newest, id, make(chan bool, 1)}
+	chat.waiting = &pageRead{newest: newest, id: id, landed: make(chan bool, 1)}
 	chat.liveUntil = time.Now().Add(activityCatchUpWait + activityCatchUpLanding)
 	return chat.waiting
 }
 
-func (p *pageRead) advanced(key int64, rows []arrivalRow) bool {
+// Whether a page holds what its read was for: the named message, or otherwise a new one past the anchor. A named message
+// that came another way meanwhile doesn't count, so a page without it is still a miss.
+func (p *pageRead) brought(key int64, rows []arrivalRow) bool {
 	return slices.ContainsFunc(rows, func(row arrivalRow) bool {
-		return row.chat == key && row.upsert && row.fresh && row.id != "" && row.sentMs > p.newest
+		if row.chat != key || !row.upsert || row.id == "" {
+			return false
+		}
+		if p.named != "" {
+			return row.id == p.named
+		}
+		return row.fresh && row.sentMs > p.newest
 	})
 }
 
 type pageResult struct {
-	answered, advanced, failed bool
-	rows                       int
+	answered, brought, failed bool
+	rows                      int
 }
 
 type inboxPreview struct {
@@ -288,10 +298,10 @@ func (a *adapter) readNewest(key int64, page *pageRead) (result pageResult) {
 	result.rows = len(arrivals)
 	result.answered = slices.ContainsFunc(arrivals, func(row arrivalRow) bool { return row.chat == key })
 	if result.answered {
-		result.advanced = page.advanced(key, arrivals)
+		result.brought = page.brought(key, arrivals)
 	} else {
 		select {
-		case result.advanced = <-page.landed:
+		case result.brought = <-page.landed:
 			result.answered = true
 		case <-time.After(activityCatchUpAnswer):
 		case <-ctx.Done():
@@ -321,7 +331,7 @@ func (c *activityCatchUp) pageLanded(tbl *table.LSTable, arrivals []arrivalRow, 
 		if chat.hint && row.sentMs > chat.mark {
 			delete(previews, row.chat)
 		}
-		chat.waiting.landed <- chat.waiting.advanced(row.chat, arrivals)
+		chat.waiting.landed <- chat.waiting.brought(row.chat, arrivals)
 		chat.waiting = nil
 	}
 }

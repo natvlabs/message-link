@@ -33,6 +33,7 @@ type mailboxResnapshotState struct {
 	running      bool
 	timer        *time.Timer
 	timerGen     uint64
+	runDone      chan struct{} // Closed when the running read has ended.
 	cancelRun    context.CancelFunc
 	last         time.Time
 	backoff      time.Duration
@@ -273,9 +274,40 @@ func filterTableThreads(tbl *table.LSTable, threads map[int64]int64) {
 // Scheduling reconnect catch-up alone emits no event. An unrecognized bump still counts as a change.
 type MailboxChangeEvent struct{}
 
+// MailboxEchoEvent reports a bump left out because this connection's own resubscribe caused it.
+type MailboxEchoEvent struct{}
+
+type MailboxReadResult string
+
+const (
+	MailboxReadOK          MailboxReadResult = "ok"
+	MailboxReadFailed      MailboxReadResult = "failed"
+	MailboxReadRateLimited MailboxReadResult = "rate_limited"
+	MailboxReadResubscribe MailboxReadResult = "resubscribe_failed" // What it brought was still passed on.
+)
+
+// MailboxReadEvent reports one finished inbox read in counts. A read its connection ended during isn't reported.
+type MailboxReadEvent struct {
+	Result          MailboxReadResult
+	Chats, Receipts int // What it passed on.
+	Took            time.Duration
+}
+
+// MailboxRead tells whether an inbox read or its resubscribe is running, as a channel closed when it ends, and whether
+// reads are waiting out a rate limit. A history request made meanwhile could lose its page or be one too many.
+func (c *Client) MailboxRead() (running <-chan struct{}, backingOff bool) {
+	c.mailboxResnapshot.Lock()
+	defer c.mailboxResnapshot.Unlock()
+	if c.mailboxResnapshot.running {
+		running = c.mailboxResnapshot.runDone
+	}
+	return running, c.mailboxResnapshot.backoff != 0
+}
+
 func (c *Client) handleMailboxSequenceBump(ctx context.Context, tbl *table.LSTable) {
 	if c.mailboxResnapshot.isEcho(tbl) {
 		zerolog.Ctx(ctx).Debug().Msg("Ignoring mailbox sequence bump caused by resubscribing")
+		c.HandleEvent(ctx, &MailboxEchoEvent{})
 	} else if c.nativeMailbox.active() {
 		seq := tbl.LSUpsertSequenceId[0].LastAppliedMailboxSequenceId
 		session := c.mailboxResnapshot.currentSession()
@@ -386,11 +418,14 @@ func (c *Client) resnapshotMailbox(gen uint64) {
 	session := c.mailboxResnapshot.session
 	runCtx, cancelRun := context.WithCancel(ctx)
 	c.mailboxResnapshot.running = true
+	c.mailboxResnapshot.runDone = make(chan struct{})
 	c.mailboxResnapshot.cancelRun = cancelRun
 	owed := c.mailboxResnapshot.owed
 	c.mailboxResnapshot.owed = false
 	c.mailboxResnapshot.Unlock()
 
+	began := time.Now()
+	report := &MailboxReadEvent{Result: MailboxReadFailed}
 	var snapshotOK bool
 	err := c.syncManager.ResyncDatabase(runCtx, ctx, 1, socket.MailBox, func(tbl *table.LSTable, cursor string) (func(), error) {
 		changed := c.mailboxResnapshot.changedActivity(tbl.LSDeleteThenInsertThread)
@@ -428,6 +463,7 @@ func (c *Client) resnapshotMailbox(gen uint64) {
 			if runCtx.Err() != nil {
 				return
 			}
+			report.Chats, report.Receipts = len(changed), len(receipts)
 			c.HandleEvent(ctx, tbl)
 			if runCtx.Err() == nil {
 				c.mailboxResnapshot.commitActivity(changed)
@@ -442,6 +478,7 @@ func (c *Client) resnapshotMailbox(gen uint64) {
 	sameSession := c.mailboxResnapshot.session == session && runCtx.Err() == nil
 	cancelRun()
 	c.mailboxResnapshot.running = false
+	close(c.mailboxResnapshot.runDone)
 	if c.mailboxResnapshot.session == session {
 		c.mailboxResnapshot.cancelRun = nil
 	}
@@ -463,6 +500,17 @@ func (c *Client) resnapshotMailbox(gen uint64) {
 	}
 	c.mailboxResnapshot.Unlock()
 
+	if sameSession {
+		if err == nil {
+			report.Result = MailboxReadOK
+		} else if snapshotOK {
+			report.Result = MailboxReadResubscribe
+		} else if rateLimited {
+			report.Result = MailboxReadRateLimited
+		}
+		report.Took = time.Since(began)
+		c.HandleEvent(ctx, report)
+	}
 	if err != nil && (sameSession || (rateLimited && ctx.Err() == nil)) {
 		logEvt := zerolog.Ctx(ctx).Err(err)
 		if backoff > 0 {

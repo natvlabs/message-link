@@ -37,7 +37,40 @@ type OpenStreamUpdateEvent struct {
 	Messages []*table.LSInsertMessage // Plain text only.
 	Receipts []*table.LSUpdateReadReceipt
 	Removed  []*table.LSDeleteMessage // Unsent or deleted. Only meant for messages this stream brought.
+	Unshown  []OpenStreamUnshown      // New messages the main connection has to bring.
+	Skips    []OpenStreamSkip         // Everything left to the main connection, Unshown included.
 }
+
+// OpenStreamUnshown names a new message that isn't plain text, and nothing it says or carries.
+type OpenStreamUnshown struct {
+	ThreadKey, SenderID int64
+	MessageID           string
+	SentMs              int64
+}
+
+// OpenStreamSkip is safe to log: both are fixed names.
+type OpenStreamSkip struct {
+	Kind   OpenStreamKind
+	Reason OpenStreamSkipReason
+}
+
+// OpenStreamKind is a payload or content type this library knows by name.
+type OpenStreamKind string
+
+const OpenStreamOtherKind OpenStreamKind = "other"
+
+type OpenStreamSkipReason string
+
+const (
+	OpenStreamSkipNamed       OpenStreamSkipReason = "named" // Passed on as Unshown.
+	OpenStreamSkipUnsupported OpenStreamSkipReason = "unsupported"
+	OpenStreamSkipUnreadable  OpenStreamSkipReason = "unreadable"
+	OpenStreamSkipIncomplete  OpenStreamSkipReason = "incomplete" // An id or a time is missing or can't be right.
+	OpenStreamSkipFolder      OpenStreamSkipReason = "folder"
+	OpenStreamSkipParent      OpenStreamSkipReason = "parent"
+	OpenStreamSkipLimits      OpenStreamSkipReason = "limits" // It may expire or limit who sees it how often.
+	OpenStreamSkipNotice      OpenStreamSkipReason = "notice"
+)
 
 type OpenStreamState string
 
@@ -387,7 +420,7 @@ func (s *openStreamSocket) handleOperation(op *mdCoreSync.Operation) error {
 		s.counts.Messages += len(delta.Messages)
 		s.counts.Receipts += len(delta.Receipts)
 		s.counts.Removed += len(delta.Removed)
-		s.counts.Skipped += delta.skipped
+		s.counts.Skipped += len(delta.Skips)
 		if delta.unknownFolder && !s.folderReported {
 			s.folderReported = true
 			s.report(OpenStreamSkipped, OpenStreamFolder, false)
@@ -395,7 +428,7 @@ func (s *openStreamSocket) handleOperation(op *mdCoreSync.Operation) error {
 		if s.ctx.Err() != nil {
 			return s.ctx.Err()
 		}
-		if len(delta.Messages)+len(delta.Receipts)+len(delta.Removed) > 0 {
+		if len(delta.Messages)+len(delta.Receipts)+len(delta.Removed)+len(delta.Skips) > 0 {
 			s.client.HandleEvent(s.ctx, &delta.OpenStreamUpdateEvent)
 		}
 		s.stream.advance(delta.seqID)

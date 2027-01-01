@@ -30,6 +30,10 @@ Limited to `pkg/messagix/syncManager.go`, `pkg/messagix/client.go`, `pkg/messagi
     `Connect` waits for the earlier worker to end.
   - `openignitiondelta.go` passes on plain text, read receipts and removals. #859 maps attachments without their viewing
     limits, so attachments and anything that hints at expiry are left to database 1.
+  - A new inbox message that isn't plain text is named in `OpenStreamUpdateEvent.Unshown` by conversation, sender, id
+    and time only, so the helper can read its page. Notices and anything with a sign of expiry or a viewing limit at any
+    depth aren't. That Facebook names photos here is unconfirmed live. `Skips` lists everything left out by an
+    allowlisted kind and a fixed reason.
   - A gap, a refused session or repeated failures ask the existing mailbox snapshot scheduler for one read at its usual
     pace (`oweMailboxResnapshot`). A read owed while database 1 is down, or one that fails, is kept for the reconnect.
   - `dgw.SocketOptions.Strict` ends the socket on a deauth frame or anything unreadable, and `RegionHint` adds one
@@ -73,6 +77,9 @@ Limited to `pkg/messagix/syncManager.go`, `pkg/messagix/client.go`, `pkg/messagi
   values after changed snapshots are unverified live on this pin. Tests use synthetic frames. For live open-write
   bumps, pass a `MailboxChangeEvent` to the helper even if an inbox read is already
   queued. Skip the event during a snapshot or rate-limit backoff. The reconnect catch-up and inbox timers are unchanged.
+- `Client.MailboxRead` tells the helper whether a mailbox snapshot or its resubscribe is running, as a channel closed
+  when it ends, and whether snapshots are in rate-limit backoff. `MailboxReadEvent` reports each finished snapshot in
+  counts and `MailboxEchoEvent` each bump ignored as an echo. None of them changes when a snapshot runs.
 - Synthetic regressions cover snapshot ownership and overlapping cursor/range updates, readers and JSON state snapshots.
 - Two upstream page reloads are left out, because each is an Instagram read nobody asked for, outside the owner's read
   budget:

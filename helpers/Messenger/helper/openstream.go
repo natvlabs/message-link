@@ -30,11 +30,25 @@ func (a *adapter) openStreamUpdate(ctx context.Context, update *messagix.OpenStr
 	for _, line := range arrivalLines(arrivals, "stream", "237", time.Now()) {
 		logf("%s", line)
 	}
+	for _, row := range update.Receipts {
+		age := "unknown"
+		if row.ReadActionTimestampMs > 0 {
+			age = strconv.FormatInt(ageMs(row.ReadActionTimestampMs), 10)
+		}
+		logf("open stream receipt chat=%s age_ms=%s", tag(row.ThreadKey), age)
+	}
+	for _, skip := range update.Skips {
+		logf("open stream skipped kind=%s reason=%s", skip.Kind, skip.Reason)
+	}
 	if len(left.Messages)+len(left.Receipts)+len(left.Removed) > 0 {
 		logf("open stream left messages=%d receipts=%d removed=%d", len(left.Messages), len(left.Receipts), len(left.Removed))
 	}
 	if !touched.empty() {
 		a.out.write(response{Event: "changed", Result: touched})
+	}
+	a.activity.streamed(len(update.Receipts), len(update.Messages))
+	for _, row := range update.Unshown {
+		a.activity.named(a, row)
 	}
 }
 
@@ -48,12 +62,8 @@ func (a *adapter) keepStreamed(ctx context.Context, update *messagix.OpenStreamU
 }
 
 func logOpenStream(status *messagix.OpenStreamStatusEvent) {
-	catchUp := "no"
-	if status.CatchUp {
-		catchUp = "yes"
-	}
 	logf("open stream state=%s reason=%s catchup=%s messages=%d receipts=%d removed=%d skipped=%d",
-		status.State, status.Reason, catchUp, status.Messages, status.Receipts, status.Removed, status.Skipped)
+		status.State, status.Reason, yesNo(status.CatchUp), status.Messages, status.Receipts, status.Removed, status.Skipped)
 }
 
 // applyStreamed takes in the rows it can place in an ordinary inbox conversation and returns the others in left.

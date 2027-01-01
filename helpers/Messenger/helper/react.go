@@ -44,9 +44,10 @@ func (a *adapter) reactTo(ctx context.Context, key int64, messageID, reaction st
 	if encrypted, _ := a.chats.encryptedThread(key); encrypted {
 		return a.reactEncrypted(ctx, key, target, reaction, self)
 	}
-	if !a.readyToSend(ctx) {
+	if a.executeTasks == nil && !a.readyToSend(ctx) {
 		return nil, "not_connected"
 	}
+	answered := a.activity.ownAction("reaction")
 	tbl, err := a.request(ctx, func() []socket.Task {
 		return []socket.Task{&socket.SendReactionTask{
 			ThreadKey:       key,
@@ -57,6 +58,7 @@ func (a *adapter) reactTo(ctx context.Context, key int64, messageID, reaction st
 			SendAttribution: table.MESSENGER_INBOX_IN_THREAD,
 		}}
 	})
+	answered(err == nil && len(tbl.LSHandleFailedTask) == 0)
 	if err != nil {
 		logf("react chat=%s request failed", tag(key))
 		return nil, "react_failed"

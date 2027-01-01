@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -534,8 +535,19 @@ func TestOpenStreamLeavesWhatItCannotCarryToTheMainConnection(t *testing.T) {
 		if got := fake.messageIDs(); len(got) != 1 || got[0] != "mid.plain" {
 			t.Fatalf("got %q, want only the plain message", got)
 		}
-		if updates := eventsOf[*OpenStreamUpdateEvent](fake); len(updates) != 1 || len(updates[0].Receipts) != 0 {
-			t.Fatal("passed on something it can't vouch for")
+		for _, update := range eventsOf[*OpenStreamUpdateEvent](fake) {
+			if len(update.Receipts)+len(update.Removed) != 0 {
+				t.Fatal("passed on something it can't vouch for")
+			}
+		}
+		rows, skips := fake.unshown()
+		want := []string{"text limits", "text limits", "text limits", "text limits", "text incomplete", "text incomplete", "text incomplete", "text incomplete", "text incomplete",
+			"photo named", "notice notice", "text named", "text named", "text named", "text folder", "text folder", "text parent",
+			"receipt incomplete", "receipt incomplete", "receipt incomplete",
+			"mark_read unsupported", "edit unsupported", "replacement unsupported", "reaction unsupported", "removal incomplete", "other incomplete", "other unreadable",
+			"text limits", "text limits", "text limits"}
+		if !slices.Equal(skips, want) || len(rows) != 4 {
+			t.Fatalf("named %d messages, skipped %q", len(rows), skips)
 		}
 		_ = stream.conn.CloseNow()
 		if got := fake.opened(time.Minute).cursor(); got != 43 {
@@ -907,6 +919,109 @@ func TestOpenStreamNamesRemovedMessages(t *testing.T) {
 		updates := eventsOf[*OpenStreamUpdateEvent](fake)
 		if len(updates) != 1 || len(updates[0].Removed) != 2 || updates[0].Removed[0].MessageId != "mid.a" || updates[0].Removed[1].MessageId != "mid.b" || updates[0].Removed[1].ThreadKey != 900 {
 			t.Fatal("removed messages weren't named")
+		}
+	})
+}
+
+// openPhoto is a message the stream names without its text being all there is to it. Every link and word is invented.
+func openPhoto(seq int64, id, sender string, sentMs int64, more string) string {
+	return fmt.Sprintf(`{"__typename":"FBNewMessageMessagingPayload","uq_seq_id":"%d","thread_key":"900","thread_lists_by_folder":[{"folder":{"system_folder":"INBOX"}}],
+		"message":{"message_id":"%s","sender_fbid":"%s","timestamp_ms":"%d","expiration_timestamp_ms":"0","content_type":"IMAGE","content":{"__typename":"FBMessageImagesContent","text_body":"private caption",
+			"images":[{"__typename":"MessageImageAttachment","attachment_cdn_url":"https://example.test/private","attachment_cdn_url_expiration_timestamp_seconds":"1900000000","preview_cdn_url_expiration_timestamp_seconds":1900000000,"ephemeral_ttl":0}]}%s}}`,
+		seq, id, sender, sentMs, more)
+}
+
+func (fake *fakeMeta) unshown() (rows []OpenStreamUnshown, skips []string) {
+	for _, update := range eventsOf[*OpenStreamUpdateEvent](fake) {
+		rows = append(rows, update.Unshown...)
+		for _, skip := range update.Skips {
+			skips = append(skips, string(skip.Kind)+" "+string(skip.Reason))
+		}
+	}
+	return rows, skips
+}
+
+func TestOpenStreamNamesAMessageItCannotShowWithoutItsContent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := newFakeMeta(t, quietPage(), true)
+		fake.connect()
+		stream := fake.opened(5 * time.Second)
+		stream.subscribed(40)
+		sent := at(-1)
+		noFolder := strings.Replace(openPhoto(42, "mid.nofolder", "8", sent, ""), `"thread_lists_by_folder":[{"folder":{"system_folder":"INBOX"}}],`, "", 1)
+		stream.deltas(openPhoto(41, "mid.photo", "7", sent, ""), noFolder)
+		rows, skips := fake.unshown()
+		want := []OpenStreamUnshown{{ThreadKey: 900, SenderID: 7, MessageID: "mid.photo", SentMs: sent}, {ThreadKey: 900, SenderID: 8, MessageID: "mid.nofolder", SentMs: sent}}
+		if !slices.Equal(rows, want) || !slices.Equal(skips, []string{"photo named", "photo named"}) {
+			t.Fatalf("named %d messages, skips %q", len(rows), skips)
+		}
+		if text := fmt.Sprintf("%+v", eventsOf[*OpenStreamUpdateEvent](fake)[0]); strings.Contains(text, "private") || len(fake.messageIDs()) != 0 {
+			t.Fatal("something from the message's content left the decoder")
+		}
+	})
+}
+
+// Nothing that may disappear or limits how often it is seen is ever named, wherever Meta says so and whatever it calls it.
+func TestOpenStreamNeverNamesAMessageWithLimits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := newFakeMeta(t, quietPage(), true)
+		fake.connect()
+		stream := fake.opened(5 * time.Second)
+		stream.subscribed(40)
+		swap := func(old, with string) string {
+			payload := openPhoto(41, "mid.no", "7", at(-1), "")
+			if strings.Count(payload, old) != 1 {
+				t.Fatalf("the test's own message must have one %s", old)
+			}
+			return strings.Replace(payload, old, with, 1)
+		}
+		const image = `"__typename":"MessageImageAttachment"`
+		limited := []string{
+			swap(`"expiration_timestamp_ms":"0"`, `"expiration_timestamp_ms":"1900000000000"`),
+			swap(`"ephemeral_ttl":0`, `"ephemeral_ttl":86400`),
+			swap(image, image+`,"view_mode":0`), // 0 is Instagram's view once.
+			swap(image, image+`,"view_mode":"ONCE"`),
+			swap(image, image+`,"viewMode":0`),
+			swap(image, image+`,"ephemeralMediaViewMode":0`),
+			swap(image, image+`,"view_limit":1`),
+			swap(image, image+`,"media":{"viewLimit":"2"}`),
+			swap(image, image+`,"is_view_once":true`),
+			swap(image, image+`,"isViewOnce":true`),
+			swap(image, image+`,"media":{"expiring_at":"soon"}`),
+			swap(image, `"__typename":"MessageRavenImageAttachment"`),
+			swap(`FBMessageImagesContent`, `FBMessageRavenImageContent`),
+			swap(`FBMessageImagesContent`, `FBMessageViewOnceContent`),
+			swap(`"content_type":"IMAGE"`, `"content_type":"EPHEMERAL_IMAGE"`),
+			swap(`"thread_key":"900"`, `"thread_key":"900","thread":{"disappearing_setting":{"duration":60}}`),
+		}
+		for _, payload := range limited {
+			stream.deltas(payload)
+		}
+		rows, skips := fake.unshown()
+		if len(rows) != 0 || len(skips) != len(limited) {
+			t.Fatalf("named %d of %d", len(rows), len(skips))
+		}
+		for i, skip := range skips {
+			if !strings.HasSuffix(skip, " limits") {
+				t.Errorf("payload %d: %s", i, skip)
+			}
+		}
+	})
+}
+
+func TestOpenStreamNeverNamesANotice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := newFakeMeta(t, quietPage(), true)
+		fake.connect()
+		stream := fake.opened(5 * time.Second)
+		stream.subscribed(40)
+		photo := openPhoto(41, "mid.no", "7", at(-1), "")
+		stream.deltas(strings.Replace(photo, "FBMessageImagesContent", "FBMessageXMATContent", 1))
+		stream.deltas(strings.Replace(photo, "FBMessageImagesContent", `SomethingNew","admin_text_type":"private_kind`, 1))
+		stream.deltas(openPhoto(41, "mid.no", "7", at(-1), `,"message_rendering_type":"NON_COLLAPSIBLE_ADMIN_MESSAGE"`))
+		stream.deltas(strings.Replace(photo, "FBMessageImagesContent", "private_type", 1))
+		if rows, skips := fake.unshown(); len(rows) != 1 || !slices.Equal(skips, []string{"notice notice", "other notice", "photo notice", "other named"}) {
+			t.Fatalf("named %d, skipped %q", len(rows), skips)
 		}
 	})
 }
