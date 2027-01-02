@@ -47,8 +47,9 @@ func expiryAdapter(t *testing.T) (*adapter, *bytes.Buffer, *atomic.Int32) {
 // Has a limit take away what was kept before it was known, which the app does not do yet (removesKept).
 func removing(t *testing.T) {
 	t.Helper()
+	before := removesKept
 	removesKept = true
-	t.Cleanup(func() { removesKept = false })
+	t.Cleanup(func() { removesKept = before })
 }
 
 // One photo with a smaller copy, in an ordinary conversation.
@@ -192,7 +193,13 @@ func TestExpiringPhotoIsViewedButNeverKept(t *testing.T) {
 
 func announcedCopies(t *testing.T, events *bytes.Buffer) []string {
 	t.Helper()
-	var ids []string
+	return picturesNamed(t, events)["mediaExpired"]
+}
+
+// The ids in each event the server was sent, by its name.
+func picturesNamed(t *testing.T, events *bytes.Buffer) map[string][]string {
+	t.Helper()
+	ids := map[string][]string{}
 	decoder := json.NewDecoder(events)
 	for decoder.More() {
 		var event struct {
@@ -202,8 +209,8 @@ func announcedCopies(t *testing.T, events *bytes.Buffer) []string {
 			} `json:"result"`
 		}
 		backupMust(t, decoder.Decode(&event))
-		if event.Event == "mediaExpired" {
-			ids = append(ids, event.Result.IDs...)
+		if len(event.Result.IDs) > 0 {
+			ids[event.Event] = append(ids[event.Event], event.Result.IDs...)
 		}
 	}
 	return ids

@@ -291,6 +291,15 @@ internal sealed class MediaDownloads
     /// <summary>Whether nobody has asked to see it: it is only being prepared.</summary>
     internal bool IsAhead(Flight flight) { lock (sync) return !flight.Wanted; }
 
+    /// <summary>Pictures still on their way that may not be kept: given to whoever waits for them and not saved. Copies
+    /// already in the cache stay.</summary>
+    public void Refuse(IReadOnlyCollection<string> keys)
+    {
+        lock (sync)
+            foreach (var flight in flights.Values)
+                if (flight.Item.Video is null && keys.Contains(flight.Item.Plan.Key)) flight.Forgotten = true;
+    }
+
     /// <summary>
     /// Takes pictures that may no longer be kept out of the cache. One still on its way is given to whoever waits for it
     /// and not saved: marked before the first await here, and looked at again once a save has ended (SaveAsync).
@@ -298,9 +307,7 @@ internal sealed class MediaDownloads
     /// </summary>
     public async Task<int?> ForgetAsync(IAccessTokenStore tokens, IReadOnlyCollection<string> keys)
     {
-        lock (sync)
-            foreach (var flight in flights.Values)
-                if (flight.Item.Video is null && keys.Contains(flight.Item.Plan.Key)) flight.Forgotten = true;
+        Refuse(keys);
         return await NotificationIdentity.ProfileAsync(tokens).ConfigureAwait(false) is { } profile
             ? await disk.DeleteAsync(profile, keys).ConfigureAwait(false) : null;
     }

@@ -22,15 +22,17 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// Which pictures vanish, and that they are never saved. What a message that expires shows can be looked at but leaves
-// nothing behind: no address or key in messages.db (so none in a backup), and no copy in the server's media cache, which
-// refuses a picture whose answer carries a videoProof (MediaDownloads.cs).
+// Which pictures vanish, and that they are not saved once that is known. What a message that expires shows can be looked
+// at but leaves nothing new behind: no address or key in messages.db (so none in a backup), and no copy in the server's
+// media cache, which refuses a picture whose answer carries a videoProof (MediaDownloads.cs). What was kept before goes
+// only with removal on (removesKept).
 //
 // The mark belongs to the message's id (store.expiring), whatever rows, copies or conversations it goes through and
 // whether or not it is here yet. It is never cleared: a later row without the limit, a resend or the chat's timer being
 // turned off doesn't change what the message was sent under. It is written down (photo_limit) with every id its
 // pictures had, and never taken out, so what was once known to expire can't come back as ordinary after a restart. The
-// server hears those ids again at every start: a copy can be there from a delete that failed or a backup put back.
+// server hears those ids again at every start: its own list is only in memory, and a copy can be there from a delete that
+// failed or a backup put back.
 //
 // Videos and files are kept only on proof that they last (ordinaryOriginal). Pictures can't be: a message restored after
 // a restart says nothing about its expiry, so that rule would end the keeping of every ordinary photo. A picture nothing
@@ -38,8 +40,9 @@ import (
 // can't be told from one in every form they come in.
 
 // Whether a limit also takes away what was kept before it was known: the addresses and keys in messages.db and, by
-// mediaExpired, the server's copies. Off, a limit only stops new ones. 0.1.545 had it on, took a field Facebook sets on
-// ordinary photos for a limit and deleted their copies within seconds. It stays off until `photo expires` lines have been
+// mediaExpired, the server's copies. Off, a limit only stops new ones, and the server hears mediaLimited. 0.1.545 had it
+// on, took something ordinary photos carry for a limit, probably UnknownExpirationTimestamp, and deleted their copies
+// within seconds. It stays off until `photo expires` lines have been
 // seen for photos that really expire and for no others (docs/PROVIDERS.md). Tests turn it on.
 var removesKept = false
 
@@ -95,7 +98,7 @@ func vanishingType(kind table.AttachmentType) bool {
 }
 
 // Whether an attachment's row limits it. Only the exact permanent values don't: a value this build doesn't know does.
-// UnknownExpirationTimestamp, here and on the address row, is not one: Facebook sets it for ordinary photos.
+// UnknownExpirationTimestamp, here and on the address row, is not one: ordinary photos probably carry it.
 func attachmentExpires(row *table.LSInsertAttachment) bool {
 	return row.EphemeralMediaState != table.EphemeralMediaStatePermanent || row.EphemeralMediaViewMode != table.EphemeralMediaPermanent ||
 		row.TargetExpiryTimestampMs != 0 || vanishingType(row.AttachmentType) || unreadLimit(row.Unrecognized, attachmentLimits)
@@ -842,8 +845,8 @@ func (m *messageStore) dropExpired(ctx context.Context, photos []expiredPhotos) 
 }
 
 // Call with the conversations' lock (adapter.state) held, after the batch that found them is written down. The server
-// hears which pictures not to keep: it may have saved one before the limit came, or under an older build. Said before
-// the batch is announced, which can have it read them.
+// hears which pictures not to keep: it may hold a copy from before the limit came or from an older build, which would be
+// saved with a message without asking here. Said before the batch is announced, which can have it read them.
 func (a *adapter) withholdPhotos(ctx context.Context) {
 	photos, gifs := a.chats.takeExpired()
 	if len(photos) == 0 && len(gifs) == 0 {
@@ -877,12 +880,12 @@ func (a *adapter) withholdPhotos(ctx context.Context) {
 	if len(ids) == 0 || a.out == nil || a.offline {
 		return
 	}
-	if !removesKept {
-		logf("expiring photos known, kept copies left messages=%d ids=%d", len(photos), len(ids))
-		return
+	event, copies := "mediaLimited", "left"
+	if removesKept {
+		event, copies = "mediaExpired", "removed"
 	}
-	logf("expiring photos named to the server messages=%d ids=%d", len(photos), len(ids))
+	logf("expiring photos named to the server messages=%d ids=%d kept_copies=%s", len(photos), len(ids), copies)
 	for some := range slices.Chunk(ids, 500) {
-		a.out.write(response{Event: "mediaExpired", Result: map[string]any{"ids": some}})
+		a.out.write(response{Event: event, Result: map[string]any{"ids": some}})
 	}
 }

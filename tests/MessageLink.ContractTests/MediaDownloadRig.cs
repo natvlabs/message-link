@@ -125,6 +125,9 @@ internal sealed class MediaDownloadRig : IAsyncDisposable
     /// <summary>Messenger's helper says these pictures expire.</summary>
     public void Expire(params string[] ids) => messenger.OnHelperEvent("mediaExpired", JsonSerializer.SerializeToElement(new { ids }));
 
+    /// <summary>The same, and that the copies there are stay.</summary>
+    public void Limit(params string[] ids) => messenger.OnHelperEvent("mediaLimited", JsonSerializer.SerializeToElement(new { ids }));
+
     /// <summary>The same from a second Messenger account, whose pictures are kept in the same cache under its own names.</summary>
     public (string Key, Action<string> Expire) SecondMessenger()
     {

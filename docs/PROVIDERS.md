@@ -398,7 +398,7 @@ again. Muted conversations, relay outages and server clock differences can affec
     likely one: it sits among the columns of the link's own expiry. The signs on the message, its attachment and its
     conversation are looked at before those and fired for none. Removal stays off until `photo expires` has been seen
     for photos that really expire and for no others.
-  - **Every picture of the message goes**, not only photos: smaller copies, a video's still, stickers, GIFs and the
+  - **Every picture of the message counts**, not only photos: smaller copies, a video's still, stickers, GIFs and the
     pictures of cards, which can't be told from a photo in every form. A card keeps its words and its link. A video's
     or file's own address or key stays as before, and the server keeps the file itself only on proof that it lasts.
   - **Signs of expiry:** an expiry or ephemeral type on the message, its attachment or a shared card, an ephemeral type
@@ -410,10 +410,12 @@ again. Muted conversations, relay outages and server clock differences can affec
     every photo from being kept after a restart. A known limit is instead written down by ID and for good
     (`photo_limit`), even before its message comes, so the photo can't come back as an ordinary one under another
     row or conversation.
-  - **A limit that comes late** stops new copies. With removal on, it also takes out the stored address or key, and the
-    helper names every ID the photo had to the server (`mediaExpired`), which deletes its copies. Both try again until it
-    works. A download still being read isn't kept either way.
-  - **Every start**, with removal on, names all those IDs again, because a restored backup can bring a copy back.
+  - **A limit that comes late** stops new copies. The helper names every ID the photo had to the server
+    (`mediaLimited`), so a copy still in the picture cache isn't kept with a message saved afterwards, and nor is a
+    download still being read. With removal on, it also takes out the stored address or key and says `mediaExpired`
+    instead, which has the server delete its copies. Both try again until it works.
+  - **Every start** names all those IDs again, because the server holds them only in memory and a restored backup can
+    bring a copy back. A message saved in the moments before the helper has started can still get the cached copy.
   - **Backups** carry the known limits (`limits`) and leave the pictures of those messages out of Messenger's history,
     also where the server still has them. A photo copied with a saved message stays in the server's backup. What 0.1.545
     marked, in its store (`expiring_photo`) or a backup (`expires`, `expiring`), isn't read.

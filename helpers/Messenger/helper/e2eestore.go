@@ -709,8 +709,8 @@ func (m *messageStore) restore(ctx context.Context, into *store) int {
 	m.restoreMedia(ctx, into)
 	m.restoreAttachments(ctx, into)
 	m.restoreShares(ctx, into)
-	// Where an older build kept a photo of a message this one had marked, or the mark never got there. The adapter tells
-	// the server, and does it again if it failed.
+	// Where an older build kept a photo of a message this one had marked (removesKept), or the mark never got there. The
+	// adapter tells the server, and does it again if it failed.
 	if m.dropExpired(ctx, into.settleRestored()) != nil {
 		logf("an expiring photo could not be let go")
 	} else {

@@ -146,7 +146,8 @@ var (
 	// What is known to expire (expiry.go): a message whose pictures may not be kept, which can be one that hasn't come yet
 	// (no media), each id such a picture had, and an attachment a limit named before its message was known (no message).
 	// Apart from the messages and never taken out with them: the server can still hold a copy, and a row can bring the
-	// photo back without its limit. What a build from before the table keeps of one goes at the next start with it.
+	// photo back without its limit. What a build from before the table keeps of one goes at the next start with it,
+	// with removal on (removesKept).
 	keptExpiring = keptTable{name: "photo_limit", columns: []keptColumn{
 		{name: "message", decl: "TEXT NOT NULL"},
 		{name: "media", decl: "TEXT NOT NULL"},

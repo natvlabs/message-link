@@ -5,13 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
 )
 
-// Facebook sets the field nobody has named on the rows of ordinary photos. 0.1.545 took it for the photo's own limit.
+// Ordinary photos probably carry the expiry nobody has named. 0.1.545 took it for the photo's own limit.
 func TestTheUnnamedExpiryIsNotAPhotosLimit(t *testing.T) {
 	ctx := context.Background()
 	for name, unnamed := range map[string]func(*table.LSTable){
@@ -20,7 +21,11 @@ func TestTheUnnamedExpiryIsNotAPhotosLimit(t *testing.T) {
 			r.LSInsertAttachment = []*table.LSInsertAttachment{{AttachmentFbid: "photo", MessageId: "m1", UnknownExpirationTimestamp: 99_000,
 				EphemeralMediaState: table.EphemeralMediaStatePermanent, EphemeralMediaViewMode: table.EphemeralMediaPermanent}}
 		},
-		"unreadable": func(r *table.LSTable) { r.LSInsertBlobAttachment[0].Unrecognized = map[int]any{12: "x"} },
+		"unreadable on the address row": func(r *table.LSTable) { r.LSInsertBlobAttachment[0].Unrecognized = map[int]any{12: "x"} },
+		"unreadable on the attachment row": func(r *table.LSTable) {
+			r.LSInsertAttachment = []*table.LSInsertAttachment{{AttachmentFbid: "photo", MessageId: "m1", Unrecognized: map[int]any{14: "x"},
+				EphemeralMediaState: table.EphemeralMediaStatePermanent, EphemeralMediaViewMode: table.EphemeralMediaPermanent}}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, events, _ := expiryAdapter(t)
@@ -34,8 +39,8 @@ func TestTheUnnamedExpiryIsNotAPhotosLimit(t *testing.T) {
 			backupRelogin(a)
 			a.applyTable(ctx, &table.LSTable{})
 			expectPhoto(t, a, true)
-			if ids := announcedCopies(t, events); len(ids) != 0 {
-				t.Fatalf("the server was told to let go of %v", ids)
+			if told := picturesNamed(t, events); len(told) != 0 {
+				t.Fatalf("the server was told %v", told)
 			}
 		})
 	}
@@ -58,7 +63,8 @@ func TestTheUnnamedExpiryStillWithholdsAVideosProof(t *testing.T) {
 	}
 }
 
-// Until a sign has been seen on a photo that really expires, it stops new copies and takes none away.
+// Until a sign has been seen on a photo that really expires, it stops new copies and takes none away. The server hears
+// which pictures, now and at every start: a saved message would otherwise be given the copy it has.
 func TestALateLimitLeavesWhatWasKept(t *testing.T) {
 	ctx := context.Background()
 	for name, late := range lateLimits {
@@ -77,8 +83,8 @@ func TestALateLimitLeavesWhatWasKept(t *testing.T) {
 				if after := storedRows(t, a, "message_attachment"); before != after {
 					t.Fatalf("what was kept changed from\n%s\nto\n%s", before, after)
 				}
-				if ids := announcedCopies(t, events); len(ids) != 0 {
-					t.Fatalf("the server was told to let go of %v", ids)
+				if told := picturesNamed(t, events); len(told) != 1 || !slices.Equal(told["mediaLimited"], []string{"photo", "photo:preview"}) {
+					t.Fatalf("the server was told %v", told)
 				}
 				backupRelogin(a)
 				a.applyTable(ctx, &table.LSTable{})
@@ -134,6 +140,39 @@ func TestALimitLeavesAShareThatWasKept(t *testing.T) {
 	backupMust(t, err)
 	if !bytes.Equal(plain, shareWithoutPictures(plain)) || files != storedRows(t, a, "encrypted_media") {
 		t.Fatal("a picture of the new share was written down")
+	}
+}
+
+// A limit can come between a page being planned and written. Nothing of its pictures is written down then, and the words
+// are.
+func TestAnImportHeedsALimitThatCameWhileItWasPlanned(t *testing.T) {
+	ctx := context.Background()
+	target, _, _ := expiryAdapter(t)
+	var messages []backupMessage
+	for _, page := range backupOfX(t, 7, 556) {
+		var read backupPageIn
+		backupMust(t, json.Unmarshal(page, &read))
+		messages = append(messages, read.Messages...)
+	}
+	plans, err := planImport(ctx, target.kept.db, messages)
+	backupMust(t, err)
+	target.applyTable(ctx, &table.LSTable{LSInsertAttachment: []*table.LSInsertAttachment{{MessageId: "x", TargetExpiryTimestampMs: 1}}})
+	tx, err := target.kept.db.BeginTx(ctx, nil)
+	backupMust(t, err)
+	var sections backupSections
+	for _, plan := range plans {
+		backupMust(t, target.importMessage(ctx, tx, plan, &sections))
+	}
+	backupMust(t, tx.Commit())
+	if storedAddresses(t, target) != 0 || sections.Media != (backupCounts{Skipped: 1}) || sections.Attachments != (backupCounts{Skipped: 1}) {
+		t.Fatalf("a picture was written down: media %+v, attachments %+v", sections.Media, sections.Attachments)
+	}
+	var sealed []byte
+	backupMust(t, target.kept.db.QueryRowContext(ctx, `SELECT payload FROM encrypted_share WHERE message = 'x'`).Scan(&sealed))
+	plain, err := sharePayload.open(sealed)
+	backupMust(t, err)
+	if len(plain) == 0 || !bytes.Equal(plain, shareWithoutPictures(plain)) || sections.Messages.Added != 1 {
+		t.Fatal("the share came with its pictures, or the message did not come")
 	}
 }
 

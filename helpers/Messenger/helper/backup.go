@@ -1411,25 +1411,17 @@ func planImport(ctx context.Context, db *sql.DB, messages []backupMessage) ([]*i
 			if item.ID == "" || media[item.ID] {
 				continue
 			}
-			sealed, err := mediaTexts.seal(item.Name, item.Mime, item.Kind, item.Link)
-			if err != nil {
+			if plan.media[item.ID], err = item.seal(); err != nil {
 				return nil, err
 			}
-			transport, err := mediaTransport.seal(item.Transport)
-			if err != nil {
-				return nil, err
-			}
-			plan.media[item.ID] = append(sealed, transport)
 		}
 		for _, item := range m.Attachments {
 			if item.ID == "" || attachments[item.ID] {
 				continue
 			}
-			sealed, err := attachmentTexts.seal(item.Name, item.Mime, item.Source, item.Preview, item.Playable, item.PreviewSource, item.Link, item.Description, item.ActionTitle)
-			if err != nil {
+			if plan.attachments[item.ID], err = item.seal(); err != nil {
 				return nil, err
 			}
-			plan.attachments[item.ID] = sealed
 		}
 		if len(m.Share) > 0 && !shares[m.ID] {
 			if plan.share, err = sharePayload.seal(m.Share); err != nil {
@@ -1451,6 +1443,45 @@ func planImport(ctx context.Context, db *sql.DB, messages []backupMessage) ([]*i
 		}
 	}
 	return plans, nil
+}
+
+func (b *backupMedia) seal() ([][]byte, error) {
+	sealed, err := mediaTexts.seal(b.Name, b.Mime, b.Kind, b.Link)
+	if err != nil {
+		return nil, err
+	}
+	transport, err := mediaTransport.seal(b.Transport)
+	return append(sealed, transport), err
+}
+
+func (b *backupAttachment) seal() ([][]byte, error) {
+	return attachmentTexts.seal(b.Name, b.Mime, b.Source, b.Preview, b.Playable, b.PreviewSource, b.Link, b.Description, b.ActionTitle)
+}
+
+// Takes the pictures out of a message whose limit came after it was planned, and seals what is left of its parts again.
+func (p *importPlan) withholdPictures(from *store, sections *backupSections) (err error) {
+	m := p.message
+	media, attachments := from.withholdPictures(m)
+	sections.Media.Skipped += media
+	sections.Attachments.Skipped += attachments
+	for index := range m.Media {
+		if item := &m.Media[index]; p.media[item.ID] != nil {
+			if p.media[item.ID], err = item.seal(); err != nil {
+				return err
+			}
+		}
+	}
+	for index := range m.Attachments {
+		if item := &m.Attachments[index]; p.attachments[item.ID] != nil {
+			if p.attachments[item.ID], err = item.seal(); err != nil {
+				return err
+			}
+		}
+	}
+	if p.share != nil && len(m.Share) > 0 {
+		p.share, err = sharePayload.seal(m.Share)
+	}
+	return err
 }
 
 // Which of these ids the store already has, asked a few hundred at a time.
@@ -1546,6 +1577,18 @@ func (a *adapter) importMessage(ctx context.Context, tx *sql.Tx, plan *importPla
 		plan.state = planExisting
 		sections.Messages.Skipped++
 	}
+	// Asked again here, before anything of its pictures is written: the limit can have come since the page was planned, and
+	// its conversation in this very page.
+	if plan.expires = a.chats.expiresOnImport(m); plan.expires {
+		if !m.Expires {
+			if err := plan.withholdPictures(a.chats, sections); err != nil {
+				return err
+			}
+		}
+		if err := markExpiresOn(ctx, tx, m.ID); err != nil {
+			return err
+		}
+	}
 	for index := range m.Media {
 		item := &m.Media[index]
 		sealed, ok := plan.media[item.ID]
@@ -1605,12 +1648,6 @@ func (a *adapter) importMessage(ctx context.Context, tx *sql.Tx, plan *importPla
 			} else {
 				sections.Shares.Skipped++
 			}
-		}
-	}
-	// Asked again here: its conversation can have come in this very page. What that finds goes with withholdPhotos.
-	if plan.expires = a.chats.expiresOnImport(m); plan.expires {
-		if err := markExpiresOn(ctx, tx, m.ID); err != nil {
-			return err
 		}
 	}
 	for _, reaction := range m.Reactions {
