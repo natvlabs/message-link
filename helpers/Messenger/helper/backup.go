@@ -1458,7 +1458,8 @@ func (b *backupAttachment) seal() ([][]byte, error) {
 	return attachmentTexts.seal(b.Name, b.Mime, b.Source, b.Preview, b.Playable, b.PreviewSource, b.Link, b.Description, b.ActionTitle)
 }
 
-// Takes the pictures out of a message whose limit came after it was planned, and seals what is left of its parts again.
+// Takes the pictures out of a limited message that is already planned, and seals what is left of its parts again. Most
+// went before the planning, and only what goes now is counted.
 func (p *importPlan) withholdPictures(from *store, sections *backupSections) (err error) {
 	m := p.message
 	media, attachments := from.withholdPictures(m)
@@ -1577,13 +1578,11 @@ func (a *adapter) importMessage(ctx context.Context, tx *sql.Tx, plan *importPla
 		plan.state = planExisting
 		sections.Messages.Skipped++
 	}
-	// Asked again here, before anything of its pictures is written: the limit can have come since the page was planned, and
-	// its conversation in this very page.
+	// Asked again here, before anything of its pictures is written: the limit, or that a video is a GIF, can have come since
+	// the page was planned, and its conversation in this very page.
 	if plan.expires = a.chats.expiresOnImport(m); plan.expires {
-		if !m.Expires {
-			if err := plan.withholdPictures(a.chats, sections); err != nil {
-				return err
-			}
+		if err := plan.withholdPictures(a.chats, sections); err != nil {
+			return err
 		}
 		if err := markExpiresOn(ctx, tx, m.ID); err != nil {
 			return err

@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
+	"go.mau.fi/whatsmeow/proto/waMediaTransport"
+	"google.golang.org/protobuf/proto"
 )
 
 // Ordinary photos probably carry the expiry nobody has named. 0.1.545 took it for the photo's own limit.
@@ -154,16 +156,9 @@ func TestAnImportHeedsALimitThatCameWhileItWasPlanned(t *testing.T) {
 		backupMust(t, json.Unmarshal(page, &read))
 		messages = append(messages, read.Messages...)
 	}
-	plans, err := planImport(ctx, target.kept.db, messages)
-	backupMust(t, err)
-	target.applyTable(ctx, &table.LSTable{LSInsertAttachment: []*table.LSInsertAttachment{{MessageId: "x", TargetExpiryTimestampMs: 1}}})
-	tx, err := target.kept.db.BeginTx(ctx, nil)
-	backupMust(t, err)
-	var sections backupSections
-	for _, plan := range plans {
-		backupMust(t, target.importMessage(ctx, tx, plan, &sections))
-	}
-	backupMust(t, tx.Commit())
+	sections := importWith(t, target, messages, func() {
+		target.applyTable(ctx, &table.LSTable{LSInsertAttachment: []*table.LSInsertAttachment{{MessageId: "x", TargetExpiryTimestampMs: 1}}})
+	})
 	if storedAddresses(t, target) != 0 || sections.Media != (backupCounts{Skipped: 1}) || sections.Attachments != (backupCounts{Skipped: 1}) {
 		t.Fatalf("a picture was written down: media %+v, attachments %+v", sections.Media, sections.Attachments)
 	}
@@ -174,6 +169,88 @@ func TestAnImportHeedsALimitThatCameWhileItWasPlanned(t *testing.T) {
 	if len(plain) == 0 || !bytes.Equal(plain, shareWithoutPictures(plain)) || sections.Messages.Added != 1 {
 		t.Fatal("the share came with its pictures, or the message did not come")
 	}
+}
+
+// What stays of a limited message loses its pictures as well, whenever the limit comes. A video of one that was limited
+// already can turn out to be a GIF after the page was planned, and then goes too.
+func TestAnImportLeavesOutThePicturesOfWhatStays(t *testing.T) {
+	ctx := context.Background()
+	clip := carrier("/synthetic", "video/mp4", 7)
+	clip.Ancillary.Thumbnail = &waMediaTransport.WAMediaTransport_Ancillary_Thumbnail{JPEGThumbnail: []byte("synthetic still")}
+	transport, err := proto.Marshal(clip)
+	backupMust(t, err)
+	limit := func(a *adapter) {
+		a.applyTable(ctx, &table.LSTable{LSInsertAttachment: []*table.LSInsertAttachment{{MessageId: "m1", TargetExpiryTimestampMs: 1}}})
+	}
+	flag := func(a *adapter) {
+		a.applyTable(ctx, &table.LSTable{LSUpdateExtraAttachmentColumns: []*table.LSUpdateExtraAttachmentColumns{
+			{MessageID: "m1", AttachmentFBID: "clip", ShouldAutoplayVideo: true}}})
+	}
+	nothing := func(*adapter) {}
+	for name, check := range map[string]struct {
+		before, between func(a *adapter)
+		want            []string
+	}{
+		"limited while planned":            {nothing, limit, []string{"card", "clip"}},
+		"limited before":                   {limit, nothing, []string{"card", "clip"}},
+		"limited before, then named a GIF": {limit, flag, []string{"card"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, _, _ := expiryAdapter(t)
+			check.before(a)
+			sections := importWith(t, a, []backupMessage{{ID: "m1", Thread: 7, Sender: 1, At: 1700,
+				Media: []backupMedia{{ID: "e2ee:m1", Mime: "video/mp4", Kind: "video", Video: true, Transport: transport}},
+				Attachments: []backupAttachment{
+					{ID: "card", Name: "Synthetic share", Mime: "image/jpeg", Source: "https://scontent.xx.fbcdn.net/card", Link: "https://example.test/post"},
+					{ID: "clip", Mime: "video/mp4", Video: true, Source: "https://scontent.xx.fbcdn.net/clip", Playable: "https://scontent.xx.fbcdn.net/clip",
+						Preview: "clip:preview", PreviewSource: "https://scontent.xx.fbcdn.net/still"}}}}, func() { check.between(a) })
+			var stayed []string
+			tx, err := a.kept.db.BeginTx(ctx, nil)
+			backupMust(t, err)
+			defer func() { _ = tx.Rollback() }()
+			backupMust(t, eachAttachment(ctx, tx, "WHERE message = ?", []any{"m1"}, func(_ string, item *attachment, previewSource string) {
+				stayed = append(stayed, item.id)
+				if item.preview != "" || previewSource != "" || item.id == "card" && (item.source != "" || item.link == "") {
+					t.Errorf("the picture of the %s was written down", item.id)
+				}
+			}))
+			slices.Sort(stayed)
+			if !slices.Equal(stayed, check.want) || sections.Attachments != (backupCounts{Added: len(check.want), Skipped: 2 - len(check.want)}) {
+				t.Errorf("%v stayed, want %v, counted as %+v", stayed, check.want, sections.Attachments)
+			}
+			var sealed []byte
+			backupMust(t, tx.QueryRowContext(ctx, `SELECT transport FROM encrypted_media WHERE id = 'e2ee:m1'`).Scan(&sealed))
+			kept, err := mediaTransport.open(sealed)
+			backupMust(t, err)
+			if len(kept) == 0 || !bytes.Equal(kept, withoutThumbnail(kept)) {
+				t.Error("the video came with its still, or not at all")
+			}
+		})
+	}
+}
+
+// Imports messages as importPage does, with something happening between their being planned and written.
+func importWith(t *testing.T, a *adapter, messages []backupMessage, between func()) backupSections {
+	t.Helper()
+	ctx := context.Background()
+	var sections backupSections
+	for index := range messages {
+		if m := &messages[index]; a.chats.expiresOnImport(m) {
+			media, attachments := a.chats.withholdPictures(m)
+			sections.Media.Skipped += media
+			sections.Attachments.Skipped += attachments
+		}
+	}
+	plans, err := planImport(ctx, a.kept.db, messages)
+	backupMust(t, err)
+	between()
+	tx, err := a.kept.db.BeginTx(ctx, nil)
+	backupMust(t, err)
+	for _, plan := range plans {
+		backupMust(t, a.importMessage(ctx, tx, plan, &sections))
+	}
+	backupMust(t, tx.Commit())
+	return sections
 }
 
 // What 0.1.545 marked can't be told from what expires, so nothing it wrote down counts: not its table, and not a backup.
