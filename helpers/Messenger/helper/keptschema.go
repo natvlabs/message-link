@@ -147,7 +147,7 @@ var (
 	// (no media), each id such a picture had, and an attachment a limit named before its message was known (no message).
 	// Apart from the messages and never taken out with them: the server can still hold a copy, and a row can bring the
 	// photo back without its limit. What a build from before the table keeps of one goes at the next start with it.
-	keptExpiring = keptTable{name: "expiring_photo", columns: []keptColumn{
+	keptExpiring = keptTable{name: "photo_limit", columns: []keptColumn{
 		{name: "message", decl: "TEXT NOT NULL"},
 		{name: "media", decl: "TEXT NOT NULL"},
 	}, key: "PRIMARY KEY (message, media)"}
@@ -178,6 +178,8 @@ var (
 	// taken-back message's forget and a backup import's deletions look rows up by; without them each was a scan of the
 	// whole table, run under the store lock.
 	keptExtras = []string{
+		// What 0.1.545 took to expire. Ordinary photos are among it, and nothing tells them apart.
+		`DROP TABLE IF EXISTS expiring_photo`,
 		receiptWatermarkTable, receiptWaitingTable,
 		`CREATE INDEX IF NOT EXISTS message_thread_at ON encrypted_message(thread, at)`,
 		`CREATE INDEX IF NOT EXISTS media_thread_at ON encrypted_media(thread, at)`,

@@ -390,27 +390,33 @@ again. Muted conversations, relay outages and server clock differences can affec
   Encrypted directions and restored display fields lack that evidence. Each chunk must identify the same
   download. A thumbnail or an incomplete client read never adds a copy.
 - An expiring Messenger photo can be looked at but isn't saved on the server once its limit is known: not in the picture
-  cache, not as an address or key in the helper's store, not with a saved message, not in a new backup (`expiry.go`).
-  Read in the code and tested with invented rows, never seen with a real expiring photo.
+  cache, not as an address or key in the helper's store, not with a saved message, not in a new backup of Messenger's
+  history (`expiry.go`). Read in the code and tested with invented rows, never seen with a real expiring photo.
+  - **Copies from before the limit was known stay** (`removesKept`). 0.1.545 deleted them and was withdrawn within
+    minutes, in January 2027, after it marked 50 messages in 18 conversations. All were `reason=address`, which then
+    covered `UnknownExpirationTimestamp`, an ephemeral type and an unreadable value on the address row. The first is the
+    likely one: it sits among the columns of the link's own expiry. The signs on the message, its attachment and its
+    conversation are looked at before those and fired for none. Removal stays off until `photo expires` has been seen
+    for photos that really expire and for no others.
   - **Every picture of the message goes**, not only photos: smaller copies, a video's still, stickers, GIFs and the
     pictures of cards, which can't be told from a photo in every form. A card keeps its words and its link. A video's
     or file's own address or key stays as before, and the server keeps the file itself only on proof that it lasts.
-  - **Signs of expiry:** an expiry or ephemeral type on the message, its attachment, its address row or a shared card,
-    a conversation in disappearing mode, and the timer an encrypted message carries. A limit the helper can't read
-    counts as one. A disappearing conversation's photos from before the mode was turned on stay, if Facebook gives a
-    readable start.
+  - **Signs of expiry:** an expiry or ephemeral type on the message, its attachment or a shared card, an ephemeral type
+    on its address row (`reason=type`), a conversation in disappearing mode, and the timer an encrypted message carries.
+    A limit the helper can't read counts as one. `UnknownExpirationTimestamp` isn't a sign, but a video or file that has
+    it isn't kept, because those need proof that they last. A disappearing conversation's photos from before the mode was
+    turned on stay, if Facebook gives a readable start.
   - **No sign means ordinary.** A restored message has no limit fields, so asking for proof, as videos do, would stop
     every photo from being kept after a restart. A known limit is instead written down by ID and for good
-    (`expiring_photo`), even before its message comes, so the photo can't come back as an ordinary one under another
+    (`photo_limit`), even before its message comes, so the photo can't come back as an ordinary one under another
     row or conversation.
-  - **A limit that comes late** removes the stored address or key, and the helper names every ID the photo had to the
-    server (`mediaExpired`), which deletes its copies. Both try again until it works. A download under way isn't kept.
-  - **Every start** names all those IDs again, and a backup carries them, because a restored backup can bring a copy
-    back.
-  - **Backups:** a finished one isn't changed, so a saved photo whose limit came after it was written stays in that file
-    until the file is pruned. Restored, the copy goes once Messenger is signed in, if the backup's own list or this
-    server's helper knows the limit. If neither does, as with a backup from before this rule, it goes only if Facebook
-    gives the limit again.
+  - **A limit that comes late** stops new copies. With removal on, it also takes out the stored address or key, and the
+    helper names every ID the photo had to the server (`mediaExpired`), which deletes its copies. Both try again until it
+    works. A download still being read isn't kept either way.
+  - **Every start**, with removal on, names all those IDs again, because a restored backup can bring a copy back.
+  - **Backups** carry the known limits (`limits`) and leave the pictures of those messages out of Messenger's history,
+    also where the server still has them. A photo copied with a saved message stays in the server's backup. What 0.1.545
+    marked, in its store (`expiring_photo`) or a backup (`expires`, `expiring`), isn't read.
   - **Other gaps:** encrypted photos that came before the ordinary connection said the conversation disappears keep
     their keys, because each came with its own word on that. An expiring encrypted file that names no type is taken
     for a picture, so it can't be reopened after the helper restarts. A photo is known by its ID, so if
@@ -421,7 +427,7 @@ again. Muted conversations, relay outages and server clock differences can affec
   - Reopening one downloads it again while the helper holds its address. An encrypted one can't be reopened after the
     helper restarts, because its key was never written down. A message with nothing else in it then no longer shows.
   - The server doesn't prepare one ahead (`media_expiring`). The log line `photo expires` gives the sign as `reason=`.
-    Many of these for ordinary photos would mean Facebook sets one of the fields on them too.
+    Many of these for ordinary photos mean Facebook sets one of the fields on them too, as it did in 0.1.545.
 
 ### Measurements
 

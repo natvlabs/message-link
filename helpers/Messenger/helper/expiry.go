@@ -28,7 +28,7 @@ import (
 //
 // The mark belongs to the message's id (store.expiring), whatever rows, copies or conversations it goes through and
 // whether or not it is here yet. It is never cleared: a later row without the limit, a resend or the chat's timer being
-// turned off doesn't change what the message was sent under. It is written down (expiring_photo) with every id its
+// turned off doesn't change what the message was sent under. It is written down (photo_limit) with every id its
 // pictures had, and never taken out, so what was once known to expire can't come back as ordinary after a restart. The
 // server hears those ids again at every start: a copy can be there from a delete that failed or a backup put back.
 //
@@ -37,13 +37,19 @@ import (
 // is known against is kept. On a message that expires every picture goes, not only photos: a sticker, a GIF or a card
 // can't be told from one in every form they come in.
 
+// Whether a limit also takes away what was kept before it was known: the addresses and keys in messages.db and, by
+// mediaExpired, the server's copies. Off, a limit only stops new ones. 0.1.545 had it on, took a field Facebook sets on
+// ordinary photos for a limit and deleted their copies within seconds. It stays off until `photo expires` lines have been
+// seen for photos that really expire and for no others (docs/PROVIDERS.md). Tests turn it on.
+var removesKept = false
+
 // The columns of a row that limit what it describes. A value the decoder can't fit in its field stays among the row's
 // unrecognized ones, by position.
 var (
 	messageLimits    = columnsOf[table.LSInsertMessage]("EphemeralDurationInSec", "MsUntilExpirationTs", "EphemeralExpirationTs")
 	replacedLimits   = columnsOf[table.LSDeleteThenInsertMessage]("EphemeralDurationInSec", "MsUntilExpirationTs", "EphemeralExpirationTs")
-	attachmentLimits = columnsOf[table.LSInsertAttachment]("EphemeralMediaState", "EphemeralMediaViewMode", "TargetExpiryTimestampMs", "UnknownExpirationTimestamp", "AttachmentType")
-	blobLimits       = columnsOf[table.LSInsertBlobAttachment]("UnknownExpirationTimestamp", "AttachmentType")
+	attachmentLimits = columnsOf[table.LSInsertAttachment]("EphemeralMediaState", "EphemeralMediaViewMode", "TargetExpiryTimestampMs", "AttachmentType")
+	blobLimits       = columnsOf[table.LSInsertBlobAttachment]("AttachmentType")
 	cardLimits       = columnsOf[table.LSInsertXmaAttachment]("TargetExpiryTimestampMs", "AttachmentType")
 	threadLimits     = columnsOf[table.LSDeleteThenInsertThread]("IsDisappearingMode", "DisappearingSettingTtl")
 	updatedLimits    = columnsOf[table.LSUpdateOrInsertThread]("IsDisappearingMode", "DisappearingSettingTtl")
@@ -89,15 +95,15 @@ func vanishingType(kind table.AttachmentType) bool {
 }
 
 // Whether an attachment's row limits it. Only the exact permanent values don't: a value this build doesn't know does.
+// UnknownExpirationTimestamp, here and on the address row, is not one: Facebook sets it for ordinary photos.
 func attachmentExpires(row *table.LSInsertAttachment) bool {
 	return row.EphemeralMediaState != table.EphemeralMediaStatePermanent || row.EphemeralMediaViewMode != table.EphemeralMediaPermanent ||
-		row.TargetExpiryTimestampMs != 0 || row.UnknownExpirationTimestamp != 0 || vanishingType(row.AttachmentType) ||
-		unreadLimit(row.Unrecognized, attachmentLimits)
+		row.TargetExpiryTimestampMs != 0 || vanishingType(row.AttachmentType) || unreadLimit(row.Unrecognized, attachmentLimits)
 }
 
 // Whether the row that carries a photo's or a video's address limits it.
 func blobExpires(row *table.LSInsertBlobAttachment) bool {
-	return vanishingType(row.AttachmentType) || row.UnknownExpirationTimestamp != 0 || unreadLimit(row.Unrecognized, blobLimits)
+	return vanishingType(row.AttachmentType) || unreadLimit(row.Unrecognized, blobLimits)
 }
 
 // Whether a shared card stands for something that expires, such as a story.
@@ -632,12 +638,12 @@ func (m *messageStore) rememberExpiresOn(ctx context.Context, on *sql.Tx, id str
 }
 
 func rememberExpiringOn(ctx context.Context, on *sql.Tx, known expiringPhoto) error {
-	_, err := on.ExecContext(ctx, `INSERT OR IGNORE INTO expiring_photo (message, media) VALUES (?, ?)`, known.Message, known.Media)
+	_, err := on.ExecContext(ctx, `INSERT OR IGNORE INTO photo_limit (message, media) VALUES (?, ?)`, known.Message, known.Media)
 	return err
 }
 
 func (m *messageStore) restoreExpiring(ctx context.Context, into *store) {
-	rows, err := m.db.QueryContext(ctx, `SELECT message, media, 0 FROM expiring_photo UNION ALL SELECT '', id, 1 FROM gif_video`)
+	rows, err := m.db.QueryContext(ctx, `SELECT message, media, 0 FROM photo_limit UNION ALL SELECT '', id, 1 FROM gif_video`)
 	if err != nil {
 		logf("what expires could not be read")
 		return
@@ -661,9 +667,9 @@ func (m *messageStore) restoreExpiring(ctx context.Context, into *store) {
 }
 
 // Marks a message in the store, whether or not it is there yet, and takes the pictures out of the files and the share
-// kept with it.
+// kept with it (removesKept).
 func markExpiresOn(ctx context.Context, on *sql.Tx, id string) error {
-	if err := rememberExpiringOn(ctx, on, expiringPhoto{Message: id}); err != nil {
+	if err := rememberExpiringOn(ctx, on, expiringPhoto{Message: id}); err != nil || !removesKept {
 		return err
 	}
 	if err := stripThumbnailsOn(ctx, on, id); err != nil {
@@ -696,7 +702,7 @@ func markExpiresOn(ctx context.Context, on *sql.Tx, id string) error {
 // marked with. Each row says itself what it is: what memory lacks can be a video or a file that a restore never got to.
 // One that can't be read names nothing and stays.
 func stripPicturesOn(ctx context.Context, on *sql.Tx, gone expiredPhotos) error {
-	const ofMessage = `WHERE message = ? OR id IN (SELECT media FROM expiring_photo WHERE message = ?)`
+	const ofMessage = `WHERE message = ? OR id IN (SELECT media FROM photo_limit WHERE message = ?)`
 	args := []any{gone.message, gone.message}
 	attachments, files := slices.Clone(gone.pictures), slices.Clone(gone.pictures)
 	var left []*attachment
@@ -798,7 +804,8 @@ func (m *messageStore) rememberGIFs(ctx context.Context, ids []string) error {
 	return tx.Commit()
 }
 
-// Takes what was kept of these messages' pictures before their limit was known out of the store, and marks them there.
+// Marks these messages in the store, and takes what was kept of their pictures before the limit was known out of it
+// (removesKept).
 func (m *messageStore) dropExpired(ctx context.Context, photos []expiredPhotos) error {
 	if m == nil || len(photos) == 0 {
 		return nil
@@ -824,7 +831,7 @@ func (m *messageStore) dropExpired(ctx context.Context, photos []expiredPhotos) 
 				err = rememberExpiringOn(ctx, tx, expiringPhoto{Message: gone.message, Media: id})
 			}
 		}
-		if err == nil {
+		if err == nil && removesKept {
 			err = stripPicturesOn(ctx, tx, gone)
 		}
 	}
@@ -868,6 +875,10 @@ func (a *adapter) withholdPhotos(ctx context.Context) {
 		}
 	}
 	if len(ids) == 0 || a.out == nil || a.offline {
+		return
+	}
+	if !removesKept {
+		logf("expiring photos known, kept copies left messages=%d ids=%d", len(photos), len(ids))
 		return
 	}
 	logf("expiring photos named to the server messages=%d ids=%d", len(photos), len(ids))

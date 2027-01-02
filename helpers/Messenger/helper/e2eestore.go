@@ -113,7 +113,7 @@ func (m *messageStore) rememberAttachments(ctx context.Context, thread int64, me
 	if m == nil {
 		return
 	}
-	m.rememberAttachmentsOn(ctx, m.db, thread, messageID, items, previews)
+	m.rememberAttachmentsOn(ctx, m.db, thread, messageID, items, previews, false)
 }
 
 // A database file as the SQLite URI every store here is opened by. SQLite ends a URI's path at '?' or '#' and decodes
@@ -329,10 +329,18 @@ func truncateLog(ctx context.Context, db *sql.DB) error {
 }
 
 // The attachments a message carries, written down beside it. Nothing is downloaded here: what is kept is what the row
-// said, so the message still draws as a picture after a restart instead of vanishing.
-func (m *messageStore) rememberAttachmentsOn(ctx context.Context, on execer, thread int64, messageID string, items []*attachment, previews map[string]string) {
+// said, so the message still draws as a picture after a restart instead of vanishing. What comes of a message that expires
+// is without its pictures, so one already kept stays as it is.
+func (m *messageStore) rememberAttachmentsOn(ctx context.Context, on execer, thread int64, messageID string, items []*attachment, previews map[string]string, expires bool) {
 	if m == nil || len(items) == 0 {
 		return
+	}
+	onConflict := `UPDATE SET
+			   thread = CASE WHEN message_attachment.message = excluded.message THEN excluded.thread ELSE message_attachment.thread END,
+			   source = excluded.source, preview = excluded.preview,
+			   playable = excluded.playable, previewSource = excluded.previewSource, link = excluded.link, description = excluded.description, actionTitle = excluded.actionTitle`
+	if expires {
+		onConflict = "NOTHING"
 	}
 	for _, item := range items {
 		sealed, err := attachmentTexts.seal(item.name, item.mime, item.source, item.preview, item.playable, previews[item.preview], item.link, item.description, item.actionTitle)
@@ -343,10 +351,7 @@ func (m *messageStore) rememberAttachmentsOn(ctx context.Context, on execer, thr
 		_, err = on.ExecContext(ctx,
 			`INSERT INTO message_attachment (id, message, thread, name, mime, size, width, height, video, animated, source, preview, playable, previewSource, link, description, actionTitle)
 			 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM deleted_message WHERE id = ?)
-			 ON CONFLICT(id) DO UPDATE SET
-			   thread = CASE WHEN message_attachment.message = excluded.message THEN excluded.thread ELSE message_attachment.thread END,
-			   source = excluded.source, preview = excluded.preview,
-			   playable = excluded.playable, previewSource = excluded.previewSource, link = excluded.link, description = excluded.description, actionTitle = excluded.actionTitle`,
+			 ON CONFLICT(id) DO `+onConflict,
 			item.id, messageID, thread, sealed[0], sealed[1], item.size, item.width, item.height,
 			item.video, item.animated, sealed[2], sealed[3], sealed[4], sealed[5], sealed[6], sealed[7], sealed[8], messageID)
 		if err != nil {
@@ -877,7 +882,7 @@ func (a *adapter) keepMessages(ctx context.Context, touched *changes) (cost keep
 			// The pictures too, not only the words. A message whose attachment is not kept comes back as a row with
 			// nothing in it and is dropped from its conversation altogether.
 			if items, previews := a.chats.attachmentsOf(id); len(items) > 0 {
-				kept.rememberAttachmentsOn(ctx, tx, key, id, items, previews)
+				kept.rememberAttachmentsOn(ctx, tx, key, id, items, previews, a.chats.messageExpiring(id))
 			}
 		}
 	}

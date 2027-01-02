@@ -22,5 +22,5 @@ func (m *messageStore) rememberMedia(ctx context.Context, thread int64, messageI
 }
 
 func (m *messageStore) rememberShare(ctx context.Context, messageID string, content *waArmadilloXMA.ExtendedContentMessage) {
-	m.rememberShareOn(ctx, m.db, messageID, content)
+	m.rememberShareOn(ctx, m.db, messageID, content, false)
 }

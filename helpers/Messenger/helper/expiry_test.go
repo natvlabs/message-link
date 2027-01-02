@@ -44,6 +44,13 @@ func expiryAdapter(t *testing.T) (*adapter, *bytes.Buffer, *atomic.Int32) {
 	return a, events, requests
 }
 
+// Has a limit take away what was kept before it was known, which the app does not do yet (removesKept).
+func removing(t *testing.T) {
+	t.Helper()
+	removesKept = true
+	t.Cleanup(func() { removesKept = false })
+}
+
 // One photo with a smaller copy, in an ordinary conversation.
 func expiryRows() *table.LSTable {
 	return &table.LSTable{
@@ -96,7 +103,6 @@ var photoLimits = map[string]func(*table.LSTable){
 	"ephemeral type": func(r *table.LSTable) {
 		r.LSInsertBlobAttachment[0].AttachmentType = table.AttachmentTypeEphemeralImage
 	},
-	"unnamed expiry":    func(r *table.LSTable) { r.LSInsertBlobAttachment[0].UnknownExpirationTimestamp = 99_000 },
 	"view once":         func(r *table.LSTable) { r.LSInsertAttachment = limitRow() },
 	"disappearing chat": func(r *table.LSTable) { r.LSDeleteThenInsertThread[0].IsDisappearingMode = true },
 	"chat with a timer": func(r *table.LSTable) { r.LSDeleteThenInsertThread[0].DisappearingSettingTtl = 3600 },
@@ -129,7 +135,7 @@ var photoLimits = map[string]func(*table.LSTable){
 	"unread attachment limit": func(r *table.LSTable) {
 		r.LSInsertAttachment = []*table.LSInsertAttachment{{AttachmentFbid: "photo", EphemeralMediaViewMode: table.EphemeralMediaPermanent, Unrecognized: map[int]any{114: "x"}}}
 	},
-	"unread address limit": func(r *table.LSTable) { r.LSInsertBlobAttachment[0].Unrecognized = map[int]any{12: "x"} },
+	"unread address limit": func(r *table.LSTable) { r.LSInsertBlobAttachment[0].Unrecognized = map[int]any{29: "x"} },
 	"unread card limit": func(r *table.LSTable) {
 		r.LSInsertXmaAttachment = []*table.LSInsertXmaAttachment{{ThreadKey: 7, MessageId: "m1", Unrecognized: map[int]any{118: "x"}}}
 	},
@@ -221,6 +227,7 @@ var lateLimits = map[string]func() *table.LSTable{
 }
 
 func TestALateLimitTakesAwayWhatWasKept(t *testing.T) {
+	removing(t)
 	ctx := context.Background()
 	for name, late := range lateLimits {
 		t.Run(name, func(t *testing.T) {
@@ -304,6 +311,7 @@ func TestAnExpiringPhotoIsNeverRestoredAsOrdinary(t *testing.T) {
 
 // What a build without the mark wrote for it goes at the next start with it, and the server hears of it.
 func TestARestartRemovesWhatAnOlderBuildKept(t *testing.T) {
+	removing(t)
 	ctx := context.Background()
 	a, events, _ := expiryAdapter(t)
 	rows := expiryRows()
@@ -443,6 +451,7 @@ func TestNoPictureOfAnExpiringMessageIsKept(t *testing.T) {
 		"card limited by another row": {card(), {LSInsertAttachment: []*table.LSInsertAttachment{{MessageId: "m1"}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			removing(t)
 			a, events, _ := expiryAdapter(t)
 			for _, rows := range batches {
 				a.applyTable(ctx, rows)
@@ -561,6 +570,10 @@ func TestTheMarkOutlivesTheRowsThatSaidIt(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			// Both had kept the photo before the limit was known.
+			if name == "a stop halfway" || name == "a pairing with a disappearing chat" {
+				removing(t)
+			}
 			a, _, _ := expiryAdapter(t)
 			step(a)
 			if servedToKeep(t, a, "photo") || storedAddresses(t, a) != 0 {
@@ -572,6 +585,7 @@ func TestTheMarkOutlivesTheRowsThatSaidIt(t *testing.T) {
 
 // The server may hold a copy under an id a later row no longer names.
 func TestALateLimitNamesEveryIdThePhotoHad(t *testing.T) {
+	removing(t)
 	ctx := context.Background()
 	a, events, _ := expiryAdapter(t)
 	a.applyTable(ctx, expiryRows())
@@ -599,6 +613,7 @@ func TestALateLimitNamesEveryIdThePhotoHad(t *testing.T) {
 
 // A copy can be on the server from a delete that failed or a backup put back, so each start names every id again.
 func TestEveryStartNamesWhatExpires(t *testing.T) {
+	removing(t)
 	ctx := context.Background()
 	a, events, _ := expiryAdapter(t)
 	rows := expiryRows()
@@ -631,6 +646,7 @@ func TestEveryStartNamesWhatExpires(t *testing.T) {
 
 // A video can come with its still alone first, which is then a picture under the video's own id. Its clip comes later.
 func TestAStillIsNamedOnceItsVideoPlays(t *testing.T) {
+	removing(t)
 	ctx := context.Background()
 	video := func(playable string) *table.LSTable {
 		rows := expiryRows()
@@ -666,10 +682,11 @@ func TestAStillIsNamedOnceItsVideoPlays(t *testing.T) {
 // What is stored of a message that expires goes by its rows, whether memory holds them or not, and by memory where a row
 // was written before Facebook said what it is.
 func TestEveryStoredPictureOfAnExpiringMessageGoes(t *testing.T) {
+	removing(t)
 	ctx := context.Background()
 	limit := &table.LSTable{LSInsertAttachment: []*table.LSInsertAttachment{{MessageId: "m1", TargetExpiryTimestampMs: 1}}}
 	keep := func(a *adapter, message string, item *attachment) {
-		a.kept.rememberAttachmentsOn(ctx, a.kept.db, 7, message, []*attachment{item}, nil)
+		a.kept.rememberAttachmentsOn(ctx, a.kept.db, 7, message, []*attachment{item}, nil, false)
 	}
 	const address = "https://scontent.xx.fbcdn.net/stored"
 	video := func(clip string) *table.LSTable {
@@ -909,6 +926,7 @@ func TestAFlaggedCardComingAgainChangesNothing(t *testing.T) {
 // A restore can stop halfway, as when the login beside it fails. What it didn't get to read is no picture for that, and a
 // video or a file is only gone for good.
 func TestAnUnfinishedRestoreTakesNoVideo(t *testing.T) {
+	removing(t)
 	ctx := context.Background()
 	a, _, _ := expiryAdapter(t)
 	rows := expiryRows()
@@ -954,6 +972,7 @@ func TestAnUnfinishedRestoreTakesNoVideo(t *testing.T) {
 
 // A store that fails to let a photo go is asked until it does, and a request that was given up doesn't stop it.
 func TestAPhotoIsLetGoHoweverItGoes(t *testing.T) {
+	removing(t)
 	previous := forgetRetryDelay
 	forgetRetryDelay = 10 * time.Millisecond
 	t.Cleanup(func() { forgetRetryDelay = previous })
@@ -989,6 +1008,7 @@ func TestAPhotoIsLetGoHoweverItGoes(t *testing.T) {
 
 // A video goes on being judged by its own rule. Its still is a picture, and leaves with the message.
 func TestAnExpiringVideosStillIsNotKept(t *testing.T) {
+	removing(t)
 	ctx := context.Background()
 	a, events, _ := expiryAdapter(t)
 	rows := expiryRows()
@@ -1219,6 +1239,7 @@ func TestAnEncryptedVideosStillIsNotWrittenDown(t *testing.T) {
 
 // An older build kept a video's still inside its directions. It goes when the limit comes, and the directions stay.
 func TestALateLimitTakesAStillOutOfWhatAnOlderBuildKept(t *testing.T) {
+	removing(t)
 	ctx := context.Background()
 	transport := carrier("/synthetic", "video/mp4", 7)
 	transport.Ancillary.Thumbnail = &waMediaTransport.WAMediaTransport_Ancillary_Thumbnail{JPEGThumbnail: []byte("synthetic still")}
@@ -1245,13 +1266,14 @@ func TestALateLimitTakesAStillOutOfWhatAnOlderBuildKept(t *testing.T) {
 
 // What an older build kept of a share that says itself that it expires, in its store or in a backup from it.
 func TestAnOlderBuildsExpiringShareLosesItsPictures(t *testing.T) {
+	removing(t)
 	ctx := context.Background()
 	older, _, _ := expiryAdapter(t)
 	share := retainedShareFixture(t)
 	items, text := encryptedShare(share, "1")
 	older.addEncrypted(older.kept, author{9, 9}, arrival{id: "1", text: text, at: 1000, timer: timerOff, share: share, files: items})
 	share.TargetExpiringAtSec = proto.Int64(99)
-	older.kept.rememberShareOn(ctx, older.kept.db, "1", share)
+	older.kept.rememberShareOn(ctx, older.kept.db, "1", share, false)
 	pages := exportAll(t, older)
 	// A limit this build can't read is one all the same.
 	share.TargetExpiringAtSec = nil
@@ -1314,6 +1336,9 @@ func TestAnExpiringSharesPicturesAreNotKept(t *testing.T) {
 		"limited late": func(a *adapter) { add(a, timerOff, nil); add(a, timerOn, nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
+			if name == "limited late" {
+				removing(t)
+			}
 			a, _, _ := expiryAdapter(t)
 			limit(a)
 			if bytes.Contains(payload(a), []byte("listing.jpg")) {
@@ -1373,6 +1398,7 @@ func TestAChatRowCoversEncryptedPhotosFromThenOn(t *testing.T) {
 
 // A backup carries that a photo expires and nothing to fetch it by, whichever end knows it.
 func TestABackupNeverCarriesAnExpiringPhoto(t *testing.T) {
+	removing(t)
 	ctx := context.Background()
 	limited := expiryRows()
 	limited.LSUpsertMessage[0].EphemeralDurationInSec = 60
@@ -1509,13 +1535,14 @@ func TestALimitDuringAnExportIsHeeded(t *testing.T) {
 	backupMust(t, err)
 	raw, err := json.Marshal(page)
 	backupMust(t, err)
-	if bytes.Contains(raw, []byte("fbcdn.net")) || !bytes.Contains(raw, []byte(`"expires":true`)) {
+	if bytes.Contains(raw, []byte("fbcdn.net")) || !bytes.Contains(raw, []byte(`"limited":true`)) {
 		t.Fatal("the export carries the photo")
 	}
 }
 
 // One that comes once its message has been handed out is in the list at the end, which goes out in pages too.
 func TestABackupEndsWithAllThatExpires(t *testing.T) {
+	removing(t)
 	ctx := context.Background()
 	source, _, _ := expiryAdapter(t)
 	source.applyTable(ctx, expiryRows())
@@ -1584,6 +1611,7 @@ func TestABackupEndsWithAllThatExpires(t *testing.T) {
 // The server restored beside a backup can hold a saved copy of a picture the import itself leaves out, so its ids are
 // named. Of a message the import refuses nothing is taken.
 func TestAnImportNamesThePicturesItLeavesOut(t *testing.T) {
+	removing(t)
 	ctx := context.Background()
 	older, _, _ := expiryAdapter(t)
 	older.applyTable(ctx, expiryRows())

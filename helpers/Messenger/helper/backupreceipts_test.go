@@ -176,7 +176,7 @@ func TestBackupAccountsForEveryStoreTable(t *testing.T) {
 	a, _ := backupAdapter(t, t.TempDir(), backupViewer)
 	carried := map[string]bool{"thread_contact": true, "thread_identity": true, "thread_mapping": true, "deleted_message": true,
 		"encrypted_message": true, "encrypted_media": true, "encrypted_share": true, "message_attachment": true,
-		"encrypted_reaction": true, "receipt_watermark": true, "expiring_photo": true, "gif_video": true}
+		"encrypted_reaction": true, "receipt_watermark": true, "photo_limit": true, "gif_video": true}
 	// store_owner says whose store it is and is checked, not carried; receipt_waiting names messages this computer
 	// never had, and so does early_unsend; archived_v3 holds the archive walk's markers, made when the first walk ends; vacuum_owed says this
 	// file still has to be rebuilt.

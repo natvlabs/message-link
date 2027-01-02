@@ -65,7 +65,7 @@ import (
 //	                                "preview", "playable", "previewSource", "link", "description", "actionTitle"}],
 //	               "reactions": [{"actor", "emoji"}]}],
 //	 "receipts":  [{"thread", "contact", "read", "readFrom", "readAt", "delivered"}],
-//	 "expiring":  [{"message", "media", "gif"}],
+//	 "limits":    [{"message", "media", "gif"}],
 //	 "next": the cursor for the following page, "" on the last,
 //	 "exported": the same counts as expected plus unreadable and oversized, on the last page only}
 //
@@ -77,9 +77,10 @@ import (
 // build that predates them ignores the section, as it does a message's "edits" (how many edits its words carry), and a
 // page written before "edits" was in it reads as none counted.
 //
-// A message marked "expires" comes without its pictures, and "expiring" is everything known to expire (expiry.go), by id
+// A message marked "limited" comes without its pictures, and "limits" is everything known to expire (expiry.go), by id
 // alone: the server backed up beside it can hold a copy. It is last and read from what is known by then, so a limit that
-// came during the export is in it.
+// came during the export is in it. 0.1.545 called them "expires" and "expiring" and had ordinary photos in both, so those
+// names are not read.
 //
 // Deliberately not in it: e2ee.db (the device identity and Signal sessions — restored anywhere else they clone this
 // computer's device), encrypted.on, the session and its cookies, the archive walk markers, the store's own rebuild
@@ -278,7 +279,7 @@ type backupMessage struct {
 	CardText    string `json:"cardText,omitempty"`
 	Notice      bool   `json:"notice,omitempty"`
 	// Its photos expire and are not here (expiry.go). A build without this reads the rest.
-	Expires     bool               `json:"expires,omitempty"`
+	Expires     bool               `json:"limited,omitempty"`
 	Media       []backupMedia      `json:"media,omitempty"`
 	Share       []byte             `json:"share,omitempty"`
 	Attachments []backupAttachment `json:"attachments,omitempty"`
@@ -345,7 +346,7 @@ type backupPageOut struct {
 	Deletions []json.RawMessage `json:"deletions,omitempty"`
 	Messages  []json.RawMessage `json:"messages,omitempty"`
 	Receipts  []json.RawMessage `json:"receipts,omitempty"`
-	Expiring  []json.RawMessage `json:"expiring,omitempty"`
+	Expiring  []json.RawMessage `json:"limits,omitempty"`
 	Next      string            `json:"next"`
 	Exported  *backupTally      `json:"exported,omitempty"`
 }
@@ -362,7 +363,7 @@ type backupPageIn struct {
 	Deletions []backupDeletion `json:"deletions"`
 	Messages  []backupMessage  `json:"messages"`
 	Receipts  []backupReceipt  `json:"receipts"`
-	Expiring  []expiringPhoto  `json:"expiring"`
+	Expiring  []expiringPhoto  `json:"limits"`
 }
 
 // One export or import step at a time, and the export in progress if there is one.

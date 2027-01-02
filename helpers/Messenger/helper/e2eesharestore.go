@@ -8,8 +8,9 @@ import (
 )
 
 // Retain the actual share schema, including fields a future decoder may understand. This stays in the same local
-// message database as the decoded message and its media directions; neither the payload nor its contents is logged.
-func (m *messageStore) rememberShareOn(ctx context.Context, on execer, messageID string, content *waArmadilloXMA.ExtendedContentMessage) {
+// message database as the decoded message and its media directions; neither the payload nor its contents is logged. Of a
+// message that expires only the words are, and one already kept stays as it is.
+func (m *messageStore) rememberShareOn(ctx context.Context, on execer, messageID string, content *waArmadilloXMA.ExtendedContentMessage, expires bool) {
 	if m == nil || messageID == "" || content == nil {
 		return
 	}
@@ -18,6 +19,13 @@ func (m *messageStore) rememberShareOn(ctx context.Context, on execer, messageID
 		logf("e2ee share could not be encoded for keeping")
 		return
 	}
+	onConflict := "UPDATE SET payload = excluded.payload"
+	if expires {
+		if payload = shareWithoutPictures(payload); payload == nil {
+			return
+		}
+		onConflict = "NOTHING"
+	}
 	payload, err = sharePayload.seal(payload)
 	if err != nil {
 		logf("e2ee share could not be protected for keeping")
@@ -25,7 +33,7 @@ func (m *messageStore) rememberShareOn(ctx context.Context, on execer, messageID
 	}
 	_, err = on.ExecContext(ctx, `INSERT INTO encrypted_share (message, payload)
 		SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM deleted_message WHERE id = ?)
-		ON CONFLICT(message) DO UPDATE SET payload = excluded.payload`, messageID, payload, messageID)
+		ON CONFLICT(message) DO `+onConflict, messageID, payload, messageID)
 	if err != nil {
 		logf("e2ee share could not be kept")
 	}

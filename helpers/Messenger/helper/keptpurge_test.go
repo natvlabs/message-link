@@ -105,7 +105,7 @@ func TestForgottenMessageLosesItsAttachments(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept.remember(ctx, 7, "m1", 1, "", "", 500, false)
-	kept.rememberAttachmentsOn(ctx, kept.db, 7, "m1", []*attachment{{id: "a1", name: "photo.jpg"}}, nil)
+	kept.rememberAttachmentsOn(ctx, kept.db, 7, "m1", []*attachment{{id: "a1", name: "photo.jpg"}}, nil, false)
 	if keptRows(t, kept, `SELECT COUNT(*) FROM message_attachment WHERE message = 'm1'`) != 1 {
 		t.Fatal("the attachment was not kept to begin with")
 	}
@@ -113,7 +113,7 @@ func TestForgottenMessageLosesItsAttachments(t *testing.T) {
 	if keptRows(t, kept, `SELECT COUNT(*) FROM message_attachment WHERE message = 'm1'`) != 0 {
 		t.Fatal("a taken-back message's attachment stayed on disk")
 	}
-	kept.rememberAttachmentsOn(ctx, kept.db, 7, "m1", []*attachment{{id: "a1", name: "photo.jpg"}}, nil)
+	kept.rememberAttachmentsOn(ctx, kept.db, 7, "m1", []*attachment{{id: "a1", name: "photo.jpg"}}, nil, false)
 	if keptRows(t, kept, `SELECT COUNT(*) FROM message_attachment WHERE message = 'm1'`) != 0 {
 		t.Fatal("a taken-back message's attachment was written again")
 	}
