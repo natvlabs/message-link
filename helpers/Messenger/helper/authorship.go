@@ -290,7 +290,7 @@ func (m *messageStore) keepArrival(ctx context.Context, by author, sent arrival,
 	if err != nil {
 		return err
 	}
-	m.rememberShareOn(ctx, tx, sent.id, sent.share)
+	m.rememberShareOn(ctx, tx, sent.id, sent.share, from.messageExpiring(sent.id))
 	for _, file := range sent.files {
 		if file.item != nil && from.keepsFile(sent.id, file.item) {
 			m.rememberMediaOn(ctx, tx, by.thread, sent.id, sent.at, file.item, file.held)

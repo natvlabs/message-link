@@ -34,6 +34,7 @@ internal static class MediaDownloadChecks
         await ExpiringPhotoIsNeverKeptAsync();
         await LateLimitRemovesTheCopyAsync();
         await ExpiringPhotoIsNotSavedWithItsMessageAsync();
+        await ALimitThatLeavesCopiesStopsNewOnesAsync();
         await AFailedRemovalIsTriedAgainAsync();
         await CompletedOriginalsAsync();
         await ClientCompletionAsync();
@@ -460,6 +461,30 @@ internal static class MediaDownloadChecks
         arriving.Release();
         Check(await Within(reading) is null, "messenger", "a photo limited on its way was given to be kept");
         Console.WriteLine("PASS A Messenger photo that vanishes is not saved with its message, and a copy saved before that was known goes");
+    }
+
+    // Until the helper also has copies removed, its word stops new ones: of a photo in the cache already, which is answered
+    // without asking the helper, and of one on its way.
+    private static async Task ALimitThatLeavesCopiesStopsNewOnesAsync()
+    {
+        await using var rig = await MediaDownloadRig.StartAsync("messenger");
+        await SaveAsync(rig, "m1", "saved");
+        foreach (var name in new[] { "cached", "other" }) await Within(rig.Media.ReadImageAsync(rig.Photo(name)));
+        await rig.IdleAsync();
+        var arriving = rig.Helper.HoldAt("arriving", 4);
+        var reading = rig.Media.ReadImageAsync(rig.Photo("arriving"));
+        await Within(arriving.Reached);
+        rig.Limit("saved", "cached", "arriving");
+        arriving.Release();
+        Check((await Within(reading)).SequenceEqual(File), "messenger", "the limit took a photo from who was opening it");
+        await rig.IdleAsync();
+        Check(!await rig.HeldAsync(rig.Photo("arriving")), "messenger", "a photo limited on its way was kept");
+
+        await SaveAsync(rig, "m2", "cached", "other");
+        Check(!await rig.Saved.HoldsAsync(rig.Photo("cached")) && await rig.Saved.HoldsAsync(rig.Photo("other")), "messenger", "the cached copy of a limited photo was saved with its message");
+        Check(await rig.HeldAsync(rig.Photo("cached")) && await rig.Saved.HoldsAsync(rig.Photo("saved")), "messenger", "a copy from before the limit went");
+        Check(!rig.Saved.Expires(MessageLink.Presentation.Services.SavedPhotos.PhotoKey(rig.Photo("saved"))), "messenger", "a backup would leave out the saved copy that stays");
+        Console.WriteLine("PASS A Messenger photo limited after it was cached or saved keeps those copies and gains no new one");
     }
 
     private static Task SaveAsync(MediaDownloadRig rig, string message, params string[] photos)

@@ -91,8 +91,8 @@ internal sealed partial class ServerBackupService : IServerBackup
     /// <summary>How long a scheduled backup waits for a Messenger signed in but not connected before it goes without
     /// that history.</summary>
     public TimeSpan MessengerPatience { get; init; } = TimeSpan.FromHours(12);
-    /// <summary>Whether the saved photo under this key is known to expire (<see cref="SavedPhotos.Expires"/>), which keeps
-    /// it out of a backup.</summary>
+    /// <summary>Whether the saved photo under this key is to go because it expires (<see cref="SavedPhotos.Expires"/>),
+    /// which keeps it out of a backup.</summary>
     public Func<string, bool>? PhotoExpires { get; init; }
 
     /// <summary>Raised (on a worker) with the new status whenever how the backup stands changes.</summary>

@@ -611,6 +611,7 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     {
         if (kind == "encrypted") { NoteEncryptedEvent(data); return; }
         if (kind == "mediaExpired") { _ = ForgetPicturesAsync(data); return; }
+        if (kind == "mediaLimited") { RefusePictures(data); return; }
         if (kind != "changed" || data.ValueKind != JsonValueKind.Object) return;
         // A new message, late identity, or deletion can arrive inside the list's freshness window.
         // Reading the cached summary here would retain a nameless/stale row until some later unrelated event.
@@ -638,15 +639,29 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     internal static TimeSpan ForgetRetry = TimeSpan.FromSeconds(1);
     private async Task ForgetPicturesAsync(JsonElement data)
     {
-        if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("ids", out var ids) || ids.ValueKind != JsonValueKind.Array) return;
-        var photos = ids.EnumerateArray().Select(id => id.GetString()).OfType<string>()
-            .Select(id => new MessageAttachment("", "img", "", null, false, false, false, Models.QualifyMedia(id))).ToArray();
-        // A GIF is kept as a picture or as the clip it plays as.
-        var keys = photos.SelectMany(photo => new[] { PlanOf(photo, MediaUse.Whole)?.Key, PlanOf(photo, MediaUse.Clip)?.Key }).OfType<string>().ToHashSet();
+        var (photos, keys) = PicturesNamed(data);
+        if (photos.Length == 0) return;
         // Begun together: each marks them before it waits for anything, and either may fail.
         await Task.WhenAll(
             UntilForgottenAsync("saved copies of expiring pictures", async () => savedPhotos is null ? 0 : (await savedPhotos.ForgetPhotosAsync(photos)).Photos),
             UntilForgottenAsync("expiring pictures", async () => mediaCache is null || tokens is null ? 0 : await MediaDownloads.Of(mediaCache).ForgetAsync(tokens, keys)));
+    }
+
+    // The same while the helper leaves the copies there are (removesKept): nothing new is kept of them.
+    private void RefusePictures(JsonElement data)
+    {
+        var (photos, keys) = PicturesNamed(data);
+        savedPhotos?.Refuse(photos);
+        if (mediaCache is not null) MediaDownloads.Of(mediaCache).Refuse(keys);
+    }
+
+    private (MessageAttachment[] Photos, HashSet<string> Keys) PicturesNamed(JsonElement data)
+    {
+        if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("ids", out var ids) || ids.ValueKind != JsonValueKind.Array) return ([], []);
+        var photos = ids.EnumerateArray().Select(id => id.GetString()).OfType<string>()
+            .Select(id => new MessageAttachment("", "img", "", null, false, false, false, Models.QualifyMedia(id))).ToArray();
+        // A GIF is kept as a picture or as the clip it plays as.
+        return (photos, photos.SelectMany(photo => new[] { PlanOf(photo, MediaUse.Whole)?.Key, PlanOf(photo, MediaUse.Clip)?.Key }).OfType<string>().ToHashSet());
     }
 
     private async Task UntilForgottenAsync(string what, Func<Task<int?>> forget)

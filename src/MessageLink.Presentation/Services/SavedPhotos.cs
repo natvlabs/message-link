@@ -22,8 +22,8 @@ namespace MessageLink.Presentation.Services;
 /// takes that account's copies.</para>
 /// <para>Photos only: the picture of a link card, a sticker, a GIF and a video's still are not kept, and nor is a Google
 /// photo the phone has not downloaded in full yet (its "original" would be a thumbnail). Nor a photo its service says
-/// expires: the message stays saved without it, and a copy kept before that was known goes
-/// (<see cref="ForgetPhotosAsync"/>).</para>
+/// expires: the message stays saved without it, and a copy kept before that was known stays
+/// (<see cref="Refuse"/>) or goes (<see cref="ForgetPhotosAsync"/>), as its service says.</para>
 /// </remarks>
 public sealed class SavedPhotos(ISavedPhotoStore store, Func<IMediaReader?> reader, Action<string>? log = null)
 {
@@ -39,6 +39,8 @@ public sealed class SavedPhotos(ISavedPhotoStore store, Func<IMediaReader?> read
     private readonly Dictionary<string, Work> pending = new(StringComparer.Ordinal);
     // Photos found to expire this run, under the lock on pending: one being read when that is said may not be written after.
     private readonly HashSet<string> refused = new(StringComparer.Ordinal);
+    // Those of them whose copies go too.
+    private readonly HashSet<string> removed = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim writes = new(1, 1);
     private int started, outstanding;
     private TaskCompletionSource idle = Completed();
@@ -126,12 +128,18 @@ public sealed class SavedPhotos(ISavedPhotoStore store, Func<IMediaReader?> read
         return change;
     }
 
+    /// <summary>Their service says these photos expire: none is kept from now on. A copy kept before stays.</summary>
+    public void Refuse(IReadOnlyCollection<MessageAttachment> photos)
+    {
+        lock (pending) refused.UnionWith(photos.Select(PhotoKey));
+    }
+
     /// <summary>Their service says these photos expire: every copy goes, and none of one being read now is kept. The saved
     /// messages stay.</summary>
     public async Task<SavedPhotoChange> ForgetPhotosAsync(IReadOnlyCollection<MessageAttachment> photos)
     {
         var keys = photos.Select(PhotoKey).ToHashSet(StringComparer.Ordinal);
-        lock (pending) refused.UnionWith(keys);
+        lock (pending) { refused.UnionWith(keys); removed.UnionWith(keys); }
         await writes.WaitAsync();
         SavedPhotoChange change;
         try { change = await store.RemoveAsync(keys); }
@@ -139,9 +147,11 @@ public sealed class SavedPhotos(ISavedPhotoStore store, Func<IMediaReader?> read
         if (change.Photos > 0) log?.Invoke($"saved photos forgotten reason=expires photos={change.Photos} kb={change.Bytes / 1024}");
         return change;
     }
-    /// <summary>Whether the photo under this <see cref="PhotoKey"/> was found to expire this run. Its copy can still be in
-    /// the store then, while removing it is tried again.</summary>
-    public bool Expires(string key) { lock (pending) return refused.Contains(key); }
+    /// <summary>Whether the copies of the photo under this <see cref="PhotoKey"/> were to go this run because it expires.
+    /// One can still be in the store then, while removing it is tried again.</summary>
+    public bool Expires(string key) { lock (pending) return removed.Contains(key); }
+
+    private bool Refused(string key) { lock (pending) return refused.Contains(key); }
 
     /// <summary>Settings > Storage: every kept copy goes and nothing is unsaved. A photo still being kept stops.</summary>
     public async Task<SavedPhotoChange> ClearAsync()
@@ -213,7 +223,7 @@ public sealed class SavedPhotos(ISavedPhotoStore store, Func<IMediaReader?> read
             try
             {
                 if (!Current(work)) break;
-                if (Expires(key)) { expiring++; continue; }
+                if (Refused(key)) { expiring++; continue; }
                 var result = await store.KeepAsync(work.Reference, key, work.Owner, data);
                 if (result.Kept) { kept++; bytes += data.Length; } else failed++;
                 evicted = new(evicted.References + result.Evicted.References, evicted.Photos + result.Evicted.Photos, evicted.Bytes + result.Evicted.Bytes);

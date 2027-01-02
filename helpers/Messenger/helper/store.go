@@ -181,16 +181,18 @@ type store struct {
 	expiring   map[string]bool
 	marked     map[string]string
 	restricted map[string]bool
-	withheld   map[string]bool
-	expired    []expiredPhotos
-	gifs       map[string]bool
-	flagged    []string
-	mu         sync.Mutex
-	self       int64
-	threads    map[int64]*thread
-	contacts   map[int64]string
-	pictures   map[int64]string
-	messages   map[int64]map[string]*message
+	// Attachments whose row has the unnamed expiry: no limit, and no proof either that a video lasts.
+	unproven map[string]bool
+	withheld map[string]bool
+	expired  []expiredPhotos
+	gifs     map[string]bool
+	flagged  []string
+	mu       sync.Mutex
+	self     int64
+	threads  map[int64]*thread
+	contacts map[int64]string
+	pictures map[int64]string
+	messages map[int64]map[string]*message
 	// latestMessageTimestampLocked's answer per conversation, so a restore that adds thousands of messages to one does not
 	// rescan it for each. Raised as messages arrive (heldLocked) and dropped whenever one is removed or replaced (staleLocked).
 	newest map[int64]int64
@@ -285,7 +287,7 @@ func (a *attachment) stillOnly() bool { return a.video && a.source != "" && a.pl
 
 func newStore() *store {
 	return &store{owners: map[string]string{}, mediaIDs: map[string][]string{}, expiring: map[string]bool{}, marked: map[string]string{}, gifs: map[string]bool{},
-		restricted: map[string]bool{}, withheld: map[string]bool{}, threads: map[int64]*thread{}, contacts: map[int64]string{}, pictures: map[int64]string{},
+		restricted: map[string]bool{}, unproven: map[string]bool{}, withheld: map[string]bool{}, threads: map[int64]*thread{}, contacts: map[int64]string{}, pictures: map[int64]string{},
 		messages: map[int64]map[string]*message{}, media: map[string]*attachment{}, attached: map[string][]*attachment{},
 		files: map[string]*secureMedia{}, shares: map[shareMessageKey]*shareRows{}, reactions: map[string]map[int64]string{}, fromStore: map[int64]bool{}, rev: map[int64]int{}, pages: map[int64]map[int64]bool{}, refreshTries: map[int64]map[int64]int{},
 		early: map[string]map[author]int64{}, sent: map[string]string{}, tried: map[int64]bool{}, hybrid: map[int64]int64{}, pairings: map[int64]int{}, unanswered: map[int64]bool{}}
@@ -1079,6 +1081,9 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 		if attachmentExpires(row) {
 			s.restrict(row.AttachmentFbid, row.MessageId)
 		}
+		if row.UnknownExpirationTimestamp != 0 && row.AttachmentFbid != "" {
+			s.unproven[row.AttachmentFbid] = true
+		}
 	}
 	// Photos, videos and files arrive as their own rows, after the message they belong to.
 	for _, row := range tbl.LSInsertBlobAttachment {
@@ -1102,7 +1107,7 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 			row.AttachmentType == table.AttachmentTypeEphemeralImage || row.AttachmentType == table.AttachmentTypeSticker ||
 			strings.HasPrefix(row.AttachmentMimeType, "image/")
 		if blobExpires(row) {
-			s.markExpiring(row.MessageId, "address")
+			s.markExpiring(row.MessageId, "type")
 		} else if known := s.threads[row.ThreadKey]; known != nil && known.expiresAt(row.TimestampMs) {
 			s.markExpiring(row.MessageId, "chat")
 		}
@@ -1220,7 +1225,7 @@ func (s *store) ordinaryOriginal(id, source string) *attachment {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a := s.media[id]
-	if a == nil || s.pictureExpires(id) || !a.original || a.animated || source == "" || source != a.source || (a.video && source != a.playable) || s.files[id] != nil {
+	if a == nil || s.pictureExpires(id) || s.unproven[id] || !a.original || a.animated || source == "" || source != a.source || (a.video && source != a.playable) || s.files[id] != nil {
 		return nil
 	}
 	t := s.threads[a.ownerThread]

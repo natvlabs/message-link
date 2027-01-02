@@ -65,7 +65,7 @@ import (
 //	                                "preview", "playable", "previewSource", "link", "description", "actionTitle"}],
 //	               "reactions": [{"actor", "emoji"}]}],
 //	 "receipts":  [{"thread", "contact", "read", "readFrom", "readAt", "delivered"}],
-//	 "expiring":  [{"message", "media", "gif"}],
+//	 "limits":    [{"message", "media", "gif"}],
 //	 "next": the cursor for the following page, "" on the last,
 //	 "exported": the same counts as expected plus unreadable and oversized, on the last page only}
 //
@@ -77,9 +77,10 @@ import (
 // build that predates them ignores the section, as it does a message's "edits" (how many edits its words carry), and a
 // page written before "edits" was in it reads as none counted.
 //
-// A message marked "expires" comes without its pictures, and "expiring" is everything known to expire (expiry.go), by id
+// A message marked "limited" comes without its pictures, and "limits" is everything known to expire (expiry.go), by id
 // alone: the server backed up beside it can hold a copy. It is last and read from what is known by then, so a limit that
-// came during the export is in it.
+// came during the export is in it. 0.1.545 called them "expires" and "expiring" and had ordinary photos in both, so those
+// names are not read.
 //
 // Deliberately not in it: e2ee.db (the device identity and Signal sessions — restored anywhere else they clone this
 // computer's device), encrypted.on, the session and its cookies, the archive walk markers, the store's own rebuild
@@ -278,7 +279,7 @@ type backupMessage struct {
 	CardText    string `json:"cardText,omitempty"`
 	Notice      bool   `json:"notice,omitempty"`
 	// Its photos expire and are not here (expiry.go). A build without this reads the rest.
-	Expires     bool               `json:"expires,omitempty"`
+	Expires     bool               `json:"limited,omitempty"`
 	Media       []backupMedia      `json:"media,omitempty"`
 	Share       []byte             `json:"share,omitempty"`
 	Attachments []backupAttachment `json:"attachments,omitempty"`
@@ -345,7 +346,7 @@ type backupPageOut struct {
 	Deletions []json.RawMessage `json:"deletions,omitempty"`
 	Messages  []json.RawMessage `json:"messages,omitempty"`
 	Receipts  []json.RawMessage `json:"receipts,omitempty"`
-	Expiring  []json.RawMessage `json:"expiring,omitempty"`
+	Expiring  []json.RawMessage `json:"limits,omitempty"`
 	Next      string            `json:"next"`
 	Exported  *backupTally      `json:"exported,omitempty"`
 }
@@ -362,7 +363,7 @@ type backupPageIn struct {
 	Deletions []backupDeletion `json:"deletions"`
 	Messages  []backupMessage  `json:"messages"`
 	Receipts  []backupReceipt  `json:"receipts"`
-	Expiring  []expiringPhoto  `json:"expiring"`
+	Expiring  []expiringPhoto  `json:"limits"`
 }
 
 // One export or import step at a time, and the export in progress if there is one.
@@ -1410,25 +1411,17 @@ func planImport(ctx context.Context, db *sql.DB, messages []backupMessage) ([]*i
 			if item.ID == "" || media[item.ID] {
 				continue
 			}
-			sealed, err := mediaTexts.seal(item.Name, item.Mime, item.Kind, item.Link)
-			if err != nil {
+			if plan.media[item.ID], err = item.seal(); err != nil {
 				return nil, err
 			}
-			transport, err := mediaTransport.seal(item.Transport)
-			if err != nil {
-				return nil, err
-			}
-			plan.media[item.ID] = append(sealed, transport)
 		}
 		for _, item := range m.Attachments {
 			if item.ID == "" || attachments[item.ID] {
 				continue
 			}
-			sealed, err := attachmentTexts.seal(item.Name, item.Mime, item.Source, item.Preview, item.Playable, item.PreviewSource, item.Link, item.Description, item.ActionTitle)
-			if err != nil {
+			if plan.attachments[item.ID], err = item.seal(); err != nil {
 				return nil, err
 			}
-			plan.attachments[item.ID] = sealed
 		}
 		if len(m.Share) > 0 && !shares[m.ID] {
 			if plan.share, err = sharePayload.seal(m.Share); err != nil {
@@ -1450,6 +1443,46 @@ func planImport(ctx context.Context, db *sql.DB, messages []backupMessage) ([]*i
 		}
 	}
 	return plans, nil
+}
+
+func (b *backupMedia) seal() ([][]byte, error) {
+	sealed, err := mediaTexts.seal(b.Name, b.Mime, b.Kind, b.Link)
+	if err != nil {
+		return nil, err
+	}
+	transport, err := mediaTransport.seal(b.Transport)
+	return append(sealed, transport), err
+}
+
+func (b *backupAttachment) seal() ([][]byte, error) {
+	return attachmentTexts.seal(b.Name, b.Mime, b.Source, b.Preview, b.Playable, b.PreviewSource, b.Link, b.Description, b.ActionTitle)
+}
+
+// Takes the pictures out of a limited message that is already planned, and seals what is left of its parts again. Most
+// went before the planning, and only what goes now is counted.
+func (p *importPlan) withholdPictures(from *store, sections *backupSections) (err error) {
+	m := p.message
+	media, attachments := from.withholdPictures(m)
+	sections.Media.Skipped += media
+	sections.Attachments.Skipped += attachments
+	for index := range m.Media {
+		if item := &m.Media[index]; p.media[item.ID] != nil {
+			if p.media[item.ID], err = item.seal(); err != nil {
+				return err
+			}
+		}
+	}
+	for index := range m.Attachments {
+		if item := &m.Attachments[index]; p.attachments[item.ID] != nil {
+			if p.attachments[item.ID], err = item.seal(); err != nil {
+				return err
+			}
+		}
+	}
+	if p.share != nil && len(m.Share) > 0 {
+		p.share, err = sharePayload.seal(m.Share)
+	}
+	return err
 }
 
 // Which of these ids the store already has, asked a few hundred at a time.
@@ -1545,6 +1578,16 @@ func (a *adapter) importMessage(ctx context.Context, tx *sql.Tx, plan *importPla
 		plan.state = planExisting
 		sections.Messages.Skipped++
 	}
+	// Asked again here, before anything of its pictures is written: the limit, or that a video is a GIF, can have come since
+	// the page was planned, and its conversation in this very page.
+	if plan.expires = a.chats.expiresOnImport(m); plan.expires {
+		if err := plan.withholdPictures(a.chats, sections); err != nil {
+			return err
+		}
+		if err := markExpiresOn(ctx, tx, m.ID); err != nil {
+			return err
+		}
+	}
 	for index := range m.Media {
 		item := &m.Media[index]
 		sealed, ok := plan.media[item.ID]
@@ -1604,12 +1647,6 @@ func (a *adapter) importMessage(ctx context.Context, tx *sql.Tx, plan *importPla
 			} else {
 				sections.Shares.Skipped++
 			}
-		}
-	}
-	// Asked again here: its conversation can have come in this very page. What that finds goes with withholdPhotos.
-	if plan.expires = a.chats.expiresOnImport(m); plan.expires {
-		if err := markExpiresOn(ctx, tx, m.ID); err != nil {
-			return err
 		}
 	}
 	for _, reaction := range m.Reactions {
