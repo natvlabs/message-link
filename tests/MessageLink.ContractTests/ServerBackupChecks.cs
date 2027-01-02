@@ -55,6 +55,7 @@ internal static partial class ServerBackupChecks
             await LargePhotosAsync(root);
             await PhotosForEarlierServersAsync(root);
             await PhotoTooLargeAsync(root);
+            await ExpiringPhotosAsync(root);
             await EmptyStoreAsync(root);
             await InUseAsync(root, made, written);
             await CheckInUseAsync(made, written);

@@ -9,9 +9,11 @@ namespace MessageLink.App.Services.Messenger;
 
 // Facebook Messenger: conversations, history, directory lookup and mutations go through the messenger-helper process
 // over a private pipe; MessagingRouter keeps their ids away from the Google helper.
-internal sealed partial class MessengerBackend(IStateProtector protector, ProviderAccountSlot? accountSlot = null, MessageLink.Storage.MediaDiskCache? mediaCache = null) : IChatReader, ILinkPreviewLoader, IMessageSender, IMediaReader, IAttachmentBackend, IAttachmentBatchBackend, IMessageActions, IMessageMutations, IRealtimeFeed, IDisposable, IAsyncDisposable
+internal sealed partial class MessengerBackend(IStateProtector protector, ProviderAccountSlot? accountSlot = null, MessageLink.Storage.MediaDiskCache? mediaCache = null,
+    [Microsoft.Extensions.DependencyInjection.FromKeyedServices(BackendServices.ServerTokensKey)] IAccessTokenStore? tokens = null, SavedPhotos? savedPhotos = null) : IChatReader, ILinkPreviewLoader, IMessageSender, IMediaReader, IAttachmentBackend, IAttachmentBatchBackend, IMessageActions, IMessageMutations, IRealtimeFeed, IDisposable, IAsyncDisposable
 {
     private string VideoAccount => MediaDownloads.VideoAccount("messenger", Slot.Key);
+    internal IAccessTokenStore? Tokens => tokens;
     internal ProviderAccountSlot Slot { get; } = accountSlot ?? ProviderAccountSlot.Legacy;
     internal MessengerAccountModels Models { get; } = new((accountSlot ?? ProviderAccountSlot.Legacy).Ids);
     public static string SessionPath => ProviderAccountSlot.Legacy.PathFor("Messenger", "session.protected");
@@ -608,6 +610,7 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
     internal void OnHelperEvent(string kind, JsonElement data)
     {
         if (kind == "encrypted") { NoteEncryptedEvent(data); return; }
+        if (kind == "mediaExpired") { _ = ForgetPicturesAsync(data); return; }
         if (kind != "changed" || data.ValueKind != JsonValueKind.Object) return;
         // A new message, late identity, or deletion can arrive inside the list's freshness window.
         // Reading the cached summary here would retain a nameless/stale row until some later unrelated event.
@@ -628,6 +631,44 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
             foreach (var id in gone.EnumerateArray().Select(item => item.GetString()).OfType<string>())
                 ForgetChat(id, received);
     }
+
+    // Photos the helper knows vanish (expiry.go), by media id, as it learns of each and all of them at its start. A copy
+    // can be here from before it knew, from an older build or from a restored backup, and one may be on its way. Tried
+    // until both places have let go of them, or this account closes: the helper's next start names them again.
+    internal static TimeSpan ForgetRetry = TimeSpan.FromSeconds(1);
+    private async Task ForgetPicturesAsync(JsonElement data)
+    {
+        if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("ids", out var ids) || ids.ValueKind != JsonValueKind.Array) return;
+        var photos = ids.EnumerateArray().Select(id => id.GetString()).OfType<string>()
+            .Select(id => new MessageAttachment("", "img", "", null, false, false, false, Models.QualifyMedia(id))).ToArray();
+        // A GIF is kept as a picture or as the clip it plays as.
+        var keys = photos.SelectMany(photo => new[] { PlanOf(photo, MediaUse.Whole)?.Key, PlanOf(photo, MediaUse.Clip)?.Key }).OfType<string>().ToHashSet();
+        // Begun together: each marks them before it waits for anything, and either may fail.
+        await Task.WhenAll(
+            UntilForgottenAsync("saved copies of expiring pictures", async () => savedPhotos is null ? 0 : (await savedPhotos.ForgetPhotosAsync(photos)).Photos),
+            UntilForgottenAsync("expiring pictures", async () => mediaCache is null || tokens is null ? 0 : await MediaDownloads.Of(mediaCache).ForgetAsync(tokens, keys)));
+    }
+
+    private async Task UntilForgottenAsync(string what, Func<Task<int?>> forget)
+    {
+        for (var (wait, tries) = (ForgetRetry, 1); ; wait = TimeSpan.FromTicks(Math.Min(wait.Ticks * 2, TimeSpan.TicksPerMinute)), tries++)
+        {
+            var why = "no_profile";
+            try
+            {
+                if (await forget() is { } removed)
+                {
+                    if (removed > 0 || tries > 1) MessengerLog.Write($"{what} removed={removed} tries={tries}");
+                    return;
+                }
+            }
+            catch (Exception failure) { why = failure.GetType().Name; }
+            if (tries == 1) MessengerLog.Write($"{what} could not be removed, trying again: {why}");
+            await Task.Delay(wait);
+            if (Helper.IsClosing) return;
+        }
+    }
+    internal SavedPhotos? SavedPhotos => savedPhotos;
 
     // What Facebook delivers as a connection starts is what came while the app was closed. It is older than an arrival,
     // so the photos prepared ahead pass it by, and a reel shared then would load only once its conversation is open.
@@ -925,7 +966,7 @@ internal sealed partial class MessengerBackend(IStateProtector protector, Provid
         // so, and is asked to only while somebody waits.
         var holdRenewal = true;
         await HelperMediaTransfer.ReadAsync(MediaRules, (method, parameters, token) => started.CallAsync(method, parameters, token),
-            offset => new { id, offset, avatar, prefetch, holdRenewal = holdRenewal && offset == 0 }, destination, cancellationToken,
+            offset => new { id, offset, avatar, prefetch, holdRenewal = holdRenewal && offset == 0, ahead = destination is MediaSink { Ahead: true } }, destination, cancellationToken,
             (failure, _) =>
             {
                 if (failure is not InvalidOperationException { Message: "media_expired" }) return Task.FromResult(false);

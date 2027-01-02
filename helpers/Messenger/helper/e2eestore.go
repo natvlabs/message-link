@@ -357,18 +357,29 @@ func (m *messageStore) rememberAttachmentsOn(ctx context.Context, on execer, thr
 }
 
 func (m *messageStore) restoreAttachments(ctx context.Context, into *store) {
-	rows, err := m.db.QueryContext(ctx,
-		`SELECT id, message, name, mime, size, width, height, video, animated, source, preview, playable, previewSource, link, description, actionTitle FROM message_attachment`)
+	_ = eachAttachment(ctx, m.db, "", nil, func(message string, item *attachment, previewSource string) {
+		into.restoreAttachment(message, item, previewSource)
+	})
+}
+
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// Every stored attachment that can be read, with its message and its preview's address.
+func eachAttachment(ctx context.Context, from querier, where string, args []any, each func(message string, item *attachment, previewSource string)) error {
+	rows, err := from.QueryContext(ctx,
+		`SELECT id, message, name, mime, size, width, height, video, animated, source, preview, playable, previewSource, link, description, actionTitle,
+			id IN (SELECT id FROM gif_video) FROM message_attachment `+where, args...)
 	if err != nil {
-		return
+		return err
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var item attachment
 		var messageID string
 		var values [9][]byte
 		if rows.Scan(&item.id, &messageID, &values[0], &values[1], &item.size, &item.width, &item.height,
-			&item.video, &item.animated, &values[2], &values[3], &values[4], &values[5], &values[6], &values[7], &values[8]) != nil {
+			&item.video, &item.animated, &values[2], &values[3], &values[4], &values[5], &values[6], &values[7], &values[8], &item.gif) != nil {
 			continue
 		}
 		plain, err := attachmentTexts.open(values[:]...)
@@ -376,9 +387,9 @@ func (m *messageStore) restoreAttachments(ctx context.Context, into *store) {
 			continue
 		}
 		item.name, item.mime, item.source, item.preview, item.playable, item.link, item.description, item.actionTitle = plain[0], plain[1], plain[2], plain[3], plain[4], plain[6], plain[7], plain[8]
-		copied := item
-		into.restoreAttachment(messageID, &copied, plain[5])
+		each(messageID, &item, plain[5])
 	}
+	return closeRows(rows)
 }
 
 // A message Facebook's ordinary connection says is gone, whoever sent it; an encrypted take-back is unsend's
@@ -653,6 +664,7 @@ func (m *messageStore) restore(ctx context.Context, into *store) int {
 	}()
 	m.restoreIdentity(ctx, into)
 	m.restoreEarly(ctx, into)
+	m.restoreExpiring(ctx, into)
 	rows, err := m.db.QueryContext(ctx, `SELECT thread, id, sender, body, reply, at, encrypted, ai_updated_at, edited_at, edits, card_text, notice FROM encrypted_message ORDER BY at`)
 	if err != nil {
 		logf("e2ee kept messages could not be read")
@@ -692,6 +704,13 @@ func (m *messageStore) restore(ctx context.Context, into *store) int {
 	m.restoreMedia(ctx, into)
 	m.restoreAttachments(ctx, into)
 	m.restoreShares(ctx, into)
+	// Where an older build kept a photo of a message this one had marked, or the mark never got there. The adapter tells
+	// the server, and does it again if it failed.
+	if m.dropExpired(ctx, into.settleRestored()) != nil {
+		logf("an expiring photo could not be let go")
+	} else {
+		into.onlyAnnounce()
+	}
 	m.restoreReactions(ctx, into)
 	// Anything taken back since is taken back again: a stored copy from before the deletion must not put it back.
 	m.applyDeletions(ctx, into)
@@ -737,12 +756,18 @@ func (m *messageStore) applyDeletions(ctx context.Context, into *store) {
 
 // The files those messages carried, hung back on them. The messages go back first: an attachment belongs to one.
 func (m *messageStore) restoreMedia(ctx context.Context, into *store) {
-	rows, err := m.db.QueryContext(ctx,
-		`SELECT id, message, thread, name, mime, size, width, height, video, animated, kind, transport, at, link FROM encrypted_media`)
+	_ = eachFile(ctx, m.db, "", nil, func(thread int64, message string, at int64, item *attachment, held *secureMedia) {
+		into.attachSecure(thread, message, at, item, held)
+	})
+}
+
+// Every stored encrypted file that can be read, with its conversation, its message and when that was sent.
+func eachFile(ctx context.Context, from querier, where string, args []any, each func(thread int64, message string, at int64, item *attachment, held *secureMedia)) error {
+	rows, err := from.QueryContext(ctx,
+		`SELECT id, message, thread, name, mime, size, width, height, video, animated, kind, transport, at, link FROM encrypted_media `+where, args...)
 	if err != nil {
-		return
+		return err
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var item attachment
 		var held secureMedia
@@ -760,9 +785,10 @@ func (m *messageStore) restoreMedia(ctx context.Context, into *store) {
 		}
 		held.transport = transport
 		item.name, item.mime, held.kind, item.link = plain[0], plain[1], plain[2], plain[3]
-		copied := item
-		into.attachSecure(thread, messageID, at, &copied, &held)
+		item.picture = held.kind == "image"
+		each(thread, messageID, at, &item, &held)
 	}
+	return closeRows(rows)
 }
 
 // What keeping a batch of rows cost, split far enough that no part of it has to be guessed at.
@@ -844,6 +870,9 @@ func (a *adapter) keepMessages(ctx context.Context, touched *changes) (cost keep
 					kept.rememberEditedOn(ctx, tx, key, id, a.chats)
 					kept.rememberCardOn(ctx, tx, key, id, a.chats)
 				}
+			}
+			if kept.rememberExpiresOn(ctx, tx, id, a.chats) != nil {
+				logf("a photo's expiry could not be kept")
 			}
 			// The pictures too, not only the words. A message whose attachment is not kept comes back as a row with
 			// nothing in it and is dropped from its conversation altogether.

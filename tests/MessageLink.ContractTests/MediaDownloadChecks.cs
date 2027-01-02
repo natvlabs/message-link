@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using MessageLink.App.Services.Messenger;
 using System.Text.RegularExpressions;
 using MessageLink.Core.Messaging;
 using MessageLink.Storage;
@@ -30,6 +31,10 @@ internal static class MediaDownloadChecks
         await LeftBeforeItBeganAsync();
         await LeftBeforeItIsRenewedAsync();
         await PreparedAheadAsync();
+        await ExpiringPhotoIsNeverKeptAsync();
+        await LateLimitRemovesTheCopyAsync();
+        await ExpiringPhotoIsNotSavedWithItsMessageAsync();
+        await AFailedRemovalIsTriedAgainAsync();
         await CompletedOriginalsAsync();
         await ClientCompletionAsync();
         await EndDuringWriteAsync();
@@ -363,6 +368,141 @@ internal static class MediaDownloadChecks
         joined.Release();
         Check((await playing).SequenceEqual(File) && await Within(ahead) && rig.Helper.Downloads("joined") == 1, "messenger", "a person was held to the limit of what was being prepared");
         Console.WriteLine("PASS What is prepared ahead stops with its preparing and at its limit, unless a person joined it");
+    }
+
+    // Viewed each time it is opened, never kept, and never downloaded for nobody.
+    private static async Task ExpiringPhotoIsNeverKeptAsync()
+    {
+        await using var rig = await MediaDownloadRig.StartAsync("messenger");
+        var photo = rig.Photo("vanishing") with { SourceUrl = "messenger-media:vanishing:preview" };
+        foreach (var inline in new[] { true, false })
+            for (var opened = 1; opened <= 2; opened++)
+            {
+                Check((await Within(rig.Media.ReadImageAsync(photo, inline: inline))).SequenceEqual(File), "messenger", "an expiring photo could not be viewed");
+                await rig.IdleAsync();
+                Check(rig.Helper.Downloads(inline ? "vanishing:preview" : "vanishing") == opened, "messenger", "an expiring photo was answered from the server's own copy");
+            }
+        Check(!await rig.HeldAsync(rig.Photo("vanishing")) && !await rig.HeldAsync(rig.Photo("vanishing:preview")), "messenger", "an expiring photo was kept");
+
+        for (var time = 0; time < 2; time++)
+            Check(await Within(rig.Media.PrepareImageAsync(rig.Photo("vanishing-ahead"))) is null, "messenger", "an expiring photo was prepared");
+        Check(rig.Helper.Reads("vanishing-ahead") == 2 && !await rig.HeldAsync(rig.Photo("vanishing-ahead")), "messenger", "an expiring photo went past the helper's refusal");
+
+        // Somebody who opens it while it is being prepared gets a read of their own.
+        var held = rig.Helper.HoldAt("arriving", 0);
+        var preparing = rig.Media.PrepareImageAsync(rig.Photo("arriving"));
+        await Within(held.Reached);
+        var reading = rig.Media.ReadImageAsync(rig.Photo("arriving"));
+        held.Fail("media_expiring");
+        Check((await Within(reading)).SequenceEqual(File) && await Within(preparing) is null, "messenger", "a person was given the refusal of what was being prepared");
+        Console.WriteLine("PASS A Messenger photo that vanishes opens each time it is asked for, is never kept and is never prepared ahead");
+    }
+
+    // The limit can come after the photo: once it is saved, while it is on its way, and as it is being written.
+    private static async Task LateLimitRemovesTheCopyAsync()
+    {
+        var sealing = new SavingProtector();
+        await using var rig = await MediaDownloadRig.StartAsync("messenger", sealing);
+        foreach (var name in new[] { "saved", "other" }) await Within(rig.Media.ReadImageAsync(rig.Photo(name)));
+        await rig.IdleAsync();
+        var (secondKey, expireSecond) = rig.SecondMessenger();
+        foreach (var key in new[] { secondKey, rig.ClipKey("saved"), rig.ClipKey("other") })
+            await rig.Disk.WriteAsync(MediaDownloadRig.Profile, key, File, TimeSpan.FromDays(1));
+        rig.Expire("saved", "never-seen");
+        await Until(async () => !await rig.HeldAsync(rig.Photo("saved")), "the saved copy going");
+        Check(!await rig.Disk.HoldsAsync(MediaDownloadRig.Profile, rig.ClipKey("saved")) && await rig.Disk.HoldsAsync(MediaDownloadRig.Profile, rig.ClipKey("other")),
+            "messenger", "a GIF's clip stayed, or another's went");
+        Check(await rig.HeldAsync(rig.Photo("other")) && await rig.Disk.HoldsAsync(MediaDownloadRig.Profile, secondKey), "messenger", "another photo's copy went with it");
+        expireSecond("saved");
+        await Until(async () => !await rig.Disk.HoldsAsync(MediaDownloadRig.Profile, secondKey), "the second account's copy going");
+
+        var arriving = rig.Helper.HoldAt("arriving", 4);
+        var reading = rig.Media.ReadImageAsync(rig.Photo("arriving"));
+        await Within(arriving.Reached);
+        rig.Expire("arriving");
+        arriving.Release();
+        Check((await Within(reading)).SequenceEqual(File), "messenger", "the limit took a photo from who was opening it");
+        await rig.IdleAsync();
+        Check(!await rig.HeldAsync(rig.Photo("arriving")), "messenger", "a photo limited on its way was kept");
+
+        sealing.Hold();
+        await Within(rig.Media.ReadImageAsync(rig.Photo("writing")));
+        await Within(sealing.Reached);
+        rig.Expire("writing");
+        sealing.Release();
+        await rig.IdleAsync();
+        Check(!await rig.HeldAsync(rig.Photo("writing")), "messenger", "a photo limited as it was written was kept");
+
+        // Said for the copy there was. What is opened afterwards is the helper's to refuse.
+        await Within(rig.Media.ReadImageAsync(rig.Photo("saved")));
+        await rig.IdleAsync();
+        Check(rig.Helper.Downloads("saved") == 2, "messenger", "a removed photo was answered from a copy");
+        Console.WriteLine("PASS A Messenger photo found to vanish after it was saved, or while it is, leaves no copy, and other photos and accounts keep theirs");
+    }
+
+    // Saving a message keeps a photo apart from the cache, through the router a person's read uses.
+    private static async Task ExpiringPhotoIsNotSavedWithItsMessageAsync()
+    {
+        await using var rig = await MediaDownloadRig.StartAsync("messenger");
+        await SaveAsync(rig, "m1", "vanishing", "lasting", "late");
+        Check(!await rig.Saved.HoldsAsync(rig.Photo("vanishing")), "messenger", "an expiring photo was saved with its message");
+        Check((await rig.Saved.ReadAsync(rig.Photo("lasting")))?.SequenceEqual(File) == true && await rig.Saved.HoldsAsync(rig.Photo("late")), "messenger", "an ordinary photo was not saved");
+
+        rig.Expire("late");
+        await Until(async () => !await rig.Saved.HoldsAsync(rig.Photo("late")), "the saved message's copy going");
+        Check(await rig.Saved.HoldsAsync(rig.Photo("lasting")), "messenger", "another photo went with it");
+
+        // Limited on its way: who reads it to keep it is told, and nothing stands in for it.
+        var arriving = rig.Helper.HoldAt("arriving", 4);
+        var reading = rig.Media.ReadToKeepAsync(rig.Photo("arriving"), default);
+        await Within(arriving.Reached);
+        rig.Expire("arriving");
+        arriving.Release();
+        Check(await Within(reading) is null, "messenger", "a photo limited on its way was given to be kept");
+        Console.WriteLine("PASS A Messenger photo that vanishes is not saved with its message, and a copy saved before that was known goes");
+    }
+
+    private static Task SaveAsync(MediaDownloadRig rig, string message, params string[] photos)
+    {
+        rig.Saved.Keep(new("scope", new("messenger:1", "account", "Synthetic", "Network", "single",
+            DateTimeOffset.UtcNow, 0, false, false, false, false, null, null, [], null, null, ChatCapabilities.Unknown, [], 1),
+            new(message, "messenger:1", "sender", "Sender", DateTimeOffset.UtcNow, message, null, "text", false, false, false, null, null,
+                [.. photos.Select(rig.Photo)], [], new(null, null, null, null, new Dictionary<string, bool?>())), DateTimeOffset.UtcNow));
+        return Within(rig.Saved.WhenIdleAsync());
+    }
+
+    // The helper names an expiring photo once in its run, so a place that can't let go of it then is asked until it does.
+    private static async Task AFailedRemovalIsTriedAgainAsync()
+    {
+        var pause = MessengerBackend.ForgetRetry;
+        MessengerBackend.ForgetRetry = TimeSpan.FromMilliseconds(5);
+        try
+        {
+            await using var rig = await MediaDownloadRig.StartAsync("messenger");
+            await SaveAsync(rig, "m1", "kept");
+            await Within(rig.Media.ReadImageAsync(rig.Photo("cached")));
+            await rig.IdleAsync();
+            void Sql(string text)
+            {
+                using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={rig.SavedFile};Pooling=False");
+                connection.Open();
+                using var command = connection.CreateCommand(); command.CommandText = text; command.ExecuteNonQuery();
+            }
+            Sql("CREATE TRIGGER stuck BEFORE DELETE ON refs BEGIN SELECT RAISE(ABORT, 'synthetic'); END");
+            var token = rig.Tokens.Value;
+            rig.Tokens.Value = null;
+            rig.Expire("kept", "cached");
+            await Task.Delay(100);
+            rig.Tokens.Value = token;
+            Check(await rig.Saved.HoldsAsync(rig.Photo("kept")), "messenger", "the removal did not fail");
+            Check(rig.Saved.Expires(MessageLink.Presentation.Services.SavedPhotos.PhotoKey(rig.Photo("kept"))) && !rig.Saved.Expires(MessageLink.Presentation.Services.SavedPhotos.PhotoKey(rig.Photo("other"))),
+                "messenger", "what a backup leaves out is not what expires");
+            await Until(async () => !await rig.HeldAsync(rig.Photo("cached")), "the cached copy going once it could");
+            Sql("DROP TRIGGER stuck");
+            await Until(async () => !await rig.Saved.HoldsAsync(rig.Photo("kept")), "the saved message's copy going once it could");
+        }
+        finally { MessengerBackend.ForgetRetry = pause; }
+        Console.WriteLine("PASS Removing the copies of a Messenger photo that vanishes is tried again until the cache and the saved messages let go of it");
     }
 
     // A separate connection for each play, including the acknowledgement after the destination write.

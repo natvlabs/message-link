@@ -72,7 +72,15 @@ public partial class App
                     AppLog.Write($"media prepared kind=clip provider={ProviderMedia.DiagnosticFor(clip.Id)} " +
                         $"ms={(long)System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds}");
             },
-            stills: preparer is null ? null : StillsFor(preparer));
+            stills: preparer is null ? null : StillsFor(preparer),
+            // Loading a picture here reads it as a person would, which the server never refuses. Asked first to prepare it, the server
+            // leaves a Messenger photo that expires alone. Its own pictures of linked pages are fetched by that read alone.
+            mayWarm: preparer is null ? null : async (photo, token) =>
+            {
+                if (!MessengerModels.OwnsMedia(photo) || MessengerModels.IsGeneratedLinkPicture(photo)) return true;
+                try { return await preparer.PrepareImageAsync(photo, token) is not null; }
+                catch (NotSupportedException) { return true; } // A server from before it could be asked.
+            });
         // What came while the app was closed: Instagram's and Google's catch-ups read it, Messenger delivers it as it
         // connects (and announces it, so it is only named here). Each is also the helper handing those messages out, which
         // a picture waiting for exactly that hears (MediaNews). What the server's feed announces, and its helpers' sessions

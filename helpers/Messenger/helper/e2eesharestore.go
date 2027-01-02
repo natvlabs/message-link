@@ -68,6 +68,10 @@ func (m *messageStore) restoreShares(ctx context.Context, into *store) {
 			text = plain[0]
 		}
 		into.addKept(thread, messageID, sender, text, plain[1], at, true)
+		// An older build kept a share of something that expires as it came.
+		if shareExpires(&content) {
+			into.expireShare(messageID)
+		}
 		for _, media := range items {
 			if media.item != nil {
 				into.attachSecure(thread, messageID, at, media.item, media.held)

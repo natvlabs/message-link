@@ -20,6 +20,10 @@ public interface IMediaReader
     // fetching. Opening it asks without this, and gets the photograph itself.
     Task<byte[]> ReadImageAsync(MessageAttachment attachment, CancellationToken cancellationToken = default, bool inline = false);
 
+    // The whole photo, for a copy that outlives the service's own (SavedPhotos). Null for one its service says expires.
+    async Task<byte[]?> ReadToKeepAsync(MessageAttachment attachment, CancellationToken cancellationToken) =>
+        await ReadImageAsync(attachment, cancellationToken);
+
     // A generated Messenger picture already attached to a message. Never fall back to an on-screen
     // read: a failure there can remove the card and fetch the page again.
     Task<byte[]> PrefetchLinkImageAsync(MessageAttachment attachment, CancellationToken cancellationToken)

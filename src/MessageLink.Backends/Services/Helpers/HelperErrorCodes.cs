@@ -45,6 +45,8 @@ internal static class HelperErrorCodes
         ["access_denied"] = Yes,
         ["media_unavailable"] = No,
         ["media_expired"] = No,
+        // A photo that vanishes, asked for before anyone opened it (Messenger's media.go).
+        ["media_expiring"] = No,
         ["pairing_required"] = Yes,
         ["missing_cookies"] = No,
         ["invalid_session"] = No,

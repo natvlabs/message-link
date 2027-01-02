@@ -102,7 +102,7 @@ func (a *adapter) sendEncryptedMedia(ctx context.Context, key int64, staged []by
 	if item != nil && held != nil {
 		sent.files = []encryptedShareMedia{{item, held}}
 	}
-	touched := a.addEncrypted(crypto.messages, author{key, a.chats.viewer()}, sent)
+	touched := a.addSent(crypto.messages, author{key, a.chats.viewer()}, sent)
 	a.out.write(response{Event: "changed", Result: touched})
 	a.readAfterSend(key, read, at)
 	logf("sendMedia chat=%s encrypted accepted message=%s drawn=%v", tag(key), tagOf(id), item != nil && held != nil)
@@ -158,7 +158,7 @@ func (a *adapter) sendEncryptedMediaBatch(ctx context.Context, key int64, staged
 		if item, held, _ := encryptedMedia(content, id); item != nil && held != nil {
 			sent.files = []encryptedShareMedia{{item, held}}
 		}
-		a.addEncrypted(crypto.messages, author{key, a.chats.viewer()}, sent)
+		a.addSent(crypto.messages, author{key, a.chats.viewer()}, sent)
 		last = at
 		ids = append(ids, id)
 	}

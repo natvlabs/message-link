@@ -84,6 +84,8 @@ internal readonly record struct MediaAsk(string Name, bool IsPerson, long Limit)
 internal readonly record struct MediaAnswer(byte[] Bytes, bool Downloaded)
 {
     public bool Verified { get; init; }
+    /// <summary>Its service says it expires: for who asked to see it, and for nothing that keeps it.</summary>
+    public bool Expires { get; init; }
 }
 
 /// <summary>
@@ -168,6 +170,8 @@ internal sealed class MediaDownloads
         // Its bytes or its failure have been given. What is left is the save.
         public bool Answered;
         public bool Stopped;
+        // Its service said the picture expires (ForgetAsync), so it may not be kept.
+        public bool Forgotten;
         public long Bytes;
         public Timer? Left;
         public long LeftAt;
@@ -284,6 +288,23 @@ internal sealed class MediaDownloads
         }
     }
 
+    /// <summary>Whether nobody has asked to see it: it is only being prepared.</summary>
+    internal bool IsAhead(Flight flight) { lock (sync) return !flight.Wanted; }
+
+    /// <summary>
+    /// Takes pictures that may no longer be kept out of the cache. One still on its way is given to whoever waits for it
+    /// and not saved: marked before the first await here, and looked at again once a save has ended (SaveAsync).
+    /// How many went, or null when whose cache it is isn't known, so none could.
+    /// </summary>
+    public async Task<int?> ForgetAsync(IAccessTokenStore tokens, IReadOnlyCollection<string> keys)
+    {
+        lock (sync)
+            foreach (var flight in flights.Values)
+                if (flight.Item.Video is null && keys.Contains(flight.Item.Plan.Key)) flight.Forgotten = true;
+        return await NotificationIdentity.ProfileAsync(tokens).ConfigureAwait(false) is { } profile
+            ? await disk.DeleteAsync(profile, keys).ConfigureAwait(false) : null;
+    }
+
     internal void EndIfLeft(Flight flight)
     {
         lock (sync)
@@ -315,10 +336,12 @@ internal sealed class MediaDownloads
             {
                 queued = Stopwatch.GetTimestamp();
                 byte[] bytes;
+                bool expires;
                 using (var sink = new MediaSink(this, flight, Stopwatch.GetElapsedTime(began, queued)))
                 {
                     await flight.Item.Fetch(sink, flight.Life.Token).ConfigureAwait(false);
                     flight.VideoProof = sink.VideoProof;
+                    expires = sink.Expires;
                     bytes = sink.ToArray();
                     downloaded = Stopwatch.GetTimestamp();
                     ready = sink.FirstAt ?? downloaded;
@@ -327,7 +350,7 @@ internal sealed class MediaDownloads
                 // The place is held through the save, so what waits to be written is bounded too.
                 var savedFirst = flight.Item.Plan.EndsWithReaders;
                 if (savedFirst) kept = await SaveAsync(flight, bytes).ConfigureAwait(false);
-                if (!Give(flight, new(bytes, true) { Verified = flight.VideoProof is { Length: > 0 } })) outcome = "stopped";
+                if (!Give(flight, new(bytes, true) { Verified = flight.VideoProof is { Length: > 0 }, Expires = expires || IsForgotten(flight) })) outcome = "stopped";
                 else if (!savedFirst) kept = await SaveAsync(flight, bytes).ConfigureAwait(false);
                 saved = Stopwatch.GetTimestamp();
             }
@@ -413,13 +436,18 @@ internal sealed class MediaDownloads
             if (!await flight.At.StillAsync().ConfigureAwait(false)) return false;
             if (flight.Item.Video is { } video)
                 return flight.VideoProof is { Length: > 0 } && await disk.Videos.WriteAsync(video.Account, profile, plan.Key, bytes, flight.Life.Token);
-            if (flight.VideoProof is not null) return false; // A video described to the server as another kind of file.
+            // A video described to the server as another kind of file, or a picture that expires.
+            if (flight.VideoProof is not null || IsForgotten(flight)) return false;
             await disk.WriteAsync(profile, plan.Key, bytes, Kept, plan.EndsWithReaders ? flight.Life.Token : default).ConfigureAwait(false);
-            return true;
+            if (!IsForgotten(flight)) return true;
+            await disk.DeleteAsync(profile, [plan.Key]).ConfigureAwait(false);
+            return false;
         }
         // It has been drawn. Only the next launch misses it.
         catch (Exception) { return false; }
     }
+
+    private bool IsForgotten(Flight flight) { lock (sync) return flight.Forgotten; }
 
     /// <summary>The line for an item its backend answered from memory.</summary>
     public void NoteMemory(MediaItem item, MediaAsk ask, long bytes) => Line(item, ask, "memory", "ok", bytes, "");
@@ -434,6 +462,8 @@ internal sealed class MediaSink(MediaDownloads owner, MediaDownloads.Flight flig
 {
     private bool started;
     internal string? VideoProof { get; private set; }
+    /// <summary>Its service said, with any part of it, that it expires.</summary>
+    internal bool Expires { get; set; }
 
     // A missing, changed or negative answer anywhere in a transfer denies retention.
     // A video requested as a photo or animation must also stay out of picture storage.
@@ -450,6 +480,9 @@ internal sealed class MediaSink(MediaDownloads owner, MediaDownloads.Flight flig
     /// <summary>Called before asking the service for anything more than the file itself, such as a new address for it:
     /// a download nobody waits for ends here instead, and one left before the file then arrives ends too.</summary>
     public void EndIfLeft() => owner.EndIfLeft(flight);
+
+    /// <summary>Whether it is only being prepared, which a service may refuse for something that is not kept.</summary>
+    public bool Ahead => owner.IsAhead(flight);
 
     private void Take(int count)
     {

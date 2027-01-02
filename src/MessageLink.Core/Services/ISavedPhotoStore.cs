@@ -42,6 +42,9 @@ public interface ISavedPhotoStore
     /// out).</summary>
     Task<SavedPhotoChange> ForgetAsync(Func<string, bool> owner, CancellationToken token = default);
 
+    /// <summary>These photos go, whichever saved messages show them.</summary>
+    Task<SavedPhotoChange> RemoveAsync(IReadOnlyCollection<string> photos, CancellationToken token = default);
+
     /// <summary>Every kept photo and reference goes. Saved messages themselves are not touched.</summary>
     Task<SavedPhotoChange> ClearAsync(CancellationToken token = default);
 

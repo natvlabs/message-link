@@ -84,7 +84,8 @@ internal static class ServerComposition
         var admin = ServerAdmin.Over(backends, platform.Admin, platform.Feeds, log);
         var kept = platform.KeptHistory?.Invoke(backends);
         // The server's own backup: its data and identity, never a sign-in, into the folder chosen for it.
-        var backup = new ServerBackupService(layout.BackupPaths, protector, platform.BackupFolder(), new BackendBackupMessenger(messenger, backends.Accounts), platform.Version, log);
+        var backup = new ServerBackupService(layout.BackupPaths, protector, platform.BackupFolder(), new BackendBackupMessenger(messenger, backends.Accounts), platform.Version, log)
+        { PhotoExpires = services.GetRequiredService<SavedPhotos>().Expires };
         var messaging = services.GetRequiredService<MessagingRouter>();
         var directory = services.GetRequiredService<DirectoryRouter>();
         var media = services.GetRequiredService<MediaRouter>();

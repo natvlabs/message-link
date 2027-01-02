@@ -173,10 +173,13 @@ type arrival struct {
 	at                int64
 	share             *waArmadilloXMA.ExtendedContentMessage
 	files             []encryptedShareMedia
+	// What its metadata says of the conversation's timer (expiry.go).
+	timer chatTimer
 }
 
 // The one way an encrypted message gets in. Whose its id is comes first: an id somebody else's message holds, in memory
-// or only in the store, changes nothing and tells nobody. The answer is what to announce.
+// or only in the store, changes nothing and tells nobody. The answer is what to announce. Call with a.state held, which
+// one sent from here takes in addSent.
 //
 // A store that fails is not a store that refuses. The message comes once, so it is shown whatever becomes of the write,
 // which is tried again until the store has it. Should the store then say the id is somebody else's, which it could not
@@ -208,6 +211,11 @@ func (a *adapter) addEncrypted(kept *messageStore, by author, m arrival) *change
 			a.chats.attachSecure(by.thread, m.id, m.at, file.item, file.held)
 		}
 	}
+	if shareExpires(m.share) {
+		a.chats.expireShare(m.id)
+	}
+	a.chats.noteTimer(by.thread, m.id, m.timer, m.at)
+	defer a.withholdPhotos(ctx)
 	switch err := a.keepArrival(ctx, kept, by, m); {
 	case errors.Is(err, errNotAuthor):
 		return a.chats.withdraw(by, m.id)
@@ -216,6 +224,14 @@ func (a *adapter) addEncrypted(kept *messageStore, by author, m arrival) *change
 		a.keepTrying("a message", m.id, func() error { return a.keepArrivalLater(kept, by, m) })
 	}
 	return touched
+}
+
+// A message sent from here, once Facebook took it. It went out under the conversation's own timer.
+func (a *adapter) addSent(kept *messageStore, by author, m arrival) *changes {
+	a.state.Lock()
+	defer a.state.Unlock()
+	m.timer = timerFollows
+	return a.addEncrypted(kept, by, m)
 }
 
 // Whose message an id is: memory's, or the store's where memory has none.
@@ -276,7 +292,12 @@ func (m *messageStore) keepArrival(ctx context.Context, by author, sent arrival,
 	}
 	m.rememberShareOn(ctx, tx, sent.id, sent.share)
 	for _, file := range sent.files {
-		m.rememberMediaOn(ctx, tx, by.thread, sent.id, sent.at, file.item, file.held)
+		if file.item != nil && from.keepsFile(sent.id, file.item) {
+			m.rememberMediaOn(ctx, tx, by.thread, sent.id, sent.at, file.item, file.held)
+		}
+	}
+	if err := m.rememberExpiresOn(ctx, tx, sent.id, from); err != nil {
+		return err
 	}
 	if early != earlyNone {
 		if err := settleEarlyOn(ctx, tx, by, sent.id, early); err != nil {

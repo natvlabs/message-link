@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,6 +63,12 @@ type thread struct {
 	approvalRequired bool
 	// The last watermark Facebook sent below this copy's own, so each one is counted once (readDrift).
 	lowerNoted int64
+	// Whether messages disappear here, and since when (Unix ms; 0 is not known), as the ordinary connection says it.
+	disappearing      bool
+	disappearingSince int64
+	// The same on the encrypted connection, as the newest message said it, and when that was (expiry.go).
+	timer   bool
+	timerAt int64
 }
 
 type message struct {
@@ -169,15 +176,21 @@ func (c *changes) empty() bool {
 
 type store struct {
 	push *pushTiming
-	// Other attachment rows can carry view limits absent from the blob projection.
-	restricted       map[string]bool
-	restrictionsFull bool
-	mu               sync.Mutex
-	self             int64
-	threads          map[int64]*thread
-	contacts         map[int64]string
-	pictures         map[int64]string
-	messages         map[int64]map[string]*message
+	// Messages known to expire, by id and for good, the ones just found with why, the attachments a limit named alone,
+	// the pictures already taken back and what is left to take away (expiry.go).
+	expiring   map[string]bool
+	marked     map[string]string
+	restricted map[string]bool
+	withheld   map[string]bool
+	expired    []expiredPhotos
+	gifs       map[string]bool
+	flagged    []string
+	mu         sync.Mutex
+	self       int64
+	threads    map[int64]*thread
+	contacts   map[int64]string
+	pictures   map[int64]string
+	messages   map[int64]map[string]*message
 	// latestMessageTimestampLocked's answer per conversation, so a restore that adds thousands of messages to one does not
 	// rescan it for each. Raised as messages arrive (heldLocked) and dropped whenever one is removed or replaced (staleLocked).
 	newest map[int64]int64
@@ -189,6 +202,9 @@ type store struct {
 	early    map[string]map[author]int64
 	media    map[string]*attachment
 	attached map[string][]*attachment
+	// Which message a file and its smaller copy hang on, by media id, and every such id a message has had.
+	owners   map[string]string
+	mediaIDs map[string][]string
 	// Where an encrypted conversation's files can be fetched from, by attachment id. Those do not arrive with a url
 	// the way ordinary ones do: what arrives is the place and the key, and the file is fetched only when asked for.
 	files map[string]*secureMedia
@@ -234,18 +250,23 @@ type attachment struct {
 	ownerThread  int64
 	ownerMessage string
 	original     bool
-	fileMime     string
-	id           string
-	name         string
-	mime         string
-	source       string
-	preview      string
-	playable     string
-	animated     bool
-	size         int64
-	width        int64
-	height       int64
-	video        bool
+	// Facebook's row or the encrypted message calls it a picture, whatever its type says. Not kept with it.
+	picture bool
+	// Whether Facebook ever called this video a GIF (noteGIF). Only what expires asks (pictured): how it plays follows
+	// animated, which a newer row can take back.
+	gif      bool
+	fileMime string
+	id       string
+	name     string
+	mime     string
+	source   string
+	preview  string
+	playable string
+	animated bool
+	size     int64
+	width    int64
+	height   int64
+	video    bool
 	// Whether the picture stands for something that plays — a shared reel or video. The app draws a play badge on it;
 	// there is still nothing to play in the app itself, so following it is what the badge promises.
 	play bool
@@ -263,7 +284,8 @@ type attachment struct {
 func (a *attachment) stillOnly() bool { return a.video && a.source != "" && a.playable == "" }
 
 func newStore() *store {
-	return &store{threads: map[int64]*thread{}, contacts: map[int64]string{}, pictures: map[int64]string{},
+	return &store{owners: map[string]string{}, mediaIDs: map[string][]string{}, expiring: map[string]bool{}, marked: map[string]string{}, gifs: map[string]bool{},
+		restricted: map[string]bool{}, withheld: map[string]bool{}, threads: map[int64]*thread{}, contacts: map[int64]string{}, pictures: map[int64]string{},
 		messages: map[int64]map[string]*message{}, media: map[string]*attachment{}, attached: map[string][]*attachment{},
 		files: map[string]*secureMedia{}, shares: map[shareMessageKey]*shareRows{}, reactions: map[string]map[int64]string{}, fromStore: map[int64]bool{}, rev: map[int64]int{}, pages: map[int64]map[int64]bool{}, refreshTries: map[int64]map[int64]int{},
 		early: map[string]map[author]int64{}, sent: map[string]string{}, tried: map[int64]bool{}, hybrid: map[int64]int64{}, pairings: map[int64]int{}, unanswered: map[int64]bool{}}
@@ -562,6 +584,7 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 	// Messages the additional stream brought first, now confirmed.
 	var confirmed []*table.LSInsertMessage
 	defer func() {
+		s.settleExpiries(messages)
 		s.collect(touched, chats, messages, removed, seen)
 		touched.markHistory(tbl)
 		for _, row := range confirmed {
@@ -615,22 +638,26 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 		}
 		current.cannotReply = cannotReply
 	}
-	ordinary := func(kind table.ThreadType, disappearing bool, ttl, other int64) bool {
-		return (kind == table.ONE_TO_ONE || kind == table.GROUP_THREAD || kind == table.MARKETPLACE) && !disappearing && ttl == 0 && other == 0
+	ordinary := func(kind table.ThreadType, expires bool, other int64) bool {
+		return (kind == table.ONE_TO_ONE || kind == table.GROUP_THREAD || kind == table.MARKETPLACE) && !expires && other == 0
 	}
 	for _, row := range tbl.LSDeleteThenInsertThread {
 		record(row.ThreadKey, row.ThreadName, row.Snippet, rowFolder(row.FolderName, row.ParentThreadKey), row.ThreadPictureUrl,
 			row.LastActivityTimestampMs, row.LastReadWatermarkTimestampMs, row.ThreadType, row.CannotReplyReason != "", true)
 		if row.ThreadKey != 0 {
-			s.get(row.ThreadKey).ordinary = ordinary(row.ThreadType, row.IsDisappearingMode, row.DisappearingSettingTtl, row.DisappearingThreadKey)
+			expires := chatExpires(row.ThreadType, row.IsDisappearingMode, row.DisappearingSettingTtl, unreadLimit(row.Unrecognized, threadLimits))
+			s.get(row.ThreadKey).ordinary = ordinary(row.ThreadType, expires, row.DisappearingThreadKey)
+			s.noteChatLimit(row.ThreadKey, expires, row.DisappearingSettingUpdatedTs, true)
 		}
 	}
 	for _, row := range tbl.LSUpdateOrInsertThread {
 		record(row.ThreadKey, row.ThreadName, row.Snippet, rowFolder(row.FolderName, row.ParentThreadKey), row.ThreadPictureUrl,
 			row.LastActivityTimestampMs, row.LastReadWatermarkTimestampMs, row.ThreadType, row.CannotReplyReason != "", false)
 		// A partial update can withdraw evidence but cannot establish it.
-		if t := s.threads[row.ThreadKey]; t != nil && !ordinary(t.kind, row.IsDisappearingMode, row.DisappearingSettingTtl, row.DisappearingThreadKey) {
-			t.ordinary = false
+		if t := s.threads[row.ThreadKey]; t != nil {
+			expires := chatExpires(t.kind, row.IsDisappearingMode, row.DisappearingSettingTtl, unreadLimit(row.Unrecognized, updatedLimits))
+			t.ordinary = t.ordinary && ordinary(t.kind, expires, row.DisappearingThreadKey)
+			s.noteChatLimit(row.ThreadKey, expires, row.DisappearingSettingUpdatedTs, false)
 		}
 	}
 	applyThreadSettings(s, tbl, touch)
@@ -709,12 +736,21 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 	rows := make([]*table.LSInsertMessage, 0, len(tbl.LSInsertMessage)+len(tbl.LSUpsertMessage))
 	rows = append(rows, tbl.LSInsertMessage...)
 	for _, row := range tbl.LSUpsertMessage {
-		rows = append(rows, row.ToInsert())
+		insert := row.ToInsert()
+		insert.Unrecognized = row.Unrecognized
+		rows = append(rows, insert)
 	}
 	// A newer message moves its thread up the list even when no thread row arrives with it.
 	for _, row := range rows {
 		if row.ThreadKey == 0 {
 			continue
+		}
+		// Read before anything can pass over the row: its photo can still come.
+		limited := messageExpires(row)
+		if limited {
+			s.markExpiring(row.MessageId, "message")
+		} else if known := s.threads[row.ThreadKey]; known != nil && known.expiresAt(row.TimestampMs) {
+			s.markExpiring(row.MessageId, "chat")
 		}
 		if row.SenderId == metaAIMessengerID {
 			logf("meta ai shape connection=lightspeed id=%s text=%v botResponse=%v unsent=%v",
@@ -803,7 +839,7 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 			confirmed = append(confirmed, row)
 		}
 		thread[row.MessageId] = &message{
-			permanent: !row.IsUnsent && !row.IsAdminMessage && row.EphemeralDurationInSec == 0 && row.MsUntilExpirationTs == 0 && row.EphemeralExpirationTs == 0,
+			permanent: !row.IsUnsent && !row.IsAdminMessage && !limited,
 			id:        row.MessageId,
 			otid:      row.OfflineThreadingId,
 			sender:    row.SenderId,
@@ -878,6 +914,7 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 		if stray, ok := s.messages[row.ThreadJID]; ok && row.ThreadJID != row.ThreadKey && !apart {
 			current.joined = current.joined || orphan == nil || !orphan.encrypted()
 			if orphan != nil {
+				current.adoptTimer(orphan.timer, orphan.timerAt)
 				current.unresolved = current.unresolved || orphan.unresolved
 				if current.name == "" {
 					current.name = orphan.name
@@ -904,6 +941,9 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 				}
 				s.heldLocked(row.ThreadKey, thread[id], held)
 				thread[id] = held
+				if !held.encrypted && current.expiresAt(held.timestamp) {
+					s.markExpiring(id, "chat")
+				}
 				current.deleted = false
 				if held.timestamp > current.lastActivity {
 					current.lastActivity = held.timestamp
@@ -965,6 +1005,8 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 	for _, row := range tbl.LSDeleteThenInsertMessage {
 		if row.IsUnsent {
 			drop(row.ThreadKey, row.MessageId)
+		} else if replacedExpires(row) {
+			s.markExpiring(row.MessageId, "message")
 		}
 	}
 	// Reactions arrive as rows of their own, one per person: reacting again replaces what that person had, and an
@@ -1034,17 +1076,8 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 		}
 	}
 	for _, row := range tbl.LSInsertAttachment {
-		if row.AttachmentFbid != "" && (row.EphemeralMediaState != table.EphemeralMediaStatePermanent || row.EphemeralMediaViewMode != table.EphemeralMediaPermanent || row.TargetExpiryTimestampMs != 0 || row.UnknownExpirationTimestamp != 0) {
-			if s.restricted == nil {
-				s.restricted = make(map[string]bool)
-			}
-			// Never forget a denial to make room for another. If the bound
-			// is reached, disable new originals for this helper session.
-			if len(s.restricted) >= 4096 {
-				s.restrictionsFull = true
-			} else {
-				s.restricted[row.AttachmentFbid] = true
-			}
+		if attachmentExpires(row) {
+			s.restrict(row.AttachmentFbid, row.MessageId)
 		}
 	}
 	// Photos, videos and files arrive as their own rows, after the message they belong to.
@@ -1062,9 +1095,17 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 			strings.HasPrefix(row.AttachmentMimeType, "video/")
 		// Facebook serves gifs as short mp4 clips; the app loops those rather than showing a play button.
 		animated := row.AttachmentType == table.AttachmentTypeAnimatedImage || row.AttachmentMimeType == "image/gif"
+		if animated {
+			s.noteGIF(id)
+		}
 		image := row.AttachmentType == table.AttachmentTypeImage || row.AttachmentType == table.AttachmentTypeAnimatedImage ||
 			row.AttachmentType == table.AttachmentTypeEphemeralImage || row.AttachmentType == table.AttachmentTypeSticker ||
 			strings.HasPrefix(row.AttachmentMimeType, "image/")
+		if blobExpires(row) {
+			s.markExpiring(row.MessageId, "address")
+		} else if known := s.threads[row.ThreadKey]; known != nil && known.expiresAt(row.TimestampMs) {
+			s.markExpiring(row.MessageId, "chat")
+		}
 		source, mime := row.PreviewUrl, row.PreviewUrlMimeType
 		// Real gif bytes animate as an image. Only when Facebook sends none does a gif play as a clip.
 		gif := animated && row.PreviewUrl != "" && (row.PreviewUrlMimeType == "image/gif" || row.AttachmentMimeType == "image/gif")
@@ -1101,14 +1142,14 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 		// when it is opened, so a wall of pictures does not pull down the originals to show them an inch high.
 		preview := ""
 		if row.PreviewUrl != "" && row.PreviewUrl != source {
-			preview = s.rememberMedia(id+":preview", row.PreviewUrl)
+			preview = s.rememberMedia(id+smallerCopy, row.PreviewUrl)
 		}
 		s.attach(row.MessageId, &attachment{
 			ownerThread: row.ThreadKey, ownerMessage: row.MessageId,
 			original: row.AttachmentFbid != "" && !row.IsPreviewImage && !row.HasXma && row.UnknownExpirationTimestamp == 0 &&
 				(row.AttachmentType == table.AttachmentTypeVideo || row.AttachmentType == table.AttachmentTypeFile),
-			fileMime: row.AttachmentMimeType,
-			id:       id, name: row.Filename, mime: mime, source: source, preview: preview, playable: row.PlayableUrl,
+			picture: image, fileMime: row.AttachmentMimeType,
+			id: id, name: row.Filename, mime: mime, source: source, preview: preview, playable: row.PlayableUrl,
 			size: row.Filesize, width: row.PreviewWidth, height: row.PreviewHeight, video: video, animated: animated,
 		})
 		// The message row of a picture and nothing else has no words, so the list went on showing the message before it
@@ -1122,6 +1163,9 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 	// Playable XMA rows are still GIFs/videos. Shared links use picture fields in applyShares, never video bytes
 	// labelled as a thumbnail.
 	for _, row := range tbl.LSInsertXmaAttachment {
+		if cardExpires(row) {
+			s.markExpiring(row.MessageId, "card")
+		}
 		if row.MessageId == "" || row.PlayableUrl == "" {
 			continue
 		}
@@ -1131,6 +1175,9 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 		}
 		note(row.ThreadKey, row.MessageId)
 		animated := row.ShouldAutoplayVideo || row.AttachmentType == table.AttachmentTypeAnimatedImage
+		if animated {
+			s.noteGIF(id)
+		}
 		mime, source, video := row.PlayableUrlMimeType, row.PlayableUrl, true
 		if mime == "" {
 			mime = "video/mp4"
@@ -1141,7 +1188,7 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 		}
 		preview := ""
 		if video && row.PreviewUrl != "" {
-			preview = s.rememberMedia(id+":preview", row.PreviewUrl)
+			preview = s.rememberMedia(id+smallerCopy, row.PreviewUrl)
 		}
 		s.attach(row.MessageId, &attachment{
 			id: id, name: row.Filename, mime: mime, source: source, preview: preview, playable: row.PlayableUrl,
@@ -1154,6 +1201,7 @@ func (s *store) applyLocked(tbl *table.LSTable) *changes {
 		if !row.ShouldAutoplayVideo || row.AttachmentFBID == "" {
 			continue
 		}
+		s.noteGIF(row.AttachmentFBID)
 		if item, ok := s.media[row.AttachmentFBID]; ok {
 			item.animated = true
 			// Gif bytes animate on their own; anything else needs its clip, and without one it stays an image.
@@ -1172,7 +1220,7 @@ func (s *store) ordinaryOriginal(id, source string) *attachment {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a := s.media[id]
-	if a == nil || s.restrictionsFull || s.restricted[id] || !a.original || a.animated || source == "" || source != a.source || (a.video && source != a.playable) || s.files[id] != nil {
+	if a == nil || s.pictureExpires(id) || !a.original || a.animated || source == "" || source != a.source || (a.video && source != a.playable) || s.files[id] != nil {
 		return nil
 	}
 	t := s.threads[a.ownerThread]
@@ -1196,7 +1244,7 @@ func (s *store) needsProof(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a := s.media[id]
-	return s.restricted[id] || a == nil || (!a.animated && !a.stillOnly() && (a.original || a.video ||
+	return a == nil || s.pictureExpires(id) || (!a.animated && !a.stillOnly() && (a.original || a.video ||
 		strings.HasPrefix(a.mime, "video/") || s.files[id] != nil && s.files[id].kind == "document"))
 }
 
@@ -1291,7 +1339,20 @@ func (s *store) attach(messageID string, item *attachment) {
 		}
 		s.attached[messageID] = kept
 	}
+	item.gif = s.gifs[item.id]
 	s.media[item.id] = item
+	for _, id := range []string{item.id, item.preview} {
+		if id == "" {
+			continue
+		}
+		s.owners[id] = messageID
+		if !slices.Contains(s.mediaIDs[messageID], id) {
+			s.mediaIDs[messageID] = append(s.mediaIDs[messageID], id)
+		}
+	}
+	if s.restricted[item.id] {
+		s.markExpiring(messageID, "attachment")
+	}
 	list := s.attached[messageID]
 	for index, existing := range list {
 		if existing.id == item.id {
@@ -2209,10 +2270,11 @@ func (s *store) reactionsFor(messageID string) []viewReaction {
 func (s *store) attachSecure(key int64, messageID string, at int64, item *attachment, held *secureMedia) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.attach(messageID, item)
 	if held != nil {
 		s.files[item.id] = held
+		item.picture = item.picture || held.kind == "image"
 	}
+	s.attach(messageID, item)
 	// A conversation whose newest message is a picture and nothing else reads as blank in the list without this.
 	if current, ok := s.threads[key]; ok && at >= current.lastActivity {
 		if found, ok := s.messages[key][messageID]; ok && found.text == "" {
@@ -2347,9 +2409,12 @@ func (s *store) attachmentsOf(messageID string) ([]*attachment, map[string]strin
 	previews := map[string]string{}
 	copies := make([]*attachment, 0, len(list))
 	for _, item := range list {
-		duplicate := *item
-		copies = append(copies, &duplicate)
-		if item.preview != "" {
+		copied := s.keepable(messageID, *item)
+		if copied == nil {
+			continue
+		}
+		copies = append(copies, copied)
+		if copied.preview != "" {
 			if held, ok := s.media[item.preview]; ok {
 				previews[item.preview] = held.source
 			}

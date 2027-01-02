@@ -91,6 +91,9 @@ internal sealed partial class ServerBackupService : IServerBackup
     /// <summary>How long a scheduled backup waits for a Messenger signed in but not connected before it goes without
     /// that history.</summary>
     public TimeSpan MessengerPatience { get; init; } = TimeSpan.FromHours(12);
+    /// <summary>Whether the saved photo under this key is known to expire (<see cref="SavedPhotos.Expires"/>), which keeps
+    /// it out of a backup.</summary>
+    public Func<string, bool>? PhotoExpires { get; init; }
 
     /// <summary>Raised (on a worker) with the new status whenever how the backup stands changes.</summary>
     public event Action<ServerBackupStatus>? Changed;
@@ -554,7 +557,7 @@ internal sealed partial class ServerBackupService : IServerBackup
                 using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16))
                 {
                     using var sealedPayload = BackupFile.Create(file, password);
-                    try { manifest = ServerBackupExport.Write(sealedPayload, paths, protector, part, pages, without, app, time.GetUtcNow(), token, messenger?.AdditionalAccounts, progress); }
+                    try { manifest = ServerBackupExport.Write(sealedPayload, paths, protector, part, pages, without, app, time.GetUtcNow(), token, messenger?.AdditionalAccounts, progress, PhotoExpires); }
                     catch (Exception e) when (e is Microsoft.Data.Sqlite.SqliteException or CryptographicException or JsonException) { throw new BackupFailedException("local", e); }
                     progress?.Enter(ServerBackupSteps.Finishing);
                     sealedPayload.Complete();
